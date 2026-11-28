@@ -500,6 +500,20 @@ the active item in a multi-select picker, and Tab traverses its header and
 item buttons. Resource-specific icon/label expansion, detailed validation
 severity styling and native file/folder dialogs remain incomplete.
 
+Contributed tree views are registered from extension manifests in
+`ViewsExtensionPoint`, using the existing view registries, descriptor models
+and sidebar PaneView factory. The `MainThreadTreeViews` actor translates the
+pinned host's child batches into stable handle-owned items in the shared
+AsyncDataTree. Child replies update the view on the dispatcher and pending
+requests are cancelled when the tree is replaced or disposed. Visibility
+activates `onView:<id>`; context values from `setContext` are owned by the
+window context service and drive descriptor availability. The terminal
+renders native tree rows, selection, checkbox and expansion state, with
+focus commands, item commands, refresh and asynchronous ancestor reveal.
+Panel/secondary sidebar trees, view/item context menus, inline actions,
+multiple selection, custom moves, rich icons/tooltips, drag/drop and
+resolve-node behavior remain incomplete.
+
 Host stderr is written to `<data dir>/extension-host.log` (normally
 `<user-data-dir>/logs/extension-host.log`) so it cannot
 corrupt the TUI frame. Startup failures that disable the host are logged to

@@ -2899,7 +2899,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         const GalleryFixtureFile = struct { path: []const u8, contents: []const u8 };
 
-        fn verifyGalleryDiagnostic(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: []const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile) !void {
+        fn verifyGalleryDiagnostic(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: []const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void) !void {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -2980,11 +2980,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(signal.found);
             try std.testing.expect(workbench.language_features.?.completion_provider.has(model));
+            if (additional_check) |check| try check(host, workbench);
         }
 
         test "Gallery workflow: YAML extension publishes a real syntax diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryDiagnostic("redhat.vscode-yaml", "example.yaml", "name: [one, two\n", "Flow sequence", "{}", .{}, &.{});
+            try verifyGalleryDiagnostic("redhat.vscode-yaml", "example.yaml", "name: [one, two\n", "Flow sequence", "{}", .{}, &.{}, null);
         }
 
         test "Gallery workflow: Pyrefly bundled server publishes a real Python type diagnostic" {
@@ -2992,28 +2993,73 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // The actual package requests an experimental hover API.
             // Explicitly grant the declared known proposal for this fixture,
             // but this test qualifies type diagnostics, not verbose hovers.
-            try verifyGalleryDiagnostic("meta.pyrefly", "example.py", "def f() -> int:\n    return 'bad'\n", "is not assignable to declared return type", "{\"pyrefly.pyreflyExecutable\":\"bundled\",\"python.pyrefly.typeCheckingMode\":\"strict\",\"python.pyrefly.displayTypeErrors\":\"force-on\"}", .{ .enabled_extensions = &.{"meta.pyrefly"} }, &.{});
+            try verifyGalleryDiagnostic("meta.pyrefly", "example.py", "def f() -> int:\n    return 'bad'\n", "is not assignable to declared return type", "{\"pyrefly.pyreflyExecutable\":\"bundled\",\"python.pyrefly.typeCheckingMode\":\"strict\",\"python.pyrefly.displayTypeErrors\":\"force-on\"}", .{ .enabled_extensions = &.{"meta.pyrefly"} }, &.{}, null);
         }
 
         test "Gallery workflow: Gleam language server publishes a real type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifyGalleryDiagnostic("gleam.gleam", "src/gallery_probe.gleam", "pub fn main() -> Int { \"bad\" }\n", "Type mismatch", "{}", .{}, &.{
                 .{ .path = "gleam.toml", .contents = "name = \"gallery_probe\"\nversion = \"1.0.0\"\ntarget = \"javascript\"\n" },
-            });
+            }, null);
         }
 
         test "Gallery workflow: Elm language server checks an actual Elm project" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifyGalleryDiagnostic("Elmtooling.elm-ls-vscode", "src/Main.elm", "module Main exposing (value)\n\nvalue : Int\nvalue = \"bad\"\n", "Type mismatch error.", "{\"elmLS.skipInstallPackageConfirmation\":true}", .{}, &.{
                 .{ .path = "elm.json", .contents = "{\"type\":\"application\",\"source-directories\":[\"src\"],\"elm-version\":\"0.19.2\",\"dependencies\":{\"direct\":{\"elm/core\":\"1.0.5\",\"elm/json\":\"1.1.3\"},\"indirect\":{}},\"test-dependencies\":{\"direct\":{},\"indirect\":{}}}" },
-            });
+            }, null);
+        }
+
+        fn verifyClangdViews(host: *Extensions, workbench: *terminal_window_type) !void {
+            const point = &host.views_extension_point.?;
+            const views = [_][]const u8{ "clangd.typeHierarchyView", "clangd.memoryUsage", "clangd.ast" };
+            const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+            while (time_compat.milliTimestamp(std.testing.io) < deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                const ready = for (views) |id| {
+                    if (point.getTreeView(id) == null or point.getTreeView(id).?.provider == null) break false;
+                } else true;
+                if (ready) break;
+                time_compat.sleepMillis(std.testing.io, 5);
+            }
+            for (views) |id| try std.testing.expect(point.getTreeView(id).?.provider != null);
+            try host.host.executeContributedCommand("clangd.memoryUsage", &.{});
+            const memory = point.getTreeView("clangd.memoryUsage").?;
+            const context_keys = try host.services.context_keys(host.services.common.context);
+            const context_deadline = time_compat.milliTimestamp(std.testing.io) + 15_000;
+            while (time_compat.milliTimestamp(std.testing.io) < context_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                const value = context_keys.getValue("clangd.memoryUsage.hasData");
+                if (value == .boolean and value.boolean) break;
+                time_compat.sleepMillis(std.testing.io, 5);
+            }
+            const has_data = context_keys.getValue("clangd.memoryUsage.hasData");
+            try std.testing.expect(has_data == .boolean and has_data.boolean);
+            // The real command makes the Explorer section available, but
+            // does not itself open it. Execute the registered view focus action.
+            try workbench.commands.execute("clangd.memoryUsage.focus");
+            const memory_deadline = time_compat.milliTimestamp(std.testing.io) + 15_000;
+            while (time_compat.milliTimestamp(std.testing.io) < memory_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                if (memory.body_visible and memory.tree.count() > 0 and !memory.tree.hasPending()) break;
+                time_compat.sleepMillis(std.testing.io, 5);
+            }
+            try std.testing.expect(memory.body_visible);
+            try std.testing.expect(memory.tree.count() > 0);
         }
 
         test "Gallery workflow: Clangd language server publishes a real C++ diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifyGalleryDiagnostic("llvm-vs-code-extensions.vscode-clangd", "src/main.cpp", "int main() { return unknown_symbol; }\n", "undeclared identifier", "{\"clangd.path\":\"clangd\",\"clangd.checkUpdates\":false}", .{}, &.{
                 .{ .path = "compile_flags.txt", .contents = "-std=c++17\n" },
-            });
+            }, verifyClangdViews);
+        }
+
+        test "Gallery workflow: Go extension publishes a real gopls type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryDiagnostic("golang.Go", "main.go", "package main\nfunc answer() int { return \"bad\" }\nfunc main() {}\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\"}", .{}, &.{
+                .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
+            }, null);
         }
 
         test "Extensions: acknowledged live delta activates added extension and protects active removal" {

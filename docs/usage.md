@@ -300,6 +300,14 @@ navigate the extension's header and item buttons; Enter invokes the focused
 button. Password inputs are masked. File/folder dialogs and richer
 resource-specific presentation are not yet ported.
 
+Extensions may contribute native sidebar tree views. Open their activity
+container or Explorer section, or use the registered **Focus on … View**
+command. Up/Down navigate, Left/Right collapse or expand, and Enter runs an
+item command (or toggles a branch). Providers load children asynchronously;
+conditional views appear when their extension sets the relevant context.
+Panel and secondary-sidebar contributions, custom menus and inline actions
+are not yet fully supported.
+
 The gallery is Open VSX by default, using its native search and identifier
 APIs. `MINECODE_EXTENSION_GALLERY_URL` can override the gallery endpoint.
 The compatible query transport remains available for other compatible
