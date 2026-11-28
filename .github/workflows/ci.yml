@@ -225,8 +225,15 @@ jobs:
           if ((Get-FileHash $phar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec') { throw 'Composer checksum mismatch' }
           "MINECODE_GALLERY_COMPOSER_PHAR=$phar" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           php $phar --version
+      - name: Provision pinned Ruby and Bundler for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_ruby_toolchain
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        with:
+          ruby-version: '3.4.7'
+          bundler: '2.7.2'
       - name: Test locked Open VSX packages and implemented workflows
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' && steps.gallery_composer_toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' && steps.gallery_composer_toolchain.outcome == 'success' && steps.gallery_ruby_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
         run: zig build test-gallery-extensions --summary all

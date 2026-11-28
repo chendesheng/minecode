@@ -3099,6 +3099,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench = window.workbench;
             workbench.setDeclarativeExtensions(&catalog);
             try workbench.setWorkspaceFolders(&.{workspace});
+            // A genuine repository fixture must use the same native SCM
+            // startup path as a normal workspace. Do not discover the outer
+            // Minecode checkout for non-repository fixtures.
+            const dot_git = try std.fs.path.join(allocator, &.{ workspace, ".git" });
+            defer allocator.free(dot_git);
+            if (std.Io.Dir.cwd().access(io, dot_git, .{})) |_| try workbench.initGit() else |_| {}
             try workbench.openPath(file);
             try workbench.enableLanguageFeatures();
             const editor = workbench.activeTab().?.editor;
@@ -3403,6 +3409,61 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try verifyGalleryWorkflowWithPaths("devsense.composer-php-vscode", "composer.json", "{\"name\":\"minecode/gallery-probe\",\"version\":\"1.0.0\",\"repositories\":[{\"type\":\"path\",\"url\":\"packages/local\",\"options\":{\"symlink\":false}},{\"packagist.org\":false}],\"require\":{\"minecode/local-probe\":\"1.0.0\"},\"scripts\":{\"gallery-probe\":\"@php -r \\\"file_put_contents('gallery-script.txt', 'ok');\\\"\"}}", null, "{}", .{}, &.{
                 .{ .path = "packages/local/composer.json", .contents = "{\"name\":\"minecode/local-probe\",\"version\":\"1.0.0\"}" },
             }, verifyComposerTasks, &.{}, prepareComposerWorkspace);
+        }
+
+        fn prepareRubyWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "git", "init", "--initial-branch=main" });
+            try runGalleryTool(a, io, workspace, &.{ "bundle", "config", "set", "--local", "path", "vendor/bundle" });
+            try runGalleryTool(a, io, workspace, &.{ "bundle", "install", "--jobs", "2", "--retry", "1" });
+        }
+
+        fn verifyRubyGitApi(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const Result = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response == .json and response.json == .bool and response.json.bool;
+                    if (response == .err) std.log.warn("Git API fixture rejected: {s}: {s}", .{ response.err.name, response.err.message });
+                }
+            };
+            var activation: Result = .{};
+            _ = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "onCommand:fixture.git.repository" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            const activation_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(activation.done);
+            var result: Result = .{};
+            _ = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.git.repository" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (!result.done and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(result.done and result.success);
+            try std.testing.expectEqual(@as(usize, 1), host.services.scm_service.repositoryCount());
+            const actor = &host.scm_actor.?;
+            try std.testing.expectEqual(@as(usize, 1), actor.providers.count());
+            var providers = actor.providers.valueIterator();
+            const provider = providers.next().?.*;
+            try std.testing.expect(!provider.owns_repository);
+            try std.testing.expect(provider.groups.count() > 0);
+        }
+
+        test "Gallery workflow: Ruby LSP diagnoses real Ruby syntax in a Bundler project" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const git = try testLanguageExtension(std.testing.allocator, std.testing.io, "git");
+            defer std.testing.allocator.free(git.path);
+            const git_base = try testLanguageExtension(std.testing.allocator, std.testing.io, "git-base");
+            defer std.testing.allocator.free(git_base.path);
+            try verifyGalleryWorkflowWithPaths("Shopify.ruby-lsp", "lib/probe.rb", "def answer(\n", "unexpected end-of-input", "{\"rubyLsp.rubyVersionManager\":{\"identifier\":\"none\"},\"rubyLsp.bundleGemfile\":\"Gemfile\"}", .{}, &.{
+                .{ .path = "Gemfile", .contents = @embedFile("../../../platform/extensionManagement/test/node/gallery-fixtures/ruby/Gemfile") },
+                .{ .path = "Gemfile.lock", .contents = @embedFile("../../../platform/extensionManagement/test/node/gallery-fixtures/ruby/Gemfile.lock") },
+            }, verifyRubyGitApi, &.{ git, git_base, .{ .path = "host/test-fixtures/git-api", .is_under_development = true } }, prepareRubyWorkspace);
         }
 
         test "Gallery workflow: Vue extension diagnoses malformed single-file components" {
