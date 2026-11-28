@@ -63,8 +63,13 @@ When an enabled extension registers a test controller, Testing appears in the
 activity bar. Expand Test Explorer to see discovered tests and their live run
 states. Run All Tests starts the default run profiles; Space runs the selected
 test, and Enter opens its source when available. The command palette also
-provides **Test: Rerun Failed Tests from Last Run**. The result details panel,
-coverage rendering and editor gutter actions are not yet available.
+provides **Test: Rerun Failed Tests from Last Run**. Coverage rendering and editor
+gutter actions are not yet available.
+
+Choose **Test: Show Output** or the Test Explorer output button to open Test
+Results. Select a run task, test or failure message from the history tree.
+Tab switches between output and history; use the arrow and page keys to scroll
+output. Results are retained for the current window, not across restart.
 
 ## Install layout
 
@@ -318,12 +323,12 @@ navigate the extension's header and item buttons; Enter invokes the focused
 button. Password inputs are masked. File/folder dialogs and richer
 resource-specific presentation are not yet ported.
 
-Extensions may contribute native sidebar tree views. Open their activity
-container or Explorer section, or use the registered **Focus on … View**
+Extensions may contribute native sidebar or panel tree views. Open their activity
+container, panel tab or Explorer section, or use the registered **Focus on … View**
 command. Up/Down navigate, Left/Right collapse or expand, and Enter runs an
 item command (or toggles a branch). Providers load children asynchronously;
 conditional views appear when their extension sets the relevant context.
-Panel and secondary-sidebar contributions, custom menus and inline actions
+Secondary-sidebar contributions, custom menus and inline actions
 are not yet fully supported.
 
 The gallery is Open VSX by default, using its native search and identifier

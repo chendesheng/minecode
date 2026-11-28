@@ -3197,6 +3197,21 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try verifyGalleryWorkflow("meta.pyrefly", "example.py", "def f() -> int:\n    return 'bad'\n", "is not assignable to declared return type", "{\"pyrefly.pyreflyExecutable\":\"bundled\",\"python.pyrefly.typeCheckingMode\":\"strict\",\"python.pyrefly.displayTypeErrors\":\"force-on\"}", .{ .enabled_extensions = &.{"meta.pyrefly"} }, &.{}, null);
         }
 
+        fn verifyTestResultsPanel(wb: *terminal_window_type, failure_id: []const u8) !void {
+            try wb.commands.execute("testing.showMostRecentOutput");
+            const content = wb.testing_contribution.results_view.content;
+            try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.panel.testResults.view"));
+            const history = &content.history;
+            const failure = for (0..history.tree.count()) |index| {
+                const item = history.renderedItem(index) orelse continue;
+                if (item.kind == .test_case and std.mem.eql(u8, item.test_id, failure_id)) break item;
+            } else return error.MissingTestResult;
+            history.select(failure);
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try content.handleKey(&enter));
+            try std.testing.expect(content.current != null and content.current.? == .message and content.text.len > 0);
+        }
+
         fn verifyPythonTests(host: *Extensions, wb: *terminal_window_type) !void {
             const io = std.testing.io;
             const service = &wb.testing_service;
@@ -3242,6 +3257,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
             try std.testing.expectEqual(State.passed, service.results.stateById(pass_id.?));
             try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
+            try verifyTestResultsPanel(wb, fail_id.?);
             try verifyPythonEnvironmentViews(host, wb);
         }
 
@@ -3673,6 +3689,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(opened and pass_id != null and fail_id != null);
             try std.testing.expectEqual(State.passed, service.results.stateById(pass_id.?));
             try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
+            try verifyTestResultsPanel(wb, fail_id.?);
         }
 
         test "Gallery workflow: Java Test discovers and runs real JUnit tests" {
@@ -7492,6 +7509,34 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 4), testing_view.tree.count());
             try std.testing.expect(try wb.showActivityById("workbench.view.extension.test"));
             try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.view.testing"));
+            try wb.commands.execute("testing.showMostRecentOutput");
+            const results_view = wb.testing_contribution.results_view;
+            const content = results_view.content;
+            try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.panel.testResults.view"));
+            try std.testing.expectEqualStrings("workbench.panel.testResults", wb.geometry().activePanelId());
+            try std.testing.expect(std.mem.indexOf(u8, content.text, "fixture test output") != null);
+            const history = &content.history;
+            const failing = for (0..history.tree.count()) |index| {
+                const item = history.renderedItem(index) orelse continue;
+                if (item.kind == .test_case and std.mem.endsWith(u8, item.test_id, "\x00fail")) break item;
+            } else return error.MissingTestResult;
+            const passing = for (0..history.tree.count()) |index| {
+                const item = history.renderedItem(index) orelse continue;
+                if (item.kind == .test_case and std.mem.endsWith(u8, item.test_id, "\x00pass")) break item;
+            } else return error.MissingTestResult;
+            var enter = ui.KeyEvent{ .key = .enter };
+            history.select(failing);
+            try std.testing.expect(try content.handleKey(&enter));
+            try std.testing.expect(std.mem.indexOf(u8, content.text, "fixture assertion failed") != null);
+            var grid = try ui.CellGrid.init(a, 90, 12);
+            defer grid.deinit();
+            content.render(&grid, .{ .x = 0, .y = 0, .w = 90, .h = 12 });
+            const row = try grid.rowText(a, 1);
+            defer a.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "fixture assertion failed") != null);
+            history.select(passing);
+            try std.testing.expect(try content.handleKey(&enter));
+            try std.testing.expectEqualStrings("passed-only output\n", content.text);
             try wb.commands.execute("testing.reRunFailedFromLastRun");
             const rerun_deadline = time_compat.milliTimestamp(io) + 5000;
             while (time_compat.milliTimestamp(io) < rerun_deadline) {

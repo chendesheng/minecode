@@ -28,12 +28,14 @@ exports.activate = context => {
             run.enqueued(passed);
             run.started(passed);
             run.passed(passed, 4);
+            run.appendOutput('passed-only output\n', undefined, passed);
         }
         if (includes(failed)) {
             run.started(failed);
             const message = new vscode.TestMessage('fixture assertion failed');
             message.location = new vscode.Location(uri, failed.range);
             run.failed(failed, message, 9);
+            run.appendOutput('failed-only output\n', new vscode.Location(uri, failed.range), failed);
         }
         run.appendOutput('fixture test output\r\n');
         run.appendOutput(Uint8Array.of(0, 255, 65));
