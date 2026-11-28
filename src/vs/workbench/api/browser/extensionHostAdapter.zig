@@ -3169,6 +3169,35 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
             try std.testing.expectEqual(State.passed, service.results.stateById(pass_id.?));
             try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
+            try verifyPythonEnvironmentViews(host, wb);
+        }
+
+        fn verifyPythonEnvironmentViews(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const point = &host.views_extension_point.?;
+            const project = point.getTreeView("python-projects") orelse return error.MissingPythonProjectsView;
+            const managers = point.getTreeView("env-managers") orelse return error.MissingEnvironmentManagersView;
+            const deadline = time_compat.milliTimestamp(io) + 30_000;
+            const context = try host.services.context_keys(host.services.common.context);
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const has_python = context.getValue("python-envs.workspaceHasPython");
+                if (has_python == .boolean and has_python.boolean and project.provider != null and managers.provider != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(project.provider != null and managers.provider != null);
+            try wb.commands.execute("env-managers.focus");
+            const tree_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (time_compat.milliTimestamp(io) < tree_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (project.body_visible and managers.body_visible and project.tree.count() > 0 and managers.tree.count() > 0 and !project.tree.hasPending() and !managers.tree.hasPending()) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (project.tree.count() == 0 or managers.tree.count() == 0) std.log.warn("Python environments: projects {d}, managers {d}, visible {} {}", .{ project.tree.count(), managers.tree.count(), project.body_visible, managers.body_visible });
+            try std.testing.expect(project.body_visible and managers.body_visible);
+            try std.testing.expect(project.tree.count() > 0 and managers.tree.count() > 0);
+            var iterator = managers.items.valueIterator();
+            while (iterator.next()) |item| std.log.info("Python environment manager: {s}", .{item.*.data.label});
         }
 
         test "Gallery workflow: Python discovers and executes real unittest tests" {
