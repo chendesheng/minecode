@@ -124,6 +124,12 @@ jobs:
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
         shell: pwsh
         run: zig build test --summary all
+      - name: Provision pinned Python for the gallery workflows
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_python_toolchain
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.7'
       - name: Provision pinned Gleam compiler for the gallery workflow
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
         id: gallery_toolchain
@@ -264,7 +270,7 @@ jobs:
           (Join-Path $env:RUNNER_TEMP 'gradle-8.14.3/bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "GRADLE_USER_HOME=$(Join-Path $env:RUNNER_TEMP 'gallery-gradle-home')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Test locked Open VSX packages and implemented workflows
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' && steps.gallery_composer_toolchain.outcome == 'success' && steps.gallery_ruby_toolchain.outcome == 'success' && steps.gallery_maven_toolchain.outcome == 'success' && steps.gallery_gradle_toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_python_toolchain.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' && steps.gallery_composer_toolchain.outcome == 'success' && steps.gallery_ruby_toolchain.outcome == 'success' && steps.gallery_maven_toolchain.outcome == 'success' && steps.gallery_gradle_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
         run: zig build test-gallery-extensions --summary all
