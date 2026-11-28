@@ -1,0 +1,1139 @@
+{
+  "engine": "1.147.0",
+  "platforms": [
+    {
+      "platform": "linux-x64",
+      "packages": [
+        {
+          "identifier": "meta.pyrefly",
+          "version": "1.5.0",
+          "target_platform": "linux-x64",
+          "download": "https://open-vsx.org/api/meta/pyrefly/linux-x64/1.5.0/file/meta.pyrefly-1.5.0@linux-x64.vsix",
+          "sha256": "fd841118f4388ce931abc21396871db159262f20c4c078cb6648f4b297db1ce5",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "ms-python.python",
+          "version": "2026.10.0",
+          "target_platform": "linux-x64",
+          "download": "https://open-vsx.org/api/ms-python/python/linux-x64/2026.10.0/file/ms-python.python-2026.10.0@linux-x64.vsix",
+          "sha256": "4a05e50fee8d6c613a4a17f3ee1c9c0e318f0d9bcfa636dbe079d9c8e1506e05",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": [
+            "ms-python.vscode-pylance",
+            "ms-python.debugpy",
+            "ms-python.vscode-python-envs"
+          ]
+        },
+        {
+          "identifier": "ms-python.debugpy",
+          "version": "2026.6.0",
+          "target_platform": "linux-x64",
+          "download": "https://open-vsx.org/api/ms-python/debugpy/linux-x64/2026.6.0/file/ms-python.debugpy-2026.6.0@linux-x64.vsix",
+          "sha256": "c7744af4bf72978f5792624a71c80e2b622a1118574fada3a903d70ac03d5bca",
+          "license": "MIT",
+          "dependencies": [
+            "ms-python.python"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "ms-python.vscode-python-envs",
+          "version": "1.44.0",
+          "target_platform": "linux-x64",
+          "download": "https://open-vsx.org/api/ms-python/vscode-python-envs/linux-x64/1.44.0/file/ms-python.vscode-python-envs-1.44.0@linux-x64.vsix",
+          "sha256": "7fc3a4963a44a2d25144cf1c12cd43c6fa71a6f64152315e873a26304cfc0001",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "magicstack.magicpython",
+          "version": "1.1.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/magicstack/MagicPython/1.1.1/file/magicstack.MagicPython-1.1.1.vsix",
+          "sha256": "c86ee06a5262ea5cd56b08bc7c921b02f9dd6e50551b3e7ba26601e523bbab43",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "ericsia.pythonsnippets3",
+          "version": "3.3.18",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/EricSia/pythonsnippets3/3.3.18/file/EricSia.pythonsnippets3-3.3.18.vsix",
+          "sha256": "2e7f358648639620ee7f8cc58b9d0dd9c10ff6c250d0460940b9af2650169ece",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "redhat.java",
+          "version": "1.58.0",
+          "target_platform": "linux-x64",
+          "download": "https://open-vsx.org/api/redhat/java/linux-x64/1.58.0/file/redhat.java-1.58.0@linux-x64.vsix",
+          "sha256": "45049a2273c78814287fb31a45255e5ce1fdbe34161bb9f1ba8f62a6aa84bdfc",
+          "license": "EPL-2.0",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-dependency",
+          "version": "0.27.7",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-dependency/0.27.7/file/vscjava.vscode-java-dependency-0.27.7.vsix",
+          "sha256": "da7c82e61e69f66dfe0ad66a3bb517772944ee065122b672ccf7de40dd3bb469",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-maven",
+          "version": "0.45.3",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-maven/0.45.3/file/vscjava.vscode-maven-0.45.3.vsix",
+          "sha256": "2d7b30676793604e0c140ab0e5cc5a649d6af2fd9e0b2797911f86a9164654b0",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-test",
+          "version": "0.47.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-test/0.47.0/file/vscjava.vscode-java-test-0.47.0.vsix",
+          "sha256": "0fba1ecd2913f40185a8a91c0e5f342418b67dbe0516d813e0ae6b514c1fff99",
+          "license": null,
+          "dependencies": [
+            "redhat.java",
+            "vscjava.vscode-java-debug"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-debug",
+          "version": "0.60.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-debug/0.60.0/file/vscjava.vscode-java-debug-0.60.0.vsix",
+          "sha256": "f09ebe358a7b08b3c17b21b8d8207b0649acad120eb6f1604dc4f15379f59d66",
+          "license": "SEE LICENSE IN LICENSE.txt",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-gradle",
+          "version": "3.18.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-gradle/3.18.0/file/vscjava.vscode-gradle-3.18.0.vsix",
+          "sha256": "a0466d8e44b873d2a4e83155d4b7b68d4ff7d989a618f2f54513ae9d7c686dfa",
+          "license": "SEE LICENSE IN LICENSE.md",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-pack",
+          "version": "0.31.2",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-pack/0.31.2/file/vscjava.vscode-java-pack-0.31.2.vsix",
+          "sha256": "911168da03c2d416b83a77cea9e52e396c616e73d8e2b5a58ebf4dd508667cca",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": [
+            "redhat.java",
+            "vscjava.vscode-java-debug",
+            "vscjava.vscode-java-test",
+            "vscjava.vscode-maven",
+            "vscjava.vscode-gradle",
+            "vscjava.vscode-java-dependency"
+          ]
+        },
+        {
+          "identifier": "devsense.composer-php-vscode",
+          "version": "1.76.19579",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/devsense/composer-php-vscode/1.76.19579/file/devsense.composer-php-vscode-1.76.19579.vsix",
+          "sha256": "18da0b6efa4b0e957e13626bb02183a6064fd437a6af62881d83f4c9891edcd5",
+          "license": "LicenseRef-LICENSE",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "devsense.phptools-vscode",
+          "version": "1.76.19579",
+          "target_platform": "linux-x64",
+          "download": "https://open-vsx.org/api/devsense/phptools-vscode/linux-x64/1.76.19579/file/devsense.phptools-vscode-1.76.19579@linux-x64.vsix",
+          "sha256": "374cd17ab0295622e2bfec2e34290fee1121920d32fa99b2092e134025fb7313",
+          "license": "LicenseRef-DEVSENSE-EULA",
+          "dependencies": [],
+          "pack": [
+            "devsense.intelli-php-vscode",
+            "devsense.composer-php-vscode",
+            "devsense.profiler-php-vscode"
+          ]
+        },
+        {
+          "identifier": "devsense.intelli-php-vscode",
+          "version": "0.12.17700",
+          "target_platform": "linux-x64",
+          "download": "https://open-vsx.org/api/devsense/intelli-php-vscode/linux-x64/0.12.17700/file/devsense.intelli-php-vscode-0.12.17700@linux-x64.vsix",
+          "sha256": "f22f85bd723df9f58328454197807360959376c362fb0b4a032117653079881b",
+          "license": "LicenseRef-LICENSE",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "devsense.profiler-php-vscode",
+          "version": "1.76.19579",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/devsense/profiler-php-vscode/1.76.19579/file/devsense.profiler-php-vscode-1.76.19579.vsix",
+          "sha256": "56e8ae40999d74faaa2f8c12e51c569193d5a0d7e1f0d7ca0b4061679ac1b674",
+          "license": "LicenseRef-LICENSE",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "shopify.ruby-lsp",
+          "version": "0.10.8",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/Shopify/ruby-lsp/0.10.8/file/Shopify.ruby-lsp-0.10.8.vsix",
+          "sha256": "96f1133e7d4f51ec473d7d8d317ef890988d9c962cc44ee2c846d027575a030a",
+          "license": "MIT",
+          "dependencies": [
+            "vscode.git"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "vscode.git",
+          "version": "1.95.3",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscode/git/1.95.3/file/vscode.git-1.95.3.vsix",
+          "sha256": "44909b81d3266860f02733c08475ab5fc66c0c1d7259b3c1b164e783559d9291",
+          "license": "SEE LICENSE IN LICENSE-vscode.txt",
+          "dependencies": [
+            "vscode.git-base"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "vscode.git-base",
+          "version": "1.70.2",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscode/git-base/1.70.2/file/vscode.git-base-1.70.2.vsix",
+          "sha256": "75d16acd0c109a77f213d98bcf896c4e688dc8137e0962d677edeca31ba2e42c",
+          "license": "SEE LICENSE IN LICENSE-vscode.txt",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "golang.go",
+          "version": "0.58.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/golang/Go/0.58.0/file/golang.Go-0.58.0.vsix",
+          "sha256": "bc638d118041fe91c2b437c7bc478adac9e1b9525490ab39770f4bf10f58a78d",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "llvm-vs-code-extensions.vscode-clangd",
+          "version": "0.6.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/llvm-vs-code-extensions/vscode-clangd/0.6.0/file/llvm-vs-code-extensions.vscode-clangd-0.6.0.vsix",
+          "sha256": "32030694fa6c0ef438f4e4219f84677cd32f603c7faa4c71a283efc1f5b51751",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vue.volar",
+          "version": "3.3.14",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/Vue/volar/3.3.14/file/Vue.volar-3.3.14.vsix",
+          "sha256": "7aa5abe7c5e5a86dcb5b027dcd651fdf965d4d38cc4159e1221cdaafffa32bc2",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "esbenp.prettier-vscode",
+          "version": "12.4.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/esbenp/prettier-vscode/12.4.0/file/esbenp.prettier-vscode-12.4.0.vsix",
+          "sha256": "fb730ea4306d09cdc0a3aaa9e9baae28058cc97a4fbfce8b056b377a0639a9fe",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "redhat.vscode-yaml",
+          "version": "2.0.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/redhat/vscode-yaml/2.0.0/file/redhat.vscode-yaml-2.0.0.vsix",
+          "sha256": "4bba62ccda962b720dcb0829e85cf4109c94e86653dcd39fd7500c3687ad8c60",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "rust-lang.rust-analyzer",
+          "version": "0.3.3130",
+          "target_platform": "linux-x64",
+          "download": "https://open-vsx.org/api/rust-lang/rust-analyzer/linux-x64/0.3.3130/file/rust-lang.rust-analyzer-0.3.3130@linux-x64.vsix",
+          "sha256": "ba433f8f72c040483fcd0821973d02d00740a829b2a252a4750d143c19bbd368",
+          "license": "MIT OR Apache-2.0",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "muhammad-sammy.csharp",
+          "version": "2.160.9-g01198ecc1f",
+          "target_platform": "linux-x64",
+          "download": "https://open-vsx.org/api/muhammad-sammy/csharp/linux-x64/2.160.9-g01198ecc1f/file/muhammad-sammy.csharp-2.160.9-g01198ecc1f@linux-x64.vsix",
+          "sha256": "3be755b4ccdb2a31d435910b6ff6c13ca34993ba085202f939be97a674fc0189",
+          "license": "SEE LICENSE IN RuntimeLicenses/license.txt",
+          "dependencies": [
+            "ms-dotnettools.vscode-dotnet-runtime"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "ms-dotnettools.vscode-dotnet-runtime",
+          "version": "3.2.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/ms-dotnettools/vscode-dotnet-runtime/3.2.0/file/ms-dotnettools.vscode-dotnet-runtime-3.2.0.vsix",
+          "sha256": "a4cff5409f66e3827ee2c6a727ae59382290a182a653ca0f9ac97c63536ee541",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "haskell.haskell",
+          "version": "2.8.3",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/haskell/haskell/2.8.3/file/haskell.haskell-2.8.3.vsix",
+          "sha256": "a7eed8cb4d2ec3097671c840ad7dd0a14c22711645e88cef6b04d8810b29f422",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": [
+            "haskell.language-haskell"
+          ]
+        },
+        {
+          "identifier": "haskell.language-haskell",
+          "version": "3.8.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/haskell/language-haskell/3.8.0/file/haskell.language-haskell-3.8.0.vsix",
+          "sha256": "c031af18a23e603c246d8295d228e7077f8dc163d902ec0b378329155dfb285b",
+          "license": "BSD-3-Clause",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "swiftlang.swift-vscode",
+          "version": "2.18.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/swiftlang/swift-vscode/2.18.1/file/swiftlang.swift-vscode-2.18.1.vsix",
+          "sha256": "49acaa70b66f291119f0af2f8f71e7c64aeb0cb09f71b2487d5d3589dbcdf05d",
+          "license": null,
+          "dependencies": [
+            "llvm-vs-code-extensions.lldb-dap"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "llvm-vs-code-extensions.lldb-dap",
+          "version": "0.4.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/llvm-vs-code-extensions/lldb-dap/0.4.1/file/llvm-vs-code-extensions.lldb-dap-0.4.1.vsix",
+          "sha256": "8ddacbe5f5f82176ea63019b2121e52f27ff3c31ff7f734f9aa653c9e07cf071",
+          "license": "Apache 2.0 License with LLVM exceptions",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "elmtooling.elm-ls-vscode",
+          "version": "2.10.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/Elmtooling/elm-ls-vscode/2.10.0/file/Elmtooling.elm-ls-vscode-2.10.0.vsix",
+          "sha256": "5448ecbe830bad22b45fac3f3a3a7d1233d7aeee65008ca6116702463e3f81e4",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "gleam.gleam",
+          "version": "2.13.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/gleam/gleam/2.13.1/file/gleam.gleam-2.13.1.vsix",
+          "sha256": "f31dd8233125757daeae7163a665bf467f7530b82ab35e62ed8a5b681528955b",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        }
+      ],
+      "unavailable": [
+        "ms-python.vscode-pylance"
+      ]
+    },
+    {
+      "platform": "darwin-arm64",
+      "packages": [
+        {
+          "identifier": "meta.pyrefly",
+          "version": "1.5.0",
+          "target_platform": "darwin-arm64",
+          "download": "https://open-vsx.org/api/meta/pyrefly/darwin-arm64/1.5.0/file/meta.pyrefly-1.5.0@darwin-arm64.vsix",
+          "sha256": "b192d1bef91d4375ff510c93246bcd1c75f056057f3d54d7cb9b9227afaecd5f",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "ms-python.python",
+          "version": "2026.10.0",
+          "target_platform": "darwin-arm64",
+          "download": "https://open-vsx.org/api/ms-python/python/darwin-arm64/2026.10.0/file/ms-python.python-2026.10.0@darwin-arm64.vsix",
+          "sha256": "2aa8344d612942e90ba61d3f6f27836e0dc3446572170a61571137f2e6eb36e4",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": [
+            "ms-python.vscode-pylance",
+            "ms-python.debugpy",
+            "ms-python.vscode-python-envs"
+          ]
+        },
+        {
+          "identifier": "ms-python.debugpy",
+          "version": "2026.6.0",
+          "target_platform": "darwin-arm64",
+          "download": "https://open-vsx.org/api/ms-python/debugpy/darwin-arm64/2026.6.0/file/ms-python.debugpy-2026.6.0@darwin-arm64.vsix",
+          "sha256": "3425b5251b0f0642b569e64397effe72ab141d138abd966b567041baa5609b4b",
+          "license": "MIT",
+          "dependencies": [
+            "ms-python.python"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "ms-python.vscode-python-envs",
+          "version": "1.44.0",
+          "target_platform": "darwin-arm64",
+          "download": "https://open-vsx.org/api/ms-python/vscode-python-envs/darwin-arm64/1.44.0/file/ms-python.vscode-python-envs-1.44.0@darwin-arm64.vsix",
+          "sha256": "f726b451763dbc45a984cfb7d802fac3b2dbc5aaa3454194c98d1b4850fccc59",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "magicstack.magicpython",
+          "version": "1.1.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/magicstack/MagicPython/1.1.1/file/magicstack.MagicPython-1.1.1.vsix",
+          "sha256": "c86ee06a5262ea5cd56b08bc7c921b02f9dd6e50551b3e7ba26601e523bbab43",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "ericsia.pythonsnippets3",
+          "version": "3.3.18",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/EricSia/pythonsnippets3/3.3.18/file/EricSia.pythonsnippets3-3.3.18.vsix",
+          "sha256": "2e7f358648639620ee7f8cc58b9d0dd9c10ff6c250d0460940b9af2650169ece",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "redhat.java",
+          "version": "1.58.0",
+          "target_platform": "darwin-arm64",
+          "download": "https://open-vsx.org/api/redhat/java/darwin-arm64/1.58.0/file/redhat.java-1.58.0@darwin-arm64.vsix",
+          "sha256": "8783b3331d6b35e8ae80833e76974edbca2fa5f3a9d9943b598680087d2b24e8",
+          "license": "EPL-2.0",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-dependency",
+          "version": "0.27.7",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-dependency/0.27.7/file/vscjava.vscode-java-dependency-0.27.7.vsix",
+          "sha256": "da7c82e61e69f66dfe0ad66a3bb517772944ee065122b672ccf7de40dd3bb469",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-maven",
+          "version": "0.45.3",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-maven/0.45.3/file/vscjava.vscode-maven-0.45.3.vsix",
+          "sha256": "2d7b30676793604e0c140ab0e5cc5a649d6af2fd9e0b2797911f86a9164654b0",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-test",
+          "version": "0.47.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-test/0.47.0/file/vscjava.vscode-java-test-0.47.0.vsix",
+          "sha256": "0fba1ecd2913f40185a8a91c0e5f342418b67dbe0516d813e0ae6b514c1fff99",
+          "license": null,
+          "dependencies": [
+            "redhat.java",
+            "vscjava.vscode-java-debug"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-debug",
+          "version": "0.60.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-debug/0.60.0/file/vscjava.vscode-java-debug-0.60.0.vsix",
+          "sha256": "f09ebe358a7b08b3c17b21b8d8207b0649acad120eb6f1604dc4f15379f59d66",
+          "license": "SEE LICENSE IN LICENSE.txt",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-gradle",
+          "version": "3.18.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-gradle/3.18.0/file/vscjava.vscode-gradle-3.18.0.vsix",
+          "sha256": "a0466d8e44b873d2a4e83155d4b7b68d4ff7d989a618f2f54513ae9d7c686dfa",
+          "license": "SEE LICENSE IN LICENSE.md",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-pack",
+          "version": "0.31.2",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-pack/0.31.2/file/vscjava.vscode-java-pack-0.31.2.vsix",
+          "sha256": "911168da03c2d416b83a77cea9e52e396c616e73d8e2b5a58ebf4dd508667cca",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": [
+            "redhat.java",
+            "vscjava.vscode-java-debug",
+            "vscjava.vscode-java-test",
+            "vscjava.vscode-maven",
+            "vscjava.vscode-gradle",
+            "vscjava.vscode-java-dependency"
+          ]
+        },
+        {
+          "identifier": "devsense.composer-php-vscode",
+          "version": "1.76.19579",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/devsense/composer-php-vscode/1.76.19579/file/devsense.composer-php-vscode-1.76.19579.vsix",
+          "sha256": "18da0b6efa4b0e957e13626bb02183a6064fd437a6af62881d83f4c9891edcd5",
+          "license": "LicenseRef-LICENSE",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "devsense.phptools-vscode",
+          "version": "1.76.19579",
+          "target_platform": "darwin-arm64",
+          "download": "https://open-vsx.org/api/devsense/phptools-vscode/darwin-arm64/1.76.19579/file/devsense.phptools-vscode-1.76.19579@darwin-arm64.vsix",
+          "sha256": "d4736586c3a9018ce03a22bd7eab09cad3898103666f56a2de52a6262dd3ae04",
+          "license": "LicenseRef-DEVSENSE-EULA",
+          "dependencies": [],
+          "pack": [
+            "devsense.intelli-php-vscode",
+            "devsense.composer-php-vscode",
+            "devsense.profiler-php-vscode"
+          ]
+        },
+        {
+          "identifier": "devsense.intelli-php-vscode",
+          "version": "0.12.17700",
+          "target_platform": "darwin-arm64",
+          "download": "https://open-vsx.org/api/devsense/intelli-php-vscode/darwin-arm64/0.12.17700/file/devsense.intelli-php-vscode-0.12.17700@darwin-arm64.vsix",
+          "sha256": "6773ce6c9208fe4e61d0009a47d7ede26e5a5b61b4567d8e90f908f1de7f2152",
+          "license": "LicenseRef-LICENSE",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "devsense.profiler-php-vscode",
+          "version": "1.76.19579",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/devsense/profiler-php-vscode/1.76.19579/file/devsense.profiler-php-vscode-1.76.19579.vsix",
+          "sha256": "56e8ae40999d74faaa2f8c12e51c569193d5a0d7e1f0d7ca0b4061679ac1b674",
+          "license": "LicenseRef-LICENSE",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "shopify.ruby-lsp",
+          "version": "0.10.8",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/Shopify/ruby-lsp/0.10.8/file/Shopify.ruby-lsp-0.10.8.vsix",
+          "sha256": "96f1133e7d4f51ec473d7d8d317ef890988d9c962cc44ee2c846d027575a030a",
+          "license": "MIT",
+          "dependencies": [
+            "vscode.git"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "vscode.git",
+          "version": "1.95.3",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscode/git/1.95.3/file/vscode.git-1.95.3.vsix",
+          "sha256": "44909b81d3266860f02733c08475ab5fc66c0c1d7259b3c1b164e783559d9291",
+          "license": "SEE LICENSE IN LICENSE-vscode.txt",
+          "dependencies": [
+            "vscode.git-base"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "vscode.git-base",
+          "version": "1.70.2",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscode/git-base/1.70.2/file/vscode.git-base-1.70.2.vsix",
+          "sha256": "75d16acd0c109a77f213d98bcf896c4e688dc8137e0962d677edeca31ba2e42c",
+          "license": "SEE LICENSE IN LICENSE-vscode.txt",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "golang.go",
+          "version": "0.58.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/golang/Go/0.58.0/file/golang.Go-0.58.0.vsix",
+          "sha256": "bc638d118041fe91c2b437c7bc478adac9e1b9525490ab39770f4bf10f58a78d",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "llvm-vs-code-extensions.vscode-clangd",
+          "version": "0.6.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/llvm-vs-code-extensions/vscode-clangd/0.6.0/file/llvm-vs-code-extensions.vscode-clangd-0.6.0.vsix",
+          "sha256": "32030694fa6c0ef438f4e4219f84677cd32f603c7faa4c71a283efc1f5b51751",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vue.volar",
+          "version": "3.3.14",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/Vue/volar/3.3.14/file/Vue.volar-3.3.14.vsix",
+          "sha256": "7aa5abe7c5e5a86dcb5b027dcd651fdf965d4d38cc4159e1221cdaafffa32bc2",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "esbenp.prettier-vscode",
+          "version": "12.4.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/esbenp/prettier-vscode/12.4.0/file/esbenp.prettier-vscode-12.4.0.vsix",
+          "sha256": "fb730ea4306d09cdc0a3aaa9e9baae28058cc97a4fbfce8b056b377a0639a9fe",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "redhat.vscode-yaml",
+          "version": "2.0.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/redhat/vscode-yaml/2.0.0/file/redhat.vscode-yaml-2.0.0.vsix",
+          "sha256": "4bba62ccda962b720dcb0829e85cf4109c94e86653dcd39fd7500c3687ad8c60",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "rust-lang.rust-analyzer",
+          "version": "0.3.3130",
+          "target_platform": "darwin-arm64",
+          "download": "https://open-vsx.org/api/rust-lang/rust-analyzer/darwin-arm64/0.3.3130/file/rust-lang.rust-analyzer-0.3.3130@darwin-arm64.vsix",
+          "sha256": "f193c7b86e2509dc4c5e61c2e0e1bf1ed4f6df0b9358315f761d434bdb7d1e9e",
+          "license": "MIT OR Apache-2.0",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "muhammad-sammy.csharp",
+          "version": "2.160.9-g01198ecc1f",
+          "target_platform": "darwin-arm64",
+          "download": "https://open-vsx.org/api/muhammad-sammy/csharp/darwin-arm64/2.160.9-g01198ecc1f/file/muhammad-sammy.csharp-2.160.9-g01198ecc1f@darwin-arm64.vsix",
+          "sha256": "661440dd97e5da41434656179a27dcb3296f19b476df848b9747c11cacf9c91c",
+          "license": "SEE LICENSE IN RuntimeLicenses/license.txt",
+          "dependencies": [
+            "ms-dotnettools.vscode-dotnet-runtime"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "ms-dotnettools.vscode-dotnet-runtime",
+          "version": "3.2.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/ms-dotnettools/vscode-dotnet-runtime/3.2.0/file/ms-dotnettools.vscode-dotnet-runtime-3.2.0.vsix",
+          "sha256": "a4cff5409f66e3827ee2c6a727ae59382290a182a653ca0f9ac97c63536ee541",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "haskell.haskell",
+          "version": "2.8.3",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/haskell/haskell/2.8.3/file/haskell.haskell-2.8.3.vsix",
+          "sha256": "a7eed8cb4d2ec3097671c840ad7dd0a14c22711645e88cef6b04d8810b29f422",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": [
+            "haskell.language-haskell"
+          ]
+        },
+        {
+          "identifier": "haskell.language-haskell",
+          "version": "3.8.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/haskell/language-haskell/3.8.0/file/haskell.language-haskell-3.8.0.vsix",
+          "sha256": "c031af18a23e603c246d8295d228e7077f8dc163d902ec0b378329155dfb285b",
+          "license": "BSD-3-Clause",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "swiftlang.swift-vscode",
+          "version": "2.18.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/swiftlang/swift-vscode/2.18.1/file/swiftlang.swift-vscode-2.18.1.vsix",
+          "sha256": "49acaa70b66f291119f0af2f8f71e7c64aeb0cb09f71b2487d5d3589dbcdf05d",
+          "license": null,
+          "dependencies": [
+            "llvm-vs-code-extensions.lldb-dap"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "llvm-vs-code-extensions.lldb-dap",
+          "version": "0.4.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/llvm-vs-code-extensions/lldb-dap/0.4.1/file/llvm-vs-code-extensions.lldb-dap-0.4.1.vsix",
+          "sha256": "8ddacbe5f5f82176ea63019b2121e52f27ff3c31ff7f734f9aa653c9e07cf071",
+          "license": "Apache 2.0 License with LLVM exceptions",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "elmtooling.elm-ls-vscode",
+          "version": "2.10.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/Elmtooling/elm-ls-vscode/2.10.0/file/Elmtooling.elm-ls-vscode-2.10.0.vsix",
+          "sha256": "5448ecbe830bad22b45fac3f3a3a7d1233d7aeee65008ca6116702463e3f81e4",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "gleam.gleam",
+          "version": "2.13.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/gleam/gleam/2.13.1/file/gleam.gleam-2.13.1.vsix",
+          "sha256": "f31dd8233125757daeae7163a665bf467f7530b82ab35e62ed8a5b681528955b",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        }
+      ],
+      "unavailable": [
+        "ms-python.vscode-pylance"
+      ]
+    },
+    {
+      "platform": "win32-x64",
+      "packages": [
+        {
+          "identifier": "meta.pyrefly",
+          "version": "1.5.0",
+          "target_platform": "win32-x64",
+          "download": "https://open-vsx.org/api/meta/pyrefly/win32-x64/1.5.0/file/meta.pyrefly-1.5.0@win32-x64.vsix",
+          "sha256": "c3984ddea795c051f3772ac8eed96201db4974cc0b4d1e945f332b22712cec30",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "ms-python.python",
+          "version": "2026.10.0",
+          "target_platform": "win32-x64",
+          "download": "https://open-vsx.org/api/ms-python/python/win32-x64/2026.10.0/file/ms-python.python-2026.10.0@win32-x64.vsix",
+          "sha256": "d09641352173dcc0b2cea8dfa6f3cc07232b9f46a5f9006aff79dc1df7a79168",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": [
+            "ms-python.vscode-pylance",
+            "ms-python.debugpy",
+            "ms-python.vscode-python-envs"
+          ]
+        },
+        {
+          "identifier": "ms-python.debugpy",
+          "version": "2026.6.0",
+          "target_platform": "win32-x64",
+          "download": "https://open-vsx.org/api/ms-python/debugpy/win32-x64/2026.6.0/file/ms-python.debugpy-2026.6.0@win32-x64.vsix",
+          "sha256": "f4a8ba033acc9a1e14bf53f124d8d0848318702bbb161f2a5e47ae3d3d756a67",
+          "license": "MIT",
+          "dependencies": [
+            "ms-python.python"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "ms-python.vscode-python-envs",
+          "version": "1.44.0",
+          "target_platform": "win32-x64",
+          "download": "https://open-vsx.org/api/ms-python/vscode-python-envs/win32-x64/1.44.0/file/ms-python.vscode-python-envs-1.44.0@win32-x64.vsix",
+          "sha256": "339c9579c4aee9bfaffdf2bb81706071f54729359bcccbc2f2d7244358a390a1",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "magicstack.magicpython",
+          "version": "1.1.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/magicstack/MagicPython/1.1.1/file/magicstack.MagicPython-1.1.1.vsix",
+          "sha256": "c86ee06a5262ea5cd56b08bc7c921b02f9dd6e50551b3e7ba26601e523bbab43",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "ericsia.pythonsnippets3",
+          "version": "3.3.18",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/EricSia/pythonsnippets3/3.3.18/file/EricSia.pythonsnippets3-3.3.18.vsix",
+          "sha256": "2e7f358648639620ee7f8cc58b9d0dd9c10ff6c250d0460940b9af2650169ece",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "redhat.java",
+          "version": "1.58.0",
+          "target_platform": "win32-x64",
+          "download": "https://open-vsx.org/api/redhat/java/win32-x64/1.58.0/file/redhat.java-1.58.0@win32-x64.vsix",
+          "sha256": "e23746b65468243ea54a7c7ad0a41ff4202196cf642cd9e6fa275234c33cdacd",
+          "license": "EPL-2.0",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-dependency",
+          "version": "0.27.7",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-dependency/0.27.7/file/vscjava.vscode-java-dependency-0.27.7.vsix",
+          "sha256": "da7c82e61e69f66dfe0ad66a3bb517772944ee065122b672ccf7de40dd3bb469",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-maven",
+          "version": "0.45.3",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-maven/0.45.3/file/vscjava.vscode-maven-0.45.3.vsix",
+          "sha256": "2d7b30676793604e0c140ab0e5cc5a649d6af2fd9e0b2797911f86a9164654b0",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-test",
+          "version": "0.47.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-test/0.47.0/file/vscjava.vscode-java-test-0.47.0.vsix",
+          "sha256": "0fba1ecd2913f40185a8a91c0e5f342418b67dbe0516d813e0ae6b514c1fff99",
+          "license": null,
+          "dependencies": [
+            "redhat.java",
+            "vscjava.vscode-java-debug"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-debug",
+          "version": "0.60.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-debug/0.60.0/file/vscjava.vscode-java-debug-0.60.0.vsix",
+          "sha256": "f09ebe358a7b08b3c17b21b8d8207b0649acad120eb6f1604dc4f15379f59d66",
+          "license": "SEE LICENSE IN LICENSE.txt",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-gradle",
+          "version": "3.18.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-gradle/3.18.0/file/vscjava.vscode-gradle-3.18.0.vsix",
+          "sha256": "a0466d8e44b873d2a4e83155d4b7b68d4ff7d989a618f2f54513ae9d7c686dfa",
+          "license": "SEE LICENSE IN LICENSE.md",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vscjava.vscode-java-pack",
+          "version": "0.31.2",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscjava/vscode-java-pack/0.31.2/file/vscjava.vscode-java-pack-0.31.2.vsix",
+          "sha256": "911168da03c2d416b83a77cea9e52e396c616e73d8e2b5a58ebf4dd508667cca",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": [
+            "redhat.java",
+            "vscjava.vscode-java-debug",
+            "vscjava.vscode-java-test",
+            "vscjava.vscode-maven",
+            "vscjava.vscode-gradle",
+            "vscjava.vscode-java-dependency"
+          ]
+        },
+        {
+          "identifier": "devsense.composer-php-vscode",
+          "version": "1.76.19579",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/devsense/composer-php-vscode/1.76.19579/file/devsense.composer-php-vscode-1.76.19579.vsix",
+          "sha256": "18da0b6efa4b0e957e13626bb02183a6064fd437a6af62881d83f4c9891edcd5",
+          "license": "LicenseRef-LICENSE",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "devsense.phptools-vscode",
+          "version": "1.76.19579",
+          "target_platform": "win32-x64",
+          "download": "https://open-vsx.org/api/devsense/phptools-vscode/win32-x64/1.76.19579/file/devsense.phptools-vscode-1.76.19579@win32-x64.vsix",
+          "sha256": "473e18f57e829a455db08efd8596a33e2193dec9b13028df9c3343459d39a0c5",
+          "license": "LicenseRef-DEVSENSE-EULA",
+          "dependencies": [],
+          "pack": [
+            "devsense.intelli-php-vscode",
+            "devsense.composer-php-vscode",
+            "devsense.profiler-php-vscode"
+          ]
+        },
+        {
+          "identifier": "devsense.intelli-php-vscode",
+          "version": "0.12.17700",
+          "target_platform": "win32-x64",
+          "download": "https://open-vsx.org/api/devsense/intelli-php-vscode/win32-x64/0.12.17700/file/devsense.intelli-php-vscode-0.12.17700@win32-x64.vsix",
+          "sha256": "90ab38ca8193739d1d04520f6bbe9c5ae515723a76374130eee7b94412d240b6",
+          "license": "LicenseRef-LICENSE",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "devsense.profiler-php-vscode",
+          "version": "1.76.19579",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/devsense/profiler-php-vscode/1.76.19579/file/devsense.profiler-php-vscode-1.76.19579.vsix",
+          "sha256": "56e8ae40999d74faaa2f8c12e51c569193d5a0d7e1f0d7ca0b4061679ac1b674",
+          "license": "LicenseRef-LICENSE",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "shopify.ruby-lsp",
+          "version": "0.10.8",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/Shopify/ruby-lsp/0.10.8/file/Shopify.ruby-lsp-0.10.8.vsix",
+          "sha256": "96f1133e7d4f51ec473d7d8d317ef890988d9c962cc44ee2c846d027575a030a",
+          "license": "MIT",
+          "dependencies": [
+            "vscode.git"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "vscode.git",
+          "version": "1.95.3",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscode/git/1.95.3/file/vscode.git-1.95.3.vsix",
+          "sha256": "44909b81d3266860f02733c08475ab5fc66c0c1d7259b3c1b164e783559d9291",
+          "license": "SEE LICENSE IN LICENSE-vscode.txt",
+          "dependencies": [
+            "vscode.git-base"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "vscode.git-base",
+          "version": "1.70.2",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/vscode/git-base/1.70.2/file/vscode.git-base-1.70.2.vsix",
+          "sha256": "75d16acd0c109a77f213d98bcf896c4e688dc8137e0962d677edeca31ba2e42c",
+          "license": "SEE LICENSE IN LICENSE-vscode.txt",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "golang.go",
+          "version": "0.58.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/golang/Go/0.58.0/file/golang.Go-0.58.0.vsix",
+          "sha256": "bc638d118041fe91c2b437c7bc478adac9e1b9525490ab39770f4bf10f58a78d",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "llvm-vs-code-extensions.vscode-clangd",
+          "version": "0.6.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/llvm-vs-code-extensions/vscode-clangd/0.6.0/file/llvm-vs-code-extensions.vscode-clangd-0.6.0.vsix",
+          "sha256": "32030694fa6c0ef438f4e4219f84677cd32f603c7faa4c71a283efc1f5b51751",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "vue.volar",
+          "version": "3.3.14",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/Vue/volar/3.3.14/file/Vue.volar-3.3.14.vsix",
+          "sha256": "7aa5abe7c5e5a86dcb5b027dcd651fdf965d4d38cc4159e1221cdaafffa32bc2",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "esbenp.prettier-vscode",
+          "version": "12.4.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/esbenp/prettier-vscode/12.4.0/file/esbenp.prettier-vscode-12.4.0.vsix",
+          "sha256": "fb730ea4306d09cdc0a3aaa9e9baae28058cc97a4fbfce8b056b377a0639a9fe",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "redhat.vscode-yaml",
+          "version": "2.0.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/redhat/vscode-yaml/2.0.0/file/redhat.vscode-yaml-2.0.0.vsix",
+          "sha256": "4bba62ccda962b720dcb0829e85cf4109c94e86653dcd39fd7500c3687ad8c60",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "rust-lang.rust-analyzer",
+          "version": "0.3.3130",
+          "target_platform": "win32-x64",
+          "download": "https://open-vsx.org/api/rust-lang/rust-analyzer/win32-x64/0.3.3130/file/rust-lang.rust-analyzer-0.3.3130@win32-x64.vsix",
+          "sha256": "64848ff848ef40710a38ef5653e57a77e218e4a48c22538aba40a07fe7cb7fc7",
+          "license": "MIT OR Apache-2.0",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "muhammad-sammy.csharp",
+          "version": "2.160.9-g01198ecc1f",
+          "target_platform": "win32-x64",
+          "download": "https://open-vsx.org/api/muhammad-sammy/csharp/win32-x64/2.160.9-g01198ecc1f/file/muhammad-sammy.csharp-2.160.9-g01198ecc1f@win32-x64.vsix",
+          "sha256": "3bbd669a6743ae438421296717303aaf6f1a77567ab2924864a116a275ff9d80",
+          "license": "SEE LICENSE IN RuntimeLicenses/license.txt",
+          "dependencies": [
+            "ms-dotnettools.vscode-dotnet-runtime"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "ms-dotnettools.vscode-dotnet-runtime",
+          "version": "3.2.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/ms-dotnettools/vscode-dotnet-runtime/3.2.0/file/ms-dotnettools.vscode-dotnet-runtime-3.2.0.vsix",
+          "sha256": "a4cff5409f66e3827ee2c6a727ae59382290a182a653ca0f9ac97c63536ee541",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "haskell.haskell",
+          "version": "2.8.3",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/haskell/haskell/2.8.3/file/haskell.haskell-2.8.3.vsix",
+          "sha256": "a7eed8cb4d2ec3097671c840ad7dd0a14c22711645e88cef6b04d8810b29f422",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": [
+            "haskell.language-haskell"
+          ]
+        },
+        {
+          "identifier": "haskell.language-haskell",
+          "version": "3.8.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/haskell/language-haskell/3.8.0/file/haskell.language-haskell-3.8.0.vsix",
+          "sha256": "c031af18a23e603c246d8295d228e7077f8dc163d902ec0b378329155dfb285b",
+          "license": "BSD-3-Clause",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "swiftlang.swift-vscode",
+          "version": "2.18.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/swiftlang/swift-vscode/2.18.1/file/swiftlang.swift-vscode-2.18.1.vsix",
+          "sha256": "49acaa70b66f291119f0af2f8f71e7c64aeb0cb09f71b2487d5d3589dbcdf05d",
+          "license": null,
+          "dependencies": [
+            "llvm-vs-code-extensions.lldb-dap"
+          ],
+          "pack": []
+        },
+        {
+          "identifier": "llvm-vs-code-extensions.lldb-dap",
+          "version": "0.4.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/llvm-vs-code-extensions/lldb-dap/0.4.1/file/llvm-vs-code-extensions.lldb-dap-0.4.1.vsix",
+          "sha256": "8ddacbe5f5f82176ea63019b2121e52f27ff3c31ff7f734f9aa653c9e07cf071",
+          "license": "Apache 2.0 License with LLVM exceptions",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "elmtooling.elm-ls-vscode",
+          "version": "2.10.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/Elmtooling/elm-ls-vscode/2.10.0/file/Elmtooling.elm-ls-vscode-2.10.0.vsix",
+          "sha256": "5448ecbe830bad22b45fac3f3a3a7d1233d7aeee65008ca6116702463e3f81e4",
+          "license": "MIT",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "gleam.gleam",
+          "version": "2.13.1",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/gleam/gleam/2.13.1/file/gleam.gleam-2.13.1.vsix",
+          "sha256": "f31dd8233125757daeae7163a665bf467f7530b82ab35e62ed8a5b681528955b",
+          "license": null,
+          "dependencies": [],
+          "pack": []
+        }
+      ],
+      "unavailable": [
+        "ms-python.vscode-pylance"
+      ]
+    }
+  ]
+}
