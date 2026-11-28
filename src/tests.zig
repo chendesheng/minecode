@@ -10,6 +10,7 @@ comptime {
     _ = @import("./vs/platform/terminal/test/node/terminalProfiles.test.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalEmulator.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalInstance.zig");
+    _ = @import("./vs/workbench/contrib/terminal/browser/terminalProcessExtHostProxy.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalGroup.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalService.zig");
     _ = @import("./vs/workbench/contrib/terminalContrib/suggest/browser/terminalSuggestAddon.zig");
