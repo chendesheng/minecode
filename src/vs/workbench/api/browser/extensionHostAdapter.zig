@@ -3011,7 +3011,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         const GalleryFixtureFile = struct { path: []const u8, contents: []const u8 };
 
-        fn verifyGalleryDiagnostic(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: []const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void) !void {
+        fn verifyGalleryWorkflow(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void) !void {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -3083,35 +3083,37 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     }
                 }
             };
-            var signal: DiagnosticEvent = .{ .allocator = allocator, .service = markers, .resource = resource, .expected = expected_diagnostic };
+            var signal: DiagnosticEvent = .{ .allocator = allocator, .service = markers, .resource = resource, .expected = expected_diagnostic orelse "" };
             const listener = try markers.on_marker_changed.listen(&signal, DiagnosticEvent.changed);
             defer markers.on_marker_changed.unlisten(listener);
             const host = try Extensions.initWithProposalPolicy(allocator, io, workbench.extensionHostServices(), extension_paths, profile, "host/dist", policy);
             defer host.deinit();
-            const deadline = time_compat.milliTimestamp(io) + 30_000;
-            while (!signal.found and time_compat.milliTimestamp(io) < deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-                time_compat.sleepMillis(io, 10);
-            }
-            if (!signal.found) {
-                std.log.warn("Gallery {s}: completion provider registered = {}", .{ id, workbench.language_features.?.completion_provider.has(model) });
-                const actual = try markers.read(allocator, .{ .resource = resource });
-                defer allocator.free(actual);
-                for (actual) |marker| std.log.warn("Gallery {s} diagnostic: {s}", .{ id, marker.message });
-                for (host.services.output_service.channels.items) |channel| {
-                    if (std.ascii.findIgnoreCase(channel.descriptor.id, id) == null) continue;
-                    channel.model.update(.Append, null) catch continue;
-                    if (channel.model.content.len > 0) std.log.warn("Gallery {s} output ({s}): {s}", .{ id, channel.descriptor.id, channel.model.content[0..@min(channel.model.content.len, 16384)] });
+            if (expected_diagnostic != null) {
+                const deadline = time_compat.milliTimestamp(io) + 30_000;
+                while (!signal.found and time_compat.milliTimestamp(io) < deadline) {
+                    _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
                 }
+                if (!signal.found) {
+                    std.log.warn("Gallery {s}: completion provider registered = {}", .{ id, workbench.language_features.?.completion_provider.has(model) });
+                    const actual = try markers.read(allocator, .{ .resource = resource });
+                    defer allocator.free(actual);
+                    for (actual) |marker| std.log.warn("Gallery {s} diagnostic: {s}", .{ id, marker.message });
+                    for (host.services.output_service.channels.items) |channel| {
+                        if (std.ascii.findIgnoreCase(channel.descriptor.id, id) == null) continue;
+                        channel.model.update(.Append, null) catch continue;
+                        if (channel.model.content.len > 0) std.log.warn("Gallery {s} output ({s}): {s}", .{ id, channel.descriptor.id, channel.model.content[0..@min(channel.model.content.len, 16384)] });
+                    }
+                }
+                try std.testing.expect(signal.found);
+                try std.testing.expect(workbench.language_features.?.completion_provider.has(model));
             }
-            try std.testing.expect(signal.found);
-            try std.testing.expect(workbench.language_features.?.completion_provider.has(model));
             if (additional_check) |check| try check(host, workbench);
         }
 
         test "Gallery workflow: YAML extension publishes a real syntax diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryDiagnostic("redhat.vscode-yaml", "example.yaml", "name: [one, two\n", "Flow sequence", "{}", .{}, &.{}, null);
+            try verifyGalleryWorkflow("redhat.vscode-yaml", "example.yaml", "name: [one, two\n", "Flow sequence", "{}", .{}, &.{}, null);
         }
 
         test "Gallery workflow: Pyrefly bundled server publishes a real Python type diagnostic" {
@@ -3119,19 +3121,71 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // The actual package requests an experimental hover API.
             // Explicitly grant the declared known proposal for this fixture,
             // but this test qualifies type diagnostics, not verbose hovers.
-            try verifyGalleryDiagnostic("meta.pyrefly", "example.py", "def f() -> int:\n    return 'bad'\n", "is not assignable to declared return type", "{\"pyrefly.pyreflyExecutable\":\"bundled\",\"python.pyrefly.typeCheckingMode\":\"strict\",\"python.pyrefly.displayTypeErrors\":\"force-on\"}", .{ .enabled_extensions = &.{"meta.pyrefly"} }, &.{}, null);
+            try verifyGalleryWorkflow("meta.pyrefly", "example.py", "def f() -> int:\n    return 'bad'\n", "is not assignable to declared return type", "{\"pyrefly.pyreflyExecutable\":\"bundled\",\"python.pyrefly.typeCheckingMode\":\"strict\",\"python.pyrefly.displayTypeErrors\":\"force-on\"}", .{ .enabled_extensions = &.{"meta.pyrefly"} }, &.{}, null);
+        }
+
+        fn verifyPythonTests(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const service = &wb.testing_service;
+            const discovery_deadline = time_compat.milliTimestamp(io) + 45_000;
+            var opened = false;
+            var pass_id: ?[]u8 = null;
+            var fail_id: ?[]u8 = null;
+            const a = std.testing.allocator;
+            defer if (pass_id) |id| a.free(id);
+            defer if (fail_id) |id| a.free(id);
+            while (time_compat.milliTimestamp(io) < discovery_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!opened and service.controllers.count() > 0) {
+                    opened = try wb.showActivityById("workbench.view.extension.test");
+                    if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                for (service.collection.items.values()) |item| {
+                    if (pass_id == null and std.mem.eql(u8, item.label, "test_pass")) pass_id = try a.dupe(u8, item.id);
+                    if (fail_id == null and std.mem.eql(u8, item.label, "test_fail")) fail_id = try a.dupe(u8, item.id);
+                }
+                if (opened and pass_id != null and fail_id != null and service.profiles.profiles.items.len > 0) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (pass_id == null or fail_id == null) {
+                std.log.warn("Python discovery: {d} controllers, {d} items, {d} profiles", .{ service.controllers.count(), service.collection.items.count(), service.profiles.profiles.items.len });
+                for (service.collection.items.values()) |item| std.log.warn("Python discovered test: {s}", .{item.label});
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "python") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    if (channel.model.content.len > 0) std.log.warn("Python output ({s}): {s}", .{ channel.descriptor.id, channel.model.content[0..@min(channel.model.content.len, 16384)] });
+                }
+            }
+            try std.testing.expect(opened);
+            try std.testing.expect(pass_id != null and fail_id != null);
+            try std.testing.expect(service.profiles.profiles.items.len > 0);
+            try wb.commands.execute("testing.runAll");
+            const run_deadline = time_compat.milliTimestamp(io) + 45_000;
+            while (time_compat.milliTimestamp(io) < run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() > 0 and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            try std.testing.expectEqual(State.passed, service.results.stateById(pass_id.?));
+            try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
+        }
+
+        test "Gallery workflow: Python discovers and executes real unittest tests" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("ms-python.python", "test_probe.py", "import unittest\n\nclass Probe(unittest.TestCase):\n    def test_pass(self):\n        self.assertEqual(1, 1)\n    def test_fail(self):\n        self.assertEqual(1, 2)\n", null, "{\"python.defaultInterpreterPath\":\"python\",\"python.testing.unittestEnabled\":true,\"python.testing.pytestEnabled\":false,\"python.useEnvironmentsExtension\":true}", .{ .enabled_extensions = &.{ "ms-python.python", "ms-python.vscode-python-envs" } }, &.{}, verifyPythonTests);
         }
 
         test "Gallery workflow: Gleam language server publishes a real type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryDiagnostic("gleam.gleam", "src/gallery_probe.gleam", "pub fn main() -> Int { \"bad\" }\n", "Type mismatch", "{}", .{}, &.{
+            try verifyGalleryWorkflow("gleam.gleam", "src/gallery_probe.gleam", "pub fn main() -> Int { \"bad\" }\n", "Type mismatch", "{}", .{}, &.{
                 .{ .path = "gleam.toml", .contents = "name = \"gallery_probe\"\nversion = \"1.0.0\"\ntarget = \"javascript\"\n" },
             }, null);
         }
 
         test "Gallery workflow: Elm language server checks an actual Elm project" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryDiagnostic("Elmtooling.elm-ls-vscode", "src/Main.elm", "module Main exposing (value)\n\nvalue : Int\nvalue = \"bad\"\n", "Type mismatch error.", "{\"elmLS.skipInstallPackageConfirmation\":true}", .{}, &.{
+            try verifyGalleryWorkflow("Elmtooling.elm-ls-vscode", "src/Main.elm", "module Main exposing (value)\n\nvalue : Int\nvalue = \"bad\"\n", "Type mismatch error.", "{\"elmLS.skipInstallPackageConfirmation\":true}", .{}, &.{
                 .{ .path = "elm.json", .contents = "{\"type\":\"application\",\"source-directories\":[\"src\"],\"elm-version\":\"0.19.2\",\"dependencies\":{\"direct\":{\"elm/core\":\"1.0.5\",\"elm/json\":\"1.1.3\"},\"indirect\":{}},\"test-dependencies\":{\"direct\":{},\"indirect\":{}}}" },
             }, null);
         }
@@ -3176,28 +3230,28 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Gallery workflow: Clangd language server publishes a real C++ diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryDiagnostic("llvm-vs-code-extensions.vscode-clangd", "src/main.cpp", "int main() { return unknown_symbol; }\n", "undeclared identifier", "{\"clangd.path\":\"clangd\",\"clangd.checkUpdates\":false}", .{}, &.{
+            try verifyGalleryWorkflow("llvm-vs-code-extensions.vscode-clangd", "src/main.cpp", "int main() { return unknown_symbol; }\n", "undeclared identifier", "{\"clangd.path\":\"clangd\",\"clangd.checkUpdates\":false}", .{}, &.{
                 .{ .path = "compile_flags.txt", .contents = "-std=c++17\n" },
             }, verifyClangdViews);
         }
 
         test "Gallery workflow: Go extension publishes a real gopls type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryDiagnostic("golang.Go", "main.go", "package main\nfunc answer() int { return \"bad\" }\nfunc main() {}\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\"}", .{}, &.{
+            try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nfunc answer() int { return \"bad\" }\nfunc main() {}\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\"}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
             }, null);
         }
 
         test "Gallery workflow: Haskell extension publishes a real GHC type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryDiagnostic("haskell.haskell", "Main.hs", "module Main where\nanswer :: Int\nanswer = \"bad\"\nmain :: IO ()\nmain = print answer\n", "Couldn't match", "{\"haskell.manageHLS\":\"PATH\",\"haskell.serverExecutablePath\":\"haskell-language-server-wrapper\"}", .{}, &.{
+            try verifyGalleryWorkflow("haskell.haskell", "Main.hs", "module Main where\nanswer :: Int\nanswer = \"bad\"\nmain :: IO ()\nmain = print answer\n", "Couldn't match", "{\"haskell.manageHLS\":\"PATH\",\"haskell.serverExecutablePath\":\"haskell-language-server-wrapper\"}", .{}, &.{
                 .{ .path = "hie.yaml", .contents = "cradle:\n  direct:\n    arguments: [Main.hs]\n" },
             }, null);
         }
 
         test "Gallery workflow: Rust Analyzer reports a real Cargo type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryDiagnostic("rust-lang.rust-analyzer", "src/lib.rs", "pub fn answer() -> i32 { \"bad\" }\n", "expected i32", "{}", .{}, &.{
+            try verifyGalleryWorkflow("rust-lang.rust-analyzer", "src/lib.rs", "pub fn answer() -> i32 { \"bad\" }\n", "expected i32", "{}", .{}, &.{
                 .{ .path = "Cargo.toml", .contents = "[package]\nname = \"gallery_probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n" },
             }, null);
         }
@@ -3229,7 +3283,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Gallery workflow: Swift extension diagnoses a SwiftPM project through SourceKit-LSP" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryDiagnostic("swiftlang.swift-vscode", "Sources/GalleryProbe/Probe.swift", "public func answer() -> Int { return \"bad\" }\n", "Cannot convert return expression", "{}", .{}, &.{
+            try verifyGalleryWorkflow("swiftlang.swift-vscode", "Sources/GalleryProbe/Probe.swift", "public func answer() -> Int { return \"bad\" }\n", "Cannot convert return expression", "{}", .{}, &.{
                 .{ .path = "Package.swift", .contents = "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"GalleryProbe\", targets: [.target(name: \"GalleryProbe\")])\n" },
             }, verifySwiftPackageTasks);
         }
