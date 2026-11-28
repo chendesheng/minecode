@@ -208,8 +208,25 @@ jobs:
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
         with:
           dotnet-version: '10.0.100'
+      - name: Provision PHP 8.4 for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_php_toolchain
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - name: Provision checksum-verified Composer PHAR
+        if: ${{ !cancelled() && steps.gallery_php_toolchain.outcome == 'success' }}
+        id: gallery_composer_toolchain
+        shell: pwsh
+        run: |
+          $phar = Join-Path $env:RUNNER_TEMP 'composer-2.11.3.phar'
+          Invoke-WebRequest 'https://getcomposer.org/download/2.11.3/composer.phar' -OutFile $phar
+          if ((Get-FileHash $phar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec') { throw 'Composer checksum mismatch' }
+          "MINECODE_GALLERY_COMPOSER_PHAR=$phar" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          php $phar --version
       - name: Test locked Open VSX packages and implemented workflows
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' && steps.gallery_composer_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
         run: zig build test-gallery-extensions --summary all
