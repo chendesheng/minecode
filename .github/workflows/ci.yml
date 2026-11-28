@@ -74,6 +74,10 @@ jobs:
         # esbuild and the pinned node-pty prebuilds do not need native
         # install scripts; the integration-asset check loads node-pty.
         run: npm ci --ignore-scripts
+      - name: Build the pinned Git native file-copy dependency (macOS)
+        if: runner.os == 'macOS'
+        working-directory: host
+        run: npm exec --yes --package=node-gyp@12.2.0 -- node-gyp rebuild --directory node_modules/@vscode/fs-copyfile
       - name: Bundle the JSON language server
         working-directory: host
         run: npm run build:json
@@ -99,13 +103,19 @@ jobs:
             'dist/extensions/emmet/dist/node/emmetNodeMain.js',
             'dist/extensions/configuration-editing/dist/configurationEditingMain.js',
             'dist/extensions/extension-editing/dist/extensionEditingMain.js',
-            'dist/extensions/merge-conflict/dist/mergeConflictMain.js'
+            'dist/extensions/merge-conflict/dist/mergeConflictMain.js',
+            'dist/extensions/git/dist/main.js',
+            'dist/extensions/git/dist/askpass-main.js',
+            'dist/extensions/git/dist/git-editor-main.js',
+            'dist/extensions/git-base/dist/extension.js'
           )
           foreach ($asset in $requiredAssets) {
             if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Integration test asset missing: $asset" }
           }
           node -e "if (typeof require('./dist/node_modules/node-pty').spawn !== 'function') process.exit(1)"
           if ($LASTEXITCODE -ne 0) { throw "Pinned native node-pty module failed to load" }
+          node -e "import('@vscode/fs-copyfile').then(m => { if (typeof m.cp !== 'function') process.exit(1) })"
+          if ($LASTEXITCODE -ne 0) { throw "Pinned Git native file-copy dependency failed to load" }
       - name: Test extension-host and language-server interoperability
         timeout-minutes: 20
         shell: pwsh
