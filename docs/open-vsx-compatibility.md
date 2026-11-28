@@ -224,13 +224,13 @@ with separate application and library projects. It has passed the type error,
 completion result, visible hover and signature hint, cross-project definition,
 rename edits in both documents, formatting, metadata-as-source navigation,
 semantic highlighting with the contributed C# theme, rendered parameter inlay
-hints, reference CodeLens selection and the references view, solution selection
+hints, reference CodeLens selection and the references view, solution selection,
 the extension's restore command, and a real quick fix adding a missing
 `using System.Collections.Generic;` import. Roslyn's own test runner has also built
 and executed a real xUnit project, returning one passing and one failing test
 when invoked at their respective editor cursor positions. Both dirty source
-files were saved before the run. The deterministic Node fixture also verifies public reference commands with cross-file UTF-16
-ranges and awaited `workspace.saveAll(false)` of multiple dirty editors,
+files were saved before the run. The deterministic Node fixture also verifies
+public reference commands with cross-file UTF-16 ranges and awaited `workspace.saveAll(false)` of multiple dirty editors,
 including the real save participant.
 
 For a user's existing project (rather than the disposable CI solution), an
@@ -256,9 +256,8 @@ The same generated build task was then run with an intentional compiler type
 error: the real `$msCompile` matcher published `CS0029` against `Program.cs`
 and cleared the diagnostic after a repaired build. Additional provider/UI
 paths, other task matchers and dependency resolution, and native Linux/Windows
-still require qualification. The C#
-package's non-debug test command
-uses Roslyn's own test runner/output rather than a VS Code TestController.
+still require qualification. The C# package's non-debug test command uses
+Roslyn's own test runner/output rather than a VS Code TestController.
 Interactive debugging is not part of this qualification.
 
 #### 22. [haskell.haskell](https://open-vsx.org/extension/haskell/haskell) — Haskell, 2.8.3

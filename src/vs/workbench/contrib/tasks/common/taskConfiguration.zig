@@ -1,8 +1,9 @@
 // Port of the workspace custom-task configuration subset of
 // `src/vs/workbench/contrib/tasks/common/taskConfiguration.ts`.
 // Version 2.0 process/shell tasks, workspace variables and OS overrides feed
-// the existing task DTO and terminal system. Dependency/interactive variable
-// resolution, legacy configurations and problem matcher collection remain gaps.
+// the existing task DTO and terminal system. Built-in matcher names flow to
+// the problem collector; dependency/interactive variable resolution, legacy
+// configurations and declarative custom matchers remain gaps.
 const std = @import("std");
 const tasks = @import("tasks.zig");
 const jsonc = @import("../../../../platform/configuration/common/configurationModels.zig");
