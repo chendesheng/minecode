@@ -205,6 +205,13 @@ pub const ViewPaneContainer = struct {
         self.updateTitleArea();
     }
 
+    pub fn setPaneTitle(self: *ViewPaneContainer, id: []const u8, title: []const u8) void {
+        const index = self.paneIndex(id) orelse return;
+        self.panes.items[index].title = title;
+        self.headers.items[index].title = title;
+        self.updateTitleArea();
+    }
+
     /// The caller deregisters the descriptor before releasing the pane owner.
     /// Drop all retained interaction references synchronously.
     pub fn removePane(self: *ViewPaneContainer, id: []const u8) void {
