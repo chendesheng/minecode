@@ -17,8 +17,10 @@
 //! `immutable`, `max-age`, `max-stale`, `min-fresh` and `stale-while-revalidate`
 //! are parsed; the request directives that apply to serving are honored.
 //!
-//! The cache is only touched from the window thread. The fetch callback runs on
-//! the worker and receives the conditional request headers.
+//! Cache metadata is protected by a mutex so the same cache can serve window
+//! fibers and platform worker threads; the mutex is never held across the
+//! network fetch. The fetch callback runs on the worker and receives the
+//! conditional request headers.
 
 const std = @import("std");
 const Io = std.Io;
@@ -574,6 +576,7 @@ pub const Cache = struct {
     /// Least-recently-used first.
     order: std.ArrayListUnmanaged(*Entry) = .empty,
     salt: [32]u8 = @splat(0),
+    lock_state: std.atomic.Mutex = .unlocked,
 
     pub fn init(allocator: Allocator, max_bytes: usize, io: Io) !*Cache {
         const self = try allocator.create(Cache);
@@ -592,6 +595,14 @@ pub const Cache = struct {
         self.buckets.deinit(self.allocator);
         self.order.deinit(self.allocator);
         self.allocator.destroy(self);
+    }
+
+    fn lock(self: *Cache) void {
+        while (!self.lock_state.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    fn unlock(self: *Cache) void {
+        self.lock_state.unlock();
     }
 
     pub fn clear(self: *Cache) void {
@@ -623,68 +634,98 @@ pub const Cache = struct {
         defer scratch.deinit();
         const scratch_alloc = scratch.allocator();
 
-        if (self.findEntry(key, request_headers, now_ms, scratch_alloc)) |entry| {
-            switch (reuseDecision(entry.status, &entry.headers, request_headers, entry.response_ms, now_ms)) {
-                .use => return self.copyResponse(caller, entry, now_ms),
-                .validate => {
-                    var conditionals: std.ArrayListUnmanaged(Header) = .empty;
-                    defer conditionals.deinit(scratch_alloc);
-                    try conditionals.appendSlice(scratch_alloc, request_headers);
-                    const had_etag = hasHeader(request_headers, "if-none-match");
-                    const had_modified = hasHeader(request_headers, "if-modified-since");
-                    // Copy the validators before suspending on the fetch: other
-                    // window fibers can evict or replace the entry in the
-                    // meantime, so the entry pointer is not used after this.
-                    if (!had_etag) {
-                        if (entry.headers.get("etag")) |etag| {
-                            try conditionals.append(scratch_alloc, .{
-                                .name = "If-None-Match",
-                                .value = try scratch_alloc.dupe(u8, etag),
-                            });
+        var conditionals: std.ArrayListUnmanaged(Header) = .empty;
+        var decision: ReuseDecision = .miss;
+        var cached_response: ?Response = null;
+        {
+            self.lock();
+            defer self.unlock();
+            if (self.findEntry(key, request_headers, now_ms, scratch_alloc)) |entry| {
+                decision = reuseDecision(entry.status, &entry.headers, request_headers, entry.response_ms, now_ms);
+                switch (decision) {
+                    .use => cached_response = try self.copyResponse(caller, entry, now_ms),
+                    .validate => {
+                        try conditionals.appendSlice(scratch_alloc, request_headers);
+                        const had_etag = hasHeader(request_headers, "if-none-match");
+                        const had_modified = hasHeader(request_headers, "if-modified-since");
+                        // Copy the validators before suspending: another
+                        // thread (or window fiber) can evict or replace the
+                        // entry while the fetch is in flight.
+                        if (!had_etag) {
+                            if (entry.headers.get("etag")) |etag| {
+                                try conditionals.append(scratch_alloc, .{
+                                    .name = "If-None-Match",
+                                    .value = try scratch_alloc.dupe(u8, etag),
+                                });
+                            }
                         }
-                    }
-                    if (!had_modified) {
-                        if (entry.headers.get("last-modified")) |modified| {
-                            try conditionals.append(scratch_alloc, .{
-                                .name = "If-Modified-Since",
-                                .value = try scratch_alloc.dupe(u8, modified),
-                            });
+                        if (!had_modified) {
+                            if (entry.headers.get("last-modified")) |modified| {
+                                try conditionals.append(scratch_alloc, .{
+                                    .name = "If-Modified-Since",
+                                    .value = try scratch_alloc.dupe(u8, modified),
+                                });
+                            }
                         }
-                    }
-                    const response = try callFetch(impl, caller, io, .{ .url = url, .headers = conditionals.items });
-                    if (response.status == 304) {
-                        if (self.findEntry(key, request_headers, now_ms, scratch_alloc)) |current| {
-                            var updated = response;
-                            updateHeadersAfterRevalidation(&current.headers, &updated.headers);
-                            current.response_ms = now_ms;
-                            self.accountEntry(current);
-                            updated.deinit(caller);
-                            return self.copyResponse(caller, current, now_ms);
-                        }
-                        // The stored response disappeared while the conditional
-                        // request was in flight. Ask for the full body again.
-                        var retry = try callFetch(impl, caller, io, .{ .url = url, .headers = request_headers });
-                        self.maybeStore(key, request_headers, &retry, now_ms) catch {};
-                        return retry;
-                    }
-                    self.maybeStore(key, request_headers, &response, now_ms) catch {};
-                    return response;
-                },
-                .miss => {},
+                    },
+                    .miss => {},
+                }
             }
         }
+        if (cached_response) |response| return response;
 
-        const response = try callFetch(impl, caller, io, .{ .url = url, .headers = request_headers });
-        self.maybeStore(key, request_headers, &response, now_ms) catch {};
+        if (decision == .validate) {
+            var response = try callFetch(impl, caller, io, .{ .url = url, .headers = conditionals.items });
+            if (response.status == 304) {
+                var result: ?Response = null;
+                {
+                    self.lock();
+                    defer self.unlock();
+                    if (self.findEntry(key, request_headers, now_ms, scratch_alloc)) |current| {
+                        updateHeadersAfterRevalidation(&current.headers, &response.headers);
+                        current.response_ms = now_ms;
+                        self.accountEntry(current);
+                        result = try self.copyResponse(caller, current, now_ms);
+                    }
+                }
+                response.deinit(caller);
+                if (result) |value| return value;
+                // The stored response disappeared while the conditional
+                // request was in flight. Ask for the full body again.
+                var retry = try callFetch(impl, caller, io, .{ .url = url, .headers = request_headers });
+                {
+                    self.lock();
+                    defer self.unlock();
+                    self.maybeStore(key, request_headers, &retry, now_ms) catch {};
+                }
+                return retry;
+            }
+            {
+                self.lock();
+                defer self.unlock();
+                self.maybeStore(key, request_headers, &response, now_ms) catch {};
+            }
+            return response;
+        }
+
+        var response = try callFetch(impl, caller, io, .{ .url = url, .headers = request_headers });
+        {
+            self.lock();
+            defer self.unlock();
+            self.maybeStore(key, request_headers, &response, now_ms) catch {};
+        }
         return response;
     }
 
     pub fn invalidate(self: *Cache, url: []const u8) void {
+        self.lock();
+        defer self.unlock();
         const key = stripFragment(url);
-        if (self.buckets.get(key)) |bucket| {
-            while (bucket.entries.items.len > 0) {
-                self.removeEntry(bucket.entries.items[bucket.entries.items.len - 1]);
-            }
+        // Re-fetch the bucket after each removal: `removeEntry` frees the
+        // bucket once its last variant is gone.
+        while (self.buckets.get(key)) |bucket| {
+            if (bucket.entries.items.len == 0) break;
+            self.removeEntry(bucket.entries.items[bucket.entries.items.len - 1]);
         }
     }
 
