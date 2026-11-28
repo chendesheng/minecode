@@ -633,8 +633,14 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeWindow });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadExtensionService)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeExtensionService });
-            } else {
-                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invoke });
+            } else if (nid == protocol.MainThreadClipboard.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeClipboard });
+            } else if (nid == protocol.MainThreadMessageService.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeMessages });
+            } else if (nid == protocol.MainThreadWorkspace.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeWorkspace });
+            } else if (nid == protocol.MainThreadLanguageModelTools.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeToolInventory });
             }
         }
     }
@@ -1880,44 +1886,48 @@ pub const Extensions = struct {
         try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace), "$acceptWorkspaceData", &.{.{ .json = data }});
     }
 
-    fn invoke(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
-        if (std.mem.eql(u8, method, "$writeText")) {
-            const self: *Extensions = @ptrCast(@alignCast(context));
-            if (args.len != 1 or args[0] != .json or args[0].json != .string) return error.InvalidClipboardText;
-            const value = args[0].json.string;
-            const output = std.Io.File.stdout();
-            if (!try output.isTty(self.io)) return error.TerminalClipboardUnavailable;
-            const encoder = std.base64.standard.Encoder;
-            const prefix = "\x1b]52;c;";
-            const size = encoder.calcSize(value.len);
-            const sequence = try arena.alloc(u8, prefix.len + size + 1);
-            @memcpy(sequence[0..prefix.len], prefix);
-            _ = encoder.encode(sequence[prefix.len..][0..size], value);
-            sequence[sequence.len - 1] = 7;
-            try output.writeStreamingAll(self.io, sequence);
-            return .empty;
-        }
-        if (std.mem.eql(u8, method, "$showMessage")) {
-            const self: *Extensions = @ptrCast(@alignCast(context));
-            self.requestRender();
-            return self.message_service.showMessage(args);
-        }
+    fn invokeClipboard(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        if (!std.mem.eql(u8, method, "$writeText")) return rpc.unsupportedActorReply(protocol.MainThreadClipboard.nid, method, arena);
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (args.len != 1 or args[0] != .json or args[0].json != .string) return error.InvalidClipboardText;
+        const value = args[0].json.string;
+        const output = std.Io.File.stdout();
+        if (!try output.isTty(self.io)) return error.TerminalClipboardUnavailable;
+        const encoder = std.base64.standard.Encoder;
+        const prefix = "\x1b]52;c;";
+        const size = encoder.calcSize(value.len);
+        const sequence = try arena.alloc(u8, prefix.len + size + 1);
+        @memcpy(sequence[0..prefix.len], prefix);
+        _ = encoder.encode(sequence[prefix.len..][0..size], value);
+        sequence[sequence.len - 1] = 7;
+        try output.writeStreamingAll(self.io, sequence);
+        return .empty;
+    }
+
+    fn invokeMessages(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        if (!std.mem.eql(u8, method, "$showMessage")) return rpc.unsupportedActorReply(protocol.MainThreadMessageService.nid, method, arena);
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        self.requestRender();
+        return self.message_service.showMessage(args);
+    }
+
+    fn invokeWorkspace(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
         if (std.mem.eql(u8, method, "$checkExists")) {
-            const self: *Extensions = @ptrCast(@alignCast(context));
             const exists = try @import("mainThreadWorkspace.zig").checkExists(self.io, self.allocator, arena, args, token);
             return .{ .json = .{ .bool = exists } };
         }
         if (std.mem.eql(u8, method, "$startFileSearch")) {
-            const self: *Extensions = @ptrCast(@alignCast(context));
             return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, self.services.workspace_folder_path(self.services.common.context), args) };
         }
-        if (std.mem.eql(u8, method, "$getTools")) {
-            return .{ .json = .{ .array = std.json.Array.init(arena) } };
-        }
-        if (std.mem.eql(u8, method, "$ensureActivation")) {
-            return .{ .json = .{ .bool = true } };
-        }
-        return .empty;
+        return rpc.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
+    }
+
+    fn invokeToolInventory(_: *anyopaque, method: []const u8, _: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        // Minecode exposes no language model tools. An empty inventory is
+        // accurate, but an invocation or registration is not implemented.
+        if (std.mem.eql(u8, method, "$getTools")) return .{ .json = .{ .array = std.json.Array.init(arena) } };
+        return rpc.unsupportedActorReply(protocol.MainThreadLanguageModelTools.nid, method, arena);
     }
 
     fn applyType(self: *Extensions, arena: Allocator, editor: *Editor, text: []const u8) !void {

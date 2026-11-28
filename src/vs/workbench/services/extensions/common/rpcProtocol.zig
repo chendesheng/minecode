@@ -14,6 +14,7 @@ const time_compat = @import("../../../../base/common/timeCompat.zig");
 const Allocator = std.mem.Allocator;
 const cancellation = @import("../../../../base/common/cancellation.zig");
 const proxyIdentifier = @import("proxyIdentifier.zig");
+const protocol = @import("../../../api/common/extHost.protocol.zig");
 
 pub const MessageType = enum(u8) {
     request_json_args = 1,
@@ -60,6 +61,21 @@ pub const HandlerReply = union(enum) {
     buffer: []const u8,
     err: HandlerError,
 };
+
+/// The generated protocol distinguishes requests that have a return value
+/// from void notifications. Log both by actor and method, but reject only
+/// requests: the upstream host does not consume notification results.
+pub fn unsupportedActorReply(nid: u8, method: []const u8, arena: Allocator) HandlerReply {
+    const actor = proxyIdentifier.getStringIdentifierForProxy(nid);
+    std.log.warn("Unimplemented extension host RPC: {s}.{s} (actor {d})", .{ actor, method, nid });
+    if (protocol.methodFor(nid, method)) |definition| {
+        if (definition.kind == .notification) return .empty;
+    }
+    return .{ .err = .{
+        .name = "Unsupported",
+        .message = std.fmt.allocPrint(arena, "{s}.{s} is not implemented", .{ actor, method }) catch "Extension host RPC is not implemented",
+    } };
+}
 
 pub const Reply = union(enum) {
     json: std.json.Value,
@@ -413,12 +429,9 @@ pub const RpcProtocol = struct {
         const token = if (with_cancellation) self.createCancelHandler(request_id) catch null else null;
 
         var reply: HandlerReply = .empty;
-        const actor = self.actors[nid];
+        const actor = if (nid < self.actors.len) self.actors[nid] else null;
         if (actor == null) {
-            reply = .{ .err = .{
-                .name = "Error",
-                .message = "Unknown actor",
-            } };
+            reply = unsupportedActorReply(nid, method, arena.allocator());
         } else {
             reply = actor.?.invoke(actor.?.context, method, args, token, arena.allocator()) catch |err| .{ .err = .{
                 .name = @errorName(err),
