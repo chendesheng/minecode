@@ -336,7 +336,12 @@ parts.push('');
 parts.push('const std = @import("std");');
 parts.push('');
 
-const out = parts.join('\n');
+// Emit Zig's canonical indentation and empty-array spelling so the
+// checked-in protocol is reproducible and passes zig fmt --check.
+const out = parts.join('\n')
+	.replace(/\t/g, '    ')
+	.replace(/\n\n\n/g, '\n\n')
+	.replace(/pub const methods = \[_\]Method\{\n    \};/g, 'pub const methods = [_]Method{};');
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'extHost.protocol.zig'), out);
 
