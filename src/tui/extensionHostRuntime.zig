@@ -14,6 +14,7 @@ pub const ExtensionHostRuntime = struct {
     host: *?*Extensions,
     user_data_dir: []const u8,
     runtime_dir: []const u8,
+    proposal_policy: @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ProposalPolicy = .{},
     description_listener: ?SignalSubscription = null,
     reconcile_task: dispatch.Task = .{},
     pending_snapshot: ?abstract.RuntimeInventory = null,
@@ -97,7 +98,7 @@ pub const ExtensionHostRuntime = struct {
         try self.service.setRuntimeStatusService(null);
         if (self.host.*) |host| host.deinit();
         self.host.* = null;
-        if (paths.len > 0) self.host.* = try Extensions.init(allocator, io, self.workbench.extensionHostServices(), paths, self.user_data_dir, self.runtime_dir);
+        if (paths.len > 0) self.host.* = try Extensions.initWithProposalPolicy(allocator, io, self.workbench.extensionHostServices(), paths, self.user_data_dir, self.runtime_dir, self.proposal_policy);
         try self.service.setRuntimeStatusService(if (self.host.*) |host| host.interface() else null);
         self.workbench.requestFrame();
     }

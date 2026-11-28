@@ -12,6 +12,7 @@ pub const ExtensionPath = struct {
     path: []const u8,
     is_builtin: bool = false,
     is_under_development: bool = false,
+    explicit_proposed_api: bool = false,
 };
 
 const scanner = @import("../../../../platform/extensionManagement/common/extensionsScannerService.zig");
@@ -85,6 +86,7 @@ pub fn readExtensions(
         var description = try manager.readExtensionDescription(allocator, io, absolute_path);
         description.is_builtin = entry.is_builtin;
         description.is_under_development = entry.is_under_development;
+        description.explicit_proposed_api = entry.explicit_proposed_api;
         errdefer description.deinit(allocator);
         try descriptions.append(description);
     }
@@ -261,7 +263,7 @@ pub const DescriptionDelta = struct {
     }
 
     fn equivalent(left: manager.ExtensionDescription, right: manager.ExtensionDescription) bool {
-        return std.ascii.eqlIgnoreCase(left.identifier, right.identifier) and std.mem.eql(u8, left.path, right.path) and std.mem.eql(u8, version(left), version(right));
+        return std.ascii.eqlIgnoreCase(left.identifier, right.identifier) and std.mem.eql(u8, left.path, right.path) and std.mem.eql(u8, version(left), version(right)) and left.explicit_proposed_api == right.explicit_proposed_api;
     }
 
     fn supportsDelta(description: manager.ExtensionDescription) bool {

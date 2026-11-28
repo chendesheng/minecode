@@ -127,6 +127,8 @@ pub const Extensions = struct {
     descriptions: []manager.ExtensionDescription,
     extension_ptrs: []const *const manager.ExtensionDescription,
     user_data_dir: []u8,
+    proposal_policy: manager.ProposalPolicy,
+    product_config: ?std.json.Parsed(std.json.Value) = null,
     active: ?ActiveDocument = null,
     decoration_count: usize = 0,
     activated: bool = false,
@@ -210,10 +212,14 @@ pub const Extensions = struct {
         user_data_dir: []const u8,
         runtime_dir: []const u8,
     ) !*Extensions {
+        return initWithProposalPolicy(allocator, io, services, extension_paths, user_data_dir, runtime_dir, .{});
+    }
+
+    pub fn initWithProposalPolicy(allocator: Allocator, io: Io, services: Services, extension_paths: []const ExtensionPath, user_data_dir: []const u8, runtime_dir: []const u8, policy: manager.ProposalPolicy) !*Extensions {
         // Once all actors exist, a failed handshake must follow the very
         // same teardown as a normal host shutdown: bootstrap can already
         // receive provider registrations and schedule editor callbacks.
-        const self = try create(allocator, io, services, extension_paths, user_data_dir, runtime_dir);
+        const self = try create(allocator, io, services, extension_paths, user_data_dir, runtime_dir, policy);
         errdefer self.deinit();
         try self.boot(runtime_dir);
         try self.registerEditorListeners();
@@ -237,6 +243,7 @@ pub const Extensions = struct {
         extension_paths: []const ExtensionPath,
         user_data_dir: []const u8,
         runtime_dir: []const u8,
+        policy: manager.ProposalPolicy,
     ) !*Extensions {
         const self = try allocator.create(Extensions);
         errdefer allocator.destroy(self);
@@ -259,6 +266,23 @@ pub const Extensions = struct {
         const data = try std.fs.path.resolve(allocator, &.{ cwd, user_data_dir });
         errdefer allocator.free(data);
 
+        // Product authorization is read from the installed runtime, never
+        // from a user extension manifest or workspace.
+        var product_config: ?std.json.Parsed(std.json.Value) = null;
+        errdefer if (product_config) |config| config.deinit();
+        const product_path = try std.fs.path.join(allocator, &.{ runtime_dir, "product.json" });
+        defer allocator.free(product_path);
+        const product_bytes = std.Io.Dir.cwd().readFileAlloc(io, product_path, allocator, .limited(16 * 1024 * 1024)) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        };
+        if (product_bytes) |bytes| {
+            defer allocator.free(bytes);
+            product_config = try std.json.parseFromSlice(std.json.Value, allocator, bytes, .{ .allocate = .alloc_always });
+        }
+        var effective_policy = policy;
+        if (product_config) |config| effective_policy.product = config.value;
+
         self.* = .{
             .allocator = allocator,
             .io = io,
@@ -269,6 +293,8 @@ pub const Extensions = struct {
             .descriptions = owned_descriptions,
             .extension_ptrs = extension_ptrs,
             .user_data_dir = data,
+            .proposal_policy = effective_policy,
+            .product_config = product_config,
             .activation_tracker = extension_service.ActivationTracker.init(allocator),
             .on_did_change_extensions_status = StatusEmitter.init(allocator),
             .last_selections = std.array_list.Managed(Selection).init(allocator),
@@ -467,6 +493,7 @@ pub const Extensions = struct {
         }
         self.pending_tab_closes.deinit(self.allocator);
         self.activation_tracker.deinit();
+        if (self.product_config) |config| config.deinit();
         var activated = self.activation_started.keyIterator();
         while (activated.next()) |id| self.allocator.free(id.*);
         self.activation_started.deinit(self.allocator);
@@ -547,7 +574,7 @@ pub const Extensions = struct {
         errdefer self.allocator.free(pointers);
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const data = try manager.buildExtensionsDelta(arena.allocator(), self.runtime_version + 1, delta.removed, delta.added);
+        const data = try manager.buildExtensionsDeltaWithPolicy(arena.allocator(), self.runtime_version + 1, delta.removed, delta.added, self.proposal_policy);
         pending.* = .{ .owner = self, .delta = delta, .pointers = pointers, .completion = completion };
         pending.request = try self.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$deltaExtensions", &.{.{ .json = data }}, null, .{ .context = pending, .callback = PendingDescriptionDelta.complete });
         self.pending_delta = pending;
@@ -1390,6 +1417,7 @@ pub const Extensions = struct {
         const init_data = try manager.buildInitData(arena, .{
             .host_script = "",
             .extensions = self.extension_ptrs,
+            .proposal_policy = self.proposal_policy,
             .workspace_data = workspace,
             .workspace_name = "workspace",
             .user_data_dir = self.user_data_dir,
@@ -3078,7 +3106,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer workbench_window.deinit();
             try workbench.enableLanguageFeatures();
 
-            var extension_host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/data-language-fixture", "host/dist");
+            var extension_host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-language-fixture", "host/dist");
             defer extension_host.deinit();
 
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
@@ -3757,7 +3785,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // The aborted case exercises the same owner teardown used by
             // init's error path, before the save participant is registered.
             var host: ?*Extensions = if (abort_start)
-                try Extensions.create(a, io, workbench.extensionHostServices(), extension_paths, root, "host/dist")
+                try Extensions.create(a, io, workbench.extensionHostServices(), extension_paths, root, "host/dist", .{})
             else
                 try Extensions.init(a, io, workbench.extensionHostServices(), extension_paths, root, "host/dist");
             defer if (host) |extension_host| extension_host.deinit();
@@ -4263,7 +4291,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 allocator,
                 io,
                 workbench.extensionHostServices(),
-                &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }},
+                &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }},
                 ".cache-ext/data-relative-fixture",
                 "host/dist",
             );
@@ -4341,7 +4369,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const wb = window.workbench;
             try wb.enableLanguageFeatures();
-            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/data-diff-lens-fixture", "host/dist");
+            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-diff-lens-fixture", "host/dist");
             defer extensions.deinit();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"old\":1}", "{\"new\":2}", "Original", "Modified");
             const tab = wb.activeTab().?;
@@ -4402,7 +4430,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const wb = window.workbench;
             try wb.enableLanguageFeatures();
-            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/data-diff-highlight-fixture", "host/dist");
+            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-diff-highlight-fixture", "host/dist");
             defer extensions.deinit();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"word\":1}", "{\"word\":2}", "Original", "Modified");
             const diff = wb.activeTab().?.diff.?.widget;
@@ -4540,7 +4568,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const wb = window.workbench;
             try wb.enableLanguageFeatures();
-            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/data-diff-hover-fixture", "host/dist");
+            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-diff-hover-fixture", "host/dist");
             defer extensions.deinit();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"word\":1}", "{\"word\":2}", "HoverOriginal", "HoverModified");
             const tab = wb.activeTab().?;
@@ -4706,7 +4734,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var primary: quick_diff.QuickDiffProvider = .{ .context = @constCast(&{}), .id = "fixture.primary", .label = "Native baseline", .kind = .primary, .get_original_fn = native.original };
             const registration = try wb.scm.quick_diff_api.?.addQuickDiffProvider(&primary);
             defer registration.dispose();
-            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/quick-diff", .is_under_development = true }}, ".cache-ext/data-quickdiff-fixture", "host/dist");
+            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/quick-diff", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-quickdiff-fixture", "host/dist");
             defer extensions.deinit();
             const editor = wb.activeTab().?.editor;
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
@@ -4815,7 +4843,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const wb = window.workbench;
             try wb.enableLanguageFeatures();
-            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/data-multi-diff-fixture", "host/dist");
+            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-multi-diff-fixture", "host/dist");
             defer extensions.deinit();
             const features = wb.language_features.?;
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
@@ -6246,7 +6274,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer allocator.free(settings_path);
             try workbench.setUserSettingsPaths(&.{settings_path});
             try workbench.setUserConfigurationValue("editor.formatOnType", .{ .bool = true });
-            const ext = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/on-type-fixture", "host/dist");
+            const ext = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/on-type-fixture", "host/dist");
             defer ext.deinit();
             const editor = workbench.activeTab().?.editor;
             const FormatOnType = @import("../../../editor/contrib/format/browser/formatActions.zig").FormatOnType;

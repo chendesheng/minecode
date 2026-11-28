@@ -155,6 +155,8 @@ const Args = struct {
     extensions_dir: ?[]const u8 = null,
     user_data_dir: ?[]const u8 = null,
     logs_path: ?[]const u8 = null,
+    enabled_proposed_api: std.ArrayList([]const u8) = .empty,
+    enable_all_proposed_api: bool = false,
 };
 
 /// Parses upstream VS Code's path switches (`--user-data-dir`,
@@ -179,7 +181,13 @@ fn parseArgs(allocator: std.mem.Allocator, args: std.process.Args, paths: *Array
     errdefer if (parsed.extensions_dir) |path| allocator.free(path);
     errdefer if (parsed.user_data_dir) |path| allocator.free(path);
     errdefer if (parsed.logs_path) |path| allocator.free(path);
-    while (it.next()) |arg| {
+    errdefer {
+        for (parsed.enabled_proposed_api.items) |id| allocator.free(id);
+        parsed.enabled_proposed_api.deinit(allocator);
+    }
+    var pending: ?[]const u8 = null;
+    while (pending orelse it.next()) |arg| {
+        pending = null;
         if (std.mem.eql(u8, arg, "--preview")) {
             parsed.preview = true;
         } else if (std.mem.eql(u8, arg, "--session")) {
@@ -192,6 +200,25 @@ fn parseArgs(allocator: std.mem.Allocator, args: std.process.Args, paths: *Array
         } else if (inlineOption(arg, "--user-data-dir") orelse (if (std.mem.eql(u8, arg, "--user-data-dir")) it.next() orelse return error.MissingUserDataDir else null)) |value| {
             if (parsed.user_data_dir) |old| allocator.free(old);
             parsed.user_data_dir = try allocator.dupe(u8, value);
+        } else if (inlineOption(arg, "--enable-proposed-api")) |id| {
+            if (id.len == 0) {
+                parsed.enable_all_proposed_api = true;
+            } else {
+                const owned = try allocator.dupe(u8, id);
+                errdefer allocator.free(owned);
+                try parsed.enabled_proposed_api.append(allocator, owned);
+            }
+        } else if (std.mem.eql(u8, arg, "--enable-proposed-api")) {
+            if (it.next()) |id| {
+                if (std.mem.startsWith(u8, id, "--")) {
+                    parsed.enable_all_proposed_api = true;
+                    pending = id;
+                } else {
+                    const owned = try allocator.dupe(u8, id);
+                    errdefer allocator.free(owned);
+                    try parsed.enabled_proposed_api.append(allocator, owned);
+                }
+            } else parsed.enable_all_proposed_api = true;
         } else if (inlineOption(arg, "--logsPath") orelse (if (std.mem.eql(u8, arg, "--logsPath")) it.next() orelse return error.MissingLogsPath else null)) |value| {
             if (parsed.logs_path) |old| allocator.free(old);
             parsed.logs_path = try allocator.dupe(u8, value);
@@ -286,7 +313,7 @@ pub fn main(init: std.process.Init) !void {
 
     const args = parseArgs(allocator, init.minimal.args, &paths) catch {
         std.debug.print(
-            "usage: zig <folder> [<file>...]\n       zig <file>...\n       zig --session <file> [<folder>] [<file>...]\n       zig --preview <file>\n       zig [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <dir>] [<folder>|<file>...]\n",
+            "usage: zig <folder> [<file>...]\n       zig <file>...\n       zig --session <file> [<folder>] [<file>...]\n       zig --preview <file>\n       zig [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <dir>] [--enable-proposed-api <id>] [<folder>|<file>...]\n",
             .{},
         );
         return;
@@ -295,6 +322,10 @@ pub fn main(init: std.process.Init) !void {
     defer if (args.extensions_dir) |path| allocator.free(path);
     defer if (args.user_data_dir) |path| allocator.free(path);
     defer if (args.logs_path) |path| allocator.free(path);
+    defer {
+        for (args.enabled_proposed_api.items) |id| allocator.free(id);
+        allocator.free(args.enabled_proposed_api.allocatedSlice());
+    }
 
     // Profile discovery resolves the TUI user-data dir with upstream's
     // `MINECODE_PORTABLE`/`VSCODE_APPDATA`/`--user-data-dir` precedence and the
@@ -710,6 +741,10 @@ pub fn main(init: std.process.Init) !void {
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
 
+    const proposal_policy: @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ProposalPolicy = .{
+        .enabled_extensions = args.enabled_proposed_api.items,
+        .enable_all = args.enable_all_proposed_api,
+    };
     var extension_host: ?*extensions.Extensions = null;
     defer if (extension_host) |ext| ext.deinit();
     const abstract_extensions = @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig");
@@ -723,7 +758,7 @@ pub fn main(init: std.process.Init) !void {
     if (extension_paths.len > 0) {
         if (profile.user_data_dir) |user_data_dir| {
             std.Io.Dir.cwd().createDirPath(io, user_data_dir) catch {};
-            extension_host = extensions.Extensions.init(allocator, io, workbench.extensionHostServices(), extension_paths, user_data_dir, runtime_dir) catch |err| blk: {
+            extension_host = extensions.Extensions.initWithProposalPolicy(allocator, io, workbench.extensionHostServices(), extension_paths, user_data_dir, runtime_dir, proposal_policy) catch |err| blk: {
                 if (err == error.ExtensionHostBundleMissing) {
                     report(log_service, "extension host disabled: installed extensionHost.mjs is missing; run `zig build host` (details in README)", .{});
                 } else {
@@ -741,7 +776,7 @@ pub fn main(init: std.process.Init) !void {
     var extension_runtime: ?HostRuntime = null;
     if (extension_service) |service| if (profile.user_data_dir) |data_dir| {
         if (extension_host != null or extension_paths.len == 0) {
-            extension_runtime = .{ .workbench = workbench, .service = service, .host = &extension_host, .user_data_dir = data_dir, .runtime_dir = runtime_dir };
+            extension_runtime = .{ .workbench = workbench, .service = service, .host = &extension_host, .user_data_dir = data_dir, .runtime_dir = runtime_dir, .proposal_policy = proposal_policy };
             try extension_runtime.?.attach();
         }
     };
