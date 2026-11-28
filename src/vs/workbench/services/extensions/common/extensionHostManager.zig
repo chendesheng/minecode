@@ -810,8 +810,9 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
     defer allocator.free(text);
     const sanitized = try @import("../../../../platform/configuration/common/configurationModels.zig").stripJsonc(allocator, text);
     defer allocator.free(sanitized);
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, sanitized, .{ .allocate = .alloc_always });
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, sanitized, .{ .allocate = .alloc_always });
     errdefer parsed.deinit();
+    try @import("../../../../platform/extensionManagement/common/extensionNls.zig").localizeDefaultManifest(parsed.arena.allocator(), io, extension_path, &parsed.value);
     const value = parsed.value;
 
     const object = switch (value) {
