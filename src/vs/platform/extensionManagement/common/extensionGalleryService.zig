@@ -64,20 +64,11 @@ pub const Version = struct {
     }
 
     pub fn isCompatible(self: Version) bool {
+        return self.isCompatibleWithTargetPlatform(currentTargetPlatform());
+    }
+
+    pub fn isCompatibleWithTargetPlatform(self: Version, local: []const u8) bool {
         if (self.targetPlatform) |target| {
-            const platform = switch (builtin.os.tag) {
-                .macos => "darwin",
-                .windows => "win32",
-                .linux => "linux",
-                else => "unknown",
-            };
-            const arch = switch (builtin.cpu.arch) {
-                .x86_64 => "x64",
-                .aarch64 => "arm64",
-                .arm => "armhf",
-                else => "unknown",
-            };
-            const local = platform ++ "-" ++ arch;
             if (!std.mem.eql(u8, target, "universal") and !std.mem.eql(u8, target, "undefined") and !std.mem.eql(u8, target, local)) return false;
         }
         if (self.property("Microsoft.VisualStudio.Code.Engine")) |engine| {
@@ -87,6 +78,35 @@ pub const Version = struct {
         return true;
     }
 };
+pub fn currentTargetPlatform() []const u8 {
+    const platform = switch (builtin.os.tag) {
+        .macos => "darwin",
+        .windows => "win32",
+        .linux => "linux",
+        else => "unknown",
+    };
+    const arch = switch (builtin.cpu.arch) {
+        .x86_64 => "x64",
+        .aarch64 => "arm64",
+        .arm => "armhf",
+        else => "unknown",
+    };
+    return platform ++ "-" ++ arch;
+}
+
+// Upstream sortExtensionVersions prefers an exact target over a universal
+// build of the same release. Registry ordering is not a selection policy.
+fn isPreferredVersion(candidate: Version, previous: Version, target: []const u8) bool {
+    const current = std.SemanticVersion.parse(candidate.version) catch return false;
+    const old = std.SemanticVersion.parse(previous.version) catch return true;
+    return switch (current.order(old)) {
+        .gt => true,
+        .lt => false,
+        .eq => std.mem.eql(u8, candidate.targetPlatform orelse "", target) and
+            !std.mem.eql(u8, previous.targetPlatform orelse "", target),
+    };
+}
+
 pub const Publisher = struct { publisherName: []const u8, displayName: ?[]const u8 = null, domain: ?[]const u8 = null, isDomainVerified: ?bool = null };
 pub const Statistic = struct { statisticName: []const u8, value: f64 };
 pub const GalleryExtension = struct {
@@ -104,17 +124,19 @@ pub const GalleryExtension = struct {
     /// Choose the newest compatible release (or prerelease when requested).
     /// An explicit version never silently falls back to a different version.
     pub fn selectVersion(self: GalleryExtension, exact: ?[]const u8, prefer_prerelease: bool) ?Version {
+        return self.selectVersionForTarget(exact, prefer_prerelease, currentTargetPlatform());
+    }
+
+    pub fn selectVersionForTarget(self: GalleryExtension, exact: ?[]const u8, prefer_prerelease: bool, target: []const u8) ?Version {
         var best: ?Version = null;
         for (self.versions) |version| {
-            if (!version.isCompatible()) continue;
+            if (!version.isCompatibleWithTargetPlatform(target)) continue;
             if (version.asset("Microsoft.VisualStudio.Services.VSIXPackage") == null) continue;
             if (exact) |value| {
                 if (!std.mem.eql(u8, value, version.version)) continue;
             } else if (!prefer_prerelease and version.isPreRelease()) continue;
             if (best) |previous| {
-                const current = std.SemanticVersion.parse(version.version) catch continue;
-                const old = std.SemanticVersion.parse(previous.version) catch continue;
-                if (current.order(old) != .gt) continue;
+                if (!isPreferredVersion(version, previous, target)) continue;
             }
             best = version;
         }
@@ -129,9 +151,7 @@ pub const GalleryExtension = struct {
             if (!version.isCompatible() or version.isPreRelease() != prerelease) continue;
             if (version.asset("Microsoft.VisualStudio.Services.VSIXPackage") == null) continue;
             if (best) |previous| {
-                const current = std.SemanticVersion.parse(version.version) catch continue;
-                const old = std.SemanticVersion.parse(previous.version) catch continue;
-                if (current.order(old) != .gt) continue;
+                if (!isPreferredVersion(version, previous, currentTargetPlatform())) continue;
             }
             best = version;
         }
