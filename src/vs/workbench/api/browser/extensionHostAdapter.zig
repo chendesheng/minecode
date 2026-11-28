@@ -380,6 +380,8 @@ pub const Extensions = struct {
             .apply_edits = textEditorApplyEditsHost,
             .show_document = textEditorShowDocumentHost,
             .reveal = textEditorRevealHost,
+            .get_model = textEditorModelHost,
+            .code_editor_service = services.code_editor_service,
         });
         self.editor_tabs_actor = MainThreadEditorTabs.init(allocator, .{
             .context = self,
@@ -525,6 +527,7 @@ pub const Extensions = struct {
         if (self.documents_actor) |*actor| actor.deinit();
         self.unregisterEditorListeners();
         self.removeActiveDocument() catch {};
+        if (self.text_editors_actor) |*actor| actor.deinit();
         self.models.deinit();
         if (self.diagnostics_actor) |actor| {
             actor.deinit();
@@ -1525,6 +1528,11 @@ pub const Extensions = struct {
         return .{ .deferred = .{ .context = request, .start = DocumentSaveRequest.start } };
     }
 
+    fn textEditorModelHost(context: *anyopaque) ?*TextModel {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        return if (self.active) |active| active.editor.model else null;
+    }
+
     fn textEditorSetSelectionsHost(context: *anyopaque, selections: []Selection) anyerror!void {
         const self: *Extensions = @ptrCast(@alignCast(context));
         const editor = if (self.active) |active| active.editor else return;
@@ -2082,6 +2090,7 @@ pub const Extensions = struct {
 
     fn removeActiveDocument(self: *Extensions) !void {
         const active = self.active orelse return;
+        if (self.text_editors_actor) |*actor| actor.clearEditor();
         self.active = null;
         self.visible_ranges_task.schedule(null);
         active.tab.unlistenWillDispose(active.dispose_listener);

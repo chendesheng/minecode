@@ -28,6 +28,29 @@ pub const ICodeEditorService = struct {
     remove_code_editor: ?*const fn (*anyopaque, *Editor) void = null,
     list_code_editors: ?*const fn (*anyopaque) []const *Editor = null,
     open_code_editor: ?*const fn (*anyopaque, OpenCodeEditorOptions) anyerror!void = null,
+    register_decoration_type: ?*const fn (*anyopaque, []const u8, std.json.Value) anyerror!void = null,
+    remove_decoration_type: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
+    set_decorations_by_type: ?*const fn (*anyopaque, *@import("../../common/model/textModel.zig").TextModel, []const u8, []const Range) anyerror!void = null,
+    clear_editor_decorations: ?*const fn (*anyopaque) void = null,
+
+    pub fn registerDecorationType(self: ICodeEditorService, key: []const u8, options: std.json.Value) !void {
+        const register = self.register_decoration_type orelse return error.DecorationServiceUnavailable;
+        try register(self.context, key, options);
+    }
+
+    pub fn removeDecorationType(self: ICodeEditorService, key: []const u8) !void {
+        const remove = self.remove_decoration_type orelse return error.DecorationServiceUnavailable;
+        try remove(self.context, key);
+    }
+
+    pub fn setDecorationsByType(self: ICodeEditorService, model: *@import("../../common/model/textModel.zig").TextModel, key: []const u8, ranges: []const Range) !void {
+        const set = self.set_decorations_by_type orelse return error.DecorationServiceUnavailable;
+        try set(self.context, model, key, ranges);
+    }
+
+    pub fn clearEditorDecorations(self: ICodeEditorService) void {
+        if (self.clear_editor_decorations) |clear| clear(self.context);
+    }
 
     pub fn addCodeEditor(self: ICodeEditorService, editor: *Editor) !void {
         if (self.add_code_editor) |add| try add(self.context, editor);

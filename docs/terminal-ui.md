@@ -1484,6 +1484,12 @@ Library constraints:
   configuration/context keys, markdown rendering in the details pane and
   accessibility announcements.
 
+- **Extension decoration backgrounds.** The CodeEditorService registers the
+  extension's typed background color; DecorationsOverlay resolves visible
+  ranges through the usual view model. ViewLine places retained background
+  rectangles under text and composites RGBA against the line/editor color
+  because cells have no alpha. Other generated CSS options, theme-color
+  references and per-range overrides are not yet represented.
 - **Diagnostics.** Marker decorations use the upstream `squiggly-*` class
   names. They are `className` decorations, not inline classes, so the view
   paints them through the ported `DecorationsOverlay`: the overlay maps each

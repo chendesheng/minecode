@@ -3,13 +3,18 @@
 //
 // Terminal adaptation: there is one mirrored text editor (id `"1"`). The
 // adapter applies selections and edits after converting UTF-16 columns to the
-// editor's UTF-8 columns; decorations, options and editor visibility are
-// accepted but not rendered.
+// editor's UTF-8 columns. The shared decoration type registry owns tracked
+// model ranges and typed background styles; other editor options/visibility
+// and browser-only render options remain unported.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
 const Selection = @import("../../../editor/common/core/selection.zig").Selection;
+const Range = @import("../../../editor/common/core/range.zig").Range;
+const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
+const position_converter = @import("../common/positionConverter.zig");
+const ICodeEditorService = @import("../../../editor/browser/services/codeEditorService.zig").ICodeEditorService;
 
 pub const EditSpec = struct {
     start_line: usize,
@@ -47,23 +52,88 @@ pub const Host = struct {
     apply_edits: *const fn (context: *anyopaque, version: u32, edits: []const EditSpec) anyerror!void,
     show_document: *const fn (context: *anyopaque, uri: std.json.Value, options: std.json.Value) anyerror!?[]const u8,
     reveal: *const fn (context: *anyopaque, range: RevealSpec, reveal_type: TextEditorRevealType) anyerror!void,
+    get_model: *const fn (context: *anyopaque) ?*TextModel,
+    code_editor_service: ICodeEditorService,
 };
 
 pub const MainThreadTextEditors = struct {
     allocator: Allocator,
     host: Host,
-    decoration_count: usize = 0,
+    registered: std.StringHashMapUnmanaged(void) = .empty,
 
     pub fn init(allocator: Allocator, host: Host) MainThreadTextEditors {
         return .{ .allocator = allocator, .host = host };
     }
 
+    pub fn deinit(self: *MainThreadTextEditors) void {
+        self.clearEditor();
+        var keys = self.registered.keyIterator();
+        while (keys.next()) |key| {
+            self.host.code_editor_service.removeDecorationType(key.*) catch {};
+            self.allocator.free(key.*);
+        }
+        self.registered.deinit(self.allocator);
+    }
+
+    pub fn clearEditor(self: *MainThreadTextEditors) void {
+        self.host.code_editor_service.clearEditorDecorations();
+    }
+
     pub fn invoke(self: *MainThreadTextEditors, method: []const u8, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
         if (std.mem.eql(u8, method, "$registerTextEditorDecorationType")) {
-            self.decoration_count += 1;
-            var buffer: [32]u8 = undefined;
-            const key = try std.fmt.bufPrint(&buffer, "decoration-{d}", .{self.decoration_count});
-            return .{ .json = .{ .string = try arena.dupe(u8, key) } };
+            const key = stringArg(args, 1) orelse return .empty;
+            if (!self.registered.contains(key)) {
+                const owned = try self.allocator.dupe(u8, key);
+                errdefer self.allocator.free(owned);
+                try self.registered.ensureUnusedCapacity(self.allocator, 1);
+                try self.host.code_editor_service.registerDecorationType(key, valueArg(args, 2) orelse .null);
+                self.registered.putAssumeCapacityNoClobber(owned, {});
+            }
+            return .empty;
+        }
+        if (std.mem.eql(u8, method, "$removeTextEditorDecorationType")) {
+            const key = stringArg(args, 0) orelse return .empty;
+            try self.host.code_editor_service.removeDecorationType(key);
+            if (self.registered.fetchRemove(key)) |registration| self.allocator.free(registration.key);
+            return .empty;
+        }
+        if (std.mem.eql(u8, method, "$trySetDecorations") or std.mem.eql(u8, method, "$trySetDecorationsFast")) {
+            const editor_id = stringArg(args, 0) orelse return .empty;
+            if (!std.mem.eql(u8, editor_id, "1")) return .empty;
+            const key = stringArg(args, 1) orelse return .empty;
+            const list = valueArg(args, 2) orelse return .empty;
+            if (list != .array) return .empty;
+            const model = self.host.get_model(self.host.context) orelse return .empty;
+            var ranges: std.ArrayList(Range) = .empty;
+            if (std.mem.eql(u8, method, "$trySetDecorationsFast")) {
+                var offset: usize = 0;
+                while (offset + 4 <= list.array.items.len) : (offset += 4) {
+                    const values = list.array.items[offset..][0..4];
+                    var positions: [4]usize = undefined;
+                    var valid = true;
+                    for (values, &positions) |value, *position| {
+                        if (value != .integer or value.integer < 1) {
+                            valid = false;
+                            break;
+                        }
+                        position.* = @intCast(value.integer);
+                    }
+                    if (valid) try ranges.append(arena, modelRange(model, positions));
+                }
+            } else {
+                for (list.array.items) |item| {
+                    if (item != .object) continue;
+                    const range = item.object.get("range") orelse continue;
+                    if (range != .object) continue;
+                    const start_line = intField(range.object, "startLineNumber") orelse continue;
+                    const start_column = intField(range.object, "startColumn") orelse continue;
+                    const end_line = intField(range.object, "endLineNumber") orelse continue;
+                    const end_column = intField(range.object, "endColumn") orelse continue;
+                    try ranges.append(arena, modelRange(model, .{ start_line, start_column, end_line, end_column }));
+                }
+            }
+            try self.host.code_editor_service.setDecorationsByType(model, key, ranges.items);
+            return .empty;
         }
         if (std.mem.eql(u8, method, "$trySetSelections")) {
             const list = valueArg(args, 1) orelse return .empty;
@@ -107,11 +177,8 @@ pub const MainThreadTextEditors = struct {
             return .empty;
         }
         if (std.mem.eql(u8, method, "$trySetOptions") or
-            std.mem.eql(u8, method, "$trySetDecorations") or
-            std.mem.eql(u8, method, "$trySetDecorationsFast") or
             std.mem.eql(u8, method, "$tryShowEditor") or
-            std.mem.eql(u8, method, "$tryHideEditor") or
-            std.mem.eql(u8, method, "$removeTextEditorDecorationType"))
+            std.mem.eql(u8, method, "$tryHideEditor"))
         {
             return .empty;
         }
@@ -121,6 +188,19 @@ pub const MainThreadTextEditors = struct {
         return .empty;
     }
 };
+
+fn modelRange(model: *TextModel, wire: [4]usize) Range {
+    const start_line = std.math.clamp(wire[0], 1, model.getLineCount());
+    const end_line = std.math.clamp(wire[2], 1, model.getLineCount());
+    const start_text = model.borrowLineContent(start_line) catch "";
+    const end_text = model.borrowLineContent(end_line) catch "";
+    return Range.init(start_line, position_converter.columnForUtf16Offset(start_text, wire[1]), end_line, position_converter.columnForUtf16Offset(end_text, wire[3]));
+}
+
+fn stringArg(args: []const rpc.Arg, index: usize) ?[]const u8 {
+    const value = valueArg(args, index) orelse return null;
+    return if (value == .string) value.string else null;
+}
 
 fn selectionFromJson(value: std.json.Value) ?Selection {
     if (value != .object) return null;

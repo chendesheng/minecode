@@ -1,4 +1,7 @@
 comptime {
+    _ = @import("./vs/editor/test/browser/services/decorationRenderOptions.test.zig");
+}
+comptime {
     _ = @import("./vs/platform/terminal/common/terminal.zig");
     _ = @import("./vs/platform/terminal/common/environmentVariableCollection.zig");
     _ = @import("./vs/platform/terminal/common/terminalEnvironment.zig");

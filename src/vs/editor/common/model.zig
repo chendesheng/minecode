@@ -590,6 +590,8 @@ pub const ModelDecorationGlyphMarginOptions = struct {
 
 // Options for a model decoration.
 pub const ModelDecorationOptions = struct {
+    // Terminal adaptation of generated decoration-type CSS background rules.
+    terminal_background: ?@import("../../base/common/color.zig").Color = null,
     // A debug description that can be used for inspecting model decorations.
     // @internal
     description: []const u8,
