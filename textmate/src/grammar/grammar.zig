@@ -132,7 +132,7 @@ pub const Grammar = struct {
             .arena = std.heap.ArenaAllocator.init(allocator),
             .token_arena = std.heap.ArenaAllocator.init(allocator),
             .line_arena = std.heap.ArenaAllocator.init(allocator),
-            .root_scope_name = options.scope_name,
+            .root_scope_name = undefined,
             .included_grammars = std.StringHashMap(*Object).init(allocator),
             .grammar_repository = options.repository,
             .theme_provider = options.theme_provider,
@@ -147,6 +147,9 @@ pub const Grammar = struct {
         errdefer self.line_arena.deinit();
 
         const arena = self.arena.allocator();
+        // TypeScript strings are retained by the grammar itself. A caller's
+        // catalog or dependency request may no longer exist when tokenizing.
+        self.root_scope_name = try arena.dupe(u8, options.scope_name);
         self.grammar = try initGrammar(arena, options.grammar, null);
         try self.rule_id2desc.append(arena, null);
         self.basic_scope_attributes_provider = try basic.BasicScopeAttributesProvider.init(

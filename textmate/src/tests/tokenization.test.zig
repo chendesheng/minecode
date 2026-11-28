@@ -236,3 +236,38 @@ test "tokenization: suite1 whileTests" {
     defer allocator.free(path);
     try assertTokenizationSuite(path);
 }
+
+// Zig scope-name slices must remain valid independently of the caller's
+// temporary grammar catalog, like the immutable strings in upstream Registry.
+test "registry retains transient initial scope names" {
+    const allocator = std.testing.allocator;
+    const TransientLoader = struct {
+        grammar: *main.IRawGrammar,
+        fn load(context: *anyopaque, _: std.Io, name: []const u8) anyerror!?*main.IRawGrammar {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return if (std.mem.eql(u8, name, "source.transient")) self.grammar else null;
+        }
+    };
+    var raw = try main.parseRawGrammar(allocator,
+        \\{"scopeName":"source.transient","patterns":[{"match":"hello","name":"keyword.transient"}]}
+    , "grammar.json");
+    defer raw.deinit();
+    var loader: TransientLoader = .{ .grammar = &raw };
+    var onig_lib = onigLib.OnigLib.init(allocator);
+    const registry = try main.Registry.init(allocator, .{
+        .onig_lib = onig_lib.interface(),
+        .context = &loader,
+        .load_grammar = TransientLoader.load,
+    });
+    defer registry.dispose();
+
+    const name = try allocator.dupe(u8, "source.transient");
+    const loaded = try registry.loadGrammar(std.testing.io, name);
+    @memset(name, 'X');
+    allocator.free(name);
+    const grammar = loaded orelse return error.MissingGrammar;
+    try std.testing.expectEqualStrings("source.transient", grammar.root_scope_name);
+    try std.testing.expectEqual(grammar, (try registry.loadGrammar(std.testing.io, "source.transient")).?);
+    const result = try grammar.tokenizeLine(std.testing.io, "hello", null, 0);
+    try std.testing.expectEqualStrings("keyword.transient", result.tokens[0].scopes[1]);
+}

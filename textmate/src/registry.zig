@@ -14,6 +14,7 @@ pub const SyncRegistry = struct {
     grammars: std.StringHashMap(*grammar.Grammar),
     raw_grammars: std.StringHashMap(*rawGrammar.RawGrammar),
     injection_grammars: std.StringHashMap([]const []const u8),
+    injections_arena: std.heap.ArenaAllocator,
     theme: *theme.Theme,
     onig: onigLib.IOnigLib,
 
@@ -23,6 +24,7 @@ pub const SyncRegistry = struct {
             .grammars = std.StringHashMap(*grammar.Grammar).init(allocator),
             .raw_grammars = std.StringHashMap(*rawGrammar.RawGrammar).init(allocator),
             .injection_grammars = std.StringHashMap([]const []const u8).init(allocator),
+            .injections_arena = .init(allocator),
             .theme = initial_theme,
             .onig = onig,
         };
@@ -34,6 +36,7 @@ pub const SyncRegistry = struct {
         self.grammars.deinit();
         self.raw_grammars.deinit();
         self.injection_grammars.deinit();
+        self.injections_arena.deinit();
         self.theme.deinit();
     }
 
@@ -49,7 +52,10 @@ pub const SyncRegistry = struct {
     pub fn addGrammar(self: *SyncRegistry, raw_grammar: *rawGrammar.RawGrammar, injection_scope_names: ?[]const []const u8) !void {
         try self.raw_grammars.put(raw_grammar.scopeName(), raw_grammar);
         if (injection_scope_names) |names| {
-            try self.injection_grammars.put(raw_grammar.scopeName(), names);
+            const arena = self.injections_arena.allocator();
+            const owned = try arena.alloc([]const u8, names.len);
+            for (names, owned) |name, *copy| copy.* = try arena.dupe(u8, name);
+            try self.injection_grammars.put(raw_grammar.scopeName(), owned);
         }
     }
 
@@ -134,7 +140,8 @@ pub const SyncRegistry = struct {
             .theme_provider = self.themeProviderInterface(),
             .onig = self.onig,
         });
-        try self.grammars.put(scope_name, result);
+        errdefer result.deinit();
+        try self.grammars.put(result.root_scope_name, result);
         return result;
     }
 };
