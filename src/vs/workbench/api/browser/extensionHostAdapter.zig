@@ -3188,6 +3188,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, null);
         }
 
+        test "Gallery workflow: Haskell extension publishes a real GHC type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryDiagnostic("haskell.haskell", "Main.hs", "module Main where\nanswer :: Int\nanswer = \"bad\"\nmain :: IO ()\nmain = print answer\n", "Couldn't match", "{\"haskell.manageHLS\":\"PATH\",\"haskell.serverExecutablePath\":\"haskell-language-server-wrapper\"}", .{}, &.{
+                .{ .path = "hie.yaml", .contents = "cradle:\n  direct:\n    arguments: [Main.hs]\n" },
+            }, null);
+        }
+
         test "Gallery workflow: Rust Analyzer reports a real Cargo type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifyGalleryDiagnostic("rust-lang.rust-analyzer", "src/lib.rs", "pub fn answer() -> i32 { \"bad\" }\n", "expected i32", "{}", .{}, &.{
