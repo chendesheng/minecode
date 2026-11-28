@@ -275,9 +275,27 @@ pub const QuickAccessService = struct {
             .context = self.input,
             .pick_fn = pick,
             .input_fn = promptInput,
+            .show_session_fn = showSession,
+            .update_session_fn = updateSession,
+            .hide_session_fn = hideSession,
             .on_show = &self.on_show,
             .on_hide = &self.on_hide,
         };
+    }
+
+    fn showSession(context: *anyopaque, options: quick_input.SessionOptions, callbacks: quick_input.SessionCallbacks) !void {
+        const input: *QuickInputService = @ptrCast(@alignCast(context));
+        try input.showSession(options, callbacks);
+    }
+
+    fn updateSession(context: *anyopaque, owner: *anyopaque, update: quick_input.SessionUpdate) !bool {
+        const input: *QuickInputService = @ptrCast(@alignCast(context));
+        return input.updateSession(owner, update);
+    }
+
+    fn hideSession(context: *anyopaque, owner: *anyopaque) void {
+        const input: *QuickInputService = @ptrCast(@alignCast(context));
+        input.hideSession(owner);
     }
 
     fn promptInput(context: *anyopaque, placeholder: []const u8, handler: quick_input.InputResultHandler, handler_context: *anyopaque) !void {
@@ -370,7 +388,7 @@ pub const QuickAccessService = struct {
         if (!inside) {
             if (self.widget.drag != null) return self.widget.handleMouse(picker, event);
             self.widget.leaveList();
-            if (event.kind == .down or event.kind == .click) picker.hide();
+            if (!picker.ignore_focus_out and (event.kind == .down or event.kind == .click)) picker.hide();
             return true;
         }
         _ = self.widget.handleMouse(picker, event);

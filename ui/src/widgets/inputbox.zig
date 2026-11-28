@@ -64,6 +64,8 @@ pub const InputBox = struct {
     focused: bool = false,
     /// A disabled box rejects keys, is not focusable and paints dim text.
     enabled: bool = true,
+    /// Password input masks the value at the rendering boundary.
+    password: bool = false,
     placeholder: []const u8 = "",
     /// Show the placeholder after the caret even while the box is focused and
     /// empty. The quick pick and workbench search fields use this; the find
@@ -337,7 +339,7 @@ pub const InputBox = struct {
             self.follow_caret = true;
             self.last_cursor = self.cursor;
             self.last_width = width;
-            try appendText(doc, root, self.value.items, self.baseStyle());
+            try self.appendValue(doc, root, self.value.items, self.baseStyle());
             return root;
         }
 
@@ -363,30 +365,30 @@ pub const InputBox = struct {
             const visible_start = @max(start, self.selectionStart());
             const visible_end = @min(self.selectionEnd(), len);
             if (visible_end <= visible_start) {
-                try appendText(doc, root, self.value.items[start..], self.baseStyle());
+                try self.appendValue(doc, root, self.value.items[start..], self.baseStyle());
                 return root;
             }
             if (visible_start > start) {
-                try appendText(doc, root, self.value.items[start..visible_start], self.baseStyle());
+                try self.appendValue(doc, root, self.value.items[start..visible_start], self.baseStyle());
             }
-            try appendText(doc, root, self.value.items[visible_start..visible_end], self.selectionStyle());
+            try self.appendValue(doc, root, self.value.items[visible_start..visible_end], self.selectionStyle());
             if (visible_end < len) {
-                try appendText(doc, root, self.value.items[visible_end..], self.baseStyle());
+                try self.appendValue(doc, root, self.value.items[visible_end..], self.baseStyle());
             }
             return root;
         }
 
         if (self.cursor < start) {
             // A manual scroll can leave the caret outside the window.
-            try appendText(doc, root, self.value.items[start..], self.baseStyle());
+            try self.appendValue(doc, root, self.value.items[start..], self.baseStyle());
             return root;
         }
 
         const before = self.value.items[start..self.cursor];
-        try appendText(doc, root, before, self.baseStyle());
+        try self.appendValue(doc, root, before, self.baseStyle());
         try appendText(doc, root, caret_glyph, self.baseStyle());
-        try appendText(doc, root, self.value.items[self.cursor..], self.baseStyle());
-        self.rendered_caret_column = doc.measureText(before);
+        try self.appendValue(doc, root, self.value.items[self.cursor..], self.baseStyle());
+        self.rendered_caret_column = self.measureValue(doc, before);
 
         return root;
     }
@@ -464,7 +466,7 @@ pub const InputBox = struct {
     pub fn scrollBy(self: *InputBox, doc: *Document, delta_cells: isize) bool {
         if (delta_cells == 0 or self.value.items.len == 0) return false;
         const before = self.view_start;
-        self.scroll_x.setExtents(0, doc.measureText(self.value.items));
+        self.scroll_x.setExtents(0, self.measureValue(doc, self.value.items));
         const delta: i32 = @intCast(std.math.clamp(
             delta_cells,
             @as(isize, std.math.minInt(i32)),
@@ -485,7 +487,7 @@ pub const InputBox = struct {
     /// Sets the horizontal window in cells, clamped to the value width.
     pub fn scrollTo(self: *InputBox, doc: *Document, cell_offset: usize) bool {
         const before = self.view_start;
-        self.scroll_x.setExtents(0, doc.measureText(self.value.items));
+        self.scroll_x.setExtents(0, self.measureValue(doc, self.value.items));
         _ = self.scroll_x.scrollTo(cell_offset);
         self.syncViewStartToScroll(doc);
         self.follow_caret = false;
@@ -559,13 +561,32 @@ pub const InputBox = struct {
         }
     }
 
+    fn measureValue(self: *const InputBox, doc: *Document, value: []const u8) usize {
+        if (!self.password) return doc.measureText(value);
+        var count: usize = 0;
+        for (value) |byte| if (byte & 0xc0 != 0x80) {
+            count += 1;
+        };
+        return count;
+    }
+
+    fn appendValue(self: *InputBox, doc: *Document, root: *Node, value: []const u8, style: style_mod.Style) !void {
+        if (!self.password) return appendText(doc, root, value, style);
+        const mask = try self.allocator.alloc(u8, self.measureValue(doc, value));
+        defer self.allocator.free(mask);
+        @memset(mask, '*');
+        try appendText(doc, root, mask, style);
+    }
+
     fn copySelection(self: *InputBox) void {
+        if (self.password) return;
         if (!self.hasSelection()) return;
         const callback = self.on_copy orelse return;
         callback(self.callback_context, self.value.items[self.selectionStart()..self.selectionEnd()]);
     }
 
     fn cutSelection(self: *InputBox) !void {
+        if (self.password) return;
         if (!self.hasSelection()) return;
         const callback = self.on_copy orelse return;
         const start = self.selectionStart();
@@ -742,8 +763,8 @@ pub const InputBox = struct {
 
     fn ensureCaretVisible(self: *InputBox, doc: *Document, width: usize) void {
         if (width == 0) return;
-        const total = doc.measureText(self.value.items);
-        const caret = doc.measureText(self.value.items[0..self.cursor]);
+        const total = self.measureValue(doc, self.value.items);
+        const caret = self.measureValue(doc, self.value.items[0..self.cursor]);
         const caret_width = doc.measureText(caret_glyph);
         // `scroll_x` deliberately has no viewport when the host has not built
         // the box yet; use the current width for the ensure-only window.
@@ -769,7 +790,7 @@ pub const InputBox = struct {
         var offset: usize = 0;
         while (offset < self.value.items.len and column < absolute) {
             const next = self.nextBoundaryAt(offset);
-            const width = doc.measureText(self.value.items[offset..next]);
+            const width = self.measureValue(doc, self.value.items[offset..next]);
             if (absolute < column + width) {
                 return if (width > 1 and absolute > column) next else offset;
             }
@@ -785,7 +806,7 @@ pub const InputBox = struct {
         var offset: usize = 0;
         while (offset < self.value.items.len) {
             const next = self.nextBoundaryAt(offset);
-            const width = doc.measureText(self.value.items[offset..next]);
+            const width = self.measureValue(doc, self.value.items[offset..next]);
             if (column + width > target) return offset;
             column += width;
             offset = next;
@@ -798,17 +819,17 @@ pub const InputBox = struct {
     fn syncScrollToViewStart(self: *InputBox, doc: *Document) void {
         const start = self.clampBoundary(@min(self.view_start, self.value.items.len));
         self.view_start = start;
-        self.scroll_x.setExtents(0, doc.measureText(self.value.items));
-        self.scroll_x.offset = doc.measureText(self.value.items[0..start]);
+        self.scroll_x.setExtents(0, self.measureValue(doc, self.value.items));
+        self.scroll_x.offset = self.measureValue(doc, self.value.items[0..start]);
     }
 
     fn syncViewStartToScroll(self: *InputBox, doc: *Document) void {
-        const total = doc.measureText(self.value.items);
+        const total = self.measureValue(doc, self.value.items);
         self.scroll_x.setExtents(0, total);
         self.view_start = self.boundaryAtCell(doc, self.scroll_x.offset);
         // A wide cell can make the cell offset fall inside a codepoint. Snap
         // the public offset back to the rendered boundary.
-        self.scroll_x.offset = doc.measureText(self.value.items[0..self.view_start]);
+        self.scroll_x.offset = self.measureValue(doc, self.value.items[0..self.view_start]);
     }
 
     /// Shell-like word boundary: skip spaces, then non-spaces.

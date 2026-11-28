@@ -28,14 +28,35 @@ const GroupDirection = @import("../../../services/editor/common/editorGroupsServ
 
 pub const TerminalInstance = instance_mod.TerminalInstance;
 pub const TerminalGroup = group_mod.TerminalGroup;
+const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const EnvironmentVariableService = @import("../common/environmentVariableService.zig").EnvironmentVariableService;
 
 pub const Options = struct {
     workspace_root: ?[]const u8 = null,
+    window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
+    exit_handler: ?instance_mod.ExitHandler = null,
     configuration: ?*ConfigurationService = null,
     colors: emulator.Colors = .{},
     multi_root: bool = false,
     /// Test seam: replaces the process/env/cwd resolution.
     launch: ?*const fn (*TerminalService, Allocator) anyerror!*TerminalInstance = null,
+};
+
+/// Extension-owned shell launch config. Process/environment resolution stays
+/// with TerminalService, rather than launching a separate process from RPC.
+pub const LaunchConfig = struct {
+    ext_host_id: ?[]const u8 = null,
+    extension_pty: ?@import("terminalProcessExtHostProxy.zig").Host = null,
+    name: ?[]const u8 = null,
+    shell: ?[]const u8 = null,
+    args: ?[]const []const u8 = null,
+    raw_args: ?[]const u8 = null,
+    cwd: ?[]const u8 = null,
+    env: []const pty.EnvVar = &.{},
+    strict_env: bool = false,
+    hidden_from_user: bool = false,
+    initial_text: ?[]const u8 = null,
+    split_parent: ?usize = null,
 };
 
 pub const TerminalService = struct {
@@ -47,6 +68,10 @@ pub const TerminalService = struct {
     profiles: profiles_mod.Profiles,
     group: TerminalGroup,
     editor: TerminalEditorService,
+    background: std.array_list.Managed(*TerminalInstance),
+    environment_collections: EnvironmentVariableService,
+    profile_service: @import("terminalProfileService.zig").TerminalProfileService,
+    on_did_create_instance: Emitter(*TerminalInstance),
     next_id: usize = 1,
 
     pub fn init(allocator: Allocator, io: Io, options: Options) !*TerminalService {
@@ -56,7 +81,7 @@ pub const TerminalService = struct {
         var config_arena = std.heap.ArenaAllocator.init(allocator);
         errdefer config_arena.deinit();
         const config = try cloneConfig(config_arena.allocator(), configuration_mod.Config.load(options.configuration));
-        var profiles = try profiles_mod.detectUnixProfiles(allocator, io, .{
+        var profiles = try profiles_mod.detectProfiles(allocator, io, .{
             .default_profile_name = config.default_profile_name,
             .shell_env = shell_env,
         });
@@ -70,11 +95,24 @@ pub const TerminalService = struct {
             .profiles = profiles,
             .group = TerminalGroup.init(allocator),
             .editor = TerminalEditorService.init(allocator),
+            .background = .init(allocator),
+            .environment_collections = .init(allocator),
+            .profile_service = .init(allocator, options.window),
+            .on_did_create_instance = .init(allocator),
         };
         return self;
     }
 
     pub fn deinit(self: *TerminalService) void {
+        for (0..self.instanceCount()) |index| {
+            const instance = self.instanceAt(index).?;
+            if (instance.exit_reason == .unknown) instance.exit_reason = .shutdown;
+        }
+        for (self.background.items) |instance| instance.deinit();
+        self.background.deinit();
+        self.profile_service.deinit();
+        self.environment_collections.deinit();
+        self.on_did_create_instance.deinit();
         self.group.deinit();
         self.editor.deinit();
         self.profiles.deinit();
@@ -116,11 +154,11 @@ pub const TerminalService = struct {
     }
 
     pub fn createInstanceWithProfile(self: *TerminalService, profile: terminal.ITerminalProfile) !*TerminalInstance {
-        return self.launchInstance(null, &profile, null);
+        return self.launchInstance(null, &profile, null, null);
     }
 
     pub fn createInstance(self: *TerminalService, parent: ?*TerminalInstance) !*TerminalInstance {
-        return self.launchInstance(parent, self.profiles.defaultProfile(), null);
+        return self.launchInstance(parent, self.profiles.defaultProfile(), null, null);
     }
 
     pub fn createEditor(self: *TerminalService, factory: EditorViewFactory, pane: *GroupView, parent: ?*TerminalInstance) !*Tab {
@@ -200,38 +238,114 @@ pub const TerminalService = struct {
     }
 
     pub fn createForTask(self: *TerminalService, profile: terminal.ITerminalProfile, cwd: ?[]const u8) !*TerminalInstance {
-        const instance = try self.launchInstance(null, &profile, cwd);
+        const instance = try self.launchInstance(null, &profile, cwd, null);
         errdefer instance.deinit();
         try instance.rename(profile.profile_name);
         try self.group.add(instance);
         return instance;
     }
 
-    fn launchInstance(self: *TerminalService, parent: ?*TerminalInstance, profile: ?*const terminal.ITerminalProfile, requested_cwd: ?[]const u8) !*TerminalInstance {
-        if (self.options.launch) |launch| return launch(self, self.allocator);
+    pub fn createExtensionTerminal(self: *TerminalService, config: LaunchConfig) !*TerminalInstance {
+        const parent = if (config.split_parent) |id| self.getInstanceFromId(id) else null;
+        const instance = try self.launchInstance(parent, self.profiles.defaultProfile(), config.cwd, config);
+        errdefer instance.deinit();
+        if (config.hidden_from_user) {
+            try self.background.append(instance);
+        } else if (parent) |value| {
+            for (self.group.instances.items, 0..) |candidate, index| {
+                if (candidate == value) {
+                    try self.group.split(index, instance);
+                    return instance;
+                }
+            }
+            try self.group.add(instance);
+        } else try self.group.add(instance);
+        return instance;
+    }
+
+    pub fn showInstance(self: *TerminalService, id: usize) !bool {
+        for (self.group.instances.items, 0..) |instance, index| {
+            if (instance.id == id) {
+                _ = self.group.setActive(index);
+                return true;
+            }
+        }
+        for (self.background.items, 0..) |instance, index| {
+            if (instance.id != id) continue;
+            try self.group.instances.ensureUnusedCapacity(1);
+            _ = self.background.orderedRemove(index);
+            try self.group.add(instance);
+            return true;
+        }
+        return false;
+    }
+
+    pub fn disposePanelInstance(self: *TerminalService, id: usize, reason: terminal.TerminalExitReason) bool {
+        for (self.group.instances.items, 0..) |instance, index| {
+            if (instance.id != id) continue;
+            instance.exit_reason = reason;
+            self.group.remove(index);
+            return true;
+        }
+        return self.disposeBackgroundInstance(id, reason);
+    }
+
+    pub fn disposeBackgroundInstance(self: *TerminalService, id: usize, reason: terminal.TerminalExitReason) bool {
+        for (self.background.items, 0..) |instance, index| {
+            if (instance.id != id) continue;
+            _ = self.background.orderedRemove(index);
+            instance.exit_reason = reason;
+            instance.deinit();
+            return true;
+        }
+        return false;
+    }
+
+    fn launchInstance(self: *TerminalService, parent: ?*TerminalInstance, profile: ?*const terminal.ITerminalProfile, requested_cwd: ?[]const u8, extension: ?LaunchConfig) !*TerminalInstance {
+        if (self.options.launch) |launch| {
+            const instance = try launch(self, self.allocator);
+            self.on_did_create_instance.fire(instance) catch {};
+            return instance;
+        }
 
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const scratch = arena.allocator();
 
-        const shell = if (profile) |value| value.path else shellFromEnvironment() orelse "/bin/sh";
-        const args = if (profile) |value| value.args else &.{};
+        const custom_shell = if (extension) |config| config.shell else null;
+        const custom_pty = if (extension) |config| config.extension_pty else null;
+        const shell = if (custom_pty != null) "" else if (custom_shell) |value| try resolveExecutable(scratch, self.io, value) else if (profile) |value| value.path else shellFromEnvironment() orelse (if (terminal.is_windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh");
+        const default_args = if (custom_pty != null) &.{} else if (custom_shell != null) profiles_mod.defaultArgs(shell) else if (profile) |value| value.args else &.{};
+        const args = if (extension) |config| config.args orelse default_args else default_args;
         const process_name = profiles_common.shellName(shell);
-        const profile_name = if (profile) |value| value.profile_name else process_name;
+        const profile_name = if (custom_pty != null) (if (extension) |config| config.name orelse "Extension terminal" else "Extension terminal") else if (profile) |value| value.profile_name else process_name;
         const split_cwd = if (parent) |instance| switch (configuration_mod.Config.load(self.options.configuration).split_cwd) {
             .workspaceRoot => self.options.workspace_root,
             .initial => instance.initial_cwd,
             .inherited => instance.cwd orelse instance.initial_cwd,
         } else null;
-        const cwd = requested_cwd orelse split_cwd orelse try resolveCwd(scratch, self.options.workspace_root, self.config.cwd);
-        const env = try self.buildEnvironment(scratch);
+        const cwd = if (requested_cwd) |path| (try resolveCwd(scratch, self.options.workspace_root, path)) orelse path else split_cwd orelse try resolveCwd(scratch, self.options.workspace_root, if (extension != null) null else self.config.cwd);
+        const strict_env = if (extension) |config| config.strict_env else false;
+        var env: std.ArrayList(pty.EnvVar) = .empty;
+        if (!strict_env) try env.appendSlice(scratch, try self.buildEnvironment(scratch));
+        if (extension) |config| try env.appendSlice(scratch, config.env);
+        if (!strict_env) try self.environment_collections.apply(scratch, &env, if (self.config.inherit_env) lookupEnvironment else null, if (self.options.workspace_root != null) 0 else null);
 
         const instance = try TerminalInstance.create(self.allocator, self.io, self.next_id, .{
             .shell = shell,
             .args = args,
+            .raw_args = if (extension) |config| config.raw_args else null,
+            .window = self.options.window,
+            .extension_pty = custom_pty,
+            .exit_handler = self.options.exit_handler,
             .cwd = cwd,
-            .env = env,
-            .inherit_env = self.config.inherit_env,
+            .env = env.items,
+            .creation_env = if (extension) |config| config.env else &.{},
+            .ext_host_id = if (extension) |config| config.ext_host_id else null,
+            .name = if (extension) |config| config.name else null,
+            .hidden_from_user = if (extension) |config| config.hidden_from_user else false,
+            .initial_text = if (extension) |config| config.initial_text else null,
+            .inherit_env = !strict_env and self.config.inherit_env,
             .scrollback_lines = self.config.scrollback,
             .colors = self.options.colors,
             .profile_name = profile_name,
@@ -242,15 +356,18 @@ pub const TerminalService = struct {
             .multi_root = self.options.multi_root,
         });
         self.next_id += 1;
+        self.on_did_create_instance.fire(instance) catch {};
         return instance;
     }
 
     pub fn killActive(self: *TerminalService) void {
         if (self.group.count() == 0) return;
-        self.group.remove(self.group.active);
+        self.kill(self.group.active);
     }
 
     pub fn kill(self: *TerminalService, index: usize) void {
+        const instance = self.at(index) orelse return;
+        if (instance.exit_reason == .unknown) instance.exit_reason = .user;
         self.group.remove(index);
     }
 
@@ -295,14 +412,16 @@ pub const TerminalService = struct {
     }
 
     pub fn instanceCount(self: *const TerminalService) usize {
-        return self.count() + self.editor.instances.items.len;
+        return self.count() + self.editor.instances.items.len + self.background.items.len;
     }
 
     pub fn instanceAt(self: *const TerminalService, index: usize) ?*TerminalInstance {
         if (index < self.count()) return self.at(index);
         const editor_index = index - self.count();
-        if (editor_index >= self.editor.instances.items.len) return null;
-        return self.editor.instances.items[editor_index];
+        if (editor_index < self.editor.instances.items.len) return self.editor.instances.items[editor_index];
+        const background_index = editor_index - self.editor.instances.items.len;
+        if (background_index >= self.background.items.len) return null;
+        return self.background.items[background_index];
     }
 
     fn buildEnvironment(self: *TerminalService, scratch: Allocator) ![]pty.EnvVar {
@@ -358,8 +477,31 @@ fn resolveCwd(allocator: Allocator, workspace_root: ?[]const u8, configured: ?[]
     return null;
 }
 
+fn lookupEnvironment(a: Allocator, name: []const u8) !?[]const u8 {
+    const key = try a.allocSentinel(u8, name.len, 0);
+    @memcpy(key, name);
+    return if (std.c.getenv(key)) |raw| std.mem.span(raw) else null;
+}
+
+fn resolveExecutable(a: Allocator, io: Io, name: []const u8) ![]const u8 {
+    if (std.fs.path.isAbsolute(name)) return name;
+    if (std.mem.indexOfScalar(u8, name, std.fs.path.sep) != null) return std.Io.Dir.cwd().realPathFileAlloc(io, name, a);
+    const raw = std.c.getenv("PATH") orelse return error.TerminalShellNotFound;
+    const path = std.mem.span(raw);
+    var dirs = std.mem.splitScalar(u8, path, std.fs.path.delimiter);
+    while (dirs.next()) |dir| {
+        const candidate = try std.fs.path.join(a, &.{ dir, name });
+        if (std.Io.Dir.cwd().access(io, candidate, .{})) |_| return candidate else |_| {}
+        if (terminal.is_windows and std.fs.path.extension(name).len == 0) {
+            const executable = try std.fmt.allocPrint(a, "{s}.exe", .{candidate});
+            if (std.Io.Dir.cwd().access(io, executable, .{})) |_| return executable else |_| {}
+        }
+    }
+    return error.TerminalShellNotFound;
+}
+
 fn shellFromEnvironment() ?[]const u8 {
-    const raw = std.c.getenv("SHELL") orelse return null;
+    const raw = std.c.getenv(if (terminal.is_windows) "COMSPEC" else "SHELL") orelse return null;
     return std.mem.span(raw);
 }
 

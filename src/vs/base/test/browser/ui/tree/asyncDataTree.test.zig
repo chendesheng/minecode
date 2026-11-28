@@ -191,3 +191,53 @@ test "AsyncDataTree: refreshing a collapsed node keeps it stale without getChild
     try testing.expectEqual(&a, navigator.first().?);
     try testing.expectEqual(&a, navigator.last().?);
 }
+
+test "AsyncDataTree: event completion updates lazy children and cancellation detaches without polling" {
+    const a = testing.allocator;
+    const Disposable = @import("../../../../common/lifecycle.zig").IDisposable;
+    const Completion = async_tree.Completion(*const Element);
+    const JobEvent = struct {
+        completion: ?Completion = null,
+        canceled: bool = false,
+        changes: usize = 0,
+        fn start(context: *anyopaque, completion: Completion) !Disposable {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.completion = completion;
+            return Disposable.from(@This(), self, cancel);
+        }
+        fn cancel(self: *@This()) void {
+            self.canceled = true;
+            self.completion = null;
+        }
+        fn changed(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.changes += 1;
+        }
+        fn get(context: *anyopaque, _: async_tree.DataElement(*const Element, *const Element)) async_tree.Children(*const Element) {
+            return .{ .event_pending = .{ .context = context, .start = start } };
+        }
+        fn deliver(self: *@This(), items: []const *const Element) void {
+            const completion = self.completion.?;
+            self.completion = null;
+            completion.complete(completion.context, .{ .items = items });
+        }
+    };
+    var child = Element{ .id = 1 };
+    var root = Element{ .id = 0, .children = &.{&child} };
+    var job: JobEvent = .{};
+    const Tree = async_tree.AsyncDataTree(*const Element, *const Element);
+    const tree = try Tree.init(a, "event-tree", .{ .context = &job, .get_children = JobEvent.get, .has_children = hasChildren }, .{ .context = &job, .render = renderNode }, .{});
+    defer tree.deinit();
+    tree.on_change = .{ .context = &job, .callback = JobEvent.changed };
+    try testing.expect(try tree.setInput(&root));
+    try testing.expectEqual(@as(usize, 0), tree.count());
+    job.deliver(root.children);
+    try testing.expectEqual(@as(usize, 1), tree.count());
+    try testing.expectEqual(@as(usize, 1), job.changes);
+    try testing.expect(!tree.hasPending());
+    try testing.expect(try tree.setInput(&root));
+    _ = try tree.setInput(null);
+    try testing.expect(job.canceled);
+    try testing.expect(job.completion == null);
+    try testing.expectEqual(@as(usize, 0), tree.count());
+}

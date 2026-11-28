@@ -157,3 +157,23 @@ test "request service: disable_cache forces validation" {
     try std.testing.expectEqual(@as(usize, 2), fake.calls);
     try std.testing.expect(fake.saw_if_none_match);
 }
+
+test "request service: response limits also apply to cached bodies" {
+    const allocator = std.testing.allocator;
+    var service = RequestService.init(allocator, std.testing.io);
+    defer service.deinit();
+    var fake = FakeTransport{ .body = "eight!!!" };
+    service.transport = FakeTransport.perform;
+    service.transport_context = &fake;
+
+    const url = "https://example.test/limited";
+    var first = try service.request(.{ .url = url, .response_body_limit = 8 });
+    defer first.deinit();
+    try std.testing.expectEqualStrings("eight!!!", first.body.bytes);
+    try std.testing.expectError(error.BodyTooLarge, service.request(.{ .url = url, .response_body_limit = 4 }));
+    try std.testing.expectEqual(@as(usize, 1), fake.calls);
+    var allowed = try service.request(.{ .url = url, .response_body_limit = 9 });
+    defer allowed.deinit();
+    try std.testing.expectEqualStrings("eight!!!", allowed.body.bytes);
+    try std.testing.expectEqual(@as(usize, 1), fake.calls);
+}

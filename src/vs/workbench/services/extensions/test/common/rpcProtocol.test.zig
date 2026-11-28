@@ -267,3 +267,13 @@ test "RPC disposal releases a deferred invocation that never replied" {
     protocol.dispose();
     try std.testing.expectEqual(@as(usize, 0), protocol.cancel_handlers.count());
 }
+
+test "unimplemented named actors distinguish requests from notifications" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const protocol = @import("../../../../api/common/extHost.protocol.zig");
+    const request = rpc.unsupportedActorReply(protocol.MainThreadQuickOpen.nid, "$show", arena.allocator());
+    try std.testing.expectEqualStrings("Unsupported", request.err.name);
+    try std.testing.expectEqualStrings("MainThreadQuickOpen.$show is not implemented", request.err.message);
+    try std.testing.expect(rpc.unsupportedActorReply(protocol.MainThreadWorkspace.nid, "$registerCanonicalUriProvider", arena.allocator()) == .empty);
+}

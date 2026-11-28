@@ -22,7 +22,7 @@ The model/view/view-model layers, workbench services, registries, contributions,
 settings, theming, keybindings and the Node extension host are ported from a
 pinned VS Code 1.147.0 tree into Zig 0.17. Upstream files are never modified;
 behavior lives at the mirrored path under `src/vs/` and `src/extensions/`. A
-POSIX pty, libghostty-vt and a standalone cell-based UI library replace the
+native PTY (POSIX or Windows ConPTY), libghostty-vt and a standalone cell-based UI library replace the
 browser at the edge. It is a native app, not a web wrapper.
 
 > **Live demo** — [open the native workbench in your browser](https://chendesheng.github.io/minecode/).
@@ -37,9 +37,9 @@ browser at the edge. It is a native app, not a web wrapper.
 | **Editor** | TextMate grammars and VS Code themes, soft wrap, folding, sticky scroll, bracket-pair colorization and guides, multi-cursor, find/replace, suggest and snippets, hover, comments, indentation and in-place replace. |
 | **Workbench** | Activity bar, side bar, panel and status bar; tabs and split editor groups with drag and drop; quick open and command palette; breadcrumbs, outline and Problems; notifications, settings, keybindings, session restore and zen mode. |
 | **Navigation** | Explorer with exclude/ignore filtering and sticky folders; ripgrep search and Search Editor; Source Control over the Git CLI with Changes and commit Graph; quick diff and a side-by-side/inline diff editor. |
-| **Extensions** | Extensions side panel and detail editor, Open VSX Marketplace search, VSIX installation, updates, version/channel selection, dependency packages and global/workspace enablement. The real pinned Node extension host provides TypeScript/JavaScript, JSON, Zig/ZLS, Git, Emmet, task providers, authentication, Simple Browser and Copilot. See [usage and limitations](docs/usage.md#extensions-side-panel). |
+| **Extensions** | Extensions side panel and detail editor, Open VSX Marketplace search, VSIX installation, updates, version/channel selection, dependency packages and global/workspace enablement. The real pinned Node extension host provides TypeScript/JavaScript, JSON, Zig/ZLS, C# / Roslyn (qualified non-debug workflows), Git, Emmet, task providers and execution, authentication, extension quick input, sidebar and panel tree views, native and extension-owned terminals, Test Explorer with run and rerun actions and an output/results panel, extension-originated non-debug adapter launches, Simple Browser and Copilot. See [usage and limitations](docs/usage.md#extensions-side-panel) and the [25-package Open VSX qualification status](docs/open-vsx-compatibility.md). |
 | **Modal editing** | Compiled-in Vim and Helix engines that share the editor's selection, undo and key-dispatch state. No Vimscript, plugins or `.vimrc`; see [vim.md](docs/vim.md) and [helix.md](docs/helix.md). |
-| **Terminal** | Bottom-panel or editor-area shells backed by a real POSIX pty and libghostty-vt: tabs, split groups, profiles, shell integration (OSC 133/7), mouse and focus reporting, bracketed paste. |
+| **Terminal** | Bottom-panel or editor-area shells backed by a real POSIX PTY or Windows ConPTY and libghostty-vt: tabs, split groups, profiles, shell integration (OSC 133/7), mouse and focus reporting, bracketed paste. |
 | **Terminal UI** | The standalone [`ui`](ui/README.md) package: DOM-like tree, style cascade, box layout, UAX #14 wrapping, cell renderer with ANSI frame diff, kitty images, OSC 22 pointer shapes, cell borders and themed widgets. |
 | **Porting model** | `src/vs/` mirrors upstream paths and never imports `src/tui/`; `ui/` and `textmate/` never import `src/`. Upstream source is read-only; deviations are documented in file headers and design notes. |
 

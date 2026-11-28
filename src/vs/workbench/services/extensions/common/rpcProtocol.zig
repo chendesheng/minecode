@@ -14,6 +14,7 @@ const time_compat = @import("../../../../base/common/timeCompat.zig");
 const Allocator = std.mem.Allocator;
 const cancellation = @import("../../../../base/common/cancellation.zig");
 const proxyIdentifier = @import("proxyIdentifier.zig");
+const protocol = @import("../../../api/common/extHost.protocol.zig");
 
 pub const MessageType = enum(u8) {
     request_json_args = 1,
@@ -35,10 +36,44 @@ pub const ResponsiveState = enum { responsive, unresponsive };
 pub const max_frame_size: usize = 64 * 1024 * 1024;
 const unresponsive_time_ms: i64 = 3 * 1000;
 
+pub const JsonWithBuffers = struct {
+    value: std.json.Value,
+    buffers: []const []const u8,
+
+    pub fn resolve(self: JsonWithBuffers, reference: std.json.Value) ?[]const u8 {
+        const index = bufferReference(reference) orelse return null;
+        if (index < 0) return null;
+        const i = std.math.cast(usize, index) orelse return null;
+        return if (i < self.buffers.len) self.buffers[i] else null;
+    }
+};
+
 pub const Arg = union(enum) {
     json: std.json.Value,
+    json_buffers: JsonWithBuffers,
     buffer: []const u8,
     undefined,
+
+    pub fn jsonValue(self: Arg) ?std.json.Value {
+        return switch (self) {
+            .json => |value| value,
+            .json_buffers => |value| value.value,
+            else => null,
+        };
+    }
+
+    pub fn clone(self: Arg, a: Allocator) !Arg {
+        return switch (self) {
+            .json => |value| .{ .json = try cloneJsonValue(a, value) },
+            .json_buffers => |value| blk: {
+                const buffers = try a.alloc([]const u8, value.buffers.len);
+                for (value.buffers, buffers) |source, *target| target.* = try a.dupe(u8, source);
+                break :blk .{ .json_buffers = .{ .value = try cloneJsonValue(a, value.value), .buffers = buffers } };
+            },
+            .buffer => |bytes| .{ .buffer = try a.dupe(u8, bytes) },
+            .undefined => .undefined,
+        };
+    }
 };
 
 pub const HandlerError = struct {
@@ -60,6 +95,21 @@ pub const HandlerReply = union(enum) {
     buffer: []const u8,
     err: HandlerError,
 };
+
+/// The generated protocol distinguishes requests that have a return value
+/// from void notifications. Log both by actor and method, but reject only
+/// requests: the upstream host does not consume notification results.
+pub fn unsupportedActorReply(nid: u8, method: []const u8, arena: Allocator) HandlerReply {
+    const actor = proxyIdentifier.getStringIdentifierForProxy(nid);
+    std.log.warn("Unimplemented extension host RPC: {s}.{s} (actor {d})", .{ actor, method, nid });
+    if (protocol.methodFor(nid, method)) |definition| {
+        if (definition.kind == .notification) return .empty;
+    }
+    return .{ .err = .{
+        .name = "Unsupported",
+        .message = std.fmt.allocPrint(arena, "{s}.{s} is not implemented", .{ actor, method }) catch "Extension host RPC is not implemented",
+    } };
+}
 
 pub const Reply = union(enum) {
     json: std.json.Value,
@@ -306,7 +356,7 @@ pub const RpcProtocol = struct {
         var needs_mixed = false;
         for (args) |arg| {
             switch (arg) {
-                .buffer, .undefined => needs_mixed = true,
+                .buffer, .undefined, .json_buffers => needs_mixed = true,
                 .json => {},
             }
         }
@@ -333,6 +383,12 @@ pub const RpcProtocol = struct {
                     .buffer => |bytes| {
                         try out.append(2);
                         try writeBuffer(&out, bytes);
+                    },
+                    .json_buffers => |value| {
+                        try out.append(3);
+                        try writeU32(&out, std.math.cast(u32, value.buffers.len) orelse return error.InvalidMessage);
+                        try writeLongJson(&out, value.value);
+                        for (value.buffers) |bytes| try writeBuffer(&out, bytes);
                     },
                     .undefined => try out.append(4),
                 }
@@ -413,12 +469,9 @@ pub const RpcProtocol = struct {
         const token = if (with_cancellation) self.createCancelHandler(request_id) catch null else null;
 
         var reply: HandlerReply = .empty;
-        const actor = self.actors[nid];
+        const actor = if (nid < self.actors.len) self.actors[nid] else null;
         if (actor == null) {
-            reply = .{ .err = .{
-                .name = "Error",
-                .message = "Unknown actor",
-            } };
+            reply = unsupportedActorReply(nid, method, arena.allocator());
         } else {
             reply = actor.?.invoke(actor.?.context, method, args, token, arena.allocator()) catch |err| .{ .err = .{
                 .name = @errorName(err),
@@ -480,18 +533,17 @@ pub const RpcProtocol = struct {
                     try args.append(.{ .buffer = bytes });
                 },
                 3 => {
-                    // SerializableObjectWithBuffers: the side table is not
-                    // exposed to actors yet; keep the JSON shape so handlers
-                    // that only read fields continue to work.
+                    // Retain the side table for binary-valued members; the
+                    // reference objects are resolved by the typed actor.
                     if (offset.* + 4 > payload.len) return error.InvalidMessage;
                     const buffer_count = std.mem.readInt(u32, payload[offset.*..][0..4], .big);
                     offset.* += 4;
                     const json = readLongString(payload, offset) orelse return error.InvalidMessage;
-                    var buffer_index: u32 = 0;
-                    while (buffer_index < buffer_count) : (buffer_index += 1) {
-                        _ = readBuffer(payload, offset) orelse return error.InvalidMessage;
-                    }
-                    try args.append(.{ .json = try std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{}) });
+                    var value = try std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{});
+                    stripUndefinedReferences(&value);
+                    const buffers = try arena.alloc([]const u8, buffer_count);
+                    for (buffers) |*bytes| bytes.* = readBuffer(payload, offset) orelse return error.InvalidMessage;
+                    try args.append(if (buffer_count == 0) .{ .json = value } else .{ .json_buffers = .{ .value = value, .buffers = buffers } });
                 },
                 4 => try args.append(.undefined),
                 else => return error.InvalidMessage,
@@ -592,6 +644,39 @@ fn errorFromJson(value: std.json.Value) HandlerError {
     return .{ .name = name, .message = message, .stack = stack };
 }
 
+fn bufferReference(value: std.json.Value) ?i64 {
+    if (value != .object) return null;
+    const ref = value.object.get("$$ref$$") orelse return null;
+    return if (ref == .integer) ref.integer else null;
+}
+
+// JSON revivers remove a property whose buffer reference is -1 (undefined).
+// Preserve this behavior without converting real binary buffers into text.
+fn stripUndefinedReferences(value: *std.json.Value) void {
+    if (bufferReference(value.*) == -1) {
+        value.* = .null;
+        return;
+    }
+    switch (value.*) {
+        .object => |*object| {
+            var index: usize = 0;
+            while (index < object.count()) {
+                const entry = &object.values()[index];
+                if (bufferReference(entry.*) == -1) {
+                    _ = object.orderedRemove(object.keys()[index]);
+                } else {
+                    stripUndefinedReferences(entry);
+                    index += 1;
+                }
+            }
+        },
+        .array => |*array| {
+            for (array.items) |*entry| stripUndefinedReferences(entry);
+        },
+        else => {},
+    }
+}
+
 pub fn cloneJsonValue(allocator: Allocator, value: std.json.Value) !std.json.Value {
     return switch (value) {
         .null => .null,
@@ -672,4 +757,26 @@ fn readLongString(payload: []const u8, offset: *usize) ?[]const u8 {
 
 fn readBuffer(payload: []const u8, offset: *usize) ?[]const u8 {
     return readLongString(payload, offset);
+}
+
+test "RPC retains SerializableObjectWithBuffers side table and restores undefined members" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var wire: std.array_list.Managed(u8) = .init(a);
+    // One mixed argument, one side-table entry, with a nested binary ref.
+    try wire.appendSlice(&.{ 1, 3 });
+    try writeU32(&wire, 1);
+    try writeLongString(&wire, "{\"data\":{\"$$ref$$\":0},\"missing\":{\"$$ref$$\":-1}}");
+    const bytes = [_]u8{ 0, 0xff, 0x0d, 0x0a };
+    try writeBuffer(&wire, &bytes);
+    var offset: usize = 0;
+    const decoded = try RpcProtocol.decodeRequestArgs(wire.items, &offset, a, true);
+    try std.testing.expectEqual(wire.items.len, offset);
+    try std.testing.expectEqual(@as(usize, 1), decoded.len);
+    const argument = decoded[0].json_buffers;
+    try std.testing.expect(!argument.value.object.contains("missing"));
+    try std.testing.expectEqualSlices(u8, &bytes, argument.resolve(argument.value.object.get("data").?).?);
+    const owned = try decoded[0].clone(a);
+    try std.testing.expectEqualSlices(u8, &bytes, owned.json_buffers.resolve(owned.json_buffers.value.object.get("data").?).?);
 }

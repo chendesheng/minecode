@@ -2638,3 +2638,13 @@ and editor tabs. The pre-release bookmark uses the cell below the list icon
 (instead of a browser overlay), with the upstream visibility and theme color.
 See [the extensions design notes](design.md#extensions-management-and-detail-editor)
 for portable gaps.
+
+## Testing results panel
+
+The Test Results panel shows the inspected task or test message beside the
+shared result-history tree. Terminal cells replace the browser split-view and
+embedded xterm/editor widgets. The history has native selection and collapse
+state; Tab moves focus between the history and the scrollable output. The
+current output projection is plain text, preserving Unicode and filtering
+terminal marker/control sequences. Full ANSI styling, marked-range selection,
+rich diff/Markdown and stack-frame navigation remain unported.

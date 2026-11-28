@@ -19,6 +19,13 @@ function activate(context) {
       return baseline;
     }
   }));
+  context.subscriptions.push(vscode.languages.registerDefinitionProvider({
+    scheme: 'file', language: 'plaintext', pattern: '**/quickdiff-fixture.txt'
+  }, {
+    provideDefinition() {
+      return new vscode.Location(original, new vscode.Range(1, 1, 1, 3));
+    }
+  }));
   const provider = vscode.window.registerQuickDiffProvider({
     scheme: 'file',
     language: 'plaintext',

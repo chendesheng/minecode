@@ -221,7 +221,7 @@ pub const SplitDirection = grid_mod.Orientation;
 /// Target selector shared by the move/copy editor and group commands, port of
 /// upstream `SelectedEditorsMoveCopyArguments.to`.
 pub const GroupLocation = editor_groups.GroupLocation;
-pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, terminal, problems, bulk_edit, output };
+pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, terminal, problems, bulk_edit, output, panel };
 
 /// Handles for the context keys the workbench maintains. User keybindings use
 /// them in `when` clauses; keys the terminal cannot know stay undefined, which
@@ -312,6 +312,9 @@ pub const TerminalWorkbench = struct {
     progress_service: @import("../vs/workbench/services/progress/browser/progressService.zig").ProgressService,
     extension_logger_service: @import("../vs/platform/log/common/fileLog.zig").FileLoggerService,
     output_service: @import("../vs/workbench/contrib/output/browser/outputServices.zig").OutputService,
+    testing_contribution: *@import("../vs/workbench/contrib/testing/browser/testing.contribution.zig").TestingContribution,
+    debug_service: @import("../vs/workbench/contrib/debug/browser/debugService.zig").DebugService,
+    testing_service: @import("../vs/workbench/contrib/testing/common/testServiceImpl.zig").TestService,
     output_view: ?@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane,
     file_service_api: @import("../vs/platform/files/common/files.zig").IFileService,
     working_copy_file_service: @import("../vs/workbench/services/workingCopy/common/workingCopyFileService.zig").WorkingCopyFileService,
@@ -1334,6 +1337,7 @@ pub const TerminalWorkbench = struct {
         self.layout.pane_composite_service = self.pane_composite_api;
         self.layout.view_descriptor_service = &self.view_descriptor_service;
         self.window_views.attach(self.pane_composite_api, self.layout_api);
+        self.window_views.panel = &self.panel_part;
         for ([_]ViewRegistration{
             ViewRegistration.valueSlot(MarkersView, &self.problems_view, .{ .container = PROBLEMS_CONTAINER_ID }),
             ViewRegistration.valueSlot(@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view, .{ .container = @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID }),
@@ -1510,10 +1514,15 @@ pub const TerminalWorkbench = struct {
         self.view_descriptor_service = ViewDescriptorService.init(self.allocator, &self.view_containers_registry);
         errdefer self.view_descriptor_service.deinit();
         self.window_views = ViewsService.init(self.allocator, &self.view_descriptor_service, &self.sidebar_part);
+        self.window_views.activity_bar = &self.activity_bar_part;
         errdefer self.window_views.deinit();
         self.view_descriptor_service.views_registry = &self.views_registry;
         try self.view_descriptor_service.attach();
         _ = try self.view_descriptor_service.on_did_change_container.listen(self, onViewContainerChanged);
+        self.debug_service = .init(self.allocator, self.io);
+        errdefer self.debug_service.deinit();
+        self.testing_service = .init(self.allocator, self.io);
+        errdefer self.testing_service.deinit();
         self.notification_storage = storage_mod.InMemoryStorageService.init(self.allocator);
         errdefer self.notification_storage.deinit();
         if (options.application_storage_path) |path| self.notification_storage.attachApplicationStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Application storage unavailable: {s}", .{@errorName(err)});
@@ -1552,6 +1561,8 @@ pub const TerminalWorkbench = struct {
         try @import("../vs/workbench/workbench.common.main.zig").registerViewContainers(&self.view_containers_registry);
         try @import("../vs/workbench/workbench.common.main.zig").registerViews(&self.views_registry);
         try @import("../vs/workbench/browser/parts/paneCompositePartService.zig").PaneCompositePartService.populateParts(&self.sidebar_part, &self.panel_part, &self.view_descriptor_service);
+        self.testing_contribution = try @import("../vs/workbench/contrib/testing/browser/testing.contribution.zig").TestingContribution.create(self.allocator, &self.testing_service, &self.window_views, &self.window_events, .{ .context = self, .changed = requestWorkbenchFrame, .open_test = openTestingLocation });
+        errdefer self.testing_contribution.deinit();
         try self.initExplorerContainer();
         try self.sidebar_part.setWidth(28);
         try self.initStatusHint();
@@ -1685,6 +1696,7 @@ pub const TerminalWorkbench = struct {
 
     fn deinitShellModels(self: *TerminalWorkbench) void {
         extensions_view_host.detach(self);
+        self.testing_contribution.deinit();
         self.deinitBulkEditPreview();
         self.lists.deinit();
         self.core.disposeListeners();
@@ -1728,6 +1740,8 @@ pub const TerminalWorkbench = struct {
         self.statusbar.deinit();
         self.notification_service.deinit();
         self.notification_storage.deinit();
+        self.testing_service.deinit();
+        self.debug_service.deinit();
         self.panel_part.deinit();
         self.window_views.deinit();
         self.sidebar_part.deinit();
@@ -2499,7 +2513,7 @@ pub const TerminalWorkbench = struct {
         const part: layout_service_mod.Parts = switch (self.focus) {
             .editor => .editor,
             .sidebar => .sidebar,
-            .terminal, .problems, .bulk_edit, .output => .panel,
+            .terminal, .problems, .bulk_edit, .output, .panel => .panel,
             .statusbar => .statusbar,
             .breadcrumbs => return false,
         };
@@ -2635,6 +2649,8 @@ pub const TerminalWorkbench = struct {
             self.setFocus(.bulk_edit);
         } else if (focus and std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) {
             self.setFocus(.terminal);
+        } else if (focus and self.panel_part.getViewPaneContainer(id) != null) {
+            self.setFocus(.panel);
         }
         if (focus) {
             self.statusbar.main_part.clearFocus();
@@ -2698,11 +2714,19 @@ pub const TerminalWorkbench = struct {
         if (self.terminal_service) |service| return service;
         const service = try TerminalService.init(self.allocator, self.io, .{
             .workspace_root = self.workspaceFolderPath(),
+            .window = &self.window_events,
+            .exit_handler = .{ .context = self, .callback = onNativeTerminalExit },
             .configuration = self.configuration,
             .multi_root = self.workspace.getWorkspace().folders.items.len > 1,
         });
         try self.attachTerminalService(service);
         return service;
+    }
+
+    fn onNativeTerminalExit(context: *anyopaque, id: usize) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const service = self.terminal_service orelse return;
+        if (service.getInstanceFromId(id)) |instance| self.disposeExitedTerminal(instance) catch |err| std.log.scoped(.terminal).warn("Could not dispose exited terminal: {s}", .{@errorName(err)});
     }
 
     pub fn attachTerminalService(self: *TerminalWorkbench, service: *TerminalService) !void {
@@ -2796,6 +2820,48 @@ pub const TerminalWorkbench = struct {
         try self.showTerminal();
     }
 
+    /// Native presentation boundary for MainThreadTerminalService.
+    pub fn showExtensionTerminal(self: *TerminalWorkbench, id: usize, preserve_focus: bool) !void {
+        const service = self.terminal_service orelse return;
+        if (try service.showInstance(id)) {
+            self.terminal_tabbed_view.setListFocused(false);
+            _ = try self.openPanelContainerWithFocus(TERMINAL_CONTAINER_ID, !preserve_focus);
+            self.revealActiveTerminalTab();
+            return;
+        }
+        for (self.part.group_views.items) |pane| {
+            for (pane.tabs.items) |tab| {
+                const instance = tab.terminalInstance() orelse continue;
+                if (instance.id != id) continue;
+                try pane.activateTab(tab);
+                pane.group.service.activateGroup(pane.group);
+                self.layoutAll();
+                if (!preserve_focus) self.focusEditor();
+                return;
+            }
+        }
+    }
+
+    pub fn hideExtensionTerminal(self: *TerminalWorkbench, id: usize) void {
+        const service = self.terminal_service orelse return;
+        if (service.active()) |instance| {
+            if (instance.id == id and self.terminalPanelActive()) self.hidePanel();
+        }
+    }
+
+    pub fn disposeExtensionTerminal(self: *TerminalWorkbench, id: usize) !void {
+        const service = self.terminal_service orelse return;
+        if (service.disposePanelInstance(id, .extension)) return self.onPanelTerminalsRemoved(service);
+        for (self.part.group_views.items) |pane| {
+            for (pane.tabs.items) |tab| {
+                const instance = tab.terminalInstance() orelse continue;
+                if (instance.id != id) continue;
+                instance.exit_reason = .extension;
+                return self.performCloseTab(pane, tab);
+            }
+        }
+    }
+
     pub fn killTerminal(self: *TerminalWorkbench) !void {
         try self.terminal_action_services.run(.kill);
     }
@@ -2875,6 +2941,7 @@ pub const TerminalWorkbench = struct {
         const service = self.terminal_service orelse return;
         const exit = instance.exit orelse return;
         reportTerminalExit(exit);
+        if (service.disposeBackgroundInstance(instance.id, .process)) return;
         for (service.group.instances.items, 0..) |candidate, index| {
             if (candidate == instance) return self.killPanelTerminal(index);
         }
@@ -3670,7 +3737,10 @@ pub const TerminalWorkbench = struct {
             return;
         };
         if (!std.mem.eql(u8, parsed.scheme, "file")) {
-            active.editor.setMessage("Cannot open non-file location: {s}", .{link.uri});
+            // `GoToDefinition` opens its URI through ICodeEditorService upstream.
+            // A provider-backed document (for example generated metadata) must
+            // resolve through the same editor opening service as other resources.
+            try self.code_editor_api.openCodeEditor(.{ .resource = parsed, .selection = range, .selection_utf16 = link.target_selection_range_utf16, .pinned = true });
             return;
         }
 
@@ -3681,14 +3751,13 @@ pub const TerminalWorkbench = struct {
         defer scratch.deinit();
         const current_uri = try std_uri.resourceKey(scratch.allocator(), active.editor.model.uri());
         if (std.mem.eql(u8, current_uri, link.uri) or self.samePath(active.editor.path, path)) {
-            try active.editor.setSelection(range);
+            if (link.target_selection_range_utf16) |selection| try editor_service_mod.EditorOpening.revealUtf16Range(active.editor, selection) else try active.editor.setSelection(range);
             self.focusEditor();
         } else {
-            self.openPath(path) catch |err| {
+            self.openPathWithOptions(path, .{ .force_text = true, .selection_model = if (link.target_selection_range_utf16 == null) range else null, .selection_range_utf16 = link.target_selection_range_utf16 }) catch |err| {
                 if (self.activeTab()) |tab| tab.editor.setMessage("Cannot open location: {s}", .{@errorName(err)});
                 return;
             };
-            if (self.activeTab()) |opened| opened.editor.setSelection(range) catch {};
         }
     }
 
@@ -4066,6 +4135,7 @@ pub const TerminalWorkbench = struct {
         try self.accessible_view.bindContextKeys(service.interface());
         try self.action_widget_service.bindContextKeys(service.interface());
         if (self.bulk_edit_preview) |*pane| try pane.bindContextKeys(service.interface());
+        try self.testing_contribution.bindContextKeys(service.interface());
         self.context_keys = service;
         self.commands.context_keys = service.interface();
         self.updateContextKeys();
@@ -4116,7 +4186,7 @@ pub const TerminalWorkbench = struct {
             .search_results_focused = if (self.search_window.view) |view| view.results_focused else false,
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminalFocused(),
-            .panel_focused = (self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output) and geometry_value.panelShown(),
+            .panel_focused = (self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .panel) and geometry_value.panelShown(),
             .bulk_edit_preview_focused = self.focus == .bulk_edit,
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .quick_access_open = self.quick_access.isOpen(),
@@ -4481,6 +4551,7 @@ pub const TerminalWorkbench = struct {
     fn updatePartFocus(self: *TerminalWorkbench) !void {
         const blocked = self.isDialogOpen() or self.quick_access.isOpen();
         self.part.setEditorFocus(!blocked and self.focus == .editor);
+        self.panel_part.setFocused(!blocked and self.focus == .panel);
         if (self.bulk_edit_preview) |*pane| pane.setFocus(!blocked and self.focus == .bulk_edit);
         if (self.terminal_service) |service| {
             if (service.setFocusedInstance(if (blocked) null else self.focusedTerminal())) self.terminal_input.button_down = null;
@@ -4557,7 +4628,7 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         return switch (self.focus) {
             .sidebar => .sidebar,
-            .terminal, .problems, .bulk_edit, .output => .panel,
+            .terminal, .problems, .bulk_edit, .output, .panel => .panel,
             .statusbar => .statusbar,
             .breadcrumbs, .editor => .editor,
         };
@@ -4577,6 +4648,8 @@ pub const TerminalWorkbench = struct {
                     self.setFocus(.bulk_edit);
                 } else if (self.terminalVisible()) {
                     self.setFocus(.terminal);
+                } else if (self.panel_part.activeViewPaneContainer() != null and self.geometry().panelShown()) {
+                    self.setFocus(.panel);
                 } else return self.focusEditor();
                 self.statusbar.main_part.clearFocus();
                 if (self.search_window.view) |view| view.blur();
@@ -4776,6 +4849,25 @@ fn outlineViewCurrentPosition(context: *anyopaque) ?Position {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const tab = self.activeTab() orelse return null;
     return tab.editor.modelSelection().getStartPosition();
+}
+
+fn openTestingLocation(context: *anyopaque, item: std.json.Value) !void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    if (item != .object) return;
+    const uri = item.object.get("uri") orelse return;
+    var arena = std.heap.ArenaAllocator.init(self.allocator);
+    defer arena.deinit();
+    const encoded = try std_uri.encodedResourceFromJson(arena.allocator(), uri);
+    const parsed = try std.Uri.parse(encoded);
+    if (!std.mem.eql(u8, parsed.scheme, "file")) return;
+    const path = try std_uri.fsPath(parsed, arena.allocator());
+    try self.openPath(path);
+    if (self.activeTab()) |tab| {
+        if (item.object.get("range")) |range| {
+            if (@import("../vs/workbench/api/browser/mainThreadLanguageFeatures.zig").rangeFromJson(tab.editor.model, range)) |selection| try tab.editor.setSelection(selection);
+        }
+    }
+    self.focusEditor();
 }
 
 fn requestWorkbenchFrame(context: *anyopaque) void {

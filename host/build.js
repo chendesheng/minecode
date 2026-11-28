@@ -102,6 +102,15 @@ const result = await esbuild.build({
 	}
 });
 
+// VS Code's require interceptor resolves app-owned native modules via the
+// absolute appRoot/node_modules path, not Node's parent-directory search.
+// The installed runtime already has that directory; give the developer
+// bundle the same layout without duplicating the native module binaries.
+const distModules = path.join(here, 'dist', 'node_modules');
+if (!fs.existsSync(distModules)) {
+	fs.symlinkSync(path.join(here, 'node_modules'), distModules, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
 const outputs = Object.entries(result.metafile.outputs);
 for (const [file, info] of outputs) {
 	console.log(`${path.relative(repoRoot, file)}: ${(info.bytes / 1024 / 1024).toFixed(2)} MiB`);

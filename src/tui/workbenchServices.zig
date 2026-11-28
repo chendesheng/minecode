@@ -173,6 +173,18 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         fn workspaceFolderPath(context: *anyopaque) ?[]const u8 {
             return get(context).workspaceFolderPath();
         }
+        fn ensureTerminalService(context: *anyopaque) !*@import("../vs/workbench/contrib/terminal/browser/terminalService.zig").TerminalService {
+            return get(context).ensureTerminalService();
+        }
+        fn showTerminal(context: *anyopaque, id: usize, preserve_focus: bool) !void {
+            try get(context).showExtensionTerminal(id, preserve_focus);
+        }
+        fn hideTerminal(context: *anyopaque, id: usize) void {
+            get(context).hideExtensionTerminal(id);
+        }
+        fn disposeTerminal(context: *anyopaque, id: usize) !void {
+            try get(context).disposeExtensionTerminal(id);
+        }
         fn focusedTerminal(context: *anyopaque) ?*TerminalInstance {
             return get(context).focusedTerminal();
         }
@@ -216,12 +228,17 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .progress_service = &host.progress_service,
         .logger_service = &host.extension_logger_service,
         .output_service = &host.output_service,
+        .testing_service = &host.testing_service,
+        .debug_service = &host.debug_service,
+        .scm_service = host.scm.service_api.?.*,
+        .scm_view_service = host.scm.view_service_api.?.*,
         .language_status = host.language_status_api,
         .text_files = &host.text_file_service,
         .quick_access = host.quick_access,
         .notification = host.notification_api,
         .dialog = host.dialog_api,
         .views = host.views_api,
+        .view_registration_service = &host.window_views,
         .marker_service = host.marker_service,
         .quick_diff = host.scm.quick_diff_api.?.*,
         .quick_diff_models = host.scm.quick_diff_model_api.?.*,
@@ -235,6 +252,10 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .configuration_data = Adapter.configurationData,
         .workspace = host.workspace,
         .workspace_folder_path = Adapter.workspaceFolderPath,
+        .ensure_terminal_service = Adapter.ensureTerminalService,
+        .show_terminal = Adapter.showTerminal,
+        .hide_terminal = Adapter.hideTerminal,
+        .dispose_terminal = Adapter.disposeTerminal,
         .focused_terminal = Adapter.focusedTerminal,
         .has_editor_focus = Adapter.hasEditorFocus,
         .close_path = Adapter.closePath,

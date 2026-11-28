@@ -20,7 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # Swift 6.3.2 ships a verified Ubuntu 24.04 toolchain.
+          - os: ubuntu-24.04
             name: Linux
           - os: macos-latest
             name: macOS
@@ -70,9 +71,13 @@ jobs:
         run: zig build
       - name: Install Node host dependencies
         working-directory: host
-        # esbuild and the optional native host packages do not need their
-        # native install scripts for these interoperability tests.
+        # esbuild and the pinned node-pty prebuilds do not need native
+        # install scripts; the integration-asset check loads node-pty.
         run: npm ci --ignore-scripts
+      - name: Build the pinned Git native file-copy dependency (macOS)
+        if: runner.os == 'macOS'
+        working-directory: host
+        run: npm exec --yes --package=node-gyp@12.2.0 -- node-gyp rebuild --directory node_modules/@vscode/fs-copyfile
       - name: Bundle the JSON language server
         working-directory: host
         run: npm run build:json
@@ -98,11 +103,19 @@ jobs:
             'dist/extensions/emmet/dist/node/emmetNodeMain.js',
             'dist/extensions/configuration-editing/dist/configurationEditingMain.js',
             'dist/extensions/extension-editing/dist/extensionEditingMain.js',
-            'dist/extensions/merge-conflict/dist/mergeConflictMain.js'
+            'dist/extensions/merge-conflict/dist/mergeConflictMain.js',
+            'dist/extensions/git/dist/main.js',
+            'dist/extensions/git/dist/askpass-main.js',
+            'dist/extensions/git/dist/git-editor-main.js',
+            'dist/extensions/git-base/dist/extension.js'
           )
           foreach ($asset in $requiredAssets) {
             if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Integration test asset missing: $asset" }
           }
+          node -e "if (typeof require('./dist/node_modules/node-pty').spawn !== 'function') process.exit(1)"
+          if ($LASTEXITCODE -ne 0) { throw "Pinned native node-pty module failed to load" }
+          node -e "import('@vscode/fs-copyfile').then(m => { if (typeof m.cp !== 'function') process.exit(1) })"
+          if ($LASTEXITCODE -ne 0) { throw "Pinned Git native file-copy dependency failed to load" }
       - name: Test extension-host and language-server interoperability
         timeout-minutes: 20
         shell: pwsh
@@ -111,6 +124,156 @@ jobs:
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
         shell: pwsh
         run: zig build test --summary all
+      - name: Provision pinned Python for the gallery workflows
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_python_toolchain
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.7'
+      - name: Provision pinned Gleam compiler for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_toolchain
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          gleam-version: '1.19.2'
+          otp-version: false
+          version-type: strict
+      - name: Provision pinned Elm compiler for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_elm_toolchain
+        shell: pwsh
+        run: npm install --global elm@0.19.2-0
+      - name: Provision pinned Clangd for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_clangd_toolchain
+        shell: pwsh
+        run: |
+          $version = '21.1.0'
+          $platforms = @{
+            Linux = @('linux', 'd9a2e8dd5dfbb68d892c2b51f3a735b526148fef89141ffea6ee7ff8637fd1a6')
+            macOS = @('mac', '12a110275618fea5ab6af8fe2c853edcf7c8db51de37d220345c508203cff6ac')
+            Windows = @('windows', '9bcbb561dbc2214a6d03a6ed7e6bd0147776cca58e3b58a7f6df86a983ce1c22')
+          }
+          $platform, $expected = $platforms[$env:RUNNER_OS]
+          $archive = Join-Path $env:RUNNER_TEMP "clangd-$platform-$version.zip"
+          Invoke-WebRequest "https://github.com/clangd/clangd/releases/download/$version/clangd-$platform-$version.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+            throw 'Clangd archive checksum mismatch'
+          }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          $bin = Join-Path $env:RUNNER_TEMP "clangd_$version/bin"
+          if ($env:RUNNER_OS -ne 'Windows') {
+            chmod +x (Join-Path $bin 'clangd')
+          }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Provision pinned Go toolchain for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_go_toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.5'
+          cache: false
+      - name: Provision pinned gopls for the gallery workflow
+        if: ${{ !cancelled() && steps.gallery_go_toolchain.outcome == 'success' }}
+        id: gallery_gopls_toolchain
+        shell: pwsh
+        run: |
+          $env:GOBIN = Join-Path $env:RUNNER_TEMP 'gallery-go-bin'
+          go install golang.org/x/tools/gopls@v0.20.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GOBIN | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "GOBIN=$env:GOBIN" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Provision pinned Swift toolchain for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_swift_toolchain
+        uses: tryswift/setup-swift@6710b774d5e71e10b872db082a038c62ce563ba1 # v1.1.0
+        with:
+          swift-version: '6.3.2'
+      - name: Provision pinned Rust toolchain for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_rust_toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rust-src
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'RUSTUP_TOOLCHAIN=1.99.1' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          rustup run 1.99.1 rustc --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Provision pinned Haskell toolchain for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_haskell_toolchain
+        uses: haskell/ghcup-setup@269e121e9e7528761aca5a606a53fe9d04cd6658 # v1.2.3
+        with:
+          version: '0.2.6.2'
+          ghc: '9.12.2'
+          hls: '2.14.0.0'
+          cabal: '3.16.1.0'
+      - name: Provision pinned .NET SDK for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_dotnet_toolchain
+        uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
+        with:
+          dotnet-version: '10.0.100'
+      - name: Provision PHP 8.4 for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_php_toolchain
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - name: Provision checksum-verified Composer PHAR
+        if: ${{ !cancelled() && steps.gallery_php_toolchain.outcome == 'success' }}
+        id: gallery_composer_toolchain
+        shell: pwsh
+        run: |
+          $phar = Join-Path $env:RUNNER_TEMP 'composer-2.11.3.phar'
+          Invoke-WebRequest 'https://getcomposer.org/download/2.11.3/composer.phar' -OutFile $phar
+          if ((Get-FileHash $phar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec') { throw 'Composer checksum mismatch' }
+          "MINECODE_GALLERY_COMPOSER_PHAR=$phar" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          php $phar --version
+      - name: Provision pinned Ruby and Bundler for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_ruby_toolchain
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        with:
+          ruby-version: '3.4.7'
+          bundler: '2.7.2'
+      - name: Provision pinned JDK for Java build integrations
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_java_toolchain
+        uses: actions/setup-java@f2beeb24e141e01a676f977032f5a29d81c9e27e # v5.1.0
+        with:
+          distribution: temurin
+          java-version: '24.0.1'
+      - name: Provision checksum-verified Maven
+        if: ${{ !cancelled() && steps.gallery_java_toolchain.outcome == 'success' }}
+        id: gallery_maven_toolchain
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'apache-maven-3.9.11-bin.tar.gz'
+          Invoke-WebRequest 'https://archive.apache.org/dist/maven/maven-3/3.9.11/binaries/apache-maven-3.9.11-bin.tar.gz' -OutFile $archive
+          $hash = 'bcfe4fe305c962ace56ac7b5fc7a08b87d5abd8b7e89027ab251069faebee516b0ded8961445d6d91ec1985dfe30f8153268843c89aa392733d1a3ec956c9978'
+          if ((Get-FileHash $archive -Algorithm SHA512).Hash.ToLowerInvariant() -ne $hash) { throw 'Maven checksum mismatch' }
+          tar -xzf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Join-Path $env:RUNNER_TEMP 'apache-maven-3.9.11/bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "MAVEN_OPTS=-Dmaven.repo.local=$(Join-Path $env:RUNNER_TEMP 'gallery-maven-repo')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Provision checksum-verified Gradle
+        if: ${{ !cancelled() && steps.gallery_java_toolchain.outcome == 'success' }}
+        id: gallery_gradle_toolchain
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'gradle-8.14.3-bin.zip'
+          Invoke-WebRequest 'https://services.gradle.org/distributions/gradle-8.14.3-bin.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531') { throw 'Gradle checksum mismatch' }
+          Expand-Archive -Path $archive -DestinationPath $env:RUNNER_TEMP
+          (Join-Path $env:RUNNER_TEMP 'gradle-8.14.3/bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "GRADLE_USER_HOME=$(Join-Path $env:RUNNER_TEMP 'gallery-gradle-home')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Test locked Open VSX packages and implemented workflows
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_python_toolchain.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' && steps.gallery_composer_toolchain.outcome == 'success' && steps.gallery_ruby_toolchain.outcome == 'success' && steps.gallery_maven_toolchain.outcome == 'success' && steps.gallery_gradle_toolchain.outcome == 'success' }}
+        timeout-minutes: 45
+        shell: pwsh
+        run: zig build test-gallery-extensions --summary all
       - name: Preserve extension-host logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -164,9 +327,9 @@ jobs:
   vim-cassette-conformance:
     name: Vim cassette conformance
     runs-on: ubuntu-latest
-    # The Vim lane replays all 329 recorded cassettes and asserts every
-    # recorded field (text, mode and cursor). It is expected to stay green,
-    # so this job gates the main CI.
+    # The Vim lane replays all 343 recorded cassettes and asserts every
+    # recorded field (text, mode, cursor and viewport scroll). It is expected
+    # to stay green, so this job gates the main CI.
     steps:
       - uses: actions/checkout@v4
         with:

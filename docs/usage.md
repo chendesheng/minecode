@@ -57,6 +57,20 @@ or migrated. Explicit overrides can still select a different directory.
 `--logsPath` overrides the log directory. `--extensions-dir` also controls
 which declarative extensions and themes are scanned at startup.
 
+## Extension tests
+
+When an enabled extension registers a test controller, Testing appears in the
+activity bar. Expand Test Explorer to see discovered tests and their live run
+states. Run All Tests starts the default run profiles; Space runs the selected
+test, and Enter opens its source when available. The command palette also
+provides **Test: Rerun Failed Tests from Last Run**. Coverage rendering and editor
+gutter actions are not yet available.
+
+Choose **Test: Show Output** or the Test Explorer output button to open Test
+Results. Select a run task, test or failure message from the history tree.
+Tab switches between output and history; use the arrow and page keys to scroll
+output. Results are retained for the current window, not across restart.
+
 ## Install layout
 
 Tagged releases publish archives for Linux (x86_64 and aarch64 musl), macOS
@@ -152,7 +166,7 @@ their sections below and [vim.md](vim.md) / [helix.md](helix.md).
 
 ## Integrated terminal
 
-The TUI has a bottom terminal panel backed by a real POSIX pty and the
+The TUI has a bottom terminal panel backed by a native POSIX PTY or Windows ConPTY and the
 [libghostty-vt](https://libghostty.tip.ghostty.org/vt/) terminal engine
 (pinned in `build.zig.zon`). It is the terminal counterpart of VS Code's
 xterm.js instance: VS Code's portable profile/environment/title/service code is
@@ -169,7 +183,7 @@ idle. The terminal flushes its last output before notifying listeners and closin
 | Resize panel | `Alt+Shift+Up` / `Alt+Shift+Down` (mouse drag is a follow-up) |
 
 The panel handles interactive programs (alternate screen, colors, cursor
-addressing), UTF-8 and grapheme clusters, scrollback, resize (pty `TIOCSWINSZ`),
+addressing), UTF-8 and grapheme clusters, scrollback, native PTY resize,
 mouse and focus reporting, and bracketed paste. `Ctrl+Q` remains the TUI quit
 shortcut.
 
@@ -189,8 +203,15 @@ the panel and the editor area while keeping its PTY and scrollback.
 `terminal.integrated.defaultLocation` can make editor tabs the default for
 **Terminal: New Terminal**.
 
-- The POSIX host runs local terminals. Windows ConPTY, remote terminals, and
-  restoring terminal processes after closing the workbench are outside this port.
+- Local terminals use the native POSIX or Windows ConPTY backend. Windows
+  compilation is verified; its runtime requires native CI verification. Remote
+  terminals and restoring processes after closing the workbench are outside
+  this port.
+- Extensions can create native process terminals, send text, use process-start
+  environment collections and observe process/output/close events. Extension
+  pseudoterminals and contributed profiles in the panel menu work through the
+  same service. Shell-execution API events and disk persistence of extension
+  environment collections remain open.
 - The TUI represents browser codicons and split geometry with terminal cells.
   The side-list width is saved per profile.
 - Terminal text selection/copy, find, link opening, and shell-integration
@@ -260,7 +281,9 @@ The full development `zig build host` builds the launcher and executable
 extensions from the pinned checkout. These provide TypeScript/JavaScript, HTML, CSS/Less/SCSS, Emmet,
 PHP, Git Base, Search Result, configuration and manifest authoring, Merge Conflict,
 Simple Browser, Terminal Suggest, GitHub and Microsoft authentication, and the
-npm, Grunt, Gulp and Jake task providers. The build installs their bundles, language
+npm, Grunt, Gulp and Jake task providers. Extension tasks can launch native
+shell/process executions and extension-owned custom pseudoterminals; full
+workspace task configuration, problem matching and dependency graphs remain open. The build installs their bundles, language
 servers and TypeScript SDK under `lib/minecode` in the same prefix
 as `zig build` (including `--prefix`). Default releases use `-Dgallery-extensions=true` to omit the four optional
 language-feature packages and shared SDK. The ordinary native build requires
@@ -292,6 +315,22 @@ Languages. `@installed`, `@enabled`, `@disabled`, `@updates`, `@outdated`,
 `@popular`, `@contribute:<feature>`, category, tag, file-extension and ID
 filters select local or gallery views. A sort-only search sorts the installed
 view; exact IDs resolve installed extensions before querying Marketplace. Ctrl+Space or the search filter control completes query tokens.
+Extensions can now open a quick pick or input box using the shared terminal
+picker. Type to filter, use Up/Down to select, Enter to accept and Escape to
+dismiss. In multi-select pickers, Ctrl+Space toggles the active item (or
+click the row); Enter confirms the checked entries. Tab and Shift+Tab
+navigate the extension's header and item buttons; Enter invokes the focused
+button. Password inputs are masked. File/folder dialogs and richer
+resource-specific presentation are not yet ported.
+
+Extensions may contribute native sidebar or panel tree views. Open their activity
+container, panel tab or Explorer section, or use the registered **Focus on … View**
+command. Up/Down navigate, Left/Right collapse or expand, and Enter runs an
+item command (or toggles a branch). Providers load children asynchronously;
+conditional views appear when their extension sets the relevant context.
+Secondary-sidebar contributions, custom menus and inline actions
+are not yet fully supported.
+
 The gallery is Open VSX by default, using its native search and identifier
 APIs. `MINECODE_EXTENSION_GALLERY_URL` can override the gallery endpoint.
 The compatible query transport remains available for other compatible
@@ -305,6 +344,25 @@ editing are available without these downloads. See the
 on scroll; publisher, install counts, ratings, channel and update metadata
 appear in list rows and the editor. The extension icon remains unchanged when
 a pre-release bookmark is shown.
+
+For C#, install `@id:muhammad-sammy.csharp` and let the gallery install its
+.NET runtime acquisition dependency. Install a .NET SDK compatible with your
+project, then open the project or solution folder. The genuine Roslyn server
+has been exercised with project references, completion, hover, signature help,
+diagnostics, cross-project navigation/rename, quick fixes, formatting, CodeLens,
+semantic colors, inlay hints, generated/metadata source and real xUnit tests.
+The extension can generate project assets; use **Tasks: Run Task** →
+**Workspace tasks** → **build** to run the generated build task. Its
+`$msCompile` errors and warnings appear in Problems and are cleared on a
+subsequent clean build. Interactive debugging and other task matcher types
+remain gaps. See [C# qualification and remaining features](open-vsx-compatibility.md#c-qualification-on-macos).
+
+Manifest-contributed tree views can appear in their own sidebar activity or
+panel tab and receive normal focus/visibility events.
+
+Extensions can request non-debug adapter launches (including Java Test JUnit
+runs) through the real Node host. Interactive debugger views and breakpoint
+controls are not available.
 
 Clicking a row or pressing Enter opens a read-only, singleton extension editor
 preview tab, not `package.json`. Its tabs display README, registered Features,
@@ -349,6 +407,15 @@ extension-host deltas where supported; activated extensions that cannot be
 removed live expose Restart Extensions. Changes to startup-owned declarative
 contributions (languages, grammars, themes, configuration and snippets) still
 require restarting the editor.
+
+Proposed API names are validated against the pinned host. Installed user
+extensions do not automatically receive the proposals they list in their
+manifest. The bundled product authorization list takes precedence; for an
+explicit local grant, start Minecode with
+`--enable-proposed-api publisher.extension` (repeat for each extension, or use
+`--enable-proposed-api=publisher.extension`). The flag without an ID explicitly
+authorizes declared, known proposals for all extensions. Authorization does
+not implement a missing proposal or guarantee extension compatibility.
 
 Remaining portable parity gaps include full profile/server management,
 additional recommendation sources, chat/MCP-specific feature renderers and

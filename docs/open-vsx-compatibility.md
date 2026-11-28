@@ -1,9 +1,10 @@
 # Open VSX extension compatibility — 25 extensions
 
-**Status:** planned; manifest and current implementation audit on 2026-11-28.
-None of the 25 third-party packages has been qualified by this audit. A
-manifest contribution or an implemented RPC actor is not proof of a working
-extension workflow.
+**Status:** implementation in progress. The 2026-11-28 audit is the frozen
+backlog, not a qualification result. The initial gallery baseline and several
+real package workflows have been implemented; the remaining portable gaps
+and full three-OS qualification are still open. A manifest contribution or an
+implemented RPC actor is not proof of a working extension workflow.
 
 ## Scope and selection
 
@@ -47,15 +48,15 @@ to these items to avoid implementing the same service repeatedly.
 | `RPC` | Gap | `api/browser/extensionHostAdapter` registers real handlers for only a subset of the generated `extHost.protocol` actors; absent actors use a generic fallback that often returns an empty reply. Add diagnostics identifying actor, method and extension/workflow where known; port invoked portable contracts and return honest unsupported errors for missing requests according to the protocol. No success-shaped no-ops in qualified workflows. |
 | `LANG` | Verify / gap | `api/browser/mainThreadLanguageFeatures`, editor language registries and the owning editor contributions. Already implemented: completion, hover, diagnostics, signature help, definitions/declarations/implementations/type definitions, references, symbols, folding, selection ranges, highlights, rename, code actions, CodeLens, semantic tokens, inlay hints, inline suggestions and document/range/on-type formatting. Prove provider selection, UI rendering, resolve/change events, cancellation, edits, UTF-16 conversion and format-on-save; port missing call/type hierarchy, document links, document colors and linked-editing providers/views when exercised. Verify semantic token scope/theme mapping and embedded-language selectors. |
 | `WORKSPACE` | Verify / gap | `api/browser/mainThreadWorkspace`, `mainThreadFileSystem`, `mainThreadFileSystemEventService`, documents, bulk edits and the workspace/file services: real glob/ignore semantics, relative patterns, workspace folders, file create/rename/delete and will/did events, virtual files, resource URIs, workspace edits and configuration change events. Local file queries and persistent settings are already present; complete missing portable paths that the runners use. |
-| `INPUT` | Gap | `api/browser/mainThreadQuickOpen`, upstream quick-input and dialog services. The native palette/picker exists, but the extension RPC actor is not registered. Port `showQuickPick`, `showInputBox`, stateful `createQuickPick`/`createInputBox`, item buttons, validation, selection, accept/hide/cancel, and terminal file/folder selection where upstream requests it. Preserve one pending owner per input and dispose listeners. |
-| `TREE` | Gap | `api/browser/viewsExtensionPoint`, `mainThreadTreeViews`, view descriptor/container services and `browser/parts/views`: real contributed views/containers, `TreeDataProvider`/`TreeView`, lazy children, refresh/reveal/selection/visibility, expansion, badges, item commands, inline actions and menus. Current manifest feature tables are descriptive, not active extension tree views. Use the existing terminal view/list/focus architecture. |
-| `TERM` | Gap | `api/browser/mainThreadTerminalService`, `mainThreadTerminalShellIntegration`, terminal contribution and platform PTY boundary: extension-owned terminals, env/cwd/shell, lifecycle/data events, show/hide/sendText, shell execution and environment collections, profiles and pseudoterminals as required. Native POSIX terminal exists; Windows ConPTY is missing. Port Windows support and shared event semantics, not per-extension process-launch branches. |
-| `TASK` | Gap | `api/browser/mainThreadTask` and `contrib/tasks`: the current actor registers providers and calls `$provideTasks`, but remaining execution requests return `Unsupported`. Port task resolution, fetch/execute/terminate, shell/process/custom execution as exercised, problem matchers, task/terminal lifecycle, output and cancellation. |
-| `TEST` | Gap | `api/browser/mainThreadTesting`, `contrib/testing/common` and `contrib/testing/browser`: test controllers/items, discovery and refresh, test profiles, run requests, results/output/messages, source locations, coverage when provided, cancellation and a terminal Testing view with editor decorations. No registered MainThreadTesting handler today. |
-| `RUN` | Gap | `api/browser/mainThreadDebugService` and upstream debug/launch services, only for non-debug execution and the minimum real adapter/session lifecycle required for `noDebug` launches; retain dependency activation/registration without claiming interactive breakpoint/step/variable support. Ordinary task/terminal execution is covered by `TASK`/`TERM`. |
-| `GIT` | Gap | `vscode/extensions/git/src/api/{extension,api1}.ts` and `api/browser/mainThreadSCM`: expose the upstream `vscode.git` API and repository/event semantics to dependent Node extensions using the actual Git service. The native Git CLI/SCM UI exists; the upstream Node Git exports are not yet integrated. Keep one coherent repository/model lifecycle. |
-| `PROPOSAL` | Gap | `services/extensions/common/extensionsProposedApi.ts`: validate known proposals and resolve explicit product/environment authorization before descriptions reach the pinned host. Current Zig file renders proposal metadata; host description builder clones the original manifest. Use the upstream policy and real proposal implementations, not an unrestricted allowlist or fake return values. Excluded-feature proposals need not gain their runtime functionality. |
-| `EDITOR` | Gap | `api/browser/mainThreadCustomEditors`, editor resolver/input and document services: terminal-compatible custom editor/document lifecycle, registration, read-only derived content, save/revert/dispose and virtual text documents where used. Do not implement arbitrary HTML/JS webview execution. If a specific custom editor requires browser content, record the exact limitation and retain the portable document/navigation capability. |
+| `INPUT` | Partial / verify | `api/browser/mainThreadQuickOpen` is registered and supports one-shot picks/input, async validation, persistent picker/input sessions, multiple selection, item/header buttons, visibility and cancellation. Focused Node-host integration passed. Remaining: actual package flows, file/folder dialogs, presentation parity for resource icons/labels and richer quick-pick detail/validation styling. |
+| `TREE` | Partial / verify | Sidebar and panel contributions from `viewsExtensionPoint` and `mainThreadTreeViews` now mount real registered `TreeDataProvider`/`TreeView` panes, with event-driven lazy children, refresh, reveal, selection/visibility, expansion, item commands, context-controlled availability, title/badge text and focus commands. The actual Clangd memory tree works; a real Node-host panel tree fixture also passed focus and visibility changes. Remaining: full multi-selection, view/item menus and inline actions, secondary sidebar, moves, rich resource icons/tooltip/resolve, drag/drop, and per-package verification. |
+| `TERM` | Partial / verify | `api/browser/mainThreadTerminalService` now creates native extension terminals with cwd, shell/args and environment, process-creation collections, show/hide/sendText, PID, output, dimensions, title and exit events. The native terminal uses POSIX PTY or Windows ConPTY. macOS Node-host fixture passed; Windows cross-compiled, native runtime pending. Extension PTYs, contributed panel profiles and restoring collections on Node-host restart are also implemented. Remaining: workspace-disk persistence, shell execution/environment events, editor-area contributed profiles, complete Windows discovery and package-specific workflows. |
+| `TASK` | Partial / verify | Shared task identity, provider fetch, execution-handle lookup, native shell/process and extension CustomExecution tasks, termination entry point, and actual start/process-ready/process-ended/end events are implemented. Native and custom Node-host fixtures and real SwiftPM setup tasks passed. Remaining: configured task resolution, dependency graphs, variable resolution, problem matchers, reuse/background policy, cancellation scenarios, and per-package workflows. |
+| `TEST` | Partial / verify | `api/browser/mainThreadTesting` is registered. Test controllers, incremental item diffs, test observer subscriptions, profiles, real run requests, live task states, result snapshots and binary/text output are connected to shared services. The Testing Explorer mounts on controller registration, shows test states, opens file locations, starts runs and reruns the last failed tests. The actual Node-host API and Explorer rerun regression passed. The registered Test Results panel also displays task output, individual error messages and per-test output ranges through the history tree. Node-host fixture passed output and failure selection. Refresh completion and cancellation are backed by the awaited extension-host request and collection sync; the Node fixture verifies both. Remaining: styled terminal/diff/stack interaction, coverage, editor decorations, persistence, and test-run cancellation cases. |
+| `RUN` | Partial / verify | The window-owned DebugService and MainThreadDebugService now resolve extension configuration providers, start genuine extension-host adapters and perform DAP initialize/launch/configurationDone/disconnect, session events and terminal reverse requests for explicit `noDebug` launches. Java Test exercised the actual adapter-backed test run. Interactive breakpoints, variables, stepping, custom requests, launch.json selection and debugger UI remain unported. Ordinary task/terminal execution is covered by `TASK`/`TERM`. |
+| `GIT` | Partial / verify | The genuine pinned Git and Git Base Node runtime is bundled, and `api/browser/mainThreadSCM` registers source controls, groups, ordered resource splices, provider metadata, input/focus events and resource command dispatch. A matching native provider/root reuses its existing repository rather than mounting a duplicate. A real Git API repository/status probe in the Ruby workspace passed with clean teardown. Remaining: validation, external provider history/quick-diff/artifact requests, SCM input document/editor integration, timeline/decorations and broad package verification. |
+| `PROPOSAL` | Partial / verify | Known-proposal validation and product/explicit environment authorization are applied before initial and delta descriptions reach the pinned host. Individual proposed API implementations remain incomplete; excluded proposals stay excluded, and manifests are not rewritten on disk. |
+| `EDITOR` | Partial / verify | The shared editor resolver, document service and MainThreadDocumentContentProviders support extension-backed virtual text documents. Custom editor/document lifecycle (registration, read-only derived content, save/revert/dispose) remains incomplete. Do not implement arbitrary HTML/JS webview execution. If a specific custom editor requires browser content, record the exact limitation and retain the portable document/navigation capability. |
 
 Implementation evidence: [actor registration and fallback](../src/vs/workbench/api/browser/extensionHostAdapter.zig),
 [language provider bridge](../src/vs/workbench/api/browser/mainThreadLanguageFeatures.zig),
@@ -214,6 +215,51 @@ a confirmed extension runtime failure.
 - **New/remaining:** `GALLERY` native platform VSIX and runtime-acquisition dependency; `ACT` solution/workspace discovery and runtime extension exports; `INPUT` project/solution and context selection; `LANG` completion, CodeLens, semantic tokens, navigation, refactoring/rename, format and source-generator data; `EDITOR`/`WORKSPACE` metadata-as-source, generated documents, project and file changes; `TASK`/`TERM` restore/build/run and normal tests; `TEST` if the real extension registers test providers. Non-debug execution only; verify runtime acquisition without assuming debugger registration is needed.
 - **Prove:** load an SDK-style multi-project solution, acquire/select runtime, restore, navigate across projects and into metadata source, complete, diagnose, apply a refactor and format, build/run/test the fixture with `dotnet`, change project context and restart the server.
 
+##### C# qualification on macOS
+
+The pinned native `muhammad-sammy.csharp` 2.160.9-g01198ecc1f and
+`ms-dotnettools.vscode-dotnet-runtime` 3.2.0 VSIX signatures have been verified.
+The expanded real Roslyn fixture creates and restores an SDK-style solution
+with separate application and library projects. It has passed the type error,
+completion result, visible hover and signature hint, cross-project definition,
+rename edits in both documents, formatting, metadata-as-source navigation,
+semantic highlighting with the contributed C# theme, rendered parameter inlay
+hints, reference CodeLens selection and the references view, solution selection,
+the extension's restore command, and a real quick fix adding a missing
+`using System.Collections.Generic;` import. Roslyn's own test runner has also built
+and executed a real xUnit project, returning one passing and one failing test
+when invoked at their respective editor cursor positions. Both dirty source
+files were saved before the run. The deterministic Node fixture also verifies
+public reference commands with cross-file UTF-16 ranges and awaited `workspace.saveAll(false)` of multiple dirty editors,
+including the real save participant.
+
+For a user's existing project (rather than the disposable CI solution), an
+opt-in read/navigation check opens TestCaller with its already installed .NET
+SDK and a temporary extension profile. In the local macOS run, the system
+.NET 8.0.404/9.0.100 SDK installation loaded the project and Roslyn navigated
+from `Program.cs` to `TranscriptOutput.cs`; no TestCaller source changes were
+made. The deterministic fixture uses .NET 10.0.100 to keep CI pinned.
+
+```sh
+MINECODE_TESTCALLER_WORKSPACE=/absolute/path/to/TestCaller \
+  zig build test-gallery-extensions \
+  -Dgallery-install-filter='Gallery install: muhammad-sammy.csharp' \
+  -Dgallery-workflow-filter='C# local workspace'
+```
+
+A second SDK solution has also passed source-generator rerun and navigation
+into generated source, linked-file project context selection and status,
+Roslyn restart and subsequent hover, and the genuine extension's task asset
+generation followed by executing its configured build task in Minecode's
+terminal. The fixture's .NET SDK build and run produced the expected output.
+The same generated build task was then run with an intentional compiler type
+error: the real `$msCompile` matcher published `CS0029` against `Program.cs`
+and cleared the diagnostic after a repaired build. Additional provider/UI
+paths, other task matchers and dependency resolution, and native Linux/Windows
+still require qualification. The C# package's non-debug test command uses
+Roslyn's own test runner/output rather than a VS Code TestController.
+Interactive debugging is not part of this qualification.
+
 #### 22. [haskell.haskell](https://open-vsx.org/extension/haskell/haskell) — Haskell, 2.8.3
 
 - Runtime: GHC, Cabal/Stack and a matching Haskell Language Server; pack includes `haskell.language-haskell`. Activation languages: Haskell, literate Haskell and Cabal.
@@ -303,32 +349,174 @@ substitutes for downloaded-package qualification.
   `zig build check-workbench`, `zig fmt --check <changed Zig files>`,
   `git diff --check` and passing native CI runs for the qualification commit.
 
-Initial matrix (no downloaded-package runtime tests performed in this audit):
+## Baseline implementation and evidence (2026-11-28)
+
+The test-only [Open VSX lock](../src/vs/platform/extensionManagement/test/node/open-vsx-lock.json)
+records the actual stable-compatible selection for the frozen 25 targets and
+their transitive pack/dependency closure (34 available packages per target
+platform: Linux x64, macOS ARM64, Windows x64). It records the exact target,
+download URL, SHA-256, declared license or registry license metadata, and
+license asset where available. A missing declaration is not a license
+determination. Pylance is explicitly recorded as unavailable, not removed from
+Python's manifest. The ordinary gallery resolver remains independent of this
+lock.
+
+```sh
+zig build capture-gallery-lock > /tmp/open-vsx-lock.json
+zig build test-gallery-extensions
+# Local iteration: installation baseline without editor/Node tests
+zig build test-gallery-extensions -Dwatcher-only=true -Dgallery-install-filter=MagicPython
+# One actual workbench workflow, using the same E2E harness
+zig build test-e2e -De2e-filter='Gallery workflow: Prettier' -De2e-progress=true
+```
+
+Refresh the lock only intentionally after reviewing the dependency and
+version changes. The test target installs real packages through the same
+gallery transaction with a pinned source, checks SHA-256 and the actual
+registry signature, scans the profile and dependency closure, and removes it
+as a fresh profile transaction. It never changes user profiles. The native
+CI matrix runs the same target on all three operating systems; no CI run of
+the new target has yet been observed. The compiler cache for Elm is isolated
+under the disposable build cache; the native matrix installs pinned Gleam and
+Elm versions for the same project fixtures.
+
+**Observed macOS ARM64 baseline:** 25/25 installation tests passed, including
+native VSIXs and companion/pack dependencies, after fixing the generic 64 MiB
+HTTP asset cap for VSIX downloads. All tested downloaded signatures verified.
+The initial five failures were Java, Java Test, Java Pack, PHP Tools and C#
+(all `BodyTooLarge`); the fixed run passed the same 25 tests. Native archive
+executable modes now follow the upstream ZIP permission behavior.
+
+**Observed macOS ARM64 workflow scenarios:** genuine locked packages loaded
+through the workbench harness, not mock extensions or language servers.
+
+| Package | Version | Scenario passed |
+| --- | --- | --- |
+| Python | 2026.10.0 | Actual Python extension with its Python Environments companion enabled discovers a disposable unittest class through its test controller. The user-facing Testing Explorer Run All action runs the real Python unittest process and reports one pass and one failure. A second real workspace uses Python 3.14.7 and pytest 9.0.1 in a fixture-owned venv. The actual interpreter picker selects .venv, Run Python File writes the chosen interpreter prefix through the native terminal, and Testing Explorer executes the two actual pytest cases and displays the failure message in Test Results. Pylance is unavailable; the installed optional debugpy package reports an unauthorized debug-specific proposal when activated. |
+| Python Environments | 1.44.0 | Enabled together with Python 2026.10.0 in the real unittest workspace. Both contributed providers register; the environment-manager focus command opens the Python activity and Python Projects and Environment Managers receive nonempty trees from the genuine extension. The second Python fixture selects its actual .venv through Python’s interpreter picker and executes a file and pytest in that environment. Environment creation through the extension, package-management commands and verified shell activation remain unverified. |
+| MagicPython | 1.1.1 | Installed user grammar overrides the built-in definition; decorated Python scope tokenization and Python file association. |
+| Python Snippets | 3.3.18 | Actual `swap` completion, snippet insertion, mirrored placeholder editing and cancellation. |
+| Prettier | 12.4.0 | Real pinned Node extension host activates and formats an unformatted non-ASCII JavaScript document through the editor formatter. |
+| YAML | 2.0.0 | Real extension/server publishes an error diagnostic for malformed YAML; completion provider is registered. |
+| Pyrefly | 1.5.0 | Real bundled native server publishes a Python type error with explicit strict configuration; completion provider is registered. This does not qualify hover verbosity or execution commands. |
+| Gleam | 2.13.1 | Actual Gleam 1.19.2 language server publishes a type error from a fresh project and registers completion; the shared CI matrix provisions the same compiler. |
+| Elm | 2.10.0 | Actual Elm 0.19.2 project (elm/core 1.0.5 and elm/json 1.1.3) reports an Int/String type mismatch and registers completion. This scenario predates the testing actor; Elm test discovery and runs remain unverified. |
+| Clangd | 0.6.0 | Actual [clangd 21.1.0](https://github.com/clangd/clangd/releases/tag/21.1.0) publishes an undeclared-identifier diagnostic and registers completion. All three contributed tree providers register; the real memory usage command makes its Explorer view available and the view focus action loads actual server memory data. |
+| Go | 0.58.0 | Actual Go 1.25.5 and [gopls 0.20.0](https://github.com/golang/tools/releases/tag/gopls/v0.20.0) report a string-to-int type mismatch and register completion in a fresh Go module. This scenario predates the native terminal actor; the testing actor has since been implemented, but Go test discovery and runs remain unverified. |
+| Rust Analyzer | 0.3.3130 (locked platform VSIX) | Actual bundled native Rust Analyzer server with Rust/Cargo 1.99.1 publishes an i32/string mismatch and registers completion in a new Cargo library. |
+| Vue | 3.3.14 | Actual Vue extension with the pinned TypeScript language-features runtime reports a malformed single-file component template and registers completion. TypeScript plugin semantics, cross-file navigation and refactoring remain unverified; webview RPCs from its welcome UI are outside this scenario. |
+| Ruby LSP | 0.10.8 | Actual Ruby 3.4.7/Bundler 2.7.2 and checksum-locked Ruby LSP gem 0.26.11 publish a syntax diagnostic and register completion. The genuine pinned `vscode.git` API opens the fixture repository and reports the untracked Ruby file; the main-thread actor shares the existing native SCM repository and receives groups. The focused run passes without leaks. |
+| Composer | 1.76.19579 | Actual extension's `composer.install` launches a native ShellExecution task using PHP 8.4.23 and checksum-verified Composer 2.11.3. It installs an offline path dependency and generates the lock/autoloader. `composer.run-script` opens the real quick pick and the selected script writes its expected output through another actual task. CI selects the supported PHP 8.4 series (patch may differ). |
+| PHP Tools | 1.76.19579 | Actual native PHP language server and PHP 8.4.23 report a syntax error for malformed PHP and register completion. Signed pack members install normally; licensed features, PHPUnit and webviews remain unverified. |
+| Maven | 0.45.3 | Actual extension discovers the workspace POM and mounts its Maven Projects tree. The registered goal command opens the real quick picker, selects `compile`, launches Maven 3.9.11 with JDK 24.0.1 through the integrated terminal, and produces the fixture's `target/classes/Probe.class`. |
+| Gradle | 3.18.0 | Actual extension activates and registers all four tree providers for a checksum-locked Gradle 8.14.3 wrapper project. The visible activity has a populated tree, the Tasks picker fetches the real provider tasks and executes the selected custom task, producing the expected output file. Daemon actions, arguments and cancellation remain unverified. |
+| Red Hat Java | 1.58.0 (platform VSIX) | Real bundled JDK 25.0.4.1 and JDT language server in standard mode recognize an unmanaged Java project, report a String/int type mismatch and register completion. The custom class-file editor, build integrations and companion extension workflows remain unverified. |
+| Java Dependency | 0.27.7 | The genuine Java Projects provider activates alongside JDT; its registered focus command opens a populated project tree in the unmanaged Java fixture. Build-tool-specific projects and contextual actions remain unverified. |
+| Java Test | 0.47.0 | The genuine JUnit 4.13.2 fixture is compiled using Maven, discovered through the Java Test controller and run from Testing Explorer using the installed Java Debug companion and non-debug DAP lifecycle. Its two real test methods report one pass and one failure. Debug UI and coverage are not included. |
+| Java Pack | 0.31.2 | Installs and enables all six genuine pack dependencies; JDT reports a String/int mismatch and registers completion, and the Java Projects companion populates its tree. Each remaining companion workflow is tracked separately. |
+| C# | 2.160.9-g01198ecc1f | Real Roslyn and runtime-acquisition companion load a restored two-project solution; type diagnostics, completion, hover, signature help, cross-project definition and rename, formatting, semantic highlighting and inlay hints, reference CodeLens, metadata navigation, solution picker, restore and a real missing-import quick fix passed. The real xUnit runner reports passing and failing tests at the selected editor cursor. An opt-in local TestCaller project also passed hover and cross-file navigation with the installed system SDKs. Generated source, project-context switching, server restart, generated build-task execution, and compiler marker publication/cleanup also passed. Full qualification remains pending (see C# section). |
+| Haskell | 2.8.3 | Actual [HLS 2.14.0.0](https://github.com/haskell/haskell-language-server/releases/tag/2.14.0.0) with GHC 9.12.2 and a direct cradle reports an Int/String mismatch and registers completion. The language-haskell syntax pack is installed normally. |
+| Swift | 2.18.1 (locked stable fallback) | Actual [Swift 6.3.2 and SourceKit-LSP](https://forums.swift.org/t/announcing-swift-6-3-2/86698) publish a type mismatch, register completion and complete the extension's own `swift package describe`, `show-dependencies` and `resolve` CustomExecution tasks. Its required LLDB-DAP dependency 0.4.1 is installed and activated; interactive debugging remains excluded. |
+
+The real Node-host tests also identify unsupported bootstrap calls, including
+`MainThreadSearch.$registerTextSearchProvider`,
+telemetry notifications, and other still-unsupported contributions. Unexpected errors now reach the workbench log with their serialized message and stack. These are not silently treated as implemented requests. The
+new proposal policy validates the pinned proposal inventory and explicit
+product/launch grants for initial and delta descriptions. Proposal runtime
+contracts, full development-product policy parity, and the shared
+`TERM`, `TASK`, `TEST`, `RUN`, `GIT` and `EDITOR`
+ports remain open; none is marked qualified here.
+
+The quick-input actor is implemented for one-shot and persistent input sessions.
+The focused Node-host regression verifies asynchronous items, multi-selection
+through a filtered list, error validation, stateful selection/accept/hide and
+header/item button events, and cancellation while items are pending. It is an
+API integration test, not a qualification of any of the selected packages.
+
+The shared tree now uses dispatcher-delivered RPC completions instead of a
+new polling path. The Node-host fixture verifies manifest activation, view
+visibility, lazy expansion, command invocation, selection events, refresh and
+reveal of an unloaded descendant. All Clangd provider registrations and the
+actual memory-data tree were verified separately. The port remains limited to
+sidebar tree contributions; menu actions, multiple selection and other
+locations require further work.
+
+The native terminal actor and shared terminal service deliver extension
+terminal creation, placement, process ID, data and close events through the
+real PTY. The Node-host regression executes a shell command with an extension
+environment collection, observes actual output, and checks exit code 7 and
+the process exit reason. Windows ConPTY uses separate reader, writer and exit
+workers posting window readiness; the application and focused native test
+executable cross-compile for Windows x86-64. Windows runtime results have not
+yet been observed. A 183-pass focused terminal run and this Node-host regression
+passed on macOS. Further Node-host regressions verify extension-owned
+pseudoterminal input, title, dimensions, output and exit, a contributed profile
+through the panel menu, collection restoration into a replacement host, and
+native/custom task start, process-ready and real exit-code events. The Swift
+package requires the pinned upstream native `node-pty` Node module as well as
+the workbench task contracts; both are present without altering its VSIX.
+
+The registered Testing contribution now adds a Testing activity only while a
+controller is present. Its event-driven tree projects the incremental item
+collection into the shared ObjectTree, preserves identity and collapse state,
+and reads live results. The pinned Node-host fixture verifies test observer
+subscription, pass/fail states, error messages and binary/text output, then
+opens the real sidebar view and reruns only the failed test through the
+registered action. The Test Results panel shows run output, failure messages
+and per-test output ranges; the real testing fixture verifies focus and cell
+rendering. Editor decorations, coverage, rich output/diff/stack interaction
+and workspace persistence are not yet implemented.
+
+Local environment: Zig 0.17.0, Node 24.22.2, Python 3.14.7, Gleam 1.19.2,
+Elm 0.19.2 (npm elm@0.19.2-0), Clangd 21.1.0 (verified release archive), Go 1.25.5, gopls 0.20.0, Swift 6.3.2, Rust/Cargo 1.99.1, GHC 9.12.2 and HLS 2.14.0.0, .NET SDK 10.0.100, macOS ARM64.
+The full three-OS toolchain and legitimate licensed-workflow provisioning is
+not yet established. The lock records license information, not license
+activation.
+
+Local validation after the changes:
+
+- Default pinned static build: passed.
+- Default native `zig build test --summary all`: 4,036 passed, 52 skipped,
+  no failures (including UI and standalone TextMate tests).
+- Default extension-host E2E: 31 passed, two existing optional Zig/ZLS
+  scenarios skipped; no failures.
+- Unfiltered `zig build test-gallery-extensions`: 25 installation tests and
+  seven implemented workflow tests passed, using the installed system
+  Oniguruma while the pinned static submodule was being initialized.
+- Workbench boundaries, Zig formatting, and Git whitespace checks passed.
+  Native Linux/Windows runs have not been observed; no package is claimed
+  fully qualified.
+
+### Qualification matrix (partial)
+
+All entries remain **pending full qualification**. Individual scenario passes
+are evidence only for the listed behavior, not the complete per-extension
+workflow above. Exact versions and assets are in the lock.
 
 | Extension | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| `meta.pyrefly` | Pending | Pending | Pending |
-| `ms-python.python` | Pending | Pending | Pending |
-| `ms-python.vscode-python-envs` | Pending | Pending | Pending |
-| `magicstack.MagicPython` | Pending | Pending | Pending |
-| `EricSia.pythonsnippets3` | Pending | Pending | Pending |
-| `redhat.java` | Pending | Pending | Pending |
-| `vscjava.vscode-java-dependency` | Pending | Pending | Pending |
-| `vscjava.vscode-maven` | Pending | Pending | Pending |
-| `vscjava.vscode-java-test` | Pending | Pending | Pending |
-| `vscjava.vscode-gradle` | Pending | Pending | Pending |
-| `vscjava.vscode-java-pack` | Pending | Pending | Pending |
-| `devsense.composer-php-vscode` | Pending | Pending | Pending |
-| `devsense.phptools-vscode` | Pending | Pending | Pending |
-| `Shopify.ruby-lsp` | Pending | Pending | Pending |
-| `golang.Go` | Pending | Pending | Pending |
-| `llvm-vs-code-extensions.vscode-clangd` | Pending | Pending | Pending |
-| `Vue.volar` | Pending | Pending | Pending |
-| `esbenp.prettier-vscode` | Pending | Pending | Pending |
-| `redhat.vscode-yaml` | Pending | Pending | Pending |
-| `rust-lang.rust-analyzer` | Pending | Pending | Pending |
-| `muhammad-sammy.csharp` | Pending | Pending | Pending |
-| `haskell.haskell` | Pending | Pending | Pending |
-| `swiftlang.swift-vscode` | Pending | Pending | Pending |
-| `Elmtooling.elm-ls-vscode` | Pending | Pending | Pending |
-| `gleam.gleam` | Pending | Pending | Pending |
+| `meta.pyrefly` | Pending | Install + scenario passed; full pending | Pending |
+| `ms-python.python` | Pending | Install + scenario passed; full pending | Pending |
+| `ms-python.vscode-python-envs` | Pending | Install + scenario passed; full pending | Pending |
+| `magicstack.MagicPython` | Pending | Install + scenario passed; full pending | Pending |
+| `EricSia.pythonsnippets3` | Pending | Install + scenario passed; full pending | Pending |
+| `redhat.java` | Pending | Install + scenario passed; full pending | Pending |
+| `vscjava.vscode-java-dependency` | Pending | Install + scenario passed; full pending | Pending |
+| `vscjava.vscode-maven` | Pending | Install + scenario passed; full pending | Pending |
+| `vscjava.vscode-java-test` | Pending | Install + scenario passed; full pending | Pending |
+| `vscjava.vscode-gradle` | Pending | Install + scenario passed; full pending | Pending |
+| `vscjava.vscode-java-pack` | Pending | Install + scenario passed; full pending | Pending |
+| `devsense.composer-php-vscode` | Pending | Install + scenario passed; full pending | Pending |
+| `devsense.phptools-vscode` | Pending | Install + scenario passed; full pending | Pending |
+| `Shopify.ruby-lsp` | Pending | Install + scenario passed; full pending | Pending |
+| `golang.Go` | Pending | Install + scenario passed; full pending | Pending |
+| `llvm-vs-code-extensions.vscode-clangd` | Pending | Install + scenario passed; full pending | Pending |
+| `Vue.volar` | Pending | Install + scenario passed; full pending | Pending |
+| `esbenp.prettier-vscode` | Pending | Install + scenario passed; full pending | Pending |
+| `redhat.vscode-yaml` | Pending | Install + scenario passed; full pending | Pending |
+| `rust-lang.rust-analyzer` | Pending | Install + scenario passed; full pending | Pending |
+| `muhammad-sammy.csharp` | Pending | Install + scenario passed; full pending | Pending |
+| `haskell.haskell` | Pending | Install + scenario passed; full pending | Pending |
+| `swiftlang.swift-vscode` | Pending | Install + scenario passed; full pending | Pending |
+| `Elmtooling.elm-ls-vscode` | Pending | Install + scenario passed; full pending | Pending |
+| `gleam.gleam` | Pending | Install + scenario passed; full pending | Pending |

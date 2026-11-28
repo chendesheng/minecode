@@ -117,7 +117,7 @@ pub const TerminalHostLoop = struct {
                     const events: i16 = if (instance.hasPendingWrite()) posix.POLL.IN | posix.POLL.OUT else posix.POLL.IN;
                     try self.watch(fd, events, .{ .terminal_output = instance.id });
                 }
-                try self.watch(instance.process.exit_fd, posix.POLL.IN, .{ .terminal_exit = instance.id });
+                if (instance.nativeExitFd()) |exit_fd| try self.watch(exit_fd, posix.POLL.IN, .{ .terminal_exit = instance.id });
             }
         }
         const descriptors = self.watched.items(.descriptor);
@@ -406,7 +406,7 @@ fn paintOverlaysAndStatus(self: *Workbench) !void {
 /// like the upstream panel's container hosting the terminal view.
 fn renderPanel(self: *Workbench) !void {
     const rect = self.geometry().panelRect();
-    const focused = self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output;
+    const focused = self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .panel;
     var badge_buf: [48]u8 = undefined;
     var badges: [1]panel_part_mod.Badge = undefined;
     const badge_slice = panelBadges(self, &badge_buf, &badges);
@@ -437,6 +437,8 @@ fn renderPanel(self: *Workbench) !void {
         } else {
             renderPlaceholder(self, content, focused);
         }
+    } else if (self.panel_part.getViewPaneContainer(active_id)) |container| {
+        try container.render(&self.frame.next, content, self.focus == .panel, self.theme_palette);
     } else {
         renderPlaceholder(self, content, focused);
     }
@@ -2148,6 +2150,11 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         if (self.problems_view) |*view| _ = view.handleMouse(event, content, .{ .show_header = false }) catch false;
         return true;
     }
+    if (self.panel_part.activeViewPaneContainer()) |container| {
+        if (event.kind == .down) self.setFocus(.panel);
+        _ = container.handleMouse(event, panel_part_mod.contentRect(rect)) catch false;
+        return true;
+    }
     return false;
 }
 
@@ -2171,6 +2178,15 @@ pub fn handlePanelKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
             return true;
         }
         if (self.output_view) |*view| return view.handleKey(event);
+        return false;
+    }
+    if (self.focus == .panel) {
+        if (event.key == .escape) {
+            if (self.layout.isZenModeActive()) return false;
+            self.focusEditor();
+            return true;
+        }
+        if (self.panel_part.activeViewPaneContainer()) |container| return container.handleKey(@constCast(event));
         return false;
     }
     if (self.focus != .problems) return false;

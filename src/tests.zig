@@ -1,13 +1,18 @@
 comptime {
     _ = @import("./vs/platform/terminal/common/terminal.zig");
+    _ = @import("./vs/platform/terminal/common/environmentVariableCollection.zig");
     _ = @import("./vs/platform/terminal/common/terminalEnvironment.zig");
     _ = @import("./vs/platform/terminal/common/terminalProfiles.zig");
     _ = @import("./vs/platform/terminal/node/terminalProfiles.zig");
     _ = @import("./vs/platform/terminal/node/pty.zig");
+    _ = @import("./vs/platform/terminal/node/ptyWindows.zig");
     _ = @import("./vs/platform/terminal/test/common/terminalEnvironment.test.zig");
     _ = @import("./vs/platform/terminal/test/node/terminalProfiles.test.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalEmulator.zig");
+    _ = @import("./vs/workbench/contrib/terminal/test/browser/xterm/lineDataEventAddon.test.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalInstance.zig");
+    _ = @import("./vs/workbench/contrib/terminal/browser/terminalProcessExtHostProxy.zig");
+    _ = @import("./vs/workbench/contrib/terminal/browser/terminalProfileService.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalGroup.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalService.zig");
     _ = @import("./vs/workbench/contrib/terminalContrib/suggest/browser/terminalSuggestAddon.zig");
@@ -193,6 +198,7 @@ comptime {
     _ = @import("./vs/editor/common/core/2d/rect.zig");
     _ = @import("./vs/editor/common/core/editOperation.zig");
     _ = @import("./vs/editor/common/core/misc/textModelDefaults.zig");
+    _ = @import("./vs/editor/common/config/editorConfigurationSchema.zig");
     _ = @import("./vs/editor/common/core/ranges/rangeMapping.zig");
     _ = @import("./vs/editor/common/model/decorationProvider.zig");
     _ = @import("./vs/editor/common/model.zig");
@@ -217,6 +223,7 @@ comptime {
     _ = @import("./vs/workbench/browser/parts/statusbar/statusbarPart.zig");
     _ = @import("./vs/workbench/browser/parts/statusbar/statusbarActions.zig");
     _ = @import("./vs/workbench/services/workspaces/common/workspaceContextService.zig");
+    _ = @import("./vs/workbench/services/workspaces/common/workspaceTrust.zig");
     _ = @import("./vs/platform/configuration/common/configuration.zig");
     _ = @import("./vs/platform/configuration/common/configurationVariables.zig");
     _ = @import("./vs/platform/configuration/common/configurations.zig");
@@ -742,6 +749,7 @@ comptime {
     _ = @import("./vs/workbench/test/browser/quickAccess.test.zig");
     _ = @import("./vs/workbench/browser/commands.zig");
     _ = @import("./vs/platform/quickinput/browser/quickInputList.zig");
+    _ = @import("./vs/workbench/api/browser/mainThreadQuickOpen.zig");
     _ = @import("./vs/workbench/browser/quickaccess.zig");
     _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
     _ = @import("./vs/workbench/api/test/browser/mainThreadDiagnostics.test.zig");
@@ -781,6 +789,7 @@ comptime {
     _ = @import("./vs/platform/environment/common/environmentService.zig");
     _ = @import("./vs/platform/extensionManagement/common/extensionManagementUtil.zig");
     _ = @import("./vs/platform/extensionManagement/test/node/extensionsScannerService.test.zig");
+    _ = @import("./vs/platform/extensionManagement/test/common/extensionNls.test.zig");
     _ = @import("./vs/workbench/services/extensions/common/extensionsRegistry.zig");
     _ = @import("./vs/platform/extensionManagement/test/common/extensionGalleryService.test.zig");
     _ = @import("./vs/platform/extensionManagement/test/node/extensionManagementService.test.zig");
@@ -859,7 +868,24 @@ comptime {
     _ = @import("./vs/platform/request/test/node/requestService.test.zig");
 }
 comptime {
+    _ = @import("./vs/workbench/contrib/debug/test/browser/debugSession.test.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testId.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testTypes.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/mainThreadTestCollection.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testProfileService.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testResult.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testResultService.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testServiceImpl.zig");
+    _ = @import("./vs/workbench/contrib/testing/browser/testing.contribution.zig");
+    _ = @import("./vs/workbench/contrib/testing/browser/testingExplorerView.zig");
+    _ = @import("./vs/workbench/contrib/testing/test/browser/testResultsOutput.test.zig");
+    _ = @import("./vs/workbench/api/browser/mainThreadSCM.zig");
+    _ = @import("./vs/workbench/contrib/tasks/common/tasks.zig");
+    _ = @import("./vs/workbench/contrib/tasks/browser/terminalTaskSystem.zig");
     _ = @import("./vs/workbench/contrib/tasks/test/browser/abstractTaskService.test.zig");
+    _ = @import("./vs/workbench/contrib/tasks/test/common/taskConfiguration.test.zig");
+    _ = @import("./vs/workbench/contrib/tasks/test/common/problemMatcher.test.zig");
+    _ = @import("./vs/workbench/contrib/tasks/test/common/problemCollectors.test.zig");
 }
 comptime {
     _ = @import("./vs/platform/instantiation/test/common/instantiationService.test.zig");

@@ -1,0 +1,626 @@
+// Port of source-control registration, provider/group/resource updates and
+// input/focus events in src/vs/workbench/api/browser/mainThreadSCM.ts.
+// Native providers already mounted by the workbench are reused when provider
+// identity and canonical root match; the extension's actual repository data
+// remains available without mounting a second copy of the same SCM view.
+const std = @import("std");
+const scm = @import("../../contrib/scm/common/scm.zig");
+const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
+const std_uri = @import("../../../base/common/stdUri.zig");
+const event = @import("../../../base/common/event.zig");
+const Allocator = std.mem.Allocator;
+const Value = std.json.Value;
+const Subscription = event.SignalSubscription;
+
+pub const MainThreadSCM = struct {
+    allocator: Allocator,
+    io: std.Io,
+    service: scm.ISCMService,
+    view_service: scm.ISCMViewService,
+    host: Host,
+    providers: std.AutoHashMapUnmanaged(i64, *Provider) = .empty,
+    removed_listener: ?usize = null,
+    focus_listener: ?usize = null,
+
+    pub const Host = struct {
+        context: *anyopaque,
+        notify: *const fn (*anyopaque, []const u8, []const rpc.Arg) anyerror!void,
+    };
+
+    pub fn attach(self: *MainThreadSCM) !void {
+        self.removed_listener = try self.service.on_did_remove_repository.listen(self, repositoryRemoved);
+        errdefer self.service.on_did_remove_repository.unlisten(self.removed_listener.?);
+        self.focus_listener = try self.view_service.on_did_focus_repository.listen(self, repositoryFocused);
+    }
+
+    pub fn deinit(self: *MainThreadSCM) void {
+        if (self.removed_listener) |listener| self.service.on_did_remove_repository.unlisten(listener);
+        if (self.focus_listener) |listener| self.view_service.on_did_focus_repository.unlisten(listener);
+        var it = self.providers.valueIterator();
+        while (it.next()) |provider| provider.*.destroy();
+        self.providers.deinit(self.allocator);
+    }
+
+    fn repositoryRemoved(repository: *scm.ISCMRepository, self: *MainThreadSCM) !void {
+        var it = self.providers.valueIterator();
+        while (it.next()) |p| {
+            if (p.*.repository == repository) p.*.unbind();
+        }
+    }
+
+    fn repositoryFocused(repository: ?*scm.ISCMRepository, self: *MainThreadSCM) !void {
+        const selected = repository orelse return;
+        var it = self.providers.valueIterator();
+        while (it.next()) |p| {
+            if (p.*.repository == selected) try self.host.notify(self.host.context, "$setSelectedSourceControl", &.{integer(p.*.handle)});
+        }
+    }
+
+    fn register(self: *MainThreadSCM, args: []const rpc.Arg) !void {
+        const handle = intArg(args, 0) orelse return error.InvalidArguments;
+        if (self.providers.fetchRemove(handle)) |old| old.value.destroy();
+        const id = str(arg(args, 2)) orelse return error.InvalidArguments;
+        const label = str(arg(args, 3)) orelse return error.InvalidArguments;
+        const provider = try Provider.create(self, handle, id, label, arg(args, 4), boolValue(arg(args, 6)) orelse false);
+        errdefer provider.destroy();
+        try self.providers.put(self.allocator, handle, provider);
+        errdefer _ = self.providers.remove(handle);
+        try provider.bind();
+    }
+
+    pub fn invoke(self: *MainThreadSCM, method: []const u8, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
+        if (eq(method, "$registerSourceControl")) {
+            try self.register(args);
+            return .empty;
+        }
+        const handle = intArg(args, 0) orelse return error.InvalidArguments;
+        if (eq(method, "$unregisterSourceControl")) {
+            if (self.providers.fetchRemove(handle)) |entry| entry.value.destroy();
+            return .empty;
+        }
+        const provider = self.providers.get(handle) orelse return .empty;
+        if (eq(method, "$updateSourceControl")) {
+            try provider.update(arg(args, 1));
+        } else if (eq(method, "$registerGroups")) {
+            const groups = arg(args, 1);
+            if (groups != .array) return error.InvalidArguments;
+            for (groups.array.items) |dto| try provider.registerGroup(dto);
+            try provider.spliceGroups(arg(args, 2));
+        } else if (eq(method, "$spliceResourceStates")) {
+            try provider.spliceGroups(arg(args, 1));
+        } else if (eq(method, "$updateGroup") or eq(method, "$updateGroupLabel") or eq(method, "$unregisterGroup")) {
+            const group_handle = intArg(args, 1) orelse return error.InvalidArguments;
+            if (eq(method, "$unregisterGroup")) {
+                try provider.unregisterGroup(group_handle);
+            } else if (provider.groups.get(group_handle)) |group| {
+                if (eq(method, "$updateGroup")) try group.update(arg(args, 2)) else try group.setLabel(str(arg(args, 2)) orelse return error.InvalidArguments);
+            }
+        } else if (eq(method, "$setInputBoxValue") or eq(method, "$setInputBoxPlaceholder") or eq(method, "$setInputBoxEnablement") or eq(method, "$setInputBoxVisibility")) {
+            if (provider.repository) |repo| {
+                provider.updating_input = true;
+                defer provider.updating_input = false;
+                if (eq(method, "$setInputBoxValue")) repo.input.setValue(str(arg(args, 1)) orelse return error.InvalidArguments, false) else if (eq(method, "$setInputBoxPlaceholder")) repo.input.setPlaceholder(str(arg(args, 1)) orelse return error.InvalidArguments) else if (eq(method, "$setInputBoxEnablement")) repo.input.setEnabled(boolValue(arg(args, 1)) orelse return error.InvalidArguments) else repo.input.setVisible(boolValue(arg(args, 1)) orelse return error.InvalidArguments);
+                try provider.rememberInput();
+            }
+        } else if (eq(method, "$onDidChangeHistoryProviderCurrentHistoryItemRefs") or eq(method, "$onDidChangeHistoryProviderHistoryItemRefs")) {
+            // Keep the actual history-reference data alongside the provider.
+            // Existing native history providers retain their own graph model.
+            try provider.historyChanged(method, args[1..]);
+        } else return rpc.unsupportedActorReply(@backingInt(@import("../common/extHost.protocol.zig").MainContext.MainThreadSCM), method, arena);
+        return .empty;
+    }
+};
+
+const Provider = struct {
+    owner: *MainThreadSCM,
+    handle: i64,
+    arena: std.heap.ArenaAllocator,
+    metadata: std.heap.ArenaAllocator,
+    history: std.heap.ArenaAllocator,
+    history_refs: Value = .null,
+    features: Value = .null,
+    iface: scm.ISCMProvider,
+    groups: std.AutoArrayHashMapUnmanaged(i64, *Group) = .empty,
+    group_interfaces: std.ArrayList(*scm.ISCMResourceGroup) = .empty,
+    change: event.Emitter(void),
+    groups_change: event.Emitter(void),
+    resources_change: event.Emitter(void),
+    repository: ?*scm.ISCMRepository = null,
+    owns_repository: bool = false,
+    input_listener: ?Subscription = null,
+    input_value: ?[]u8 = null,
+    updating_input: bool = false,
+
+    fn create(owner: *MainThreadSCM, handle: i64, id: []const u8, label: []const u8, uri: Value, hidden: bool) !*Provider {
+        const a = owner.allocator;
+        const self = try a.create(Provider);
+        errdefer a.destroy(self);
+        var storage = std.heap.ArenaAllocator.init(a);
+        errdefer storage.deinit();
+        const s = storage.allocator();
+        const root: ?[]const u8 = if (uri == .object) try resourcePath(s, uri) else null;
+        const owned_label = try s.dupe(u8, label);
+        const provider_id = try s.dupe(u8, id);
+        const repository_id = try std.fmt.allocPrint(s, "ext-host-scm:{d}:{s}", .{ handle, id });
+        self.* = .{
+            .owner = owner,
+            .handle = handle,
+            .arena = storage,
+            .metadata = .init(a),
+            .history = .init(a),
+            .change = .init(a),
+            .groups_change = .init(a),
+            .resources_change = .init(a),
+            .iface = .{
+                .context = self,
+                .id = repository_id,
+                .label = owned_label,
+                .name = if (root) |path| std.fs.path.basename(path) else owned_label,
+                .provider_id = provider_id,
+                .root_path = root,
+                .is_hidden = hidden,
+                .groups_fn = getGroups,
+                .on_did_change = &self.change,
+                .on_did_change_resource_groups = &self.groups_change,
+                .on_did_change_resources = &self.resources_change,
+            },
+        };
+        return self;
+    }
+
+    pub fn interface(self: *Provider) *scm.ISCMProvider {
+        return &self.iface;
+    }
+
+    fn bind(self: *Provider) !void {
+        if (self.iface.root_path) |root| {
+            for (self.owner.service.repositories()) |candidate| {
+                if (!eq(candidate.provider.provider_id, self.iface.provider_id)) continue;
+                const other_root = candidate.provider.root_path orelse continue;
+                var scratch = std.heap.ArenaAllocator.init(self.owner.allocator);
+                defer scratch.deinit();
+                const a = scratch.allocator();
+                const canonical = std.Io.Dir.cwd().realPathFileAlloc(self.owner.io, root, a) catch root;
+                const other = std.Io.Dir.cwd().realPathFileAlloc(self.owner.io, other_root, a) catch other_root;
+                if (!if (@import("builtin").os.tag == .windows) std.ascii.eqlIgnoreCase(canonical, other) else eq(canonical, other)) continue;
+                self.repository = self.owner.service.getRepository(candidate.id);
+                break;
+            }
+        }
+        if (self.repository == null) {
+            self.repository = try self.owner.service.registerSCMProvider(self.interface());
+            self.owns_repository = true;
+        }
+        const repository = self.repository.?;
+        try self.rememberInput();
+        self.input_listener = try repository.input.on_did_change.listenSignal(self, inputChanged);
+        if (self.owner.view_service.focusedRepository() == repository) try self.owner.host.notify(self.owner.host.context, "$setSelectedSourceControl", &.{integer(self.handle)});
+        if (repository.input.value().len > 0) try self.sendInput(repository.input.value());
+    }
+
+    fn unbind(self: *Provider) void {
+        if (self.input_listener) |listener| listener.dispose();
+        self.input_listener = null;
+        self.repository = null;
+        self.owns_repository = false;
+    }
+
+    fn destroy(self: *Provider) void {
+        const a = self.owner.allocator;
+        const repository = self.repository;
+        const owns = self.owns_repository;
+        self.unbind();
+        if (owns) if (repository) |repo| repo.dispose();
+        if (self.input_value) |value| a.free(value);
+        for (self.groups.values()) |group| group.destroy();
+        self.groups.deinit(a);
+        self.group_interfaces.deinit(a);
+        self.change.deinit();
+        self.groups_change.deinit();
+        self.resources_change.deinit();
+        self.history.deinit();
+        self.metadata.deinit();
+        self.arena.deinit();
+        a.destroy(self);
+    }
+
+    fn rememberInput(self: *Provider) !void {
+        const repo = self.repository orelse return;
+        const copy = try self.owner.allocator.dupe(u8, repo.input.value());
+        if (self.input_value) |value| self.owner.allocator.free(value);
+        self.input_value = copy;
+    }
+
+    fn inputChanged(self: *Provider) !void {
+        if (self.updating_input) return;
+        const repo = self.repository orelse return;
+        const value = repo.input.value();
+        if (self.input_value) |prior| if (eq(prior, value)) return;
+        try self.rememberInput();
+        try self.sendInput(value);
+    }
+
+    fn sendInput(self: *Provider, value: []const u8) !void {
+        try self.owner.host.notify(self.owner.host.context, "$onInputBoxValueChange", &.{ integer(self.handle), .{ .json = .{ .string = value } } });
+    }
+
+    fn getGroups(context: *anyopaque) []const *scm.ISCMResourceGroup {
+        const self: *Provider = @ptrCast(@alignCast(context));
+        return self.group_interfaces.items;
+    }
+
+    fn update(self: *Provider, patch: Value) !void {
+        if (patch != .object) return error.InvalidArguments;
+        var storage = std.heap.ArenaAllocator.init(self.owner.allocator);
+        errdefer storage.deinit();
+        const a = storage.allocator();
+        var merged: std.json.ObjectMap = .empty;
+        if (self.features == .object) for (self.features.object.keys(), self.features.object.values()) |key, value| try merged.put(a, try a.dupe(u8, key), try copyValue(a, value));
+        for (patch.object.keys(), patch.object.values()) |key, value| try merged.put(a, try a.dupe(u8, key), try copyValue(a, value));
+        const next: Value = .{ .object = merged };
+        const commands = field(next, "statusBarCommands");
+        var status_commands: std.ArrayList(scm.Command) = .empty;
+        if (commands == .array) for (commands.array.items) |dto| {
+            if (command(dto)) |entry| try status_commands.append(a, entry);
+        };
+        self.metadata.deinit();
+        self.metadata = storage;
+        self.features = next;
+        self.iface.count = if (integerValue(field(next, "count"))) |value| std.math.cast(usize, value) else null;
+        self.iface.context_value = str(field(next, "contextValue"));
+        self.iface.active_repository_name = str(field(next, "activeRepositoryName"));
+        self.iface.status_bar_commands = status_commands.items;
+        self.change.fire({}) catch {};
+    }
+
+    fn historyChanged(self: *Provider, method: []const u8, args: []const rpc.Arg) !void {
+        var storage = std.heap.ArenaAllocator.init(self.owner.allocator);
+        errdefer storage.deinit();
+        const a = storage.allocator();
+        var data: std.json.ObjectMap = .empty;
+        if (self.history_refs == .object) for (self.history_refs.object.keys(), self.history_refs.object.values()) |key, value| try data.put(a, try a.dupe(u8, key), try copyValue(a, value));
+        var entries = std.json.Array.init(a);
+        for (args) |entry| try entries.append(try copyValue(a, entry.jsonValue() orelse .null));
+        try data.put(a, try a.dupe(u8, method), .{ .array = entries });
+        self.history.deinit();
+        self.history = storage;
+        self.history_refs = .{ .object = data };
+        self.change.fire({}) catch {};
+    }
+
+    fn registerGroup(self: *Provider, dto: Value) !void {
+        if (dto != .array or dto.array.items.len < 5) return error.InvalidArguments;
+        const items = dto.array.items;
+        const handle = integerValue(items[0]) orelse return error.InvalidArguments;
+        if (self.groups.contains(handle)) return;
+        const group = try Group.create(self, handle, str(items[1]) orelse return error.InvalidArguments, str(items[2]) orelse return error.InvalidArguments, items[3], boolValue(items[4]) orelse false);
+        errdefer group.destroy();
+        try self.groups.ensureUnusedCapacity(self.owner.allocator, 1);
+        try self.group_interfaces.ensureUnusedCapacity(self.owner.allocator, 1);
+        self.groups.putAssumeCapacity(handle, group);
+        self.group_interfaces.appendAssumeCapacity(group.interface());
+        self.groups_change.fire({}) catch {};
+    }
+
+    fn unregisterGroup(self: *Provider, handle: i64) !void {
+        const entry = self.groups.fetchOrderedRemove(handle) orelse return;
+        const group = entry.value;
+        if (std.mem.indexOfScalar(*scm.ISCMResourceGroup, self.group_interfaces.items, group.interface())) |index| _ = self.group_interfaces.orderedRemove(index);
+        self.groups_change.fire({}) catch {};
+        self.resources_change.fire({}) catch {};
+        group.destroy();
+    }
+
+    fn spliceGroups(self: *Provider, value: Value) !void {
+        if (value == .null) return;
+        if (value != .array) return error.InvalidArguments;
+        for (value.array.items) |group_splice| {
+            if (group_splice != .array or group_splice.array.items.len != 2) return error.InvalidArguments;
+            const handle = integerValue(group_splice.array.items[0]) orelse return error.InvalidArguments;
+            const group = self.groups.get(handle) orelse continue;
+            const splices = group_splice.array.items[1];
+            if (splices != .array) return error.InvalidArguments;
+            var index = splices.array.items.len;
+            while (index > 0) {
+                index -= 1;
+                try group.splice(splices.array.items[index]);
+            }
+        }
+        self.resources_change.fire({}) catch {};
+    }
+};
+
+const Group = struct {
+    provider: *Provider,
+    handle: i64,
+    id: []u8,
+    label: []u8,
+    context_value: ?[]u8 = null,
+    iface: scm.ISCMResourceGroup,
+    resources: std.ArrayList(*Resource) = .empty,
+    resource_interfaces: std.ArrayList(scm.ISCMResource) = .empty,
+    changed: event.Emitter(void),
+    resources_changed: event.Emitter(void),
+
+    fn create(provider: *Provider, handle: i64, id: []const u8, label: []const u8, features: Value, multi_diff: bool) !*Group {
+        const a = provider.owner.allocator;
+        const self = try a.create(Group);
+        errdefer a.destroy(self);
+        const owned_id = try a.dupe(u8, id);
+        errdefer a.free(owned_id);
+        const owned_label = try a.dupe(u8, label);
+        errdefer a.free(owned_label);
+        self.* = .{ .provider = provider, .handle = handle, .id = owned_id, .label = owned_label, .changed = .init(a), .resources_changed = .init(a), .iface = .{
+            .context = self,
+            .id = owned_id,
+            .label = owned_label,
+            .provider = &provider.iface,
+            .multi_diff_editor_enable_view_changes = multi_diff,
+            .resources_fn = getResources,
+            .on_did_change_resources = &self.resources_changed,
+            .on_did_change = &self.changed,
+        } };
+        errdefer {
+            self.changed.deinit();
+            self.resources_changed.deinit();
+        }
+        try self.update(features);
+        return self;
+    }
+    pub fn interface(self: *Group) *scm.ISCMResourceGroup {
+        return &self.iface;
+    }
+
+    fn destroy(self: *Group) void {
+        const a = self.provider.owner.allocator;
+        for (self.resources.items) |item| item.destroy();
+        self.resources.deinit(a);
+        self.resource_interfaces.deinit(a);
+        self.changed.deinit();
+        self.resources_changed.deinit();
+        a.free(self.id);
+        a.free(self.label);
+        if (self.context_value) |value| a.free(value);
+        a.destroy(self);
+    }
+    fn setLabel(self: *Group, label: []const u8) !void {
+        const a = self.provider.owner.allocator;
+        const copy = try a.dupe(u8, label);
+        a.free(self.label);
+        self.label = copy;
+        self.iface.label = copy;
+        self.changed.fire({}) catch {};
+    }
+    fn update(self: *Group, patch: Value) !void {
+        const a = self.provider.owner.allocator;
+        if (patch == .object) {
+            if (patch.object.get("hideWhenEmpty")) |value| self.iface.hide_when_empty = boolValue(value) orelse false;
+            if (patch.object.get("contextValue")) |value| {
+                const copy = if (str(value)) |text| try a.dupe(u8, text) else null;
+                if (self.context_value) |prior| a.free(prior);
+                self.context_value = copy;
+                self.iface.context_value = copy;
+            }
+        }
+        self.changed.fire({}) catch {};
+    }
+    fn getResources(context: *anyopaque) []const scm.ISCMResource {
+        const self: *Group = @ptrCast(@alignCast(context));
+        return self.resource_interfaces.items;
+    }
+    fn splice(self: *Group, dto: Value) !void {
+        if (dto != .array or dto.array.items.len != 3) return error.InvalidArguments;
+        const args = dto.array.items;
+        const start = std.math.cast(usize, integerValue(args[0]) orelse return error.InvalidArguments) orelse return error.InvalidArguments;
+        const count = std.math.cast(usize, integerValue(args[1]) orelse return error.InvalidArguments) orelse return error.InvalidArguments;
+        if (args[2] != .array or start > self.resources.items.len or count > self.resources.items.len - start) return error.InvalidArguments;
+        const a = self.provider.owner.allocator;
+        const added = try a.alloc(*Resource, args[2].array.items.len);
+        defer a.free(added);
+        var ready: usize = 0;
+        errdefer for (added[0..ready]) |item| item.destroy();
+        for (args[2].array.items, added) |raw, *slot| {
+            slot.* = try Resource.create(self, raw);
+            ready += 1;
+        }
+        const old = try a.dupe(*Resource, self.resources.items[start..][0..count]);
+        defer a.free(old);
+        try self.resources.ensureTotalCapacity(a, self.resources.items.len - count + added.len);
+        try self.resource_interfaces.ensureTotalCapacity(a, self.resources.items.len - count + added.len);
+        self.resources.replaceRangeAssumeCapacity(start, count, added);
+        self.resource_interfaces.items.len = self.resources.items.len;
+        for (self.resources.items, self.resource_interfaces.items) |item, *iface| iface.* = item.interface();
+        self.resources_changed.fire({}) catch {};
+        for (old) |item| item.destroy();
+    }
+};
+
+const Resource = struct {
+    group: *Group,
+    handle: i64,
+    arena: std.heap.ArenaAllocator,
+    iface: scm.ISCMResource,
+    fn create(group: *Group, raw: Value) !*Resource {
+        if (raw != .array or raw.array.items.len < 8) return error.InvalidArguments;
+        const args = raw.array.items;
+        const a = group.provider.owner.allocator;
+        const self = try a.create(Resource);
+        errdefer a.destroy(self);
+        var storage = std.heap.ArenaAllocator.init(a);
+        errdefer storage.deinit();
+        const s = storage.allocator();
+        const copied = try copyValue(s, raw);
+        const dto = copied.array.items;
+        // Finish all allocations through the local arena before transferring
+        // its state into the Resource. Large URI strings may grow its block
+        // list, so copying the arena before these calls loses that storage.
+        const source_path = try resourcePath(s, dto[1]);
+        const original_uri = if (dto.len > 8 and dto[8] == .object) try std_uri.encodedResourceFromJson(s, dto[8]) else null;
+        const modified_uri = if (dto.len > 9 and dto[9] == .object) try std_uri.encodedResourceFromJson(s, dto[9]) else null;
+        self.* = .{ .group = group, .handle = integerValue(args[0]) orelse return error.InvalidArguments, .arena = storage, .iface = .{
+            .context = self,
+            .resource_group = group.interface(),
+            .source_path = source_path,
+            .decorations = .{ .tooltip = str(dto[3]), .strike_through = boolValue(dto[4]) orelse false, .faded = boolValue(dto[5]) orelse false },
+            .context_value = str(dto[6]),
+            .command = command(dto[7]),
+            .multi_diff_original_uri = original_uri,
+            .multi_diff_modified_uri = modified_uri,
+            .open_fn = open,
+        } };
+        return self;
+    }
+    pub fn interface(self: *Resource) scm.ISCMResource {
+        return self.iface;
+    }
+
+    fn destroy(self: *Resource) void {
+        const a = self.group.provider.owner.allocator;
+        self.arena.deinit();
+        a.destroy(self);
+    }
+    fn open(context: *anyopaque, preserve_focus: bool) !void {
+        const self: *Resource = @ptrCast(@alignCast(context));
+        const provider = self.group.provider;
+        try provider.owner.host.notify(provider.owner.host.context, "$executeResourceCommand", &.{ integer(provider.handle), integer(self.group.handle), integer(self.handle), .{ .json = .{ .bool = preserve_focus } } });
+    }
+};
+fn resourcePath(a: Allocator, dto: Value) ![]const u8 {
+    const encoded = try std_uri.encodedResourceFromJson(a, dto);
+    const uri = try std.Uri.parse(encoded);
+    if (!eq(uri.scheme, "file")) return encoded;
+    return std_uri.fsPath(uri, a);
+}
+fn copyValue(a: Allocator, value: Value) Allocator.Error!Value {
+    return switch (value) {
+        .string => |text| .{ .string = try a.dupe(u8, text) },
+        .number_string => |text| .{ .number_string = try a.dupe(u8, text) },
+        .array => |array| blk: {
+            var next = std.json.Array.init(a);
+            for (array.items) |entry| try next.append(try copyValue(a, entry));
+            break :blk .{ .array = next };
+        },
+        .object => |object| blk: {
+            var next: std.json.ObjectMap = .empty;
+            for (object.keys(), object.values()) |key, entry| try next.put(a, try a.dupe(u8, key), try copyValue(a, entry));
+            break :blk .{ .object = next };
+        },
+        else => value,
+    };
+}
+fn command(value: Value) ?scm.Command {
+    return .{ .id = str(field(value, "id")) orelse return null, .title = str(field(value, "title")) orelse "", .arguments = if (field(value, "arguments") != .null) field(value, "arguments") else null };
+}
+fn arg(args: []const rpc.Arg, index: usize) Value {
+    return if (index < args.len) args[index].jsonValue() orelse .null else .null;
+}
+fn intArg(args: []const rpc.Arg, index: usize) ?i64 {
+    return integerValue(arg(args, index));
+}
+fn integerValue(value: Value) ?i64 {
+    return if (value == .integer) value.integer else null;
+}
+fn boolValue(value: Value) ?bool {
+    return if (value == .bool) value.bool else null;
+}
+fn str(value: Value) ?[]const u8 {
+    return if (value == .string) value.string else null;
+}
+fn field(value: Value, key: []const u8) Value {
+    return if (value == .object) value.object.get(key) orelse .null else .null;
+}
+fn integer(value: i64) rpc.Arg {
+    return .{ .json = .{ .integer = value } };
+}
+fn eq(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, a, b);
+}
+
+test "MainThreadSCM: resource URI storage survives arena growth and is released" {
+    const a = std.testing.allocator;
+    var actor: MainThreadSCM = undefined;
+    actor.allocator = a;
+    var provider: Provider = undefined;
+    provider.owner = &actor;
+    var group: Group = undefined;
+    group.provider = &provider;
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const temp = scratch.allocator();
+    const long_path = try temp.alloc(u8, 40_000);
+    @memset(long_path, 'a');
+    long_path[0] = '/';
+    var uri: std.json.ObjectMap = .empty;
+    try uri.put(temp, "scheme", .{ .string = "file" });
+    try uri.put(temp, "path", .{ .string = long_path });
+    const value: Value = .{ .object = uri };
+    var raw = std.json.Array.init(temp);
+    try raw.appendSlice(&.{ .{ .integer = 1 }, value, .null, .{ .string = "Modified" }, .{ .bool = false }, .{ .bool = false }, .null, .null, value, value });
+    const resource = try Resource.create(&group, .{ .array = raw });
+    defer resource.destroy();
+    try std.testing.expect(resource.iface.source_path.len >= 39_999);
+    try std.testing.expect(resource.iface.multi_diff_modified_uri.?.len > 40_000);
+    try std.testing.expectEqualStrings(resource.iface.multi_diff_original_uri.?, resource.iface.multi_diff_modified_uri.?);
+}
+
+test "MainThreadSCM: provider lifecycle, groups, resource commands and input events" {
+    const a = std.testing.allocator;
+    var scm_service = @import("../../contrib/scm/common/scmService.zig").SCMService.init(a);
+    defer scm_service.deinit();
+    const View = struct {
+        active: event.Emitter(?scm.ActiveRepository),
+        focused: event.Emitter(?*scm.ISCMRepository),
+        fn activeFn(_: *anyopaque) ?scm.ActiveRepository {
+            return null;
+        }
+        fn focusedFn(_: *anyopaque) ?*scm.ISCMRepository {
+            return null;
+        }
+        fn focusFn(_: *anyopaque, _: *scm.ISCMRepository) void {}
+        fn pinFn(_: *anyopaque, _: ?*scm.ISCMRepository) void {}
+        fn interface(self: *@This()) scm.ISCMViewService {
+            return .{ .context = self, .active_repository_fn = activeFn, .focused_repository_fn = focusedFn, .focus_fn = focusFn, .pin_active_repository_fn = pinFn, .on_did_change_active_repository = &self.active, .on_did_focus_repository = &self.focused };
+        }
+    };
+    var view: View = .{ .active = .init(a), .focused = .init(a) };
+    defer view.active.deinit();
+    defer view.focused.deinit();
+    const Capture = struct {
+        input_changed: bool = false,
+        opened: bool = false,
+        fn notify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (eq(method, "$onInputBoxValueChange")) {
+                self.input_changed = eq(str(arg(args, 1)).?, "typed");
+            } else if (eq(method, "$executeResourceCommand")) {
+                self.opened = intArg(args, 0) == 1 and intArg(args, 1) == 2 and intArg(args, 2) == 3 and boolValue(arg(args, 3)).?;
+            }
+        }
+    };
+    var capture: Capture = .{};
+    var actor: MainThreadSCM = .{ .allocator = a, .io = std.testing.io, .service = scm_service.interface(), .view_service = view.interface(), .host = .{ .context = &capture, .notify = Capture.notify } };
+    defer actor.deinit();
+    try actor.attach();
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const temp = scratch.allocator();
+    _ = try actor.invoke("$registerSourceControl", &.{ integer(1), .{ .json = .null }, .{ .json = .{ .string = "fixture" } }, .{ .json = .{ .string = "Fixture" } } }, temp);
+    const repo = actor.providers.get(1).?.repository.?;
+    try std.testing.expectEqual(@as(usize, 1), scm_service.repositoryCount());
+    const groups = try std.json.parseFromSliceLeaky(Value, temp, "[[2,\"changes\",\"Changes\",{\"hideWhenEmpty\":true},false]]", .{});
+    const splices = try std.json.parseFromSliceLeaky(Value, temp, "[[2,[[0,0,[[3,{\"scheme\":\"file\",\"path\":\"/probe.txt\"},[null,null],\"Modified\",false,false,\"changed\",null,null,null]]]]]]", .{});
+    _ = try actor.invoke("$registerGroups", &.{ integer(1), .{ .json = groups }, .{ .json = splices } }, temp);
+    const group = repo.provider.groups()[0];
+    try std.testing.expectEqualStrings("Changes", group.label);
+    try std.testing.expect(group.hide_when_empty);
+    try std.testing.expectEqual(@as(usize, 1), group.resources().len);
+    try group.resources()[0].open(true);
+    try std.testing.expect(capture.opened);
+    _ = try actor.invoke("$setInputBoxValue", &.{ integer(1), .{ .json = .{ .string = "from extension" } } }, temp);
+    try std.testing.expectEqualStrings("from extension", repo.input.value());
+    try std.testing.expect(!capture.input_changed);
+    repo.input.setValue("typed", true);
+    try std.testing.expect(capture.input_changed);
+    _ = try actor.invoke("$unregisterSourceControl", &.{integer(1)}, temp);
+    try std.testing.expectEqual(@as(usize, 0), scm_service.repositoryCount());
+}

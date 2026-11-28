@@ -438,3 +438,50 @@ test "ViewPaneContainer: merged title actions follow descriptor and title area e
     try testing.expectEqual(@as(usize, 0), sidebar.pane.primary_actions.items.len);
     try testing.expectEqualStrings("test.overflow", sidebar.pane.secondary_actions.items[0].id);
 }
+
+test "ViewPaneContainer: late descriptor mounts and removes a pane before rendering" {
+    const a = testing.allocator;
+    var model = model_mod.ViewContainerModel.init(a, .{ .id = "custom", .title = "Custom", .icon = "" });
+    defer model.deinit();
+    const container = try container_mod.ViewPaneContainer.init(a, testing.io, &model, &.{});
+    defer {
+        container.deinit();
+        a.destroy(container);
+    }
+    const Probe = struct {
+        visible: bool = false,
+        events: usize = 0,
+        fn visibility(context: *anyopaque, visible: bool) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.visible = visible;
+            self.events += 1;
+        }
+        fn render(_: *anyopaque, _: *ui.CellGrid, _: ui.Rect, _: bool) !void {}
+        fn actions(_: *anyopaque) []const views.TitleAction {
+            return &.{};
+        }
+    };
+    var probe: Probe = .{};
+    container.setVisible(true);
+    try model.addView(.{ .id = "late", .name = "Late" });
+    try container.addPane(.{
+        .id = "late",
+        .title = "Late",
+        .context = &probe,
+        .render_body = Probe.render,
+        .handle_key = TestPane.key,
+        .handle_mouse = TestPane.mouse,
+        .title_actions = Probe.actions,
+        .set_body_visible = Probe.visibility,
+    });
+    try testing.expect(probe.visible);
+    try testing.expect(container.isBodyVisible("late"));
+    try testing.expectEqual(@as(usize, 1), probe.events);
+    try container.layout(.{ .x = 0, .y = 0, .w = 25, .h = 10 });
+    model.removeView("late");
+    container.removePane("late");
+    try testing.expect(!probe.visible);
+    try testing.expect(!container.isBodyVisible("late"));
+    try testing.expectEqual(@as(usize, 2), probe.events);
+    try testing.expectEqual(@as(usize, 0), container.sections.items.len);
+}

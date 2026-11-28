@@ -38,6 +38,8 @@ pub const ViewContainer = struct {
     /// Single-cell glyph used by the terminal composite bars.
     glyph: u21 = '?',
     hide_if_empty: bool = false,
+    /// Explicit factory mounting replaces the upstream constructor descriptor.
+    lazy_mount: bool = false,
     order: usize = 0,
     storage_id: ?[]const u8 = null,
     location: ViewContainerLocation = .sidebar,
@@ -51,6 +53,8 @@ pub const ViewContainerDescriptor = struct {
     title: []const u8,
     glyph: u21 = '?',
     hide_if_empty: bool = false,
+    /// Explicit factory mounting replaces the upstream constructor descriptor.
+    lazy_mount: bool = false,
     order: usize = 0,
     storage_id: ?[]const u8 = null,
 };
@@ -197,6 +201,7 @@ pub const ViewContainersRegistry = struct {
             .title = descriptor.title,
             .glyph = descriptor.glyph,
             .hide_if_empty = descriptor.hide_if_empty,
+            .lazy_mount = descriptor.lazy_mount,
             .order = descriptor.order,
             .storage_id = descriptor.storage_id,
             .location = location,

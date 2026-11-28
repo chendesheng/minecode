@@ -43,8 +43,10 @@ pub fn registerExtensionFeatures(registry: *@import("services/extensionManagemen
 pub fn registerConfigurations(registry: *@import("../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
     try registry.registerConfiguration("multiDiffEditor", &@import("contrib/multiDiffEditor/common/multiDiffEditor.zig").properties);
     try registry.registerConfiguration("editor", &@import("../editor/contrib/codeAction/browser/codeActionContributions.zig").properties);
+    try registry.registerConfiguration("editor", &@import("../editor/common/config/editorConfigurationSchema.zig").editor_model_properties);
     try registry.registerConfiguration("diffEditor", &@import("../editor/common/config/editorConfigurationSchema.zig").diff_editor_properties);
     try registry.registerConfiguration("files", &@import("contrib/bulkEdit/browser/bulkEditService.zig").properties);
+    try registry.registerConfiguration("files", &@import("contrib/files/browser/files.contribution.zig").properties);
     try registry.registerConfiguration("extensions", &@import("contrib/extensions/browser/extensions.contribution.zig").properties);
     try registry.registerConfiguration("problems", &@import("contrib/markers/browser/markers.contribution.zig").properties);
 }
@@ -77,6 +79,7 @@ pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContain
     try @import("contrib/terminal/browser/terminal.contribution.zig").registerViewContainer(registry);
     try @import("contrib/extensions/browser/extensions.contribution.zig").registerViewContainer(registry);
     try @import("contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").registerViewContainer(registry);
+    try @import("contrib/testing/browser/testing.contribution.zig").registerViewContainer(registry);
 }
 
 pub fn registerViews(registry: *@import("common/views.zig").ViewsRegistry) !void {
@@ -84,6 +87,7 @@ pub fn registerViews(registry: *@import("common/views.zig").ViewsRegistry) !void
     try @import("contrib/outline/browser/outline.contribution.zig").registerViews(registry);
     try @import("contrib/scm/browser/scm.contribution.zig").registerViews(registry);
     try @import("contrib/extensions/browser/extensions.contribution.zig").registerViews(registry);
+    try @import("contrib/testing/browser/testing.contribution.zig").registerViews(registry);
 }
 
 pub fn registerMenus(menus: *MenuRegistry) !void {
@@ -129,6 +133,7 @@ pub const ActionContributions = struct {
 pub fn registerActions(commands: *CommandRegistry, instantiation: *InstantiationService, contributions: ActionContributions) !void {
     const panel_actions = @import("browser/parts/panel/panelActions.zig");
     try commands.registerAction(instantiation, quick_access_mod.quick_open_action);
+    for (@import("contrib/testing/browser/testing.contribution.zig").view_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, @import("contrib/quickaccess/browser/commandsQuickAccess.zig").ShowAllCommandsAction.descriptor);
     for (contributions.editor_status.actionDescriptors()) |action| try commands.registerAction(instantiation, action);
     for (@import("contrib/files/browser/fileCommands.zig").editor_actions) |action| try commands.registerAction(instantiation, action);
@@ -231,6 +236,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, @import("../editor/contrib/codelens/browser/codelens.zig").execute_provider_action);
     try commands.registerAction(instantiation, @import("../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").execute_provider_action);
     for (@import("../editor/contrib/hover/browser/getHover.zig").execute_provider_actions) |action| try commands.registerAction(instantiation, action);
+    for (@import("../editor/contrib/gotoSymbol/browser/goToSymbol.zig").execute_provider_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, @import("../editor/contrib/codeAction/browser/codeAction.zig").execute_provider_action);
     for (@import("../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").navigation_actions) |action| try commands.registerEditorAction(instantiation, action);
 }
@@ -239,6 +245,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
 /// registered their own commands, preserving the terminal palette order.
 pub fn registerEditorNavigationActions(commands: *CommandRegistry, instantiation: *InstantiationService, navigation: *@import("../editor/contrib/gotoSymbol/browser/goToCommands.zig").SymbolNavigationActionHost, quick_access: *@import("contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig").GotoSymbolQuickAccessProvider) !void {
     for (navigation.actionDescriptors()) |action| try commands.registerEditorAction(instantiation, action);
+    for (navigation.genericActions()) |action| try commands.registerAction(instantiation, action);
     try commands.registerEditorAction(instantiation, quick_access.actionDescriptor());
     try commands.registerEditorAction(instantiation, hover_actions.show_or_focus_hover_action);
     try commands.registerEditorAction(instantiation, hover_actions.hide_hover_action);

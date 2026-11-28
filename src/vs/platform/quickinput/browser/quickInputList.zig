@@ -37,6 +37,15 @@ pub const Layout = struct {
     height: usize = 0,
     list_rows: usize = 0,
     inset: usize = 0,
+    header_rows: usize = 0,
+    footer_rows: usize = 0,
+
+    fn inputContent(self: Layout) Layout {
+        var result = self.content();
+        result.y += self.header_rows;
+        result.height -|= self.header_rows + self.footer_rows;
+        return result;
+    }
 
     fn content(self: Layout) Layout {
         return .{ .x = self.x + self.inset, .y = self.y + self.inset, .width = self.width - 2 * self.inset, .height = self.height - 2 * self.inset, .list_rows = self.list_rows };
@@ -58,6 +67,7 @@ pub const QuickPickWidget = struct {
     caps: ui.cell_border.Capabilities = .{},
     open_to_bottom: bool = false,
     focused_action: ?usize = null,
+    focused_button: ?struct { item: ?usize, index: usize } = null,
     progress_frame: ?usize = null,
     scrollbar: ?ScrollbarState = null,
     scrollbar_visible: bool = false,
@@ -121,8 +131,11 @@ pub const QuickPickWidget = struct {
         if (width > cols) width = cols;
 
         const inset: usize = if (width >= 3 and rows >= 3) 1 else 0;
-        const list_rows: usize = @min(picker.rows.items.len, 15, rows -| (1 + 2 * inset));
-        const height = @min(rows, 1 + list_rows + 2 * inset);
+        const extra = rows -| (1 + 2 * inset);
+        const header: usize = if ((picker.title.len > 0 or picker.buttons.len > 0) and extra > 0) 1 else 0;
+        const footer: usize = if ((picker.prompt.len > 0 or picker.validation_message.len > 0 or self.focused_button != null) and extra > header) 1 else 0;
+        const list_rows: usize = @min(picker.rows.items.len, 15, extra -| (header + footer));
+        const height = @min(rows, 1 + list_rows + header + footer + 2 * inset);
         self.layout = .{
             .inset = inset,
             .x = (cols -| width) / 2,
@@ -130,6 +143,8 @@ pub const QuickPickWidget = struct {
             .width = width,
             .height = height,
             .list_rows = list_rows,
+            .header_rows = header,
+            .footer_rows = footer,
         };
         picker.page_size = @max(list_rows, 1);
         return self.layout;
@@ -163,7 +178,20 @@ pub const QuickPickWidget = struct {
             grid.paintRoundedFrame(rect, .{ .fg = ui.cell.packColor(border), .bg = ui.cell.packColor(self.colors.background) });
         }
 
-        const inner = layout.content();
+        const full = layout.content();
+        const inner = layout.inputContent();
+        const text_style = ui.cell.PaintStyle{ .fg = ui.cell.packColor(self.colors.foreground), .bg = ui.cell.packColor(self.colors.background) };
+        if (layout.header_rows > 0) {
+            const count = buttonCount(picker.buttons, full.width);
+            const title_width = full.width - count * 3;
+            _ = drawText(grid, full.x, full.y, title_width, picker.title, text_style, &.{});
+            self.renderButtons(grid, picker.buttons[0..count], full.x + title_width, full.y, null, text_style);
+        }
+        if (layout.footer_rows > 0) {
+            const tooltip = if (self.focusedButton(picker)) |button| button.tooltip else "";
+            const message = if (picker.validation_message.len > 0) picker.validation_message else if (tooltip.len > 0) tooltip else picker.prompt;
+            _ = drawText(grid, full.x, full.y + full.height - 1, full.width, message, text_style, &.{});
+        }
         self.syncInput(picker);
         try self.renderInput(grid, inner);
         if (self.caps.has(.round)) {
@@ -251,6 +279,7 @@ pub const QuickPickWidget = struct {
         self.scrollbar = null;
         self.scrollbar_visible = false;
         self.focused_action = null;
+        self.focused_button = null;
         self.progress_frame = null;
     }
 
@@ -267,10 +296,16 @@ pub const QuickPickWidget = struct {
             self.input.setValue(picker.value.items) catch {};
             self.syncing = false;
         }
+        self.input.enabled = picker.enabled;
+        self.input.password = picker.password;
+        if (picker.value_selection) |selection| {
+            self.input.select(.{ .start = selection.start, .end = selection.end });
+            picker.value_selection = null;
+        }
         self.input.placeholder = picker.placeholder;
         self.input.color = self.colors.foreground;
         self.input.placeholder_color = self.colors.dim_foreground;
-        self.input.focused = self.focused_action == null;
+        self.input.focused = self.focused_action == null and self.focused_button == null;
     }
 
     fn renderInput(
@@ -358,6 +393,12 @@ pub const QuickPickWidget = struct {
                 grid.putCodepoint(right + i * 3 + 1, row, glyph, 1, button_style);
             }
 
+            if (picker.can_select_many and right - left >= 4) {
+                left += drawText(grid, left, row, 4, if (picker.isChecked(entry.id)) "[x] " else "[ ] ", row_style, &.{});
+            }
+            const extension_buttons = buttonCount(entry.buttons, right - left);
+            right -= extension_buttons * 3;
+            self.renderButtons(grid, entry.buttons[0..extension_buttons], right, row, index, row_style);
             const detail_style = ui.cell.PaintStyle{ .fg = ui.cell.packColor(if (is_active) self.colors.foreground else self.colors.dim_foreground), .bg = row_style.bg };
             if (index > 0 and picker.items.items[index - 1] == .separator) {
                 if (index != picker.rows.items[0] and self.caps.has(.pen)) {
@@ -394,8 +435,45 @@ pub const QuickPickWidget = struct {
                 left += 2;
             }
             left += drawText(grid, left, row, right - left, entry.label, .{ .fg = ui.cell.packColor(self.colors.foreground), .bg = row_style.bg }, entry.highlights.label);
-            if (left < right) _ = drawText(grid, left + 1, row, right - left - 1, entry.description, detail_style, entry.highlights.description);
+            if (left < right) left += 1 + drawText(grid, left + 1, row, right - left - 1, entry.description, detail_style, entry.highlights.description);
+            if (left < right and entry.detail.len > 0) _ = drawText(grid, left + 1, row, right - left - 1, entry.detail, detail_style, &.{});
         }
+    }
+
+    fn buttonCount(buttons: []const model.Button, width: usize) usize {
+        return @min(buttons.len, (width -| 3) / 3);
+    }
+
+    fn renderButtons(self: *QuickPickWidget, grid: *ui.CellGrid, buttons: []const model.Button, x: usize, row: usize, item: ?usize, style: ui.cell.PaintStyle) void {
+        for (buttons, 0..) |button, i| {
+            var button_style = style;
+            if (self.focused_button) |focus| if (focus.item == item and focus.index == i) {
+                button_style.attrs |= ui.cell.Attr.inverse;
+            };
+            const glyph = if (button.checked) |checked| if (checked) @as(u21, '☑') else '☐' else button.glyph;
+            grid.putCodepoint(x + i * 3 + 1, row, glyph, 1, button_style);
+        }
+    }
+
+    fn focusedButton(self: *const QuickPickWidget, picker: *const QuickPick) ?model.Button {
+        const focus = self.focused_button orelse return null;
+        const buttons = if (focus.item) |index| blk: {
+            if (index >= picker.items.items.len or picker.items.items[index] != .item) return null;
+            break :blk picker.items.items[index].item.buttons;
+        } else picker.buttons;
+        return if (focus.index < buttons.len) buttons[focus.index] else null;
+    }
+
+    fn advanceButton(self: *QuickPickWidget, picker: *QuickPick, backward: bool) bool {
+        const width = self.layout.inputContent().width;
+        const top = buttonCount(picker.buttons, width);
+        const row = if (picker.activeItem()) |item| buttonCount(item.buttons, width -| 2 -| (if (picker.can_select_many) @as(usize, 4) else 0)) else 0;
+        const total = top + row;
+        if (total == 0) return false;
+        const current: ?usize = if (self.focused_button) |focus| if (focus.item == null) focus.index else top + focus.index else null;
+        const next: ?usize = if (current) |index| if (backward) (if (index == 0) null else index - 1) else (if (index + 1 >= total) null else index + 1) else if (backward) total - 1 else 0;
+        self.focused_button = if (next) |index| if (index < top) .{ .item = null, .index = index } else .{ .item = picker.active_index, .index = index - top } else null;
+        return true;
     }
 
     fn actionCount(entry: model.Item, show: bool, width: usize) usize {
@@ -410,9 +488,15 @@ pub const QuickPickWidget = struct {
     pub fn handleKey(self: *QuickPickWidget, picker: *QuickPick, event: *ui.KeyEvent) bool {
         self.active_picker = picker;
         self.syncInput(picker);
+        if (event.key == .escape) {
+            picker.hide();
+            return true;
+        }
+        if (!picker.enabled) return true;
         if (event.key == .tab) {
+            if (self.advanceButton(picker, event.mods.shift)) return true;
             const entry = picker.activeItem() orelse return true;
-            const count = actionCount(entry.*, true, self.layout.content().width);
+            const count = actionCount(entry.*, true, self.layout.inputContent().width);
             if (count == 0) return true;
             self.focused_action = if (self.focused_action) |i| blk: {
                 if (event.mods.shift) break :blk if (i == 0) null else i - 1;
@@ -420,6 +504,16 @@ pub const QuickPickWidget = struct {
             } else if (event.mods.shift) count - 1 else 0;
             return true;
         }
+        if (event.key == .enter) {
+            if (self.focusedButton(picker)) |button| {
+                const focus = self.focused_button.?;
+                const id = if (focus.item) |index| picker.items.items[index].id() else null;
+                self.focused_button = null;
+                picker.triggerButton(id, button);
+                return true;
+            }
+        }
+        self.focused_button = null;
         const focused = self.focused_action;
         self.focused_action = null;
         switch (event.key) {
@@ -475,6 +569,12 @@ pub const QuickPickWidget = struct {
                 // Ctrl chord without moving the list.
                 if (event.mods.ctrl and !event.mods.alt) {
                     switch (ch) {
+                        ' ' => {
+                            if (picker.can_select_many) {
+                                picker.toggleActiveChecked() catch {};
+                                return true;
+                            }
+                        },
                         'n', 'N' => {
                             picker.focusNext();
                             return true;
@@ -500,7 +600,17 @@ pub const QuickPickWidget = struct {
         event: *ui.MouseEvent,
     ) bool {
         self.active_picker = picker;
-        const inner = self.layout.content();
+        if (!picker.enabled) return true;
+        const full = self.layout.content();
+        if (self.layout.header_rows > 0 and event.y == full.y and event.x >= full.x and event.x < full.x + full.width) {
+            const count = buttonCount(picker.buttons, full.width);
+            const start = full.x + full.width - count * 3;
+            if (event.x >= start and (event.kind == .down or event.kind == .click) and event.button == .left) {
+                picker.triggerButton(null, picker.buttons[(event.x - start) / 3]);
+            }
+            return true;
+        }
+        const inner = self.layout.inputContent();
         if (self.drag) |drag| {
             if (event.kind == .move or event.kind == .up) {
                 const delta = @as(f64, @floatFromInt(event.y)) - @as(f64, @floatFromInt(drag.start_y));
@@ -569,8 +679,14 @@ pub const QuickPickWidget = struct {
                             if (self.on_action) |callback| callback(self.action_context.?, picker, value, entry.actions[(x - start) / 3]);
                             return true;
                         }
+                        const row_buttons = buttonCount(entry.buttons, (start -| 1) -| (if (picker.can_select_many) @as(usize, 4) else 0));
+                        const button_start = start - row_buttons * 3;
+                        if (x >= button_start and x < start) {
+                            picker.triggerButton(entry.id, entry.buttons[(x - button_start) / 3]);
+                            return true;
+                        }
                         picker.setActiveIndex(value);
-                        picker.accept();
+                        if (picker.can_select_many) picker.toggleActiveChecked() catch {} else picker.accept();
                     },
                     .separator => {},
                 }
@@ -599,7 +715,7 @@ pub const QuickPickWidget = struct {
     /// The pointer shape at a screen cell: the input row is text, item rows are
     /// clickable, separators and the area outside the picker are not.
     pub fn pointerAt(self: *const QuickPickWidget, picker: *const QuickPick, x: usize, y: usize) ui.Pointer {
-        const layout = self.layout.content();
+        const layout = self.layout.inputContent();
         if (x < layout.x or x >= layout.x + layout.width or
             y < layout.y or y >= layout.y + layout.height)
         {
@@ -838,4 +954,77 @@ test "QuickPickWidget: overflow scrollbar reveals on hover, pages by track and d
     try picker.setItems(items[0..2]);
     _ = try widget.renderAt(&picker, &frame.next, 1100);
     try std.testing.expect(widget.scrollbar == null);
+}
+
+test "QuickPickWidget: session title, password and validation render without exposing value" {
+    const a = std.testing.allocator;
+    var picker = QuickPick.init(a, std.testing.io);
+    defer picker.deinit();
+    picker.title = "Credential";
+    picker.prompt = "Prompt";
+    picker.validation_message = "Try again";
+    picker.password = true;
+    try picker.setValue("é秘密");
+    const widget = try QuickPickWidget.init(a);
+    defer widget.deinit();
+    var frame = try ui.Frame.init(a, 40, 10);
+    defer frame.deinit();
+    frame.begin();
+    const layout = try widget.render(&picker, &frame.next);
+    const header = try frame.next.rowText(a, layout.content().y);
+    defer a.free(header);
+    const value = try frame.next.rowText(a, layout.inputContent().y);
+    defer a.free(value);
+    const footer = try frame.next.rowText(a, layout.content().y + layout.content().height - 1);
+    defer a.free(footer);
+    try std.testing.expect(std.mem.indexOf(u8, header, "Credential") != null);
+    try std.testing.expect(std.mem.indexOf(u8, value, "***") != null);
+    try std.testing.expect(std.mem.indexOf(u8, value, "秘密") == null);
+    try std.testing.expect(std.mem.indexOf(u8, footer, "Try again") != null);
+}
+
+test "QuickPickWidget: multi-select and extension buttons are reachable by keyboard" {
+    const a = std.testing.allocator;
+    var picker = QuickPick.init(a, std.testing.io);
+    defer picker.deinit();
+    const Receiver = struct {
+        handle: ?i64 = null,
+        is_item: bool = false,
+        fn receive(context: *anyopaque, item: ?[]const u8, button: model.Button) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.handle = button.handle;
+            self.is_item = item != null;
+        }
+    };
+    var receiver: Receiver = .{};
+    picker.buttons = &.{.{ .handle = -1, .tooltip = "Back", .glyph = '←' }};
+    picker.on_button = Receiver.receive;
+    picker.on_button_context = &receiver;
+    picker.can_select_many = true;
+    try picker.setItems(&.{.{ .item = .{ .id = "a", .label = "Alpha", .buttons = &.{.{ .handle = 2, .tooltip = "Configure" }} } }});
+    const widget = try QuickPickWidget.init(a);
+    defer widget.deinit();
+    var frame = try ui.Frame.init(a, 50, 10);
+    defer frame.deinit();
+    frame.begin();
+    const layout = try widget.render(&picker, &frame.next);
+    var toggle = ui.KeyEvent{ .key = .{ .char = ' ' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(widget.handleKey(&picker, &toggle));
+    try std.testing.expect(picker.isChecked("a"));
+    frame.begin();
+    _ = try widget.render(&picker, &frame.next);
+    const row = try frame.next.rowText(a, layout.inputContent().y + 1);
+    defer a.free(row);
+    try std.testing.expect(std.mem.indexOf(u8, row, "[x] Alpha") != null);
+    var tab = ui.KeyEvent{ .key = .tab };
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(widget.handleKey(&picker, &tab));
+    try std.testing.expect(widget.handleKey(&picker, &enter));
+    try std.testing.expectEqual(@as(?i64, -1), receiver.handle);
+    try std.testing.expect(!receiver.is_item);
+    try std.testing.expect(widget.handleKey(&picker, &tab));
+    try std.testing.expect(widget.handleKey(&picker, &tab));
+    try std.testing.expect(widget.handleKey(&picker, &enter));
+    try std.testing.expectEqual(@as(?i64, 2), receiver.handle);
+    try std.testing.expect(receiver.is_item);
 }

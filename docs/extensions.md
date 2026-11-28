@@ -7,6 +7,11 @@ The native TUI installs and scans 87 desktop extension manifests. Its built-in c
 The [Open VSX compatibility plan](open-vsx-compatibility.md) tracks 25
 additional gallery extensions, the shared port backlog and per-extension
 qualification workflows across Linux, macOS and Windows.
+`zig build test-gallery-extensions` runs the locked real-package baseline
+and the implemented workbench/Node-host scenarios; it is distinct from
+the deterministic ordinary tests. The status matrix links the exact package
+lock and identifies remaining gaps rather than treating installation as
+workflow qualification.
 
 Upstream reference: `vscode/`, the shallow git submodule, at **1.147.0**,
 commit `e31c2e52f563620846caab877103f630ea361b9c`. The actor table, method

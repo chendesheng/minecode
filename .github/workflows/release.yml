@@ -73,6 +73,10 @@ jobs:
       - name: Install Node host dependencies
         working-directory: host
         run: npm ci --ignore-scripts
+      - name: Build the pinned Git native file-copy dependency (macOS)
+        if: runner.os == 'macOS'
+        working-directory: host
+        run: npm exec --yes --package=node-gyp@12.2.0 -- node-gyp rebuild --directory node_modules/@vscode/fs-copyfile
       - name: Bundle the JSON language server
         working-directory: host
         run: npm run build:json

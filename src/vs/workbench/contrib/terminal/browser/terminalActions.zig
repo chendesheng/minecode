@@ -59,6 +59,13 @@ pub fn appendProfileMenu(service: *TerminalService, menu: *Menu, group_id: ?Grou
             try std.fmt.allocPrint(arena, "profile:{d}", .{index});
         try menu.add(id, .{ .label = try arena.dupe(u8, profile.profile_name) });
     }
+    // Contributed profile providers create their own process or extension
+    // PTY through the same terminal service. The editor-area location is
+    // separately adapted by the editor terminal contribution.
+    if (group_id == null) for (service.profile_service.profiles.items) |profile| {
+        const id = try std.fmt.allocPrint(arena, "contributed-profile:{s}:{s}", .{ profile.extension_id, profile.id });
+        try menu.add(id, .{ .label = try arena.dupe(u8, profile.title) });
+    };
 }
 
 pub fn appendTabMenu(service: *TerminalService, menu: *Menu, index: usize) !void {
@@ -214,6 +221,10 @@ pub const TerminalActionServices = struct {
                 }
             }.complete });
             return;
+        }
+        if (std.mem.eql(u8, action, "contributed-profile")) {
+            const delim = std.mem.indexOfScalar(u8, argument, ':') orelse return;
+            return service.profile_service.create(argument[0..delim], argument[delim + 1 ..]);
         }
         if (std.mem.eql(u8, action, "editor-profile")) {
             var segments = std.mem.splitScalar(u8, argument, ':');
