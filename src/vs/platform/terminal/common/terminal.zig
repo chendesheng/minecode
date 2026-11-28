@@ -57,6 +57,15 @@ pub const TerminalLocationConfigValue = enum {
     panel,
 };
 
+/// Wire values from TerminalExitReason in the upstream terminal contract.
+pub const TerminalExitReason = enum(u8) { unknown = 0, shutdown = 1, process = 2, user = 3, extension = 4 };
+
+pub const EnvVar = struct {
+    key: []const u8,
+    /// Null removes the variable from the inherited process environment.
+    value: ?[]const u8,
+};
+
 pub const ProcessState = enum {
     uninitialized,
     launching,

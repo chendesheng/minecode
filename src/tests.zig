@@ -1,5 +1,6 @@
 comptime {
     _ = @import("./vs/platform/terminal/common/terminal.zig");
+    _ = @import("./vs/platform/terminal/common/environmentVariableCollection.zig");
     _ = @import("./vs/platform/terminal/common/terminalEnvironment.zig");
     _ = @import("./vs/platform/terminal/common/terminalProfiles.zig");
     _ = @import("./vs/platform/terminal/node/terminalProfiles.zig");
