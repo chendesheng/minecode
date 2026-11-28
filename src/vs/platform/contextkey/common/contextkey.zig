@@ -1569,6 +1569,7 @@ pub const ContextKeyService = struct {
 
     allocator: Allocator,
     values: std.StringHashMap(ContextKeyValue),
+    custom_values: std.StringHashMapUnmanaged(std.heap.ArenaAllocator) = .empty,
     keys: std.array_list.Managed(*KeyHandle),
     listeners: std.array_list.Managed(StoredListener),
     onDidChangeContext: Emitter(ContextKeyChangeEvent),
@@ -1596,6 +1597,12 @@ pub const ContextKeyService = struct {
         for (self.listeners.items) |entry| self.allocator.destroy(entry.stored);
         self.listeners.deinit();
         self.values.deinit();
+        var custom = self.custom_values.iterator();
+        while (custom.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            entry.value_ptr.deinit();
+        }
+        self.custom_values.deinit(self.allocator);
         self.onDidChangeContext.deinit();
     }
 
@@ -1630,6 +1637,31 @@ pub const ContextKeyService = struct {
             .reset_fn = keyReset,
             .dispose_fn = keyDispose,
         };
+    }
+
+    /// Upstream setContext command: values crossing the extension RPC
+    /// boundary are copied into the window context service, not borrowed
+    /// from the short-lived message arena. Replacing a value releases its
+    /// previous strings/collections after the change event.
+    pub fn setCustomContext(self: *ContextKeyService, name: []const u8, value: std.json.Value) !void {
+        var storage = std.heap.ArenaAllocator.init(self.allocator);
+        errdefer storage.deinit();
+        const converted = try contextValueFromJson(storage.allocator(), value);
+        try self.values.ensureUnusedCapacity(1);
+        const entry = try self.custom_values.getOrPut(self.allocator, name);
+        if (!entry.found_existing) {
+            entry.key_ptr.* = self.allocator.dupe(u8, name) catch |err| {
+                _ = self.custom_values.remove(name);
+                return err;
+            };
+            entry.value_ptr.* = storage;
+            self.setValue(entry.key_ptr.*, converted);
+        } else {
+            var previous = entry.value_ptr.*;
+            entry.value_ptr.* = storage;
+            self.setValue(entry.key_ptr.*, converted);
+            previous.deinit();
+        }
     }
 
     pub fn getValue(self: *ContextKeyService, key: []const u8) ContextKeyValue {
@@ -1712,6 +1744,44 @@ pub const ContextKeyService = struct {
         }
     }
 };
+
+fn contextValueFromJson(a: Allocator, value: std.json.Value) Allocator.Error!ContextKeyValue {
+    return switch (value) {
+        .null => .null_value,
+        .bool => |v| .{ .boolean = v },
+        .integer => |v| .{ .number = @floatFromInt(v) },
+        .float => |v| .{ .number = v },
+        .string => |v| .{ .string = try a.dupe(u8, v) },
+        .number_string => |v| .{ .number = std.fmt.parseFloat(f64, v) catch 0 },
+        .array => |v| blk: {
+            const items = try a.alloc(ContextKeyValue, v.items.len);
+            for (v.items, items) |item, *target| target.* = try contextValueFromJson(a, item);
+            break :blk .{ .array = items };
+        },
+        .object => |v| blk: {
+            const object = try a.create(std.StringHashMap(ContextKeyValue));
+            object.* = .init(a);
+            for (v.keys(), v.values()) |key, item| try object.put(try a.dupe(u8, key), try contextValueFromJson(a, item));
+            break :blk .{ .object = object };
+        },
+    };
+}
+
+test "context key service owns extension setContext values after the RPC frame" {
+    const a = std.testing.allocator;
+    var service = ContextKeyService.init(a);
+    defer service.deinit();
+    {
+        const name = try a.dupe(u8, "extension.visible");
+        defer a.free(name);
+        const value = try a.dupe(u8, "first");
+        defer a.free(value);
+        try service.setCustomContext(name, .{ .string = value });
+    }
+    try std.testing.expectEqualStrings("first", service.getValue("extension.visible").string);
+    try service.setCustomContext("extension.visible", .{ .bool = true });
+    try std.testing.expect(service.getValue("extension.visible").boolean);
+}
 
 test "context key service creates, sets and reports changes" {
     const allocator = std.testing.allocator;
