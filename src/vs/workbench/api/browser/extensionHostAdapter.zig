@@ -3564,11 +3564,141 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyClangdViews);
         }
 
+        fn verifyGoLanguage(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            const features = wb.language_features.?;
+            const position = try gallerySymbolPosition(model, 4, "Double");
+            try expectGalleryHover(wb, position, "Double");
+            const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
+            const inlay = editor.getInstantiatedContribution(InlayController) orelse return error.GoInlayContributionMissing;
+            const styling_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while ((!model.hasSomeSemanticTokens() or inlay.parts.len == 0) and time_compat.milliTimestamp(io) < styling_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            if (!model.hasSomeSemanticTokens() or inlay.parts.len == 0) std.log.warn("Go semantic full={}, range={}, painted={}, inlay provider={}, parts={d}", .{ features.document_semantic_tokens_provider.has(model), features.document_range_semantic_tokens_provider.has(model), model.hasSomeSemanticTokens(), features.inlay_hints_provider.has(model), inlay.parts.len });
+            try std.testing.expect(model.hasSomeSemanticTokens());
+            try std.testing.expect(inlay.parts.len > 0);
+            try std.testing.expect(std.mem.indexOf(u8, (try editor.viewLineData(4)).content, "n:") != null);
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const CompletionProbe = struct {
+                complete: bool = false,
+                found: bool = false,
+                fn ready(context: *anyopaque, _: *anyopaque, result: anyerror!@import("../../../editor/common/languages/completion.zig").CompletionList) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.complete = true;
+                    if (result) |list| {
+                        for (list.items) |item| if (std.mem.eql(u8, item.label, "Double")) {
+                            self.found = true;
+                        };
+                    } else |_| {}
+                }
+            };
+            var probe: CompletionProbe = .{};
+            const providers = try features.completion_provider.ordered(a, model, false);
+            const start = try gallerySymbolPosition(model, 5, "Doub");
+            var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
+            for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
+                pending = try request(provider.context, a, model, Position.init(start.lineNumber, start.column + 4), .{}, .None);
+                if (pending != null) break;
+            };
+            const request = pending orelse return error.GoCompletionMissing;
+            defer request.cancel(request.context);
+            request.on_complete(request.context, &probe, CompletionProbe.ready);
+            const completion_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (!probe.complete and time_compat.milliTimestamp(io) < completion_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(probe.complete and probe.found);
+            try editor.setCursorPosition(try gallerySymbolPosition(model, 4, "21"));
+            try wb.commands.execute("editor.action.triggerParameterHints");
+            const ParameterHintsController = @import("../../../editor/contrib/parameterHints/browser/parameterHints.zig").ParameterHintsController;
+            const hints = editor.getInstantiatedContribution(ParameterHintsController).?;
+            const hints_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (hints.model.hints() == null and time_compat.milliTimestamp(io) < hints_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const signature = (hints.model.hints() orelse return error.GoSignatureMissing).signatures[0].label;
+            try std.testing.expect(std.mem.indexOf(u8, signature, "n int") != null);
+            try wb.commands.execute("closeParameterHints");
+            try expectGalleryDefinition(wb, position, "/tools/math.go");
+            const library = wb.activeTab().?.editor;
+            try wb.openPath(editor.path);
+            try editor.setCursorPosition(position);
+            try wb.commands.execute("editor.action.rename");
+            const RenameController = @import("../../../editor/contrib/rename/browser/rename.zig").RenameController;
+            const rename = editor.getInstantiatedContribution(RenameController).?;
+            const rename_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (!rename.widget.visible and time_compat.milliTimestamp(io) < rename_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(rename.widget.visible);
+            try std.testing.expectEqualStrings("Double", rename.widget.input.getValue());
+            try rename.widget.input.setValue("Twice");
+            try wb.commands.execute("acceptRenameInput");
+            const edit_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (rename.state != .idle and time_compat.milliTimestamp(io) < edit_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(4), "tools.Twice(21)") != null);
+            try std.testing.expect(std.mem.indexOf(u8, try library.model.borrowLineContent(2), "Twice(n int)") != null);
+            try editor.formatDocument();
+            const format_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while ((try model.borrowLineContent(2)).len != 0 and time_compat.milliTimestamp(io) < format_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expectEqualStrings("", try model.borrowLineContent(2));
+            try wb.commands.execute("editor.action.organizeImports");
+            const imports_deadline = time_compat.milliTimestamp(io) + 20_000;
+            var imports_fixed = false;
+            while (!imports_fixed and time_compat.milliTimestamp(io) < imports_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                var content = try model.getValue(.LF, false);
+                defer content.deinit();
+                imports_fixed = std.mem.indexOf(u8, content.items, "\"strings\"") != null;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(imports_fixed);
+            const point = &host.views_extension_point.?;
+            const context = try host.services.context_keys(host.services.common.context);
+            for ([_]struct { id: []const u8, key: []const u8 }{ .{ .id = "go.explorer", .key = "go.showExplorer" }, .{ .id = "go.package.outline", .key = "go.showPackageOutline" } }) |entry| {
+                const deadline = time_compat.milliTimestamp(io) + 30_000;
+                while (time_compat.milliTimestamp(io) < deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    const enabled = context.getValue(entry.key);
+                    if (point.getTreeView(entry.id)) |tree| {
+                        if (tree.provider != null and enabled == .boolean and enabled.boolean) break;
+                    }
+                    time_compat.sleepMillis(io, 10);
+                }
+                const tree_view = point.getTreeView(entry.id) orelse return error.GoTreeViewMissing;
+                try std.testing.expect(tree_view.provider != null);
+                try wb.commands.execute(try std.fmt.allocPrint(a, "{s}.focus", .{entry.id}));
+                const tree_deadline = time_compat.milliTimestamp(io) + 20_000;
+                while (time_compat.milliTimestamp(io) < tree_deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    if (tree_view.body_visible and tree_view.tree.count() > 0 and !tree_view.tree.hasPending()) break;
+                    time_compat.sleepMillis(io, 10);
+                }
+                try std.testing.expect(tree_view.body_visible and tree_view.tree.count() > 0);
+            }
+        }
+
         test "Gallery workflow: Go extension publishes a real gopls type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nfunc answer() int { return \"bad\" }\nfunc main() {}\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\"}", .{}, &.{
+            try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nimport \"example.com/galleryprobe/tools\"\nfunc answer() int { return \"bad\" }\nfunc use() int { return tools.Double(21) }\nfunc completion() { _ = tools.Doub }\nfunc main() { _ = strings.ToUpper(\"hello\") }\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"gopls\":{\"semanticTokens\":true,\"hints\":{\"parameterNames\":true}},\"editor.semanticHighlighting.enabled\":true}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
-            }, null);
+                .{ .path = "tools/math.go", .contents = "package tools\nfunc Double(n int) int { return n * 2 }\n" },
+            }, verifyGoLanguage);
         }
 
         fn verifyGoTests(host: *Extensions, wb: *terminal_window_type) !void {
