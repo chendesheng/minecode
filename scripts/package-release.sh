@@ -115,6 +115,11 @@ if [ -d "$lib_src" ]; then
     runtime_tmp=$(mktemp -d)
     cp "$root/host/runtime/package.json" "$root/host/runtime/package-lock.json" "$runtime_tmp/"
     (cd "$runtime_tmp" && npm "${npm_args[@]}")
+    # The pinned upstream Git file-copy package uses its native implementation
+    # on Darwin and Node's own fs implementation on other platforms.
+    if [ "$npm_os" = darwin ]; then
+        (cd "$runtime_tmp" && npm exec --yes --package=node-gyp@12.2.0 -- node-gyp rebuild --directory node_modules/@vscode/fs-copyfile)
+    fi
     mv "$runtime_tmp/node_modules" "$stage/lib/minecode/node_modules"
     rm -rf "$runtime_tmp"
 fi

@@ -405,6 +405,14 @@ These are language-overridable schema defaults, not the detected options of
 the active editor. The file settings are exposed to extensions; registration
 alone does not implement the corresponding save participants.
 
+The development and release Node bundles include the genuine upstream Git
+and Git Base entry points and their helper scripts. This makes the upstream
+`vscode.git` extension exports available to dependent Node extensions instead
+of advertising only the native Git manifest. The native SCM service remains
+the workbench owner; the Git API's SCM repository/event integration is still
+being ported. The pinned `@vscode/fs-copyfile` addon is built on macOS and
+uses its own Node fallback on other platforms.
+
 The bundle must come from the **pinned VS Code 1.147.0** tree (commit
 `e31c2e5`): the Zig workbench's generated RPC actor table only matches that
 version, and a mismatch makes every handshake call land on the wrong actor.

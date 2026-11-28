@@ -3,6 +3,7 @@
   "private": true,
   "description": "Runtime Node dependencies installed beside the extension host",
   "dependencies": {
+    "@vscode/fs-copyfile": "2.0.0",
     "@vscode/l10n": "0.0.18",
     "@vscode/proxy-agent": "0.46.0",
     "@vscode/ripgrep": "1.18.0",
