@@ -357,6 +357,7 @@ through the workbench harness, not mock extensions or language servers.
 | Clangd | 0.6.0 | Actual [clangd 21.1.0](https://github.com/clangd/clangd/releases/tag/21.1.0) publishes an undeclared-identifier diagnostic and registers completion. All three contributed tree providers register; the real memory usage command makes its Explorer view available and the view focus action loads actual server memory data. |
 | Go | 0.58.0 | Actual Go 1.25.5 and [gopls 0.20.0](https://github.com/golang/tools/releases/tag/gopls/v0.20.0) report a string-to-int type mismatch and register completion in a fresh Go module. This scenario predates the native terminal actor; the testing actor has since been implemented, but Go test discovery and runs remain unverified. |
 | Rust Analyzer | 0.3.3130 (locked platform VSIX) | Actual bundled native Rust Analyzer server with Rust/Cargo 1.99.1 publishes an i32/string mismatch and registers completion in a new Cargo library. |
+| Haskell | 2.8.3 | Actual [HLS 2.14.0.0](https://github.com/haskell/haskell-language-server/releases/tag/2.14.0.0) with GHC 9.12.2 and a direct cradle reports an Int/String mismatch and registers completion. The language-haskell syntax pack is installed normally. |
 | Swift | 2.18.1 (locked stable fallback) | Actual [Swift 6.3.2 and SourceKit-LSP](https://forums.swift.org/t/announcing-swift-6-3-2/86698) publish a type mismatch, register completion and complete the extension's own `swift package describe`, `show-dependencies` and `resolve` CustomExecution tasks. Its required LLDB-DAP dependency 0.4.1 is installed and activated; interactive debugging remains excluded. |
 
 The real Node-host tests also identify unsupported bootstrap calls, including
@@ -408,7 +409,7 @@ registered action. The output/results panel, editor decorations, coverage and
 workspace persistence are not yet implemented.
 
 Local environment: Zig 0.17.0, Node 24.22.2, Python 3.14.7, Gleam 1.19.2,
-Elm 0.19.2 (npm elm@0.19.2-0), Clangd 21.1.0 (verified release archive), Go 1.25.5, gopls 0.20.0, Swift 6.3.2, Rust/Cargo 1.99.1, macOS ARM64.
+Elm 0.19.2 (npm elm@0.19.2-0), Clangd 21.1.0 (verified release archive), Go 1.25.5, gopls 0.20.0, Swift 6.3.2, Rust/Cargo 1.99.1, GHC 9.12.2 and HLS 2.14.0.0, macOS ARM64.
 The full three-OS toolchain and legitimate licensed-workflow provisioning is
 not yet established. The lock records license information, not license
 activation.
