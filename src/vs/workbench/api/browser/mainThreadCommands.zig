@@ -11,6 +11,7 @@ const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
 const manager = @import("../../services/extensions/common/extensionHostManager.zig");
 
+const actions = @import("../../../platform/actions/common/actions.zig");
 const keys = @import("../../../platform/contextkey/common/contextkey.zig");
 const CommandRegistry = @import("../../browser/commands.zig").CommandRegistry;
 
@@ -111,16 +112,32 @@ pub const MainThreadCommands = struct {
                     if (rule == .string) {
                         var parser = keys.Parser.init(binding.arena.allocator(), .{});
                         defer parser.deinit();
-                        binding.enablement = try parser.parse(rule.string);
+                        binding.enablement = try parser.parse(try binding.arena.allocator().dupe(u8, rule.string));
                         valid = binding.enablement != null;
                     }
                 }
                 const category = item.object.get("category");
-                // Conditional menu items remain callable from other extensions.
-                // The picker can expose them once it evaluates their when clause.
-                const visible = valid and !hasPaletteCondition(points.object, id);
+                const a = binding.arena.allocator();
+                const palette = try paletteCondition(a, points.object, id);
                 errdefer self.registry.unregister(id);
-                try self.registry.registerCommand(.{ .id = id, .context = binding, .run = ContributedCommand.run, .run_with_argument = ContributedCommand.runWithArgument }, .{ .id = id, .title = title.string, .category = if (category != null and category.? == .string) category.?.string else "", .precondition = binding.enablement }, .{ .show_in_palette = visible });
+                try self.registry.registerCommand(.{ .id = id, .context = binding, .run = ContributedCommand.run, .run_with_argument = ContributedCommand.runWithArgument }, .{
+                    .id = id,
+                    .title = try a.dupe(u8, title.string),
+                    .category = if (category != null and category.? == .string) try a.dupe(u8, category.?.string) else "",
+                    .precondition = binding.enablement,
+                }, .{ .show_in_palette = valid and palette.valid });
+                // The command palette consumes the same context-key
+                // expressions as other menu registrations. Conditional rows
+                // remain registered and become visible on context changes.
+                if (palette.when) |when| {
+                    if (self.registry.menus.getMenuItemPtr(actions.menu_ids.CommandPalette, id)) |menu| {
+                        menu.when = when;
+                        if (self.registry.registrations.getPtr(id)) |registration| {
+                            if (registration.palette_registration) |*tracked| tracked.when = when;
+                        }
+                        self.registry.menus.on_did_change.fire(.{ .menu = actions.menu_ids.CommandPalette }) catch {};
+                    }
+                }
                 return binding;
             }
         }
@@ -242,15 +259,54 @@ test "MainThreadCommands: tracks registrations and dispatches" {
     try std.testing.expect(registry.get("echo") == null);
 }
 
-fn hasPaletteCondition(points: std.json.ObjectMap, id: []const u8) bool {
-    const menus = points.get("menus") orelse return false;
-    if (menus != .object) return false;
-    const palette = menus.object.get("commandPalette") orelse return false;
-    if (palette != .array) return false;
+const PaletteCondition = struct { valid: bool = true, when: ?*const keys.Expr = null };
+
+fn paletteCondition(a: Allocator, points: std.json.ObjectMap, id: []const u8) !PaletteCondition {
+    const menus = points.get("menus") orelse return .{};
+    if (menus != .object) return .{};
+    const palette = menus.object.get("commandPalette") orelse return .{};
+    if (palette != .array) return .{};
+    var expressions: std.ArrayList(*const keys.Expr) = .empty;
+    var found = false;
     for (palette.array.items) |entry| {
-        if (entry != .object or !entry.object.contains("when")) continue;
+        if (entry != .object) continue;
         const command = entry.object.get("command") orelse continue;
-        if (command == .string and std.mem.eql(u8, command.string, id)) return true;
+        if (command != .string or !std.mem.eql(u8, command.string, id)) continue;
+        found = true;
+        const when = entry.object.get("when") orelse return .{};
+        if (when != .string) continue;
+        var parser = keys.Parser.init(a, .{});
+        defer parser.deinit();
+        const expression = parser.parse(try a.dupe(u8, when.string)) catch null;
+        if (expression) |valid| try expressions.append(a, valid);
     }
-    return false;
+    if (!found) return .{};
+    if (expressions.items.len == 0) return .{ .valid = false };
+    if (expressions.items.len == 1) return .{ .when = expressions.items[0] };
+    const combined = try a.create(keys.Expr);
+    combined.* = .{ .Or = try expressions.toOwnedSlice(a) };
+    return .{ .when = combined };
+}
+
+test "MainThreadCommands: command palette conditions evaluate and multiple clauses are alternatives" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const points = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"menus\":{\"commandPalette\":[{\"command\":\"fixture\",\"when\":\"shellExecutionSupported && !virtualWorkspace\"},{\"command\":\"fixture\",\"when\":\"fixtureOverride\"}]}}", .{});
+    const condition = try paletteCondition(scratch, points.object, "fixture");
+    try std.testing.expect(condition.valid and condition.when != null);
+    var context = keys.ContextKeyService.init(a);
+    defer context.deinit();
+    const service = context.interface();
+    const shell = try service.createKey("shellExecutionSupported", .{ .boolean = false });
+    defer shell.dispose();
+    const override = try service.createKey("fixtureOverride", .{ .boolean = false });
+    defer override.dispose();
+    try std.testing.expect(!service.contextMatchesRules(condition.when));
+    shell.set(.{ .boolean = true });
+    try std.testing.expect(service.contextMatchesRules(condition.when));
+    shell.set(.{ .boolean = false });
+    override.set(.{ .boolean = true });
+    try std.testing.expect(service.contextMatchesRules(condition.when));
 }
