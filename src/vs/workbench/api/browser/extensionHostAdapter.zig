@@ -1158,9 +1158,9 @@ pub const Extensions = struct {
         return error.ExtensionHostUnavailable;
     }
 
-    fn runControllerTests(context: *anyopaque, arena: Allocator, request: std.json.Value) !std.json.Value {
+    fn runControllerTests(context: *anyopaque, arena: Allocator, request: std.json.Value, token: @import("../../../base/common/cancellation.zig").CancellationToken) !std.json.Value {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting), "$runControllerTests", &.{.{ .json = request }}, .None, std.math.maxInt(u32));
+        return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting), "$runControllerTests", &.{.{ .json = request }}, token, std.math.maxInt(u32));
     }
 
     fn refreshControllerTests(context: *anyopaque, arena: Allocator, controller: []const u8) !void {
@@ -3757,6 +3757,72 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
             try std.testing.expectEqual(State.passed, service.results.stateById(bench_id.?));
             try verifyTestResultsPanel(wb, fail_id.?);
+            try wb.commands.execute("testing.reRunFailedFromLastRun");
+            const rerun_deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (time_compat.milliTimestamp(io) < rerun_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() >= 2 and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(service.results.runs.count() >= 2);
+            const rerun = service.results.runs.values()[service.results.runs.count() - 1];
+            try std.testing.expect(rerun.completed_at != null);
+            try std.testing.expectEqual(State.failed, rerun.items.get(fail_id.?).?.computed);
+            if (rerun.items.get(pass_id.?)) |item| try std.testing.expect(item.computed != .passed);
+            if (rerun.items.get(bench_id.?)) |item| try std.testing.expect(item.computed != .passed);
+            // Create a new source file only in the disposable fixture. The
+            // extension discovers its test through normal workspace/editor
+            // events, and its own runner must honor a Test Explorer cancel.
+            const workspace = wb.workspaceFolderPath().?;
+            var dir = try std.Io.Dir.cwd().openDir(io, workspace, .{});
+            defer dir.close(io);
+            try dir.writeFile(io, .{ .sub_path = "slow_test.go", .data = "package probe\nimport (\"testing\"; \"time\")\nfunc TestSlow(t *testing.T) { t.Log(\"gallery cancellation started\"); time.Sleep(30*time.Second) }\n" });
+            try wb.openPath(try std.fs.path.join(scratch, &.{ workspace, "slow_test.go" }));
+            try std.testing.expect(try wb.showActivityById("workbench.view.extension.test"));
+            try wb.commands.execute("testing.refreshTests");
+            var slow_id: ?[]const u8 = null;
+            const slow_deadline = time_compat.milliTimestamp(io) + 60_000;
+            while (time_compat.milliTimestamp(io) < slow_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.refreshing_count == 0) for (service.collection.items.values()) |item| {
+                    if (std.mem.eql(u8, item.label, "TestSlow")) slow_id = try scratch.dupe(u8, item.id);
+                };
+                if (slow_id != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            const selected = slow_id orelse return error.GoSlowTestMissing;
+            try selectGalleryTest(wb, selected);
+            const before_cancel = service.results.runs.count();
+            try wb.testing_contribution.view.runAction("testing.runSelected");
+            const start_deadline = time_compat.milliTimestamp(io) + 60_000;
+            while (time_compat.milliTimestamp(io) < start_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() > before_cancel and service.results.stateById(selected) == .running) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expectEqual(State.running, service.results.stateById(selected));
+            try wb.commands.execute("testing.cancelRun");
+            const cancel_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (time_compat.milliTimestamp(io) < cancel_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            const canceled = service.results.runs.values()[service.results.runs.count() - 1];
+            try std.testing.expect(canceled.completed_at != null);
+            try std.testing.expect(service.results.stateById(selected) != .passed);
+        }
+
+        fn selectGalleryTest(wb: *terminal_window_type, id: []const u8) !void {
+            const view = wb.testing_contribution.view;
+            const test_id = @import("../../contrib/testing/common/testId.zig");
+            var parent = test_id.parent(id);
+            while (parent) |parent_id| : (parent = test_id.parent(parent_id)) {
+                if (view.projection.nodes.get(parent_id)) |node| _ = try view.tree.setCollapsed(node, false, false);
+            }
+            const element = view.projection.nodes.get(id) orelse return error.GalleryTestMissing;
+            view.tree.view.setSelectionNode(try view.tree.model.getNode(element));
+            try std.testing.expectEqualStrings(id, view.tree.view.selectedElement().?.id);
         }
 
         test "Gallery workflow: Go extension discovers and runs real tests and benchmarks" {
@@ -3826,14 +3892,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 return error.MyGoTestMissing;
             }
             try std.testing.expect(opened);
-            const test_id = @import("../../contrib/testing/common/testId.zig");
-            var parent = test_id.parent(selected.?);
-            while (parent) |id| : (parent = test_id.parent(id)) {
-                if (view.projection.nodes.get(id)) |node| _ = try view.tree.setCollapsed(node, false, false);
-            }
-            const element = view.projection.nodes.get(selected.?) orelse return error.MyGoTestMissing;
-            view.tree.view.setSelectionNode(try view.tree.model.getNode(element));
-            try std.testing.expectEqualStrings(selected.?, view.tree.view.selectedElement().?.id);
+            try selectGalleryTest(wb, selected.?);
             try view.runAction("testing.runSelected");
             const run_deadline = time_compat.milliTimestamp(io) + 180_000;
             while (time_compat.milliTimestamp(io) < run_deadline) {
@@ -8816,6 +8875,38 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(rerun.completed_at != null);
             try std.testing.expectEqual(states.failed, rerun.items.get("fixture-testing\x00suite\x00fail").?.computed);
             try std.testing.expect(rerun.items.get("fixture-testing\x00suite\x00pass") == null);
+            // Cancellation must reach the token passed to the actual Node
+            // run handler, not only a tracker-owned TestRun token.
+            try ext.host.executeContributedCommand("fixture.testing.addSlow", &.{});
+            const slow_id = "fixture-testing\x00suite\x00slow";
+            const slow_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (testing_service.collection.getItem(slow_id) == null and time_compat.milliTimestamp(io) < slow_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(testing_service.collection.getItem(slow_id) != null);
+            try std.testing.expect(try wb.showActivityById("workbench.view.extension.test"));
+            try selectGalleryTest(wb, slow_id);
+            try testing_view.runAction("testing.runSelected");
+            const run_start_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < run_start_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const started = context.getValue("fixture.testing.runStarted");
+                if (started == .boolean and started.boolean) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqual(states.running, testing_service.results.stateById(slow_id));
+            try wb.commands.execute("testing.cancelRun");
+            const run_cancel_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < run_cancel_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const canceled = context.getValue("fixture.testing.runHandlerCanceled");
+                if (canceled == .boolean and canceled.boolean) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            const canceled = context.getValue("fixture.testing.runHandlerCanceled");
+            try std.testing.expect(canceled == .boolean and canceled.boolean);
+            try std.testing.expectEqual(states.skipped, testing_service.results.stateById(slow_id));
         }
 
         test "Extensions: task API fetches providers and executes a real native process with lifecycle events" {
