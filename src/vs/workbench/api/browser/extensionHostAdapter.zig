@@ -3149,6 +3149,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         fn verifyGalleryWorkflowWithPaths(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void, other_extensions: []const Extensions.ExtensionPath, setup: ?GalleryWorkspaceSetup) !void {
+            return verifyGalleryWorkflowInWorkspace(id, file_name, code, expected_diagnostic, settings, policy, extra_files, additional_check, other_extensions, setup, null);
+        }
+
+        fn verifyGalleryWorkflowInWorkspace(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void, other_extensions: []const Extensions.ExtensionPath, setup: ?GalleryWorkspaceSetup, existing_workspace: ?[]const u8) !void {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -3161,7 +3165,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer allocator.free(location);
             const profile = try tmp.dir.realPathFileAlloc(io, "profile", allocator);
             defer allocator.free(profile);
-            const workspace = try tmp.dir.realPathFileAlloc(io, "workspace", allocator);
+            const workspace = if (existing_workspace) |path| try allocator.dupeSentinel(u8, path, 0) else try tmp.dir.realPathFileAlloc(io, "workspace", allocator);
             defer allocator.free(workspace);
             try installGalleryFixture(allocator, io, location, id);
             var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
@@ -3177,11 +3181,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 if (std.fs.path.dirname(extra_path)) |parent| try tmp.dir.createDirPath(io, parent);
                 try tmp.dir.writeFile(io, .{ .sub_path = extra_path, .data = extra.contents });
             }
-            const relative = try std.fs.path.join(allocator, &.{ "workspace", file_name });
-            defer allocator.free(relative);
-            if (std.fs.path.dirname(relative)) |parent| try tmp.dir.createDirPath(io, parent);
-            try tmp.dir.writeFile(io, .{ .sub_path = relative, .data = code });
-            const file = try tmp.dir.realPathFileAlloc(io, relative, allocator);
+            const file = if (existing_workspace != null) try std.fs.path.joinZ(allocator, &.{ workspace, file_name }) else fixture: {
+                const relative = try std.fs.path.join(allocator, &.{ "workspace", file_name });
+                defer allocator.free(relative);
+                if (std.fs.path.dirname(relative)) |parent| try tmp.dir.createDirPath(io, parent);
+                try tmp.dir.writeFile(io, .{ .sub_path = relative, .data = code });
+                break :fixture try tmp.dir.realPathFileAlloc(io, relative, allocator);
+            };
             defer allocator.free(file);
             if (setup) |prepare| try prepare(allocator, io, workspace);
             try tmp.dir.writeFile(io, .{ .sub_path = "profile/settings.json", .data = settings });
@@ -3201,7 +3207,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const workbench = window.workbench;
             workbench.setDeclarativeExtensions(&catalog);
+            try workbench.registerThemeSources(catalog.themes);
             try workbench.setWorkspaceFolders(&.{workspace});
+            workbench.applyThemeSettings();
             // A genuine repository fixture must use the same native SCM
             // startup path as a normal workspace. Do not discover the outer
             // Minecode checkout for non-repository fixtures.
@@ -3970,15 +3978,308 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         fn prepareCSharpWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
-            try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "--ignore-failed-sources" });
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "new", "sln", "--name", "Probe", "--format", "sln" });
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "sln", "Probe.sln", "add", "App/Probe.csproj", "Library/Library.csproj" });
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "Probe.sln", "--ignore-failed-sources" });
+        }
+
+        fn csharpPosition(model: *@import("../../../editor/common/model/textModel.zig").TextModel, line: usize, word: []const u8) !Position {
+            const text = try model.borrowLineContent(line);
+            const index = std.mem.indexOf(u8, text, word) orelse return error.CSharpFixtureSymbolMissing;
+            return Position.init(line, index + 1);
+        }
+
+        fn expectCSharpHover(wb: *terminal_window_type, position: Position, expected: []const u8) !void {
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            const HoverController = @import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
+            const deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (!wb.language_features.?.hover_provider.has(model) and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(wb.language_features.?.hover_provider.has(model));
+            try editor.setCursorPosition(position);
+            try wb.commands.execute("editor.action.showHover");
+            const hover = editor.getInstantiatedContribution(HoverController).?;
+            defer hover.hideContentHover();
+            // Roslyn can register providers before its background design-time
+            // build completes. A hover issued during that interval may finish
+            // with no result; issue a fresh user-equivalent request in the test.
+            var next_attempt = time_compat.milliTimestamp(io) + 5_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(@intCast(i))) |content| {
+                    if (std.mem.indexOf(u8, content, expected) != null) return;
+                };
+                if (time_compat.milliTimestamp(io) >= next_attempt) {
+                    hover.hideContentHover();
+                    try wb.commands.execute("editor.action.showHover");
+                    next_attempt = time_compat.milliTimestamp(io) + 5_000;
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            std.log.warn("C# hover for {s} at {d}:{d} was unavailable", .{ expected, position.lineNumber, position.column });
+            return error.CSharpHoverMissing;
+        }
+
+        fn expectCSharpDefinition(wb: *terminal_window_type, position: Position, expected_file: []const u8) !void {
+            const a = std.testing.allocator;
+            try wb.activeTab().?.editor.setCursorPosition(position);
+            try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+            try waitNavigation(wb);
+            const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
+            defer a.free(key);
+            if (!std.mem.endsWith(u8, key, expected_file)) std.log.warn("C# definition resolved to {s}, expected {s}", .{ key, expected_file });
+            try std.testing.expect(std.mem.endsWith(u8, key, expected_file));
+        }
+
+        fn verifyCSharpLanguage(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const allocator = std.testing.allocator;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            const features = wb.language_features.?;
+            try expectCSharpHover(wb, try csharpPosition(model, 4, "Twice"), "Twice");
+            const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
+            const inlay = editor.getInstantiatedContribution(InlayController) orelse return error.CSharpInlayContributionMissing;
+            const semantic_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while ((!model.hasSomeSemanticTokens() or inlay.parts.len == 0) and time_compat.milliTimestamp(io) < semantic_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            if (!model.hasSomeSemanticTokens() or inlay.parts.len == 0) std.log.warn("C# semantic full={}, range={}, painted={}, inlay provider={}, parts={d}", .{ features.document_semantic_tokens_provider.has(model), features.document_range_semantic_tokens_provider.has(model), model.hasSomeSemanticTokens(), features.inlay_hints_provider.has(model), inlay.parts.len });
+            try std.testing.expect(model.hasSomeSemanticTokens());
+            try std.testing.expect(inlay.parts.len > 0);
+            try std.testing.expect(std.mem.indexOf(u8, (try editor.viewLineData(4)).content, "value:") != null);
+            var arena = std.heap.ArenaAllocator.init(allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const CompletionProbe = struct {
+                complete: bool = false,
+                found: bool = false,
+                fn ready(context: *anyopaque, _: *anyopaque, result: anyerror!@import("../../../editor/common/languages/completion.zig").CompletionList) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.complete = true;
+                    if (result) |list| {
+                        for (list.items) |item| {
+                            if (std.mem.eql(u8, item.label, "Twice")) self.found = true;
+                        }
+                    } else |_| {}
+                }
+            };
+            var probe: CompletionProbe = .{};
+            const providers = try features.completion_provider.ordered(a, model, false);
+            const start = try csharpPosition(model, 5, "Twi");
+            var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
+            for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
+                pending = try request(provider.context, a, model, Position.init(start.lineNumber, start.column + 3), .{}, .None);
+                if (pending != null) break;
+            };
+            const request = pending orelse return error.CSharpCompletionMissing;
+            defer request.cancel(request.context);
+            request.on_complete(request.context, &probe, CompletionProbe.ready);
+            const deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (!probe.complete and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(probe.complete and probe.found);
+            // Signature help is consumed by the actual parameter-hints widget.
+            try editor.setCursorPosition(try csharpPosition(model, 4, "21"));
+            try wb.commands.execute("editor.action.triggerParameterHints");
+            const ParameterHintsController = @import("../../../editor/contrib/parameterHints/browser/parameterHints.zig").ParameterHintsController;
+            const hints = editor.getInstantiatedContribution(ParameterHintsController).?;
+            const hints_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (hints.model.hints() == null and time_compat.milliTimestamp(io) < hints_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const signature = (hints.model.hints() orelse return error.CSharpSignatureMissing).signatures[0].label;
+            try std.testing.expect(std.mem.indexOf(u8, signature, "Twice") != null and std.mem.indexOf(u8, signature, "int value") != null);
+            try wb.commands.execute("closeParameterHints");
+            try expectCSharpDefinition(wb, try csharpPosition(model, 4, "Twice"), "/Library/MathTools.cs");
+            const library = wb.activeTab().?.editor;
+            // Roslyn's actual reference CodeLens executes the public
+            // vscode.executeReferenceProvider and editor.action.showReferences
+            // commands, not an editor-only shortcut.
+            const Lens = @import("../../../editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
+            const lens = library.getContribution(Lens) orelse return error.CSharpCodeLensMissing;
+            try library.setCursorPosition(try csharpPosition(library.model, 3, "Twice"));
+            const lens_deadline = time_compat.milliTimestamp(io) + 30_000;
+            const lens_picker = wb.quick_access.inputService().pickerRef();
+            var selected_lens = false;
+            var lens_command: ?@import("../../../editor/common/languages.zig").Command = null;
+            while (!selected_lens and time_compat.milliTimestamp(io) < lens_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!lens_picker.visible and lens.enabled and lens.model != null) try wb.commands.execute("codelens.showLensesInCurrentLine");
+                if (lens_picker.visible) for (lens_picker.items.items, 0..) |item, index| {
+                    if (item == .item and std.mem.indexOf(u8, item.item.label, "reference") != null) {
+                        const model_index = try std.fmt.parseInt(usize, item.item.id, 10);
+                        if (lens.active_picker) |session| if (session.model) |original| {
+                            if (model_index < original.lenses.items.len) if (original.lenses.items[model_index].symbol.command) |selected_command| {
+                                lens_command = .{ .id = try a.dupe(u8, selected_command.id), .title = try a.dupe(u8, selected_command.title), .arguments = if (selected_command.arguments) |args| try rpc.cloneJsonValue(a, args) else null };
+                            };
+                        };
+                        lens_picker.setActiveIndex(index);
+                        lens_picker.accept();
+                        selected_lens = true;
+                        break;
+                    }
+                };
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(selected_lens);
+            const references_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (wb.symbol_navigation.pending_references == null and time_compat.milliTimestamp(io) < references_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const references = wb.symbol_navigation.pending_references orelse {
+                const selected = lens_command orelse return error.CSharpCodeLensReferencesMissing;
+                const encoded = try std.json.Stringify.valueAlloc(a, selected.arguments orelse .null, .{});
+                std.log.warn("C# CodeLens {s} ({s}), registered={}, arguments={s}", .{ selected.id, selected.title, host.commands_actor.?.registrations.contains(selected.id), encoded });
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "muhammad-sammy.csharp") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (content.len > 0) std.log.warn("C# CodeLens output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 32768..] });
+                }
+                // Capture the exact extension command's error (the normal UI
+                // executes it without awaiting a result) for diagnosis only.
+                var command: ExtensionCommandProbe = .{ .allocator = a };
+                var values: std.ArrayList(rpc.Arg) = .empty;
+                try values.append(a, .{ .json = .{ .string = selected.id } });
+                if (selected.arguments) |args| if (args == .array) for (args.array.items) |arg| try values.append(a, .{ .json = arg });
+                const replay_request = host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", values.items, null, .{ .context = &command, .callback = ExtensionCommandProbe.ready }) catch return error.CSharpCodeLensReferencesMissing;
+                defer if (!command.done) host.host.rpc.cancel(replay_request);
+                command.wait(wb, 5000) catch {};
+                return error.CSharpCodeLensReferencesMissing;
+            };
+            const reference_index = for (references.references, 0..) |reference, index| {
+                if (std.mem.endsWith(u8, reference.uri(), "/App/Probe.cs")) break index;
+            } else return error.CSharpCodeLensReferenceMissing;
+            const reference_id = try std.fmt.allocPrint(a, "ref:{d}", .{reference_index});
+            for (lens_picker.items.items, 0..) |item, index| if (item == .item and std.mem.eql(u8, item.item.id, reference_id)) {
+                lens_picker.setActiveIndex(index);
+                lens_picker.accept();
+                break;
+            };
+            try std.testing.expectEqual(editor, wb.activeTab().?.editor);
+            try editor.setCursorPosition(try csharpPosition(model, 4, "Twice"));
+            try wb.commands.execute("editor.action.rename");
+            const RenameController = @import("../../../editor/contrib/rename/browser/rename.zig").RenameController;
+            const rename = editor.getInstantiatedContribution(RenameController).?;
+            const rename_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (!rename.widget.visible and time_compat.milliTimestamp(io) < rename_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(rename.widget.visible);
+            try std.testing.expectEqualStrings("Twice", rename.widget.input.getValue());
+            try rename.widget.input.setValue("DoubleValue");
+            try wb.commands.execute("acceptRenameInput");
+            const edit_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (rename.state != .idle and time_compat.milliTimestamp(io) < edit_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(4), "MathTools.DoubleValue(21)") != null);
+            try std.testing.expect(std.mem.indexOf(u8, try library.model.borrowLineContent(3), "DoubleValue(int value)") != null);
+            // Formatting must edit the model, not merely register a provider.
+            try editor.formatDocument();
+            const format_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (!std.mem.startsWith(u8, try model.borrowLineContent(3), "    public static int") and time_compat.milliTimestamp(io) < format_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(std.mem.startsWith(u8, try model.borrowLineContent(3), "    public static int"));
+            try editor.setCursorPosition(try csharpPosition(model, 6, "Concat"));
+            try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+            try waitNavigation(wb);
+            const metadata_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (wb.activeTab().?.editor.model == model and time_compat.milliTimestamp(io) < metadata_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const metadata = wb.activeTab().?.editor.model;
+            try std.testing.expect(metadata != model);
+            var source = try metadata.getValue(.LF, false);
+            defer source.deinit();
+            try std.testing.expect(std.mem.indexOf(u8, source.items, "Concat(") != null);
+            // The genuine solution picker must enumerate the solution and
+            // return the selected path to Roslyn's workspace service.
+            try wb.openPath(editor.path);
+            var command: ExtensionCommandProbe = .{ .allocator = a };
+            const solution_request = try command.start(host, wb, "dotnet.openSolution");
+            defer if (!command.done) host.host.rpc.cancel(solution_request);
+            const picker = wb.quick_access.inputService().pickerRef();
+            const picker_deadline = time_compat.milliTimestamp(io) + 15_000;
+            var selected_solution = false;
+            while (!selected_solution and time_compat.milliTimestamp(io) < picker_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (picker.visible and !picker.busy) for (picker.items.items, 0..) |item, index| {
+                    if (item == .item and (std.mem.indexOf(u8, item.item.label, "Probe.sln") != null or std.mem.indexOf(u8, item.item.description, "Probe.sln") != null)) {
+                        picker.setActiveIndex(index);
+                        picker.accept();
+                        selected_solution = true;
+                        break;
+                    }
+                };
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(selected_solution);
+            try command.wait(wb, 30_000);
+            const restore_request = try command.start(host, wb, "dotnet.restore.all");
+            defer if (!command.done) host.host.rpc.cancel(restore_request);
+            try command.wait(wb, 60_000);
+            // Select a real Roslyn quick fix and apply its deferred workspace
+            // edit through the workbench action widget, not the provider alone.
+            try editor.setCursorPosition(try csharpPosition(model, 7, "List"));
+            const fix_deadline = time_compat.milliTimestamp(io) + 30_000;
+            var fixed = false;
+            var retry_at: i64 = 0;
+            while (!fixed and time_compat.milliTimestamp(io) < fix_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (wb.context_menu_service.current) |menu| {
+                    var enabled_index: usize = 0;
+                    for (menu.items.items) |item| {
+                        if (!item.enabled) continue;
+                        if (std.mem.indexOf(u8, item.label, "using System.Collections.Generic") != null) {
+                            _ = wb.context_menu_service.handleKey(&.{ .key = .home });
+                            for (0..enabled_index) |_| _ = wb.context_menu_service.handleKey(&.{ .key = .down });
+                            try wb.commands.execute("acceptSelectedCodeAction");
+                            fixed = true;
+                            break;
+                        }
+                        enabled_index += 1;
+                    }
+                    if (!fixed) _ = wb.context_menu_service.handleKey(&.{ .key = .escape });
+                }
+                if (!fixed and time_compat.milliTimestamp(io) >= retry_at) {
+                    try wb.commands.execute("editor.action.quickFix");
+                    retry_at = time_compat.milliTimestamp(io) + 5_000;
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(fixed);
+            const apply_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (std.mem.indexOf(u8, try model.borrowLineContent(1), "using System.Collections.Generic;") == null and time_compat.milliTimestamp(io) < apply_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(1), "using System.Collections.Generic;") != null);
         }
 
         test "Gallery workflow: C# extension publishes a real Roslyn type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "Probe.cs", "public class Probe { public static int Answer() => \"bad\"; }\n", "Cannot implicitly convert type 'string' to 'int'", "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
-                .{ .path = "Probe.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n" },
+            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "App/Probe.cs", "public class Probe\n{\npublic static int Answer() => \"bad\";\npublic static int Use() => MathTools.Twice(21);\npublic static int Completion() => MathTools.Twi;\npublic static string Metadata() => string.Concat(\"a\", \"b\");\npublic static List<int> MissingImport() => new();\n}\n", "Cannot implicitly convert type 'string' to 'int'", "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true,\"dotnet.inlayHints.enableInlayHintsForParameters\":true,\"dotnet.inlayHints.enableInlayHintsForLiteralParameters\":true,\"editor.semanticHighlighting.enabled\":true,\"workbench.colorTheme\":\"Visual Studio 2019 Dark\"}", .{}, &.{
+                .{ .path = "App/Probe.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n" },
                 .{ .path = "global.json", .contents = "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}" },
-            }, null, &.{}, prepareCSharpWorkspace);
+                .{ .path = "Library/Library.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n" },
+                .{ .path = "Library/MathTools.cs", .contents = "public static class MathTools\n{\n    public static int Twice(int value) => value * 2;\n}\n" },
+            }, verifyCSharpLanguage, &.{}, prepareCSharpWorkspace);
         }
 
         test "Gallery workflow: Java extension publishes a real JDT type diagnostic" {
