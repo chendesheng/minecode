@@ -1,7 +1,8 @@
 // Port of local workspace data and file-query behavior from
 // `src/vs/workbench/api/browser/mainThreadWorkspace.ts`.
 // The window owns a single local workspace context; queries reuse the
-// native ripgrep walker. Remote/trust and workspace editing APIs remain gaps.
+// native ripgrep walker. Selected local roots inherit existing workspace trust;
+// external trust prompts, remote and workspace editing APIs remain gaps.
 const std = @import("std");
 const search = @import("../../services/search/common/search.zig");
 const FileWalker = @import("../../services/search/node/fileSearch.zig").FileWalker;
@@ -10,6 +11,7 @@ const manager = @import("../../services/extensions/common/extensionHostManager.z
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const std_uri = @import("../../../base/common/stdUri.zig");
 const WorkspaceContextService = @import("../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
+const WorkspaceTrust = @import("../../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustManagementService;
 const CancellationToken = @import("../../../base/common/cancellation.zig").CancellationToken;
 
 pub fn workspaceData(arena: std.mem.Allocator, io: std.Io, context: *WorkspaceContextService) !std.json.Value {
@@ -33,6 +35,25 @@ pub fn workspaceData(arena: std.mem.Allocator, io: std.Io, context: *WorkspaceCo
     }
     try data.put(arena, "folders", .{ .array = folders });
     return .{ .object = data };
+}
+
+pub fn workspaceTrusted(io: std.Io, context: *WorkspaceContextService) bool {
+    return (WorkspaceTrust{ .io = io, .workspace = context }).isWorkspaceTrusted();
+}
+
+pub fn trustRequest(io: std.Io, arena: std.mem.Allocator, context: *WorkspaceContextService, method: []const u8, args: []const rpc.Arg) !?rpc.HandlerReply {
+    const trust: WorkspaceTrust = .{ .io = io, .workspace = context };
+    if (std.mem.eql(u8, method, "$requestWorkspaceTrust")) return .{ .json = .{ .bool = trust.isWorkspaceTrusted() } };
+    const request = std.mem.eql(u8, method, "$requestResourceTrust");
+    if (!request and !std.mem.eql(u8, method, "$isResourceTrusted")) return null;
+    if (args.len == 0 or args[0] != .json or args[0].json != .object) return error.InvalidArguments;
+    const resource = if (request) args[0].json.object.get("uri") orelse return error.InvalidArguments else args[0].json;
+    const uri = try std.Uri.parse(try std_uri.encodedResourceFromJson(arena, resource));
+    if (request) {
+        const granted = try trust.requestResourcesTrust(arena, uri);
+        return if (granted) |value| .{ .json = .{ .bool = value } } else .empty;
+    }
+    return .{ .json = .{ .bool = try trust.getUriTrustInfo(arena, uri) } };
 }
 
 /// Workbench counterpart of workspaceContains.checkGlobFileExists.
