@@ -413,6 +413,12 @@ the workbench owner; the Git API's SCM repository/event integration is still
 being ported. The pinned `@vscode/fs-copyfile` addon is built on macOS and
 uses its own Node fallback on other platforms.
 
+The extension host's existing trusted local workspace initialization now uses
+its workspace trust adapter. Resource trust queries resolve canonical native
+paths and only inherit trust inside selected workspace roots. External roots
+receive no grant; the persisted restricted-mode manager and trust prompt UI
+remain unported.
+
 The bundle must come from the **pinned VS Code 1.147.0** tree (commit
 `e31c2e5`): the Zig workbench's generated RPC actor table only matches that
 version, and a mismatch makes every handshake call land on the wrong actor.

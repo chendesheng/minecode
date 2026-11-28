@@ -222,6 +222,7 @@ comptime {
     _ = @import("./vs/workbench/browser/parts/statusbar/statusbarPart.zig");
     _ = @import("./vs/workbench/browser/parts/statusbar/statusbarActions.zig");
     _ = @import("./vs/workbench/services/workspaces/common/workspaceContextService.zig");
+    _ = @import("./vs/workbench/services/workspaces/common/workspaceTrust.zig");
     _ = @import("./vs/platform/configuration/common/configuration.zig");
     _ = @import("./vs/platform/configuration/common/configurationVariables.zig");
     _ = @import("./vs/platform/configuration/common/configurations.zig");

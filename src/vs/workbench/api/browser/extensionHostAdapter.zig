@@ -1585,7 +1585,7 @@ pub const Extensions = struct {
             .{ .json = .{ .integer = self.services.file_service.getCapabilities(file_resource) } },
         });
 
-        const workspace_args = [_]rpc.Arg{ .{ .json = workspace }, .{ .json = .{ .bool = true } } };
+        const workspace_args = [_]rpc.Arg{ .{ .json = workspace }, .{ .json = .{ .bool = @import("mainThreadWorkspace.zig").workspaceTrusted(self.io, self.services.workspace) } } };
         try self.callAndWait(
             proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace),
             "$initializeWorkspace",
@@ -2102,6 +2102,7 @@ pub const Extensions = struct {
         if (std.mem.eql(u8, method, "$startFileSearch")) {
             return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, self.services.workspace_folder_path(self.services.common.context), args) };
         }
+        if (try @import("mainThreadWorkspace.zig").trustRequest(self.io, arena, self.services.workspace, method, args)) |reply| return reply;
         return rpc.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
     }
 
