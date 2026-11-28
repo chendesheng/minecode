@@ -472,7 +472,7 @@ pub const Extensions = struct {
         }
         self.debug_actor = .{ .allocator = allocator, .window = services.window, .service = services.debug_service, .host = .{ .context = self, .request = debugRequest, .notify = debugNotify, .activate = activateTaskType } };
         errdefer self.debug_actor.?.deinit();
-        self.testing_actor = .{ .allocator = allocator, .window = services.window, .service = services.testing_service, .host = .{ .context = self, .run = runControllerTests, .notify = testingNotify } };
+        self.testing_actor = .{ .allocator = allocator, .window = services.window, .service = services.testing_service, .host = .{ .context = self, .run = runControllerTests, .notify = testingNotify, .refresh = refreshControllerTests } };
         errdefer self.testing_actor.?.deinit();
         try self.testing_actor.?.attach();
         self.scm_actor = .{ .allocator = allocator, .io = io, .service = services.scm_service, .view_service = services.scm_view_service, .host = .{ .context = self, .notify = scmNotify } };
@@ -1159,6 +1159,15 @@ pub const Extensions = struct {
         return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting), "$runControllerTests", &.{.{ .json = request }}, .None, std.math.maxInt(u32));
     }
 
+    fn refreshControllerTests(context: *anyopaque, arena: Allocator, controller: []const u8) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        const identifier = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting);
+        _ = try self.host.requestAwait(self.services.window, arena, identifier, "$refreshTests", &.{.{ .json = .{ .string = controller } }}, .None, std.math.maxInt(u32));
+        // Flush the extension host collection before reporting refresh
+        // completion to the terminal view's event-driven context.
+        _ = try self.host.requestAwait(self.services.window, arena, identifier, "$syncTests", &.{}, null, std.math.maxInt(u32));
+    }
+
     fn testingNotify(context: *anyopaque, method: []const u8, values: []const std.json.Value) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -1166,9 +1175,7 @@ pub const Extensions = struct {
         const args = try arena.allocator().alloc(rpc.Arg, values.len);
         for (values, args) |value, *arg| arg.* = .{ .json = value };
         const identifier = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting);
-        if (std.mem.eql(u8, method, "$refreshTests")) {
-            _ = try self.host.call(identifier, method, args, .None, manager.noop_callback);
-        } else try self.host.notify(identifier, method, args);
+        try self.host.notify(identifier, method, args);
     }
 
     fn invokeTask(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -3229,6 +3236,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     opened = try wb.showActivityById("workbench.view.extension.test");
                     if (opened) try wb.commands.execute("testing.refreshTests");
                 }
+                if (service.refreshing_count > 0) {
+                    time_compat.sleepMillis(io, 10);
+                    continue;
+                }
                 for (service.collection.items.values()) |item| {
                     if (pass_id == null and std.mem.eql(u8, item.label, "test_pass")) pass_id = try a.dupe(u8, item.id);
                     if (fail_id == null and std.mem.eql(u8, item.label, "test_fail")) fail_id = try a.dupe(u8, item.id);
@@ -3647,6 +3658,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 if (!opened and service.controllers.count() > 0) {
                     opened = try wb.showActivityById("workbench.view.extension.test");
                     if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                if (service.refreshing_count > 0) {
+                    time_compat.sleepMillis(io, 10);
+                    continue;
                 }
                 var next: ?[]const u8 = null;
                 for (service.collection.items.values()) |item| {
@@ -7510,6 +7525,35 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 4), testing_view.tree.count());
             try std.testing.expect(try wb.showActivityById("workbench.view.extension.test"));
             try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.view.testing"));
+            const context = try ext.services.context_keys(ext.services.common.context);
+            try wb.commands.execute("testing.refreshTests");
+            try std.testing.expect(testing_service.refreshing_count > 0);
+            const refresh_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (testing_service.refreshing_count > 0 and time_compat.milliTimestamp(io) < refresh_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqual(@as(usize, 0), testing_service.refreshing_count);
+            try std.testing.expectEqualStrings("Fixture suite refreshed 1", testing_service.collection.getItem("fixture-testing\x00suite").?.label);
+            try wb.commands.execute("testing.refreshTests");
+            const cancel_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < cancel_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const started = context.getValue("fixture.testing.refreshStarted");
+                if (started == .number and started.number == 2) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(testing_service.refreshing_count > 0);
+            try wb.commands.execute("testing.cancelTestRefresh");
+            const canceled_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < canceled_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const canceled = context.getValue("fixture.testing.refreshCanceled");
+                if (canceled == .number and canceled.number == 2) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqual(@as(usize, 0), testing_service.refreshing_count);
+            try std.testing.expectEqual(@as(f64, 2), context.getValue("fixture.testing.refreshCanceled").number);
             try wb.commands.execute("testing.showMostRecentOutput");
             const results_view = wb.testing_contribution.results_view;
             const content = results_view.content;

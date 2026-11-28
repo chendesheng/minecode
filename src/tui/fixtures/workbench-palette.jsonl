@@ -5,6 +5,7 @@
 ["testing.reRunFailedFromLastRun","Rerun Failed Tests from Last Run","Test","",true,false,true,false,false]
 ["testing.reRunFailTests","Rerun Failed Tests","Test","",true,false,true,false,false]
 ["testing.refreshTests","Refresh Tests","Test","",true,false,true,false,false]
+["testing.cancelTestRefresh","Cancel Test Refresh","Test","",true,false,true,false,false]
 ["testing.cancelRun","Cancel Test Run","Test","",true,false,true,false,false]
 ["testing.showMostRecentOutput","Show Output","Test","",true,false,true,false,false]
 ["testing.collapseAll","Collapse All Tests","Test","",true,false,true,false,false]

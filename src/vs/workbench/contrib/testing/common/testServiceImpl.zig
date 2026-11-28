@@ -9,6 +9,7 @@ const Collection = @import("mainThreadTestCollection.zig").MainThreadTestCollect
 const Profiles = @import("testProfileService.zig").TestProfileService;
 const Results = @import("testResultService.zig").TestResultService;
 const LiveTestResult = @import("testResult.zig").LiveTestResult;
+const Window = @import("../../../../base/common/windowDispatch.zig").Queue;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const Allocator = std.mem.Allocator;
 const Value = types.Value;
@@ -22,12 +23,17 @@ pub const TestService = struct {
     on_did_change: Emitter(void),
     host: ?Host = null,
     run_requests: std.Io.Group = .init,
-    run_window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
+    run_window: ?*Window = null,
+    refresh_requests: std.Io.Group = .init,
+    refresh_window: ?*Window = null,
+    refreshing_count: usize = 0,
+    on_did_change_refreshing: Emitter(void),
 
     pub const Host = struct {
         context: *anyopaque,
         run: *const fn (*anyopaque, Allocator, Value) anyerror!Value,
         notify: *const fn (*anyopaque, []const u8, []const Value) anyerror!void,
+        refresh: *const fn (*anyopaque, Allocator, []const u8) anyerror!void,
     };
 
     pub const Controller = struct {
@@ -44,11 +50,14 @@ pub const TestService = struct {
             .profiles = .init(a),
             .results = .init(a, io),
             .on_did_change = .init(a),
+            .on_did_change_refreshing = .init(a),
         };
     }
 
     pub fn deinit(self: *TestService) void {
         self.cancelScheduledRuns();
+        self.cancelRefreshTests();
+        self.on_did_change_refreshing.deinit();
         for (self.controllers.values()) |*controller| controller.arena.deinit();
         self.controllers.deinit(self.allocator);
         self.on_did_change.deinit();
@@ -94,6 +103,7 @@ pub const TestService = struct {
 
     pub fn detachHost(self: *TestService) void {
         self.cancelScheduledRuns();
+        self.cancelRefreshTests();
         self.host = null;
         while (self.controllers.count() > 0) unregisterController(self, self.controllers.keys()[self.controllers.count() - 1]);
     }
@@ -165,10 +175,48 @@ pub const TestService = struct {
         try host.notify(host.context, "$expandTest", &.{ .{ .string = id }, .{ .integer = levels } });
     }
 
-    pub fn refresh(self: *TestService, controller: []const u8) !void {
-        const host = self.host orelse return error.ExtensionHostUnavailable;
-        try host.notify(host.context, "$refreshTests", &.{.{ .string = controller }});
+    pub fn refresh(self: *TestService, window: *Window, controller: []const u8) !void {
+        if (self.host == null) return error.ExtensionHostUnavailable;
+        const request = try self.allocator.create(RefreshRequest);
+        errdefer self.allocator.destroy(request);
+        request.* = .{ .owner = self, .arena = .init(self.allocator), .controller = undefined };
+        errdefer request.arena.deinit();
+        request.controller = try request.arena.allocator().dupe(u8, controller);
+        self.refresh_window = window;
+        self.refreshing_count += 1;
+        self.on_did_change_refreshing.fire({}) catch {};
+        errdefer self.finishRefresh();
+        try self.refresh_requests.concurrent(window.io, RefreshRequest.run, .{request});
     }
+
+    pub fn cancelRefreshTests(self: *TestService) void {
+        if (self.refresh_window) |window| self.refresh_requests.cancel(window.io);
+        self.refresh_window = null;
+    }
+
+    fn finishRefresh(self: *TestService) void {
+        self.refreshing_count -= 1;
+        self.on_did_change_refreshing.fire({}) catch {};
+    }
+
+    const RefreshRequest = struct {
+        owner: *TestService,
+        arena: std.heap.ArenaAllocator,
+        controller: []const u8,
+
+        fn run(self: *RefreshRequest) void {
+            defer {
+                const owner = self.owner;
+                self.arena.deinit();
+                owner.allocator.destroy(self);
+                owner.finishRefresh();
+            }
+            const host = self.owner.host orelse return;
+            host.refresh(host.context, self.arena.allocator(), self.controller) catch |err| {
+                if (err != error.Canceled) std.log.scoped(.testing).warn("Test refresh failed: {s}", .{@errorName(err)});
+            };
+        }
+    };
 
     pub fn cancel(self: *TestService, id: []const u8) !void {
         const host = self.host orelse return error.ExtensionHostUnavailable;

@@ -395,7 +395,9 @@ mounts a Test Explorer pane through the same view registry and pane container
 as other contributions; collection/result events update its tree and context
 keys. The native host opens source locations using the shared URI and UTF-16
 range conversion. Run and failed-rerun actions use the test service's owned
-asynchronous requests. Results contain test/task messages and actual output;
+asynchronous requests. Refresh owns cancellable window work, flushes the real
+controller diffs, and publishes refreshing context and completion events.
+Results contain test/task messages and actual output;
 the Test Results panel displays task output and selected messages. Editor
 decorations, coverage and persistent results remain unported.
 
