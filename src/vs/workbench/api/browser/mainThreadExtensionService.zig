@@ -21,7 +21,6 @@ pub const MainThreadExtensionService = struct {
     host: Host,
 
     pub fn invoke(self: *MainThreadExtensionService, method: []const u8, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
-        _ = arena;
         if (std.mem.eql(u8, method, "$onWillActivateExtension")) {
             const identifier = valueArg(args, 0) orelse return error.InvalidArguments;
             if (identifier != .object) return error.InvalidArguments;
@@ -55,19 +54,18 @@ pub const MainThreadExtensionService = struct {
             // this actor is not on that path in the terminal.
             return .empty;
         }
-        if (methodKind(method) == .request) {
+        if (std.mem.eql(u8, method, "$onExtensionActivationError") or std.mem.eql(u8, method, "$onExtensionRuntimeError")) {
+            const identifier = identifierArg(args) orelse return error.InvalidArguments;
+            const data = valueArg(args, 1) orelse return error.InvalidArguments;
+            const message = if (data == .object) data.object.get("message") orelse .null else data;
+            std.log.warn("{s}: {s}: {s}", .{ identifier, method, if (message == .string) message.string else "unknown extension error" });
             return .empty;
         }
-        return .empty;
+        // Performance marks are intentionally not collected by the terminal.
+        if (std.mem.eql(u8, method, "$setPerformanceMarks")) return .empty;
+        return rpc.unsupportedActorReply(protocol.MainThreadExtensionService.nid, method, arena);
     }
 };
-
-fn methodKind(method: []const u8) protocol.MethodKind {
-    for (protocol.MainThreadExtensionService.methods) |candidate| {
-        if (std.mem.eql(u8, candidate.name, method)) return candidate.kind;
-    }
-    return .notification;
-}
 
 fn valueArg(args: []const rpc.Arg, index: usize) ?std.json.Value {
     if (index >= args.len or args[index] != .json) return null;
