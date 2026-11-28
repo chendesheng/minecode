@@ -5921,6 +5921,21 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             _ = try commands.call(extensions, arena, command_id, "fixture.quickDiff.dispose", null);
             try Pump.settle(extensions, wb, model, 1);
             try std.testing.expectEqual(@as(usize, 0), extensions.quick_diff_actor.?.informations.count());
+            // Definition links use the same virtual URI resolver as quick diff.
+            try editor.setCursorPosition(Position.init(1, 2));
+            try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+            try waitNavigation(wb);
+            const navigation_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (!std.mem.eql(u8, wb.activeTab().?.editor.model.uri().scheme, "quickdiff-fixture") and time_compat.milliTimestamp(io) < navigation_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const navigated = wb.activeTab().?.editor;
+            try std.testing.expectEqualStrings("quickdiff-fixture", navigated.model.uri().scheme);
+            try std.testing.expectEqualStrings("/baseline #?.txt", try std_uri.path(navigated.model.uri(), arena));
+            try std.testing.expectEqualStrings("source=fixture#query", try std_uri.query(navigated.model.uri(), arena));
+            try std.testing.expectEqualStrings("second", try navigated.model.borrowLineContent(2));
+            try std.testing.expectEqual(@as(usize, 2), navigated.modelCursorPosition().lineNumber);
         }
 
         test "Extensions: multi-diff tabs expose declared pairs and offscreen documents through virtualization" {
