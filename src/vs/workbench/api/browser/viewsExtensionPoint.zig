@@ -1,8 +1,8 @@
 // Port of the custom tree-view and container registration in
 // src/vs/workbench/api/browser/viewsExtensionPoint.ts. The terminal's
 // existing ViewsRegistry/ViewDescriptorService own descriptor and model
-// events. Sidebar tree panes use the shared ViewPaneContainer factory;
-// webview, panel and secondary sidebar contributions remain unported.
+// events. Sidebar and panel tree panes use the shared ViewPaneContainer factory;
+// webview and secondary sidebar contributions remain unported.
 const std = @import("std");
 const features = @import("../../services/extensionManagement/common/extensionFeatures.zig");
 const views = @import("../../common/views.zig");
@@ -85,11 +85,15 @@ pub const ViewsExtensionPoint = struct {
     }
 
     fn registerContainers(self: *ViewsExtensionPoint, contributions: Value) !void {
-        const activitybar = field(contributions, "activitybar");
-        if (activitybar != .array) return;
+        try self.registerContainersInLocation(field(contributions, "activitybar"), .sidebar);
+        try self.registerContainersInLocation(field(contributions, "panel"), .panel);
+    }
+
+    fn registerContainersInLocation(self: *ViewsExtensionPoint, contributions: Value, location: views.ViewContainerLocation) !void {
+        if (contributions != .array) return;
         const a = self.storage.allocator();
         const registry = self.service.view_descriptor_service.registry;
-        for (activitybar.array.items) |item| {
+        for (contributions.array.items) |item| {
             const name = string(field(item, "id")) orelse continue;
             const title = string(field(item, "title")) orelse continue;
             if (name.len == 0) continue;
@@ -107,7 +111,7 @@ pub const ViewsExtensionPoint = struct {
                 .glyph = 0xeae8,
                 .hide_if_empty = true,
                 .order = 20 + self.containers.items.len,
-            }, .sidebar, .{});
+            }, location, .{});
             self.containers.appendAssumeCapacity(id);
         }
     }
@@ -122,7 +126,7 @@ pub const ViewsExtensionPoint = struct {
             const custom_id = try std.fmt.allocPrint(a, "workbench.view.extension.{s}", .{container_key});
             const container_id: []const u8 = if (eq(container_key, "explorer") or eq(container_key, "scm")) container_key else custom_id;
             const container = self.service.view_descriptor_service.registry.get(container_id) orelse continue;
-            if (container.location != .sidebar) continue;
+            if (container.location == .auxiliary_bar) continue;
             for (value.array.items, 0..) |item, index| {
                 const kind = string(field(item, "type")) orelse "tree";
                 if (!eq(kind, "tree")) continue;
@@ -212,7 +216,7 @@ pub const ViewsExtensionPoint = struct {
         var title = entry.title;
         if (entry.description.len > 0) title = try std.fmt.allocPrint(a, "{s} — {s}", .{ title, entry.description });
         if (entry.badge) |badge| title = try std.fmt.allocPrint(a, "{s} ({d})", .{ title, badge });
-        if (self.service.sidebar.getViewPaneContainer(entry.container)) |container| container.setPaneTitle(entry.tree.id, title);
+        if (self.service.getViewPaneContainer(entry.container)) |container| container.setPaneTitle(entry.tree.id, title);
         self.host.changed(self.host.context);
     }
 

@@ -221,7 +221,7 @@ pub const SplitDirection = grid_mod.Orientation;
 /// Target selector shared by the move/copy editor and group commands, port of
 /// upstream `SelectedEditorsMoveCopyArguments.to`.
 pub const GroupLocation = editor_groups.GroupLocation;
-pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, terminal, problems, bulk_edit, output };
+pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, terminal, problems, bulk_edit, output, panel };
 
 /// Handles for the context keys the workbench maintains. User keybindings use
 /// them in `when` clauses; keys the terminal cannot know stay undefined, which
@@ -1337,6 +1337,7 @@ pub const TerminalWorkbench = struct {
         self.layout.pane_composite_service = self.pane_composite_api;
         self.layout.view_descriptor_service = &self.view_descriptor_service;
         self.window_views.attach(self.pane_composite_api, self.layout_api);
+        self.window_views.panel = &self.panel_part;
         for ([_]ViewRegistration{
             ViewRegistration.valueSlot(MarkersView, &self.problems_view, .{ .container = PROBLEMS_CONTAINER_ID }),
             ViewRegistration.valueSlot(@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view, .{ .container = @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID }),
@@ -2512,7 +2513,7 @@ pub const TerminalWorkbench = struct {
         const part: layout_service_mod.Parts = switch (self.focus) {
             .editor => .editor,
             .sidebar => .sidebar,
-            .terminal, .problems, .bulk_edit, .output => .panel,
+            .terminal, .problems, .bulk_edit, .output, .panel => .panel,
             .statusbar => .statusbar,
             .breadcrumbs => return false,
         };
@@ -2648,6 +2649,8 @@ pub const TerminalWorkbench = struct {
             self.setFocus(.bulk_edit);
         } else if (focus and std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) {
             self.setFocus(.terminal);
+        } else if (focus and self.panel_part.getViewPaneContainer(id) != null) {
+            self.setFocus(.panel);
         }
         if (focus) {
             self.statusbar.main_part.clearFocus();
@@ -4181,7 +4184,7 @@ pub const TerminalWorkbench = struct {
             .search_results_focused = if (self.search_window.view) |view| view.results_focused else false,
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminalFocused(),
-            .panel_focused = (self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output) and geometry_value.panelShown(),
+            .panel_focused = (self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .panel) and geometry_value.panelShown(),
             .bulk_edit_preview_focused = self.focus == .bulk_edit,
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .quick_access_open = self.quick_access.isOpen(),
@@ -4546,6 +4549,7 @@ pub const TerminalWorkbench = struct {
     fn updatePartFocus(self: *TerminalWorkbench) !void {
         const blocked = self.isDialogOpen() or self.quick_access.isOpen();
         self.part.setEditorFocus(!blocked and self.focus == .editor);
+        self.panel_part.setFocused(!blocked and self.focus == .panel);
         if (self.bulk_edit_preview) |*pane| pane.setFocus(!blocked and self.focus == .bulk_edit);
         if (self.terminal_service) |service| {
             if (service.setFocusedInstance(if (blocked) null else self.focusedTerminal())) self.terminal_input.button_down = null;
@@ -4622,7 +4626,7 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         return switch (self.focus) {
             .sidebar => .sidebar,
-            .terminal, .problems, .bulk_edit, .output => .panel,
+            .terminal, .problems, .bulk_edit, .output, .panel => .panel,
             .statusbar => .statusbar,
             .breadcrumbs, .editor => .editor,
         };
@@ -4642,6 +4646,8 @@ pub const TerminalWorkbench = struct {
                     self.setFocus(.bulk_edit);
                 } else if (self.terminalVisible()) {
                     self.setFocus(.terminal);
+                } else if (self.panel_part.activeViewPaneContainer() != null and self.geometry().panelShown()) {
+                    self.setFocus(.panel);
                 } else return self.focusEditor();
                 self.statusbar.main_part.clearFocus();
                 if (self.search_window.view) |view| view.blur();

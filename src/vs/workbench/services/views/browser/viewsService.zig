@@ -7,6 +7,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const api = @import("../common/viewsService.zig");
 const descriptors_mod = @import("viewDescriptorService.zig");
+const PanelPart = @import("../../../browser/parts/panel/panelPart.zig").PanelPart;
 const SidebarPart = @import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarPart;
 const pane_mod = @import("../../../browser/parts/views/viewPaneContainer.zig");
 const ViewPaneContainer = pane_mod.ViewPaneContainer;
@@ -49,6 +50,7 @@ pub const ViewsService = struct {
     allocator: Allocator,
     view_descriptor_service: *descriptors_mod.ViewDescriptorService,
     sidebar: *SidebarPart,
+    panel: ?*PanelPart = null,
     pane_composite_service: IPaneCompositePartService = undefined,
     layout_service: layout_mod.IWorkbenchLayoutService = undefined,
     activity_bar: ?*ActivityBarPart = null,
@@ -84,7 +86,7 @@ pub const ViewsService = struct {
     /// Mount a contribution into its registered view container using the
     /// same native PaneView factory and visibility events as built-ins.
     pub fn mountContributedPane(self: *ViewsService, container_id: []const u8, pane: pane_mod.Pane) !void {
-        const container = self.sidebar.getViewPaneContainer(container_id) orelse try self.createCustomContainer(container_id);
+        const container = self.getViewPaneContainer(container_id) orelse try self.createCustomContainer(container_id);
         errdefer if (container.panes.items.len == 0) self.disposeCustomContainer(container_id);
         try self.registerView(.{
             .id = pane.id,
@@ -98,7 +100,7 @@ pub const ViewsService = struct {
 
     pub fn unmountContributedPane(self: *ViewsService, container_id: []const u8, id: []const u8) void {
         self.deregisterView(id);
-        const container = self.sidebar.getViewPaneContainer(container_id) orelse return;
+        const container = self.getViewPaneContainer(container_id) orelse return;
         container.removePane(id);
         if (container.panes.items.len == 0) self.disposeCustomContainer(container_id);
     }
@@ -107,8 +109,18 @@ pub const ViewsService = struct {
         return context;
     }
 
+    pub fn getViewPaneContainer(self: *ViewsService, id: []const u8) ?*ViewPaneContainer {
+        const location = self.view_descriptor_service.getViewContainerLocationById(id) orelse return null;
+        return switch (location) {
+            .sidebar => self.sidebar.getViewPaneContainer(id),
+            .panel => if (self.panel) |panel| panel.getViewPaneContainer(id) else null,
+            .auxiliary_bar => null,
+        };
+    }
+
     fn createCustomContainer(self: *ViewsService, id: []const u8) !*ViewPaneContainer {
         const descriptor = self.view_descriptor_service.getViewContainerById(id) orelse return error.UnregisteredContainer;
+        if (descriptor.location == .panel) return self.createPanelContainer(id, descriptor);
         if (descriptor.location != .sidebar) return error.UnsupportedViewContainerLocation;
         if (self.sidebar.pane.getPaneComposite(id) != null) return error.UnsupportedStandaloneContainer;
         const model = try self.allocator.create(Model);
@@ -127,10 +139,52 @@ pub const ViewsService = struct {
         return container;
     }
 
+    fn createPanelContainer(self: *ViewsService, id: []const u8, descriptor: *const @import("../../../common/views.zig").ViewContainer) !*ViewPaneContainer {
+        const panel = self.panel orelse return error.UnsupportedViewContainerLocation;
+        if (panel.pane.getPaneComposite(id) != null) return error.UnsupportedStandaloneContainer;
+        const model = try self.allocator.create(Model);
+        errdefer self.allocator.destroy(model);
+        model.* = .init(self.allocator, .{ .id = descriptor.id, .title = descriptor.title, .icon = "" });
+        errdefer model.deinit();
+        try panel.pane.addPaneComposite(.{ .id = descriptor.id, .name = descriptor.title, .glyph = descriptor.glyph, .order = descriptor.order });
+        errdefer panel.pane.removePaneComposite(id) catch {};
+        try self.view_descriptor_service.registerViewContainerModel(model);
+        errdefer self.view_descriptor_service.unregisterViewContainerModel(model);
+        const container = try ViewPaneContainer.init(self.allocator, self.sidebar.io, model, &.{});
+        errdefer {
+            container.deinit();
+            self.allocator.destroy(container);
+        }
+        container.location = .panel;
+        try panel.registerViewPaneContainer(container, descriptor.hide_if_empty);
+        errdefer panel.unregisterViewPaneContainer(container);
+        try self.custom_containers.putNoClobber(self.allocator, id, container);
+        return container;
+    }
+
     fn disposeCustomContainer(self: *ViewsService, id: []const u8) void {
         const registration = self.custom_containers.fetchRemove(id) orelse return;
         const container = registration.value;
         const model = container.model;
+        if (self.panel) |panel| if (panel.getViewPaneContainer(id) != null) {
+            panel.unregisterViewPaneContainer(container);
+            self.view_descriptor_service.unregisterViewContainerModel(model);
+            container.deinit();
+            self.allocator.destroy(container);
+            model.deinit();
+            self.allocator.destroy(model);
+            panel.pane.removePaneComposite(id) catch {};
+            if (panel.pane.last_active_id) |last| if (std.mem.eql(u8, last, id)) {
+                panel.pane.last_active_id = panel.pane.active_id;
+            };
+            if (panel.hovered_id) |hovered| if (std.mem.eql(u8, hovered, id)) {
+                panel.hovered_id = null;
+            };
+            if (panel.visible) if (panel.pane.active_id) |next| {
+                _ = panel.openPaneCompositeWithFocus(next, false) catch false;
+            };
+            return;
+        };
         const was_active = self.sidebar.pane.active_id != null and std.mem.eql(u8, self.sidebar.pane.active_id.?, id);
         self.sidebar.disposeViewPaneContainer(self.view_descriptor_service, container);
         model.deinit();
@@ -162,7 +216,7 @@ pub const ViewsService = struct {
 
     fn getActiveViewPaneContainer(self: *ViewsService, id: []const u8, location: Location) ?*ViewPaneContainer {
         if (!self.isViewContainerVisible(id, location)) return null;
-        return if (location == .sidebar) self.sidebar.getViewPaneContainer(id) else null;
+        return self.getViewPaneContainer(id);
     }
 
     fn partForLocation(location: Location) layout_mod.Parts {

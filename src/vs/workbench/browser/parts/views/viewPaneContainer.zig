@@ -98,6 +98,7 @@ pub const ViewPaneContainer = struct {
 
     allocator: Allocator,
     io: std.Io,
+    location: views.ViewContainerLocation = .sidebar,
     model: *model_mod.ViewContainerModel,
     panes: std.array_list.Managed(Pane),
     headers: std.array_list.Managed(view_pane.Header),
@@ -530,7 +531,7 @@ pub const ViewPaneContainer = struct {
     ) !void {
         try self.layout(content);
         var background = ui.Color{ .r = 30, .g = 30, .b = 33 };
-        if (palette) |colors| background = colors.color("sideBar.background", .{ 30, 30, 33 });
+        if (palette) |colors| background = colors.color(if (self.location == .panel) "panel.background" else "sideBar.background", .{ 30, 30, 33 });
         grid.fillRect(content.x, content.y, content.w, content.h, .{
             .bg = ui.cell.packColor(background),
         });
