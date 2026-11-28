@@ -4282,6 +4282,154 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyCSharpLanguage, &.{}, prepareCSharpWorkspace);
         }
 
+        fn prepareCSharpProjectWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try prepareCSharpWorkspace(a, io, workspace);
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "build", "Probe.sln", "--no-restore" });
+            const result = try std.process.run(a, io, .{ .argv = &.{ "dotnet", "run", "--no-build", "--project", "App/Probe.csproj" }, .cwd = .{ .path = workspace }, .stdout_limit = .limited(64 * 1024), .stderr_limit = .limited(64 * 1024), .timeout = .{ .duration = .{ .raw = .fromSeconds(60), .clock = .awake } } });
+            defer a.free(result.stdout);
+            defer a.free(result.stderr);
+            try std.testing.expect(result.term.success());
+            try std.testing.expect(std.mem.indexOf(u8, result.stdout, "42") != null and std.mem.indexOf(u8, result.stdout, "Probe") != null);
+        }
+
+        fn verifyCSharpProjectCommands(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            try expectCSharpHover(wb, try csharpPosition(model, 3, "Default"), "ProbeJsonContext");
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            var command: ExtensionCommandProbe = .{ .allocator = scratch };
+            const generator_request = try command.start(host, wb, "csharp.rerunSourceGenerators");
+            defer if (!command.done) host.host.rpc.cancel(generator_request);
+            try command.wait(wb, 15_000);
+            // JsonSerializerContext.Default is produced by an actual SDK
+            // source generator, not a source file in this fixture.
+            const generated_deadline = time_compat.milliTimestamp(io) + 30_000;
+            var generated = false;
+            while (!generated and time_compat.milliTimestamp(io) < generated_deadline) {
+                try editor.setCursorPosition(try csharpPosition(model, 3, "Default"));
+                try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+                try waitNavigation(wb);
+                const attempt = time_compat.milliTimestamp(io) + 1000;
+                while (wb.activeTab().?.editor.model == model and time_compat.milliTimestamp(io) < attempt) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+                const active = wb.activeTab().?.editor.model;
+                if (active != model) {
+                    var source = try active.getValue(.LF, false);
+                    defer source.deinit();
+                    generated = std.mem.indexOf(u8, source.items, "ProbeJsonContext") != null and std.mem.indexOf(u8, source.items, "Default") != null;
+                    if (!generated) try wb.openPath(editor.path);
+                }
+            }
+            try std.testing.expect(generated);
+            const shared = try std.fs.path.join(scratch, &.{ wb.workspaceFolderPath().?, "Shared.cs" });
+            try wb.openPath(shared);
+            const shared_model = wb.activeTab().?.editor.model;
+            try expectCSharpHover(wb, try csharpPosition(shared_model, 9, "Context"), "Context");
+            const context_request = try command.start(host, wb, "csharp.changeProjectContext");
+            defer if (!command.done) host.host.rpc.cancel(context_request);
+            const picker = wb.quick_access.inputService().pickerRef();
+            const context_deadline = time_compat.milliTimestamp(io) + 15_000;
+            var selected = false;
+            while (!selected and time_compat.milliTimestamp(io) < context_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (picker.visible and !picker.busy) {
+                    var have_app = false;
+                    var library_index: ?usize = null;
+                    for (picker.items.items, 0..) |item, index| {
+                        if (item != .item) continue;
+                        if (std.mem.indexOf(u8, item.item.label, "Probe") != null) have_app = true;
+                        if (std.mem.indexOf(u8, item.item.label, "Library") != null) library_index = index;
+                    }
+                    if (have_app and library_index != null) {
+                        picker.setActiveIndex(library_index.?);
+                        picker.accept();
+                        selected = true;
+                    }
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(selected);
+            try command.wait(wb, 15_000);
+            const status_deadline = time_compat.milliTimestamp(io) + 10_000;
+            var selected_status = false;
+            while (!selected_status and time_compat.milliTimestamp(io) < status_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const statuses = try host.services.language_status.getLanguageStatus(a, shared_model);
+                defer a.free(statuses);
+                for (statuses) |status| if (std.mem.endsWith(u8, status.id, "csharp.projectContextStatus") and std.mem.indexOf(u8, status.label, "Library") != null) {
+                    selected_status = true;
+                    break;
+                };
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(selected_status);
+            try wb.openPath(editor.path);
+            const restart_request = try command.start(host, wb, "dotnet.restartServer");
+            defer if (!command.done) host.host.rpc.cancel(restart_request);
+            try command.wait(wb, 90_000);
+            try expectCSharpHover(wb, try csharpPosition(model, 3, "Default"), "ProbeJsonContext");
+            const assets_request = try command.start(host, wb, "dotnet.generateAssets");
+            defer if (!command.done) host.host.rpc.cancel(assets_request);
+            try command.wait(wb, 30_000);
+            const tasks_path = try std.fs.path.join(scratch, &.{ wb.workspaceFolderPath().?, ".vscode", "tasks.json" });
+            const tasks = try std.Io.Dir.cwd().readFileAlloc(io, tasks_path, scratch, .limited(64 * 1024));
+            try std.testing.expect(std.mem.indexOf(u8, tasks, "dotnet") != null and std.mem.indexOf(u8, tasks, "build") != null);
+            const TaskResult = struct {
+                started: bool = false,
+                exit_code: ?i32 = null,
+                fn changed(event: @import("../../contrib/tasks/common/taskService.zig").TaskEvent, self: *@This()) !void {
+                    if (event.kind == .process_started) self.started = true;
+                    if (event.kind == .process_ended) self.exit_code = event.exit_code;
+                }
+            };
+            var result: TaskResult = .{};
+            const listener = try host.task_service.on_did_state_change.listen(&result, TaskResult.changed);
+            defer host.task_service.on_did_state_change.unlisten(listener);
+            try wb.commands.execute("workbench.action.tasks.runTask");
+            try std.testing.expectEqualStrings("Workspace tasks", picker.activeItem().?.label);
+            picker.accept();
+            const task_deadline = time_compat.milliTimestamp(io) + 15_000;
+            var build_selected = false;
+            while (!build_selected and time_compat.milliTimestamp(io) < task_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (picker.visible) for (picker.items.items, 0..) |item, index| {
+                    if (item == .item and std.mem.eql(u8, item.item.label, "build")) {
+                        picker.setActiveIndex(index);
+                        picker.accept();
+                        build_selected = true;
+                        break;
+                    }
+                };
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(build_selected);
+            const build_deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (result.exit_code == null and time_compat.milliTimestamp(io) < build_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try driveGalleryTerminal(wb);
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(result.started);
+            try std.testing.expectEqual(@as(?i32, 0), result.exit_code);
+        }
+
+        test "Gallery workflow: C# extension generates source, switches contexts and restarts Roslyn" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "App/Program.cs", "using System.Text.Json;\nusing GalleryGenerated;\nConsole.WriteLine(JsonSerializer.Serialize(42, ProbeJsonContext.Default.Int32));\nConsole.WriteLine(SharedMarker.Context);\n", null, "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
+                .{ .path = "App/Probe.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n" },
+                .{ .path = "App/GeneratedContext.cs", .contents = "using System.Text.Json.Serialization;\nnamespace GalleryGenerated;\n[JsonSerializable(typeof(int))]\ninternal partial class ProbeJsonContext : JsonSerializerContext { }\n" },
+                .{ .path = "Library/Library.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><DefineConstants>LIBRARY_CONTEXT</DefineConstants></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/></ItemGroup></Project>\n" },
+                .{ .path = "Shared.cs", .contents = "internal static class SharedMarker\n{\n#if LIBRARY_CONTEXT\n    public const string Context = \"Library\";\n#else\n    public const string Context = \"Probe\";\n#endif\n\n    public static string Read() => Context;\n}\n" },
+                .{ .path = "global.json", .contents = "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}" },
+            }, verifyCSharpProjectCommands, &.{}, prepareCSharpProjectWorkspace);
+        }
+
         test "Gallery workflow: Java extension publishes a real JDT type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifyGalleryWorkflow("redhat.java", "src/Main.java", "public class Main { public static int answer() { return \"bad\"; } }\n", "cannot convert from String to int", "{\"java.server.launchMode\":\"Standard\",\"java.project.sourcePaths\":[\"src\"],\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":false}", .{}, &.{}, null);
