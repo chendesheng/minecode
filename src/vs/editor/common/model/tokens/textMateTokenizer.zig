@@ -173,9 +173,7 @@ fn installMarkdownCodeFences(markdown: *tm_raw.RawGrammar) !void {
 
 fn grammarScope(io: std.Io, languageId: []const u8) ?[]const u8 {
     if (dynamicGrammarForLanguage(io, languageId)) |entry| return entry.scope;
-    for (loader_context.grammars) |grammar| {
-        if (grammar.language.len != 0 and std.mem.eql(u8, grammar.language, languageId)) return grammar.scope;
-    }
+    if (scopes.forLanguage(loader_context.grammars, languageId)) |grammar| return grammar.scope;
     if (vscode_syntax.scopeForLanguage(languageId)) |scope| return scope;
     const map = .{
         .{ "zig", "source.zig" },
