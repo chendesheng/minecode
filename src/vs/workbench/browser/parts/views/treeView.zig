@@ -71,6 +71,14 @@ fn cloneJson(a: Allocator, value: std.json.Value) Allocator.Error!std.json.Value
 }
 
 pub const Completion = async_tree.Completion(*Item);
+pub const Reveal = struct {
+    handle: []const u8,
+    parents: []const []const u8,
+    select: bool,
+    expand: usize,
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!void) void,
+};
 pub const Provider = struct {
     context: *anyopaque,
     request_children: *const fn (*anyopaque, *CustomTreeView, ?[]const u8, Completion) anyerror!IDisposable,
@@ -103,6 +111,7 @@ pub const CustomTreeView = struct {
     needs_refresh: bool = false,
     message: []u8,
     show_collapse_all: bool = false,
+    reveals: std.ArrayList(Reveal) = .empty,
 
     pub fn create(a: Allocator, id: []const u8, name: []const u8, host: Host) !*CustomTreeView {
         const self = try a.create(CustomTreeView);
@@ -128,6 +137,8 @@ pub const CustomTreeView = struct {
     }
 
     pub fn deinit(self: *CustomTreeView) void {
+        self.cancelReveals();
+        self.reveals.deinit(self.allocator);
         self.tree.deinit();
         self.clearItems();
         self.items.deinit(self.allocator);
@@ -142,6 +153,7 @@ pub const CustomTreeView = struct {
     }
 
     pub fn setDataProvider(self: *CustomTreeView, provider: ?Provider, collapse_all: bool) !void {
+        self.cancelReveals();
         _ = try self.tree.setInput(null);
         self.clearItems();
         self.provider = provider;
@@ -206,6 +218,7 @@ pub const CustomTreeView = struct {
             _ = self.items.remove(item.handle);
             item.destroy();
         }
+        self.processReveals();
         self.host.changed(self.host.context);
     }
 
@@ -275,17 +288,70 @@ pub const CustomTreeView = struct {
         }
     }
 
-    pub fn revealLoaded(self: *CustomTreeView, handle: []const u8, select: bool, expand: bool) !void {
-        const item = self.items.get(handle) orelse return error.TreeItemNotLoaded;
-        if (!self.tree.hasNode(item)) return error.TreeItemNotLoaded;
-        self.tree.expandTo(item);
-        if (expand and self.tree.isCollapsible(item)) self.setExpanded(item, true, false);
-        if (select) {
+    /// Upstream MainThreadTreeViews.reveal traverses and expands the
+    /// parent chain, awaiting each lazy provider result. Keep the request
+    /// attached to the tree until these events have completed.
+    pub fn reveal(self: *CustomTreeView, request: Reveal) !void {
+        if (self.provider == null) return error.NoTreeProvider;
+        try self.reveals.append(self.allocator, request);
+        self.processReveals();
+    }
+
+    fn cancelReveals(self: *CustomTreeView) void {
+        while (self.reveals.pop()) |request| request.complete(request.context, error.Canceled);
+    }
+
+    fn processReveals(self: *CustomTreeView) void {
+        var index: usize = 0;
+        while (index < self.reveals.items.len) {
+            const request = self.reveals.items[index];
+            const done = self.advanceReveal(request) catch |err| {
+                _ = self.reveals.swapRemove(index);
+                request.complete(request.context, err);
+                continue;
+            };
+            if (done) {
+                _ = self.reveals.swapRemove(index);
+                request.complete(request.context, {});
+            } else index += 1;
+        }
+    }
+
+    fn advanceReveal(self: *CustomTreeView, request: Reveal) !bool {
+        if (self.tree.inputNode().pending) return false;
+        for (request.parents) |handle| {
+            const parent = self.items.get(handle) orelse return error.TreeItemNotLoaded;
+            const node = try self.tree.getNode(parent);
+            if (!node.has_children) return error.TreeItemNotLoaded;
+            self.setExpanded(parent, true, false);
+            if (node.pending) return false;
+        }
+        const target = self.items.get(request.handle) orelse return error.TreeItemNotLoaded;
+        if (!self.tree.hasNode(target)) return error.TreeItemNotLoaded;
+        if (!self.expandDepth(target, @min(request.expand, 3))) return false;
+        if (request.select) {
             const previous = self.tree.selectionElement();
-            self.tree.setSelectionElement(item);
+            self.tree.setSelectionElement(target);
             self.sendSelection(previous);
+        } else {
+            self.tree.revealElement(target);
         }
         self.host.changed(self.host.context);
+        return true;
+    }
+
+    fn expandDepth(self: *CustomTreeView, item: *Item, depth: usize) bool {
+        if (depth == 0 or !self.tree.isCollapsible(item)) return true;
+        self.setExpanded(item, true, false);
+        const node = self.tree.getNode(item) catch return false;
+        if (node.pending) return false;
+        var complete = true;
+        for (node.children.items) |child| {
+            if (child.element) |element| if (!self.expandDepth(element, depth - 1)) {
+                complete = false;
+            };
+        }
+        return complete;
     }
 
     fn setFocused(context: *anyopaque, focused: bool) void {

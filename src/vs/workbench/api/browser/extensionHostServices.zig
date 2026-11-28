@@ -30,6 +30,7 @@ pub const Services = struct {
     notification: INotificationService,
     dialog: @import("../../../platform/dialogs/common/dialogs.zig").IDialogService,
     views: IViewsService,
+    view_registration_service: *@import("../../services/views/browser/viewsService.zig").ViewsService,
     marker_service: ?*MarkerService,
     quick_diff: @import("../../contrib/scm/common/quickDiff.zig").IQuickDiffService,
     quick_diff_models: @import("../../contrib/scm/browser/quickDiffModel.zig").IQuickDiffModelService,
