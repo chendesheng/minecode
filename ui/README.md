@@ -95,8 +95,14 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   `std.Io` loads inline. The painter uploads lazily and declares the kitty
   placement for the box's rendered grid. Remote fetching can be overridden by
   the host (`Store.remote_fetch`) to keep proxy, deadline and trust policy in
-  the platform's request service. `Node.setImage` remains the explicit
-  host-provided-payload path.
+  the platform's request service; the host returns status, headers and body so
+  the runtime's HTTP response cache (`ui/src/net/http_cache.zig`) can store the
+  response, serve it fresh with `Age`, revalidate it with
+  `If-None-Match`/`If-Modified-Since` and merge a `304`. The cache policy is
+  ported from WebKit's `CacheValidation`/`NetworkCache` decisions; storage is a
+  private in-memory LRU shared by every document on the runtime (no disk tier,
+  redirect-chain status, range storage or async stale-while-revalidate).
+  `Node.setImage` remains the explicit host-provided-payload path.
 - A DOM `img` replaced element. `Node.setImage` publishes an image id and an
   intrinsic size in cells; layout treats the element as one atomic inline item
   (or a block, per its `display`) and sizes `width`/`height: auto` from the

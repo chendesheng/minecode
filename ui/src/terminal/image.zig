@@ -18,6 +18,7 @@
 //! not answer the graphics query keep the caller's text fallback.
 
 const std = @import("std");
+const http_cache = @import("../net/http_cache.zig");
 const cell = @import("../render/cell.zig");
 const cell_border = @import("../render/cell_border.zig");
 const style = @import("../style/style.zig");
@@ -289,12 +290,16 @@ pub const Runtime = struct {
     cell_height_px: usize = 16,
     next_id: u32 = 1,
     pending: std.ArrayList(u8) = .empty,
+    /// HTTP responses for remote image sources, shared by every image store
+    /// using this runtime and created lazily when the first remote source loads.
+    http_cache: ?*http_cache.Cache = null,
 
     pub fn init(allocator: std.mem.Allocator) Runtime {
         return .{ .allocator = allocator };
     }
 
     pub fn deinit(self: *Runtime) void {
+        if (self.http_cache) |cache| cache.deinit();
         self.pending.deinit(self.allocator);
         self.* = undefined;
     }

@@ -958,7 +958,27 @@ fibers: blocking I/O suspends to the worker and the completion resumes on the
 window thread, where it updates the cache and invalidates the layout; a plain
 `std.Io` performs the load inline. Paint uploads lazily and declares the
 virtual placement for the rendered grid, so rebuilding a view tree or scrolling
-does not refetch. `cd ui && zig build example-image` (or the `image` scene in
+does not refetch.
+
+Remote responses also pass through the runtime-shared HTTP response cache in
+`ui/src/net/http_cache.zig`. Its policy is a Zig port of WebKit's
+`CacheValidation` and the relevant `NetworkCache` decisions: `Cache-Control`
+parsing (`no-cache`, `no-store`, `must-revalidate`, `immutable`, `public`,
+`max-age`, `max-stale`, `min-fresh`, `stale-while-revalidate`), current age,
+freshness lifetime (including the `Last-Modified` heuristic), `Vary` variants
+(Cookie values are salted-hashed, never stored), status-code cacheability, the
+store decision (requiring a validator, a positive lifetime or a stale window)
+and the reuse/validate decision. A fresh response is served with `Age`; a stale
+one is revalidated with `If-None-Match`/`If-Modified-Since`, and a `304` updates
+the stored headers using WebKit's post-revalidation ignore list. Storage is a
+private in-memory LRU (64 MiB, 256 entries per runtime), not a browser disk
+cache: disk storage, partitioning, redirect-chain cache status, 206/range
+storage and async `stale-while-revalidate` are omitted; a stale response inside
+a `stale-while-revalidate` window is validated synchronously instead. The host
+fetch returns status, headers and body, so the workbench's ported request
+service remains the transport (proxy and 30 s deadline) while `ui` owns caching.
+
+`cd ui && zig build example-image` (or the `image` scene in
 `zig build examples`) downloads a block image from the internet through
 `Node.setSrc` and the runner's window Io (choose the source with
 `-Durl=https://…`, default `https://httpbin.org/image/png`), shows an atomic

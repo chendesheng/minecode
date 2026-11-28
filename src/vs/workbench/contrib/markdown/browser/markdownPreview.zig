@@ -170,23 +170,38 @@ pub const MarkdownPreview = struct {
     }
 
     /// Routes a host image fetch through the ported request service, keeping
-    /// the proxy settings and the 30 s deadline at the platform boundary.
-    fn fetchRemoteImage(context: *anyopaque, allocator: Allocator, url: []const u8) anyerror![]u8 {
+    /// the proxy settings and the 30 s deadline at the platform boundary. The
+    /// status and headers travel with the body so the surface's HTTP cache can
+    /// apply WebKit's store/reuse policy; revalidation headers from the cache
+    /// are forwarded on the request.
+    fn fetchRemoteImage(
+        context: *anyopaque,
+        allocator: Allocator,
+        _: Io,
+        request: ui.HttpRequest,
+    ) anyerror!ui.HttpResponse {
         const self: *MarkdownPreview = @ptrCast(@alignCast(context));
         const service = if (self.request_service) |*value| value else return error.NoRequestService;
-        const options = @import("../../../../base/parts/request/common/request.zig").IRequestOptions{
-            .url = url,
+        const request_types = @import("../../../../base/parts/request/common/request.zig");
+        var headers = request_types.IHeaders.init(allocator);
+        defer headers.deinit();
+        for (request.headers) |header| try headers.append(header.name, header.value);
+        const options = request_types.IRequestOptions{
+            .url = request.url,
+            .headers = &headers,
             .call_site = "markdownPreview.image",
             .timeout = 30_000,
         };
         var request_context = service.request(options) catch return error.FetchFailed;
         defer request_context.deinit();
-        if (request_context.body.bytes.len == 0 or
-            request_context.body.bytes.len > ui.image_decode.max_file_bytes)
-        {
-            return error.FetchFailed;
+        var response_headers = ui.http_cache.HeaderList.init(allocator);
+        errdefer response_headers.deinit();
+        for (request_context.headers.items.items) |header| {
+            try response_headers.append(header.name, header.value);
         }
-        return allocator.dupe(u8, request_context.body.bytes);
+        const status = request_context.status_code orelse return error.FetchFailed;
+        const body = try allocator.dupe(u8, request_context.body.bytes);
+        return .{ .status = status, .headers = response_headers, .body = body };
     }
 
     fn onImagesChanged(context: *anyopaque) void {

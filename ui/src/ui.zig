@@ -108,3 +108,11 @@ pub const Surface = surface.Surface;
 
 /// Thread-affine async execution for window event loops.
 pub const WindowIo = @import("runtime/window_io.zig").WindowIo;
+
+/// HTTP response cache used by remote image sources (WebKit-derived policy).
+pub const http_cache = @import("net/http_cache.zig");
+pub const HttpCache = http_cache.Cache;
+pub const HttpFetch = http_cache.Fetch;
+pub const HttpHeader = http_cache.Header;
+pub const HttpRequest = http_cache.Request;
+pub const HttpResponse = http_cache.Response;
