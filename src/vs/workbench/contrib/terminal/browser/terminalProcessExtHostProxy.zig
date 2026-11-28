@@ -21,7 +21,7 @@ pub const TerminalProcessExtHostProxy = struct {
     host: Host,
     started: bool = false,
     closed: bool = false,
-    pid: ?u32 = null,
+    pid: ?i64 = null,
 
     pub fn start(self: *TerminalProcessExtHostProxy, cols: u16, rows: u16) !void {
         if (self.closed or self.started) return;
@@ -41,7 +41,7 @@ pub const TerminalProcessExtHostProxy = struct {
     }
 
     pub fn ready(self: *TerminalProcessExtHostProxy, process_id: i64) void {
-        self.pid = if (process_id >= 0) std.math.cast(u32, process_id) else null;
+        self.pid = process_id;
     }
 
     pub fn exited(self: *TerminalProcessExtHostProxy) void {
@@ -80,7 +80,7 @@ test "TerminalProcessExtHostProxy: request start once, deliver input and close o
     try proxy.start(80, 24);
     try proxy.start(80, 24);
     proxy.ready(-1);
-    try std.testing.expectEqual(@as(?u32, null), proxy.pid);
+    try std.testing.expectEqual(@as(?i64, -1), proxy.pid);
     try proxy.input("text");
     proxy.shutdown();
     proxy.shutdown();
