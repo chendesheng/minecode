@@ -3606,7 +3606,7 @@ pub const TerminalWorkbench = struct {
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 if (tab.image_preview) |preview| preview.cancelLoad();
-                if (tab.markdown_preview) |preview| preview.cancelImageJobs();
+                if (tab.markdown_preview) |preview| preview.cancelImageLoads();
             }
         }
     }

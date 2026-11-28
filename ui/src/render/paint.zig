@@ -180,8 +180,29 @@ fn paintBox(
             };
 
             // A replaced box paints its image content instead of children.
+            // Source-loaded images upload lazily here and declare the terminal
+            // placement for the box's rendered cell grid, the way a browser
+            // resolves the image resource before drawing it.
             if (current.image) |image| {
-                if (visible) try paintImage(grid, current.content_rect, image, own, clip);
+                if (visible) {
+                    if (current.image_entry) |entry| {
+                        const image_id = try doc.images.ensureUploaded(entry);
+                        if (image_id != 0) {
+                            try doc.images.ensurePlaced(
+                                entry,
+                                cell.snap(current.content_rect.w),
+                                cell.snap(current.content_rect.h),
+                            );
+                            try paintImage(grid, current.content_rect, .{
+                                .image_id = image_id,
+                                .width = image.width,
+                                .height = image.height,
+                            }, own, clip);
+                        }
+                    } else {
+                        try paintImage(grid, current.content_rect, image, own, clip);
+                    }
+                }
                 return;
             }
 

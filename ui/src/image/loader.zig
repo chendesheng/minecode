@@ -1,0 +1,548 @@
+//! Image loading for the ui DOM: the browser's image pipeline.
+//!
+//! An `img` element gets a source (`Node.setSrc`); this store resolves it
+//! against the document's base path, reads or fetches the bytes, decodes them
+//! (`decode.zig`), caches the result by resolved source, and prepares the kitty
+//! upload and placement. The painter then writes placeholder cells, exactly as
+//! a browser resolves `<img src>` and paints the decoded bitmap.
+//!
+//! `setSrc` takes the window-owned `ui.WindowIo`: the load runs as a fiber,
+//! blocking file/network I/O suspends to the worker while the completion
+//! resumes on the window thread, so the cache, terminal runtime and layout can
+//! be touched safely. A plain `std.Io` performs the load inline on the caller's
+//! thread, which is convenient for tests and offline tools.
+//!
+//! The library does not force a network policy: the default remote fetch uses
+//! `std.http` with no proxy or deadline, and a host can install `remote_fetch`
+//! (for example the workbench's ported `RequestService`, with its proxy
+//! settings and 30 s deadline) to keep platform policy at the platform
+//! boundary. File paths and `data:` URLs are handled here.
+
+const std = @import("std");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+const decode = @import("decode.zig");
+const kitty = @import("../terminal/image.zig");
+const WindowIo = @import("../runtime/window_io.zig").WindowIo;
+
+pub const Wake = struct {
+    context: *anyopaque,
+    notify: *const fn (*anyopaque) void,
+};
+
+/// A host fetch for remote images. It runs on a worker thread (or inline when
+/// `std.Io` has no worker) and must return owned bytes.
+pub const Fetch = struct {
+    context: *anyopaque,
+    fetch: *const fn (context: *anyopaque, allocator: Allocator, url: []const u8) anyerror![]u8,
+};
+
+pub const Status = enum { unknown, loading, ready, failed };
+
+pub const ImageCells = struct { width: usize, height: usize };
+
+/// One decoded source, cached for the document's lifetime. `payload` is kept so
+/// a cleared terminal or protocol change can re-upload without reading again.
+pub const Entry = struct {
+    /// Normalized source (absolute file path, URL, or `data:` URL).
+    src: []u8,
+    width_px: usize,
+    height_px: usize,
+    payload: decode.Payload,
+    image_id: u32 = 0,
+    placement_id: u32 = 0,
+    uploaded: bool = false,
+    has_placement: bool = false,
+    placed_cols: usize = 0,
+    placed_rows: usize = 0,
+};
+
+pub const Store = struct {
+    allocator: Allocator,
+    base_path: []u8 = &.{},
+    runtime: ?*kitty.Runtime = null,
+    remote_fetch: ?Fetch = null,
+    entries: std.StringHashMapUnmanaged(*Entry) = .empty,
+    /// Raw `src` (trimmed) to normalized key, so repeated `src` lookups do not
+    /// re-resolve or re-allocate.
+    keys: std.StringHashMapUnmanaged([]u8) = .empty,
+    loading: std.StringHashMapUnmanaged(void) = .empty,
+    failed: std.StringHashMapUnmanaged(void) = .empty,
+    group: Io.Group = .init,
+    group_io: ?Io = null,
+    on_change: ?Wake = null,
+    layout_invalidated: ?Wake = null,
+    generation: u64 = 0,
+
+    pub fn init(allocator: Allocator, runtime: ?*kitty.Runtime, base_path: []const u8) !*Store {
+        const self = try allocator.create(Store);
+        errdefer allocator.destroy(self);
+        self.* = .{ .allocator = allocator, .runtime = runtime };
+        if (base_path.len > 0) self.base_path = try allocator.dupe(u8, base_path);
+        return self;
+    }
+
+    pub fn deinit(self: *Store) void {
+        // Detach the host callbacks before canceling pending loads: a task that
+        // finishes while the owner tears down must not schedule frame work.
+        self.on_change = null;
+        self.layout_invalidated = null;
+        if (self.group_io) |io| self.group.cancel(io);
+        self.clearEntries();
+        self.entries.deinit(self.allocator);
+        var key_it = self.keys.iterator();
+        while (key_it.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        self.keys.deinit(self.allocator);
+        self.clearFailed();
+        self.failed.deinit(self.allocator);
+        var load_it = self.loading.iterator();
+        while (load_it.next()) |entry| self.allocator.free(entry.key_ptr.*);
+        self.loading.deinit(self.allocator);
+        if (self.base_path.len > 0) self.allocator.free(self.base_path);
+        self.allocator.destroy(self);
+    }
+
+    pub fn setRuntime(self: *Store, runtime: ?*kitty.Runtime) void {
+        if (self.runtime == runtime) return;
+        // A different terminal runtime owns a different id space; drop the old
+        // uploads on the old runtime before adopting the new one.
+        self.clearEntries();
+        self.runtime = runtime;
+        self.invalidateLayout();
+    }
+
+    /// Replaces the base path used to resolve relative sources. Cached sources
+    /// (and their terminal images) are dropped because their keys change.
+    pub fn setBasePath(self: *Store, base_path: []const u8) !void {
+        if (std.mem.eql(u8, self.base_path, base_path)) return;
+        const replacement = try self.allocator.dupe(u8, base_path);
+        if (self.base_path.len > 0) self.allocator.free(self.base_path);
+        self.base_path = replacement;
+        var key_it = self.keys.iterator();
+        while (key_it.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        self.keys.clearRetainingCapacity();
+        self.clearEntries();
+        self.clearFailed();
+        self.invalidateLayout();
+    }
+
+    pub fn setOnChange(self: *Store, wake: ?Wake) void {
+        self.on_change = wake;
+    }
+
+    /// Called on the document thread after a load changed the cache. The
+    /// surface registers a box-tree invalidator here; `on_change` lets the host
+    /// schedule a frame.
+    pub fn setLayoutInvalidator(self: *Store, wake: ?Wake) void {
+        self.layout_invalidated = wake;
+    }
+
+    pub fn setRemoteFetch(self: *Store, fetch: ?Fetch) void {
+        self.remote_fetch = fetch;
+    }
+
+    /// Normalizes `src` once and remembers the mapping.
+    pub fn keyFor(self: *Store, src: []const u8) !?[]const u8 {
+        const trimmed = std.mem.trim(u8, src, " \t\r\n");
+        if (trimmed.len == 0) return null;
+        if (self.keys.get(trimmed)) |key| return key;
+        const key = (try self.normalize(self.allocator, trimmed)) orelse return null;
+        errdefer self.allocator.free(key);
+        const owned_src = try self.allocator.dupe(u8, trimmed);
+        errdefer self.allocator.free(owned_src);
+        try self.keys.put(self.allocator, owned_src, key);
+        return key;
+    }
+
+    pub fn entryForKey(self: *Store, key: []const u8) ?*Entry {
+        return self.entries.get(key);
+    }
+
+    pub fn hasKey(self: *const Store, key: []const u8) bool {
+        return self.entries.contains(key);
+    }
+
+    pub fn entryForSrc(self: *Store, src: []const u8) ?*Entry {
+        const key = (self.keyFor(src) catch return null) orelse return null;
+        return self.entries.get(key);
+    }
+
+    pub fn statusForSrc(self: *Store, src: []const u8) Status {
+        const key = (self.keyFor(src) catch return .failed) orelse return .failed;
+        return self.statusForKey(key);
+    }
+
+    fn statusForKey(self: *const Store, key: []const u8) Status {
+        if (self.entries.contains(key)) return .ready;
+        if (self.loading.contains(key)) return .loading;
+        if (self.failed.contains(key)) return .failed;
+        return .unknown;
+    }
+
+    /// Requests a source. With a window Io the read/fetch/decode runs as a
+    /// fiber and the result arrives through `on_change`; any other Io performs
+    /// the load inline before returning.
+    pub fn request(self: *Store, src: []const u8, io: Io) Status {
+        const key = self.keyFor(src) catch return .failed;
+        const resolved = key orelse return .failed;
+        if (self.entries.contains(resolved)) return .ready;
+        if (self.loading.contains(resolved)) return .loading;
+        if (self.failed.contains(resolved)) return .failed;
+
+        const owned_key = self.allocator.dupe(u8, resolved) catch return .failed;
+        self.loading.put(self.allocator, owned_key, {}) catch {
+            self.allocator.free(owned_key);
+            return .failed;
+        };
+
+        if (WindowIo.isWindowIo(io)) {
+            self.group_io = io;
+            self.group.concurrent(io, runAsyncLoad, .{ self, owned_key, io }) catch {
+                _ = self.loading.fetchRemove(owned_key);
+                self.allocator.free(owned_key);
+                self.markFailed(resolved);
+                return .failed;
+            };
+            return .loading;
+        }
+
+        const decoded = load(self, self.allocator, resolved, io) catch |err| switch (err) {
+            error.OutOfMemory => {
+                self.failLoading(owned_key);
+                return .failed;
+            },
+            else => {
+                self.failLoading(owned_key);
+                self.markFailed(resolved);
+                return .failed;
+            },
+        };
+        self.finish(owned_key, resolved, decoded);
+        return if (self.entries.contains(resolved)) .ready else .failed;
+    }
+
+    /// Uploads the entry on the terminal runtime when needed and returns the
+    /// kitty image id, or 0 when the terminal cannot render images.
+    pub fn ensureUploaded(self: *Store, entry: *Entry) !u32 {
+        const runtime = self.runtime orelse return 0;
+        if (!runtime.enabled()) return 0;
+        if (entry.uploaded and entry.image_id != 0) return entry.image_id;
+        if (entry.image_id == 0) entry.image_id = runtime.allocId();
+        if (entry.placement_id == 0) entry.placement_id = runtime.allocId();
+        switch (entry.payload) {
+            .png => |bytes| try runtime.transmitPng(entry.image_id, bytes),
+            .rgba => |bytes| try runtime.transmitRgba(entry.image_id, entry.width_px, entry.height_px, bytes),
+        }
+        entry.uploaded = true;
+        return entry.image_id;
+    }
+
+    /// Declares the virtual placement for the rendered `cols x rows` grid. The
+    /// painter calls this before writing placeholder cells; a grid change
+    /// replaces the previous placement.
+    pub fn ensurePlaced(self: *Store, entry: *Entry, cols: usize, rows: usize) !void {
+        const runtime = self.runtime orelse return;
+        if (!runtime.enabled() or entry.image_id == 0) return;
+        const max_cells = kitty.max_grid_index + 1;
+        const wanted_cols = std.math.clamp(cols, 1, max_cells);
+        const wanted_rows = std.math.clamp(rows, 1, max_cells);
+        if (entry.has_placement and entry.placed_cols == wanted_cols and entry.placed_rows == wanted_rows) return;
+        if (entry.has_placement) try runtime.removePlacement(entry.image_id, entry.placement_id);
+        try runtime.placeVirtual(entry.image_id, entry.placement_id, wanted_cols, wanted_rows);
+        entry.has_placement = true;
+        entry.placed_cols = wanted_cols;
+        entry.placed_rows = wanted_rows;
+    }
+
+    /// Intrinsic content size in terminal cells, or null when no runtime can
+    /// render the image (the element then paints its `alt` text).
+    pub fn intrinsicCells(self: *const Store, entry: *const Entry) ?ImageCells {
+        const runtime = self.runtime orelse return null;
+        if (!runtime.enabled()) return null;
+        const cell_width = @max(runtime.cell_width_px, 1);
+        const cell_height = @max(runtime.cell_height_px, 1);
+        const max_cells = kitty.max_grid_index + 1;
+        return .{
+            .width = @min(max_cells, @max(1, (entry.width_px + cell_width - 1) / cell_width)),
+            .height = @min(max_cells, @max(1, (entry.height_px + cell_height - 1) / cell_height)),
+        };
+    }
+
+    /// Drops terminal placements and upload state; the retained payload is
+    /// re-uploaded by the next paint. Used after a terminal clear, a resize that
+    /// invalidates kits, or a protocol change.
+    pub fn invalidateTerminal(self: *Store) void {
+        var iterator = self.entries.valueIterator();
+        while (iterator.next()) |entry_ptr| {
+            const entry = entry_ptr.*;
+            if (self.runtime) |runtime| {
+                if (runtime.enabled() and entry.has_placement) {
+                    runtime.removePlacement(entry.image_id, entry.placement_id) catch {};
+                }
+                if (runtime.enabled() and entry.uploaded) runtime.deleteImage(entry.image_id) catch {};
+            }
+            entry.uploaded = false;
+            entry.has_placement = false;
+            entry.image_id = 0;
+            entry.placement_id = 0;
+            entry.placed_cols = 0;
+            entry.placed_rows = 0;
+        }
+        self.invalidateLayout();
+    }
+
+    /// Cancels in-flight loads, for host shutdown. Completed entries stay
+    /// cached; the store may still start new loads afterwards.
+    pub fn cancelPending(self: *Store) void {
+        const io = self.group_io orelse return;
+        self.group.cancel(io);
+    }
+
+    /// Forgets one source so the next request reads it again (file changes).
+    pub fn invalidateSrc(self: *Store, src: []const u8) void {
+        const key = (self.keyFor(src) catch return) orelse return;
+        if (self.entries.fetchRemove(key)) |kv| {
+            self.destroyEntry(kv.value);
+        }
+        if (self.failed.fetchRemove(key)) |kv| self.allocator.free(kv.key);
+        self.invalidateLayout();
+    }
+
+    fn destroyEntry(self: *Store, entry: *Entry) void {
+        if (self.runtime) |runtime| {
+            if (runtime.enabled()) {
+                if (entry.has_placement) runtime.removePlacement(entry.image_id, entry.placement_id) catch {};
+                if (entry.uploaded) runtime.deleteImage(entry.image_id) catch {};
+            }
+        }
+        switch (entry.payload) {
+            .png => |bytes| self.allocator.free(bytes),
+            .rgba => |bytes| self.allocator.free(bytes),
+        }
+        self.allocator.free(entry.src);
+        self.allocator.destroy(entry);
+    }
+
+    fn clearEntries(self: *Store) void {
+        var iterator = self.entries.valueIterator();
+        while (iterator.next()) |entry_ptr| self.destroyEntry(entry_ptr.*);
+        self.entries.clearRetainingCapacity();
+    }
+
+    fn clearFailed(self: *Store) void {
+        var iterator = self.failed.keyIterator();
+        while (iterator.next()) |key| self.allocator.free(key.*);
+        self.failed.clearRetainingCapacity();
+    }
+
+    fn failLoading(self: *Store, owned_key: []u8) void {
+        _ = self.loading.fetchRemove(owned_key);
+        self.allocator.free(owned_key);
+    }
+
+    fn markFailed(self: *Store, key: []const u8) void {
+        if (self.failed.count() >= 64) return;
+        const copy = self.allocator.dupe(u8, key) catch return;
+        self.failed.put(self.allocator, copy, {}) catch self.allocator.free(copy);
+        self.generation +%= 1;
+        self.invalidateLayout();
+    }
+
+    fn finish(self: *Store, owned_key: []u8, key: []const u8, decoded: decode.Decoded) void {
+        _ = self.loading.fetchRemove(owned_key);
+        const entry = self.allocator.create(Entry) catch {
+            self.allocator.free(owned_key);
+            var owned = decoded;
+            owned.deinit(self.allocator);
+            return;
+        };
+        entry.* = .{
+            .src = self.allocator.dupe(u8, key) catch {
+                self.allocator.destroy(entry);
+                self.allocator.free(owned_key);
+                var owned = decoded;
+                owned.deinit(self.allocator);
+                return;
+            },
+            .width_px = decoded.width,
+            .height_px = decoded.height,
+            .payload = decoded.payload,
+        };
+        self.entries.put(self.allocator, entry.src, entry) catch {
+            self.destroyEntry(entry);
+            self.allocator.free(owned_key);
+            return;
+        };
+        self.allocator.free(owned_key);
+        if (self.runtime) |runtime| {
+            if (runtime.enabled()) {
+                _ = self.ensureUploaded(entry) catch {};
+            }
+        }
+        self.generation +%= 1;
+        if (self.on_change) |wake| wake.notify(wake.context);
+        self.invalidateLayout();
+    }
+
+    fn invalidateLayout(self: *Store) void {
+        if (self.layout_invalidated) |wake| wake.notify(wake.context);
+    }
+
+    fn runAsyncLoad(self: *Store, owned_key: []u8, io: Io) Io.Cancelable!void {
+        const decoded = load(self, self.allocator, owned_key, io) catch |err| switch (err) {
+            error.Canceled => {
+                self.failLoading(owned_key);
+                return error.Canceled;
+            },
+            else => {
+                self.markFailed(owned_key);
+                self.failLoading(owned_key);
+                return;
+            },
+        };
+        self.finish(owned_key, owned_key, decoded);
+    }
+
+    fn load(self: *Store, allocator: Allocator, key: []const u8, io: Io) !decode.Decoded {
+        const bytes = try self.readBytes(allocator, key, io);
+        defer allocator.free(bytes);
+        if (bytes.len == 0) return error.Empty;
+        if (bytes.len > decode.max_file_bytes) return error.ImageTooLarge;
+        return WindowIo.workerCall(io, decodeBytes, .{ allocator, bytes });
+    }
+
+    fn decodeBytes(allocator: Allocator, bytes: []const u8) (Allocator.Error || decode.DecodeError)!decode.Decoded {
+        return decode.decode(allocator, bytes);
+    }
+
+    fn readBytes(self: *Store, allocator: Allocator, key: []const u8, io: Io) ![]u8 {
+        if (std.mem.startsWith(u8, key, "data:")) return decodeDataUrl(allocator, key);
+        if (isRemote(key)) {
+            if (self.remote_fetch) |fetch| {
+                return WindowIo.workerCall(io, callFetch, .{ fetch, allocator, key });
+            }
+            return WindowIo.workerCall(io, httpFetch, .{ allocator, io, key });
+        }
+        const file = try Io.Dir.cwd().readFileAlloc(io, key, allocator, .limited(decode.max_file_bytes));
+        return file;
+    }
+
+    fn callFetch(fetch: Fetch, allocator: Allocator, url: []const u8) anyerror![]u8 {
+        return fetch.fetch(fetch.context, allocator, url);
+    }
+
+    fn httpFetch(allocator: Allocator, io: Io, url: []const u8) anyerror![]u8 {
+        var client: std.http.Client = .{ .allocator = allocator, .io = io };
+        defer client.deinit();
+        const uri = try std.Uri.parse(url);
+        var req = try client.request(.GET, uri, .{
+            .redirect_behavior = .init(3),
+            .headers = .{ .accept_encoding = .omit },
+        });
+        defer req.deinit();
+        try req.sendBodiless();
+        var redirect_buffer: [16 * 1024]u8 = undefined;
+        var response = try req.receiveHead(&redirect_buffer);
+        if (response.head.status.class() != .success) return error.HttpStatus;
+        const reader = response.reader(&.{});
+        return reader.allocRemaining(allocator, .limited(decode.max_file_bytes)) catch |err| switch (err) {
+            error.StreamTooLong => error.ImageTooLarge,
+            error.OutOfMemory => error.OutOfMemory,
+            error.ReadFailed => response.bodyErr() orelse error.ReadFailed,
+        };
+    }
+
+    fn isRemote(key: []const u8) bool {
+        return std.mem.startsWith(u8, key, "http://") or std.mem.startsWith(u8, key, "https://");
+    }
+
+    fn normalize(self: *Store, allocator: Allocator, src: []const u8) !?[]u8 {
+        if (std.mem.startsWith(u8, src, "data:")) return try allocator.dupe(u8, src);
+        if (isRemote(src)) return try allocator.dupe(u8, src);
+        var raw = src;
+        if (std.mem.startsWith(u8, raw, "file://")) {
+            raw = raw["file://".len..];
+            if (std.mem.startsWith(u8, raw, "localhost/")) raw = raw["localhost".len..];
+        } else if (hasScheme(raw)) {
+            return null;
+        }
+        const end = std.mem.indexOfAny(u8, raw, "?#") orelse raw.len;
+        raw = raw[0..end];
+        if (raw.len == 0) return null;
+        const percent_decoded = try percentDecode(allocator, raw);
+        defer allocator.free(percent_decoded);
+        if (percent_decoded.len == 0) return null;
+        if (self.base_path.len == 0 or std.fs.path.isAbsolute(percent_decoded)) {
+            return try std.fs.path.resolve(allocator, &.{percent_decoded});
+        }
+        return try std.fs.path.resolve(allocator, &.{ self.base_path, percent_decoded });
+    }
+};
+
+fn hasScheme(src: []const u8) bool {
+    const colon = std.mem.indexOfScalar(u8, src, ':') orelse return false;
+    if (colon == 0) return false;
+    if (std.mem.indexOfAny(u8, src[0..colon], "/\\") != null) return false;
+    for (src[0..colon], 0..) |ch, index| {
+        if (index == 0) {
+            if (!std.ascii.isAlphabetic(ch)) return false;
+        } else if (!std.ascii.isAlphanumeric(ch) and ch != '+' and ch != '-' and ch != '.') {
+            return false;
+        }
+    }
+    // A single letter followed by a colon is a Windows drive, not a scheme.
+    return colon > 1;
+}
+
+fn percentDecode(allocator: Allocator, text: []const u8) ![]u8 {
+    const output = try allocator.alloc(u8, text.len);
+    errdefer allocator.free(output);
+    var source: usize = 0;
+    var target: usize = 0;
+    while (source < text.len) {
+        if (text[source] == '%' and source + 2 < text.len) {
+            const high = std.fmt.charToDigit(text[source + 1], 16) catch {
+                output[target] = text[source];
+                source += 1;
+                target += 1;
+                continue;
+            };
+            const low = std.fmt.charToDigit(text[source + 2], 16) catch {
+                output[target] = text[source];
+                source += 1;
+                target += 1;
+                continue;
+            };
+            output[target] = (high << 4) | low;
+            source += 3;
+            target += 1;
+            continue;
+        }
+        output[target] = text[source];
+        source += 1;
+        target += 1;
+    }
+    return allocator.realloc(output, target);
+}
+
+fn decodeDataUrl(allocator: Allocator, url: []const u8) ![]u8 {
+    const comma = std.mem.indexOfScalar(u8, url, ',') orelse return error.InvalidDataUrl;
+    const metadata = url["data:".len..comma];
+    const body = url[comma + 1 ..];
+    if (body.len > decode.max_file_bytes) return error.ImageTooLarge;
+    if (std.mem.endsWith(u8, metadata, ";base64")) {
+        const size = std.base64.standard.Decoder.calcSizeForSlice(body) catch return error.InvalidDataUrl;
+        if (size > decode.max_file_bytes) return error.ImageTooLarge;
+        const output = try allocator.alloc(u8, size);
+        errdefer allocator.free(output);
+        std.base64.standard.Decoder.decode(output, body) catch return error.InvalidDataUrl;
+        return output;
+    }
+    return percentDecode(allocator, body);
+}

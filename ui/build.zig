@@ -9,6 +9,8 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const zigimg = b.dependency("zigimg", .{ .target = target, .optimize = optimize });
+    ui.addImport("zigimg", zigimg.module("zigimg"));
 
     const test_module = b.addModule("ui_tests", .{
         .root_source_file = b.path("tests/tests.zig"),

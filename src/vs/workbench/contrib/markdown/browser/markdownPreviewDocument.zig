@@ -49,13 +49,12 @@ pub const LinkHit = struct {
     href: []const u8,
 };
 
-/// One displayable image from the preview's catalog. `image_id` is the kitty
-/// image id the view registered for this file.
+/// One displayable image from the surface image store. `width`/`height` are the
+/// decoded pixel size used to reserve the row grid.
 pub const ImageSpec = struct {
     url: []const u8,
     width: usize,
     height: usize,
-    image_id: u32,
 };
 
 pub const CellSize = struct {
@@ -80,7 +79,6 @@ pub const ImagePlacement = struct {
     col: usize = 0,
     cols: usize,
     rows: usize,
-    image_id: u32,
     url: []const u8 = "",
     alt: []const u8 = "",
 };
@@ -366,7 +364,6 @@ fn appendImageBlock(
         .col = 0,
         .cols = cells.cols,
         .rows = cells.rows,
-        .image_id = spec.image_id,
         .url = image.url,
         .alt = image.alt,
     });
@@ -490,7 +487,6 @@ test "previewDocument: displayable images reserve block rows and placements" {
         .url = "images/shot.png",
         .width = 80,
         .height = 40,
-        .image_id = 7,
     }};
     var document = try build(std.testing.allocator, &content, 40, .{
         .images = &specs,
@@ -500,7 +496,6 @@ test "previewDocument: displayable images reserve block rows and placements" {
 
     try std.testing.expectEqual(@as(usize, 1), document.images.len);
     const placement = document.images[0];
-    try std.testing.expectEqual(@as(u32, 7), placement.image_id);
     try std.testing.expectEqual(@as(usize, 10), placement.cols);
     try std.testing.expectEqual(@as(usize, 3), placement.rows);
     try std.testing.expect(placement.row > 0);

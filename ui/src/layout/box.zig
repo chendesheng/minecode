@@ -30,6 +30,7 @@
 const std = @import("std");
 const css = @import("../style/css.zig");
 const dom = @import("../dom/dom.zig");
+const image_loader = @import("../image/loader.zig");
 const style_mod = @import("../style/style.zig");
 
 pub const Kind = enum {
@@ -97,6 +98,10 @@ pub const LayoutBox = struct {
     /// intrinsic cell size and has no children; without it, an `img` box holds
     /// one synthesized text box for its `alt` attribute.
     image: ?dom.Image = null,
+    /// The loaded source behind `image` when it came from `Node.setSrc`
+    /// instead of `Node.setImage`. The painter uploads it and declares the
+    /// terminal placement for the box's rendered grid.
+    image_entry: ?*image_loader.Entry = null,
     /// Text content for a `.text` box.
     text: ?[]const u8 = null,
     /// Painted line fragments for a `.text` box. Populated by the layout pass
@@ -357,7 +362,13 @@ pub const BoxTree = struct {
             box.style = computed;
             box.text_style = style_mod.TextStyle.fromComputed(computed);
             box.pointer = computed.pointer;
-            box.image = elementImage(node.asElement());
+            if (elementImage(node, node.asElement())) |resolved| {
+                box.image = resolved.image;
+                box.image_entry = resolved.entry;
+            } else {
+                box.image = null;
+                box.image_entry = null;
+            }
             if (self.cell_borders) {
                 box.cell_border = style_mod.borderWidths(computed);
                 box.style.border = .{};
@@ -613,6 +624,7 @@ fn createElementBox(
     paint_delta: style_mod.PaintStyle,
 ) !*LayoutBox {
     const allocator = tree.arena.allocator();
+    const resolved = elementImage(node, element);
     const box = try allocator.create(LayoutBox);
     box.* = .{
         .kind = .element,
@@ -622,7 +634,8 @@ fn createElementBox(
         .text_style = style_mod.TextStyle.fromComputed(computed),
         .pointer = computed.pointer,
         .parent = parent,
-        .image = elementImage(element),
+        .image = if (resolved) |value| value.image else null,
+        .image_entry = if (resolved) |value| value.entry else null,
     };
     if (tree.cell_borders) {
         // Keep the requested border for paint, but take it out of the box model
@@ -634,12 +647,28 @@ fn createElementBox(
     return box;
 }
 
+const ResolvedImage = struct {
+    image: dom.Image,
+    entry: ?*image_loader.Entry = null,
+};
+
 /// The replaced content an element renders, if any. Only `img` is replaced.
-fn elementImage(element: *const dom.Element) ?dom.Image {
+/// Explicit `setImage` payloads win; otherwise the document's image store
+/// resolves the element's `src` key, and the runtime's cell size turns the
+/// decoded pixel size into the intrinsic cell grid.
+fn elementImage(node: *dom.Node, element: *const dom.Element) ?ResolvedImage {
     if (element.tag != .img) return null;
-    const image = element.image orelse return null;
-    if (!image.valid()) return null;
-    return image;
+    if (element.image) |image| {
+        if (!image.valid()) return null;
+        return .{ .image = image };
+    }
+    const key = element.image_key orelse return null;
+    const loaded = node.document.images.entryForKey(key) orelse return null;
+    const cells = node.document.images.intrinsicCells(loaded) orelse return null;
+    return .{
+        .image = .{ .image_id = loaded.image_id, .width = cells.width, .height = cells.height },
+        .entry = loaded,
+    };
 }
 
 fn createTextBox(
