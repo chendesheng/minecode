@@ -1,10 +1,10 @@
-// Port of the Unix subset of
+// Port of the native shell-discovery subset of
 // `src/vs/platform/terminal/node/terminalProfiles.ts`.
 //
 // Reads `/etc/shells`, names profiles by basename, de-duplicates repeated
 // basenames the way upstream does, and picks the configured or system default
-// shell. Windows profile discovery (PowerShell/WSL/Cmder) is not ported: the
-// terminal host reports the platform as unsupported.
+// shell. Windows discovers the installed PowerShell and Command Prompt
+// profiles; WSL, Git Bash and other optional profile sources remain unported.
 
 const std = @import("std");
 const Io = std.Io;
@@ -46,6 +46,49 @@ pub const DetectOptions = struct {
     /// Test hook: replaces the contents of `/etc/shells`.
     shells_contents: ?[]const u8 = null,
 };
+
+pub fn detectProfiles(allocator: Allocator, io: Io, options: DetectOptions) !Profiles {
+    if (terminal.is_windows) return detectWindowsProfiles(allocator, io, options);
+    return detectUnixProfiles(allocator, io, options);
+}
+
+fn detectWindowsProfiles(allocator: Allocator, io: Io, options: DetectOptions) !Profiles {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    var items: std.ArrayList(terminal.ITerminalProfile) = .empty;
+    const root = if (std.c.getenv("windir")) |value| std.mem.span(value) else "C:\\Windows";
+    if (options.include_detected) {
+        const pwsh = try findTerminalExecutable(a, io, "pwsh.exe");
+        const system32 = if (std.c.getenv("PROCESSOR_ARCHITEW6432") != null) "Sysnative" else "System32";
+        const powershell = try std.fs.path.join(a, &.{ root, system32, "WindowsPowerShell", "v1.0", "powershell.exe" });
+        const cmd = try std.fs.path.join(a, &.{ root, system32, "cmd.exe" });
+        const candidates = [_]struct { name: []const u8, path: ?[]const u8 }{
+            .{ .name = "PowerShell", .path = pwsh },
+            .{ .name = "Windows PowerShell", .path = powershell },
+            .{ .name = "Command Prompt", .path = cmd },
+        };
+        for (candidates) |candidate| {
+            const path = candidate.path orelse continue;
+            std.Io.Dir.cwd().access(io, path, .{}) catch continue;
+            var profile = try profileForPath(a, path, candidate.name);
+            profile.is_default = false;
+            try items.append(a, profile);
+        }
+    }
+    var default_index: ?usize = null;
+    if (options.default_profile_name) |name| {
+        for (items.items, 0..) |profile, index| {
+            if (std.mem.eql(u8, profile.profile_name, name)) {
+                default_index = index;
+                break;
+            }
+        }
+    }
+    if (default_index == null and items.items.len > 0) default_index = 0;
+    if (default_index) |index| items.items[index].is_default = true;
+    return .{ .arena = arena, .items = try items.toOwnedSlice(a), .default_index = default_index };
+}
 
 pub fn detectUnixProfiles(
     allocator: Allocator,
@@ -180,7 +223,7 @@ pub fn findTerminalExecutable(allocator: std.mem.Allocator, io: std.Io, name: []
     while (paths.next()) |directory| {
         if (!std.fs.path.isAbsolute(directory)) continue;
         const executable = try std.fs.path.join(allocator, &.{ directory, name });
-        std.Io.Dir.accessAbsolute(io, executable, .{ .execute = true }) catch {
+        std.Io.Dir.accessAbsolute(io, executable, .{ .execute = !terminal.is_windows }) catch {
             allocator.free(executable);
             continue;
         };

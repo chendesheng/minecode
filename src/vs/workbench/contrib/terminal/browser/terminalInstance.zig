@@ -10,6 +10,8 @@
 // templating tests are ported in `test/browser/terminalInstance.test.zig`.
 
 const std = @import("std");
+const builtin = @import("builtin");
+const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const terminal = @import("../../../../platform/terminal/common/terminal.zig");
@@ -30,6 +32,9 @@ pub const Constants = struct {
 pub const Options = struct {
     shell: []const u8,
     args: []const []const u8 = &.{},
+    raw_args: ?[]const u8 = null,
+    window: ?*dispatch.Queue = null,
+    exit_handler: ?ExitHandler = null,
     cwd: ?[]const u8 = null,
     env: []const pty.EnvVar = &.{},
     creation_env: []const pty.EnvVar = &.{},
@@ -50,6 +55,8 @@ pub const Options = struct {
     separator: []const u8 = " - ",
     multi_root: bool = false,
 };
+
+pub const ExitHandler = struct { context: *anyopaque, callback: *const fn (*anyopaque, usize) void };
 
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const CompletionShell = enum { bash, zsh, fish, pwsh };
@@ -79,6 +86,9 @@ pub const TerminalInstance = struct {
     ext_host_id: ?[]const u8 = null,
     shell_path: []const u8 = "",
     shell_args: []const []const u8 = &.{},
+    raw_shell_args: ?[]const u8 = null,
+    ready_task: dispatch.Task = .{},
+    exit_handler: ?ExitHandler = null,
     creation_env: []const pty.EnvVar = &.{},
     hidden_from_user: bool = false,
     cols: u16,
@@ -104,6 +114,7 @@ pub const TerminalInstance = struct {
         var process = try pty.PtyProcess.spawn(allocator, .{
             .executable = options.shell,
             .args = options.args,
+            .raw_args = options.raw_args,
             .cwd = options.cwd,
             .env = options.env,
             .inherit_env = options.inherit_env,
@@ -125,6 +136,7 @@ pub const TerminalInstance = struct {
             .onDidChangeCwd = .init(allocator),
             .launch_storage = .init(allocator),
             .hidden_from_user = options.hidden_from_user,
+            .exit_handler = options.exit_handler,
             .emulator = undefined,
             .cols = options.cols,
             .rows = options.rows,
@@ -145,13 +157,15 @@ pub const TerminalInstance = struct {
         const args = try scratch.alloc([]const u8, options.args.len);
         for (options.args, args) |arg, *target| target.* = try scratch.dupe(u8, arg);
         self.shell_args = args;
+        if (options.raw_args) |raw| self.raw_shell_args = try scratch.dupe(u8, raw);
         const env = try scratch.alloc(pty.EnvVar, options.creation_env.len);
         for (options.creation_env, env) |entry, *target| target.* = .{ .key = try scratch.dupe(u8, entry.key), .value = if (entry.value) |value| try scratch.dupe(u8, value) else null };
         self.creation_env = env;
         if (options.ext_host_id) |host_id| self.ext_host_id = try scratch.dupe(u8, host_id);
         if (options.name) |name| self.static_title = try allocator.dupe(u8, name);
         errdefer if (self.static_title) |value| allocator.free(value);
-        self.shell_type = std.meta.stringToEnum(CompletionShell, std.fs.path.stem(options.shell));
+        const shell_name = std.fs.path.stem(options.shell);
+        self.shell_type = if (std.ascii.eqlIgnoreCase(shell_name, "powershell")) .pwsh else std.meta.stringToEnum(CompletionShell, shell_name);
         self.labels = try TerminalLabelComputer.init(allocator);
         self.labels.title_template = options.title_template;
         self.labels.description_template = options.description_template;
@@ -177,10 +191,20 @@ pub const TerminalInstance = struct {
             },
         });
         if (options.initial_text) |initial| self.emulator.feed(initial);
+        if (comptime builtin.os.tag == .windows) {
+            if (options.window) |window| {
+                self.ready_task = .{ .queue = window, .context = self, .run = dispatchNativeReady, .progress = true };
+                self.process.attachReady(self, nativeReady);
+            }
+        }
         return self;
     }
 
     pub fn deinit(self: *TerminalInstance) void {
+        if (comptime builtin.os.tag == .windows) {
+            self.process.detachReady();
+            self.ready_task.schedule(null);
+        }
         if (self.onDidDispose) |*event| {
             event.fire(self) catch {};
             event.deinit();
@@ -197,6 +221,24 @@ pub const TerminalInstance = struct {
         self.labels.deinit(self.allocator);
         self.freeStrings();
         self.allocator.destroy(self);
+    }
+
+    fn nativeReady(context: *anyopaque) callconv(.c) void {
+        const self: *TerminalInstance = @ptrCast(@alignCast(context));
+        self.ready_task.post();
+    }
+
+    fn dispatchNativeReady(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *TerminalInstance = @ptrCast(@alignCast(context));
+        const changed = self.feedOutput() catch false;
+        if (self.process.waitForExit(0) and self.exit == null) {
+            const handler = self.exit_handler;
+            const id = self.id;
+            self.onProcessExit();
+            if (handler) |callback| callback.callback(callback.context, id);
+            return true;
+        }
+        return changed;
     }
 
     fn freeStrings(self: *TerminalInstance) void {
@@ -337,7 +379,7 @@ pub const TerminalInstance = struct {
     }
 
     pub fn isRunning(self: *const TerminalInstance) bool {
-        return self.exit == null and self.process.fd() != null;
+        return self.exit == null and self.process.isRunning();
     }
 
     fn hostWrite(context: *anyopaque, data: []const u8) void {

@@ -114,7 +114,7 @@ pub const MainThreadTerminalService = struct {
                 const values = try arena.alloc([]const u8, command_args.array.items.len);
                 for (command_args.array.items, values) |value, *target| target.* = string(value) orelse return error.InvalidArguments;
                 shell_args = values;
-            } else if (command_args == .string) return error.UnsupportedShellArgs;
+            } else if (command_args == .string and !terminal.is_windows) return error.UnsupportedShellArgs;
             const cwd_value = field(config, "cwd");
             const cwd = string(cwd_value) orelse if (cwd_value == .object) try std_uri.fsPath(try std.Uri.parse(try std_uri.encodedResourceFromJson(arena, cwd_value)), arena) else null;
             const env_value = field(config, "env");
@@ -131,6 +131,7 @@ pub const MainThreadTerminalService = struct {
                 .name = string(field(config, "name")),
                 .shell = string(field(config, "shellPath")),
                 .args = shell_args,
+                .raw_args = string(command_args),
                 .cwd = cwd,
                 .env = env.items,
                 .strict_env = boolean(field(config, "strictEnv")) orelse false,
@@ -234,7 +235,7 @@ pub const MainThreadTerminalService = struct {
             try config.put(a, "executable", .{ .string = instance.shell_path });
             var args = std.json.Array.init(a);
             for (instance.shell_args) |value| try args.append(.{ .string = value });
-            try config.put(a, "args", .{ .array = args });
+            try config.put(a, "args", if (instance.raw_shell_args) |raw| .{ .string = raw } else .{ .array = args });
             if (instance.initial_cwd) |cwd| try config.put(a, "cwd", .{ .string = cwd });
             var env: std.json.ObjectMap = .empty;
             for (instance.creation_env) |entry| try env.put(a, entry.key, if (entry.value) |value| .{ .string = value } else .null);

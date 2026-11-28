@@ -33,6 +33,8 @@ const EnvironmentVariableService = @import("../common/environmentVariableService
 
 pub const Options = struct {
     workspace_root: ?[]const u8 = null,
+    window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
+    exit_handler: ?instance_mod.ExitHandler = null,
     configuration: ?*ConfigurationService = null,
     colors: emulator.Colors = .{},
     multi_root: bool = false,
@@ -47,6 +49,7 @@ pub const LaunchConfig = struct {
     name: ?[]const u8 = null,
     shell: ?[]const u8 = null,
     args: ?[]const []const u8 = null,
+    raw_args: ?[]const u8 = null,
     cwd: ?[]const u8 = null,
     env: []const pty.EnvVar = &.{},
     strict_env: bool = false,
@@ -76,7 +79,7 @@ pub const TerminalService = struct {
         var config_arena = std.heap.ArenaAllocator.init(allocator);
         errdefer config_arena.deinit();
         const config = try cloneConfig(config_arena.allocator(), configuration_mod.Config.load(options.configuration));
-        var profiles = try profiles_mod.detectUnixProfiles(allocator, io, .{
+        var profiles = try profiles_mod.detectProfiles(allocator, io, .{
             .default_profile_name = config.default_profile_name,
             .shell_env = shell_env,
         });
@@ -306,7 +309,7 @@ pub const TerminalService = struct {
         const scratch = arena.allocator();
 
         const custom_shell = if (extension) |config| config.shell else null;
-        const shell = if (custom_shell) |value| try resolveExecutable(scratch, self.io, value) else if (profile) |value| value.path else shellFromEnvironment() orelse "/bin/sh";
+        const shell = if (custom_shell) |value| try resolveExecutable(scratch, self.io, value) else if (profile) |value| value.path else shellFromEnvironment() orelse (if (terminal.is_windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh");
         const default_args = if (custom_shell != null) profiles_mod.defaultArgs(shell) else if (profile) |value| value.args else &.{};
         const args = if (extension) |config| config.args orelse default_args else default_args;
         const process_name = profiles_common.shellName(shell);
@@ -326,6 +329,9 @@ pub const TerminalService = struct {
         const instance = try TerminalInstance.create(self.allocator, self.io, self.next_id, .{
             .shell = shell,
             .args = args,
+            .raw_args = if (extension) |config| config.raw_args else null,
+            .window = self.options.window,
+            .exit_handler = self.options.exit_handler,
             .cwd = cwd,
             .env = env.items,
             .creation_env = if (extension) |config| config.env else &.{},
@@ -479,14 +485,17 @@ fn resolveExecutable(a: Allocator, io: Io, name: []const u8) ![]const u8 {
     var dirs = std.mem.splitScalar(u8, path, std.fs.path.delimiter);
     while (dirs.next()) |dir| {
         const candidate = try std.fs.path.join(a, &.{ dir, name });
-        std.Io.Dir.cwd().access(io, candidate, .{}) catch continue;
-        return candidate;
+        if (std.Io.Dir.cwd().access(io, candidate, .{})) |_| return candidate else |_| {}
+        if (terminal.is_windows and std.fs.path.extension(name).len == 0) {
+            const executable = try std.fmt.allocPrint(a, "{s}.exe", .{candidate});
+            if (std.Io.Dir.cwd().access(io, executable, .{})) |_| return executable else |_| {}
+        }
     }
     return error.TerminalShellNotFound;
 }
 
 fn shellFromEnvironment() ?[]const u8 {
-    const raw = std.c.getenv("SHELL") orelse return null;
+    const raw = std.c.getenv(if (terminal.is_windows) "COMSPEC" else "SHELL") orelse return null;
     return std.mem.span(raw);
 }
 
