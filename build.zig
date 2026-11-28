@@ -40,6 +40,8 @@ pub fn build(b: *std.Build) void {
     const onig_static = b.option(bool, "onig-static", "Compile and statically link the vendored Oniguruma sources") orelse
         (onig_paths.include_dir == null and onig_paths.lib_dir == null);
 
+    const gallery_test_step = setupGalleryQualification(b, target, optimize);
+
     if (!watcher_only) {
         const onig = onigModule(b, target, optimize, onig_paths, onig_static);
 
@@ -116,11 +118,45 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        setupTests(b, target, optimize, onig, vscode_textmate, ui, markdown, vscode_syntax, ghostty_vt, onig_paths, onig_static);
+        setupTests(b, target, optimize, onig, vscode_textmate, ui, markdown, vscode_syntax, ghostty_vt, onig_paths, onig_static, gallery_test_step);
     }
 
     setupWatcherTests(b, target, optimize);
     setupExtensionHost(b, gallery_extensions);
+}
+
+// Keep public-registry downloads out of the deterministic local suites.
+fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Step {
+    const capture = b.addExecutable(.{
+        .name = "gallery-qualification-lock",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/gallery_qualification.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+            .link_libc = true,
+        }),
+    });
+    const run_capture = b.addRunArtifact(capture);
+    run_capture.stdio = .inherit;
+    b.step("capture-gallery-lock", "Resolve the frozen gallery targets and emit their package lock").dependOn(&run_capture.step);
+
+    const filter = b.option([]const u8, "gallery-install-filter", "Filter downloaded gallery installation tests") orelse "Gallery install:";
+    const tests = b.addTest(.{
+        .name = "gallery_qualification_tests",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/gallery_qualification_tests.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .filters = &.{filter},
+    });
+    const run_tests = std.Build.Step.Run.create(b, "run gallery installation tests");
+    run_tests.addArtifactArg(tests);
+    run_tests.stdio = .inherit;
+    const step = b.step("test-gallery-extensions", "Run real Open VSX package qualification tests");
+    step.dependOn(&run_tests.step);
+    return step;
 }
 
 const catalog_path = "share/minecode/extensions";
@@ -816,7 +852,7 @@ fn createTestRootModule(
     return module;
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, ghostty_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool) void {
+fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, ghostty_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step) void {
     const test_step = b.step("test", "Run all tests");
     const bench_file = b.option(
         []const u8,
@@ -996,6 +1032,20 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     } else b.addRunArtifact(e2e_tests);
     const e2e_test_step = b.step("test-e2e", "Run the extension-host interop tests");
     e2e_test_step.dependOn(&run_e2e_tests.step);
+
+    // Reuse the same workbench and pinned extension-host integration harness
+    // without adding network-dependent tests to the ordinary E2E suite.
+    const gallery_workflows = b.addTest(.{
+        .name = "gallery_workflow_tests",
+        .root_module = e2e_tests.root_module,
+        .filters = &.{b.option([]const u8, "gallery-workflow-filter", "Filter downloaded gallery workflow tests") orelse "Gallery workflow:"},
+    });
+    const run_gallery_workflows = std.Build.Step.Run.create(b, "run gallery workflow tests");
+    run_gallery_workflows.addArtifactArg(gallery_workflows);
+    run_gallery_workflows.stdio = .inherit;
+    // The declarative tests need the normal built-in catalog.
+    run_gallery_workflows.step.dependOn(b.getInstallStep());
+    gallery_test_step.dependOn(&run_gallery_workflows.step);
 
     const markdown_tests = b.addTest(.{
         .name = "markdown_tests",
