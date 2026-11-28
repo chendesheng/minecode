@@ -23,13 +23,18 @@ exports.activate = context => {
     controller.items.add(suite);
     const profile = controller.createRunProfile('Run fixture', vscode.TestRunProfileKind.Run, request => {
         const run = controller.createTestRun(request, 'Fixture test run');
-        run.enqueued(passed);
-        run.started(passed);
-        run.passed(passed, 4);
-        run.started(failed);
-        const message = new vscode.TestMessage('fixture assertion failed');
-        message.location = new vscode.Location(uri, failed.range);
-        run.failed(failed, message, 9);
+        const includes = item => !request.include || request.include.includes(suite) || request.include.includes(item);
+        if (includes(passed)) {
+            run.enqueued(passed);
+            run.started(passed);
+            run.passed(passed, 4);
+        }
+        if (includes(failed)) {
+            run.started(failed);
+            const message = new vscode.TestMessage('fixture assertion failed');
+            message.location = new vscode.Location(uri, failed.range);
+            run.failed(failed, message, 9);
+        }
         run.appendOutput('fixture test output\r\n');
         run.appendOutput(Uint8Array.of(0, 255, 65));
         run.end();

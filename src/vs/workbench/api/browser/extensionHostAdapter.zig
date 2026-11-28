@@ -6906,6 +6906,22 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(states.failed, run.items.get("fixture-testing\x00suite\x00fail").?.computed);
             try std.testing.expect(std.mem.indexOf(u8, run.tasks.items[0].output.items, "fixture test output") != null);
             try std.testing.expect(std.mem.indexOf(u8, run.tasks.items[0].output.items, &.{ 0, 255, 65 }) != null);
+            const testing_view = wb.testing_contribution.view;
+            try std.testing.expectEqual(@as(usize, 4), testing_view.tree.count());
+            try std.testing.expect(try wb.showActivityById("workbench.view.extension.test"));
+            try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.view.testing"));
+            try wb.commands.execute("testing.reRunFailedFromLastRun");
+            const rerun_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < rerun_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (testing_service.results.runs.count() == 2 and testing_service.results.runs.values()[1].completed_at != null) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqual(@as(usize, 2), testing_service.results.runs.count());
+            const rerun = testing_service.results.runs.values()[1];
+            try std.testing.expect(rerun.completed_at != null);
+            try std.testing.expectEqual(states.failed, rerun.items.get("fixture-testing\x00suite\x00fail").?.computed);
+            try std.testing.expect(rerun.items.get("fixture-testing\x00suite\x00pass") == null);
         }
 
         test "Extensions: task API fetches providers and executes a real native process with lifecycle events" {

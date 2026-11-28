@@ -21,6 +21,8 @@ pub const TestService = struct {
     controllers: std.StringArrayHashMapUnmanaged(Controller) = .empty,
     on_did_change: Emitter(void),
     host: ?Host = null,
+    run_requests: std.Io.Group = .init,
+    run_window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
 
     pub const Host = struct {
         context: *anyopaque,
@@ -46,6 +48,7 @@ pub const TestService = struct {
     }
 
     pub fn deinit(self: *TestService) void {
+        self.cancelScheduledRuns();
         for (self.controllers.values()) |*controller| controller.arena.deinit();
         self.controllers.deinit(self.allocator);
         self.on_did_change.deinit();
@@ -90,6 +93,7 @@ pub const TestService = struct {
     }
 
     pub fn detachHost(self: *TestService) void {
+        self.cancelScheduledRuns();
         self.host = null;
         while (self.controllers.count() > 0) unregisterController(self, self.controllers.keys()[self.controllers.count() - 1]);
     }
@@ -99,6 +103,36 @@ pub const TestService = struct {
         if (!self.controllers.contains(controller)) return error.UnknownTestController;
         try self.collection.publishDiff(controller, diff);
     }
+
+    fn cancelScheduledRuns(self: *TestService) void {
+        if (self.run_window) |window| self.run_requests.cancel(window.io);
+        self.run_window = null;
+    }
+
+    pub fn scheduleRun(self: *TestService, window: *@import("../../../../base/common/windowDispatch.zig").Queue, value: Value) !void {
+        const request = try self.allocator.create(RunRequest);
+        errdefer self.allocator.destroy(request);
+        request.* = .{ .owner = self, .arena = .init(self.allocator), .value = undefined };
+        errdefer request.arena.deinit();
+        request.value = try types.clone(request.arena.allocator(), value);
+        self.run_window = window;
+        try self.run_requests.concurrent(window.io, RunRequest.run, .{request});
+    }
+
+    const RunRequest = struct {
+        owner: *TestService,
+        arena: std.heap.ArenaAllocator,
+        value: Value,
+        fn run(self: *RunRequest) void {
+            defer {
+                self.arena.deinit();
+                self.owner.allocator.destroy(self);
+            }
+            _ = self.owner.runResolvedTests(self.arena.allocator(), self.value) catch |err| {
+                if (err != error.Canceled) std.log.scoped(.testing).warn("Test run failed: {s}", .{@errorName(err)});
+            };
+        }
+    };
 
     pub fn runResolvedTests(self: *TestService, arena: Allocator, request: Value) !*LiveTestResult {
         const host = self.host orelse return error.ExtensionHostUnavailable;

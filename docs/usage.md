@@ -57,6 +57,15 @@ or migrated. Explicit overrides can still select a different directory.
 `--logsPath` overrides the log directory. `--extensions-dir` also controls
 which declarative extensions and themes are scanned at startup.
 
+## Extension tests
+
+When an enabled extension registers a test controller, Testing appears in the
+activity bar. Expand Test Explorer to see discovered tests and their live run
+states. Run All Tests starts the default run profiles; Space runs the selected
+test, and Enter opens its source when available. The command palette also
+provides **Test: Rerun Failed Tests from Last Run**. The result details panel,
+coverage rendering and editor gutter actions are not yet available.
+
 ## Install layout
 
 Tagged releases publish archives for Linux (x86_64 and aarch64 musl), macOS

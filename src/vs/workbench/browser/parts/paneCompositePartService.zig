@@ -29,6 +29,8 @@ pub const PaneCompositePartService = struct {
         defer part.allocator.free(containers);
         views.sortByOrder(containers);
         for (containers) |container| {
+            // Lazy sidebar containers are mounted when their first view becomes available.
+            if (part.location == .sidebar and container.hide_if_empty) continue;
             try part.addPaneComposite(.{
                 .id = container.id,
                 .name = container.title,

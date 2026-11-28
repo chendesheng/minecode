@@ -389,6 +389,16 @@ CustomExecution. Workspace task configuration, problem matchers, dependency
 graphs, shell-execution API events and editor-area profile placement remain
 unported.
 
+MainThreadTesting connects extension controllers to the window's shared test
+collection, profile service and result service. The Testing contribution
+mounts a Test Explorer pane through the same view registry and pane container
+as other contributions; collection/result events update its tree and context
+keys. The native host opens source locations using the shared URI and UTF-16
+range conversion. Run and failed-rerun actions use the test service's owned
+asynchronous requests. Results contain test/task messages and actual output;
+a results panel, editor decorations, coverage and persistent results remain
+unported.
+
 The bundle must come from the **pinned VS Code 1.147.0** tree (commit
 `e31c2e5`): the Zig workbench's generated RPC actor table only matches that
 version, and a mismatch makes every handshake call land on the wrong actor.
