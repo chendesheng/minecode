@@ -1,0 +1,61 @@
+{
+  "case": "vim_buffer_next",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 1,
+  "width": 80,
+  "height": 24,
+  "seed": {
+    "buffers": [
+      {
+        "name": "a.txt",
+        "text": "alpha",
+        "cursor": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "b.txt",
+        "text": "beta",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ],
+    "active": 1
+  },
+  "keys": [
+    ":",
+    "b",
+    "n",
+    "<CR>",
+    "i",
+    "X",
+    "<Esc>"
+  ],
+  "states": [
+    {
+      "active_file": "a.txt",
+      "active_text": "Xalpha",
+      "active_cursor": [
+        1,
+        1
+      ],
+      "buffers": [
+        {
+          "name": "a.txt",
+          "text": "Xalpha"
+        },
+        {
+          "name": "b.txt",
+          "text": "beta"
+        }
+      ],
+      "windows": 1,
+      "active_window": 0
+    }
+  ]
+}

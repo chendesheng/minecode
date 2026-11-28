@@ -18,9 +18,16 @@ scripts/oracle/record_nvim.py --all
 scripts/oracle/record_nvim.py --check --all
 ```
 
-The corpus covers ASCII documents, a single seeded cursor, and final
+The main corpus covers ASCII documents, a single seeded cursor, and final
 `normal`/`insert`/`replace` modes. Each cassette records `height` (the visible
 text rows; the recorder sizes the Neovim window to it) and the viewport
 `scroll.top_line`/`scroll.left`. The replay asserts text, mode, cursor and
 scroll. Visual selections are not a recorded final mode; register contents are
 checked through their resulting text rather than as raw register state.
+
+`windows/` contains multi-buffer/split cases. These seed several named files,
+replay through the terminal workbench, and assert the active document, every
+buffer's text, the group count and the active group. They run as part of the
+full `zig build test` suite and have a focused `zig build
+test-window-cassettes` lane (the per-engine oracle lanes replay only the main
+corpus). They are recorded by the same `record_nvim.py --all` invocation.

@@ -70,8 +70,8 @@ python3 scripts/oracle/generate_cassette_index.py --check
 The index check validates the Git index as well as the directory, so it rejects
 case aliases even if a case-insensitive checkout hides one of them.
 
-The corpus is a curated set plus generated coverage variants (343 Vim and 207
-Helix cassettes). `zig build test-oracle-helix` and
+The main corpus is a curated set plus generated coverage variants (343 Vim
+and 207 Helix cassettes). `zig build test-oracle-helix` and
 `zig build test-oracle-vim` run the per-engine lanes; `zig build test-oracle`
 runs both. The replay asserts every recorded field: text, mode, selection
 count, the raw anchor/head `selections` ranges, the cursor set and the viewport
@@ -82,6 +82,17 @@ ranges. The Neovim recorder sizes its window from `height`/`width` and captures
 `winsaveview()` after a redraw; the Helix recorder sizes its inner viewport
 from `height`. Both lanes are green (343 Vim and 207 Helix) and gate CI in
 their own jobs. Cases are not removed or weakened to make either lane green.
+
+Each lane also has three `windows/` cases for multiple splits and buffer
+switches. A window case seeds named buffers and an active index, then records
+the active file/text/cursor, all buffer texts, and the window/view count and
+active window. `vimWindowCassette.test.zig` and `helixWindowCassette.test.zig`
+replay them through the terminal workbench with the real extension active.
+`zig build test-window-cassettes` runs just this lane (also part of the full
+`zig build test` suite); the editor-level oracle lanes replay only the main
+corpus. The recorders write them under `windows/`; the Vim recorder sizes the
+Neovim window and opens the seed files, while the Helix recorder switches the
+seeded view to the requested active buffer before feeding keys.
 
 ## CI cost and limits
 

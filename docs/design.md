@@ -265,8 +265,11 @@ zig build test-oracle
 See [scripts/oracle/README.md](../scripts/oracle/README.md). Both recorders
 capture the visible text height and the viewport top-left
 (`scroll.top_line`/`scroll.left`), and replay asserts them alongside text,
-mode, selections and cursors. The Helix pin is coupled to its patch and the
-committed cassettes; bump them together.
+mode, selections and cursors. Each lane also has a `windows/` corpus for
+multiple splits and buffer switches; those cases seed named buffers and assert
+the active document, all buffer texts, the group/view count and the active
+group through the real terminal workbench. The Helix pin is coupled to its
+patch and the committed cassettes; bump them together.
 
 Native and cross builds use the `third_party/oniguruma` git submodule by default,
 pinned to Oniguruma **6.9.10** at commit
