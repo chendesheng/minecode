@@ -21,6 +21,17 @@ pub fn forScope(grammars: []const Grammar, scope: []const u8) ?Grammar {
     return null;
 }
 
+/// TMGrammarFactory sets the language-to-scope map in declaration order;
+/// a later definition (normally the user-installed grammar) replaces it.
+pub fn forLanguage(grammars: []const Grammar, language: []const u8) ?Grammar {
+    if (language.len == 0) return null;
+    var it = std.mem.reverseIterator(grammars);
+    while (it.next()) |grammar| {
+        if (std.mem.eql(u8, grammar.language, language)) return grammar;
+    }
+    return null;
+}
+
 /// TMGrammarFactory collects injections for each successive dot-separated
 /// prefix of the target scope, retaining declaration order within each prefix.
 pub fn resolveInjections(allocator: std.mem.Allocator, grammars: []Grammar) !void {
@@ -40,4 +51,15 @@ pub fn resolveInjections(allocator: std.mem.Allocator, grammars: []Grammar) !voi
         }
         target.injections = try scopes.toOwnedSlice(allocator);
     }
+}
+
+test "TMGrammarFactory: later language grammar definition replaces earlier scope" {
+    const definitions = [_]Grammar{
+        .{ .root = "builtin", .language = "python", .scope = "source.python", .path = "builtin.json", .location = "builtin/builtin.json", .inject_to = &.{} },
+        .{ .root = "user", .language = "python", .scope = "source.user-python", .path = "user.json", .location = "user/user.json", .inject_to = &.{} },
+        .{ .root = "user", .language = "", .scope = "source.python.injection", .path = "inject.json", .location = "user/inject.json", .inject_to = &.{} },
+    };
+    try std.testing.expectEqualStrings("source.user-python", forLanguage(&definitions, "python").?.scope);
+    try std.testing.expectEqualStrings("source.python", forScope(&definitions, "source.python").?.scope);
+    try std.testing.expect(forLanguage(&definitions, "") == null);
 }
