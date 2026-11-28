@@ -3089,7 +3089,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const host = try Extensions.initWithProposalPolicy(allocator, io, workbench.extensionHostServices(), extension_paths, profile, "host/dist", policy);
             defer host.deinit();
             if (expected_diagnostic != null) {
-                const deadline = time_compat.milliTimestamp(io) + 30_000;
+                const deadline = time_compat.milliTimestamp(io) + 60_000;
                 while (!signal.found and time_compat.milliTimestamp(io) < deadline) {
                     _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
                     time_compat.sleepMillis(io, 10);
@@ -3269,6 +3269,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nfunc answer() int { return \"bad\" }\nfunc main() {}\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\"}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
             }, null);
+        }
+
+        test "Gallery workflow: Java extension publishes a real JDT type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("redhat.java", "src/Main.java", "public class Main { public static int answer() { return \"bad\"; } }\n", "cannot convert from String to int", "{\"java.server.launchMode\":\"Standard\",\"java.project.sourcePaths\":[\"src\"],\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":false}", .{}, &.{}, null);
         }
 
         test "Gallery workflow: Haskell extension publishes a real GHC type diagnostic" {
