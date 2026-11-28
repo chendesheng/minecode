@@ -3637,6 +3637,93 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyGoTests);
         }
 
+        fn verifyGoLocalWorkspace(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            const position = try gallerySymbolPosition(model, 28, "onMainValue");
+            try expectGalleryHover(wb, position, "onMainValue");
+            // Actual project loading is asynchronous even after providers
+            // are registered. Retry a real navigation request until ready.
+            const navigation_deadline = time_compat.milliTimestamp(io) + 90_000;
+            var navigated = false;
+            while (time_compat.milliTimestamp(io) < navigation_deadline) {
+                try editor.setCursorPosition(position);
+                try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+                try waitNavigation(wb);
+                const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
+                defer a.free(key);
+                if (std.mem.endsWith(u8, key, "/loop.go")) {
+                    navigated = true;
+                    break;
+                }
+                try wb.openPath(editor.path);
+                if (wb.quick_access.isOpen()) wb.quick_access.inputService().hide();
+                const retry = time_compat.milliTimestamp(io) + 1000;
+                while (time_compat.milliTimestamp(io) < retry) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+            }
+            try std.testing.expect(navigated);
+            try wb.openPath(editor.path);
+            const service = &wb.testing_service;
+            const view = wb.testing_contribution.view;
+            var selected: ?[]u8 = null;
+            defer if (selected) |id| a.free(id);
+            var opened = false;
+            const discovery_deadline = time_compat.milliTimestamp(io) + 120_000;
+            while (time_compat.milliTimestamp(io) < discovery_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!opened and service.controllers.count() > 0) {
+                    opened = try wb.showActivityById("workbench.view.extension.test");
+                    if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                if (service.refreshing_count == 0) for (service.collection.items.values()) |item| {
+                    if (selected == null and std.mem.eql(u8, item.label, "TestWindowActiveFollowsFocus")) selected = try a.dupe(u8, item.id);
+                };
+                if (opened and selected != null and service.profiles.profiles.items.len > 0) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (selected == null) {
+                std.log.warn("mygo test discovery: {d} controllers, {d} items, {d} profiles", .{ service.controllers.count(), service.collection.items.count(), service.profiles.profiles.items.len });
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "golang.go") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    if (channel.model.content.len > 0) std.log.warn("Go output ({s}): {s}", .{ channel.descriptor.id, channel.model.content[channel.model.content.len -| 16384..] });
+                }
+                return error.MyGoTestMissing;
+            }
+            try std.testing.expect(opened);
+            const test_id = @import("../../contrib/testing/common/testId.zig");
+            var parent = test_id.parent(selected.?);
+            while (parent) |id| : (parent = test_id.parent(id)) {
+                if (view.projection.nodes.get(id)) |node| _ = try view.tree.setCollapsed(node, false, false);
+            }
+            const element = view.projection.nodes.get(selected.?) orelse return error.MyGoTestMissing;
+            view.tree.view.setSelectionNode(try view.tree.model.getNode(element));
+            try std.testing.expectEqualStrings(selected.?, view.tree.view.selectedElement().?.id);
+            try view.runAction("testing.runSelected");
+            const run_deadline = time_compat.milliTimestamp(io) + 180_000;
+            while (time_compat.milliTimestamp(io) < run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() > 0 and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            if (service.results.stateById(selected.?) != .passed) for (service.results.runs.values()) |run| {
+                for (run.tasks.items) |task| std.log.warn("mygo test output: {s}", .{task.output.items});
+            };
+            try std.testing.expectEqual(State.passed, service.results.stateById(selected.?));
+        }
+
+        test "Go local workspace: mygo navigation and Testing Explorer" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const path = std.c.getenv("MINECODE_MYGO_WORKSPACE") orelse return error.SkipZigTest;
+            try verifyGalleryWorkflowInWorkspace("golang.Go", "active_test.go", "", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.testExplorer.enable\":true}", .{}, &.{}, verifyGoLocalWorkspace, &.{}, null, std.mem.span(path));
+        }
+
         fn prepareComposerWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
             const source = std.c.getenv("MINECODE_GALLERY_COMPOSER_PHAR") orelse return error.MissingComposerPhar;
             const bytes = try std.Io.Dir.cwd().readFileAlloc(io, std.mem.span(source), a, .limited(8 * 1024 * 1024));
@@ -4050,13 +4137,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "Probe.sln", "--ignore-failed-sources" });
         }
 
-        fn csharpPosition(model: *@import("../../../editor/common/model/textModel.zig").TextModel, line: usize, word: []const u8) !Position {
+        fn gallerySymbolPosition(model: *@import("../../../editor/common/model/textModel.zig").TextModel, line: usize, word: []const u8) !Position {
             const text = try model.borrowLineContent(line);
-            const index = std.mem.indexOf(u8, text, word) orelse return error.CSharpFixtureSymbolMissing;
+            const index = std.mem.indexOf(u8, text, word) orelse return error.GalleryFixtureSymbolMissing;
             return Position.init(line, index + 1);
         }
 
-        fn expectCSharpHover(wb: *terminal_window_type, position: Position, expected: []const u8) !void {
+        fn expectGalleryHover(wb: *terminal_window_type, position: Position, expected: []const u8) !void {
             const io = std.testing.io;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
@@ -4071,8 +4158,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try wb.commands.execute("editor.action.showHover");
             const hover = editor.getInstantiatedContribution(HoverController).?;
             defer hover.hideContentHover();
-            // Roslyn can register providers before its background design-time
-            // build completes. A hover issued during that interval may finish
+            // Language servers can register providers before their background
+            // project load completes. A hover issued during that interval may finish
             // with no result; issue a fresh user-equivalent request in the test.
             var next_attempt = time_compat.milliTimestamp(io) + 5_000;
             while (time_compat.milliTimestamp(io) < deadline) {
@@ -4087,18 +4174,18 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
                 time_compat.sleepMillis(io, 10);
             }
-            std.log.warn("C# hover for {s} at {d}:{d} was unavailable", .{ expected, position.lineNumber, position.column });
-            return error.CSharpHoverMissing;
+            std.log.warn("Gallery hover for {s} at {d}:{d} was unavailable", .{ expected, position.lineNumber, position.column });
+            return error.GalleryHoverMissing;
         }
 
-        fn expectCSharpDefinition(wb: *terminal_window_type, position: Position, expected_file: []const u8) !void {
+        fn expectGalleryDefinition(wb: *terminal_window_type, position: Position, expected_file: []const u8) !void {
             const a = std.testing.allocator;
             try wb.activeTab().?.editor.setCursorPosition(position);
             try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
             try waitNavigation(wb);
             const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
             defer a.free(key);
-            if (!std.mem.endsWith(u8, key, expected_file)) std.log.warn("C# definition resolved to {s}, expected {s}", .{ key, expected_file });
+            if (!std.mem.endsWith(u8, key, expected_file)) std.log.warn("Gallery definition resolved to {s}, expected {s}", .{ key, expected_file });
             try std.testing.expect(std.mem.endsWith(u8, key, expected_file));
         }
 
@@ -4108,7 +4195,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
             const features = wb.language_features.?;
-            try expectCSharpHover(wb, try csharpPosition(model, 4, "Twice"), "Twice");
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 4, "Twice"), "Twice");
             const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
             const inlay = editor.getInstantiatedContribution(InlayController) orelse return error.CSharpInlayContributionMissing;
             const semantic_deadline = time_compat.milliTimestamp(io) + 15_000;
@@ -4138,7 +4225,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             };
             var probe: CompletionProbe = .{};
             const providers = try features.completion_provider.ordered(a, model, false);
-            const start = try csharpPosition(model, 5, "Twi");
+            const start = try gallerySymbolPosition(model, 5, "Twi");
             var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
             for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
                 pending = try request(provider.context, a, model, Position.init(start.lineNumber, start.column + 3), .{}, .None);
@@ -4154,7 +4241,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(probe.complete and probe.found);
             // Signature help is consumed by the actual parameter-hints widget.
-            try editor.setCursorPosition(try csharpPosition(model, 4, "21"));
+            try editor.setCursorPosition(try gallerySymbolPosition(model, 4, "21"));
             try wb.commands.execute("editor.action.triggerParameterHints");
             const ParameterHintsController = @import("../../../editor/contrib/parameterHints/browser/parameterHints.zig").ParameterHintsController;
             const hints = editor.getInstantiatedContribution(ParameterHintsController).?;
@@ -4166,14 +4253,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const signature = (hints.model.hints() orelse return error.CSharpSignatureMissing).signatures[0].label;
             try std.testing.expect(std.mem.indexOf(u8, signature, "Twice") != null and std.mem.indexOf(u8, signature, "int value") != null);
             try wb.commands.execute("closeParameterHints");
-            try expectCSharpDefinition(wb, try csharpPosition(model, 4, "Twice"), "/Library/MathTools.cs");
+            try expectGalleryDefinition(wb, try gallerySymbolPosition(model, 4, "Twice"), "/Library/MathTools.cs");
             const library = wb.activeTab().?.editor;
             // Roslyn's actual reference CodeLens executes the public
             // vscode.executeReferenceProvider and editor.action.showReferences
             // commands, not an editor-only shortcut.
             const Lens = @import("../../../editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
             const lens = library.getContribution(Lens) orelse return error.CSharpCodeLensMissing;
-            try library.setCursorPosition(try csharpPosition(library.model, 3, "Twice"));
+            try library.setCursorPosition(try gallerySymbolPosition(library.model, 3, "Twice"));
             const lens_deadline = time_compat.milliTimestamp(io) + 30_000;
             const lens_picker = wb.quick_access.inputService().pickerRef();
             var selected_lens = false;
@@ -4234,7 +4321,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 break;
             };
             try std.testing.expectEqual(editor, wb.activeTab().?.editor);
-            try editor.setCursorPosition(try csharpPosition(model, 4, "Twice"));
+            try editor.setCursorPosition(try gallerySymbolPosition(model, 4, "Twice"));
             try wb.commands.execute("editor.action.rename");
             const RenameController = @import("../../../editor/contrib/rename/browser/rename.zig").RenameController;
             const rename = editor.getInstantiatedContribution(RenameController).?;
@@ -4262,7 +4349,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(io, 10);
             }
             try std.testing.expect(std.mem.startsWith(u8, try model.borrowLineContent(3), "    public static int"));
-            try editor.setCursorPosition(try csharpPosition(model, 6, "Concat"));
+            try editor.setCursorPosition(try gallerySymbolPosition(model, 6, "Concat"));
             try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
             try waitNavigation(wb);
             const metadata_deadline = time_compat.milliTimestamp(io) + 15_000;
@@ -4303,7 +4390,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try command.wait(wb, 60_000);
             // Select a real Roslyn quick fix and apply its deferred workspace
             // edit through the workbench action widget, not the provider alone.
-            try editor.setCursorPosition(try csharpPosition(model, 7, "List"));
+            try editor.setCursorPosition(try gallerySymbolPosition(model, 7, "List"));
             const fix_deadline = time_compat.milliTimestamp(io) + 30_000;
             var fixed = false;
             var retry_at: i64 = 0;
@@ -4364,7 +4451,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const io = std.testing.io;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
-            try expectCSharpHover(wb, try csharpPosition(model, 3, "Default"), "ProbeJsonContext");
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 3, "Default"), "ProbeJsonContext");
             var arena = std.heap.ArenaAllocator.init(a);
             defer arena.deinit();
             const scratch = arena.allocator();
@@ -4377,7 +4464,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const generated_deadline = time_compat.milliTimestamp(io) + 30_000;
             var generated = false;
             while (!generated and time_compat.milliTimestamp(io) < generated_deadline) {
-                try editor.setCursorPosition(try csharpPosition(model, 3, "Default"));
+                try editor.setCursorPosition(try gallerySymbolPosition(model, 3, "Default"));
                 try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
                 try waitNavigation(wb);
                 const attempt = time_compat.milliTimestamp(io) + 1000;
@@ -4397,7 +4484,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const shared = try std.fs.path.join(scratch, &.{ wb.workspaceFolderPath().?, "Shared.cs" });
             try wb.openPath(shared);
             const shared_model = wb.activeTab().?.editor.model;
-            try expectCSharpHover(wb, try csharpPosition(shared_model, 9, "Context"), "Context");
+            try expectGalleryHover(wb, try gallerySymbolPosition(shared_model, 9, "Context"), "Context");
             const context_request = try command.start(host, wb, "csharp.changeProjectContext");
             defer if (!command.done) host.host.rpc.cancel(context_request);
             const picker = wb.quick_access.inputService().pickerRef();
@@ -4440,7 +4527,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const restart_request = try command.start(host, wb, "dotnet.restartServer");
             defer if (!command.done) host.host.rpc.cancel(restart_request);
             try command.wait(wb, 90_000);
-            try expectCSharpHover(wb, try csharpPosition(model, 3, "Default"), "ProbeJsonContext");
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 3, "Default"), "ProbeJsonContext");
             const assets_request = try command.start(host, wb, "dotnet.generateAssets");
             defer if (!command.done) host.host.rpc.cancel(assets_request);
             try command.wait(wb, 30_000);
@@ -4532,7 +4619,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const a = std.testing.allocator;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
-            try expectCSharpHover(wb, try csharpPosition(model, 6, "Assert"), "Assert");
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 6, "Assert"), "Assert");
             var arena = std.heap.ArenaAllocator.init(a);
             defer arena.deinit();
             const helper_path = try std.fs.path.join(arena.allocator(), &.{ wb.workspaceFolderPath().?, "Helper.cs" });
@@ -4548,7 +4635,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 .{ .line = 6, .symbol = "Passing", .passed = 1, .failed = 0 },
                 .{ .line = 8, .symbol = "Failing", .passed = 0, .failed = 1 },
             }) |test_case| {
-                try editor.setCursorPosition(try csharpPosition(model, test_case.line, test_case.symbol));
+                try editor.setCursorPosition(try gallerySymbolPosition(model, test_case.line, test_case.symbol));
                 // Deliver the cursor change through the normal event queue
                 // before invoking the extension's selection-based command.
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -4610,14 +4697,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const a = std.testing.allocator;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
-            try expectCSharpHover(wb, try csharpPosition(model, 7, "TranscriptOutput"), "TranscriptOutput");
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 7, "TranscriptOutput"), "TranscriptOutput");
             // A large workspace can publish hover before design-time MSBuild
             // finishes loading the referenced projects. Wait for cross-file
             // symbol resolution, not just the registered provider.
             const deadline = time_compat.milliTimestamp(io) + 90_000;
             while (time_compat.milliTimestamp(io) < deadline) {
                 if (wb.activeTab().?.editor != editor) try wb.openPath(editor.path);
-                try editor.setCursorPosition(try csharpPosition(model, 7, "TranscriptOutput"));
+                try editor.setCursorPosition(try gallerySymbolPosition(model, 7, "TranscriptOutput"));
                 try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
                 try waitNavigation(wb);
                 const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
