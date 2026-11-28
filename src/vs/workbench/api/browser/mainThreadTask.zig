@@ -117,7 +117,7 @@ pub const MainThreadTask = struct {
         fn provideTasks(context: *anyopaque, arena: std.mem.Allocator, valid_types: std.json.Value) ![]const std.json.Value {
             const self: *@This() = @ptrCast(@alignCast(context));
             const args = [_]rpc.Arg{ .{ .json = .{ .integer = self.handle } }, .{ .json = valid_types } };
-            const result = try self.host.requestAwait(self.window, arena, proxy(protocol.ExtHostContext.ExtHostTask), "$provideTasks", &args, .None, 10000);
+            const result = try self.host.requestAwait(self.window, arena, proxy(protocol.ExtHostContext.ExtHostTask), "$provideTasks", &args, .None, std.math.maxInt(u32));
             if (result != .object) return &.{};
             const list = result.object.get("tasks") orelse return &.{};
             return if (list == .array) list.array.items else &.{};
