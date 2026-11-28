@@ -3012,6 +3012,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         const GalleryFixtureFile = struct { path: []const u8, contents: []const u8 };
 
         fn verifyGalleryWorkflow(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void) !void {
+            return verifyGalleryWorkflowWithPaths(id, file_name, code, expected_diagnostic, settings, policy, extra_files, additional_check, &.{});
+        }
+
+        fn verifyGalleryWorkflowWithPaths(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void, other_extensions: []const Extensions.ExtensionPath) !void {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -3030,9 +3034,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
             defer inventory.deinit(allocator);
             _ = inventory.find(id) orelse return error.MissingInstalledExtension;
-            const extension_paths = try allocator.alloc(Extensions.ExtensionPath, inventory.all.len);
+            const extension_paths = try allocator.alloc(Extensions.ExtensionPath, inventory.all.len + other_extensions.len);
             defer allocator.free(extension_paths);
-            for (inventory.all, extension_paths) |installed, *path| path.* = .{ .path = installed.location };
+            for (inventory.all, extension_paths[0..inventory.all.len]) |installed, *path| path.* = .{ .path = installed.location };
+            @memcpy(extension_paths[inventory.all.len..], other_extensions);
             for (extra_files) |extra| {
                 const extra_path = try std.fs.path.join(allocator, &.{ "workspace", extra.path });
                 defer allocator.free(extra_path);
@@ -3269,6 +3274,15 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nfunc answer() int { return \"bad\" }\nfunc main() {}\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\"}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
             }, null);
+        }
+
+        test "Gallery workflow: Vue extension diagnoses malformed single-file components" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const typescript = try testLanguageExtension(std.testing.allocator, std.testing.io, "typescript-language-features");
+            defer std.testing.allocator.free(typescript.path);
+            try verifyGalleryWorkflowWithPaths("Vue.volar", "App.vue", "<template><div><span></div></template>\n<script setup lang=\"ts\">const answer = 42;</script>\n", "Element is missing end tag", "{}", .{}, &.{
+                .{ .path = "tsconfig.json", .contents = "{\"compilerOptions\":{\"strict\":true,\"jsx\":\"preserve\"},\"include\":[\"**/*.vue\"]}" },
+            }, null, &.{typescript});
         }
 
         test "Gallery workflow: Java extension publishes a real JDT type diagnostic" {
