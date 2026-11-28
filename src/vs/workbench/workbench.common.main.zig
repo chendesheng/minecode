@@ -43,8 +43,10 @@ pub fn registerExtensionFeatures(registry: *@import("services/extensionManagemen
 pub fn registerConfigurations(registry: *@import("../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
     try registry.registerConfiguration("multiDiffEditor", &@import("contrib/multiDiffEditor/common/multiDiffEditor.zig").properties);
     try registry.registerConfiguration("editor", &@import("../editor/contrib/codeAction/browser/codeActionContributions.zig").properties);
+    try registry.registerConfiguration("editor", &@import("../editor/common/config/editorConfigurationSchema.zig").editor_model_properties);
     try registry.registerConfiguration("diffEditor", &@import("../editor/common/config/editorConfigurationSchema.zig").diff_editor_properties);
     try registry.registerConfiguration("files", &@import("contrib/bulkEdit/browser/bulkEditService.zig").properties);
+    try registry.registerConfiguration("files", &@import("contrib/files/browser/files.contribution.zig").properties);
     try registry.registerConfiguration("extensions", &@import("contrib/extensions/browser/extensions.contribution.zig").properties);
     try registry.registerConfiguration("problems", &@import("contrib/markers/browser/markers.contribution.zig").properties);
 }
