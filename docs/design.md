@@ -521,7 +521,13 @@ pre-release bookmark occupy separate terminal cells, as illustrated in
 and webview rendering are not ported.
 
 The local host receives enabled-description deltas where supported and
-reports activation timings. Already-activated extensions that cannot be
+reports activation timings and logs extension activation/runtime errors by
+identifier. Initial and delta host descriptions go through the same
+`ExtensionsProposedApi` policy: known proposals only, product grants override
+the manifest and explicit launch grants, and third-party packages do not
+self-authorize. Full upstream development-product exceptions and the
+individual proposed API implementations remain incomplete.
+Already-activated extensions that cannot be
 removed via a delta require Restart Extensions. Startup-owned language,
 grammar, theme, snippet and configuration contributions still require an
 editor restart. Full profile/server switching, additional recommendation

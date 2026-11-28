@@ -350,6 +350,15 @@ removed live expose Restart Extensions. Changes to startup-owned declarative
 contributions (languages, grammars, themes, configuration and snippets) still
 require restarting the editor.
 
+Proposed API names are validated against the pinned host. Installed user
+extensions do not automatically receive the proposals they list in their
+manifest. The bundled product authorization list takes precedence; for an
+explicit local grant, start Minecode with
+`--enable-proposed-api publisher.extension` (repeat for each extension, or use
+`--enable-proposed-api=publisher.extension`). The flag without an ID explicitly
+authorizes declared, known proposals for all extensions. Authorization does
+not implement a missing proposal or guarantee extension compatibility.
+
 Remaining portable parity gaps include full profile/server management,
 additional recommendation sources, chat/MCP-specific feature renderers and
 runtime error/access telemetry, dynamic declarative contribution
