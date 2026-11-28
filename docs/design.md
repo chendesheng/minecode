@@ -426,7 +426,10 @@ The extension host's existing trusted local workspace initialization now uses
 its workspace trust adapter. Resource trust queries resolve canonical native
 paths and only inherit trust inside selected workspace roots. External roots
 receive no grant; the persisted restricted-mode manager and trust prompt UI
-remain unported.
+remain unported. The workspace `saveAll` request resolves through
+`IEditorService`, deduplicates modified documents across editor groups and
+awaits their ordinary save participants and disk writes before replying. Untitled
+Save As remains unsupported rather than reporting a successful save.
 
 The bundle must come from the **pinned VS Code 1.147.0** tree (commit
 `e31c2e5`): the Zig workbench's generated RPC actor table only matches that

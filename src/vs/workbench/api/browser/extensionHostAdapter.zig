@@ -199,6 +199,7 @@ pub const Extensions = struct {
     save_participant: @import("mainThreadSaveParticipant.zig").MainThreadSaveParticipant = undefined,
     save_participant_registered: bool = false,
     pending_document_saves: std.ArrayList(*DocumentSaveRequest) = .empty,
+    workspace_save_all: ?@import("mainThreadWorkspace.zig").SaveAll = null,
     text_editors_actor: ?MainThreadTextEditors = null,
     editor_tabs_actor: ?MainThreadEditorTabs = null,
     pending_tab_closes: std.ArrayList(*TabCloseRequest) = .empty,
@@ -313,6 +314,8 @@ pub const Extensions = struct {
             .active_selection_handler = ViewEventHandler.init(self, .{ .onCursorStateChanged = onActiveSelection }),
         };
 
+        self.workspace_save_all = .{ .allocator = allocator, .window = services.window, .editors = self.editor_service.interface() };
+        errdefer self.workspace_save_all.?.deinit();
         errdefer self.on_did_change_extensions_status.deinit();
         self.rpc_task = .{ .queue = services.window, .context = self, .run = dispatchRpc, .progress = true };
         errdefer self.rpc_task.schedule(null);
@@ -491,6 +494,7 @@ pub const Extensions = struct {
         if (self.workspace_listener) |listener| self.services.workspace.on_did_change_workspace_folders.unlisten(listener);
         if (self.save_participant_registered) self.services.text_files.removeDocumentSaveParticipant(&self.save_participant);
         self.save_participant_registered = false;
+        if (self.workspace_save_all) |*save_all| save_all.deinit();
         if (self.eager_start_request) |request| self.host.rpc.cancel(request);
         self.eager_start_request = null;
         while (self.pending_document_saves.items.len != 0) {
@@ -2146,6 +2150,7 @@ pub const Extensions = struct {
 
     fn invokeWorkspace(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
+        if (std.mem.eql(u8, method, "$saveAll")) return self.workspace_save_all.?.invoke(args);
         if (std.mem.eql(u8, method, "$checkExists")) {
             const exists = try @import("mainThreadWorkspace.zig").checkExists(self.io, self.allocator, arena, args, token);
             return .{ .json = .{ .bool = exists } };
