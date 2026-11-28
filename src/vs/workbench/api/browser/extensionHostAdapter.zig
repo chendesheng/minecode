@@ -399,10 +399,12 @@ pub const Extensions = struct {
             .window = services.window,
             .activate = activateTaskType,
             .run_terminal = runTaskInTerminal,
+            .terminate_terminal = terminalDispose,
         });
         errdefer self.task_service.deinit();
         self.task_actor = .{ .allocator = allocator, .host = self.host, .window = services.window, .service = self.task_service.interface() };
         errdefer self.task_actor.deinit();
+        try self.task_actor.attach();
         for (self.descriptions) |extension| {
             if (!std.ascii.eqlIgnoreCase(extension.identifier, "vscode.terminal-suggest")) continue;
             self.terminal_completion_provider = .{ .host = self.host, .allocator = allocator };
@@ -637,7 +639,9 @@ pub const Extensions = struct {
         var nid: u8 = 1;
         while (nid <= protocol.max_nid) : (nid += 1) {
             const entry = protocol.identifier(nid).?;
-            if (nid == @backingInt(protocol.MainContext.MainThreadBulkEdits)) {
+            if (nid == @backingInt(protocol.MainContext.MainThreadErrors)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeErrors });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadBulkEdits)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeBulkEdits });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadSecretState)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeSecretState });
@@ -1080,9 +1084,13 @@ pub const Extensions = struct {
         return .empty;
     }
 
-    fn invokeTask(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
+    fn invokeErrors(_: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        return @import("mainThreadErrors.zig").invoke(method, args, arena);
+    }
+
+    fn invokeTask(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.task_actor.invoke(method, args);
+        return self.task_actor.invokeAsync(method, args, arena);
     }
 
     fn invokeWindow(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -2436,9 +2444,20 @@ fn activateTaskType(context: *anyopaque, arena: Allocator, event: []const u8) !v
     _ = try self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }, null, 5000);
 }
 
-fn runTaskInTerminal(context: *anyopaque, name: []const u8, executable: []const u8, args: []const []const u8, cwd: ?[]const u8) !void {
+fn runTaskInTerminal(context: *anyopaque, arena: Allocator, task: std.json.Value) !?*@import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance {
     const self: *Extensions = @ptrCast(@alignCast(context));
-    _ = try self.services.common.launch_terminal(self.services.common.context, name, executable, args, cwd);
+    const system = @import("../../contrib/tasks/browser/terminalTaskSystem.zig");
+    const task_types = @import("../../contrib/tasks/common/tasks.zig");
+    const terminal = try self.services.ensure_terminal_service(self.services.common.context);
+    const shell = if (terminal.profiles.defaultProfile()) |profile| profile.path else if (@import("builtin").os.tag == .windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
+    const launch = try system.launchConfig(arena, task, shell);
+    const instance = try terminal.createExtensionTerminal(launch);
+    const presentation = task_types.field(task, "presentationOptions");
+    const reveal = task_types.field(presentation, "reveal");
+    const focus = task_types.field(presentation, "focus");
+    if (reveal != .integer or reveal.integer == 1) try Extensions.terminalShow(context, instance.id, focus != .bool or !focus.bool);
+    Extensions.requestTerminalFrame(context);
+    return instance;
 }
 
 fn findInFiles(views: @import("../../services/views/common/viewsService.zig").IViewsService) !void {
@@ -6727,6 +6746,55 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(ext.task_service.pending == null);
             try std.testing.expect(workbench.quick_access.isOpen());
             try std.testing.expectEqualStrings("Fixture task", picker.activeItem().?.label);
+        }
+
+        test "Extensions: task API fetches providers and executes a real native process with lifecycle events" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/task-provider", .is_under_development = true }}, ".cache-ext/task-execution-fixture", "host/dist");
+            defer ext.deinit();
+            const Result = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response == .json and response.json == .bool and response.json.bool;
+                    if (response == .err) std.log.warn("Task fixture rejected: {s}: {s}", .{ response.err.name, response.err.message });
+                }
+            };
+            var activation: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "onTaskType:fixture" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            const activation_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(activation.done);
+            var result: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.execute" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            const service = wb.terminal_service.?;
+            while (!result.done and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (comptime @import("builtin").os.tag != .windows) if (service.active()) |instance| {
+                    _ = try instance.feedOutput();
+                    instance.flushInput();
+                    if (instance.process.waitForExit(0)) {
+                        instance.onProcessExit();
+                        try wb.disposeExitedTerminal(instance);
+                    }
+                };
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            try std.testing.expect(result.success);
+            try std.testing.expectEqual(@as(usize, 0), ext.task_service.active.count());
         }
 
         test "Extensions: terminal API observes native shell output, environment, PID and exit" {

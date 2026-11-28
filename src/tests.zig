@@ -862,6 +862,8 @@ comptime {
     _ = @import("./vs/platform/request/test/node/requestService.test.zig");
 }
 comptime {
+    _ = @import("./vs/workbench/contrib/tasks/common/tasks.zig");
+    _ = @import("./vs/workbench/contrib/tasks/browser/terminalTaskSystem.zig");
     _ = @import("./vs/workbench/contrib/tasks/test/browser/abstractTaskService.test.zig");
 }
 comptime {
