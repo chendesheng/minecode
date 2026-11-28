@@ -503,8 +503,12 @@ grapheme clusters.
 Extensions can also contribute language features through the ported
 language-feature bridge: hover, completion, definition, declaration,
 implementation, type definition, references, document symbols, code actions and
-document/range/on-type formatting register in `LanguageFeaturesService`, and
-diagnostics feed the marker service, which paints severity-colored squiggly
+document/range/on-type formatting register in `LanguageFeaturesService`.
+Definition links to provider-backed non-file URIs use `ICodeEditorService`
+and the shared text-model resolver, preserving the URI query and target
+selection rather than rejecting generated/virtual source locations. The
+real Node Quick Diff fixture also verifies navigation to the virtual model.
+Diagnostics feed the marker service, which paints severity-colored squiggly
 range underlines, overview-ruler marks, the `Problems` panel view and the workspace
 error/warning/info status counts. Hovering a squiggle (or `gh` with the caret in
 the range) shows the severity and marker message, linked diagnostic code and

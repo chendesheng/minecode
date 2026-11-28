@@ -3737,7 +3737,10 @@ pub const TerminalWorkbench = struct {
             return;
         };
         if (!std.mem.eql(u8, parsed.scheme, "file")) {
-            active.editor.setMessage("Cannot open non-file location: {s}", .{link.uri});
+            // `GoToDefinition` opens its URI through ICodeEditorService upstream.
+            // A provider-backed document (for example generated metadata) must
+            // resolve through the same editor opening service as other resources.
+            try self.code_editor_api.openCodeEditor(.{ .resource = parsed, .selection = range, .pinned = true });
             return;
         }
 
