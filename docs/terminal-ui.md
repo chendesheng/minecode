@@ -932,6 +932,21 @@ or `CSI 2J` can invalidate and re-upload the image; zooming only changes the
 virtual placement. Image ids are 24-bit because the foreground color carries
 them, and placements are capped to the diacritic table's 297 rows/columns.
 
+The document layer exposes the replaced-element contract WebKit models with
+`RenderReplaced`/`RenderImage`: `Document.createElement(.img)` plus
+`Node.setImage` publishes the kitty image id and the intrinsic size in cells,
+and the `alt` attribute supplies the fallback text. Layout gives the box its
+intrinsic size for `width`/`height: auto` (scaling the other axis by the
+intrinsic ratio when one axis is definite), treats an inline `img` as one
+atomic item whose baseline is its bottom edge, and caps the placement at the
+297-entry diacritic table. Paint writes the placeholder cells with the
+element's resolved background (the pane background when the image is
+transparent); the image row/column indices stay relative to the whole image, so
+a partly scrolled image addresses the visible part. An `img` without a usable
+image paints its `alt` text in place, mirroring a browser's broken-image
+fallback. Geometry is cell-based: the host converts the image's pixel size with
+the terminal cell size before calling `setImage`.
+
 The capability probe sends a 1x1 graphics query, the 0.50 feature query
 (`e=T,U=1`) and DA1. Unicode placeholders are enabled when the feature reply
 contains `U=1`; terminals known to implement them but too old for that query
@@ -942,6 +957,14 @@ placements, so it takes the hint path. There is no direct-placement fallback,
 sixel or iTerm2 path: unsupported terminals keep the caller's text fallback
 (Markdown alt text or an image-pane message). Input decoding swallows
 `ESC _ G ... ST` replies while keeping a bare `ESC _` (Alt+Shift+-) as a key.
+
+The Markdown preview consumes this contract: each displayable image in the
+visible row window becomes an absolutely positioned `img` node whose intrinsic
+cell size is the `cols x rows` grid the preview document reserved, so the
+preview no longer writes placeholder cells after painting its surface. The
+document layout still reserves the image's own rows (a cell grid has no
+replaced inline element for the wrapped-text projection), and an image whose
+file is missing, unsupported or not yet loaded keeps its alt text.
 
 The pane/view split mirrors the Markdown contribution: `mediaPreview/common`
 validates the path pattern and LFS pointers, `mediaPreview/common/mediaImage.zig`

@@ -2150,3 +2150,228 @@ test "layout: layoutSubtree marks a full rebuild when scratch crosses its budget
     try layoutTree(&tree, &doc);
     try std.testing.expect(!tree.needs_rebuild);
 }
+
+test "layout: a replaced image uses its intrinsic cell size" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 4 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    // Absolutely positioned with no width/height: a replaced box takes its
+    // intrinsic size instead of filling the containing block.
+    const img = try doc.createElement(.img);
+    img.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 1 },
+        .top = .{ .cells = 2 },
+    });
+    img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
+    _ = try root.appendChild(img);
+
+    try layoutDocument(&doc);
+
+    const rect = img.asElement().rect;
+    try std.testing.expectEqual(@as(f64, 1), rect.x);
+    try std.testing.expectEqual(@as(f64, 2), rect.y);
+    try std.testing.expectEqual(@as(f64, 4), rect.w);
+    try std.testing.expectEqual(@as(f64, 2), rect.h);
+}
+
+test "layout: an explicit width scales a replaced image's height" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 4 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const img = try doc.createElement(.img);
+    img.setStyle(.{
+        .position = .absolute,
+        .width = .{ .cells = 2 },
+    });
+    img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
+    _ = try root.appendChild(img);
+
+    try layoutDocument(&doc);
+
+    // The intrinsic 2:1 ratio gives an auto height of one cell.
+    const rect = img.asElement().rect;
+    try std.testing.expectEqual(@as(f64, 2), rect.w);
+    try std.testing.expectEqual(@as(f64, 1), rect.h);
+}
+
+test "layout: an explicit height scales a replaced image's width" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 4 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const img = try doc.createElement(.img);
+    img.setStyle(.{
+        .position = .absolute,
+        .height = .{ .cells = 1 },
+    });
+    img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
+    _ = try root.appendChild(img);
+
+    try layoutDocument(&doc);
+
+    const rect = img.asElement().rect;
+    try std.testing.expectEqual(@as(f64, 2), rect.w);
+    try std.testing.expectEqual(@as(f64, 1), rect.h);
+}
+
+test "layout: an inline image is atomic and raises the line box" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 4 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const line = try doc.createElement(.div);
+    line.setStyle(.{ .width = .{ .cells = 10 } });
+    _ = try root.appendChild(line);
+
+    const before = try doc.createText("aa");
+    _ = try line.appendChild(before);
+    const img = try doc.createElement(.img);
+    img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
+    _ = try line.appendChild(img);
+    const after = try doc.createText("bb");
+    _ = try line.appendChild(after);
+
+    try layoutDocument(&doc);
+
+    // The image is one atomic inline item on its own rows; the text on the
+    // same line sits on the image's baseline row (its bottom edge).
+    const image_rect = img.asElement().rect;
+    try std.testing.expectEqual(@as(f64, 2), image_rect.x);
+    try std.testing.expectEqual(@as(f64, 0), image_rect.y);
+    try std.testing.expectEqual(@as(f64, 4), image_rect.w);
+    try std.testing.expectEqual(@as(f64, 2), image_rect.h);
+    try std.testing.expectEqual(@as(f64, 1), before.asText().rect.y);
+    try std.testing.expectEqual(@as(f64, 1), after.asText().rect.y);
+    try std.testing.expectEqual(@as(f64, 6), after.asText().rect.x);
+    try std.testing.expectEqual(@as(f64, 2), line.asElement().rect.h);
+}
+
+test "layout: a narrow line scales an inline image to fit" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 4 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const line = try doc.createElement(.div);
+    line.setStyle(.{ .width = .{ .cells = 3 } });
+    _ = try root.appendChild(line);
+
+    const img = try doc.createElement(.img);
+    img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
+    _ = try line.appendChild(img);
+
+    try layoutDocument(&doc);
+
+    // Shrink-to-fit caps the used width at the line width; the auto height
+    // follows the intrinsic ratio.
+    const rect = img.asElement().rect;
+    try std.testing.expectEqual(@as(f64, 3), rect.w);
+    try std.testing.expectEqual(@as(f64, 2), rect.h);
+}
+
+test "layout: a replaced image is capped to the placeholder grid" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 400, .rows = 4 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const img = try doc.createElement(.img);
+    img.setImage(.{ .image_id = 5, .width = 400, .height = 5 });
+    _ = try root.appendChild(img);
+
+    try layoutDocument(&doc);
+
+    // The diacritic table addresses 297 cells; a larger placement cannot
+    // address the image.
+    const rect = img.asElement().rect;
+    try std.testing.expectEqual(@as(f64, 297), rect.w);
+    try std.testing.expectEqual(@as(f64, 5), rect.h);
+}
+
+test "layout: an image without content lays out its alt text" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 3 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const line = try doc.createElement(.div);
+    line.setStyle(.{ .width = .{ .cells = 10 } });
+    _ = try root.appendChild(line);
+
+    const img = try doc.createElement(.img);
+    try img.setAttribute("alt", "logo");
+    _ = try line.appendChild(img);
+
+    var tree = try BoxTree.init(allocator);
+    defer tree.deinit();
+    try tree.rebuild(&doc);
+    try layoutTree(&tree, &doc);
+
+    // The alt fallback is one ownerless text box in the element box, and the
+    // element takes the alt text's inline width.
+    const img_box = tree.find(img).?;
+    try std.testing.expect(img_box.image == null);
+    try std.testing.expectEqual(@as(usize, 1), img_box.children.items.len);
+    const alt_box = img_box.children.items[0];
+    try std.testing.expectEqual(ui.box.Kind.text, alt_box.kind);
+    try std.testing.expectEqualStrings("logo", alt_box.text.?);
+    try std.testing.expect(alt_box.owner == null);
+    try std.testing.expectEqual(@as(f64, 4), img.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 1), img.asElement().rect.h);
+}

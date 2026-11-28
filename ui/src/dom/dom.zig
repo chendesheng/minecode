@@ -8,6 +8,11 @@
 //!
 //! Nodes and their strings are owned by a document arena. The POC builds a
 //! fresh tree per surface; a later retained tree will add a freelist.
+//!
+//! `img` is the only replaced element. Its `Image` payload describes content
+//! that is painted as kitty placeholder cells instead of text; without a
+//! payload the element paints its `alt` attribute, the way a browser falls
+//! back to alt text for an image it cannot display.
 
 const std = @import("std");
 const css = @import("../style/css.zig");
@@ -27,7 +32,28 @@ pub const FocusEvent = event.FocusEvent;
 pub const Listener = event.Listener;
 pub const FocusDirection = event.FocusDirection;
 
-pub const Tag = enum { div, span, generic, footer };
+pub const Tag = enum { div, span, generic, footer, img };
+
+/// Resolved content of an `img` element: the terminal counterpart of a loaded
+/// `HTMLImageElement`. `image_id` is the kitty image id that placement cells
+/// carry in their foreground color; `width`/`height` are the intrinsic content
+/// size in terminal cells (the caller converts the image's pixel size with the
+/// terminal cell size).
+///
+/// An image is only replaced when `image_id` and both dimensions are non-zero.
+/// Otherwise the element falls back to its `alt` text, the way a browser shows
+/// the alt text of an image that failed to load. The DOM does not fetch or
+/// decode images; the host resolves a source, uploads it with
+/// `ui.image.Runtime`, and publishes it here with `Node.setImage`.
+pub const Image = struct {
+    image_id: u32,
+    width: usize,
+    height: usize,
+
+    pub fn valid(self: Image) bool {
+        return self.image_id != 0 and self.width != 0 and self.height != 0;
+    }
+};
 
 pub const Text = struct {
     data: []const u8,
@@ -48,6 +74,9 @@ pub const Element = struct {
     /// Authored inline declaration. Class declarations resolve first, then
     /// this declaration wins.
     style: Style = .{},
+    /// Replaced content of an `img` element; null renders the `alt` text.
+    /// Set it with `Node.setImage`.
+    image: ?Image = null,
     /// Paint-only overrides applied while this element is in the hover chain
     /// (the pointer target or one of its ancestors). `null` opts the element
     /// out of hover. Kept separate from `Style` so layout boxes never copy it
@@ -617,6 +646,35 @@ pub const Node = struct {
         self.document.notifyMutation(self, .style);
     }
 
+    /// Publishes or clears an `img` element's replaced content. `null` and an
+    /// invalid image fall back to the `alt` text. Other tags keep the payload
+    /// but never render it. The mutation rebuilds the derived boxes, because
+    /// replaced content changes the element's intrinsic size.
+    pub fn setImage(self: *Node, image: ?Image) void {
+        switch (self.kind) {
+            .element => |*element| element.image = image,
+            .text => {},
+        }
+        self.document.notifyMutation(self, .style);
+    }
+
+    /// The element's usable replaced image, or null for a text node, for an
+    /// `img` without a payload, and for a payload that cannot be painted.
+    pub fn imageContent(self: *const Node) ?Image {
+        const element = switch (self.kind) {
+            .element => |*value| value,
+            .text => return null,
+        };
+        const image = element.image orelse return null;
+        if (!image.valid()) return null;
+        return image;
+    }
+
+    /// The `alt` text an `img` paints when it has no usable image.
+    pub fn altText(self: *const Node) []const u8 {
+        return self.getAttribute("alt") orelse "";
+    }
+
     /// The paint style that applies to this text node. Elements return null;
     /// their paint flow is merged from `element.style` by the painter.
     pub fn paintStyle(self: *const Node) ?*const style_mod.PaintStyle {
@@ -911,11 +969,12 @@ fn hasClassId(element: *const Element, id: u16) bool {
     return false;
 }
 
-/// HTML-ish initial display for the small tag set.
+/// HTML-ish initial display for the small tag set. `img` is inline in HTML;
+/// its replaced content participates in the inline flow as one atomic item.
 pub fn defaultDisplay(tag: Tag) style_mod.Display {
     return switch (tag) {
         .div, .generic, .footer => .block,
-        .span => .inline_,
+        .span, .img => .inline_,
     };
 }
 

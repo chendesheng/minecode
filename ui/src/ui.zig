@@ -71,6 +71,7 @@ pub const ScrollWindow = scroll.ScrollWindow;
 pub const FocusEvent = event.FocusEvent;
 pub const Frame = frame.Frame;
 pub const HoverStyle = style.HoverStyle;
+pub const Image = dom.Image;
 pub const JustifyContent = style.JustifyContent;
 pub const Key = event.Key;
 pub const KeyEvent = event.KeyEvent;
