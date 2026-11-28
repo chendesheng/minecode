@@ -40,13 +40,31 @@ var registry: ?*tm_main.Registry = null;
 var fence_grammar: ?*tm_raw.RawGrammar = null;
 const scopes = @import("../../../../workbench/services/textMate/common/TMScopeRegistry.zig");
 const LoaderContext = struct {
+    allocator: Allocator,
     grammars: []const scopes.Grammar = &.{},
+    raw_grammars: std.ArrayList(*tm_raw.RawGrammar) = .empty,
+
+    fn clear(self: *LoaderContext) void {
+        for (self.raw_grammars.items) |raw| {
+            raw.deinit();
+            self.allocator.destroy(raw);
+        }
+        self.raw_grammars.deinit(self.allocator);
+        self.raw_grammars = .empty;
+    }
 };
-var loader_context: LoaderContext = .{};
+var loader_context: LoaderContext = .{ .allocator = registry_allocator };
 
 /// Bind the immutable installed catalog before creating any models or workers.
 /// The composition root releases it after those workers stop.
 pub fn setGrammarCatalog(grammars: []const scopes.Grammar) void {
+    // The caller binds a new catalog only after the old models and workers
+    // are disposed. A registry caches grammars by scope, so retaining it
+    // would also retain the previous profile's grammar implementations.
+    if (registry) |active| active.dispose();
+    registry = null;
+    initialized = false;
+    loader_context.clear();
     loader_context.grammars = grammars;
 }
 
@@ -55,8 +73,9 @@ pub fn hasCatalogGrammar(location: []const u8, scope: []const u8) bool {
     return std.mem.eql(u8, grammar.location, location);
 }
 
-fn getInjections(_: *anyopaque, scope: []const u8) ?[]const []const u8 {
-    const grammar = scopes.forScope(loader_context.grammars, scope) orelse return null;
+fn getInjections(context: *anyopaque, scope: []const u8) ?[]const []const u8 {
+    const loader: *LoaderContext = @ptrCast(@alignCast(context));
+    const grammar = scopes.forScope(loader.grammars, scope) orelse return null;
     return grammar.injections;
 }
 
@@ -130,12 +149,13 @@ fn dynamicGrammarForScope(io: std.Io, scope: []const u8) ?DynamicGrammar {
     return null;
 }
 
-fn loadGrammar(_: *anyopaque, io: std.Io, scope: []const u8) anyerror!?*tm_raw.RawGrammar {
+fn loadGrammar(context: *anyopaque, io: std.Io, scope: []const u8) anyerror!?*tm_raw.RawGrammar {
+    const loader: *LoaderContext = @ptrCast(@alignCast(context));
     grammar_load_mutex.lockUncancelable(@import("../../../../base/common/windowDispatch.zig").backingIo(io));
     defer grammar_load_mutex.unlock(@import("../../../../base/common/windowDispatch.zig").backingIo(io));
     const dynamic_data = if (dynamicGrammarForScope(io, scope)) |entry| entry.data else null;
-    const allocator = registry_allocator;
-    const grammar = scopes.forScope(loader_context.grammars, scope);
+    const allocator = loader.allocator;
+    const grammar = scopes.forScope(loader.grammars, scope);
     // The vendored YAML fallback covers the upstream parser limitation
     // documented alongside the bundled syntax assets.
     const file = if (grammar != null and dynamic_data == null and !std.mem.eql(u8, scope, "source.yaml"))
@@ -147,7 +167,10 @@ fn loadGrammar(_: *anyopaque, io: std.Io, scope: []const u8) anyerror!?*tm_raw.R
     const raw = try allocator.create(tm_raw.RawGrammar);
     errdefer allocator.destroy(raw);
     raw.* = try tm.parseRawGrammar.parseRawGrammar(allocator, data, if (file != null) grammar.?.path else "embedded.json");
+    errdefer raw.deinit();
     if (std.mem.eql(u8, scope, "text.html.markdown")) try installMarkdownCodeFences(raw);
+    // Registry borrows raw grammars; the per-registry loader owns them.
+    try loader.raw_grammars.append(allocator, raw);
     return raw;
 }
 
@@ -172,8 +195,11 @@ fn installMarkdownCodeFences(markdown: *tm_raw.RawGrammar) !void {
 }
 
 fn grammarScope(io: std.Io, languageId: []const u8) ?[]const u8 {
+    return grammarScopeForCatalog(io, loader_context.grammars, languageId);
+}
+fn grammarScopeForCatalog(io: std.Io, grammars: []const scopes.Grammar, languageId: []const u8) ?[]const u8 {
     if (dynamicGrammarForLanguage(io, languageId)) |entry| return entry.scope;
-    if (scopes.forLanguage(loader_context.grammars, languageId)) |grammar| return grammar.scope;
+    if (scopes.forLanguage(grammars, languageId)) |grammar| return grammar.scope;
     if (vscode_syntax.scopeForLanguage(languageId)) |scope| return scope;
     const map = .{
         .{ "zig", "source.zig" },
@@ -333,27 +359,33 @@ pub const WorkerRegistry = struct {
     allocator: Allocator,
     onig_lib: *tm_main.OnigLib,
     registry: *tm_main.Registry,
+    loader: *LoaderContext,
 
     pub fn init(allocator: Allocator) !WorkerRegistry {
         const onig = try allocator.create(tm_main.OnigLib);
         errdefer allocator.destroy(onig);
         onig.* = tm_main.OnigLib.init(allocator);
+        const loader = try allocator.create(LoaderContext);
+        errdefer allocator.destroy(loader);
+        loader.* = .{ .allocator = allocator, .grammars = loader_context.grammars };
         const worker_registry = try tm_main.Registry.init(allocator, .{
             .onig_lib = onig.interface(),
-            .context = &loader_context,
+            .context = loader,
             .load_grammar = loadGrammar,
             .get_injections = getInjections,
         });
-        return .{ .allocator = allocator, .onig_lib = onig, .registry = worker_registry };
+        return .{ .allocator = allocator, .onig_lib = onig, .registry = worker_registry, .loader = loader };
     }
 
     pub fn deinit(self: *WorkerRegistry) void {
         self.registry.dispose();
+        self.loader.clear();
+        self.allocator.destroy(self.loader);
         self.allocator.destroy(self.onig_lib);
     }
 
     pub fn loadGrammarForLanguage(self: *WorkerRegistry, io: std.Io, languageId: []const u8, encodedLanguageId: u32) !?*tm_main.IGrammar {
-        const scope = grammarScope(io, languageId) orelse return null;
+        const scope = grammarScopeForCatalog(io, self.loader.grammars, languageId) orelse return null;
         return self.registry.loadGrammarWithEmbeddedLanguages(io, scope, encodedLanguageId, &.{});
     }
 };
@@ -682,4 +714,40 @@ test "textmate tokenizer: token cache shifts after inserting a line above" {
         if (tokens.getStandardTokenType(i) == .Comment) found_comment = true;
     }
     try std.testing.expect(found_comment);
+}
+
+test "textmate tokenizer: a new installed catalog replaces cached scope definitions" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "first.json", .data = "{\"scopeName\":\"source.catalog-fixture\",\"patterns\":[{\"match\":\"probe\",\"name\":\"meta.first.fixture\"}]}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "second.json", .data = "{\"scopeName\":\"source.catalog-fixture\",\"patterns\":[{\"match\":\"probe\",\"name\":\"meta.second.fixture\"}]}" });
+    const first = try tmp.dir.realPathFileAlloc(io, "first.json", a);
+    defer a.free(first);
+    const second = try tmp.dir.realPathFileAlloc(io, "second.json", a);
+    defer a.free(second);
+    defer setGrammarCatalog(&.{});
+    for ([_][]const u8{ first, second }, [_][]const u8{ "meta.first.fixture", "meta.second.fixture" }) |path, expected| {
+        const catalog = [_]scopes.Grammar{.{ .root = "", .language = "catalog-fixture", .scope = "source.catalog-fixture", .path = path, .location = path, .inject_to = &.{} }};
+        setGrammarCatalog(&catalog);
+        const support = (try create(a, io, "catalog-fixture")) orelse return error.NoSupport;
+        defer support.dispose();
+        const textmate: *TextMateSupport = @ptrCast(@alignCast(support.context));
+        const result = try textmate.grammar.tokenizeLine(io, "probe", null, 500);
+        var found = false;
+        for (result.tokens) |token| for (token.scopes) |scope| {
+            if (std.mem.eql(u8, scope, expected)) found = true;
+        };
+        try std.testing.expect(found);
+        var worker = try WorkerRegistry.init(a);
+        defer worker.deinit();
+        const grammar = (try worker.loadGrammarForLanguage(io, "catalog-fixture", 1)) orelse return error.NoSupport;
+        const worker_result = try grammar.tokenizeLine(io, "probe", null, 500);
+        found = false;
+        for (worker_result.tokens) |token| for (token.scopes) |scope| {
+            if (std.mem.eql(u8, scope, expected)) found = true;
+        };
+        try std.testing.expect(found);
+    }
 }
