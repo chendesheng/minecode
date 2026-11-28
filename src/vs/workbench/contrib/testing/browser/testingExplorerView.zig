@@ -144,7 +144,15 @@ pub const TestingExplorerView = struct {
         }
     }
 
-    fn titleActions(_: *anyopaque) []const views.TitleAction {
+    fn titleActions(context: *anyopaque) []const views.TitleAction {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        if (self.service.refreshing_count > 0) return &.{
+            .{ .id = "testing.runAll", .label = "Run All Tests", .glyph = '▶' },
+            .{ .id = "testing.cancelTestRefresh", .label = "Cancel Test Refresh", .glyph = '■' },
+            .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .glyph = '■' },
+            .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .glyph = 0xea85 },
+            .{ .id = "testing.collapseAll", .label = "Collapse All", .glyph = 0xeac5 },
+        };
         return &.{
             .{ .id = "testing.runAll", .label = "Run All Tests", .glyph = '▶' },
             .{ .id = "testing.refreshTests", .label = "Refresh Tests", .glyph = '↻' },
@@ -172,8 +180,10 @@ pub const TestingExplorerView = struct {
         if (std.mem.eql(u8, id, "testing.reRunFailedFromLastRun") or std.mem.eql(u8, id, "testing.reRunFailTests")) return self.startRun(.failed, null);
         if (std.mem.eql(u8, id, "testing.refreshTests")) {
             for (self.service.controllers.values()) |controller| {
-                if (controller.capabilities & 2 != 0) try self.service.refresh(controller.id);
+                if (controller.capabilities & 2 != 0) try self.service.refresh(self.window, controller.id);
             }
+        } else if (std.mem.eql(u8, id, "testing.cancelTestRefresh")) {
+            self.service.cancelRefreshTests();
         } else if (std.mem.eql(u8, id, "testing.cancelRun")) {
             for (self.service.results.runs.values()) |run| if (run.completed_at == null) try self.service.cancel(run.id);
         } else if (std.mem.eql(u8, id, "testing.collapseAll")) {

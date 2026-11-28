@@ -21,6 +21,25 @@ exports.activate = context => {
     suite.children.add(passed);
     suite.children.add(failed);
     controller.items.add(suite);
+    let refreshCount = 0;
+    controller.refreshHandler = async token => {
+        const count = ++refreshCount;
+        await vscode.commands.executeCommand('setContext', 'fixture.testing.refreshStarted', count);
+        await new Promise(resolve => {
+            let cancellation;
+            const timer = setTimeout(() => {
+                cancellation?.dispose();
+                suite.label = 'Fixture suite refreshed ' + count;
+                resolve();
+            }, count === 1 ? 20 : 5000);
+            cancellation = token.onCancellationRequested(() => {
+                clearTimeout(timer);
+                cancellation.dispose();
+                void vscode.commands.executeCommand('setContext', 'fixture.testing.refreshCanceled', count);
+                resolve();
+            });
+        });
+    };
     const profile = controller.createRunProfile('Run fixture', vscode.TestRunProfileKind.Run, request => {
         const run = controller.createTestRun(request, 'Fixture test run');
         const includes = item => !request.include || request.include.includes(suite) || request.include.includes(item);

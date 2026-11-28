@@ -34,9 +34,11 @@ pub const TestingContribution = struct {
     mounted: bool = false,
     controller_listener: ?Subscription = null,
     result_listener: ?Subscription = null,
+    refresh_listener: ?Subscription = null,
     provider_count: ?keys.IContextKey = null,
     has_results: ?keys.IContextKey = null,
     running: ?keys.IContextKey = null,
+    refreshing: ?keys.IContextKey = null,
 
     pub fn create(a: std.mem.Allocator, service: *TestService, views_service: *ViewsService, window: *Window, host: explorer.Host) !*TestingContribution {
         const self = try a.create(TestingContribution);
@@ -49,15 +51,19 @@ pub const TestingContribution = struct {
         self.controller_listener = try service.on_did_change.listenSignal(self, controllerChanged);
         errdefer self.controller_listener.?.dispose();
         self.result_listener = try service.results.on_did_change.listenSignal(self, resultsChanged);
+        errdefer self.result_listener.?.dispose();
+        self.refresh_listener = try service.on_did_change_refreshing.listenSignal(self, refreshChanged);
         return self;
     }
 
     pub fn deinit(self: *TestingContribution) void {
         if (self.controller_listener) |listener| listener.dispose();
         if (self.result_listener) |listener| listener.dispose();
+        if (self.refresh_listener) |listener| listener.dispose();
         if (self.provider_count) |key| key.dispose();
         if (self.has_results) |key| key.dispose();
         if (self.running) |key| key.dispose();
+        if (self.refreshing) |key| key.dispose();
         if (self.mounted) self.views_service.unmountContributedPane(container_id, explorer.TestingExplorerView.ID);
         if (self.results_mounted) self.views_service.unmountContributedPane(TestResultsView.container_id, TestResultsView.ID);
         self.results_view.deinit();
@@ -71,11 +77,21 @@ pub const TestingContribution = struct {
         const results = try service.createKey("testing.hasAnyResults", .{ .boolean = false });
         errdefer results.dispose();
         const running = try service.createKey("testing.isRunning", .{ .boolean = false });
+        errdefer running.dispose();
+        const refreshing = try service.createKey("testing.isRefreshing", .{ .boolean = false });
+        self.refreshing = refreshing;
         self.provider_count = count;
         self.has_results = results;
         self.running = running;
         count.set(.{ .number = @floatFromInt(self.service.controllers.count()) });
         try self.resultsChanged();
+        try self.refreshChanged();
+    }
+
+    fn refreshChanged(self: *TestingContribution) !void {
+        if (self.refreshing) |key| key.set(.{ .boolean = self.service.refreshing_count > 0 });
+        if (self.views_service.getViewPaneContainer(container_id)) |container| container.updateTitleArea();
+        self.view.host.changed(self.view.host.context);
     }
 
     fn controllerChanged(self: *TestingContribution) !void {
@@ -122,6 +138,7 @@ pub const TestingContribution = struct {
 
 const has_provider: keys.Expr = .{ .Greater = .{ .key = "testing.providerCount", .value = .{ .number = 0 } } };
 const has_results: keys.Expr = .{ .Defined = "testing.hasAnyResults" };
+const is_refreshing: keys.Expr = .{ .Defined = "testing.isRefreshing" };
 const is_running: keys.Expr = .{ .Defined = "testing.isRunning" };
 fn action(comptime id: []const u8, comptime title: []const u8, precondition: *const keys.Expr) Action2 {
     return .{ .command = .{ .id = id, .title = title, .category = "Test", .precondition = precondition }, .f1 = true, .context = @constCast(&{}), .run_fn = struct {
@@ -148,6 +165,7 @@ pub const view_actions = [_]Action2{
     action("testing.reRunFailedFromLastRun", "Rerun Failed Tests from Last Run", &has_results),
     action("testing.reRunFailTests", "Rerun Failed Tests", &has_results),
     action("testing.refreshTests", "Refresh Tests", &has_provider),
+    action("testing.cancelTestRefresh", "Cancel Test Refresh", &is_refreshing),
     action("testing.cancelRun", "Cancel Test Run", &is_running),
     .{ .command = .{ .id = "testing.showMostRecentOutput", .title = "Show Output", .category = "Test", .precondition = &has_results }, .f1 = true, .context = @constCast(&{}), .run_fn = showMostRecentOutput },
     action("testing.collapseAll", "Collapse All Tests", &has_provider),
