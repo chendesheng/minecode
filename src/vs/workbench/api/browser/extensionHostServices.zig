@@ -20,6 +20,7 @@ pub const Services = struct {
     common: common.Services,
     window: *WindowQueue,
     output_service: *@import("../../contrib/output/browser/outputServices.zig").OutputService,
+    testing_service: *@import("../../contrib/testing/common/testServiceImpl.zig").TestService,
     logger_service: *@import("../../../platform/log/common/fileLog.zig").FileLoggerService,
     progress_service: *@import("../../services/progress/browser/progressService.zig").ProgressService,
     file_watcher: *const fn (*anyopaque) anyerror!*@import("../../../platform/files/node/watcher/fileWatcherService.zig").FileWatcherService,

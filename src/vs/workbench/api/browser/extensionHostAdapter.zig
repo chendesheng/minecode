@@ -178,6 +178,7 @@ pub const Extensions = struct {
     views_extension_point: ?ViewsExtensionPoint = null,
     tree_views_actor: ?MainThreadTreeViews = null,
     terminal_actor: ?MainThreadTerminalService = null,
+    testing_actor: ?@import("mainThreadTesting.zig").MainThreadTesting = null,
     document_content_actor: ?MainThreadDocumentContentProviders = null,
     bulk_edit_actor: ?@import("mainThreadBulkEdits.zig").MainThreadBulkEdits = null,
     diagnostics_actor: ?*MainThreadDiagnostics = null,
@@ -466,6 +467,9 @@ pub const Extensions = struct {
                 try profiles.declare(description.identifier, id, title);
             }
         }
+        self.testing_actor = .{ .allocator = allocator, .window = services.window, .service = services.testing_service, .host = .{ .context = self, .run = runControllerTests, .notify = testingNotify } };
+        errdefer self.testing_actor.?.deinit();
+        try self.testing_actor.?.attach();
         self.registerActors();
         self.initLanguageActors() catch |err| {
             std.log.warn("language feature actors unavailable: {s}", .{@errorName(err)});
@@ -503,6 +507,7 @@ pub const Extensions = struct {
         if (self.quick_open_actor) |*actor| actor.deinit();
         if (self.views_extension_point) |*point| point.deinit();
         if (self.terminal_actor) |*actor| actor.deinit();
+        if (self.testing_actor) |*actor| actor.deinit();
         if (self.document_content_actor) |*actor| actor.deinit();
         if (self.bulk_edit_actor) |*actor| actor.deinit();
         if (self.documents_actor) |*actor| actor.deinit();
@@ -699,6 +704,8 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTextEditors });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadEditorTabs)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeEditorTabs });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadTesting)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTesting });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadTask)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTask });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadWindow)) {
@@ -1098,6 +1105,29 @@ pub const Extensions = struct {
 
     fn invokeErrors(_: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         return @import("mainThreadErrors.zig").invoke(method, args, arena);
+    }
+
+    fn invokeTesting(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.testing_actor) |*actor| return actor.invokeAsync(method, args, arena);
+        return error.ExtensionHostUnavailable;
+    }
+
+    fn runControllerTests(context: *anyopaque, arena: Allocator, request: std.json.Value) !std.json.Value {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting), "$runControllerTests", &.{.{ .json = request }}, .None, std.math.maxInt(u32));
+    }
+
+    fn testingNotify(context: *anyopaque, method: []const u8, values: []const std.json.Value) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const args = try arena.allocator().alloc(rpc.Arg, values.len);
+        for (values, args) |value, *arg| arg.* = .{ .json = value };
+        const identifier = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting);
+        if (std.mem.eql(u8, method, "$refreshTests")) {
+            _ = try self.host.call(identifier, method, args, .None, manager.noop_callback);
+        } else try self.host.notify(identifier, method, args);
     }
 
     fn invokeTask(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -6824,6 +6854,58 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(ext.task_service.pending == null);
             try std.testing.expect(workbench.quick_access.isOpen());
             try std.testing.expectEqualStrings("Fixture task", picker.activeItem().?.label);
+        }
+
+        test "Extensions: testing controller publishes diffs, profiles and live run results" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.initWithProposalPolicy(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/testing-api", .is_under_development = true }}, ".cache-ext/testing-api-fixture", "host/dist", .{ .enabled_extensions = &.{"minecode.testing-api-fixture"} });
+            defer ext.deinit();
+            const Result = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response == .json and response.json == .bool and response.json.bool;
+                    if (response == .err) std.log.warn("Testing fixture rejected: {s}: {s}", .{ response.err.name, response.err.message });
+                }
+            };
+            var activation: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            const activation_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(activation.done);
+            var result: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.testing.run" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (!result.done and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            const testing_service = &wb.testing_service;
+            if (!result.done or !result.success) std.log.warn("Testing fixture state: {d} controllers, {d} items, {d} profiles, {d} runs", .{ testing_service.controllers.count(), testing_service.collection.items.count(), testing_service.profiles.profiles.items.len, testing_service.results.runs.count() });
+            try std.testing.expect(result.done);
+            try std.testing.expect(result.success);
+            try std.testing.expectEqual(@as(usize, 1), testing_service.controllers.count());
+            try std.testing.expectEqual(@as(usize, 4), testing_service.collection.items.count());
+            try std.testing.expectEqual(@as(usize, 1), testing_service.profiles.profiles.items.len);
+            try std.testing.expectEqual(@as(usize, 1), testing_service.results.runs.count());
+            const run = testing_service.results.runs.values()[0];
+            try std.testing.expect(run.completed_at != null);
+            const states = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            try std.testing.expectEqual(states.passed, run.items.get("fixture-testing\x00suite\x00pass").?.computed);
+            try std.testing.expectEqual(states.failed, run.items.get("fixture-testing\x00suite\x00fail").?.computed);
+            try std.testing.expect(std.mem.indexOf(u8, run.tasks.items[0].output.items, "fixture test output") != null);
+            try std.testing.expect(std.mem.indexOf(u8, run.tasks.items[0].output.items, &.{ 0, 255, 65 }) != null);
         }
 
         test "Extensions: task API fetches providers and executes a real native process with lifecycle events" {

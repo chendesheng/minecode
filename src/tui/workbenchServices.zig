@@ -228,6 +228,7 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .progress_service = &host.progress_service,
         .logger_service = &host.extension_logger_service,
         .output_service = &host.output_service,
+        .testing_service = &host.testing_service,
         .language_status = host.language_status_api,
         .text_files = &host.text_file_service,
         .quick_access = host.quick_access,
