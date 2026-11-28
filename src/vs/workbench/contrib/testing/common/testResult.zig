@@ -22,6 +22,7 @@ pub const LiveTestResult = struct {
         controller_id: []const u8,
         running: bool,
         output: std.ArrayList(u8) = .empty,
+        other_messages: std.ArrayList(Value) = .empty,
     };
 
     pub const TaskState = struct {
@@ -125,9 +126,56 @@ pub const LiveTestResult = struct {
         for (messages) |message| try item.tasks.items[index].messages.append(a, try types.clone(a, message));
     }
 
-    pub fn appendOutput(self: *LiveTestResult, task_id: []const u8, output: []const u8) !void {
+    pub fn appendOutput(self: *LiveTestResult, task_id: []const u8, output: []const u8, location: Value, test_ext_id: ?[]const u8) !void {
         const index = self.taskIndex(task_id) orelse return error.UnknownTestRunTask;
-        try self.tasks.items[index].output.appendSlice(self.arena.allocator(), output);
+        const a = self.arena.allocator();
+        const task = &self.tasks.items[index];
+        const offset = task.output.items.len;
+        try task.output.appendSlice(a, output);
+        var message: std.json.ObjectMap = .empty;
+        try message.put(a, "type", .{ .integer = 1 }); // TestMessageType.Output
+        try message.put(a, "offset", .{ .integer = @intCast(offset) });
+        try message.put(a, "length", .{ .integer = @intCast(output.len) });
+        try message.put(a, "message", .{ .string = try outputPreview(a, output) });
+        if (location != .null) try message.put(a, "location", try types.clone(a, location));
+        const value: Value = .{ .object = message };
+        if (test_ext_id) |id| {
+            if (self.items.getPtr(id)) |item| {
+                try item.tasks.items[index].messages.append(a, value);
+                return;
+            }
+        }
+        try task.other_messages.append(a, value);
+    }
+
+    /// The task keeps raw bytes; only the message's bounded display preview
+    /// is converted to valid UTF-8, since the RPC can carry arbitrary bytes.
+    fn outputPreview(a: Allocator, output: []const u8) ![]const u8 {
+        var preview: std.ArrayList(u8) = .empty;
+        const bytes = output[0..@min(output.len, 100)];
+        var index: usize = 0;
+        while (index < bytes.len) {
+            const ch = bytes[index];
+            if (ch == 0x1b and index + 1 < bytes.len and bytes[index + 1] == '[') {
+                index += 2;
+                while (index < bytes.len) {
+                    const byte = bytes[index];
+                    index += 1;
+                    if (byte >= 0x40 and byte <= 0x7e) break;
+                }
+                continue;
+            }
+            const length = std.unicode.utf8ByteSequenceLength(ch) catch 0;
+            if (length == 0 or index + length > bytes.len or !std.unicode.utf8ValidateSlice(bytes[index..][0..length])) {
+                try preview.appendSlice(a, "�");
+                index += 1;
+                continue;
+            }
+            try preview.appendSlice(a, bytes[index..][0..length]);
+            index += length;
+        }
+        if (output.len > bytes.len) try preview.appendSlice(a, "…");
+        return preview.toOwnedSlice(a);
     }
 
     pub fn completeTask(self: *LiveTestResult, task_id: []const u8) !void {
@@ -224,4 +272,26 @@ test "LiveTestResult preserves terminal state priority, computes ancestors and c
     try std.testing.expectEqual(State.skipped, run.items.get("fixture\x00b").?.tasks.items[0].state);
     const serialized = try run.serialize(a);
     try std.testing.expectEqual(@as(i64, 100), types.integer(serialized, "completedAt").?);
+}
+
+test "LiveTestResult keeps test-scoped output offsets and binary task output" {
+    const a = std.testing.allocator;
+    var run = try LiveTestResult.init(a, "run", .null, true);
+    defer run.deinit();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const task = try std.json.parseFromSliceLeaky(Value, scratch, "{\"id\":\"task\"}", .{});
+    try run.addTask(task);
+    const items = try std.json.parseFromSliceLeaky(Value, scratch, "[{\"extId\":\"fixture\",\"label\":\"Fixture\"}]", .{});
+    try run.addTests("fixture", items.array.items);
+    try run.appendOutput("task", "first\n", .null, null);
+    try run.appendOutput("task", "\x1b[31merror\xff", .null, "fixture");
+    const output = run.tasks.items[0].output.items;
+    try std.testing.expectEqualStrings("first\n\x1b[31merror\xff", output);
+    const message = run.items.get("fixture").?.tasks.items[0].messages.items[0];
+    try std.testing.expectEqual(@as(i64, 6), types.integer(message, "offset").?);
+    try std.testing.expectEqual(@as(i64, 11), types.integer(message, "length").?);
+    try std.testing.expectEqualStrings("error�", types.string(message, "message").?);
+    try std.testing.expectEqual(@as(usize, 1), run.tasks.items[0].other_messages.items.len);
 }
