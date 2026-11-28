@@ -39,6 +39,20 @@ pub const MainThreadTerminalService = struct {
         if (self.create_listener != null) return;
         self.create_listener = try self.service.on_did_create_instance.listenDisposable(self, created);
         self.active_listener = try self.service.group.on_did_change_active_instance.listenDisposable(self, activeChanged);
+        // Preserve full serialized scope/options, not just the process merge
+        // projection, when restoring collections in a restarted Node host.
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var collections = std.json.Array.init(a);
+        for (self.service.environment_collections.collections.keys(), self.service.environment_collections.collections.values()) |id, collection| {
+            const map = try std.json.parseFromSliceLeaky(Value, a, collection.serialized, .{});
+            var entry = std.json.Array.init(a);
+            try entry.append(.{ .string = id });
+            try entry.append(map);
+            try collections.append(.{ .array = entry });
+        }
+        if (collections.items.len > 0) try self.host.notify(self.host.context, "$initEnvironmentVariableCollections", &.{.{ .json = .{ .array = collections } }});
         // Upstream sends initial state once when the host connects; future
         // changes are delivered by the instance and group events.
         for (0..self.service.instanceCount()) |index| try self.track(self.service.instanceAt(index).?);
@@ -202,7 +216,8 @@ pub const MainThreadTerminalService = struct {
                 .apply_at_shell_integration = boolean(field(options, "applyAtShellIntegration")) orelse false,
             });
         }
-        try self.service.environment_collections.set(id, persistent, mutators.items);
+        const serialized = try std.json.Stringify.valueAlloc(arena, value, .{});
+        try self.service.environment_collections.set(id, persistent, mutators.items, serialized);
     }
 
     const Tracked = struct {

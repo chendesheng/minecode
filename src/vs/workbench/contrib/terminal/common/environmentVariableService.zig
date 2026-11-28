@@ -1,8 +1,7 @@
 // Port of the local collection ownership in
 // src/vs/workbench/contrib/terminal/common/environmentVariableService.ts.
-// Collections survive a Node host restart while the window remains alive;
-// persisted machine-local workspace storage and remote authorities remain
-// separate storage/backend work.
+// Collections retain their upstream serializable map alongside the portable
+// process-creation mutators, so the same extension host state can be restored.
 const std = @import("std");
 const collection = @import("../../../../platform/terminal/common/environmentVariableCollection.zig");
 const EnvVar = @import("../../../../platform/terminal/common/terminal.zig").EnvVar;
@@ -19,6 +18,7 @@ pub const EnvironmentVariableService = struct {
         storage: std.heap.ArenaAllocator,
         persistent: bool,
         mutators: []const Mutator,
+        serialized: []const u8,
     };
 
     pub fn init(a: Allocator) EnvironmentVariableService {
@@ -34,7 +34,7 @@ pub const EnvironmentVariableService = struct {
         self.on_did_change_collections.deinit();
     }
 
-    pub fn set(self: *EnvironmentVariableService, id: []const u8, persistent: bool, mutators: []const Mutator) !void {
+    pub fn set(self: *EnvironmentVariableService, id: []const u8, persistent: bool, mutators: []const Mutator, serialized: []const u8) !void {
         var storage = std.heap.ArenaAllocator.init(self.allocator);
         errdefer storage.deinit();
         const a = storage.allocator();
@@ -45,6 +45,7 @@ pub const EnvironmentVariableService = struct {
             output.variable = try a.dupe(u8, input.variable);
             output.value = try a.dupe(u8, input.value);
         }
+        const owned_serialized = try a.dupe(u8, serialized);
         const entry = try self.collections.getOrPut(self.allocator, id);
         if (entry.found_existing) {
             entry.value_ptr.storage.deinit();
@@ -54,7 +55,7 @@ pub const EnvironmentVariableService = struct {
                 return err;
             };
         }
-        entry.value_ptr.* = .{ .storage = storage, .persistent = persistent, .mutators = owned };
+        entry.value_ptr.* = .{ .storage = storage, .persistent = persistent, .mutators = owned, .serialized = owned_serialized };
         self.on_did_change_collections.fire({}) catch {};
     }
 
