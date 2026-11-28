@@ -283,7 +283,9 @@ fn setupExtensionHost(b: *std.Build, gallery_extensions: bool) void {
 }
 
 fn linkPtyLibraries(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
-    if (target.result.os.tag != .windows) {
+    if (target.result.os.tag == .windows) {
+        module.addCSourceFile(.{ .file = b.path("src/vs/platform/terminal/node/ptyWindows.c") });
+    } else {
         module.addCSourceFile(.{ .file = b.path("src/vs/platform/terminal/node/processExit.c") });
     }
     // glibc keeps forkpty in libutil; macOS exposes it through libSystem and
@@ -985,6 +987,11 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         }),
     });
     terminal_tests.root_module.addImport("ui", ui);
+    terminal_tests.root_module.addImport("oniguruma", onig);
+    if (!onig_static) {
+        addOnigLibraryPath(b, terminal_tests.root_module, onig_paths);
+        terminal_tests.root_module.linkSystemLibrary("onig", .{});
+    }
     terminal_tests.root_module.addImport("ghostty-vt", ghostty_vt);
     const terminal_options = b.addOptions();
     const enable_fsevents = fseventsEnabled(b, target);

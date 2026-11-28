@@ -1,11 +1,10 @@
-// Terminal-only POSIX PTY host.
+// Native PTY host, with POSIX forkpty and a Windows ConPTY backend.
 //
 // This replaces the node-pty / pty-host boundary of VS Code's terminal
 // (`src/vs/platform/terminal/node/ptyService.ts` and `terminalProcess.ts`).
 // It is deliberately small: one forkpty child per terminal, a non-blocking
 // master fd, a bounded input/output queue, resize ioctls and process reaping.
-// Windows ConPTY is not implemented; the exported entry points return
-// `error.UnsupportedPlatform` there so the rest of the TUI still compiles.
+// Windows delegates to ptyWindows.zig and its event-driven ConPTY workers.
 //
 // The child executes only async-signal-safe operations after fork (chdir,
 // execve, _exit); argv/envp and their strings are fully built before fork.
@@ -17,7 +16,8 @@ const Allocator = std.mem.Allocator;
 
 const is_windows = builtin.os.tag == .windows;
 
-pub const is_supported = !is_windows;
+pub const is_supported = true;
+pub const PtyProcess = if (is_windows) @import("ptyWindows.zig").WindowsPtyProcess else PosixPtyProcess;
 
 pub const EnvVar = @import("../common/terminal.zig").EnvVar;
 
@@ -26,6 +26,7 @@ pub const SpawnOptions = struct {
     executable: []const u8,
     /// Arguments after argv[0]. argv[0] is the executable path.
     args: []const []const u8 = &.{},
+    raw_args: ?[]const u8 = null,
     cwd: ?[]const u8 = null,
     env: []const EnvVar = &.{},
     inherit_env: bool = true,
@@ -55,7 +56,7 @@ pub const ProcessError = error{
 /// program that stops reading cannot grow this without bound.
 pub const max_pending_write: usize = 1024 * 1024;
 
-pub const PtyProcess = struct {
+const PosixPtyProcess = struct {
     allocator: Allocator,
     master: posix.fd_t,
     pid: posix.pid_t,
@@ -65,12 +66,12 @@ pub const PtyProcess = struct {
     exit_fd: posix.fd_t,
     exit_waiter: ?std.Thread = null,
 
-    pub fn spawn(allocator: Allocator, options: SpawnOptions) !PtyProcess {
+    pub fn spawn(allocator: Allocator, options: SpawnOptions) !PosixPtyProcess {
         if (comptime is_windows) return error.UnsupportedPlatform;
         return spawnPosix(allocator, options);
     }
 
-    fn spawnPosix(allocator: Allocator, options: SpawnOptions) !PtyProcess {
+    fn spawnPosix(allocator: Allocator, options: SpawnOptions) !PosixPtyProcess {
         if (!builtin.link_libc) @compileError("the PTY host requires libc");
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
@@ -124,7 +125,7 @@ pub const PtyProcess = struct {
         };
     }
 
-    pub fn deinit(self: *PtyProcess) void {
+    pub fn deinit(self: *PosixPtyProcess) void {
         self.pending.deinit();
         if (comptime is_windows) return;
         self.closeMaster();
@@ -139,7 +140,11 @@ pub const PtyProcess = struct {
         _ = std.c.close(self.exit_fd);
     }
 
-    pub fn fd(self: *const PtyProcess) ?posix.fd_t {
+    pub fn isRunning(self: *const PosixPtyProcess) bool {
+        return self.exit == null and self.master_open;
+    }
+
+    pub fn fd(self: *const PosixPtyProcess) ?posix.fd_t {
         if (comptime is_windows) return null;
         if (!self.master_open) return null;
         return self.master;
@@ -147,7 +152,7 @@ pub const PtyProcess = struct {
 
     /// Reads available bytes. Returns 0 both for EAGAIN and EOF; EOF is
     /// signalled separately through the process-exit descriptor.
-    pub fn read(self: *PtyProcess, buffer: []u8) !usize {
+    pub fn read(self: *PosixPtyProcess, buffer: []u8) !usize {
         if (comptime is_windows) return error.UnsupportedPlatform;
         if (!self.master_open or buffer.len == 0) return 0;
         const n = posix.read(self.master, buffer) catch |err| switch (err) {
@@ -164,7 +169,7 @@ pub const PtyProcess = struct {
 
     /// Queues bytes for the shell. They are flushed immediately when possible;
     /// call `flush` again when the master is writable.
-    pub fn write(self: *PtyProcess, bytes: []const u8) !void {
+    pub fn write(self: *PosixPtyProcess, bytes: []const u8) !void {
         if (comptime is_windows) return error.UnsupportedPlatform;
         if (bytes.len == 0) return;
         if (self.exit != null or !self.master_open) return;
@@ -173,13 +178,13 @@ pub const PtyProcess = struct {
         try self.flush();
     }
 
-    pub fn hasPendingWrite(self: *const PtyProcess) bool {
+    pub fn hasPendingWrite(self: *const PosixPtyProcess) bool {
         if (comptime is_windows) return false;
         return self.pending.items.len != 0;
     }
 
     /// Writes as much of the pending queue as the master accepts.
-    pub fn flush(self: *PtyProcess) !void {
+    pub fn flush(self: *PosixPtyProcess) !void {
         if (comptime is_windows) return error.UnsupportedPlatform;
         if (!self.master_open) {
             self.pending.clearRetainingCapacity();
@@ -206,7 +211,7 @@ pub const PtyProcess = struct {
         }
     }
 
-    pub fn resize(self: *PtyProcess, cols: u16, rows: u16) !void {
+    pub fn resize(self: *PosixPtyProcess, cols: u16, rows: u16) !void {
         if (comptime is_windows) return error.UnsupportedPlatform;
         if (!self.master_open) return;
         var window = posix.winsize{
@@ -221,19 +226,19 @@ pub const PtyProcess = struct {
 
     /// Sends a signal to the child's process group (forkpty made it the
     /// session leader, so the shell and its foreground children are covered).
-    pub fn signal(self: *PtyProcess, sig: posix.SIG) void {
+    pub fn signal(self: *PosixPtyProcess, sig: posix.SIG) void {
         if (comptime is_windows) return;
         _ = std.c.kill(-self.pid, sig);
     }
 
-    pub fn waitForExit(self: *const PtyProcess, timeout_ms: i32) bool {
+    pub fn waitForExit(self: *const PosixPtyProcess, timeout_ms: i32) bool {
         if (comptime is_windows) return false;
         var fds = [_]posix.pollfd{.{ .fd = self.exit_fd, .events = posix.POLL.IN, .revents = 0 }};
         return (posix.poll(&fds, timeout_ms) catch return false) != 0;
     }
 
     /// Called after the exit descriptor becomes ready, or after termination.
-    pub fn reap(self: *PtyProcess) Exit {
+    pub fn reap(self: *PosixPtyProcess) Exit {
         if (comptime is_windows) return .{};
         if (self.exit == null) {
             if (self.exit_waiter) |waiter| waiter.join();
@@ -242,7 +247,7 @@ pub const PtyProcess = struct {
         return self.exit.?;
     }
 
-    pub fn closeMaster(self: *PtyProcess) void {
+    pub fn closeMaster(self: *PosixPtyProcess) void {
         if (comptime is_windows) return;
         if (!self.master_open) return;
         _ = std.c.close(self.master);
@@ -453,4 +458,8 @@ test "pty: last explicit environment override wins including removal" {
     }, false);
     try std.testing.expectEqualStrings("TERM=new", std.mem.span(envp[0].?));
     try std.testing.expect(envp[1] == null);
+}
+
+test {
+    _ = @import("ptyWindows.zig");
 }

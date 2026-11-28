@@ -5,6 +5,7 @@ comptime {
     _ = @import("./vs/platform/terminal/common/terminalProfiles.zig");
     _ = @import("./vs/platform/terminal/node/terminalProfiles.zig");
     _ = @import("./vs/platform/terminal/node/pty.zig");
+    _ = @import("./vs/platform/terminal/node/ptyWindows.zig");
     _ = @import("./vs/platform/terminal/test/common/terminalEnvironment.test.zig");
     _ = @import("./vs/platform/terminal/test/node/terminalProfiles.test.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalEmulator.zig");

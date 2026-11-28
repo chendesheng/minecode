@@ -6767,14 +6767,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 if (wb.terminalPanelActive()) saw_panel = true;
                 // The application's descriptor-ready loop drives these same
                 // TerminalInstance events; no synthetic process or output.
-                if (service.active()) |instance| {
+                if (comptime @import("builtin").os.tag != .windows) if (service.active()) |instance| {
                     _ = try instance.feedOutput();
                     instance.flushInput();
                     if (instance.process.waitForExit(0)) {
                         instance.onProcessExit();
                         try wb.disposeExitedTerminal(instance);
                     }
-                }
+                };
                 time_compat.sleepMillis(io, 5);
             }
             try std.testing.expect(result.done);

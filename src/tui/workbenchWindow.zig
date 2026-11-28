@@ -2699,11 +2699,19 @@ pub const TerminalWorkbench = struct {
         if (self.terminal_service) |service| return service;
         const service = try TerminalService.init(self.allocator, self.io, .{
             .workspace_root = self.workspaceFolderPath(),
+            .window = &self.window_events,
+            .exit_handler = .{ .context = self, .callback = onNativeTerminalExit },
             .configuration = self.configuration,
             .multi_root = self.workspace.getWorkspace().folders.items.len > 1,
         });
         try self.attachTerminalService(service);
         return service;
+    }
+
+    fn onNativeTerminalExit(context: *anyopaque, id: usize) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const service = self.terminal_service orelse return;
+        if (service.getInstanceFromId(id)) |instance| self.disposeExitedTerminal(instance) catch |err| std.log.scoped(.terminal).warn("Could not dispose exited terminal: {s}", .{@errorName(err)});
     }
 
     pub fn attachTerminalService(self: *TerminalWorkbench, service: *TerminalService) !void {

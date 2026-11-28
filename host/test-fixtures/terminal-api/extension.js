@@ -1,4 +1,5 @@
 const vscode = require('vscode');
+const windows = process.platform === 'win32';
 
 exports.activate = context => {
     context.subscriptions.push(vscode.commands.registerCommand('fixture.terminal.run', async () => {
@@ -21,13 +22,13 @@ exports.activate = context => {
             })));
             terminal = vscode.window.createTerminal({
                 name: 'Fixture shell',
-                shellPath: '/bin/sh',
-                shellArgs: [],
+                shellPath: windows ? (process.env.ComSpec || process.env.COMSPEC || 'C:\\Windows\\System32\\cmd.exe') : '/bin/sh',
+                shellArgs: windows ? ['/d', '/q'] : [],
                 env: { MINECODE_TERMINAL_FIXTURE: 'base', MINECODE_TERMINAL_OTHER: 'present' }
             });
             const pid = await terminal.processId;
             terminal.show(true);
-            terminal.sendText('printf "value=%s other=%s\\n" "$MINECODE_TERMINAL_FIXTURE" "$MINECODE_TERMINAL_OTHER"; exit 7');
+            terminal.sendText(windows ? 'echo value=%MINECODE_TERMINAL_FIXTURE% other=%MINECODE_TERMINAL_OTHER% & exit /b 7' : 'printf "value=%s other=%s\\n" "$MINECODE_TERMINAL_FIXTURE" "$MINECODE_TERMINAL_OTHER"; exit 7');
             const exit = await closed;
             return opened && pid > 0 && data.includes('value=prefix-base other=present') &&
                 exit?.code === 7 && exit.reason === vscode.TerminalExitReason.Process;
