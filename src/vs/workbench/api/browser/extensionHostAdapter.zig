@@ -3469,6 +3469,36 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyMavenProject);
         }
 
+        fn verifyJavaProjectsPack(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            for ([_][]const u8{ "redhat.java", "vscjava.vscode-java-debug", "vscjava.vscode-java-test", "vscjava.vscode-maven", "vscjava.vscode-gradle", "vscjava.vscode-java-dependency" }) |id| {
+                const installed = for (host.descriptions) |description| {
+                    if (std.ascii.eqlIgnoreCase(description.identifier, id)) break true;
+                } else false;
+                try std.testing.expect(installed);
+            }
+            const view = host.views_extension_point.?.getTreeView("javaProjectExplorer") orelse return error.MissingJavaProjectsView;
+            const context = try host.services.context_keys(host.services.common.context);
+            const deadline = time_compat.milliTimestamp(io) + 45_000;
+            var opened = false;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const activated = context.getValue("java:projectManagerActivated");
+                if (!opened and view.provider != null and activated == .boolean and activated.boolean) {
+                    try wb.commands.execute("javaProjectExplorer.focus");
+                    opened = true;
+                }
+                if (opened and view.body_visible and view.tree.count() > 0 and !view.tree.hasPending()) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(view.provider != null and view.body_visible and view.tree.count() > 0);
+        }
+
+        test "Gallery workflow: Java Pack activates JDT and the Java Projects companion" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("vscjava.vscode-java-pack", "src/Probe.java", "public class Probe { public static int answer() { return \"bad\"; } }\n", "cannot convert from String to int", "{\"java.server.launchMode\":\"Standard\",\"java.project.sourcePaths\":[\"src\"],\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":false}", .{}, &.{}, verifyJavaProjectsPack);
+        }
+
         fn prepareRubyWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
             try runGalleryTool(a, io, workspace, &.{ "git", "init", "--initial-branch=main" });
             try runGalleryTool(a, io, workspace, &.{ "bundle", "config", "set", "--local", "path", "vendor/bundle" });
