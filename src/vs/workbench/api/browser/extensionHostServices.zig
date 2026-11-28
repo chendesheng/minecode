@@ -21,6 +21,8 @@ pub const Services = struct {
     window: *WindowQueue,
     output_service: *@import("../../contrib/output/browser/outputServices.zig").OutputService,
     testing_service: *@import("../../contrib/testing/common/testServiceImpl.zig").TestService,
+    scm_service: @import("../../contrib/scm/common/scm.zig").ISCMService,
+    scm_view_service: @import("../../contrib/scm/common/scm.zig").ISCMViewService,
     logger_service: *@import("../../../platform/log/common/fileLog.zig").FileLoggerService,
     progress_service: *@import("../../services/progress/browser/progressService.zig").ProgressService,
     file_watcher: *const fn (*anyopaque) anyerror!*@import("../../../platform/files/node/watcher/fileWatcherService.zig").FileWatcherService,

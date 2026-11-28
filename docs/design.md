@@ -409,8 +409,12 @@ The development and release Node bundles include the genuine upstream Git
 and Git Base entry points and their helper scripts. This makes the upstream
 `vscode.git` extension exports available to dependent Node extensions instead
 of advertising only the native Git manifest. The native SCM service remains
-the workbench owner; the Git API's SCM repository/event integration is still
-being ported. The pinned `@vscode/fs-copyfile` addon is built on macOS and
+workbench owner. MainThreadSCM receives provider/group/resource diffs and
+input/focus events; matching native provider identity and canonical root
+reuse the existing SCM repository instead of registering a second one.
+The extension host retains its real Git API repository model. External
+provider history/quick diff/artifact UI, source-control input document and
+validation, timeline, and file decorations remain incomplete. The pinned `@vscode/fs-copyfile` addon is built on macOS and
 uses its own Node fallback on other platforms.
 
 The extension host's existing trusted local workspace initialization now uses
