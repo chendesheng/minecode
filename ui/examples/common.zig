@@ -245,26 +245,26 @@ pub fn drainResizeWatcher(fd: std.posix.fd_t) void {
 /// A per-runner self-pipe. `ui.WindowIo` calls `notify` from a worker thread
 /// when a fiber becomes runnable; the event loop drains the pipe and dispatches
 /// the ready fiber, the same wake path the workbench uses.
-const WakePipe = struct {
+pub const WakePipe = struct {
     read_fd: std.posix.fd_t,
     write_fd: std.posix.fd_t,
 
-    fn init() !WakePipe {
+    pub fn init() !WakePipe {
         const fds = try std.Io.Threaded.pipe2(.{ .NONBLOCK = true, .CLOEXEC = true });
         return .{ .read_fd = fds[0], .write_fd = fds[1] };
     }
 
-    fn deinit(self: *WakePipe, io: Io) void {
+    pub fn deinit(self: *WakePipe, io: Io) void {
         (std.Io.File{ .handle = self.read_fd, .flags = .{ .nonblocking = true } }).close(io);
         (std.Io.File{ .handle = self.write_fd, .flags = .{ .nonblocking = true } }).close(io);
     }
 
-    fn notify(context: *anyopaque) void {
+    pub fn notify(context: *anyopaque) void {
         const self: *WakePipe = @ptrCast(@alignCast(context));
         _ = std.posix.system.write(self.write_fd, "x", 1);
     }
 
-    fn drain(self: *WakePipe) void {
+    pub fn drain(self: *WakePipe) void {
         var buffer: [64]u8 = undefined;
         while (true) {
             const n = std.posix.read(self.read_fd, &buffer) catch return;
