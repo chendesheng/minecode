@@ -3411,6 +3411,57 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyComposerTasks, &.{}, prepareComposerWorkspace);
         }
 
+        fn verifyMavenProject(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const a = std.testing.allocator;
+            const tree = host.views_extension_point.?.getTreeView("mavenProjects") orelse return error.MissingMavenProjectsView;
+            const deadline = time_compat.milliTimestamp(io) + 30_000;
+            var opened = false;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (tree.provider != null and !opened) {
+                    try wb.commands.execute("mavenProjects.focus");
+                    opened = true;
+                }
+                if (opened and tree.body_visible and tree.tree.count() > 0 and !tree.tree.hasPending()) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(tree.provider != null and tree.body_visible and tree.tree.count() > 0);
+            try wb.commands.execute("maven.goal.execute");
+            const picker = wb.quick_access.inputService().pickerRef();
+            const pick_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (time_compat.milliTimestamp(io) < pick_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (picker.visible and picker.rows.items.len > 0) {
+                    if (std.ascii.findIgnoreCase(picker.placeholder, "goal") != null) break;
+                    if (picker.activeItem()) |_| picker.accept();
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(picker.visible);
+            try picker.setValue("compile");
+            try std.testing.expectEqualStrings("compile", picker.activeItem().?.label);
+            picker.accept();
+            const root = wb.workspaceFolderPath().?;
+            const target = try std.fs.path.join(a, &.{ root, "target", "classes", "Probe.class" });
+            defer a.free(target);
+            const compile_deadline = time_compat.milliTimestamp(io) + 120_000;
+            while (time_compat.milliTimestamp(io) < compile_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try driveGalleryTerminal(wb);
+                if (std.Io.Dir.cwd().access(io, target, .{})) |_| return else |_| {}
+                time_compat.sleepMillis(io, 10);
+            }
+            return error.MavenCompileDidNotProduceClass;
+        }
+
+        test "Gallery workflow: Maven extension discovers a project and runs its compile goal" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("vscjava.vscode-maven", "pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>minecode</groupId><artifactId>gallery-probe</artifactId><version>1.0.0</version><properties><maven.compiler.release>17</maven.compiler.release></properties><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.0</version></plugin></plugins></build></project>\n", null, "{\"maven.executable.preferMavenWrapper\":false,\"maven.executable.options\":\"-B -ntp\"}", .{}, &.{
+                .{ .path = "src/main/java/Probe.java", .contents = "public class Probe { public static int answer() { return 42; } }\n" },
+            }, verifyMavenProject);
+        }
+
         fn prepareRubyWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
             try runGalleryTool(a, io, workspace, &.{ "git", "init", "--initial-branch=main" });
             try runGalleryTool(a, io, workspace, &.{ "bundle", "config", "set", "--local", "path", "vendor/bundle" });
