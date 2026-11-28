@@ -5482,20 +5482,23 @@ test "Workbench: markdown preview shows displayable images" {
     try std.testing.expect(preview.document != null);
     try std.testing.expectEqual(@as(usize, 1), preview.document.?.images.len);
 
-    // The placement is published as an `img` element whose intrinsic size is
-    // the reserved grid; the ui painter writes the placeholder cells.
+    // The placement is published as an `img` element whose explicit size is
+    // the reserved grid; its source loads through the surface image store and
+    // the ui painter writes the placeholder cells.
     const placement = preview.document.?.images[0];
-    const preview_tree = preview.surface.?.document().root.?;
+    try std.testing.expectEqualStrings("shot.png", placement.url);
+    const image_surface = &preview.surface.?;
+    try std.testing.expect(image_surface.document().images.entryForSrc("shot.png") != null);
+    const preview_tree = image_surface.document().root.?;
     var image_nodes: usize = 0;
     var child = preview_tree.first_child;
     while (child) |node| : (child = node.next) {
         if (!node.isElement() or node.asElement().tag != .img) continue;
         image_nodes += 1;
-        const image = node.imageContent().?;
-        try std.testing.expectEqual(placement.image_id, image.image_id);
-        try std.testing.expectEqual(placement.cols, image.width);
-        try std.testing.expectEqual(placement.rows, image.height);
-        try std.testing.expectEqual(@as(f64, @floatFromInt(1 + placement.col)), node.asElement().rect.x);
+        const rect = node.asElement().rect;
+        try std.testing.expectEqual(@as(f64, @floatFromInt(1 + placement.col)), rect.x);
+        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), rect.w);
+        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), rect.h);
     }
     try std.testing.expectEqual(@as(usize, 1), image_nodes);
 }

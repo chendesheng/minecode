@@ -3,7 +3,12 @@
     .version = "0.0.0",
     .fingerprint = 0x27ff46b054f71008,
     .minimum_zig_version = "0.17.0",
-    .dependencies = .{},
+    .dependencies = .{
+        .zigimg = .{
+            .url = "https://github.com/zigimg/zigimg/archive/bbdbb8623c38b55985f968e9652a2dc17ba56ee9.tar.gz",
+            .hash = "zigimg-0.1.0-8_eo2qBpGADeVlkaFseD4JHHWhAG_i2-I8ZOppCUk6rR",
+        },
+    },
     .paths = .{
         "build.zig",
         "build.zig.zon",

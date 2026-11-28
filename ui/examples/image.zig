@@ -1,9 +1,11 @@
 //! Terminal images as a replaced `img` element.
 //!
 //! The scene generates a 64x32 RGBA image in memory and publishes it with
-//! `Node.setImage`: the ui painter writes kitty Unicode-placeholder cells,
-//! whose foreground carries the image id, and the terminal substitutes the
-//! picture. One `img` is placed as a block, one is inline in a text line (to
+//! `Node.setImage` (the explicit host-payload path): the ui painter writes
+//! kitty Unicode-placeholder cells, whose foreground carries the image id, and
+//! the terminal substitutes the picture. The Markdown preview uses the browser
+//! path instead: `Node.setSrc(uri, io)` resolves, loads and decodes the source
+//! in the ui image store. One `img` is placed as a block, one is inline in a text line (to
 //! show the atomic inline baseline), and one has no image data so it paints
 //! its `alt` text — the browser's broken-image fallback. Terminals without
 //! kitty graphics support show the alt text for all three.

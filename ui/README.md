@@ -84,18 +84,30 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   cells (`U+10EEEE` + row/column diacritics + the image id in the foreground
   color). `Runtime` owns the id space and queues escape codes for the host to
   flush before the frame body; `putPlaceholder` writes ordinary cells so the
-  frame diff, clipping and scrolling need no special image layer. The library
-  does not decode image files; callers pass encoded payloads.
+  frame diff, clipping and scrolling need no special image layer.
+- An image pipeline for the DOM: `Node.setSrc(uri, io)` resolves the source
+  against the document's base path, reads or fetches it (file, `data:` and
+  `http(s)`), decodes it with the pinned `zigimg` package
+  (`ui/src/image/decode.zig`, shared with the workbench media preview) and
+  caches the result per document. Loads run as `ui.WindowIo` fibers: blocking
+  I/O suspends to the worker and the completion resumes on the window thread,
+  so the cache, terminal upload and layout are touched safely; a plain
+  `std.Io` loads inline. The painter uploads lazily and declares the kitty
+  placement for the box's rendered grid. Remote fetching can be overridden by
+  the host (`Store.remote_fetch`) to keep proxy, deadline and trust policy in
+  the platform's request service. `Node.setImage` remains the explicit
+  host-provided-payload path.
 - A DOM `img` replaced element. `Node.setImage` publishes an image id and an
   intrinsic size in cells; layout treats the element as one atomic inline item
   (or a block, per its `display`) and sizes `width`/`height: auto` from the
   intrinsic size, scaling the other axis by the intrinsic ratio when one axis is
   definite. The painter writes the kitty placeholder cells, clipped like text
   but with image row/column indices that stay aligned when the image is partly
-  scrolled out. With no usable image the element paints its `alt` text in place,
-  like a browser's broken-image fallback. Placements are capped to the kitty
-  diacritic table (`ui.image.max_grid_index + 1` cells). See the Markdown
-  preview for a consumer.
+  scrolled out. With no usable image (missing, failed, still loading, or a
+  runtime without placeholder support) the element paints its `alt` text in
+  place, like a browser's broken-image fallback. Placements are capped to the
+  kitty diacritic table (`ui.image.max_grid_index + 1` cells). See the Markdown
+  preview and `example-image` for consumers.
 - Keyboard and mouse events and focus: per-node listeners with
   capture/target/bubble, `Document.activeElement`, `focus`/`blur` plus
   `focusin`/`focusout`, and `Tab` traversal driven by `Element.focusable` /
