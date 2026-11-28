@@ -217,6 +217,7 @@ const OpenVsxVersion = struct {
     preRelease: bool = false,
     engines: OpenVsxEngines = .{},
     categories: ?[]const []const u8 = null,
+    license: ?[]const u8 = null,
     downloadCount: ?f64 = null,
     averageRating: ?f64 = null,
     reviewCount: ?f64 = null,
@@ -263,6 +264,7 @@ const OpenVsxExact = struct {
         };
         var properties: std.ArrayList(Property) = .empty;
         try properties.append(allocator, .{ .key = "Microsoft.VisualStudio.Code.Engine", .value = engine });
+        if (item.license) |license| try properties.append(allocator, .{ .key = "OpenVSX.License", .value = license });
         if (item.preRelease) try properties.append(allocator, .{ .key = "Microsoft.VisualStudio.Code.PreRelease", .value = "true" });
         try self.versions.append(allocator, .{ .version = item.version, .targetPlatform = item.targetPlatform, .lastUpdated = item.timestamp, .files = files.items, .properties = properties.items });
         if (self.current == null) {
