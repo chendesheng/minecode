@@ -976,6 +976,17 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const vim_oracle_test_step = b.step("test-oracle-vim", "Run Vim reference cassette tests");
     vim_oracle_test_step.dependOn(&run_vim_oracle_tests.step);
 
+    // Multi-buffer/split window cassettes replay through the terminal
+    // workbench, outside the editor-level oracle modules.
+    const window_tests = b.addTest(.{
+        .name = "window_cassette_tests",
+        .root_module = tests.root_module,
+        .filters = &.{"window cassettes:"},
+    });
+    const run_window_tests = b.addRunArtifact(window_tests);
+    const window_test_step = b.step("test-window-cassettes", "Run Vim and Helix split/buffer window cassettes");
+    window_test_step.dependOn(&run_window_tests.step);
+
     // Terminal-only test root: keeps the integrated-terminal tests runnable
     // without compiling the whole editor. `zig build test` covers them too.
     const terminal_tests = b.addTest(.{

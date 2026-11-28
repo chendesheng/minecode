@@ -165,7 +165,12 @@ lane only).
 The corpus covers ASCII documents, one seeded cursor, and final normal, insert
 and replace modes; the 343 cases are green and gate CI. Every cassette also
 records `height` and the viewport `scroll.top_line`/`scroll.left` (captured
-from `winsaveview()` after a redraw), and the replay asserts them. Visual
+from `winsaveview()` after a redraw), and the replay asserts them. Three
+additional `windows/` cases cover vertical splits and buffer switching
+(`:vsp`, `C-w` navigation, `:bn`); they replay through the terminal workbench
+with the Vim extension active as part of the full `zig build test` suite and the focused
+`zig build test-window-cassettes` lane.
+Visual
 selections are not a recorded final mode, and register contents are checked
 through their resulting text rather than as raw register state. To
 refresh or add recordings, see [scripts/oracle/README.md](../scripts/oracle/README.md):

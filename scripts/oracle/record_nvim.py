@@ -19,6 +19,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from cassette_files import CassetteFileError, load_cases, tracked_names
 
@@ -153,6 +154,75 @@ def record_case(nvim, case: dict) -> dict:
     return record_state(nvim)
 
 
+def record_window_case(nvim, case: dict, root: pathlib.Path) -> dict:
+    buffers = case["seed"]["buffers"]
+    if not buffers:
+        raise SystemExit(f"{case['case']}: window seed has no buffers")
+    height = int(case.get("height", 24))
+    width = int(case.get("width", 80))
+    with tempfile.TemporaryDirectory(prefix="vim-window-", dir=root) as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        paths = []
+        for buffer_seed in buffers:
+            path = tmp_dir / buffer_seed["name"]
+            path.write_text(buffer_seed["text"], encoding="utf-8")
+            paths.append(path)
+        nvim.command("silent! %bwipeout!")
+        for path, buffer_seed in zip(paths, buffers):
+            nvim.command("edit " + str(path))
+            cursor = buffer_seed.get("cursor", [1, 1])
+            nvim.funcs.cursor(cursor[0], cursor[1])
+        active = int(case["seed"].get("active", 0))
+        if active >= len(paths):
+            raise SystemExit(f"{case['case']}: seed.active is past the buffer list")
+        nvim.command("buffer " + str(paths[active]))
+        nvim.current.window.height = height
+        nvim.current.window.width = width
+        keys = nvim_key_sequence(case["keys"])
+        nvim.funcs.feedkeys(keys, "x")
+        nvim.command("redraw")
+
+        active_file = pathlib.Path(nvim.current.buffer.name).name
+        active_lines = nvim.current.buffer[:]
+        _, line, column, _ = nvim.eval("getcurpos()")[:4]
+        windows = list(nvim.current.tabpage.windows)
+        current = nvim.current.window
+        ordered = sorted(
+            windows,
+            key=lambda window: tuple(nvim.api.win_get_position(window.handle)),
+        )
+        active_window = next(
+            (index for index, window in enumerate(ordered) if window.handle == current.handle),
+            0,
+        )
+        recorded_buffers = []
+        for window in windows:
+            buffer = window.buffer
+            path = pathlib.Path(buffer.name)
+            if path.parent.resolve() != tmp_dir.resolve():
+                continue
+            text = "\n".join(buffer[:])
+            recorded_buffers.append({"name": path.name, "text": text})
+        # Hidden buffers (opened through :edit before the active one) are not
+        # windows; include every loaded buffer from the seed directory.
+        for buffer in nvim.buffers:
+            path = pathlib.Path(buffer.name)
+            if path.parent.resolve() != tmp_dir.resolve():
+                continue
+            if any(entry["name"] == path.name for entry in recorded_buffers):
+                continue
+            recorded_buffers.append({"name": path.name, "text": "\n".join(buffer[:])})
+        recorded_buffers.sort(key=lambda entry: entry["name"])
+        return {
+            "active_file": active_file,
+            "active_text": "\n".join(active_lines),
+            "active_cursor": [int(line), int(column)],
+            "buffers": recorded_buffers,
+            "windows": len(windows),
+            "active_window": active_window,
+        }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", type=pathlib.Path, default=DEFAULT_DIR)
@@ -208,6 +278,41 @@ def main() -> int:
             (out_dir / path.name).write_text(json.dumps(case, indent=2) + "\n")
             changed += 1
             print(f"recorded {case['case']} ({len(case['keys'])} keys)")
+
+        windows_dir = args.dir / "windows"
+        if windows_dir.is_dir():
+            try:
+                window_files = load_cases(
+                    windows_dir,
+                    args.case,
+                    tracked_names=tracked_names(windows_dir, ROOT),
+                )
+            except CassetteFileError as error:
+                raise SystemExit(str(error)) from error
+            for path in window_files:
+                case = json.loads(path.read_text())
+                if case.get("engine") != "vim" or case.get("reference") != "neovim":
+                    raise SystemExit(f"{path}: not a Vim/Neovim window cassette")
+                if case.get("states") and not (args.check or args.force):
+                    continue
+                state = record_window_case(nvim, case, pathlib.Path(tempfile.gettempdir()))
+                case["reference_version"] = version
+                case["height"] = int(case.get("height", 24))
+                new_states = [state]
+                if args.check:
+                    checked += 1
+                    if case.get("states") != new_states:
+                        print(f"drift: {path} ({case['case']})", file=sys.stderr)
+                        print(f"  committed: {json.dumps(case.get('states'))}", file=sys.stderr)
+                        print(f"  recorded:  {json.dumps(new_states)}", file=sys.stderr)
+                        return 1
+                    continue
+                case["states"] = new_states
+                out_dir = args.out / "windows" if args.out is not None else windows_dir
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / path.name).write_text(json.dumps(case, indent=2) + "\n")
+                changed += 1
+                print(f"recorded {case['case']} ({len(case['keys'])} keys, window)")
     finally:
         try:
             nvim.command("qa!")

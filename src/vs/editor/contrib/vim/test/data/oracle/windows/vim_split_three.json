@@ -1,0 +1,67 @@
+{
+  "case": "vim_split_three",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 1,
+  "width": 80,
+  "height": 24,
+  "seed": {
+    "buffers": [
+      {
+        "name": "a.txt",
+        "text": "alpha",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ],
+    "active": 0
+  },
+  "keys": [
+    ":",
+    "v",
+    "s",
+    "p",
+    "<CR>",
+    ":",
+    "v",
+    "s",
+    "p",
+    "<CR>",
+    "<C-w>",
+    "l",
+    "<C-w>",
+    "l",
+    "i",
+    "X",
+    "<Esc>"
+  ],
+  "states": [
+    {
+      "active_file": "a.txt",
+      "active_text": "Xalpha",
+      "active_cursor": [
+        1,
+        1
+      ],
+      "buffers": [
+        {
+          "name": "a.txt",
+          "text": "Xalpha"
+        },
+        {
+          "name": "a.txt",
+          "text": "Xalpha"
+        },
+        {
+          "name": "a.txt",
+          "text": "Xalpha"
+        }
+      ],
+      "windows": 3,
+      "active_window": 2
+    }
+  ]
+}

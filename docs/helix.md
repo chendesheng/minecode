@@ -266,8 +266,13 @@ The corpus covers the reference's bracket/quote/word text objects, surround
 add/delete/replace, multiple cursors, and scrolling (`Ctrl-d`/`Ctrl-u`,
 `Ctrl-f`/`Ctrl-b`, view-only `z` scrolling, alignment and seed reveals).
 
+Three additional `windows/` cases cover vertical splits and buffer switching
+(`C-w v`, `C-w` navigation, `g n`). They replay through the terminal workbench
+with the Helix extension active as part of the full `zig build test` suite and the focused
+`zig build test-window-cassettes` lane.
+
 The Helix lane is green (207/207) and is gated in CI by the
-`cassette-conformance` job; the Vim lane is also green (329/329) and gated by
+`cassette-conformance` job; the Vim lane is also green (343/343) and gated by
 `vim-cassette-conformance`. No cases or assertions are excluded from either
 lane. See
 [scripts/oracle/README.md](../scripts/oracle/README.md) for the
@@ -280,6 +285,5 @@ replace, case toggling, text objects, registers, surround, search selection,
 join, split selections on lines, copy selection to the next line (`C`), macros,
 undo/redo, dot repeat, and multi-cursor edits. Remaining gaps are the
 documented non-goals below (tree-sitter objects, LSP pickers, shell
-integration, the window/split chapters that only dispatch existing workbench
-commands); they are engine gaps or UI-only features, not silently skipped
-requirements.
+integration, broader window/split behavior); they are engine gaps or UI-only
+features, not silently skipped requirements.
