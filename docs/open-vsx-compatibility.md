@@ -1,9 +1,10 @@
 # Open VSX extension compatibility — 25 extensions
 
-**Status:** planned; manifest and current implementation audit on 2026-11-28.
-None of the 25 third-party packages has been qualified by this audit. A
-manifest contribution or an implemented RPC actor is not proof of a working
-extension workflow.
+**Status:** implementation in progress. The 2026-11-28 audit is the frozen
+backlog, not a qualification result. The initial gallery baseline and several
+real package workflows have been implemented; the remaining portable gaps
+and full three-OS qualification are still open. A manifest contribution or an
+implemented RPC actor is not proof of a working extension workflow.
 
 ## Scope and selection
 
@@ -303,32 +304,99 @@ substitutes for downloaded-package qualification.
   `zig build check-workbench`, `zig fmt --check <changed Zig files>`,
   `git diff --check` and passing native CI runs for the qualification commit.
 
-Initial matrix (no downloaded-package runtime tests performed in this audit):
+## Baseline implementation and evidence (2026-11-28)
+
+The test-only [Open VSX lock](../src/vs/platform/extensionManagement/test/node/open-vsx-lock.json)
+records the actual stable-compatible selection for the frozen 25 targets and
+their transitive pack/dependency closure (34 available packages per target
+platform: Linux x64, macOS ARM64, Windows x64). It records the exact target,
+download URL, SHA-256, declared license or registry license metadata, and
+license asset where available. A missing declaration is not a license
+determination. Pylance is explicitly recorded as unavailable, not removed from
+Python's manifest. The ordinary gallery resolver remains independent of this
+lock.
+
+```sh
+zig build capture-gallery-lock > /tmp/open-vsx-lock.json
+zig build test-gallery-extensions
+# Local iteration: installation baseline without editor/Node tests
+zig build test-gallery-extensions -Dwatcher-only=true -Dgallery-install-filter=MagicPython
+# One actual workbench workflow, using the same E2E harness
+zig build test-e2e -De2e-filter='Gallery workflow: Prettier' -De2e-progress=true
+```
+
+Refresh the lock only intentionally after reviewing the dependency and
+version changes. The test target installs real packages through the same
+gallery transaction with a pinned source, checks SHA-256 and the actual
+registry signature, scans the profile and dependency closure, and removes it
+as a fresh profile transaction. It never changes user profiles. The native
+CI matrix runs the same target on all three operating systems; no CI run of
+the new target has yet been observed.
+
+**Observed macOS ARM64 baseline:** 25/25 installation tests passed, including
+native VSIXs and companion/pack dependencies, after fixing the generic 64 MiB
+HTTP asset cap for VSIX downloads. All tested downloaded signatures verified.
+The initial five failures were Java, Java Test, Java Pack, PHP Tools and C#
+(all `BodyTooLarge`); the fixed run passed the same 25 tests. Native archive
+executable modes now follow the upstream ZIP permission behavior.
+
+**Observed macOS ARM64 workflow scenarios:** genuine locked packages loaded
+through the workbench harness, not mock extensions or language servers.
+
+| Package | Version | Scenario passed |
+| --- | --- | --- |
+| MagicPython | 1.1.1 | Installed user grammar overrides the built-in definition; decorated Python scope tokenization and Python file association. |
+| Python Snippets | 3.3.18 | Actual `swap` completion, snippet insertion, mirrored placeholder editing and cancellation. |
+| Prettier | 12.4.0 | Real pinned Node extension host activates and formats an unformatted non-ASCII JavaScript document through the editor formatter. |
+| YAML | 2.0.0 | Real extension/server publishes an error diagnostic for malformed YAML; completion provider is registered. |
+| Pyrefly | 1.5.0 | Real bundled native server publishes a Python type error with explicit strict configuration; completion provider is registered. This does not qualify hover verbosity or execution commands. |
+
+The real Node-host tests also identify unsupported bootstrap calls, including
+`MainThreadTerminalService.$registerProcessSupport`,
+`MainThreadSearch.$registerTextSearchProvider`,
+`MainThreadDebugService.$registerDebugTypes` and telemetry/error
+notifications. These are not silently treated as implemented requests. The
+new proposal policy validates the pinned proposal inventory and explicit
+product/launch grants for initial and delta descriptions. Proposal runtime
+contracts, full development-product policy parity, and the shared
+`INPUT`, `TREE`, `TERM`, `TASK`, `TEST`, `RUN`, `GIT` and `EDITOR`
+ports remain open; none is marked qualified here.
+
+Local environment: Zig 0.17.0, Node 24.22.2, Python 3.14.7, macOS ARM64.
+The full three-OS toolchain and legitimate licensed-workflow provisioning is
+not yet established. The lock records license information, not license
+activation.
+
+### Qualification matrix (partial)
+
+All entries remain **pending full qualification**. Individual scenario passes
+are evidence only for the listed behavior, not the complete per-extension
+workflow above. Exact versions and assets are in the lock.
 
 | Extension | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| `meta.pyrefly` | Pending | Pending | Pending |
-| `ms-python.python` | Pending | Pending | Pending |
-| `ms-python.vscode-python-envs` | Pending | Pending | Pending |
-| `magicstack.MagicPython` | Pending | Pending | Pending |
-| `EricSia.pythonsnippets3` | Pending | Pending | Pending |
-| `redhat.java` | Pending | Pending | Pending |
-| `vscjava.vscode-java-dependency` | Pending | Pending | Pending |
-| `vscjava.vscode-maven` | Pending | Pending | Pending |
-| `vscjava.vscode-java-test` | Pending | Pending | Pending |
-| `vscjava.vscode-gradle` | Pending | Pending | Pending |
-| `vscjava.vscode-java-pack` | Pending | Pending | Pending |
-| `devsense.composer-php-vscode` | Pending | Pending | Pending |
-| `devsense.phptools-vscode` | Pending | Pending | Pending |
-| `Shopify.ruby-lsp` | Pending | Pending | Pending |
-| `golang.Go` | Pending | Pending | Pending |
-| `llvm-vs-code-extensions.vscode-clangd` | Pending | Pending | Pending |
-| `Vue.volar` | Pending | Pending | Pending |
-| `esbenp.prettier-vscode` | Pending | Pending | Pending |
-| `redhat.vscode-yaml` | Pending | Pending | Pending |
-| `rust-lang.rust-analyzer` | Pending | Pending | Pending |
-| `muhammad-sammy.csharp` | Pending | Pending | Pending |
-| `haskell.haskell` | Pending | Pending | Pending |
-| `swiftlang.swift-vscode` | Pending | Pending | Pending |
-| `Elmtooling.elm-ls-vscode` | Pending | Pending | Pending |
-| `gleam.gleam` | Pending | Pending | Pending |
+| `meta.pyrefly` | Pending | Install + scenario passed; full pending | Pending |
+| `ms-python.python` | Pending | Install passed; workflow pending | Pending |
+| `ms-python.vscode-python-envs` | Pending | Install passed; workflow pending | Pending |
+| `magicstack.MagicPython` | Pending | Install + scenario passed; full pending | Pending |
+| `EricSia.pythonsnippets3` | Pending | Install + scenario passed; full pending | Pending |
+| `redhat.java` | Pending | Install passed; workflow pending | Pending |
+| `vscjava.vscode-java-dependency` | Pending | Install passed; workflow pending | Pending |
+| `vscjava.vscode-maven` | Pending | Install passed; workflow pending | Pending |
+| `vscjava.vscode-java-test` | Pending | Install passed; workflow pending | Pending |
+| `vscjava.vscode-gradle` | Pending | Install passed; workflow pending | Pending |
+| `vscjava.vscode-java-pack` | Pending | Install passed; workflow pending | Pending |
+| `devsense.composer-php-vscode` | Pending | Install passed; workflow pending | Pending |
+| `devsense.phptools-vscode` | Pending | Install passed; workflow pending | Pending |
+| `Shopify.ruby-lsp` | Pending | Install passed; workflow pending | Pending |
+| `golang.Go` | Pending | Install passed; workflow pending | Pending |
+| `llvm-vs-code-extensions.vscode-clangd` | Pending | Install passed; workflow pending | Pending |
+| `Vue.volar` | Pending | Install passed; workflow pending | Pending |
+| `esbenp.prettier-vscode` | Pending | Install + scenario passed; full pending | Pending |
+| `redhat.vscode-yaml` | Pending | Install + scenario passed; full pending | Pending |
+| `rust-lang.rust-analyzer` | Pending | Install passed; workflow pending | Pending |
+| `muhammad-sammy.csharp` | Pending | Install passed; workflow pending | Pending |
+| `haskell.haskell` | Pending | Install passed; workflow pending | Pending |
+| `swiftlang.swift-vscode` | Pending | Install passed; workflow pending | Pending |
+| `Elmtooling.elm-ls-vscode` | Pending | Install passed; workflow pending | Pending |
+| `gleam.gleam` | Pending | Install passed; workflow pending | Pending |
