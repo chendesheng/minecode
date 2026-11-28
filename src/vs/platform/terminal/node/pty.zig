@@ -19,11 +19,7 @@ const is_windows = builtin.os.tag == .windows;
 
 pub const is_supported = !is_windows;
 
-pub const EnvVar = struct {
-    key: []const u8,
-    /// `null` removes the key from the inherited environment.
-    value: ?[]const u8,
-};
+pub const EnvVar = @import("../common/terminal.zig").EnvVar;
 
 pub const SpawnOptions = struct {
     /// Absolute executable path.
@@ -277,7 +273,8 @@ fn buildEnviron(
             try values.append(entry);
         }
     }
-    for (overrides) |entry| {
+    for (overrides, 0..) |entry, index| {
+        if (isOverridden(overrides[index + 1 ..], entry.key)) continue;
         const value = entry.value orelse continue;
         const joined = try std.fmt.allocPrint(scratch, "{s}={s}", .{ entry.key, value });
         const joined_z = try dupeZ(scratch, joined);
@@ -442,4 +439,18 @@ test "pty: spawn a shell, read output, resize and reap" {
     try std.testing.expect(process.exit != null);
     try std.testing.expect(std.mem.indexOf(u8, output.items, "pty-hello") != null);
     try std.testing.expect(std.mem.indexOf(u8, output.items, "12 40") != null);
+}
+
+test "pty: last explicit environment override wins including removal" {
+    if (comptime is_windows) return error.SkipZigTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const envp = try buildEnviron(arena.allocator(), &.{
+        .{ .key = "TERM", .value = "old" },
+        .{ .key = "REMOVE", .value = "present" },
+        .{ .key = "TERM", .value = "new" },
+        .{ .key = "REMOVE", .value = null },
+    }, false);
+    try std.testing.expectEqualStrings("TERM=new", std.mem.span(envp[0].?));
+    try std.testing.expect(envp[1] == null);
 }
