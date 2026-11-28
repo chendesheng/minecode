@@ -24,6 +24,9 @@ pub const QuickPick = struct {
     value: std.array_list.Managed(u8),
     placeholder: []const u8 = "",
     title: []const u8 = "",
+    buttons: []const quick_input.Button = &.{},
+    on_button_context: ?*anyopaque = null,
+    on_button: ?*const fn (*anyopaque, ?[]const u8, quick_input.Button) void = null,
     prompt: []const u8 = "",
     validation_message: []const u8 = "",
     enabled: bool = true,
@@ -86,6 +89,7 @@ pub const QuickPick = struct {
         self.item_activation = .first;
         self.placeholder = "";
         self.title = "";
+        self.buttons = &.{};
         self.prompt = "";
         self.validation_message = "";
         self.enabled = true;
@@ -157,6 +161,13 @@ pub const QuickPick = struct {
 
     pub fn notifySelection(self: *QuickPick) void {
         if (self.on_selection) |callback| callback(self.on_selection_context.?);
+    }
+
+    pub fn triggerButton(self: *QuickPick, id: ?[]const u8, button: quick_input.Button) void {
+        if (!self.enabled) return;
+        var triggered = button;
+        if (button.checked) |checked| triggered.checked = !checked;
+        if (self.on_button) |callback| callback(self.on_button_context.?, id, triggered);
     }
 
     pub fn setPlaceholder(self: *QuickPick, placeholder: []const u8) void {

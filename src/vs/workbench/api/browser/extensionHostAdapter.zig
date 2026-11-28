@@ -50,6 +50,7 @@ const Position = @import("../../../editor/common/core/position.zig").Position;
 const CursorColumns = @import("../../../editor/common/core/cursorColumns.zig").CursorColumns;
 const ui = @import("ui");
 const MainThreadLanguageFeatures = @import("./mainThreadLanguageFeatures.zig").MainThreadLanguageFeatures;
+const MainThreadQuickOpen = @import("./mainThreadQuickOpen.zig").MainThreadQuickOpen;
 const MainThreadQuickDiff = @import("./mainThreadQuickDiff.zig").MainThreadQuickDiff;
 const MainThreadDocumentContentProviders = @import("./mainThreadDocumentContentProviders.zig").MainThreadDocumentContentProviders;
 const languageFeaturesHost = @import("./mainThreadLanguageFeatures.zig").HostProxy;
@@ -170,6 +171,7 @@ pub const Extensions = struct {
     output_actor: ?@import("mainThreadOutputService.zig").MainThreadOutputService = null,
     languages_actor: ?@import("mainThreadLanguages.zig").MainThreadLanguages = null,
     quick_diff_actor: ?MainThreadQuickDiff = null,
+    quick_open_actor: ?MainThreadQuickOpen = null,
     document_content_actor: ?MainThreadDocumentContentProviders = null,
     bulk_edit_actor: ?@import("mainThreadBulkEdits.zig").MainThreadBulkEdits = null,
     diagnostics_actor: ?*MainThreadDiagnostics = null,
@@ -415,6 +417,8 @@ pub const Extensions = struct {
             .notify = quickDiffNotify,
         });
         errdefer self.quick_diff_actor.?.deinit();
+        self.quick_open_actor = MainThreadQuickOpen.init(allocator, services.quick_access.interface(), .{ .context = self, .request = quickOpenRequestAsync, .notify = quickOpenNotify });
+        errdefer self.quick_open_actor.?.deinit();
         self.document_content_actor = MainThreadDocumentContentProviders.init(allocator, services.text_model_service, .{
             .context = self,
             .request = documentContentRequestAsync,
@@ -466,6 +470,7 @@ pub const Extensions = struct {
         self.task_service.deinit();
         self.inline_completions.deinit();
         if (self.quick_diff_actor) |*actor| actor.deinit();
+        if (self.quick_open_actor) |*actor| actor.deinit();
         if (self.document_content_actor) |*actor| actor.deinit();
         if (self.bulk_edit_actor) |*actor| actor.deinit();
         if (self.documents_actor) |*actor| actor.deinit();
@@ -626,6 +631,8 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDiagnostics });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadDocumentContentProviders)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDocumentContentProviders });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadQuickOpen)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeQuickOpen });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadQuickDiff)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeQuickDiff });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadOutputService)) {
@@ -735,6 +742,21 @@ pub const Extensions = struct {
         pending.* = .{ .owner = self, .request_id = 0, .callback = callback };
         pending.request_id = try self.host.call(proxyIdentifier.identifierFromEnum(actor), method, args, @import("../../../base/common/cancellation.zig").CancellationToken.None, .{ .context = pending, .callback = AsyncActorRequest.complete });
         return .{ .context = pending, .disposeFn = AsyncActorRequest.cancel };
+    }
+
+    fn quickOpenRequestAsync(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
+        return requestActorAsync(context, protocol.ExtHostContext.ExtHostQuickOpen, method, args, callback);
+    }
+
+    fn quickOpenNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostQuickOpen), method, args);
+    }
+
+    fn invokeQuickOpen(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.quick_open_actor) |*actor| return actor.invoke(method, args, token);
+        return error.ExtensionHostUnavailable;
     }
 
     fn quickDiffNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
@@ -6568,6 +6590,93 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(ext.task_service.pending == null);
             try std.testing.expect(workbench.quick_access.isOpen());
             try std.testing.expectEqualStrings("Fixture task", picker.activeItem().?.label);
+        }
+
+        test "Extensions: quick input accepts, validates, persists and cancels through the Node host" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/quick-input", .is_under_development = true }}, ".cache-ext/quick-input-fixture", "host/dist");
+            defer ext.deinit();
+            const Result = struct {
+                done: bool = false,
+                value: [512]u8 = undefined,
+                len: usize = 0,
+                success: bool = false,
+                fn reply(ctx: *anyopaque, result: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(ctx));
+                    self.done = true;
+                    if (result == .json and result.json == .string) {
+                        self.len = @min(result.json.string.len, self.value.len);
+                        @memcpy(self.value[0..self.len], result.json.string[0..self.len]);
+                        self.success = true;
+                    } else if (result == .json and result.json == .bool) self.success = result.json.bool;
+                }
+                fn request(self: *@This(), host: *Extensions, command: []const u8) !void {
+                    self.* = .{};
+                    _ = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = self, .callback = reply });
+                }
+                fn wait(self: *@This(), host: *Extensions, condition: enum { items, validation, done }) !void {
+                    const picker = host.services.quick_access.inputService().pickerRef();
+                    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+                    while (time_compat.milliTimestamp(std.testing.io) < deadline) {
+                        _ = host.services.window.dispatch(time_compat.milliTimestamp(std.testing.io));
+                        if (switch (condition) {
+                            .items => picker.visible and picker.rows.items.len > 0,
+                            .validation => picker.visible and picker.validation_message.len > 0,
+                            .done => self.done,
+                        }) return;
+                        time_compat.sleepMillis(std.testing.io, 5);
+                    }
+                    return error.QuickInputTimeout;
+                }
+            };
+            var result: Result = .{};
+            const picker = wb.quick_access.inputService().pickerRef();
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &result, .callback = Result.reply });
+            try result.wait(ext, .done);
+            try result.request(ext, "fixture.quickPick");
+            try result.wait(ext, .items);
+            try std.testing.expectEqualStrings("Fixture picker", picker.title);
+            try std.testing.expectEqualStrings("Select entries", picker.placeholder);
+            try std.testing.expect(picker.isChecked("0"));
+            try picker.setValue("search term");
+            try std.testing.expectEqualStrings("Second", picker.activeItem().?.label);
+            try picker.toggleActiveChecked();
+            picker.accept();
+            try result.wait(ext, .done);
+            try std.testing.expect(result.success);
+            try std.testing.expectEqualStrings("Initial,Second", result.value[0..result.len]);
+            try result.request(ext, "fixture.inputBox");
+            try result.wait(ext, .validation);
+            try std.testing.expectEqualStrings("Enter valid", picker.validation_message);
+            picker.accept();
+            try picker.setValue("valid");
+            picker.accept();
+            try result.wait(ext, .done);
+            try std.testing.expectEqualStrings("valid", result.value[0..result.len]);
+            try result.request(ext, "fixture.persistentPick");
+            try result.wait(ext, .items);
+            picker.triggerButton(null, picker.buttons[0]);
+            try picker.setValue("Beta");
+            const active = picker.activeItem().?;
+            picker.triggerButton(active.id, active.buttons[0]);
+            picker.accept();
+            try result.wait(ext, .done);
+            const events = result.value[0..result.len];
+            try std.testing.expect(std.mem.indexOf(u8, events, "button:Back") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "itemButton:Beta") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "value:Beta") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "active:Beta") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "selection:Beta|accept|hide") != null);
+            try result.request(ext, "fixture.cancelPick");
+            try result.wait(ext, .done);
+            try std.testing.expect(result.success);
+            try std.testing.expect(!picker.visible);
         }
 
         test "Extensions: account sessions need a grant for the requesting extension and scopes" {

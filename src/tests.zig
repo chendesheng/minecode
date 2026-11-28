@@ -742,6 +742,7 @@ comptime {
     _ = @import("./vs/workbench/test/browser/quickAccess.test.zig");
     _ = @import("./vs/workbench/browser/commands.zig");
     _ = @import("./vs/platform/quickinput/browser/quickInputList.zig");
+    _ = @import("./vs/workbench/api/browser/mainThreadQuickOpen.zig");
     _ = @import("./vs/workbench/browser/quickaccess.zig");
     _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
     _ = @import("./vs/workbench/api/test/browser/mainThreadDiagnostics.test.zig");

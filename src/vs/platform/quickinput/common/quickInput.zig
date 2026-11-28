@@ -22,8 +22,11 @@ pub const ValueSelection = struct { start: usize, end: usize };
 
 /// A session models upstream IQuickInput's visible controller. The owner
 /// retains borrowed item and string storage until hide or replacement.
+pub const Button = struct { handle: i64, tooltip: []const u8 = "", checked: ?bool = null, glyph: u21 = '⋯' };
+
 pub const SessionOptions = struct {
     items: []const QuickPickItem = &.{},
+    buttons: []const Button = &.{},
     placeholder: []const u8 = "",
     title: []const u8 = "",
     prompt: []const u8 = "",
@@ -45,6 +48,7 @@ pub const SessionOptions = struct {
 
 pub const SessionUpdate = struct {
     items: ?[]const QuickPickItem = null,
+    buttons: ?[]const Button = null,
     placeholder: ?[]const u8 = null,
     title: ?[]const u8 = null,
     prompt: ?[]const u8 = null,
@@ -70,6 +74,7 @@ pub const SessionCallbacks = struct {
     on_value: ?*const fn (*anyopaque, []const u8) void = null,
     on_active: ?*const fn (*anyopaque, ?[]const u8) void = null,
     on_selection: ?*const fn (*anyopaque, []const []const u8) void = null,
+    on_button: ?*const fn (*anyopaque, ?[]const u8, Button) void = null,
 };
 
 pub const IQuickInputService = struct {
@@ -116,6 +121,7 @@ pub const ItemAction = enum { open_side, configure_keybinding, remove_history };
 
 pub const Item = struct {
     actions: []const ItemAction = &.{},
+    buttons: []const Button = &.{},
     file_icon: bool = false,
     keycaps: []const []const u8 = &.{},
     id: []const u8 = "",
