@@ -292,6 +292,14 @@ Languages. `@installed`, `@enabled`, `@disabled`, `@updates`, `@outdated`,
 `@popular`, `@contribute:<feature>`, category, tag, file-extension and ID
 filters select local or gallery views. A sort-only search sorts the installed
 view; exact IDs resolve installed extensions before querying Marketplace. Ctrl+Space or the search filter control completes query tokens.
+Extensions can now open a quick pick or input box using the shared terminal
+picker. Type to filter, use Up/Down to select, Enter to accept and Escape to
+dismiss. In multi-select pickers, Ctrl+Space toggles the active item (or
+click the row); Enter confirms the checked entries. Tab and Shift+Tab
+navigate the extension's header and item buttons; Enter invokes the focused
+button. Password inputs are masked. File/folder dialogs and richer
+resource-specific presentation are not yet ported.
+
 The gallery is Open VSX by default, using its native search and identifier
 APIs. `MINECODE_EXTENSION_GALLERY_URL` can override the gallery endpoint.
 The compatible query transport remains available for other compatible

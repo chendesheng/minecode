@@ -2963,6 +2963,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             });
         }
 
+        test "Gallery workflow: Clangd language server publishes a real C++ diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryDiagnostic("llvm-vs-code-extensions.vscode-clangd", "src/main.cpp", "int main() { return unknown_symbol; }\n", "undeclared identifier", "{\"clangd.path\":\"clangd\",\"clangd.checkUpdates\":false}", .{}, &.{
+                .{ .path = "compile_flags.txt", .contents = "-std=c++17\n" },
+            });
+        }
+
         test "Extensions: acknowledged live delta activates added extension and protects active removal" {
             if (!build_options.e2e) return error.SkipZigTest;
             const allocator = std.testing.allocator;

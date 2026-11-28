@@ -489,6 +489,17 @@ working copies (including unmounted file models). Hover and code-action provider
 results support asynchronous cancellation; other
 `MainThreadLanguageFeatures` methods remain incomplete.
 
+Extension quick inputs use the registered `MainThreadQuickOpen` actor and
+the same native quick-input service as the palette. One-shot asynchronous
+picks and validated inputs settle on the owning session's accept, hide or
+cancellation; persistent pickers and input boxes emit active, selection,
+value, button, accept and hide events back to the pinned host. The terminal
+input widget masks passwords before creating text nodes, uses whole-cell
+buttons and displays title, prompt and validation text. Ctrl+Space toggles
+the active item in a multi-select picker, and Tab traverses its header and
+item buttons. Resource-specific icon/label expansion, detailed validation
+severity styling and native file/folder dialogs remain incomplete.
+
 Host stderr is written to `<data dir>/extension-host.log` (normally
 `<user-data-dir>/logs/extension-host.log`) so it cannot
 corrupt the TUI frame. Startup failures that disable the host are logged to

@@ -124,8 +124,31 @@ jobs:
         id: gallery_elm_toolchain
         shell: pwsh
         run: npm install --global elm@0.19.2-0
+      - name: Provision pinned Clangd for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_clangd_toolchain
+        shell: pwsh
+        run: |
+          $version = '21.1.0'
+          $platforms = @{
+            Linux = @('linux', 'd9a2e8dd5dfbb68d892c2b51f3a735b526148fef89141ffea6ee7ff8637fd1a6')
+            macOS = @('mac', '12a110275618fea5ab6af8fe2c853edcf7c8db51de37d220345c508203cff6ac')
+            Windows = @('windows', '9bcbb561dbc2214a6d03a6ed7e6bd0147776cca58e3b58a7f6df86a983ce1c22')
+          }
+          $platform, $expected = $platforms[$env:RUNNER_OS]
+          $archive = Join-Path $env:RUNNER_TEMP "clangd-$platform-$version.zip"
+          Invoke-WebRequest "https://github.com/clangd/clangd/releases/download/$version/clangd-$platform-$version.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+            throw 'Clangd archive checksum mismatch'
+          }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          $bin = Join-Path $env:RUNNER_TEMP "clangd_$version/bin"
+          if ($env:RUNNER_OS -ne 'Windows') {
+            chmod +x (Join-Path $bin 'clangd')
+          }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Test locked Open VSX packages and implemented workflows
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
         run: zig build test-gallery-extensions --summary all
