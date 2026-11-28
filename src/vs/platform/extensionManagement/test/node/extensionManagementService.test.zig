@@ -128,3 +128,24 @@ test "ExtensionManagementService: update pinned metadata without reinstalling" {
         try std.testing.expectEqualStrings("vsix", metadata.object.get("source").?.string);
     }
 }
+
+test "ExtensionManagementService: preserves native executable modes from VSIX entries" {
+    if (comptime !std.Io.File.Permissions.has_executable_bit) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const bytes = try allocator.dupe(u8, @embedFile("fixture.vsix"));
+    defer allocator.free(bytes);
+    // Turn the README fixture into a Unix executable archive entry without
+    // changing the stored data, CRC, package identity, or archive paths.
+    const first = std.mem.indexOf(u8, bytes, "PK\x01\x02").?;
+    const second = std.mem.indexOfPos(u8, bytes, first + 4, "PK\x01\x02").?;
+    const field = second + @offsetOf(std.zip.CentralDirectoryFileHeader, "external_file_attributes");
+    std.mem.writeInt(u32, bytes[field..][0..4], @as(u32, 0o100755) << 16, .little);
+    try management.installVSIX(allocator, io, root, bytes, "pub.example", "1.0.0");
+    const stat = try tmp.dir.statFile(io, "pub.example-1.0.0/README.md", .{});
+    try std.testing.expect(stat.permissions.toMode() & 0o100 != 0);
+}

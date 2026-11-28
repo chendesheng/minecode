@@ -5,6 +5,7 @@
 // A staged transaction owns dependency/pack collection and rollback; profile
 // registration and repository signature verification use their own services.
 const std = @import("std");
+const zip = @import("../../../base/node/zip.zig");
 const Allocator = std.mem.Allocator;
 const gallery = @import("../common/extensionGalleryService.zig");
 const util = @import("../common/extensionManagementUtil.zig");
@@ -249,7 +250,7 @@ fn extractPackage(allocator: Allocator, io: std.Io, stage: std.Io.Dir, bytes: []
         const parent = std.fs.path.dirname(filename) orelse return error.InvalidVSIXPath;
         var directory = try stage.createDirPathOpen(io, parent, .{});
         defer directory.close(io);
-        const file = try directory.createFile(io, std.fs.path.basename(filename), .{ .exclusive = true });
+        const file = try directory.createFile(io, std.fs.path.basename(filename), .{ .exclusive = true, .permissions = try zip.modeFromEntry(&reader, entry) });
         defer file.close(io);
         try file.writeStreamingAll(io, data);
     }
