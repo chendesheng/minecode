@@ -591,6 +591,15 @@ pre-release bookmark occupy separate terminal cells, as illustrated in
 [terminal UI](terminal-ui.md#extensions-views-and-editor); browser icon assets
 and webview rendering are not ported.
 
+The installed default `package.nls.json` is applied to the in-memory Node-host
+manifest using the shared extension NLS traversal. Contributed command
+labels, view names, configuration metadata and other values use their actual
+localized display strings without altering the signed package. Explicit
+command-palette when clauses are evaluated against the current context,
+including the task service's real supported-execution registration.
+Language-pack selection and declarative command registration before activation
+remain unported.
+
 The local host receives enabled-description deltas where supported and
 reports activation timings and logs extension activation/runtime errors by
 identifier. Initial and delta host descriptions go through the same

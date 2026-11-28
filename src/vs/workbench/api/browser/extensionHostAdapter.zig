@@ -3357,6 +3357,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(io, 10);
             }
             _ = wb.commands.get("python.setInterpreter") orelse return error.MissingInterpreterCommand;
+            try std.testing.expectEqualStrings("Select Interpreter", wb.commands.getRegistration("python.setInterpreter").?.descriptor.title);
+            const command_source = wb.commands.source();
+            const command_picks = try command_source.get_picks(command_source.context, a);
+            defer a.free(command_picks);
+            try std.testing.expect(for (command_picks) |pick| {
+                if (std.mem.eql(u8, pick.command_id, "python.setInterpreter")) break true;
+            } else false);
             const selection_request = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "python.setInterpreter" } }}, null, .{ .context = &selection, .callback = Result.reply });
             defer if (!selection.done) host.host.rpc.cancel(selection_request);
             const picker = wb.quick_access.inputService().pickerRef();

@@ -788,6 +788,7 @@ comptime {
     _ = @import("./vs/platform/environment/common/environmentService.zig");
     _ = @import("./vs/platform/extensionManagement/common/extensionManagementUtil.zig");
     _ = @import("./vs/platform/extensionManagement/test/node/extensionsScannerService.test.zig");
+    _ = @import("./vs/platform/extensionManagement/test/common/extensionNls.test.zig");
     _ = @import("./vs/workbench/services/extensions/common/extensionsRegistry.zig");
     _ = @import("./vs/platform/extensionManagement/test/common/extensionGalleryService.test.zig");
     _ = @import("./vs/platform/extensionManagement/test/node/extensionManagementService.test.zig");
