@@ -388,9 +388,12 @@ use TerminalProcessExtHostProxy rather than a native process; contributed
 panel profiles activate their provider and launch through TerminalService.
 The task service owns provider fetching, task identity, execution and lifecycle
 subscriptions, including the process-ready sentinel and exit-code events for
-CustomExecution. Workspace task configuration, problem matchers, dependency
-graphs, shell-execution API events and editor-area profile placement remain
-unported.
+CustomExecution. Version 2.0 workspace task configuration now loads process
+and shell tasks (including OS overrides and workspace-folder variables) into
+that same selection, execution and event flow. The actual C# extension's
+generated build task runs this way. Other variable resolvers, dependency
+graphs, problem matcher collection, task reuse, shell-execution API events
+and editor-area profile placement remain unported.
 
 MainThreadTesting connects extension controllers to the window's shared test
 collection, profile service and result service. The Testing contribution
