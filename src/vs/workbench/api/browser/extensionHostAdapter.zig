@@ -50,6 +50,7 @@ const Position = @import("../../../editor/common/core/position.zig").Position;
 const CursorColumns = @import("../../../editor/common/core/cursorColumns.zig").CursorColumns;
 const ui = @import("ui");
 const MainThreadLanguageFeatures = @import("./mainThreadLanguageFeatures.zig").MainThreadLanguageFeatures;
+const MainThreadTerminalService = @import("mainThreadTerminalService.zig").MainThreadTerminalService;
 const MainThreadTreeViews = @import("mainThreadTreeViews.zig").MainThreadTreeViews;
 const ViewsExtensionPoint = @import("viewsExtensionPoint.zig").ViewsExtensionPoint;
 const MainThreadQuickOpen = @import("./mainThreadQuickOpen.zig").MainThreadQuickOpen;
@@ -176,6 +177,7 @@ pub const Extensions = struct {
     quick_open_actor: ?MainThreadQuickOpen = null,
     views_extension_point: ?ViewsExtensionPoint = null,
     tree_views_actor: ?MainThreadTreeViews = null,
+    terminal_actor: ?MainThreadTerminalService = null,
     document_content_actor: ?MainThreadDocumentContentProviders = null,
     bulk_edit_actor: ?@import("mainThreadBulkEdits.zig").MainThreadBulkEdits = null,
     diagnostics_actor: ?*MainThreadDiagnostics = null,
@@ -444,6 +446,12 @@ pub const Extensions = struct {
         errdefer self.views_extension_point.?.deinit();
         self.tree_views_actor = .{ .allocator = allocator, .extension_point = &self.views_extension_point.?, .views = services.views, .proxy = .{ .context = self, .request = treeViewsRequestAsync, .notify = treeViewsNotify, .execute = executeTreeCommand } };
         try self.views_extension_point.?.register(self.descriptions);
+        self.terminal_actor = .{
+            .allocator = allocator,
+            .service = try services.ensure_terminal_service(services.common.context),
+            .host = .{ .context = self, .notify = terminalNotify, .show = terminalShow, .hide = terminalHide, .dispose = terminalDispose, .changed = requestTerminalFrame },
+        };
+        errdefer self.terminal_actor.?.deinit();
         self.registerActors();
         self.initLanguageActors() catch |err| {
             std.log.warn("language feature actors unavailable: {s}", .{@errorName(err)});
@@ -480,6 +488,7 @@ pub const Extensions = struct {
         if (self.quick_diff_actor) |*actor| actor.deinit();
         if (self.quick_open_actor) |*actor| actor.deinit();
         if (self.views_extension_point) |*point| point.deinit();
+        if (self.terminal_actor) |*actor| actor.deinit();
         if (self.document_content_actor) |*actor| actor.deinit();
         if (self.bulk_edit_actor) |*actor| actor.deinit();
         if (self.documents_actor) |*actor| actor.deinit();
@@ -640,6 +649,8 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDiagnostics });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadDocumentContentProviders)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDocumentContentProviders });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadTerminalService)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTerminalService });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadTreeViews)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTreeViews });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadQuickOpen)) {
@@ -753,6 +764,32 @@ pub const Extensions = struct {
         pending.* = .{ .owner = self, .request_id = 0, .callback = callback };
         pending.request_id = try self.host.call(proxyIdentifier.identifierFromEnum(actor), method, args, @import("../../../base/common/cancellation.zig").CancellationToken.None, .{ .context = pending, .callback = AsyncActorRequest.complete });
         return .{ .context = pending, .disposeFn = AsyncActorRequest.cancel };
+    }
+
+    fn terminalNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTerminalService), method, args);
+    }
+
+    fn terminalShow(context: *anyopaque, id: usize, preserve_focus: bool) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.services.show_terminal(self.services.common.context, id, preserve_focus);
+    }
+
+    fn terminalHide(context: *anyopaque, id: usize) void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        self.services.hide_terminal(self.services.common.context, id);
+    }
+
+    fn terminalDispose(context: *anyopaque, id: usize) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.services.dispose_terminal(self.services.common.context, id);
+    }
+
+    fn invokeTerminalService(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.terminal_actor) |*actor| return actor.invoke(method, args, arena);
+        return error.ExtensionHostUnavailable;
     }
 
     fn activateTreeView(context: *anyopaque, id: []const u8) void {
@@ -1539,6 +1576,7 @@ pub const Extensions = struct {
         // the host itself schedules onStartupFinished after eager activation
         // or its 10-second grace period. Providers can register while other
         // extensions are still activating, so keep the window responsive.
+        if (self.terminal_actor) |*actor| try actor.attach();
         self.eager_start_request = try self.host.call(
             proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
             "$startExtensionHost",
@@ -6689,6 +6727,61 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(ext.task_service.pending == null);
             try std.testing.expect(workbench.quick_access.isOpen());
             try std.testing.expectEqualStrings("Fixture task", picker.activeItem().?.label);
+        }
+
+        test "Extensions: terminal API observes native shell output, environment, PID and exit" {
+            if (!build_options.e2e or !@import("../../../platform/terminal/node/pty.zig").is_supported) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.initWithProposalPolicy(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/terminal-api", .is_under_development = true }}, ".cache-ext/terminal-api-fixture", "host/dist", .{ .enabled_extensions = &.{"minecode.terminal-api-fixture"} });
+            defer ext.deinit();
+            const Result = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response == .json and response.json == .bool and response.json.bool;
+                    if (response == .err) std.log.warn("Terminal fixture rejected: {s}: {s}", .{ response.err.name, response.err.message });
+                }
+            };
+            var activation: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            const activation_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(activation.done);
+            var result: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.terminal.run" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            const service = wb.terminal_service.?;
+            var saw_panel = false;
+            while (!result.done and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (wb.terminalPanelActive()) saw_panel = true;
+                // The application's descriptor-ready loop drives these same
+                // TerminalInstance events; no synthetic process or output.
+                if (service.active()) |instance| {
+                    _ = try instance.feedOutput();
+                    instance.flushInput();
+                    if (instance.process.waitForExit(0)) {
+                        instance.onProcessExit();
+                        try wb.disposeExitedTerminal(instance);
+                    }
+                }
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            try std.testing.expect(result.success);
+            try std.testing.expect(saw_panel);
+            try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
+            try std.testing.expectEqual(@as(usize, 0), ext.terminal_actor.?.terminals.count());
         }
 
         test "Extensions: contributed custom tree loads lazily and sends selection, command and refresh events" {
