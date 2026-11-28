@@ -229,6 +229,8 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .logger_service = &host.extension_logger_service,
         .output_service = &host.output_service,
         .testing_service = &host.testing_service,
+        .scm_service = host.scm.service_api.?.*,
+        .scm_view_service = host.scm.view_service_api.?.*,
         .language_status = host.language_status_api,
         .text_files = &host.text_file_service,
         .quick_access = host.quick_access,

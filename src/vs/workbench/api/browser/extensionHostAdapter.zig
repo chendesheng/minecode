@@ -179,6 +179,7 @@ pub const Extensions = struct {
     tree_views_actor: ?MainThreadTreeViews = null,
     terminal_actor: ?MainThreadTerminalService = null,
     testing_actor: ?@import("mainThreadTesting.zig").MainThreadTesting = null,
+    scm_actor: ?@import("mainThreadSCM.zig").MainThreadSCM = null,
     document_content_actor: ?MainThreadDocumentContentProviders = null,
     bulk_edit_actor: ?@import("mainThreadBulkEdits.zig").MainThreadBulkEdits = null,
     diagnostics_actor: ?*MainThreadDiagnostics = null,
@@ -470,6 +471,9 @@ pub const Extensions = struct {
         self.testing_actor = .{ .allocator = allocator, .window = services.window, .service = services.testing_service, .host = .{ .context = self, .run = runControllerTests, .notify = testingNotify } };
         errdefer self.testing_actor.?.deinit();
         try self.testing_actor.?.attach();
+        self.scm_actor = .{ .allocator = allocator, .io = io, .service = services.scm_service, .view_service = services.scm_view_service, .host = .{ .context = self, .notify = scmNotify } };
+        errdefer self.scm_actor.?.deinit();
+        try self.scm_actor.?.attach();
         self.registerActors();
         self.initLanguageActors() catch |err| {
             std.log.warn("language feature actors unavailable: {s}", .{@errorName(err)});
@@ -508,6 +512,7 @@ pub const Extensions = struct {
         if (self.views_extension_point) |*point| point.deinit();
         if (self.terminal_actor) |*actor| actor.deinit();
         if (self.testing_actor) |*actor| actor.deinit();
+        if (self.scm_actor) |*actor| actor.deinit();
         if (self.document_content_actor) |*actor| actor.deinit();
         if (self.bulk_edit_actor) |*actor| actor.deinit();
         if (self.documents_actor) |*actor| actor.deinit();
@@ -704,6 +709,8 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTextEditors });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadEditorTabs)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeEditorTabs });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadSCM)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeSCM });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadTesting)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTesting });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadTask)) {
@@ -1105,6 +1112,17 @@ pub const Extensions = struct {
 
     fn invokeErrors(_: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         return @import("mainThreadErrors.zig").invoke(method, args, arena);
+    }
+
+    fn scmNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostSCM), method, args);
+    }
+
+    fn invokeSCM(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.scm_actor) |*actor| return actor.invoke(method, args, arena);
+        return error.ExtensionHostUnavailable;
     }
 
     fn invokeTesting(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
