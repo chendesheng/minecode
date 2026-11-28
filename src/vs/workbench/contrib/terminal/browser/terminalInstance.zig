@@ -81,6 +81,7 @@ pub const TerminalInstance = struct {
     onExit: Emitter(pty.Exit),
     onDidDispose: ?Emitter(*TerminalInstance) = null,
     onData: ?Emitter([]const u8) = null,
+    onLineData: ?Emitter([]const u8) = null,
     onDidProcessReady: ?Emitter(i64) = null,
     onDidInputData: ?Emitter(void) = null,
     onDidChangeDimensions: ?Emitter(void) = null,
@@ -136,6 +137,7 @@ pub const TerminalInstance = struct {
             .onExit = .init(allocator),
             .onDidDispose = .init(allocator),
             .onData = .init(allocator),
+            .onLineData = .init(allocator),
             .onDidProcessReady = .init(allocator),
             .onDidInputData = .init(allocator),
             .onDidChangeDimensions = .init(allocator),
@@ -195,6 +197,7 @@ pub const TerminalInstance = struct {
                 .pwd_changed = hostPwd,
                 .reset = hostReset,
                 .render_hold = hostHold,
+                .line_data = hostLineData,
             },
         });
         if (options.initial_text) |initial| self.emulator.feed(initial);
@@ -213,11 +216,13 @@ pub const TerminalInstance = struct {
             self.ready_task.schedule(null);
         }
         if (self.extension_process) |*process_proxy| process_proxy.shutdown();
+        if (self.exit == null) self.emulator.emitLineData();
         if (self.onDidDispose) |*event| {
             event.fire(self) catch {};
             event.deinit();
         }
         if (self.onData) |*event| event.deinit();
+        if (self.onLineData) |*event| event.deinit();
         if (self.onDidProcessReady) |*event| event.deinit();
         if (self.onDidInputData) |*event| event.deinit();
         if (self.onDidChangeDimensions) |*event| event.deinit();
@@ -353,6 +358,7 @@ pub const TerminalInstance = struct {
     }
 
     fn finishExit(self: *TerminalInstance, result: pty.Exit) void {
+        self.emulator.emitLineData();
         self.exit = result;
         self.process_state = .killed_by_process;
         self.exit_reason = .process;
@@ -499,6 +505,11 @@ pub const TerminalInstance = struct {
         if (self.cwd) |old| self.allocator.free(old);
         self.cwd = null;
         self.refreshLabel();
+    }
+
+    fn hostLineData(context: *anyopaque, line: []const u8) void {
+        const self: *TerminalInstance = @ptrCast(@alignCast(context));
+        if (self.onLineData) |*event| event.fire(line) catch {};
     }
 
     fn hostHold(_: *anyopaque, _: bool) void {}

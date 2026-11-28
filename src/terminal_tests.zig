@@ -9,6 +9,7 @@ comptime {
     _ = @import("./vs/platform/terminal/test/common/terminalEnvironment.test.zig");
     _ = @import("./vs/platform/terminal/test/node/terminalProfiles.test.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalEmulator.zig");
+    _ = @import("./vs/workbench/contrib/terminal/test/browser/xterm/lineDataEventAddon.test.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalInstance.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalGroup.zig");
     _ = @import("./vs/workbench/contrib/terminal/browser/terminalService.zig");
