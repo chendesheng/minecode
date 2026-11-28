@@ -44,6 +44,7 @@ pub const Package = struct {
     download: []const u8,
     sha256: ?[]const u8,
     license: ?[]const u8,
+    license_url: ?[]const u8 = null,
     dependencies: []const []const u8,
     pack: []const []const u8,
 };
@@ -107,7 +108,8 @@ const Capture = struct {
                 .target_platform = selected.targetPlatform,
                 .download = url,
                 .sha256 = hash,
-                .license = manifest.license,
+                .license = manifest.license orelse selected.property("OpenVSX.License"),
+                .license_url = selected.asset("Microsoft.VisualStudio.Services.Content.License"),
                 .dependencies = manifest.extensionDependencies,
                 .pack = manifest.extensionPack,
             };
