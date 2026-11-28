@@ -33,11 +33,7 @@ pub const MainThreadFileSystem = struct {
         const a = request.arena.allocator();
         request.method = try a.dupe(u8, method);
         const owned = try a.alloc(rpc.Arg, args.len);
-        for (args, owned) |arg, *target| target.* = switch (arg) {
-            .json => |value| .{ .json = try rpc.cloneJsonValue(a, value) },
-            .buffer => |bytes| .{ .buffer = try a.dupe(u8, bytes) },
-            .undefined => .undefined,
-        };
+        for (args, owned) |arg, *target| target.* = try arg.clone(a);
         request.args = owned;
         return .{ .deferred = .{ .context = request, .start = Request.start } };
     }
