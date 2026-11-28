@@ -152,7 +152,7 @@ their sections below and [vim.md](vim.md) / [helix.md](helix.md).
 
 ## Integrated terminal
 
-The TUI has a bottom terminal panel backed by a real POSIX pty and the
+The TUI has a bottom terminal panel backed by a native POSIX PTY or Windows ConPTY and the
 [libghostty-vt](https://libghostty.tip.ghostty.org/vt/) terminal engine
 (pinned in `build.zig.zon`). It is the terminal counterpart of VS Code's
 xterm.js instance: VS Code's portable profile/environment/title/service code is
@@ -169,7 +169,7 @@ idle. The terminal flushes its last output before notifying listeners and closin
 | Resize panel | `Alt+Shift+Up` / `Alt+Shift+Down` (mouse drag is a follow-up) |
 
 The panel handles interactive programs (alternate screen, colors, cursor
-addressing), UTF-8 and grapheme clusters, scrollback, resize (pty `TIOCSWINSZ`),
+addressing), UTF-8 and grapheme clusters, scrollback, native PTY resize,
 mouse and focus reporting, and bracketed paste. `Ctrl+Q` remains the TUI quit
 shortcut.
 
@@ -189,8 +189,13 @@ the panel and the editor area while keeping its PTY and scrollback.
 `terminal.integrated.defaultLocation` can make editor tabs the default for
 **Terminal: New Terminal**.
 
-- The POSIX host runs local terminals. Windows ConPTY, remote terminals, and
-  restoring terminal processes after closing the workbench are outside this port.
+- Local terminals use the native POSIX or Windows ConPTY backend. Windows
+  compilation is verified; its runtime requires native CI verification. Remote
+  terminals and restoring processes after closing the workbench are outside
+  this port.
+- Extensions can create native process terminals, send text, use process-start
+  environment collections and observe process/output/close events. Contributed
+  profiles, custom pseudoterminals and shell-execution API events remain open.
 - The TUI represents browser codicons and split geometry with terminal cells.
   The side-list width is saved per profile.
 - Terminal text selection/copy, find, link opening, and shell-integration

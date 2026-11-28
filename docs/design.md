@@ -45,7 +45,7 @@ themselves live in [AGENTS.md](../AGENTS.md), user-facing setup lives in
 `minecode` ports the editor, view/model layers, workbench services and the
 extension-host bridge of VS Code into Zig, then replaces the browser only at
 the outer edge: a cell-grid DOM/layout/paint library, a terminal event loop,
-a POSIX pty and libghostty-vt for the integrated terminal, and a Node process
+a native POSIX PTY or Windows ConPTY and libghostty-vt for the integrated terminal, and a Node process
 for the real extension host. Upstream files are never modified. Behavior is
 ported into `src/vs/...` at the mirrored upstream path, and built-in
 extension sources into `src/extensions/...` mirroring `vscode/extensions/...`.
@@ -376,8 +376,12 @@ full VS Code `out/` build is not required.
 The local transport follows VS Code's IPC endpoint contract: Unix domain sockets
 on macOS/Linux and native named pipes on Windows. The Node launcher and WindowIo
 RPC dispatch are shared. Windows CI includes a pinned Node-host startup and
-extension activation/RPC interop test; the integrated terminal's PTY support is
-still a separate platform gap.
+extension activation/RPC interop test. The integrated terminal's Windows
+ConPTY backend delivers readiness and exit through the window dispatcher;
+its native runtime tests still require Windows verification. The local
+MainThreadTerminalService owns extension terminal API subscriptions to shared
+TerminalService and TerminalInstance events; custom pseudoterminals,
+contributed profiles and shell-execution API events remain unported.
 
 The bundle must come from the **pinned VS Code 1.147.0** tree (commit
 `e31c2e5`): the Zig workbench's generated RPC actor table only matches that

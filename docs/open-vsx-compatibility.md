@@ -50,7 +50,7 @@ to these items to avoid implementing the same service repeatedly.
 | `WORKSPACE` | Verify / gap | `api/browser/mainThreadWorkspace`, `mainThreadFileSystem`, `mainThreadFileSystemEventService`, documents, bulk edits and the workspace/file services: real glob/ignore semantics, relative patterns, workspace folders, file create/rename/delete and will/did events, virtual files, resource URIs, workspace edits and configuration change events. Local file queries and persistent settings are already present; complete missing portable paths that the runners use. |
 | `INPUT` | Partial / verify | `api/browser/mainThreadQuickOpen` is registered and supports one-shot picks/input, async validation, persistent picker/input sessions, multiple selection, item/header buttons, visibility and cancellation. Focused Node-host integration passed. Remaining: actual package flows, file/folder dialogs, presentation parity for resource icons/labels and richer quick-pick detail/validation styling. |
 | `TREE` | Partial / verify | Sidebar contributions from `viewsExtensionPoint` and `mainThreadTreeViews` now mount real registered `TreeDataProvider`/`TreeView` panes, with event-driven lazy children, refresh, reveal, selection/visibility, expansion, item commands, context-controlled availability, title/badge text and focus commands. The actual Clangd memory tree works. Remaining: full multi-selection, view/item menus and inline actions, panel/secondary sidebar, moves, rich resource icons/tooltip/resolve, drag/drop, and per-package verification. |
-| `TERM` | Gap | `api/browser/mainThreadTerminalService`, `mainThreadTerminalShellIntegration`, terminal contribution and platform PTY boundary: extension-owned terminals, env/cwd/shell, lifecycle/data events, show/hide/sendText, shell execution and environment collections, profiles and pseudoterminals as required. Native POSIX terminal exists; Windows ConPTY is missing. Port Windows support and shared event semantics, not per-extension process-launch branches. |
+| `TERM` | Partial / verify | `api/browser/mainThreadTerminalService` now creates native extension terminals with cwd, shell/args and environment, process-creation collections, show/hide/sendText, PID, output, dimensions, title and exit events. The native terminal uses POSIX PTY or Windows ConPTY. macOS Node-host fixture passed; Windows cross-compiled, native runtime pending. Remaining: persistent collections, shell execution and shell environment events, contributed profiles, pseudoterminals, complete Windows discovery and package-specific workflows. |
 | `TASK` | Gap | `api/browser/mainThreadTask` and `contrib/tasks`: the current actor registers providers and calls `$provideTasks`, but remaining execution requests return `Unsupported`. Port task resolution, fetch/execute/terminate, shell/process/custom execution as exercised, problem matchers, task/terminal lifecycle, output and cancellation. |
 | `TEST` | Gap | `api/browser/mainThreadTesting`, `contrib/testing/common` and `contrib/testing/browser`: test controllers/items, discovery and refresh, test profiles, run requests, results/output/messages, source locations, coverage when provided, cancellation and a terminal Testing view with editor decorations. No registered MainThreadTesting handler today. |
 | `RUN` | Gap | `api/browser/mainThreadDebugService` and upstream debug/launch services, only for non-debug execution and the minimum real adapter/session lifecycle required for `noDebug` launches; retain dependency activation/registration without claiming interactive breakpoint/step/variable support. Ordinary task/terminal execution is covered by `TASK`/`TERM`. |
@@ -355,10 +355,9 @@ through the workbench harness, not mock extensions or language servers.
 | Gleam | 2.13.1 | Actual Gleam 1.19.2 language server publishes a type error from a fresh project and registers completion; the shared CI matrix provisions the same compiler. |
 | Elm | 2.10.0 | Actual Elm 0.19.2 project (elm/core 1.0.5 and elm/json 1.1.3) reports an Int/String type mismatch and registers completion. Test controller/profile RPCs are still unsupported. |
 | Clangd | 0.6.0 | Actual [clangd 21.1.0](https://github.com/clangd/clangd/releases/tag/21.1.0) publishes an undeclared-identifier diagnostic and registers completion. All three contributed tree providers register; the real memory usage command makes its Explorer view available and the view focus action loads actual server memory data. |
-| Go | 0.58.0 | Actual Go 1.25.5 and [gopls 0.20.0](https://github.com/golang/tools/releases/tag/gopls/v0.20.0) report a string-to-int type mismatch and register completion in a fresh Go module. Terminal environment collections and test-controller RPCs are still unsupported. |
+| Go | 0.58.0 | Actual Go 1.25.5 and [gopls 0.20.0](https://github.com/golang/tools/releases/tag/gopls/v0.20.0) report a string-to-int type mismatch and register completion in a fresh Go module. This scenario predates the native terminal actor; test-controller RPCs are still unsupported. |
 
 The real Node-host tests also identify unsupported bootstrap calls, including
-`MainThreadTerminalService.$registerProcessSupport`,
 `MainThreadSearch.$registerTextSearchProvider`,
 `MainThreadDebugService.$registerDebugTypes` and telemetry/error
 notifications. These are not silently treated as implemented requests. The
@@ -381,6 +380,16 @@ reveal of an unloaded descendant. All Clangd provider registrations and the
 actual memory-data tree were verified separately. The port remains limited to
 sidebar tree contributions; menu actions, multiple selection and other
 locations require further work.
+
+The native terminal actor and shared terminal service deliver extension
+terminal creation, placement, process ID, data and close events through the
+real PTY. The Node-host regression executes a shell command with an extension
+environment collection, observes actual output, and checks exit code 7 and
+the process exit reason. Windows ConPTY uses separate reader, writer and exit
+workers posting window readiness; the application and focused native test
+executable cross-compile for Windows x86-64. Windows runtime results have not
+yet been observed. A 183-pass focused terminal run and this Node-host regression
+passed on macOS.
 
 Local environment: Zig 0.17.0, Node 24.22.2, Python 3.14.7, Gleam 1.19.2,
 Elm 0.19.2 (npm elm@0.19.2-0), Clangd 21.1.0 (verified release archive), Go 1.25.5, gopls 0.20.0, macOS ARM64.
