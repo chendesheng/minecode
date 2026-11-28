@@ -1,0 +1,10 @@
+{
+  "name": "git-api-fixture",
+  "publisher": "minecode",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.147.0" },
+  "main": "./extension.js",
+  "extensionDependencies": ["vscode.git"],
+  "activationEvents": ["onCommand:fixture.git.repository"],
+  "contributes": { "commands": [{ "command": "fixture.git.repository", "title": "Verify real Git API repository" }] }
+}
