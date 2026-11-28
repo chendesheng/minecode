@@ -154,7 +154,7 @@ pub const MainThreadTesting = struct {
         } else if (eq(method, "$appendOutputToRun")) {
             if (self.service.results.get(try text(first))) |run| {
                 const bytes = if (args.len > 2 and args[2] == .buffer) args[2].buffer else try text(arg(args, 2));
-                try run.appendOutput(try text(arg(args, 1)), bytes);
+                try run.appendOutput(try text(arg(args, 1)), bytes, arg(args, 3), text(arg(args, 4)) catch null);
             }
         } else if (eq(method, "$applyTestRunUpdates")) {
             const controller = try text(first);
@@ -193,7 +193,7 @@ pub const MainThreadTesting = struct {
         } else if (eq(kind, "output")) {
             const output = types.field(update, "output");
             const bytes = if (output == .string) output.string else if (buffers) |value| value.resolve(output) orelse return error.InvalidTestRunUpdate else return error.InvalidTestRunUpdate;
-            try run.appendOutput(try text(types.field(update, "taskId")), bytes);
+            try run.appendOutput(try text(types.field(update, "taskId")), bytes, types.field(update, "location"), types.string(update, "testId"));
         } else return error.InvalidTestRunUpdate;
     }
 };
