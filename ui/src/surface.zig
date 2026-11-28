@@ -179,7 +179,7 @@ pub const Surface = struct {
         try self.ensureLayout();
         self.resolveHover();
         self.frame.begin();
-        paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
+        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
         self.frame.swap();
     }
 
@@ -188,7 +188,7 @@ pub const Surface = struct {
         std.debug.assert(target.cols == self.doc.cols and target.rows == self.doc.rows);
         try self.ensureLayout();
         self.resolveHover();
-        paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, target, self.border_capabilities);
+        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, target, self.border_capabilities);
     }
 
     /// Lays out the current tree, paints it, diffs it against the previous
@@ -216,7 +216,7 @@ pub const Surface = struct {
         try self.ensureLayout();
         self.resolveHover();
         self.frame.begin();
-        paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
+        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
         if (overlay) |value| value.paint(value.context, &self.frame.next);
 
         const encoded = try ansi.encode(

@@ -16,6 +16,12 @@
 //! `white-space` family, `word-break`/`overflow-wrap`, line alignment and
 //! fragments. This file only collects leaves and places atomic inline boxes.
 //!
+//! Replaced `img` boxes size `width`/`height: auto` from their intrinsic cell
+//! size, scale the auto axis by the intrinsic ratio when the other axis is
+//! definite, and participate in inline flow as one atomic item whose baseline
+//! is its bottom edge. Their content, like a browser's replaced element, does
+//! not break across lines.
+//!
 //! There is no `min-height`/`max-height`, grid, table boxes or incremental box
 //! reuse yet. Flex items shrink to a zero content size rather than to an
 //! automatic min-content floor. `position: fixed` still resolves like
@@ -24,6 +30,7 @@
 const std = @import("std");
 const box = @import("box.zig");
 const dom = @import("../dom/dom.zig");
+const image_mod = @import("../terminal/image.zig");
 const linebreak = @import("linebreak.zig");
 const style_mod = @import("../style/style.zig");
 const text_layout = @import("text_layout.zig");
@@ -279,6 +286,30 @@ fn zeroBox(current: *LayoutBox) void {
     current.content_rect = .{};
 }
 
+/// Intrinsic content size of a replaced box in terminal cells. The kitty
+/// placeholder table addresses at most `max_grid_index + 1` rows/columns, so a
+/// larger image is capped here instead of repeating its last row/column
+/// diacritic and painting the wrong part of the image.
+const ImageCells = struct { width: usize, height: usize };
+
+fn replacedCells(current: *const LayoutBox) ?ImageCells {
+    const value = current.image orelse return null;
+    const max_cells = image_mod.max_grid_index + 1;
+    return .{
+        .width = @min(@max(value.width, 1), max_cells),
+        .height = @min(@max(value.height, 1), max_cells),
+    };
+}
+
+/// Scales one axis of a replaced box from its intrinsic ratio, rounding up to
+/// whole cells. A zero used size stays zero, as CSS gives a zero-size replaced
+/// box a zero other axis.
+fn scaledCells(value: usize, used: f64, base: usize) f64 {
+    if (!(used > 0) or value == 0 or base == 0) return 0;
+    const ratio = @as(f64, @floatFromInt(value)) * used / @as(f64, @floatFromInt(base));
+    return @max(1, @ceil(ratio));
+}
+
 const LeafList = std.ArrayList(text_layout.Leaf);
 
 fn appendTextLeaf(ctx: *LayoutContext, current: *LayoutBox, leaves: *LeafList) !void {
@@ -363,6 +394,15 @@ fn collectInlineLeaves(
         switch (child.kind) {
             .text => try appendTextLeaf(ctx, child, leaves),
             .element, .anonymous_flex_item, .anonymous_inline => {
+                // A replaced element is one atomic inline-level item: its
+                // content does not break across lines. This includes the
+                // `display: inline` initial value, where CSS replaces the box
+                // rather than flattening its content.
+                if (child.image != null) {
+                    const atomic = try measureAtomic(ctx, child, available_width, owner_height);
+                    try leaves.append(ctx.allocator, .{ .atomic = atomic });
+                    continue;
+                }
                 const inline_box = child.displayInline();
                 if (inline_box) {
                     child.rect = .{};
@@ -666,6 +706,12 @@ fn computeContentMaxWidth(ctx: *const LayoutContext, current: *const LayoutBox) 
             if (current.style.width == .cells) {
                 break :blk current.style.width.cells;
             }
+            // Replaced content contributes its intrinsic width; the style
+            // width (if any) only affects the used size, not the content's
+            // max-content contribution.
+            if (replacedCells(current)) |cells| {
+                break :blk @as(f64, @floatFromInt(cells.width));
+            }
             const style = current.style;
             if (isFlexContainer(style)) {
                 if (axisIsRow(style)) {
@@ -871,10 +917,18 @@ fn layoutElement(
     const extra_height = padding.vertical() + border.vertical();
 
     var content_width: f64 = 0;
+    // True when neither the caller nor the style fixed the width, so a replaced
+    // element falls back to its intrinsic width or its intrinsic ratio.
+    var width_auto = false;
     if (forced.width) |width| {
         content_width = @max(0, width);
     } else if (resolveDimension(style.width, constraints.owner_width)) |width| {
         content_width = @max(0, width);
+    } else if (replacedCells(current)) |cells| {
+        // A replaced element with `width: auto` uses its intrinsic width; it
+        // does not fill a definite containing block.
+        content_width = @floatFromInt(cells.width);
+        width_auto = true;
     } else switch (constraints.width_sizing) {
         .definite => {
             content_width = @max(0, constraints.width -
@@ -887,7 +941,9 @@ fn layoutElement(
         },
         .indefinite => content_width = @max(0, contentMaxWidth(ctx, current)),
     }
-    content_width = constrainContentWidth(style, content_width, constraints.owner_width);
+    if (replacedCells(current) == null) {
+        content_width = constrainContentWidth(style, content_width, constraints.owner_width);
+    }
 
     var content_height: f64 = 0;
     var height_auto = false;
@@ -895,12 +951,35 @@ fn layoutElement(
         content_height = @max(0, height);
     } else if (resolveDimension(style.height, constraints.owner_height)) |height| {
         content_height = @max(0, height);
+    } else if (replacedCells(current)) |cells| {
+        // Replaced content keeps its intrinsic height instead of filling a
+        // definite containing block; an auto height is resolved from the used
+        // width below.
+        content_height = @floatFromInt(cells.height);
+        height_auto = true;
     } else switch (constraints.height_sizing) {
         .definite => {
             content_height = @max(0, constraints.height -
                 margin.vertical() - extra_height);
         },
         .shrink_to_fit, .indefinite => height_auto = true,
+    }
+
+    if (replacedCells(current)) |cells| {
+        if (width_auto and !height_auto) {
+            // `height` is definite and `width` is auto: derive the width from
+            // the intrinsic ratio.
+            content_width = scaledCells(cells.width, content_height, cells.height);
+        }
+        content_width = constrainContentWidth(style, content_width, constraints.owner_width);
+        if (height_auto) {
+            // `width` is now the used content width (possibly constrained by
+            // the caller, `min_width`/`max_width` or a shrink-to-fit line).
+            content_height = scaledCells(cells.height, content_width, cells.width);
+            height_auto = false;
+        }
+    } else {
+        content_width = constrainContentWidth(style, content_width, constraints.owner_width);
     }
 
     current.rect = .{
@@ -1018,6 +1097,9 @@ fn firstBaseline(current: *const LayoutBox) f64 {
             return 0;
         },
         .element, .anonymous_flex_item, .initial_containing_block => {
+            // The baseline of an inline replaced box is its bottom edge, so
+            // surrounding text sits on the image's last row.
+            if (current.image != null) return current.rect.h;
             const border = style_mod.borderWidths(current.style);
             const padding = current.style.padding.nonNegative();
             for (current.children.items) |child| {

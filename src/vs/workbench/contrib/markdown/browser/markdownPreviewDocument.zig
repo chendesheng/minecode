@@ -72,13 +72,17 @@ pub const BuildOptions = struct {
 
 /// A block of rows reserved for an image. `row` is the document row of the
 /// image's top-left cell; placeholders use the full `cols x rows` grid so a
-/// partially scrolled image still lines up.
+/// partially scrolled image still lines up. `url`/`alt` are the upstream `src`
+/// and `alt` attributes, carried so the preview can publish a complete `img`
+/// element.
 pub const ImagePlacement = struct {
     row: usize,
     col: usize = 0,
     cols: usize,
     rows: usize,
     image_id: u32,
+    url: []const u8 = "",
+    alt: []const u8 = "",
 };
 
 pub const Document = struct {
@@ -299,7 +303,7 @@ fn appendLineSegments(
                     try flushLineSegment(allocator, rows, links, line, segment.items, width);
                     segment.clearRetainingCapacity();
                 }
-                try appendImageBlock(rows, images, line, spec, width, options);
+                try appendImageBlock(rows, images, line, image, spec, width, options);
                 continue;
             }
         }
@@ -343,6 +347,7 @@ fn appendImageBlock(
     rows: *std.array_list.Managed(Row),
     images: *std.array_list.Managed(ImagePlacement),
     line: Line,
+    image: markdown.Image,
     spec: *const ImageSpec,
     width: usize,
     options: BuildOptions,
@@ -362,6 +367,8 @@ fn appendImageBlock(
         .cols = cells.cols,
         .rows = cells.rows,
         .image_id = spec.image_id,
+        .url = image.url,
+        .alt = image.alt,
     });
 }
 
@@ -497,6 +504,10 @@ test "previewDocument: displayable images reserve block rows and placements" {
     try std.testing.expectEqual(@as(usize, 10), placement.cols);
     try std.testing.expectEqual(@as(usize, 3), placement.rows);
     try std.testing.expect(placement.row > 0);
+    // The preview publishes the upstream `src` and `alt` attributes on the
+    // image element, including the alt-text fallback.
+    try std.testing.expectEqualStrings("images/shot.png", placement.url);
+    try std.testing.expectEqualStrings("shot", placement.alt);
 
     // The text before and after the image survives on separate rows, and the
     // image rows carry the paragraph block for source-line mapping.

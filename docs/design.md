@@ -1753,6 +1753,10 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   body cap) and are fetched only while the preview is visible. Because a cell
   grid has no replaced inline element, an image occupies its own rows at the
   content left edge; text before and after continues on the surrounding rows.
+  The view publishes every visible placement as a `ui` `img` element (its
+  `src`/`alt` attributes, kitty image id and intrinsic `cols x rows` size), so
+  the ui layout/paint pipeline owns the placeholder cells and the alt-text
+  fallback instead of the preview painting an overlay after its surface.
 - Terminal substitutions: the preview is a fixed 50/50 side pane rather than a
   webview; there is no HTML/CSS/script execution, external link opening,
   security selector, preview lock, in-place preview (`markdown.showPreview`),

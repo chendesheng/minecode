@@ -86,6 +86,16 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   flush before the frame body; `putPlaceholder` writes ordinary cells so the
   frame diff, clipping and scrolling need no special image layer. The library
   does not decode image files; callers pass encoded payloads.
+- A DOM `img` replaced element. `Node.setImage` publishes an image id and an
+  intrinsic size in cells; layout treats the element as one atomic inline item
+  (or a block, per its `display`) and sizes `width`/`height: auto` from the
+  intrinsic size, scaling the other axis by the intrinsic ratio when one axis is
+  definite. The painter writes the kitty placeholder cells, clipped like text
+  but with image row/column indices that stay aligned when the image is partly
+  scrolled out. With no usable image the element paints its `alt` text in place,
+  like a browser's broken-image fallback. Placements are capped to the kitty
+  diacritic table (`ui.image.max_grid_index + 1` cells). See the Markdown
+  preview for a consumer.
 - Keyboard and mouse events and focus: per-node listeners with
   capture/target/bubble, `Document.activeElement`, `focus`/`blur` plus
   `focusin`/`focusout`, and `Tab` traversal driven by `Element.focusable` /

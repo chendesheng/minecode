@@ -5481,6 +5481,23 @@ test "Workbench: markdown preview shows displayable images" {
     const preview = tab.markdown_preview.?;
     try std.testing.expect(preview.document != null);
     try std.testing.expectEqual(@as(usize, 1), preview.document.?.images.len);
+
+    // The placement is published as an `img` element whose intrinsic size is
+    // the reserved grid; the ui painter writes the placeholder cells.
+    const placement = preview.document.?.images[0];
+    const preview_tree = preview.surface.?.document().root.?;
+    var image_nodes: usize = 0;
+    var child = preview_tree.first_child;
+    while (child) |node| : (child = node.next) {
+        if (!node.isElement() or node.asElement().tag != .img) continue;
+        image_nodes += 1;
+        const image = node.imageContent().?;
+        try std.testing.expectEqual(placement.image_id, image.image_id);
+        try std.testing.expectEqual(placement.cols, image.width);
+        try std.testing.expectEqual(placement.rows, image.height);
+        try std.testing.expectEqual(@as(f64, @floatFromInt(1 + placement.col)), node.asElement().rect.x);
+    }
+    try std.testing.expectEqual(@as(usize, 1), image_nodes);
 }
 
 test "Workbench: closing an image tab releases the terminal image" {

@@ -12,7 +12,9 @@
 //! layer is replaced by a `ui.Surface` painted only for the visible rows; the
 //! renderer and scroll model live under
 //! `src/vs/editor/common/markdown` and
-//! `src/vs/workbench/contrib/markdown`.
+//! `src/vs/workbench/contrib/markdown`. Displayable images are published as
+//! `ui` `img` elements inside that surface, so the ui layout/paint pipeline
+//! owns their placeholder cells and alt-text fallback.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -179,7 +181,6 @@ pub const MarkdownPreview = struct {
     content_listener: usize,
     last_error: ?anyerror = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
-    image_background: u32 = 0,
 
     pub fn init(allocator: Allocator, editor: *Editor, window: ?*dispatch.Queue) !*MarkdownPreview {
         const self = try allocator.create(MarkdownPreview);
@@ -426,7 +427,6 @@ pub const MarkdownPreview = struct {
         if (self.dirty) try self.buildNodes();
         const surface = &(self.surface orelse return);
         try surface.paintFrame();
-        try self.paintImagePlaceholders(surface.presentedGrid(), w);
         try ui.CellGrid.blit(&frame.next, surface.grid(), x, y, w, h);
     }
 
@@ -1047,27 +1047,6 @@ pub const MarkdownPreview = struct {
         return false;
     }
 
-    fn paintImagePlaceholders(self: *MarkdownPreview, grid: *ui.CellGrid, width: usize) !void {
-        const runtime = self.runtime orelse return;
-        if (!runtime.enabled()) return;
-        const document = if (self.document) |*value| value else return;
-        for (document.images) |placement| {
-            if (placement.row + placement.rows <= self.scroll or placement.row >= self.scroll + self.height) continue;
-            var image_row: usize = 0;
-            while (image_row < placement.rows) : (image_row += 1) {
-                const document_row = placement.row + image_row;
-                if (document_row < self.scroll or document_row >= self.scroll + self.height) continue;
-                const destination_row = document_row - self.scroll;
-                var image_col: usize = 0;
-                while (image_col < placement.cols) : (image_col += 1) {
-                    const destination_col = 1 + placement.col + image_col;
-                    if (destination_col >= width) continue;
-                    try ui.image.putPlaceholderWithBackground(grid, destination_col, destination_row, placement.image_id, image_row, image_col, self.image_background);
-                }
-            }
-        }
-    }
-
     fn buildNodes(self: *MarkdownPreview) !void {
         var preview_background = base_preview_background;
         var preview_foreground = base_preview_foreground;
@@ -1085,7 +1064,6 @@ pub const MarkdownPreview = struct {
             scrollbar_thumb = palette.colorOr("scrollbarSlider.background", base_scrollbar_thumb);
             divider_color = palette.colorOr("editorWidget.border", base_divider_color);
         }
-        self.image_background = ui.cell.packColor(preview_background);
         const surface = &(self.surface orelse return);
         const document = &(self.document orelse {
             const doc = surface.document();
@@ -1180,6 +1158,8 @@ pub const MarkdownPreview = struct {
             }
         }
 
+        try self.appendImageNodes(doc, root);
+
         if (document.rows.len > self.height) {
             const track = try doc.createElement(.div);
             track.setStyle(.{
@@ -1209,6 +1189,37 @@ pub const MarkdownPreview = struct {
         }
 
         self.dirty = false;
+    }
+
+    /// Publishes every displayable image intersecting the viewport as an
+    /// absolute `img` element. The document layout already reserved the
+    /// image's rows (the terminal has no replaced inline element, so text
+    /// before and after an image continues on the surrounding rows); the
+    /// element's intrinsic size is exactly that `cols x rows` grid, and the ui
+    /// painter writes the kitty placeholder cells and the pane background.
+    fn appendImageNodes(self: *MarkdownPreview, doc: *ui.Document, root: *ui.Node) !void {
+        const document = if (self.document) |*value| value else return;
+        const viewport_end = self.scroll + self.height;
+        for (document.images) |placement| {
+            if (placement.row + placement.rows <= self.scroll or placement.row >= viewport_end) continue;
+            const node = try doc.createElement(.img);
+            if (placement.url.len > 0) try node.setAttribute("src", placement.url);
+            if (placement.alt.len > 0) try node.setAttribute("alt", placement.alt);
+            node.setStyle(.{
+                .position = .absolute,
+                // CSS blockifies an absolutely positioned element; the image
+                // is a block in the preview's row layout.
+                .display = .block,
+                .left = .{ .cells = @floatFromInt(1 + placement.col) },
+                .top = .{ .cells = @as(f64, @floatFromInt(placement.row)) - @as(f64, @floatFromInt(self.scroll)) },
+            });
+            node.setImage(.{
+                .image_id = placement.image_id,
+                .width = placement.cols,
+                .height = placement.rows,
+            });
+            _ = try root.appendChild(node);
+        }
     }
 
     fn onSourceContentChanged(_: ModelContentChanged, self: *MarkdownPreview) anyerror!void {
