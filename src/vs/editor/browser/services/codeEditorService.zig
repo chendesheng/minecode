@@ -11,6 +11,7 @@ const Range = @import("../../common/core/range.zig").Range;
 pub const OpenCodeEditorOptions = struct {
     resource: std.Uri,
     selection: Range,
+    selection_utf16: ?Range = null,
     pinned: bool = false,
     on_opened: ?*const fn (*Editor) void = null,
 };

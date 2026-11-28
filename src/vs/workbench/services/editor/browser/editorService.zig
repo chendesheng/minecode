@@ -40,6 +40,69 @@ pub const EditorService = struct {
     part: *EditorPart,
     opening: ?*EditorOpening = null,
 
+    /// Upstream saveAll saves the modified editors of all groups, once per
+    /// actual document. Await each document's normal save-participant and
+    /// disk-write completion on the window fiber (never on the UI thread).
+    pub fn saveAll(self: EditorService, window: *@import("../../../../base/common/windowDispatch.zig").Queue, include_untitled: bool) !bool {
+        const Document = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDocument;
+        const a = self.part.allocator;
+        var documents: std.ArrayList(*Document) = .empty;
+        defer {
+            for (documents.items) |document| document.release();
+            documents.deinit(a);
+        }
+        const Collector = struct {
+            fn add(list: *std.ArrayList(*Document), allocator: std.mem.Allocator, editor: *Editor, include: bool) !void {
+                if (editor.read_only or !editor.isDirty()) return;
+                const document = editor.document;
+                if (!include and std.mem.eql(u8, document.model.uri().scheme, "untitled")) return;
+                if (std.mem.indexOfScalar(*Document, list.items, document) != null) return;
+                try list.append(allocator, document);
+                document.retain();
+            }
+        };
+        for (self.part.group_views.items) |pane| for (pane.tabs.items) |tab| {
+            if (tab.multi_diff) |multi| {
+                for (multi.input.entries) |entry| if (entry.modified) |side| {
+                    if (side.fileInput()) |input| try Collector.add(&documents, a, input.editor, include_untitled);
+                };
+            } else if (tab.file_input != null or tab.diff != null or tab.text_resource_input != null) {
+                try Collector.add(&documents, a, tab.editor, include_untitled);
+            }
+        };
+        const SaveWait = struct {
+            io: std.Io,
+            event: std.Io.Event = .unset,
+            success: bool = false,
+            fn completed(context: *anyopaque, result: anyerror!bool) void {
+                const state: *@This() = @ptrCast(@alignCast(context));
+                state.success = result catch false;
+                state.event.set(state.io);
+            }
+        };
+        var success = true;
+        for (documents.items) |document| {
+            if (!document.isDirty()) continue;
+            // There is no native Save As target selection for an untitled
+            // document yet. Do not report it as saved or invent a file path.
+            if (std.mem.eql(u8, document.model.uri().scheme, "untitled")) {
+                success = false;
+                continue;
+            }
+            var wait: SaveWait = .{ .io = window.io };
+            document.requestSave(window, .{ .context = &wait, .complete = SaveWait.completed }) catch {
+                success = false;
+                continue;
+            };
+            wait.event.wait(window.io) catch |err| {
+                document.cancelPendingSave();
+                return err;
+            };
+            success = success and wait.success;
+        }
+        return success;
+    }
+
     /// Resolves an already-open input from the groups before opening a second
     /// model or reading the resource. The URI identity boundary is shared.
     pub fn findOpenFileInput(self: EditorService, io: std.Io, path: []const u8) ?*FileEditorInput {
@@ -335,6 +398,12 @@ pub const EditorService = struct {
                     try opening.openPathWithOptions(resource, options);
                 }
             }.open,
+            .save_all_fn = struct {
+                fn save(context: *anyopaque, window: *@import("../../../../base/common/windowDispatch.zig").Queue, include_untitled: bool) !bool {
+                    const service: *EditorService = @ptrCast(@alignCast(context));
+                    return service.saveAll(window, include_untitled);
+                }
+            }.save,
             .request_open_resource_uri_fn = struct {
                 fn open(context: *anyopaque, resource: std.Uri, label: []const u8) !void {
                     const service: *EditorService = @ptrCast(@alignCast(context));
@@ -1407,6 +1476,7 @@ pub const EditorOpening = struct {
             try tab.ensureControllers();
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
             if (options.selection_model) |selection| try tab.editor.setSelection(selection);
+            if (options.selection_range_utf16) |selection| try revealUtf16Range(tab.editor, selection);
             if (!opened.is_new and !options.preserve_focus) tab.focusEditor();
         }
         try self.history.add(path);
@@ -1420,6 +1490,16 @@ pub const EditorOpening = struct {
         defer line.deinit();
         const column = @import("../../../api/common/positionConverter.zig").columnForUtf16Offset(line.items, position.column);
         try editor.setCursorPosition(.init(line_number, column));
+    }
+
+    pub fn revealUtf16Range(editor: *Editor, range: @import("../../../../editor/common/core/range.zig").Range) !void {
+        const Range = @import("../../../../editor/common/core/range.zig").Range;
+        const converter = @import("../../../api/common/positionConverter.zig");
+        const first = std.math.clamp(range.startLineNumber, 1, editor.model.getLineCount());
+        const last = std.math.clamp(range.endLineNumber, 1, editor.model.getLineCount());
+        const first_text = try editor.model.borrowLineContent(first);
+        const last_text = try editor.model.borrowLineContent(last);
+        try editor.setSelection(Range.init(first, converter.columnForUtf16Offset(first_text, range.startColumn), last, converter.columnForUtf16Offset(last_text, range.endColumn)));
     }
 
     pub fn openPathWithOptions(self: *EditorOpening, path: []const u8, options: OpenOptions) !void {
@@ -1613,7 +1693,7 @@ pub const EditorOpening = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const path = try resource_uri.path(request.resource, arena.allocator());
-        try self.requestOpenResourceUriWithOptions(request.resource, std.fs.path.basename(path), .{ .pinned = request.pinned, .force_text = true, .selection_model = request.selection, .on_text_editor_opened = request.on_opened });
+        try self.requestOpenResourceUriWithOptions(request.resource, std.fs.path.basename(path), .{ .pinned = request.pinned, .force_text = true, .selection_model = if (request.selection_utf16 == null) request.selection else null, .selection_range_utf16 = request.selection_utf16, .on_text_editor_opened = request.on_opened });
     }
 
     fn requestOpenResourceUriWithOptions(self: *EditorOpening, resource: std.Uri, label: []const u8, options: OpenOptions) !void {
@@ -1660,6 +1740,7 @@ pub const EditorOpening = struct {
         if (self.part.activeView()) |pane| if (pane.activeTab()) |tab| {
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
             if (options.selection_model) |selection| try tab.editor.setSelection(selection);
+            if (options.selection_range_utf16) |selection| try revealUtf16Range(tab.editor, selection);
             if (options.on_text_editor_opened) |callback| callback(tab.editor);
         };
     }

@@ -38,7 +38,6 @@ const diff_input_mod = @import("../../common/editor/diffEditorInput.zig");
 const MultiDiffEditorInput = @import("../../contrib/multiDiffEditor/browser/multiDiffEditorInput.zig").MultiDiffEditorInput;
 const Task = @import("../../../base/common/windowDispatch.zig").Task;
 const ModelLanguageChangedEvent = @import("../../../editor/common/textModelEvents.zig").ModelLanguageChangedEvent;
-const ViewEventHandler = @import("../../../editor/common/viewEventHandler.zig").ViewEventHandler;
 const GroupDirection = @import("../../services/editor/common/editorGroupsService.zig").GroupDirection;
 const statusbar = @import("../../services/statusbar/browser/statusbar.zig");
 const statusbar_part = @import("../../browser/parts/statusbar/statusbarPart.zig");
@@ -50,6 +49,10 @@ const Position = @import("../../../editor/common/core/position.zig").Position;
 const CursorColumns = @import("../../../editor/common/core/cursorColumns.zig").CursorColumns;
 const ui = @import("ui");
 const MainThreadLanguageFeatures = @import("./mainThreadLanguageFeatures.zig").MainThreadLanguageFeatures;
+const MainThreadTerminalService = @import("mainThreadTerminalService.zig").MainThreadTerminalService;
+const MainThreadTreeViews = @import("mainThreadTreeViews.zig").MainThreadTreeViews;
+const ViewsExtensionPoint = @import("viewsExtensionPoint.zig").ViewsExtensionPoint;
+const MainThreadQuickOpen = @import("./mainThreadQuickOpen.zig").MainThreadQuickOpen;
 const MainThreadQuickDiff = @import("./mainThreadQuickDiff.zig").MainThreadQuickDiff;
 const MainThreadDocumentContentProviders = @import("./mainThreadDocumentContentProviders.zig").MainThreadDocumentContentProviders;
 const languageFeaturesHost = @import("./mainThreadLanguageFeatures.zig").HostProxy;
@@ -85,6 +88,7 @@ const ActiveDocument = struct {
     dispose_listener: usize,
     editor_dispose_listener: usize,
     editor_model_listener: usize,
+    selection_listener: usize,
     language_listener: usize,
     editor: *Editor,
     uri: []u8,
@@ -127,6 +131,8 @@ pub const Extensions = struct {
     descriptions: []manager.ExtensionDescription,
     extension_ptrs: []const *const manager.ExtensionDescription,
     user_data_dir: []u8,
+    proposal_policy: manager.ProposalPolicy,
+    product_config: ?std.json.Parsed(std.json.Value) = null,
     active: ?ActiveDocument = null,
     decoration_count: usize = 0,
     activated: bool = false,
@@ -154,10 +160,7 @@ pub const Extensions = struct {
     models_task: Task = .{},
     rpc_task: Task = .{},
     models: documents_and_editors.ModelCollection,
-    active_selection_handler: ViewEventHandler,
-    selection_task: Task = .{},
     visible_ranges_task: Task = .{},
-    pending_selection_source: SelectionSource = .keyboard,
     /// The active editor whose scroll events are mirrored to the host.
     scroll_listener_editor: ?*Editor = null,
     inline_completions: @import("inlineCompletionSession.zig").Session = undefined,
@@ -168,6 +171,13 @@ pub const Extensions = struct {
     output_actor: ?@import("mainThreadOutputService.zig").MainThreadOutputService = null,
     languages_actor: ?@import("mainThreadLanguages.zig").MainThreadLanguages = null,
     quick_diff_actor: ?MainThreadQuickDiff = null,
+    quick_open_actor: ?MainThreadQuickOpen = null,
+    views_extension_point: ?ViewsExtensionPoint = null,
+    tree_views_actor: ?MainThreadTreeViews = null,
+    terminal_actor: ?MainThreadTerminalService = null,
+    debug_actor: ?@import("mainThreadDebugService.zig").MainThreadDebugService = null,
+    testing_actor: ?@import("mainThreadTesting.zig").MainThreadTesting = null,
+    scm_actor: ?@import("mainThreadSCM.zig").MainThreadSCM = null,
     document_content_actor: ?MainThreadDocumentContentProviders = null,
     bulk_edit_actor: ?@import("mainThreadBulkEdits.zig").MainThreadBulkEdits = null,
     diagnostics_actor: ?*MainThreadDiagnostics = null,
@@ -186,6 +196,7 @@ pub const Extensions = struct {
     save_participant: @import("mainThreadSaveParticipant.zig").MainThreadSaveParticipant = undefined,
     save_participant_registered: bool = false,
     pending_document_saves: std.ArrayList(*DocumentSaveRequest) = .empty,
+    workspace_save_all: ?@import("mainThreadWorkspace.zig").SaveAll = null,
     text_editors_actor: ?MainThreadTextEditors = null,
     editor_tabs_actor: ?MainThreadEditorTabs = null,
     pending_tab_closes: std.ArrayList(*TabCloseRequest) = .empty,
@@ -210,10 +221,14 @@ pub const Extensions = struct {
         user_data_dir: []const u8,
         runtime_dir: []const u8,
     ) !*Extensions {
+        return initWithProposalPolicy(allocator, io, services, extension_paths, user_data_dir, runtime_dir, .{});
+    }
+
+    pub fn initWithProposalPolicy(allocator: Allocator, io: Io, services: Services, extension_paths: []const ExtensionPath, user_data_dir: []const u8, runtime_dir: []const u8, policy: manager.ProposalPolicy) !*Extensions {
         // Once all actors exist, a failed handshake must follow the very
         // same teardown as a normal host shutdown: bootstrap can already
         // receive provider registrations and schedule editor callbacks.
-        const self = try create(allocator, io, services, extension_paths, user_data_dir, runtime_dir);
+        const self = try create(allocator, io, services, extension_paths, user_data_dir, runtime_dir, policy);
         errdefer self.deinit();
         try self.boot(runtime_dir);
         try self.registerEditorListeners();
@@ -237,6 +252,7 @@ pub const Extensions = struct {
         extension_paths: []const ExtensionPath,
         user_data_dir: []const u8,
         runtime_dir: []const u8,
+        policy: manager.ProposalPolicy,
     ) !*Extensions {
         const self = try allocator.create(Extensions);
         errdefer allocator.destroy(self);
@@ -259,6 +275,23 @@ pub const Extensions = struct {
         const data = try std.fs.path.resolve(allocator, &.{ cwd, user_data_dir });
         errdefer allocator.free(data);
 
+        // Product authorization is read from the installed runtime, never
+        // from a user extension manifest or workspace.
+        var product_config: ?std.json.Parsed(std.json.Value) = null;
+        errdefer if (product_config) |config| config.deinit();
+        const product_path = try std.fs.path.join(allocator, &.{ runtime_dir, "product.json" });
+        defer allocator.free(product_path);
+        const product_bytes = std.Io.Dir.cwd().readFileAlloc(io, product_path, allocator, .limited(16 * 1024 * 1024)) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        };
+        if (product_bytes) |bytes| {
+            defer allocator.free(bytes);
+            product_config = try std.json.parseFromSlice(std.json.Value, allocator, bytes, .{ .allocate = .alloc_always });
+        }
+        var effective_policy = policy;
+        if (product_config) |config| effective_policy.product = config.value;
+
         self.* = .{
             .allocator = allocator,
             .io = io,
@@ -269,19 +302,21 @@ pub const Extensions = struct {
             .descriptions = owned_descriptions,
             .extension_ptrs = extension_ptrs,
             .user_data_dir = data,
+            .proposal_policy = effective_policy,
+            .product_config = product_config,
             .activation_tracker = extension_service.ActivationTracker.init(allocator),
             .on_did_change_extensions_status = StatusEmitter.init(allocator),
             .last_selections = std.array_list.Managed(Selection).init(allocator),
             .models = documents_and_editors.ModelCollection.init(allocator, .{ .context = self, .notify = notifyModelMirror }),
-            .active_selection_handler = ViewEventHandler.init(self, .{ .onCursorStateChanged = onActiveSelection }),
         };
 
+        self.workspace_save_all = .{ .allocator = allocator, .window = services.window, .editors = self.editor_service.interface() };
+        errdefer self.workspace_save_all.?.deinit();
         errdefer self.on_did_change_extensions_status.deinit();
         self.rpc_task = .{ .queue = services.window, .context = self, .run = dispatchRpc, .progress = true };
         errdefer self.rpc_task.schedule(null);
         self.models_task = .{ .queue = services.window, .context = self, .run = updateModels, .progress = true };
         self.tabs_task = .{ .queue = services.window, .context = self, .run = updateTabs, .progress = true };
-        self.selection_task = .{ .queue = services.window, .context = self, .run = updateSelection, .progress = true };
         self.visible_ranges_task = .{ .queue = services.window, .context = self, .run = updateVisibleRanges, .progress = true };
         const host_script = try std.fs.path.join(allocator, &.{ runtime_dir, "extensionHost.mjs" });
         defer allocator.free(host_script);
@@ -325,6 +360,7 @@ pub const Extensions = struct {
             .execute = executeHostCommand,
         }, services.common.commands, self.descriptions, try services.context_keys(services.common.context));
         errdefer self.commands_actor.?.deinit();
+        try self.commands_actor.?.attachDeclarations(services.window);
         self.configuration_actor = MainThreadConfiguration.init(
             allocator,
             .{ .context = self, .data = configurationDataHost },
@@ -363,12 +399,17 @@ pub const Extensions = struct {
         try self.task_service.init(allocator, services.common.commands, services.common.quick_input, self.descriptions, .{
             .context = self,
             .window = services.window,
+            .workspace = .{ .context = services.workspace, .io = services.window.io },
+            .marker_service = services.marker_service,
             .activate = activateTaskType,
             .run_terminal = runTaskInTerminal,
+            .terminate_terminal = terminalDispose,
         });
         errdefer self.task_service.deinit();
+        try self.task_service.execution_context.bind((try services.context_keys(services.common.context)).interface());
         self.task_actor = .{ .allocator = allocator, .host = self.host, .window = services.window, .service = self.task_service.interface() };
         errdefer self.task_actor.deinit();
+        try self.task_actor.attach();
         for (self.descriptions) |extension| {
             if (!std.ascii.eqlIgnoreCase(extension.identifier, "vscode.terminal-suggest")) continue;
             self.terminal_completion_provider = .{ .host = self.host, .allocator = allocator };
@@ -389,6 +430,8 @@ pub const Extensions = struct {
             .notify = quickDiffNotify,
         });
         errdefer self.quick_diff_actor.?.deinit();
+        self.quick_open_actor = MainThreadQuickOpen.init(allocator, services.quick_access.interface(), .{ .context = self, .request = quickOpenRequestAsync, .notify = quickOpenNotify });
+        errdefer self.quick_open_actor.?.deinit();
         self.document_content_actor = MainThreadDocumentContentProviders.init(allocator, services.text_model_service, .{
             .context = self,
             .request = documentContentRequestAsync,
@@ -406,6 +449,36 @@ pub const Extensions = struct {
         try self.file_events_actor.?.attach();
         self.progress_actor = .init(allocator, services.progress_service, .{ .context = self, .cancel = cancelProgress });
         errdefer self.progress_actor.?.deinit();
+        self.views_extension_point = ViewsExtensionPoint.init(allocator, services.view_registration_service, try services.context_keys(services.common.context), services.common.commands, .{ .context = self, .activate = activateTreeView, .changed = requestTerminalFrame });
+        errdefer self.views_extension_point.?.deinit();
+        self.tree_views_actor = .{ .allocator = allocator, .extension_point = &self.views_extension_point.?, .views = services.views, .proxy = .{ .context = self, .request = treeViewsRequestAsync, .notify = treeViewsNotify, .execute = executeTreeCommand } };
+        try self.views_extension_point.?.register(self.descriptions);
+        self.terminal_actor = .{
+            .allocator = allocator,
+            .service = try services.ensure_terminal_service(services.common.context),
+            .host = .{ .context = self, .notify = terminalNotify, .show = terminalShow, .hide = terminalHide, .dispose = terminalDispose, .changed = requestTerminalFrame },
+        };
+        errdefer self.terminal_actor.?.deinit();
+        const profiles = &self.terminal_actor.?.service.profile_service;
+        profiles.attach(.{ .context = self, .activate = activateTaskType, .create = createContributedTerminalProfile });
+        const task_types = @import("../../contrib/tasks/common/tasks.zig");
+        for (self.descriptions) |description| {
+            const contributions = task_types.field(task_types.field(task_types.field(description.manifest, "contributes"), "terminal"), "profiles");
+            if (contributions != .array) continue;
+            for (contributions.array.items) |profile| {
+                const id = task_types.string(profile, "id") orelse continue;
+                const title = task_types.string(profile, "title") orelse continue;
+                try profiles.declare(description.identifier, id, title);
+            }
+        }
+        self.debug_actor = .{ .allocator = allocator, .window = services.window, .service = services.debug_service, .host = .{ .context = self, .request = debugRequest, .notify = debugNotify, .activate = activateTaskType } };
+        errdefer self.debug_actor.?.deinit();
+        self.testing_actor = .{ .allocator = allocator, .window = services.window, .service = services.testing_service, .host = .{ .context = self, .run = runControllerTests, .notify = testingNotify, .refresh = refreshControllerTests } };
+        errdefer self.testing_actor.?.deinit();
+        try self.testing_actor.?.attach();
+        self.scm_actor = .{ .allocator = allocator, .io = io, .service = services.scm_service, .view_service = services.scm_view_service, .host = .{ .context = self, .notify = scmNotify } };
+        errdefer self.scm_actor.?.deinit();
+        try self.scm_actor.?.attach();
         self.registerActors();
         self.initLanguageActors() catch |err| {
             std.log.warn("language feature actors unavailable: {s}", .{@errorName(err)});
@@ -418,6 +491,7 @@ pub const Extensions = struct {
         if (self.workspace_listener) |listener| self.services.workspace.on_did_change_workspace_folders.unlisten(listener);
         if (self.save_participant_registered) self.services.text_files.removeDocumentSaveParticipant(&self.save_participant);
         self.save_participant_registered = false;
+        if (self.workspace_save_all) |*save_all| save_all.deinit();
         if (self.eager_start_request) |request| self.host.rpc.cancel(request);
         self.eager_start_request = null;
         while (self.pending_document_saves.items.len != 0) {
@@ -440,6 +514,12 @@ pub const Extensions = struct {
         self.task_service.deinit();
         self.inline_completions.deinit();
         if (self.quick_diff_actor) |*actor| actor.deinit();
+        if (self.quick_open_actor) |*actor| actor.deinit();
+        if (self.views_extension_point) |*point| point.deinit();
+        if (self.terminal_actor) |*actor| actor.deinit();
+        if (self.testing_actor) |*actor| actor.deinit();
+        if (self.debug_actor) |*actor| actor.deinit();
+        if (self.scm_actor) |*actor| actor.deinit();
         if (self.document_content_actor) |*actor| actor.deinit();
         if (self.bulk_edit_actor) |*actor| actor.deinit();
         if (self.documents_actor) |*actor| actor.deinit();
@@ -467,6 +547,7 @@ pub const Extensions = struct {
         }
         self.pending_tab_closes.deinit(self.allocator);
         self.activation_tracker.deinit();
+        if (self.product_config) |config| config.deinit();
         var activated = self.activation_started.keyIterator();
         while (activated.next()) |id| self.allocator.free(id.*);
         self.activation_started.deinit(self.allocator);
@@ -518,7 +599,9 @@ pub const Extensions = struct {
             owner.extension_ptrs = self.pointers;
             self.pointers = &.{};
             owner.runtime_version += 1;
-            if (owner.commands_actor) |*actor| actor.extensions = owner.descriptions;
+            if (owner.commands_actor) |*actor| actor.syncDeclarations(owner.descriptions) catch |err| {
+                std.log.warn("Extension command declarations unavailable: {s}", .{@errorName(err)});
+            };
             owner.accounts.extensions = owner.descriptions;
             owner.accounts.action.extensions = owner.descriptions;
             owner.task_service.extensions = owner.descriptions;
@@ -547,7 +630,7 @@ pub const Extensions = struct {
         errdefer self.allocator.free(pointers);
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const data = try manager.buildExtensionsDelta(arena.allocator(), self.runtime_version + 1, delta.removed, delta.added);
+        const data = try manager.buildExtensionsDeltaWithPolicy(arena.allocator(), self.runtime_version + 1, delta.removed, delta.added, self.proposal_policy);
         pending.* = .{ .owner = self, .delta = delta, .pointers = pointers, .completion = completion };
         pending.request = try self.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$deltaExtensions", &.{.{ .json = data }}, null, .{ .context = pending, .callback = PendingDescriptionDelta.complete });
         self.pending_delta = pending;
@@ -587,7 +670,9 @@ pub const Extensions = struct {
         var nid: u8 = 1;
         while (nid <= protocol.max_nid) : (nid += 1) {
             const entry = protocol.identifier(nid).?;
-            if (nid == @backingInt(protocol.MainContext.MainThreadBulkEdits)) {
+            if (nid == @backingInt(protocol.MainContext.MainThreadErrors)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeErrors });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadBulkEdits)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeBulkEdits });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadSecretState)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeSecretState });
@@ -599,6 +684,12 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDiagnostics });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadDocumentContentProviders)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDocumentContentProviders });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadTerminalService)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTerminalService });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadTreeViews)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTreeViews });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadQuickOpen)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeQuickOpen });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadQuickDiff)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeQuickDiff });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadOutputService)) {
@@ -627,14 +718,26 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTextEditors });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadEditorTabs)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeEditorTabs });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadSCM)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeSCM });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadDebugService)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDebug });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadTesting)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTesting });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadTask)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTask });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadWindow)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeWindow });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadExtensionService)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeExtensionService });
-            } else {
-                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invoke });
+            } else if (nid == protocol.MainThreadClipboard.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeClipboard });
+            } else if (nid == protocol.MainThreadMessageService.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeMessages });
+            } else if (nid == protocol.MainThreadWorkspace.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeWorkspace });
+            } else if (nid == protocol.MainThreadLanguageModelTools.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeToolInventory });
             }
         }
     }
@@ -702,6 +805,79 @@ pub const Extensions = struct {
         pending.* = .{ .owner = self, .request_id = 0, .callback = callback };
         pending.request_id = try self.host.call(proxyIdentifier.identifierFromEnum(actor), method, args, @import("../../../base/common/cancellation.zig").CancellationToken.None, .{ .context = pending, .callback = AsyncActorRequest.complete });
         return .{ .context = pending, .disposeFn = AsyncActorRequest.cancel };
+    }
+
+    fn terminalNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTerminalService), method, args);
+    }
+
+    fn terminalShow(context: *anyopaque, id: usize, preserve_focus: bool) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.services.show_terminal(self.services.common.context, id, preserve_focus);
+    }
+
+    fn terminalHide(context: *anyopaque, id: usize) void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        self.services.hide_terminal(self.services.common.context, id);
+    }
+
+    fn terminalDispose(context: *anyopaque, id: usize) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.services.dispose_terminal(self.services.common.context, id);
+    }
+
+    fn invokeTerminalService(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.terminal_actor) |*actor| return actor.invoke(method, args, arena);
+        return error.ExtensionHostUnavailable;
+    }
+
+    fn activateTreeView(context: *anyopaque, id: []const u8) void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        const event = std.fmt.allocPrint(self.allocator, "onView:{s}", .{id}) catch return;
+        defer self.allocator.free(event);
+        self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }) catch {};
+    }
+
+    fn treeViewsRequestAsync(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
+        return requestActorAsync(context, protocol.ExtHostContext.ExtHostTreeViews, method, args, callback);
+    }
+
+    fn treeViewsNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTreeViews), method, args);
+    }
+
+    fn executeTreeCommand(context: *anyopaque, id: []const u8, args: std.json.Value) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.commands_actor) |*actor| if (actor.registrations.contains(id)) {
+            return self.host.executeContributedCommand(id, if (args == .array) args.array.items else &.{});
+        };
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        _ = try executeHostCommand(context, id, args, arena.allocator());
+    }
+
+    fn invokeTreeViews(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.tree_views_actor) |*actor| return actor.invoke(method, args);
+        return error.ExtensionHostUnavailable;
+    }
+
+    fn quickOpenRequestAsync(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
+        return requestActorAsync(context, protocol.ExtHostContext.ExtHostQuickOpen, method, args, callback);
+    }
+
+    fn quickOpenNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostQuickOpen), method, args);
+    }
+
+    fn invokeQuickOpen(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.quick_open_actor) |*actor| return actor.invoke(method, args, token);
+        return error.ExtensionHostUnavailable;
     }
 
     fn quickDiffNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
@@ -901,7 +1077,7 @@ pub const Extensions = struct {
             const column = parameters[1].object.get("column") orelse return error.InvalidArguments;
             if (line != .integer or column != .integer or line.integer < 1 or column.integer < 1) return error.InvalidArguments;
             const provider = if (self.language_features_actor) |*actor| actor else return error.LanguageFeaturesUnavailable;
-            return provider.executeModelPositionCommand(command, resource, Position.init(@intCast(line.integer), @intCast(column.integer)), self.models.documentForResource(key), self.services.text_model_service, self.services.common.commands);
+            return provider.executeModelPositionCommand(command, resource, Position.init(@intCast(line.integer), @intCast(column.integer)), self.models.documentForResource(key), self.services.text_model_service, self.services.common.commands, self.services.window);
         };
         if (self.commands_actor) |*actor| return actor.invoke(method, args, arena);
         return .empty;
@@ -945,9 +1121,70 @@ pub const Extensions = struct {
         return .empty;
     }
 
-    fn invokeTask(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
+    fn invokeErrors(_: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        return @import("mainThreadErrors.zig").invoke(method, args, arena);
+    }
+
+    fn scmNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.task_actor.invoke(method, args);
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostSCM), method, args);
+    }
+
+    fn invokeSCM(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.scm_actor) |*actor| return actor.invoke(method, args, arena);
+        return error.ExtensionHostUnavailable;
+    }
+
+    fn debugRequest(context: *anyopaque, arena: Allocator, method: []const u8, args: []const rpc.Arg, after_token: bool) !std.json.Value {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostDebugService), method, args, if (after_token) .None else null, 60_000);
+    }
+
+    fn debugNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostDebugService), method, args);
+    }
+
+    fn invokeDebug(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.debug_actor) |*actor| return actor.invoke(method, args, arena);
+        return error.ExtensionHostUnavailable;
+    }
+
+    fn invokeTesting(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.testing_actor) |*actor| return actor.invokeAsync(method, args, arena);
+        return error.ExtensionHostUnavailable;
+    }
+
+    fn runControllerTests(context: *anyopaque, arena: Allocator, request: std.json.Value) !std.json.Value {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting), "$runControllerTests", &.{.{ .json = request }}, .None, std.math.maxInt(u32));
+    }
+
+    fn refreshControllerTests(context: *anyopaque, arena: Allocator, controller: []const u8) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        const identifier = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting);
+        _ = try self.host.requestAwait(self.services.window, arena, identifier, "$refreshTests", &.{.{ .json = .{ .string = controller } }}, .None, std.math.maxInt(u32));
+        // Flush the extension host collection before reporting refresh
+        // completion to the terminal view's event-driven context.
+        _ = try self.host.requestAwait(self.services.window, arena, identifier, "$syncTests", &.{}, null, std.math.maxInt(u32));
+    }
+
+    fn testingNotify(context: *anyopaque, method: []const u8, values: []const std.json.Value) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const args = try arena.allocator().alloc(rpc.Arg, values.len);
+        for (values, args) |value, *arg| arg.* = .{ .json = value };
+        const identifier = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting);
+        try self.host.notify(identifier, method, args);
+    }
+
+    fn invokeTask(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        return self.task_actor.invokeAsync(method, args, arena);
     }
 
     fn invokeWindow(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -1384,6 +1621,7 @@ pub const Extensions = struct {
         const init_data = try manager.buildInitData(arena, .{
             .host_script = "",
             .extensions = self.extension_ptrs,
+            .proposal_policy = self.proposal_policy,
             .workspace_data = workspace,
             .workspace_name = "workspace",
             .user_data_dir = self.user_data_dir,
@@ -1399,7 +1637,7 @@ pub const Extensions = struct {
             .{ .json = .{ .integer = self.services.file_service.getCapabilities(file_resource) } },
         });
 
-        const workspace_args = [_]rpc.Arg{ .{ .json = workspace }, .{ .json = .{ .bool = true } } };
+        const workspace_args = [_]rpc.Arg{ .{ .json = workspace }, .{ .json = .{ .bool = @import("mainThreadWorkspace.zig").workspaceTrusted(self.io, self.services.workspace) } } };
         try self.callAndWait(
             proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace),
             "$initializeWorkspace",
@@ -1440,6 +1678,7 @@ pub const Extensions = struct {
         // the host itself schedules onStartupFinished after eager activation
         // or its 10-second grace period. Providers can register while other
         // extensions are still activating, so keep the window responsive.
+        if (self.terminal_actor) |*actor| try actor.attach();
         self.eager_start_request = try self.host.call(
             proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
             "$startExtensionHost",
@@ -1450,6 +1689,7 @@ pub const Extensions = struct {
 
         try self.syncActiveDocument();
         try self.syncTabs();
+        if (self.views_extension_point) |*point| point.enableActivation();
     }
 
     fn onEagerStartComplete(context: *anyopaque, reply: rpc.Reply) void {
@@ -1542,7 +1782,6 @@ pub const Extensions = struct {
         self.move_group_listener = null;
         self.tabs_task.schedule(null);
         self.models_task.schedule(null);
-        self.selection_task.schedule(null);
         self.visible_ranges_task.schedule(null);
     }
     fn onActiveEditorChanged(_: ?*EditorInput, self: *Extensions) !void {
@@ -1603,16 +1842,11 @@ pub const Extensions = struct {
         self.syncTabs() catch {};
         return true;
     }
-    fn onActiveSelection(context: *anyopaque, _: *const view_events.ViewCursorStateChangedEvent) bool {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        self.pending_selection_source = self.selection_source;
-        self.selection_task.post();
-        return false;
-    }
-    fn updateSelection(context: *anyopaque, _: i64, _: bool) bool {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        self.syncSelectionFrom(self.pending_selection_source) catch {};
-        return true;
+    fn onActiveSelection(_: @import("../../../editor/common/cursorEvents.zig").ICursorSelectionChangedEvent, self: *Extensions) !void {
+        // MainThreadTextEditor subscribes to the editor's public model
+        // selection event, not the render/view event. Publish before any
+        // immediately following extension command reads activeTextEditor.
+        try self.syncSelectionFrom(self.selection_source);
     }
     fn updateVisibleRanges(context: *anyopaque, _: i64, _: bool) bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
@@ -1760,11 +1994,12 @@ pub const Extensions = struct {
         errdefer editor.on_will_dispose.unlisten(editor_dispose_listener);
         const editor_model_listener = try editor.on_will_change_model.listen(self, onActiveEditorWillChangeModel);
         errdefer editor.on_will_change_model.unlisten(editor_model_listener);
+        const selection_listener = try editor.on_did_change_cursor_selection.listen(self, onActiveSelection);
+        errdefer editor.on_did_change_cursor_selection.unlisten(selection_listener);
         const language_listener = try editor.model.listenDidChangeLanguage(self, onActiveLanguageChanged);
         errdefer editor.model.removeDidChangeLanguageListener(language_listener);
         try notifyModelMirror(self, .documents_and_editors, "$acceptDocumentsAndEditorsDelta", &.{.{ .json = delta }});
-        editor.addViewEventHandler(&self.active_selection_handler);
-        self.active = .{ .tab = tab, .dispose_listener = dispose_listener, .editor_dispose_listener = editor_dispose_listener, .editor_model_listener = editor_model_listener, .language_listener = language_listener, .editor = editor, .uri = uri, .language_id = language };
+        self.active = .{ .tab = tab, .dispose_listener = dispose_listener, .editor_dispose_listener = editor_dispose_listener, .editor_model_listener = editor_model_listener, .selection_listener = selection_listener, .language_listener = language_listener, .editor = editor, .uri = uri, .language_id = language };
         self.setScrollListener(editor);
         self.captureSelections(editor);
         self.activation_tracker.activateLanguage(self.host, editor.languageId());
@@ -1848,12 +2083,11 @@ pub const Extensions = struct {
     fn removeActiveDocument(self: *Extensions) !void {
         const active = self.active orelse return;
         self.active = null;
-        self.selection_task.schedule(null);
         self.visible_ranges_task.schedule(null);
         active.tab.unlistenWillDispose(active.dispose_listener);
         active.editor.on_will_dispose.unlisten(active.editor_dispose_listener);
         active.editor.on_will_change_model.unlisten(active.editor_model_listener);
-        active.editor.removeViewEventHandler(&self.active_selection_handler);
+        active.editor.on_did_change_cursor_selection.unlisten(active.selection_listener);
         active.editor.model.removeDidChangeLanguageListener(active.language_listener);
         self.setScrollListener(null);
 
@@ -1880,44 +2114,50 @@ pub const Extensions = struct {
         try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace), "$acceptWorkspaceData", &.{.{ .json = data }});
     }
 
-    fn invoke(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
-        if (std.mem.eql(u8, method, "$writeText")) {
-            const self: *Extensions = @ptrCast(@alignCast(context));
-            if (args.len != 1 or args[0] != .json or args[0].json != .string) return error.InvalidClipboardText;
-            const value = args[0].json.string;
-            const output = std.Io.File.stdout();
-            if (!try output.isTty(self.io)) return error.TerminalClipboardUnavailable;
-            const encoder = std.base64.standard.Encoder;
-            const prefix = "\x1b]52;c;";
-            const size = encoder.calcSize(value.len);
-            const sequence = try arena.alloc(u8, prefix.len + size + 1);
-            @memcpy(sequence[0..prefix.len], prefix);
-            _ = encoder.encode(sequence[prefix.len..][0..size], value);
-            sequence[sequence.len - 1] = 7;
-            try output.writeStreamingAll(self.io, sequence);
-            return .empty;
-        }
-        if (std.mem.eql(u8, method, "$showMessage")) {
-            const self: *Extensions = @ptrCast(@alignCast(context));
-            self.requestRender();
-            return self.message_service.showMessage(args);
-        }
+    fn invokeClipboard(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        if (!std.mem.eql(u8, method, "$writeText")) return rpc.unsupportedActorReply(protocol.MainThreadClipboard.nid, method, arena);
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (args.len != 1 or args[0] != .json or args[0].json != .string) return error.InvalidClipboardText;
+        const value = args[0].json.string;
+        const output = std.Io.File.stdout();
+        if (!try output.isTty(self.io)) return error.TerminalClipboardUnavailable;
+        const encoder = std.base64.standard.Encoder;
+        const prefix = "\x1b]52;c;";
+        const size = encoder.calcSize(value.len);
+        const sequence = try arena.alloc(u8, prefix.len + size + 1);
+        @memcpy(sequence[0..prefix.len], prefix);
+        _ = encoder.encode(sequence[prefix.len..][0..size], value);
+        sequence[sequence.len - 1] = 7;
+        try output.writeStreamingAll(self.io, sequence);
+        return .empty;
+    }
+
+    fn invokeMessages(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        if (!std.mem.eql(u8, method, "$showMessage")) return rpc.unsupportedActorReply(protocol.MainThreadMessageService.nid, method, arena);
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        self.requestRender();
+        return self.message_service.showMessage(args);
+    }
+
+    fn invokeWorkspace(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (std.mem.eql(u8, method, "$saveAll")) return self.workspace_save_all.?.invoke(args);
         if (std.mem.eql(u8, method, "$checkExists")) {
-            const self: *Extensions = @ptrCast(@alignCast(context));
             const exists = try @import("mainThreadWorkspace.zig").checkExists(self.io, self.allocator, arena, args, token);
             return .{ .json = .{ .bool = exists } };
         }
         if (std.mem.eql(u8, method, "$startFileSearch")) {
-            const self: *Extensions = @ptrCast(@alignCast(context));
             return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, self.services.workspace_folder_path(self.services.common.context), args) };
         }
-        if (std.mem.eql(u8, method, "$getTools")) {
-            return .{ .json = .{ .array = std.json.Array.init(arena) } };
-        }
-        if (std.mem.eql(u8, method, "$ensureActivation")) {
-            return .{ .json = .{ .bool = true } };
-        }
-        return .empty;
+        if (try @import("mainThreadWorkspace.zig").trustRequest(self.io, arena, self.services.workspace, method, args)) |reply| return reply;
+        return rpc.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
+    }
+
+    fn invokeToolInventory(_: *anyopaque, method: []const u8, _: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        // Minecode exposes no language model tools. An empty inventory is
+        // accurate, but an invocation or registration is not implemented.
+        if (std.mem.eql(u8, method, "$getTools")) return .{ .json = .{ .array = std.json.Array.init(arena) } };
+        return rpc.unsupportedActorReply(protocol.MainThreadLanguageModelTools.nid, method, arena);
     }
 
     fn applyType(self: *Extensions, arena: Allocator, editor: *Editor, text: []const u8) !void {
@@ -2294,9 +2534,33 @@ fn activateTaskType(context: *anyopaque, arena: Allocator, event: []const u8) !v
     _ = try self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }, null, 5000);
 }
 
-fn runTaskInTerminal(context: *anyopaque, name: []const u8, executable: []const u8, args: []const []const u8, cwd: ?[]const u8) !void {
+fn createContributedTerminalProfile(context: *anyopaque, arena: Allocator, id: []const u8) !void {
     const self: *Extensions = @ptrCast(@alignCast(context));
-    _ = try self.services.common.launch_terminal(self.services.common.context, name, executable, args, cwd);
+    var options: std.json.ObjectMap = .empty;
+    try options.put(arena, "location", .{ .integer = 1 });
+    const args: []const rpc.Arg = &.{ .{ .json = .{ .string = id } }, .{ .json = .{ .object = options } } };
+    _ = try self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTerminalService), "$createContributedProfileTerminal", args, null, 10_000);
+    if (self.terminal_actor) |*actor| if (actor.service.active()) |instance| try Extensions.terminalShow(context, instance.id, false);
+}
+
+fn runTaskInTerminal(context: *anyopaque, arena: Allocator, task: std.json.Value) !?*@import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance {
+    const self: *Extensions = @ptrCast(@alignCast(context));
+    const system = @import("../../contrib/tasks/browser/terminalTaskSystem.zig");
+    const task_types = @import("../../contrib/tasks/common/tasks.zig");
+    const terminal = try self.services.ensure_terminal_service(self.services.common.context);
+    const shell = if (terminal.profiles.defaultProfile()) |profile| profile.path else if (@import("builtin").os.tag == .windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
+    const execution = task_types.field(task, "execution");
+    const launch: @import("../../contrib/terminal/browser/terminalService.zig").LaunchConfig = if (task_types.string(execution, "customExecution") != null) .{
+        .name = task_types.string(task, "name"),
+        .extension_pty = if (self.terminal_actor) |*actor| actor.extensionPtyHost() else return error.ExtensionHostUnavailable,
+    } else try system.launchConfig(arena, task, shell);
+    const instance = try terminal.createExtensionTerminal(launch);
+    const presentation = task_types.field(task, "presentationOptions");
+    const reveal = task_types.field(presentation, "reveal");
+    const focus = task_types.field(presentation, "focus");
+    if (reveal != .integer or reveal.integer == 1) try Extensions.terminalShow(context, instance.id, focus != .bool or !focus.bool);
+    Extensions.requestTerminalFrame(context);
+    return instance;
 }
 
 fn findInFiles(views: @import("../../services/views/common/viewsService.zig").IViewsService) !void {
@@ -2421,6 +2685,34 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         }
         return null;
     }
+    if (std.mem.eql(u8, command, "editor.action.showReferences") or std.mem.eql(u8, command, "editor.action.peekLocations") or std.mem.eql(u8, command, "editor.action.goToLocations")) {
+        if (args.len < 3 or args[1] != .object or args[2] != .array) return error.InvalidArguments;
+        const resource = try std_uri.resourceKeyFromComponents(arena, try std_uri.componentsFromJson(args[0], arena));
+        const line = integerField(args[1].object, "lineNumber") orelse return error.InvalidArguments;
+        const column = integerField(args[1].object, "column") orelse return error.InvalidArguments;
+        if (line == 0 or column == 0) return error.InvalidArguments;
+        const LocationLink = @import("../../../editor/common/languages.zig").LocationLink;
+        const locations = try arena.alloc(LocationLink, args[2].array.items.len);
+        for (args[2].array.items, locations) |value, *target| {
+            if (value != .object) return error.InvalidArguments;
+            const uri = value.object.get("uri") orelse return error.InvalidArguments;
+            const range = rangeFromJson(value.object.get("range") orelse return error.InvalidArguments) orelse return error.InvalidArguments;
+            const selection = if (value.object.get("targetSelectionRange")) |dto| rangeFromJson(dto) orelse range else range;
+            target.* = .{ .uri = try std_uri.resourceKeyFromComponents(arena, try std_uri.componentsFromJson(uri, arena)), .range = range, .target_selection_range = selection, .range_utf16 = range, .target_selection_range_utf16 = selection };
+        }
+        const request: go_to_commands.GenericLocationsArgs = .{
+            .resource = resource,
+            .position = Position.init(line, column),
+            .locations = locations,
+            .multiple = if (args.len > 3 and args[3] == .string) if (std.mem.eql(u8, args[3].string, "goto")) .goto else if (std.mem.eql(u8, args[3].string, "gotoAndPeek")) .goto_and_peek else .peek else .peek,
+            .no_results_message = if (args.len > 4 and args[4] == .string) args[4].string else null,
+            .open_in_peek = args.len > 5 and args[5] == .bool and args[5].bool,
+        };
+        const registered = self.services.common.commands.get(command) orelse return error.CommandNotFound;
+        try registered.executeWithArgument(@import("../../../platform/commands/common/commands.zig").CommandArgument.from(go_to_commands.GenericLocationsArgs, &request));
+        self.requestRender();
+        return null;
+    }
     if (runLspCommand(self.services, command)) {
         // Publish the new document/selection before the command reply so an
         // extension that reads `activeTextEditor` immediately sees the target.
@@ -2456,8 +2748,10 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         return null;
     }
     if (std.mem.eql(u8, command, "_setContext") or std.mem.eql(u8, command, "setContext")) {
-        // Context keys are accepted for extension compatibility; the Node API
-        // surface does not yet expose a terminal context-key registry.
+        if (args.len == 0 or args[0] != .string) return error.InvalidArguments;
+        const keys = try self.services.context_keys(self.services.common.context);
+        try keys.setCustomContext(args[0].string, if (args.len > 1) args[1] else .null);
+        self.requestRender();
         return null;
     }
     if (self.services.common.commands.get(command) != null) {
@@ -2613,6 +2907,1772 @@ fn countListenerCall(context: *anyopaque) void {
 pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) type {
     return struct {
         const TestWindow = @import("../../test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
+        const gallery_qualification = @import("../../../platform/extensionManagement/test/node/galleryQualification.zig");
+        const gallery_service = @import("../../../platform/extensionManagement/common/extensionGalleryService.zig");
+        const gallery_scanner = @import("../../../platform/extensionManagement/common/extensionsScannerService.zig");
+        const declarative_registry = @import("../../services/extensions/common/extensionsRegistry.zig");
+
+        const ExtensionCommandProbe = struct {
+            allocator: Allocator,
+            done: bool = false,
+            failed: bool = false,
+            result: std.json.Value = .null,
+
+            fn ready(context: *anyopaque, reply: rpc.Reply) void {
+                const self: *@This() = @ptrCast(@alignCast(context));
+                self.done = true;
+                switch (reply) {
+                    .json => |value| self.result = rpc.cloneJsonValue(self.allocator, value) catch {
+                        self.failed = true;
+                        return;
+                    },
+                    .err => |err| {
+                        std.log.warn("Extension command failed: {s}: {s}", .{ err.name, err.message });
+                        self.failed = true;
+                    },
+                    else => {},
+                }
+            }
+
+            fn start(self: *@This(), host: *Extensions, wb: *terminal_window_type, command: []const u8) !u32 {
+                const io = std.testing.io;
+                const deadline = time_compat.milliTimestamp(io) + 60_000;
+                while (!host.commands_actor.?.registrations.contains(command) and time_compat.milliTimestamp(io) < deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+                try std.testing.expect(host.commands_actor.?.registrations.contains(command));
+                self.done = false;
+                self.failed = false;
+                self.result = .null;
+                return host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = self, .callback = ready });
+            }
+
+            fn wait(self: *@This(), wb: *terminal_window_type, timeout: i64) !void {
+                const io = std.testing.io;
+                const deadline = time_compat.milliTimestamp(io) + timeout;
+                while (!self.done and time_compat.milliTimestamp(io) < deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+                try std.testing.expect(self.done and !self.failed);
+            }
+        };
+
+        fn installGalleryFixture(allocator: Allocator, io: Io, location: []const u8, id: []const u8) !void {
+            var lock = try gallery_qualification.loadLock(allocator);
+            defer lock.deinit();
+            const platform = gallery_qualification.findPlatform(lock.value, gallery_service.currentTargetPlatform()) orelse return error.UnlockedPlatform;
+            try gallery_qualification.install(allocator, io, platform, location, "zig-out/share/minecode/extensions", id);
+        }
+
+        test "Gallery workflow: MagicPython grammar wins and tokenizes decorated Python" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const tokenizer = @import("../../../editor/common/model/tokens/textMateTokenizer.zig");
+            const registry = @import("../../services/textMate/common/TMScopeRegistry.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDir(io, "extensions", .default_dir);
+            const location = try tmp.dir.realPathFileAlloc(io, "extensions", allocator);
+            defer allocator.free(location);
+            try installGalleryFixture(allocator, io, location, "magicstack.MagicPython");
+            try std.Io.Dir.cwd().access(io, "zig-out/share/minecode/extensions/python/package.json", .{});
+            var inventory = try gallery_scanner.scanAllExtensions(allocator, io, "zig-out/share/minecode/extensions", location);
+            defer inventory.deinit(allocator);
+            var catalog = try declarative_registry.scanDescriptions(allocator, io, inventory.all);
+            defer catalog.deinit();
+            const installed = inventory.find("magicstack.MagicPython") orelse return error.MissingInstalledExtension;
+            const grammar = catalog.grammarForLanguage("python") orelse return error.MissingGrammar;
+            try std.testing.expectEqualStrings(installed.location, grammar.root);
+            try std.testing.expectEqualStrings(grammar.location, registry.forScope(catalog.grammars, grammar.scope).?.location);
+            tokenizer.setGrammarCatalog(catalog.grammars);
+            defer tokenizer.setGrammarCatalog(&.{});
+
+            var worker = try tokenizer.WorkerRegistry.init(allocator);
+            defer worker.deinit();
+            const support = (try worker.loadGrammarForLanguage(io, "python", 1)) orelse return error.MissingGrammar;
+            const result = try support.tokenizeLine(io, "@decorator", null, 500);
+            try std.testing.expect(!result.stopped_early);
+            var found = false;
+            for (result.tokens) |token| {
+                for (token.scopes) |scope| {
+                    if (std.mem.eql(u8, scope, "entity.name.function.decorator.python")) found = true;
+                }
+            }
+            try std.testing.expect(found);
+
+            try tmp.dir.writeFile(io, .{ .sub_path = "example.py3", .data = "@decorator\ndef function(arg: int):\n    return f'{arg}'\n" });
+            const file = try tmp.dir.realPathFileAlloc(io, "example.py3", allocator);
+            defer allocator.free(file);
+            const window = try TestWindow.init(allocator, io, &.{file}, 100, 30);
+            defer window.deinit();
+            window.workbench.setDeclarativeExtensions(&catalog);
+            const tab = window.workbench.activeTab() orelse return error.MissingEditor;
+            try std.testing.expectEqualStrings("python", tab.editor.languageId());
+        }
+
+        test "Gallery workflow: PythonSnippets completion edits mirrored placeholders" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const Suggest = @import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDir(io, "extensions", .default_dir);
+            const location = try tmp.dir.realPathFileAlloc(io, "extensions", allocator);
+            defer allocator.free(location);
+            try installGalleryFixture(allocator, io, location, "EricSia.pythonsnippets3");
+            var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
+            defer inventory.deinit(allocator);
+            var catalog = try declarative_registry.scanDescriptions(allocator, io, inventory.all);
+            defer catalog.deinit();
+            try tmp.dir.writeFile(io, .{ .sub_path = "example.py", .data = "swap" });
+            const file = try tmp.dir.realPathFileAlloc(io, "example.py", allocator);
+            defer allocator.free(file);
+            const window = try TestWindow.init(allocator, io, &.{file}, 100, 30);
+            defer window.deinit();
+            window.workbench.setDeclarativeExtensions(&catalog);
+            try window.workbench.enableLanguageFeatures();
+            const tab = window.workbench.activeTab() orelse return error.MissingEditor;
+            const editor = tab.editor;
+            try editor.setCursorPosition(Position.init(1, 5));
+            window.workbench.focusEditor();
+            const controller = editor.getContribution(Suggest) orelse return error.MissingSuggestController;
+            var trigger = ui.KeyEvent{ .key = .{ .char = ' ' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(try controller.handleKey(&trigger, 0));
+            const selected = controller.model.selectedItem() orelse return error.MissingSnippet;
+            try std.testing.expectEqualStrings("swap", selected.label);
+            try std.testing.expectEqualStrings("${1:a}, ${2:b} = $2, $1", selected.insert_text);
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            try std.testing.expect(controller.hasSnippetSession());
+            try editor.typeCharacter("left");
+            var next = ui.KeyEvent{ .key = .tab };
+            try std.testing.expect(try controller.handleKey(&next, 0));
+            try editor.typeCharacter("right");
+            var line = try editor.model.getLineContent(1);
+            defer line.deinit();
+            try std.testing.expectEqualStrings("left, right = right, left", line.items);
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(try controller.handleKey(&escape, 0));
+            try std.testing.expect(!controller.hasSnippetSession());
+        }
+
+        test "Gallery workflow: Prettier formats JavaScript through the real Node extension host" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "extensions");
+            try tmp.dir.createDirPath(io, "profile");
+            try tmp.dir.createDirPath(io, "workspace");
+            const location = try tmp.dir.realPathFileAlloc(io, "extensions", allocator);
+            defer allocator.free(location);
+            const profile = try tmp.dir.realPathFileAlloc(io, "profile", allocator);
+            defer allocator.free(profile);
+            const workspace = try tmp.dir.realPathFileAlloc(io, "workspace", allocator);
+            defer allocator.free(workspace);
+            try installGalleryFixture(allocator, io, location, "esbenp.prettier-vscode");
+            var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
+            defer inventory.deinit(allocator);
+            const extension = inventory.find("esbenp.prettier-vscode") orelse return error.MissingInstalledExtension;
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/example.js", .data = "const  obj={a:1,b:'é'}\n" });
+            const file = try tmp.dir.realPathFileAlloc(io, "workspace/example.js", allocator);
+            defer allocator.free(file);
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 30);
+            defer window.deinit();
+            const workbench = window.workbench;
+            try workbench.setWorkspaceFolders(&.{workspace});
+            try workbench.openPath(file);
+            try workbench.enableLanguageFeatures();
+            const editor = workbench.activeTab().?.editor;
+            const model = editor.model;
+            const features = workbench.language_features.?;
+            const ProviderEvent = struct {
+                registered: bool = false,
+                fn changed(count: usize, self: *@This()) !void {
+                    if (count != 0) self.registered = true;
+                }
+            };
+            var registered: ProviderEvent = .{};
+            const registration_listener = try features.document_formatting_edit_provider.on_did_change.listen(&registered, ProviderEvent.changed);
+            defer features.document_formatting_edit_provider.on_did_change.unlisten(registration_listener);
+            const host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = extension.location }}, profile, "host/dist");
+            defer host.deinit();
+            const activation_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (!registered.registered and time_compat.milliTimestamp(io) < activation_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(registered.registered);
+            try std.testing.expect(features.document_formatting_edit_provider.has(model));
+
+            const ContentEvent = struct {
+                changed: bool = false,
+                fn onChanged(_: @import("../../../editor/common/textModelEvents.zig").InternalModelContentChangeEvent, self: *@This()) !void {
+                    self.changed = true;
+                }
+            };
+            var content: ContentEvent = .{};
+            const content_listener = try model.onDidChangeContentWithContextId(&content, ContentEvent.onChanged);
+            defer model.removeDidChangeContentListener(content_listener);
+            try editor.formatDocument();
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (!content.changed and time_compat.milliTimestamp(io) < deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(content.changed);
+            var formatted = try model.getValue(.LF, false);
+            defer formatted.deinit();
+            try std.testing.expectEqualStrings("const obj = { a: 1, b: \"é\" };\n", formatted.items);
+        }
+
+        const GalleryFixtureFile = struct { path: []const u8, contents: []const u8 };
+        const GalleryWorkspaceSetup = *const fn (Allocator, Io, []const u8) anyerror!void;
+
+        fn runGalleryTool(a: Allocator, io: Io, workspace: []const u8, argv: []const []const u8) !void {
+            const result = try std.process.run(a, io, .{ .argv = argv, .cwd = .{ .path = workspace }, .stdout_limit = .limited(1024 * 1024), .stderr_limit = .limited(1024 * 1024), .timeout = .{ .duration = .{ .raw = .fromSeconds(180), .clock = .awake } } });
+            defer a.free(result.stdout);
+            defer a.free(result.stderr);
+            if (!result.term.success()) {
+                std.log.warn("Gallery tool {s} failed: {s}\n{s}", .{ argv[0], result.stdout, result.stderr });
+                return error.GalleryToolFailed;
+            }
+        }
+
+        fn verifyGalleryWorkflow(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void) !void {
+            return verifyGalleryWorkflowWithPaths(id, file_name, code, expected_diagnostic, settings, policy, extra_files, additional_check, &.{}, null);
+        }
+
+        fn verifyGalleryWorkflowWithPaths(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void, other_extensions: []const Extensions.ExtensionPath, setup: ?GalleryWorkspaceSetup) !void {
+            return verifyGalleryWorkflowInWorkspace(id, file_name, code, expected_diagnostic, settings, policy, extra_files, additional_check, other_extensions, setup, null);
+        }
+
+        fn verifyGalleryWorkflowInWorkspace(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void, other_extensions: []const Extensions.ExtensionPath, setup: ?GalleryWorkspaceSetup, existing_workspace: ?[]const u8) !void {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "extensions");
+            try tmp.dir.createDirPath(io, "profile");
+            try tmp.dir.createDirPath(io, "workspace");
+            const location = try tmp.dir.realPathFileAlloc(io, "extensions", allocator);
+            defer allocator.free(location);
+            const profile = try tmp.dir.realPathFileAlloc(io, "profile", allocator);
+            defer allocator.free(profile);
+            const workspace = if (existing_workspace) |path| try allocator.dupeSentinel(u8, path, 0) else try tmp.dir.realPathFileAlloc(io, "workspace", allocator);
+            defer allocator.free(workspace);
+            try installGalleryFixture(allocator, io, location, id);
+            var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
+            defer inventory.deinit(allocator);
+            _ = inventory.find(id) orelse return error.MissingInstalledExtension;
+            const extension_paths = try allocator.alloc(Extensions.ExtensionPath, inventory.all.len + other_extensions.len);
+            defer allocator.free(extension_paths);
+            for (inventory.all, extension_paths[0..inventory.all.len]) |installed, *path| path.* = .{ .path = installed.location };
+            @memcpy(extension_paths[inventory.all.len..], other_extensions);
+            for (extra_files) |extra| {
+                const extra_path = try std.fs.path.join(allocator, &.{ "workspace", extra.path });
+                defer allocator.free(extra_path);
+                if (std.fs.path.dirname(extra_path)) |parent| try tmp.dir.createDirPath(io, parent);
+                try tmp.dir.writeFile(io, .{ .sub_path = extra_path, .data = extra.contents });
+            }
+            const file = if (existing_workspace != null) try std.fs.path.joinZ(allocator, &.{ workspace, file_name }) else fixture: {
+                const relative = try std.fs.path.join(allocator, &.{ "workspace", file_name });
+                defer allocator.free(relative);
+                if (std.fs.path.dirname(relative)) |parent| try tmp.dir.createDirPath(io, parent);
+                try tmp.dir.writeFile(io, .{ .sub_path = relative, .data = code });
+                break :fixture try tmp.dir.realPathFileAlloc(io, relative, allocator);
+            };
+            defer allocator.free(file);
+            if (setup) |prepare| try prepare(allocator, io, workspace);
+            try tmp.dir.writeFile(io, .{ .sub_path = "profile/settings.json", .data = settings });
+            const settings_path = try tmp.dir.realPathFileAlloc(io, "profile/settings.json", allocator);
+            defer allocator.free(settings_path);
+            // The normal workbench also scans its installed built-in catalog
+            // (for example the C# language association is not in the Roslyn
+            // package). Executable host paths remain explicitly selected.
+            var declarative_inventory = try gallery_scanner.scanAllExtensions(allocator, io, "zig-out/share/minecode/extensions", location);
+            defer declarative_inventory.deinit(allocator);
+            var catalog = try declarative_registry.scanDescriptions(allocator, io, declarative_inventory.all);
+            defer catalog.deinit();
+            const tokenizer = @import("../../../editor/common/model/tokens/textMateTokenizer.zig");
+            tokenizer.setGrammarCatalog(catalog.grammars);
+            defer tokenizer.setGrammarCatalog(&.{});
+            const window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 30, .{ .initial_user_settings_paths = &.{settings_path} }, null);
+            defer window.deinit();
+            const workbench = window.workbench;
+            workbench.setDeclarativeExtensions(&catalog);
+            try workbench.registerThemeSources(catalog.themes);
+            try workbench.setWorkspaceFolders(&.{workspace});
+            workbench.applyThemeSettings();
+            // A genuine repository fixture must use the same native SCM
+            // startup path as a normal workspace. Do not discover the outer
+            // Minecode checkout for non-repository fixtures.
+            const dot_git = try std.fs.path.join(allocator, &.{ workspace, ".git" });
+            defer allocator.free(dot_git);
+            if (std.Io.Dir.cwd().access(io, dot_git, .{})) |_| try workbench.initGit() else |_| {}
+            try workbench.openPath(file);
+            try workbench.enableLanguageFeatures();
+            const editor = workbench.activeTab().?.editor;
+            const model = editor.model;
+            const markers = workbench.marker_service.?;
+            const MarkerService = @import("../../../platform/markers/common/markerService.zig");
+            var resource = try markers_mod.Resource.fromUri(allocator, model.uri());
+            defer resource.deinit(allocator);
+            const DiagnosticEvent = struct {
+                allocator: Allocator,
+                service: *MarkerService.MarkerService,
+                resource: markers_mod.Resource,
+                expected: []const u8,
+                found: bool = false,
+
+                fn changed(_: MarkerService.MarkerChangeEvent, self: *@This()) !void {
+                    const items = try self.service.read(self.allocator, .{ .resource = self.resource });
+                    defer self.allocator.free(items);
+                    for (items) |item| {
+                        if (item.severity == markers_mod.MarkerSeverity.Error and std.mem.indexOf(u8, item.message, self.expected) != null) {
+                            self.found = true;
+                        }
+                    }
+                }
+            };
+            var signal: DiagnosticEvent = .{ .allocator = allocator, .service = markers, .resource = resource, .expected = expected_diagnostic orelse "" };
+            const listener = try markers.on_marker_changed.listen(&signal, DiagnosticEvent.changed);
+            defer markers.on_marker_changed.unlisten(listener);
+            const host = try Extensions.initWithProposalPolicy(allocator, io, workbench.extensionHostServices(), extension_paths, profile, "host/dist", policy);
+            defer host.deinit();
+            if (expected_diagnostic != null) {
+                const deadline = time_compat.milliTimestamp(io) + 60_000;
+                while (!signal.found and time_compat.milliTimestamp(io) < deadline) {
+                    _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+                if (!signal.found) {
+                    std.log.warn("Gallery {s}: language = {s}, completion provider registered = {}", .{ id, model.getLanguageId(), workbench.language_features.?.completion_provider.has(model) });
+                    const actual = try markers.read(allocator, .{ .resource = resource });
+                    defer allocator.free(actual);
+                    for (actual) |marker| std.log.warn("Gallery {s} diagnostic: {s}", .{ id, marker.message });
+                    for (host.services.output_service.channels.items) |channel| {
+                        if (std.ascii.findIgnoreCase(channel.descriptor.id, id) == null) continue;
+                        channel.model.update(.Append, null) catch continue;
+                        if (channel.model.content.len > 0) {
+                            const content = channel.model.content;
+                            std.log.warn("Gallery {s} output ({s}): {s}", .{ id, channel.descriptor.id, content[0..@min(content.len, 16384)] });
+                            if (content.len > 16384) std.log.warn("Gallery {s} output tail ({s}): {s}", .{ id, channel.descriptor.id, content[@max(16384, content.len -| 32768)..] });
+                        }
+                    }
+                }
+                try std.testing.expect(signal.found);
+                try std.testing.expect(workbench.language_features.?.completion_provider.has(model));
+            }
+            if (additional_check) |check| try check(host, workbench);
+        }
+
+        test "Gallery workflow: YAML extension publishes a real syntax diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("redhat.vscode-yaml", "example.yaml", "name: [one, two\n", "Flow sequence", "{}", .{}, &.{}, null);
+        }
+
+        test "Gallery workflow: Pyrefly bundled server publishes a real Python type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            // The actual package requests an experimental hover API.
+            // Explicitly grant the declared known proposal for this fixture,
+            // but this test qualifies type diagnostics, not verbose hovers.
+            try verifyGalleryWorkflow("meta.pyrefly", "example.py", "def f() -> int:\n    return 'bad'\n", "is not assignable to declared return type", "{\"pyrefly.pyreflyExecutable\":\"bundled\",\"python.pyrefly.typeCheckingMode\":\"strict\",\"python.pyrefly.displayTypeErrors\":\"force-on\"}", .{ .enabled_extensions = &.{"meta.pyrefly"} }, &.{}, null);
+        }
+
+        fn verifyTestResultsPanel(wb: *terminal_window_type, failure_id: []const u8) !void {
+            try wb.commands.execute("testing.showMostRecentOutput");
+            const content = wb.testing_contribution.results_view.content;
+            try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.panel.testResults.view"));
+            const history = &content.history;
+            const failure = for (0..history.tree.count()) |index| {
+                const item = history.renderedItem(index) orelse continue;
+                if (item.kind == .test_case and std.mem.eql(u8, item.test_id, failure_id)) break item;
+            } else return error.MissingTestResult;
+            history.select(failure);
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try content.handleKey(&enter));
+            try std.testing.expect(content.current != null and content.current.? == .message and content.text.len > 0);
+        }
+
+        fn verifyPythonTests(host: *Extensions, wb: *terminal_window_type) !void {
+            try verifyPythonTestRun(host, wb);
+            try verifyPythonEnvironmentViews(host, wb);
+        }
+
+        fn verifyPythonTestRun(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const service = &wb.testing_service;
+            const discovery_deadline = time_compat.milliTimestamp(io) + 45_000;
+            var opened = false;
+            var pass_id: ?[]u8 = null;
+            var fail_id: ?[]u8 = null;
+            const a = std.testing.allocator;
+            defer if (pass_id) |id| a.free(id);
+            defer if (fail_id) |id| a.free(id);
+            while (time_compat.milliTimestamp(io) < discovery_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!opened and service.controllers.count() > 0) {
+                    opened = try wb.showActivityById("workbench.view.extension.test");
+                    if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                if (service.refreshing_count > 0) {
+                    time_compat.sleepMillis(io, 10);
+                    continue;
+                }
+                for (service.collection.items.values()) |item| {
+                    if (pass_id == null and std.mem.eql(u8, item.label, "test_pass")) pass_id = try a.dupe(u8, item.id);
+                    if (fail_id == null and std.mem.eql(u8, item.label, "test_fail")) fail_id = try a.dupe(u8, item.id);
+                }
+                if (opened and pass_id != null and fail_id != null and service.profiles.profiles.items.len > 0) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (pass_id == null or fail_id == null) {
+                std.log.warn("Python discovery: {d} controllers, {d} items, {d} profiles", .{ service.controllers.count(), service.collection.items.count(), service.profiles.profiles.items.len });
+                for (service.collection.items.values()) |item| std.log.warn("Python discovered test: {s}", .{item.label});
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "python") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    if (channel.model.content.len > 0) std.log.warn("Python output ({s}): {s}", .{ channel.descriptor.id, channel.model.content[0..@min(channel.model.content.len, 16384)] });
+                }
+            }
+            try std.testing.expect(opened);
+            try std.testing.expect(pass_id != null and fail_id != null);
+            try std.testing.expect(service.profiles.profiles.items.len > 0);
+            try wb.commands.execute("testing.runAll");
+            const run_deadline = time_compat.milliTimestamp(io) + 45_000;
+            while (time_compat.milliTimestamp(io) < run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() > 0 and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            if (service.results.stateById(pass_id.?) != .passed or service.results.stateById(fail_id.?) != .failed) {
+                std.log.warn("Python run state: {d} runs, expected IDs {s} / {s}", .{ service.results.runs.count(), pass_id.?, fail_id.? });
+                for (service.results.runs.values()) |run| {
+                    std.log.warn("Python run {s}: completed {any}, {d} tasks, {d} items", .{ run.id, run.completed_at, run.tasks.items.len, run.items.count() });
+                    for (run.items.values()) |item| std.log.warn("Python result {s}: {s}", .{ item.id, @tagName(item.computed) });
+                    for (run.tasks.items) |task| std.log.warn("Python run output: {s}", .{task.output.items});
+                }
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "python") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (content.len > 0) std.log.warn("Python output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 24_000..] });
+                }
+            }
+            try std.testing.expectEqual(State.passed, service.results.stateById(pass_id.?));
+            try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
+            try verifyTestResultsPanel(wb, fail_id.?);
+        }
+
+        fn verifyPythonEnvironmentViews(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const point = &host.views_extension_point.?;
+            const project = point.getTreeView("python-projects") orelse return error.MissingPythonProjectsView;
+            const managers = point.getTreeView("env-managers") orelse return error.MissingEnvironmentManagersView;
+            const deadline = time_compat.milliTimestamp(io) + 30_000;
+            const context = try host.services.context_keys(host.services.common.context);
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const has_python = context.getValue("python-envs.workspaceHasPython");
+                if (has_python == .boolean and has_python.boolean and project.provider != null and managers.provider != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(project.provider != null and managers.provider != null);
+            try wb.commands.execute("env-managers.focus");
+            const tree_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (time_compat.milliTimestamp(io) < tree_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (project.body_visible and managers.body_visible and project.tree.count() > 0 and managers.tree.count() > 0 and !project.tree.hasPending() and !managers.tree.hasPending()) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (project.tree.count() == 0 or managers.tree.count() == 0) std.log.warn("Python environments: projects {d}, managers {d}, visible {} {}", .{ project.tree.count(), managers.tree.count(), project.body_visible, managers.body_visible });
+            try std.testing.expect(project.body_visible and managers.body_visible);
+            try std.testing.expect(project.tree.count() > 0 and managers.tree.count() > 0);
+            var iterator = managers.items.valueIterator();
+            while (iterator.next()) |item| std.log.info("Python environment manager: {s}", .{item.*.data.label});
+        }
+
+        test "Gallery workflow: Python discovers and executes real unittest tests" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("ms-python.python", "test_probe.py", "import unittest\n\nclass Probe(unittest.TestCase):\n    def test_pass(self):\n        self.assertEqual(1, 1)\n    def test_fail(self):\n        self.assertEqual(1, 2)\n", null, "{\"python.defaultInterpreterPath\":\"python\",\"python.testing.unittestEnabled\":true,\"python.testing.pytestEnabled\":false,\"python.useEnvironmentsExtension\":true}", .{ .enabled_extensions = &.{ "ms-python.python", "ms-python.vscode-python-envs" } }, &.{}, verifyPythonTests);
+        }
+
+        fn preparePythonPytestWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "python", "-m", "venv", ".venv" });
+            const python = try std.fs.path.join(a, &.{ workspace, ".venv", if (@import("builtin").os.tag == .windows) "Scripts" else "bin", if (@import("builtin").os.tag == .windows) "python.exe" else "python" });
+            defer a.free(python);
+            // Explicit transitive pins keep the fixture independent of latest
+            // PyPI package updates. The environment belongs to the fixture.
+            try runGalleryTool(a, io, workspace, &.{ python, "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "pytest==9.0.1", "iniconfig==2.1.0", "packaging==25.0", "pluggy==1.6.0", "pygments==2.19.2", "colorama==0.4.6", "exceptiongroup==1.3.0", "tomli==2.3.0" });
+        }
+
+        fn verifyPythonPytest(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try verifyPythonEnvironmentViews(host, wb);
+            const Result = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response != .err;
+                    if (response == .err) std.log.warn("Python interpreter selection failed: {s}: {s}", .{ response.err.name, response.err.message });
+                }
+            };
+            var selection: Result = .{};
+            // The user-facing command is contributed by the real extension;
+            // await its promise so subsequent test/run commands cannot race
+            // interpreter selection.
+            const command_deadline = time_compat.milliTimestamp(io) + 60_000;
+            while (!host.commands_actor.?.registrations.contains("python.setInterpreter") and time_compat.milliTimestamp(io) < command_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            _ = wb.commands.get("python.setInterpreter") orelse return error.MissingInterpreterCommand;
+            try std.testing.expectEqualStrings("Select Interpreter", wb.commands.getRegistration("python.setInterpreter").?.descriptor.title);
+            const command_source = wb.commands.source();
+            const command_picks = try command_source.get_picks(command_source.context, a);
+            defer a.free(command_picks);
+            try std.testing.expect(for (command_picks) |pick| {
+                if (std.mem.eql(u8, pick.command_id, "python.setInterpreter")) break true;
+            } else false);
+            const selection_request = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "python.setInterpreter" } }}, null, .{ .context = &selection, .callback = Result.reply });
+            defer if (!selection.done) host.host.rpc.cancel(selection_request);
+            const picker = wb.quick_access.inputService().pickerRef();
+            const deadline = time_compat.milliTimestamp(io) + 45_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const available = for (picker.items.items) |item| {
+                    if (item == .item and (std.ascii.findIgnoreCase(item.item.label, ".venv") != null or std.ascii.findIgnoreCase(item.item.description, ".venv") != null or std.ascii.findIgnoreCase(item.item.detail, ".venv") != null)) break true;
+                } else false;
+                if (picker.visible and available and !picker.busy) break;
+                if (selection.done and !picker.visible) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (!picker.visible) {
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "python") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (content.len > 0) std.log.warn("Python output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 16_000..] });
+                }
+                return error.MissingInterpreterPicker;
+            }
+            const selected = for (picker.items.items, 0..) |item, index| {
+                if (item == .item and (std.ascii.findIgnoreCase(item.item.label, ".venv") != null or std.ascii.findIgnoreCase(item.item.description, ".venv") != null or std.ascii.findIgnoreCase(item.item.detail, ".venv") != null)) break index;
+            } else {
+                for (picker.items.items) |item| if (item == .item) std.log.warn("Interpreter: {s} — {s} — {s}", .{ item.item.label, item.item.description, item.item.detail });
+                return error.MissingVirtualEnvironment;
+            };
+            picker.setActiveIndex(selected);
+            picker.accept();
+            const selection_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (!selection.done and time_compat.milliTimestamp(io) < selection_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(selection.done and selection.success);
+            // The extension's registered Run Python File command must launch
+            // the selected interpreter through the native terminal API.
+            try wb.commands.execute("python.execInTerminal");
+            const output_path = try std.fs.path.join(a, &.{ wb.workspaceFolderPath().?, "gallery-python-run.txt" });
+            defer a.free(output_path);
+            const run_deadline = time_compat.milliTimestamp(io) + 45_000;
+            while (time_compat.milliTimestamp(io) < run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try driveGalleryTerminal(wb);
+                if (std.Io.Dir.cwd().access(io, output_path, .{})) |_| break else |_| {}
+                time_compat.sleepMillis(io, 10);
+            }
+            const prefix = try std.Io.Dir.cwd().readFileAlloc(io, output_path, a, .limited(4096));
+            defer a.free(prefix);
+            try std.testing.expect(std.mem.endsWith(u8, prefix, ".venv"));
+            try verifyPythonTestRun(host, wb);
+        }
+
+        test "Gallery workflow: Python selects a real venv, runs a file and executes pytest" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("ms-python.python", "test_probe.py", "import pathlib\nimport sys\n\ndef test_pass():\n    assert 1 == 1\n\ndef test_fail():\n    assert 1 == 2\n\nif __name__ == '__main__':\n    pathlib.Path(__file__).with_name('gallery-python-run.txt').write_text(sys.prefix)\n", null, "{\"python.defaultInterpreterPath\":\"${workspaceFolder}/.venv\",\"python.testing.unittestEnabled\":false,\"python.testing.pytestEnabled\":true,\"python.useEnvironmentsExtension\":true}", .{ .enabled_extensions = &.{ "ms-python.python", "ms-python.vscode-python-envs" } }, &.{}, verifyPythonPytest, &.{}, preparePythonPytestWorkspace);
+        }
+
+        test "Gallery workflow: Gleam language server publishes a real type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("gleam.gleam", "src/gallery_probe.gleam", "pub fn main() -> Int { \"bad\" }\n", "Type mismatch", "{}", .{}, &.{
+                .{ .path = "gleam.toml", .contents = "name = \"gallery_probe\"\nversion = \"1.0.0\"\ntarget = \"javascript\"\n" },
+            }, null);
+        }
+
+        test "Gallery workflow: Elm language server checks an actual Elm project" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("Elmtooling.elm-ls-vscode", "src/Main.elm", "module Main exposing (value)\n\nvalue : Int\nvalue = \"bad\"\n", "Type mismatch error.", "{\"elmLS.skipInstallPackageConfirmation\":true}", .{}, &.{
+                .{ .path = "elm.json", .contents = "{\"type\":\"application\",\"source-directories\":[\"src\"],\"elm-version\":\"0.19.2\",\"dependencies\":{\"direct\":{\"elm/core\":\"1.0.5\",\"elm/json\":\"1.1.3\"},\"indirect\":{}},\"test-dependencies\":{\"direct\":{},\"indirect\":{}}}" },
+            }, null);
+        }
+
+        fn verifyClangdViews(host: *Extensions, workbench: *terminal_window_type) !void {
+            const point = &host.views_extension_point.?;
+            const views = [_][]const u8{ "clangd.typeHierarchyView", "clangd.memoryUsage", "clangd.ast" };
+            const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+            while (time_compat.milliTimestamp(std.testing.io) < deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                const ready = for (views) |id| {
+                    if (point.getTreeView(id) == null or point.getTreeView(id).?.provider == null) break false;
+                } else true;
+                if (ready) break;
+                time_compat.sleepMillis(std.testing.io, 5);
+            }
+            for (views) |id| try std.testing.expect(point.getTreeView(id).?.provider != null);
+            try host.host.executeContributedCommand("clangd.memoryUsage", &.{});
+            const memory = point.getTreeView("clangd.memoryUsage").?;
+            const context_keys = try host.services.context_keys(host.services.common.context);
+            const context_deadline = time_compat.milliTimestamp(std.testing.io) + 15_000;
+            while (time_compat.milliTimestamp(std.testing.io) < context_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                const value = context_keys.getValue("clangd.memoryUsage.hasData");
+                if (value == .boolean and value.boolean) break;
+                time_compat.sleepMillis(std.testing.io, 5);
+            }
+            const has_data = context_keys.getValue("clangd.memoryUsage.hasData");
+            try std.testing.expect(has_data == .boolean and has_data.boolean);
+            // The real command makes the Explorer section available, but
+            // does not itself open it. Execute the registered view focus action.
+            try workbench.commands.execute("clangd.memoryUsage.focus");
+            const memory_deadline = time_compat.milliTimestamp(std.testing.io) + 15_000;
+            while (time_compat.milliTimestamp(std.testing.io) < memory_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                if (memory.body_visible and memory.tree.count() > 0 and !memory.tree.hasPending()) break;
+                time_compat.sleepMillis(std.testing.io, 5);
+            }
+            try std.testing.expect(memory.body_visible);
+            try std.testing.expect(memory.tree.count() > 0);
+        }
+
+        test "Gallery workflow: Clangd language server publishes a real C++ diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("llvm-vs-code-extensions.vscode-clangd", "src/main.cpp", "int main() { return unknown_symbol; }\n", "undeclared identifier", "{\"clangd.path\":\"clangd\",\"clangd.checkUpdates\":false}", .{}, &.{
+                .{ .path = "compile_flags.txt", .contents = "-std=c++17\n" },
+            }, verifyClangdViews);
+        }
+
+        test "Gallery workflow: Go extension publishes a real gopls type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nfunc answer() int { return \"bad\" }\nfunc main() {}\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\"}", .{}, &.{
+                .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
+            }, null);
+        }
+
+        fn prepareComposerWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            const source = std.c.getenv("MINECODE_GALLERY_COMPOSER_PHAR") orelse return error.MissingComposerPhar;
+            const bytes = try std.Io.Dir.cwd().readFileAlloc(io, std.mem.span(source), a, .limited(8 * 1024 * 1024));
+            defer a.free(bytes);
+            const expected = "04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec";
+            var digest: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+            const hash = std.fmt.bytesToHex(digest, .lower);
+            try std.testing.expectEqualStrings(expected, &hash);
+            var dir = try std.Io.Dir.cwd().openDir(io, workspace, .{});
+            defer dir.close(io);
+            try dir.writeFile(io, .{ .sub_path = "composer.phar", .data = bytes });
+        }
+
+        fn driveGalleryTerminal(wb: *terminal_window_type) !void {
+            if (comptime @import("builtin").os.tag != .windows) if (wb.terminal_service) |service| {
+                if (service.active()) |instance| {
+                    _ = try instance.feedOutput();
+                    instance.flushInput();
+                    if (instance.waitForExit(0)) {
+                        instance.onProcessExit();
+                        try wb.disposeExitedTerminal(instance);
+                    }
+                }
+            };
+        }
+
+        fn waitForGalleryFile(host: *Extensions, wb: *terminal_window_type, path: []const u8) !void {
+            const io = std.testing.io;
+            const deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try driveGalleryTerminal(wb);
+                if (std.Io.Dir.cwd().access(io, path, .{})) |_| {
+                    if (host.task_service.active.count() == 0) return;
+                } else |_| {}
+                time_compat.sleepMillis(io, 10);
+            }
+            for (host.services.output_service.channels.items) |channel| {
+                if (std.ascii.findIgnoreCase(channel.descriptor.id, "composer") == null) continue;
+                channel.model.update(.Append, null) catch continue;
+                if (channel.model.content.len > 0) std.log.warn("Composer output ({s}): {s}", .{ channel.descriptor.id, channel.model.content[0..@min(channel.model.content.len, 16384)] });
+            }
+            return error.GalleryTaskDidNotProduceFile;
+        }
+
+        fn verifyComposerTasks(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const a = std.testing.allocator;
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            const root = wb.workspaceFolderPath().?;
+            const autoload = try std.fs.path.join(scratch, &.{ root, "vendor", "autoload.php" });
+            const lock = try std.fs.path.join(scratch, &.{ root, "composer.lock" });
+            const script_output = try std.fs.path.join(scratch, &.{ root, "gallery-script.txt" });
+            const activation_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (time_compat.milliTimestamp(io) < activation_deadline and wb.commands.get("composer.install") == null) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(wb.commands.get("composer.install") != null);
+            try wb.commands.execute("composer.install");
+            try waitForGalleryFile(host, wb, autoload);
+            const lock_data = try std.Io.Dir.cwd().readFileAlloc(io, lock, scratch, .limited(1024 * 1024));
+            try std.testing.expect(std.mem.indexOf(u8, lock_data, "minecode/local-probe") != null);
+            try wb.commands.execute("composer.run-script");
+            const picker = wb.quick_access.inputService().pickerRef();
+            const pick_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (time_compat.milliTimestamp(io) < pick_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (picker.visible and picker.activeItem() != null) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(picker.visible);
+            try std.testing.expectEqualStrings("gallery-probe", picker.activeItem().?.label);
+            picker.accept();
+            try waitForGalleryFile(host, wb, script_output);
+            const output = try std.Io.Dir.cwd().readFileAlloc(io, script_output, scratch, .limited(4096));
+            try std.testing.expectEqualStrings("ok", output);
+        }
+
+        test "Gallery workflow: Composer installs a local dependency and runs a script" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("devsense.composer-php-vscode", "composer.json", "{\"name\":\"minecode/gallery-probe\",\"version\":\"1.0.0\",\"repositories\":[{\"type\":\"path\",\"url\":\"packages/local\",\"options\":{\"symlink\":false}},{\"packagist.org\":false}],\"require\":{\"minecode/local-probe\":\"1.0.0\"},\"scripts\":{\"gallery-probe\":\"@php -r \\\"file_put_contents('gallery-script.txt', 'ok');\\\"\"}}", null, "{}", .{}, &.{
+                .{ .path = "packages/local/composer.json", .contents = "{\"name\":\"minecode/local-probe\",\"version\":\"1.0.0\"}" },
+            }, verifyComposerTasks, &.{}, prepareComposerWorkspace);
+        }
+
+        test "Gallery workflow: PHP Tools publishes a real PHP syntax diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("devsense.phptools-vscode", "index.php", "<?php\nfunction probe( { }\n", "Syntax error: unexpected token", "{\"php.version\":\"8.4\",\"php.problems.scope\":\"opened\"}", .{}, &.{
+                .{ .path = "composer.json", .contents = "{\"name\":\"minecode/php-probe\",\"require\":{\"php\":\"^8.4\"}}" },
+            }, null, &.{}, prepareComposerWorkspace);
+        }
+
+        fn verifyMavenProject(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const a = std.testing.allocator;
+            const tree = host.views_extension_point.?.getTreeView("mavenProjects") orelse return error.MissingMavenProjectsView;
+            const deadline = time_compat.milliTimestamp(io) + 30_000;
+            var opened = false;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (tree.provider != null and !opened) {
+                    try wb.commands.execute("mavenProjects.focus");
+                    opened = true;
+                }
+                if (opened and tree.body_visible and tree.tree.count() > 0 and !tree.tree.hasPending()) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(tree.provider != null and tree.body_visible and tree.tree.count() > 0);
+            try wb.commands.execute("maven.goal.execute");
+            const picker = wb.quick_access.inputService().pickerRef();
+            const pick_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (time_compat.milliTimestamp(io) < pick_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (picker.visible and picker.rows.items.len > 0) {
+                    if (std.ascii.findIgnoreCase(picker.placeholder, "goal") != null) break;
+                    if (picker.activeItem()) |_| picker.accept();
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(picker.visible);
+            try picker.setValue("compile");
+            try std.testing.expectEqualStrings("compile", picker.activeItem().?.label);
+            picker.accept();
+            const root = wb.workspaceFolderPath().?;
+            const target = try std.fs.path.join(a, &.{ root, "target", "classes", "Probe.class" });
+            defer a.free(target);
+            const compile_deadline = time_compat.milliTimestamp(io) + 120_000;
+            while (time_compat.milliTimestamp(io) < compile_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try driveGalleryTerminal(wb);
+                if (std.Io.Dir.cwd().access(io, target, .{})) |_| return else |_| {}
+                time_compat.sleepMillis(io, 10);
+            }
+            return error.MavenCompileDidNotProduceClass;
+        }
+
+        test "Gallery workflow: Maven extension discovers a project and runs its compile goal" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("vscjava.vscode-maven", "pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>minecode</groupId><artifactId>gallery-probe</artifactId><version>1.0.0</version><properties><maven.compiler.release>17</maven.compiler.release></properties><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.0</version></plugin></plugins></build></project>\n", null, "{\"maven.executable.preferMavenWrapper\":false,\"maven.executable.options\":\"-B -ntp\"}", .{}, &.{
+                .{ .path = "src/main/java/Probe.java", .contents = "public class Probe { public static int answer() { return 42; } }\n" },
+            }, verifyMavenProject);
+        }
+
+        fn verifyJavaProjectsPack(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            for ([_][]const u8{ "redhat.java", "vscjava.vscode-java-debug", "vscjava.vscode-java-test", "vscjava.vscode-maven", "vscjava.vscode-gradle", "vscjava.vscode-java-dependency" }) |id| {
+                const installed = for (host.descriptions) |description| {
+                    if (std.ascii.eqlIgnoreCase(description.identifier, id)) break true;
+                } else false;
+                try std.testing.expect(installed);
+            }
+            const view = host.views_extension_point.?.getTreeView("javaProjectExplorer") orelse return error.MissingJavaProjectsView;
+            const context = try host.services.context_keys(host.services.common.context);
+            const deadline = time_compat.milliTimestamp(io) + 45_000;
+            var opened = false;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const activated = context.getValue("java:projectManagerActivated");
+                if (!opened and view.provider != null and activated == .boolean and activated.boolean) {
+                    try wb.commands.execute("javaProjectExplorer.focus");
+                    opened = true;
+                }
+                if (opened and view.body_visible and view.tree.count() > 0 and !view.tree.hasPending()) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(view.provider != null and view.body_visible and view.tree.count() > 0);
+        }
+
+        test "Gallery workflow: Java Pack activates JDT and the Java Projects companion" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("vscjava.vscode-java-pack", "src/Probe.java", "public class Probe { public static int answer() { return \"bad\"; } }\n", "cannot convert from String to int", "{\"java.server.launchMode\":\"Standard\",\"java.project.sourcePaths\":[\"src\"],\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":false}", .{}, &.{}, verifyJavaProjectsPack);
+        }
+
+        fn prepareGradleWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "gradle", "wrapper", "--gradle-version", "8.14.3", "--distribution-type", "bin", "--gradle-distribution-sha256-sum", "bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531", "--no-daemon" });
+        }
+
+        fn verifyGradleTasks(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const point = &host.views_extension_point.?;
+            const view_ids = [_][]const u8{ "gradleTasksView", "gradleDefaultProjectsView", "recentTasksView", "gradleDaemonsView" };
+            const deadline = time_compat.milliTimestamp(io) + 60_000;
+            const context = try host.services.context_keys(host.services.common.context);
+            var focus_id: ?[]const u8 = null;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const active = context.getValue("gradle:activated");
+                const ready = for (view_ids) |id| {
+                    const view = point.getTreeView(id) orelse break false;
+                    if (view.provider == null) break false;
+                } else true;
+                if (ready and active == .boolean and active.boolean) {
+                    const default = context.getValue("gradle:defaultView");
+                    const id = if (default == .boolean and default.boolean) "gradleDefaultProjectsView" else "gradleTasksView";
+                    if (focus_id == null or !std.mem.eql(u8, focus_id.?, id)) {
+                        try wb.commands.execute(if (std.mem.eql(u8, id, "gradleTasksView")) "gradleTasksView.focus" else "gradleDefaultProjectsView.focus");
+                        focus_id = id;
+                    }
+                    const view = point.getTreeView(id).?;
+                    if (view.body_visible and view.tree.count() > 0 and !view.tree.hasPending()) break;
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            for (view_ids) |id| try std.testing.expect(point.getTreeView(id).?.provider != null);
+            try std.testing.expect(focus_id != null);
+            const tree = point.getTreeView(focus_id.?).?;
+            try std.testing.expect(tree.body_visible and tree.tree.count() > 0);
+            try wb.commands.execute("workbench.action.tasks.runTask");
+            const picker = wb.quick_access.inputService().pickerRef();
+            try picker.setValue("gradle");
+            try std.testing.expectEqualStrings("gradle", picker.activeItem().?.id);
+            picker.accept();
+            const task_deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (time_compat.milliTimestamp(io) < task_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (host.task_service.pending == null and picker.visible and picker.rows.items.len > 0) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (!picker.visible or picker.rows.items.len == 0) {
+                std.log.warn("Gradle task picker: visible {}, {d} providers, {d} tasks", .{ picker.visible, host.task_service.providers.count(), host.task_service.tasks.len });
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "gradle") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (content.len > 0) std.log.warn("Gradle output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 16000..] });
+                }
+            }
+            try std.testing.expect(picker.visible);
+            try picker.setValue("galleryProbe");
+            try std.testing.expect(picker.activeItem() != null);
+            try std.testing.expect(std.ascii.findIgnoreCase(picker.activeItem().?.label, "galleryProbe") != null);
+            picker.accept();
+            const root = wb.workspaceFolderPath().?;
+            const output = try std.fs.path.join(a, &.{ root, "gallery-gradle.txt" });
+            defer a.free(output);
+            const run_deadline = time_compat.milliTimestamp(io) + 120_000;
+            while (time_compat.milliTimestamp(io) < run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try driveGalleryTerminal(wb);
+                if (std.Io.Dir.cwd().access(io, output, .{})) |_| {
+                    if (host.task_service.active.count() == 0) break;
+                } else |_| {}
+                time_compat.sleepMillis(io, 10);
+            }
+            const contents = try std.Io.Dir.cwd().readFileAlloc(io, output, a, .limited(4096));
+            defer a.free(contents);
+            try std.testing.expectEqualStrings("ok", contents);
+        }
+
+        test "Gallery workflow: Gradle extension loads wrapper tasks and runs a real task" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("vscjava.vscode-gradle", "build.gradle", "tasks.register('galleryProbe') { doLast { file('gallery-gradle.txt').text = 'ok' } }\n", null, "{}", .{}, &.{
+                .{ .path = "settings.gradle", .contents = "rootProject.name = 'gallery-probe'\n" },
+            }, verifyGradleTasks, &.{}, prepareGradleWorkspace);
+        }
+
+        fn prepareJavaTestWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "mvn", "-B", "-ntp", "test-compile" });
+        }
+
+        fn verifyJavaTests(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const a = std.testing.allocator;
+            const service = &wb.testing_service;
+            var pass_id: ?[]u8 = null;
+            defer if (pass_id) |id| a.free(id);
+            var fail_id: ?[]u8 = null;
+            defer if (fail_id) |id| a.free(id);
+            var opened = false;
+            var expanded: std.StringHashMapUnmanaged(void) = .empty;
+            defer {
+                var keys = expanded.keyIterator();
+                while (keys.next()) |id| a.free(id.*);
+                expanded.deinit(a);
+            }
+            const discovery_deadline = time_compat.milliTimestamp(io) + 120_000;
+            while (time_compat.milliTimestamp(io) < discovery_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!opened and service.controllers.count() > 0) {
+                    opened = try wb.showActivityById("workbench.view.extension.test");
+                    if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                if (service.refreshing_count > 0) {
+                    time_compat.sleepMillis(io, 10);
+                    continue;
+                }
+                var next: ?[]const u8 = null;
+                for (service.collection.items.values()) |item| {
+                    if (pass_id == null and std.mem.startsWith(u8, item.label, "testPass")) pass_id = try a.dupe(u8, item.id);
+                    if (fail_id == null and std.mem.startsWith(u8, item.label, "testFail")) fail_id = try a.dupe(u8, item.id);
+                    if (next == null and item.expand == .expandable and !expanded.contains(item.id)) next = item.id;
+                }
+                if (next) |id| {
+                    const owned = try a.dupe(u8, id);
+                    expanded.put(a, owned, {}) catch |err| {
+                        a.free(owned);
+                        return err;
+                    };
+                    try service.expand(owned, 3);
+                }
+                if (opened and pass_id != null and fail_id != null and service.profiles.profiles.items.len > 0) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (pass_id == null or fail_id == null) {
+                std.log.warn("Java Test discovery: {d} controllers, {d} items, {d} profiles", .{ service.controllers.count(), service.collection.items.count(), service.profiles.profiles.items.len });
+                for (service.collection.items.values()) |item| std.log.warn("Java discovered test: {s}", .{item.label});
+            } else {
+                try wb.commands.execute("testing.runAll");
+                const run_deadline = time_compat.milliTimestamp(io) + 120_000;
+                while (time_compat.milliTimestamp(io) < run_deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    try driveGalleryTerminal(wb);
+                    if (service.results.runs.count() > 0 and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                    time_compat.sleepMillis(io, 10);
+                }
+            }
+            const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            if (pass_id == null or fail_id == null or service.results.stateById(pass_id.?) != .passed or service.results.stateById(fail_id.?) != .failed) {
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "java") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (content.len > 0) std.log.warn("Java test output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 16000..] });
+                }
+            }
+            try std.testing.expect(opened and pass_id != null and fail_id != null);
+            try std.testing.expectEqual(State.passed, service.results.stateById(pass_id.?));
+            try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
+            try verifyTestResultsPanel(wb, fail_id.?);
+        }
+
+        test "Gallery workflow: Java Test discovers and runs real JUnit tests" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("vscjava.vscode-java-test", "src/test/java/ProbeTest.java", "import org.junit.Test;\nimport static org.junit.Assert.assertEquals;\npublic class ProbeTest {\n @Test public void testPass() { assertEquals(1,1); }\n @Test public void testFail() { assertEquals(1,2); }\n}\n", null, "{\"java.server.launchMode\":\"Standard\",\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":true}", .{}, &.{
+                .{ .path = "pom.xml", .contents = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>minecode</groupId><artifactId>gallery-junit</artifactId><version>1.0.0</version><properties><maven.compiler.release>17</maven.compiler.release></properties><dependencies><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency></dependencies><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.0</version></plugin></plugins></build></project>" },
+            }, verifyJavaTests, &.{}, prepareJavaTestWorkspace);
+        }
+
+        fn prepareRubyWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "git", "init", "--initial-branch=main" });
+            try runGalleryTool(a, io, workspace, &.{ "bundle", "config", "set", "--local", "path", "vendor/bundle" });
+            try runGalleryTool(a, io, workspace, &.{ "bundle", "install", "--jobs", "2", "--retry", "1" });
+        }
+
+        fn verifyRubyGitApi(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const Result = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response == .json and response.json == .bool and response.json.bool;
+                    if (response == .err) std.log.warn("Git API fixture rejected: {s}: {s}", .{ response.err.name, response.err.message });
+                }
+            };
+            var activation: Result = .{};
+            _ = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "onCommand:fixture.git.repository" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            const activation_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(activation.done);
+            var result: Result = .{};
+            _ = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.git.repository" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (!result.done and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(result.done and result.success);
+            try std.testing.expectEqual(@as(usize, 1), host.services.scm_service.repositoryCount());
+            const actor = &host.scm_actor.?;
+            try std.testing.expectEqual(@as(usize, 1), actor.providers.count());
+            var providers = actor.providers.valueIterator();
+            const provider = providers.next().?.*;
+            try std.testing.expect(!provider.owns_repository);
+            try std.testing.expect(provider.groups.count() > 0);
+        }
+
+        test "Gallery workflow: Ruby LSP diagnoses real Ruby syntax in a Bundler project" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const git = try testLanguageExtension(std.testing.allocator, std.testing.io, "git");
+            defer std.testing.allocator.free(git.path);
+            const git_base = try testLanguageExtension(std.testing.allocator, std.testing.io, "git-base");
+            defer std.testing.allocator.free(git_base.path);
+            try verifyGalleryWorkflowWithPaths("Shopify.ruby-lsp", "lib/probe.rb", "def answer(\n", "unexpected end-of-input", "{\"rubyLsp.rubyVersionManager\":{\"identifier\":\"none\"},\"rubyLsp.bundleGemfile\":\"Gemfile\"}", .{}, &.{
+                .{ .path = "Gemfile", .contents = @embedFile("../../../platform/extensionManagement/test/node/gallery-fixtures/ruby/Gemfile") },
+                .{ .path = "Gemfile.lock", .contents = @embedFile("../../../platform/extensionManagement/test/node/gallery-fixtures/ruby/Gemfile.lock") },
+            }, verifyRubyGitApi, &.{ git, git_base, .{ .path = "host/test-fixtures/git-api", .is_under_development = true } }, prepareRubyWorkspace);
+        }
+
+        test "Gallery workflow: Vue extension diagnoses malformed single-file components" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const typescript = try testLanguageExtension(std.testing.allocator, std.testing.io, "typescript-language-features");
+            defer std.testing.allocator.free(typescript.path);
+            try verifyGalleryWorkflowWithPaths("Vue.volar", "App.vue", "<template><div><span></div></template>\n<script setup lang=\"ts\">const answer = 42;</script>\n", "Element is missing end tag", "{}", .{}, &.{
+                .{ .path = "tsconfig.json", .contents = "{\"compilerOptions\":{\"strict\":true,\"jsx\":\"preserve\"},\"include\":[\"**/*.vue\"]}" },
+            }, null, &.{typescript}, null);
+        }
+
+        fn prepareCSharpWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "new", "sln", "--name", "Probe", "--format", "sln" });
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "sln", "Probe.sln", "add", "App/Probe.csproj", "Library/Library.csproj" });
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "Probe.sln", "--ignore-failed-sources" });
+        }
+
+        fn csharpPosition(model: *@import("../../../editor/common/model/textModel.zig").TextModel, line: usize, word: []const u8) !Position {
+            const text = try model.borrowLineContent(line);
+            const index = std.mem.indexOf(u8, text, word) orelse return error.CSharpFixtureSymbolMissing;
+            return Position.init(line, index + 1);
+        }
+
+        fn expectCSharpHover(wb: *terminal_window_type, position: Position, expected: []const u8) !void {
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            const HoverController = @import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
+            const deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (!wb.language_features.?.hover_provider.has(model) and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(wb.language_features.?.hover_provider.has(model));
+            try editor.setCursorPosition(position);
+            try wb.commands.execute("editor.action.showHover");
+            const hover = editor.getInstantiatedContribution(HoverController).?;
+            defer hover.hideContentHover();
+            // Roslyn can register providers before its background design-time
+            // build completes. A hover issued during that interval may finish
+            // with no result; issue a fresh user-equivalent request in the test.
+            var next_attempt = time_compat.milliTimestamp(io) + 5_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(@intCast(i))) |content| {
+                    if (std.mem.indexOf(u8, content, expected) != null) return;
+                };
+                if (time_compat.milliTimestamp(io) >= next_attempt) {
+                    hover.hideContentHover();
+                    try wb.commands.execute("editor.action.showHover");
+                    next_attempt = time_compat.milliTimestamp(io) + 5_000;
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            std.log.warn("C# hover for {s} at {d}:{d} was unavailable", .{ expected, position.lineNumber, position.column });
+            return error.CSharpHoverMissing;
+        }
+
+        fn expectCSharpDefinition(wb: *terminal_window_type, position: Position, expected_file: []const u8) !void {
+            const a = std.testing.allocator;
+            try wb.activeTab().?.editor.setCursorPosition(position);
+            try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+            try waitNavigation(wb);
+            const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
+            defer a.free(key);
+            if (!std.mem.endsWith(u8, key, expected_file)) std.log.warn("C# definition resolved to {s}, expected {s}", .{ key, expected_file });
+            try std.testing.expect(std.mem.endsWith(u8, key, expected_file));
+        }
+
+        fn verifyCSharpLanguage(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const allocator = std.testing.allocator;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            const features = wb.language_features.?;
+            try expectCSharpHover(wb, try csharpPosition(model, 4, "Twice"), "Twice");
+            const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
+            const inlay = editor.getInstantiatedContribution(InlayController) orelse return error.CSharpInlayContributionMissing;
+            const semantic_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while ((!model.hasSomeSemanticTokens() or inlay.parts.len == 0) and time_compat.milliTimestamp(io) < semantic_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            if (!model.hasSomeSemanticTokens() or inlay.parts.len == 0) std.log.warn("C# semantic full={}, range={}, painted={}, inlay provider={}, parts={d}", .{ features.document_semantic_tokens_provider.has(model), features.document_range_semantic_tokens_provider.has(model), model.hasSomeSemanticTokens(), features.inlay_hints_provider.has(model), inlay.parts.len });
+            try std.testing.expect(model.hasSomeSemanticTokens());
+            try std.testing.expect(inlay.parts.len > 0);
+            try std.testing.expect(std.mem.indexOf(u8, (try editor.viewLineData(4)).content, "value:") != null);
+            var arena = std.heap.ArenaAllocator.init(allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const CompletionProbe = struct {
+                complete: bool = false,
+                found: bool = false,
+                fn ready(context: *anyopaque, _: *anyopaque, result: anyerror!@import("../../../editor/common/languages/completion.zig").CompletionList) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.complete = true;
+                    if (result) |list| {
+                        for (list.items) |item| {
+                            if (std.mem.eql(u8, item.label, "Twice")) self.found = true;
+                        }
+                    } else |_| {}
+                }
+            };
+            var probe: CompletionProbe = .{};
+            const providers = try features.completion_provider.ordered(a, model, false);
+            const start = try csharpPosition(model, 5, "Twi");
+            var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
+            for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
+                pending = try request(provider.context, a, model, Position.init(start.lineNumber, start.column + 3), .{}, .None);
+                if (pending != null) break;
+            };
+            const request = pending orelse return error.CSharpCompletionMissing;
+            defer request.cancel(request.context);
+            request.on_complete(request.context, &probe, CompletionProbe.ready);
+            const deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (!probe.complete and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(probe.complete and probe.found);
+            // Signature help is consumed by the actual parameter-hints widget.
+            try editor.setCursorPosition(try csharpPosition(model, 4, "21"));
+            try wb.commands.execute("editor.action.triggerParameterHints");
+            const ParameterHintsController = @import("../../../editor/contrib/parameterHints/browser/parameterHints.zig").ParameterHintsController;
+            const hints = editor.getInstantiatedContribution(ParameterHintsController).?;
+            const hints_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (hints.model.hints() == null and time_compat.milliTimestamp(io) < hints_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const signature = (hints.model.hints() orelse return error.CSharpSignatureMissing).signatures[0].label;
+            try std.testing.expect(std.mem.indexOf(u8, signature, "Twice") != null and std.mem.indexOf(u8, signature, "int value") != null);
+            try wb.commands.execute("closeParameterHints");
+            try expectCSharpDefinition(wb, try csharpPosition(model, 4, "Twice"), "/Library/MathTools.cs");
+            const library = wb.activeTab().?.editor;
+            // Roslyn's actual reference CodeLens executes the public
+            // vscode.executeReferenceProvider and editor.action.showReferences
+            // commands, not an editor-only shortcut.
+            const Lens = @import("../../../editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
+            const lens = library.getContribution(Lens) orelse return error.CSharpCodeLensMissing;
+            try library.setCursorPosition(try csharpPosition(library.model, 3, "Twice"));
+            const lens_deadline = time_compat.milliTimestamp(io) + 30_000;
+            const lens_picker = wb.quick_access.inputService().pickerRef();
+            var selected_lens = false;
+            var lens_command: ?@import("../../../editor/common/languages.zig").Command = null;
+            while (!selected_lens and time_compat.milliTimestamp(io) < lens_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!lens_picker.visible and lens.enabled and lens.model != null) try wb.commands.execute("codelens.showLensesInCurrentLine");
+                if (lens_picker.visible) for (lens_picker.items.items, 0..) |item, index| {
+                    if (item == .item and std.mem.indexOf(u8, item.item.label, "reference") != null) {
+                        const model_index = try std.fmt.parseInt(usize, item.item.id, 10);
+                        if (lens.active_picker) |session| if (session.model) |original| {
+                            if (model_index < original.lenses.items.len) if (original.lenses.items[model_index].symbol.command) |selected_command| {
+                                lens_command = .{ .id = try a.dupe(u8, selected_command.id), .title = try a.dupe(u8, selected_command.title), .arguments = if (selected_command.arguments) |args| try rpc.cloneJsonValue(a, args) else null };
+                            };
+                        };
+                        lens_picker.setActiveIndex(index);
+                        lens_picker.accept();
+                        selected_lens = true;
+                        break;
+                    }
+                };
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(selected_lens);
+            const references_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (wb.symbol_navigation.pending_references == null and time_compat.milliTimestamp(io) < references_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const references = wb.symbol_navigation.pending_references orelse {
+                const selected = lens_command orelse return error.CSharpCodeLensReferencesMissing;
+                const encoded = try std.json.Stringify.valueAlloc(a, selected.arguments orelse .null, .{});
+                std.log.warn("C# CodeLens {s} ({s}), registered={}, arguments={s}", .{ selected.id, selected.title, host.commands_actor.?.registrations.contains(selected.id), encoded });
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "muhammad-sammy.csharp") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (content.len > 0) std.log.warn("C# CodeLens output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 32768..] });
+                }
+                // Capture the exact extension command's error (the normal UI
+                // executes it without awaiting a result) for diagnosis only.
+                var command: ExtensionCommandProbe = .{ .allocator = a };
+                var values: std.ArrayList(rpc.Arg) = .empty;
+                try values.append(a, .{ .json = .{ .string = selected.id } });
+                if (selected.arguments) |args| if (args == .array) for (args.array.items) |arg| try values.append(a, .{ .json = arg });
+                const replay_request = host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", values.items, null, .{ .context = &command, .callback = ExtensionCommandProbe.ready }) catch return error.CSharpCodeLensReferencesMissing;
+                defer if (!command.done) host.host.rpc.cancel(replay_request);
+                command.wait(wb, 5000) catch {};
+                return error.CSharpCodeLensReferencesMissing;
+            };
+            const reference_index = for (references.references, 0..) |reference, index| {
+                if (std.mem.endsWith(u8, reference.uri(), "/App/Probe.cs")) break index;
+            } else return error.CSharpCodeLensReferenceMissing;
+            const reference_id = try std.fmt.allocPrint(a, "ref:{d}", .{reference_index});
+            for (lens_picker.items.items, 0..) |item, index| if (item == .item and std.mem.eql(u8, item.item.id, reference_id)) {
+                lens_picker.setActiveIndex(index);
+                lens_picker.accept();
+                break;
+            };
+            try std.testing.expectEqual(editor, wb.activeTab().?.editor);
+            try editor.setCursorPosition(try csharpPosition(model, 4, "Twice"));
+            try wb.commands.execute("editor.action.rename");
+            const RenameController = @import("../../../editor/contrib/rename/browser/rename.zig").RenameController;
+            const rename = editor.getInstantiatedContribution(RenameController).?;
+            const rename_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (!rename.widget.visible and time_compat.milliTimestamp(io) < rename_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(rename.widget.visible);
+            try std.testing.expectEqualStrings("Twice", rename.widget.input.getValue());
+            try rename.widget.input.setValue("DoubleValue");
+            try wb.commands.execute("acceptRenameInput");
+            const edit_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (rename.state != .idle and time_compat.milliTimestamp(io) < edit_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(4), "MathTools.DoubleValue(21)") != null);
+            try std.testing.expect(std.mem.indexOf(u8, try library.model.borrowLineContent(3), "DoubleValue(int value)") != null);
+            // Formatting must edit the model, not merely register a provider.
+            try editor.formatDocument();
+            const format_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (!std.mem.startsWith(u8, try model.borrowLineContent(3), "    public static int") and time_compat.milliTimestamp(io) < format_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(std.mem.startsWith(u8, try model.borrowLineContent(3), "    public static int"));
+            try editor.setCursorPosition(try csharpPosition(model, 6, "Concat"));
+            try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+            try waitNavigation(wb);
+            const metadata_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (wb.activeTab().?.editor.model == model and time_compat.milliTimestamp(io) < metadata_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const metadata = wb.activeTab().?.editor.model;
+            try std.testing.expect(metadata != model);
+            var source = try metadata.getValue(.LF, false);
+            defer source.deinit();
+            try std.testing.expect(std.mem.indexOf(u8, source.items, "Concat(") != null);
+            // The genuine solution picker must enumerate the solution and
+            // return the selected path to Roslyn's workspace service.
+            try wb.openPath(editor.path);
+            var command: ExtensionCommandProbe = .{ .allocator = a };
+            const solution_request = try command.start(host, wb, "dotnet.openSolution");
+            defer if (!command.done) host.host.rpc.cancel(solution_request);
+            const picker = wb.quick_access.inputService().pickerRef();
+            const picker_deadline = time_compat.milliTimestamp(io) + 15_000;
+            var selected_solution = false;
+            while (!selected_solution and time_compat.milliTimestamp(io) < picker_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (picker.visible and !picker.busy) for (picker.items.items, 0..) |item, index| {
+                    if (item == .item and (std.mem.indexOf(u8, item.item.label, "Probe.sln") != null or std.mem.indexOf(u8, item.item.description, "Probe.sln") != null)) {
+                        picker.setActiveIndex(index);
+                        picker.accept();
+                        selected_solution = true;
+                        break;
+                    }
+                };
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(selected_solution);
+            try command.wait(wb, 30_000);
+            const restore_request = try command.start(host, wb, "dotnet.restore.all");
+            defer if (!command.done) host.host.rpc.cancel(restore_request);
+            try command.wait(wb, 60_000);
+            // Select a real Roslyn quick fix and apply its deferred workspace
+            // edit through the workbench action widget, not the provider alone.
+            try editor.setCursorPosition(try csharpPosition(model, 7, "List"));
+            const fix_deadline = time_compat.milliTimestamp(io) + 30_000;
+            var fixed = false;
+            var retry_at: i64 = 0;
+            while (!fixed and time_compat.milliTimestamp(io) < fix_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (wb.context_menu_service.current) |menu| {
+                    var enabled_index: usize = 0;
+                    for (menu.items.items) |item| {
+                        if (!item.enabled) continue;
+                        if (std.mem.indexOf(u8, item.label, "using System.Collections.Generic") != null) {
+                            _ = wb.context_menu_service.handleKey(&.{ .key = .home });
+                            for (0..enabled_index) |_| _ = wb.context_menu_service.handleKey(&.{ .key = .down });
+                            try wb.commands.execute("acceptSelectedCodeAction");
+                            fixed = true;
+                            break;
+                        }
+                        enabled_index += 1;
+                    }
+                    if (!fixed) _ = wb.context_menu_service.handleKey(&.{ .key = .escape });
+                }
+                if (!fixed and time_compat.milliTimestamp(io) >= retry_at) {
+                    try wb.commands.execute("editor.action.quickFix");
+                    retry_at = time_compat.milliTimestamp(io) + 5_000;
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(fixed);
+            const apply_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (std.mem.indexOf(u8, try model.borrowLineContent(1), "using System.Collections.Generic;") == null and time_compat.milliTimestamp(io) < apply_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(1), "using System.Collections.Generic;") != null);
+        }
+
+        test "Gallery workflow: C# extension publishes a real Roslyn type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "App/Probe.cs", "public class Probe\n{\npublic static int Answer() => \"bad\";\npublic static int Use() => MathTools.Twice(21);\npublic static int Completion() => MathTools.Twi;\npublic static string Metadata() => string.Concat(\"a\", \"b\");\npublic static List<int> MissingImport() => new();\n}\n", "Cannot implicitly convert type 'string' to 'int'", "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true,\"dotnet.inlayHints.enableInlayHintsForParameters\":true,\"dotnet.inlayHints.enableInlayHintsForLiteralParameters\":true,\"editor.semanticHighlighting.enabled\":true,\"workbench.colorTheme\":\"Visual Studio 2019 Dark\"}", .{}, &.{
+                .{ .path = "App/Probe.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n" },
+                .{ .path = "global.json", .contents = "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}" },
+                .{ .path = "Library/Library.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n" },
+                .{ .path = "Library/MathTools.cs", .contents = "public static class MathTools\n{\n    public static int Twice(int value) => value * 2;\n}\n" },
+            }, verifyCSharpLanguage, &.{}, prepareCSharpWorkspace);
+        }
+
+        fn prepareCSharpProjectWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try prepareCSharpWorkspace(a, io, workspace);
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "build", "Probe.sln", "--no-restore" });
+            const result = try std.process.run(a, io, .{ .argv = &.{ "dotnet", "run", "--no-build", "--project", "App/Probe.csproj" }, .cwd = .{ .path = workspace }, .stdout_limit = .limited(64 * 1024), .stderr_limit = .limited(64 * 1024), .timeout = .{ .duration = .{ .raw = .fromSeconds(60), .clock = .awake } } });
+            defer a.free(result.stdout);
+            defer a.free(result.stderr);
+            try std.testing.expect(result.term.success());
+            try std.testing.expect(std.mem.indexOf(u8, result.stdout, "42") != null and std.mem.indexOf(u8, result.stdout, "Probe") != null);
+        }
+
+        fn verifyCSharpProjectCommands(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            try expectCSharpHover(wb, try csharpPosition(model, 3, "Default"), "ProbeJsonContext");
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            var command: ExtensionCommandProbe = .{ .allocator = scratch };
+            const generator_request = try command.start(host, wb, "csharp.rerunSourceGenerators");
+            defer if (!command.done) host.host.rpc.cancel(generator_request);
+            try command.wait(wb, 15_000);
+            // JsonSerializerContext.Default is produced by an actual SDK
+            // source generator, not a source file in this fixture.
+            const generated_deadline = time_compat.milliTimestamp(io) + 30_000;
+            var generated = false;
+            while (!generated and time_compat.milliTimestamp(io) < generated_deadline) {
+                try editor.setCursorPosition(try csharpPosition(model, 3, "Default"));
+                try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+                try waitNavigation(wb);
+                const attempt = time_compat.milliTimestamp(io) + 1000;
+                while (wb.activeTab().?.editor.model == model and time_compat.milliTimestamp(io) < attempt) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+                const active = wb.activeTab().?.editor.model;
+                if (active != model) {
+                    var source = try active.getValue(.LF, false);
+                    defer source.deinit();
+                    generated = std.mem.indexOf(u8, source.items, "ProbeJsonContext") != null and std.mem.indexOf(u8, source.items, "Default") != null;
+                    if (!generated) try wb.openPath(editor.path);
+                }
+            }
+            try std.testing.expect(generated);
+            const shared = try std.fs.path.join(scratch, &.{ wb.workspaceFolderPath().?, "Shared.cs" });
+            try wb.openPath(shared);
+            const shared_model = wb.activeTab().?.editor.model;
+            try expectCSharpHover(wb, try csharpPosition(shared_model, 9, "Context"), "Context");
+            const context_request = try command.start(host, wb, "csharp.changeProjectContext");
+            defer if (!command.done) host.host.rpc.cancel(context_request);
+            const picker = wb.quick_access.inputService().pickerRef();
+            const context_deadline = time_compat.milliTimestamp(io) + 15_000;
+            var selected = false;
+            while (!selected and time_compat.milliTimestamp(io) < context_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (picker.visible and !picker.busy) {
+                    var have_app = false;
+                    var library_index: ?usize = null;
+                    for (picker.items.items, 0..) |item, index| {
+                        if (item != .item) continue;
+                        if (std.mem.indexOf(u8, item.item.label, "Probe") != null) have_app = true;
+                        if (std.mem.indexOf(u8, item.item.label, "Library") != null) library_index = index;
+                    }
+                    if (have_app and library_index != null) {
+                        picker.setActiveIndex(library_index.?);
+                        picker.accept();
+                        selected = true;
+                    }
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(selected);
+            try command.wait(wb, 15_000);
+            const status_deadline = time_compat.milliTimestamp(io) + 10_000;
+            var selected_status = false;
+            while (!selected_status and time_compat.milliTimestamp(io) < status_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const statuses = try host.services.language_status.getLanguageStatus(a, shared_model);
+                defer a.free(statuses);
+                for (statuses) |status| if (std.mem.endsWith(u8, status.id, "csharp.projectContextStatus") and std.mem.indexOf(u8, status.label, "Library") != null) {
+                    selected_status = true;
+                    break;
+                };
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(selected_status);
+            try wb.openPath(editor.path);
+            const restart_request = try command.start(host, wb, "dotnet.restartServer");
+            defer if (!command.done) host.host.rpc.cancel(restart_request);
+            try command.wait(wb, 90_000);
+            try expectCSharpHover(wb, try csharpPosition(model, 3, "Default"), "ProbeJsonContext");
+            const assets_request = try command.start(host, wb, "dotnet.generateAssets");
+            defer if (!command.done) host.host.rpc.cancel(assets_request);
+            try command.wait(wb, 30_000);
+            const tasks_path = try std.fs.path.join(scratch, &.{ wb.workspaceFolderPath().?, ".vscode", "tasks.json" });
+            const tasks = try std.Io.Dir.cwd().readFileAlloc(io, tasks_path, scratch, .limited(64 * 1024));
+            try std.testing.expect(std.mem.indexOf(u8, tasks, "dotnet") != null and std.mem.indexOf(u8, tasks, "build") != null);
+            try std.testing.expectEqual(@as(i32, 0), try runCSharpBuildTask(host, wb));
+            // Verify the generated task's actual $msCompile problem matcher
+            // independently of Roslyn's editor diagnostics.
+            try editor.setCursorPosition(Position.init(model.getLineCount(), 1));
+            try editor.insertText("int broken = \"not an int\";\n");
+            try editor.save();
+            try std.testing.expect((try runCSharpBuildTask(host, wb)) != 0);
+            const markers = wb.marker_service.?;
+            const errors = try markers.read(a, .{ .owner = "msCompile" });
+            defer a.free(errors);
+            var found = false;
+            for (errors) |marker| if (std.mem.eql(u8, marker.code orelse "", "CS0029") and std.mem.endsWith(u8, marker.resource.path, "Program.cs")) {
+                found = true;
+                break;
+            };
+            try std.testing.expect(found);
+            try editor.undo();
+            try editor.save();
+            try std.testing.expectEqual(@as(i32, 0), try runCSharpBuildTask(host, wb));
+            const cleared = try markers.read(a, .{ .owner = "msCompile" });
+            defer a.free(cleared);
+            try std.testing.expectEqual(@as(usize, 0), cleared.len);
+        }
+
+        fn runCSharpBuildTask(host: *Extensions, wb: *terminal_window_type) !i32 {
+            const io = std.testing.io;
+            const picker = wb.quick_access.inputService().pickerRef();
+            const TaskResult = struct {
+                started: bool = false,
+                exit_code: ?i32 = null,
+                fn changed(event: @import("../../contrib/tasks/common/taskService.zig").TaskEvent, self: *@This()) !void {
+                    if (event.kind == .process_started) self.started = true;
+                    if (event.kind == .process_ended) self.exit_code = event.exit_code;
+                }
+            };
+            var result: TaskResult = .{};
+            const listener = try host.task_service.on_did_state_change.listen(&result, TaskResult.changed);
+            defer host.task_service.on_did_state_change.unlisten(listener);
+            try wb.commands.execute("workbench.action.tasks.runTask");
+            try std.testing.expectEqualStrings("Workspace tasks", picker.activeItem().?.label);
+            picker.accept();
+            const task_deadline = time_compat.milliTimestamp(io) + 15_000;
+            var build_selected = false;
+            while (!build_selected and time_compat.milliTimestamp(io) < task_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (picker.visible) for (picker.items.items, 0..) |item, index| {
+                    if (item == .item and std.mem.eql(u8, item.item.label, "build")) {
+                        picker.setActiveIndex(index);
+                        picker.accept();
+                        build_selected = true;
+                        break;
+                    }
+                };
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(build_selected);
+            const build_deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (result.exit_code == null and time_compat.milliTimestamp(io) < build_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try driveGalleryTerminal(wb);
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(result.started);
+            return result.exit_code orelse error.CSharpBuildTimedOut;
+        }
+
+        test "Gallery workflow: C# extension generates source, switches contexts and restarts Roslyn" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "App/Program.cs", "using System.Text.Json;\nusing GalleryGenerated;\nConsole.WriteLine(JsonSerializer.Serialize(42, ProbeJsonContext.Default.Int32));\nConsole.WriteLine(SharedMarker.Context);\n", null, "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
+                .{ .path = "App/Probe.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n" },
+                .{ .path = "App/GeneratedContext.cs", .contents = "using System.Text.Json.Serialization;\nnamespace GalleryGenerated;\n[JsonSerializable(typeof(int))]\ninternal partial class ProbeJsonContext : JsonSerializerContext { }\n" },
+                .{ .path = "Library/Library.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><DefineConstants>LIBRARY_CONTEXT</DefineConstants></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/></ItemGroup></Project>\n" },
+                .{ .path = "Shared.cs", .contents = "internal static class SharedMarker\n{\n#if LIBRARY_CONTEXT\n    public const string Context = \"Library\";\n#else\n    public const string Context = \"Probe\";\n#endif\n\n    public static string Read() => Context;\n}\n" },
+                .{ .path = "global.json", .contents = "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}" },
+            }, verifyCSharpProjectCommands, &.{}, prepareCSharpProjectWorkspace);
+        }
+
+        fn prepareCSharpTestWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "--ignore-failed-sources" });
+        }
+
+        fn verifyCSharpTestCommand(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            try expectCSharpHover(wb, try csharpPosition(model, 6, "Assert"), "Assert");
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const helper_path = try std.fs.path.join(arena.allocator(), &.{ wb.workspaceFolderPath().?, "Helper.cs" });
+            try wb.openPath(helper_path);
+            const helper = wb.activeTab().?.editor;
+            try helper.setCursorPosition(Position.init(helper.model.getLineCount(), 1));
+            try helper.insertText("// saved by extension\n");
+            try wb.openPath(editor.path);
+            try editor.setCursorPosition(Position.init(model.getLineCount(), 1));
+            try editor.insertText("// saved by extension\n");
+            try std.testing.expect(editor.isDirty() and helper.isDirty());
+            for ([_]struct { line: usize, symbol: []const u8, passed: i64, failed: i64 }{
+                .{ .line = 6, .symbol = "Passing", .passed = 1, .failed = 0 },
+                .{ .line = 8, .symbol = "Failing", .passed = 0, .failed = 1 },
+            }) |test_case| {
+                try editor.setCursorPosition(try csharpPosition(model, test_case.line, test_case.symbol));
+                // Deliver the cursor change through the normal event queue
+                // before invoking the extension's selection-based command.
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                var command: ExtensionCommandProbe = .{ .allocator = arena.allocator() };
+                const selection_request = try command.start(host, wb, "fixture.activeSelection");
+                defer if (!command.done) host.host.rpc.cancel(selection_request);
+                try command.wait(wb, 5_000);
+                if (command.result != .object) return error.CSharpSelectionMissing;
+                const active_line = command.result.object.get("line") orelse return error.CSharpSelectionMissing;
+                const active_uri = command.result.object.get("uri") orelse return error.CSharpSelectionMissing;
+                if (active_line != .integer or active_line.integer != @as(i64, @intCast(test_case.line - 1))) {
+                    std.log.warn("C# selection mismatch: native line {d}, Node line {any}, URI {any}", .{ editor.modelCursorPosition().lineNumber, active_line, active_uri });
+                    return error.CSharpSelectionMismatch;
+                }
+                const request = try command.start(host, wb, "dotnet.test.runTestsInContext");
+                defer if (!command.done) host.host.rpc.cancel(request);
+                try command.wait(wb, 120_000);
+                if (command.result != .object) {
+                    for (host.services.output_service.channels.items) |channel| {
+                        if (std.ascii.findIgnoreCase(channel.descriptor.id, "muhammad-sammy.csharp") == null) continue;
+                        channel.model.update(.Append, null) catch continue;
+                        const content = channel.model.content;
+                        if (content.len > 0) std.log.warn("C# test output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 16384..] });
+                    }
+                    return error.CSharpTestResultMissing;
+                }
+                try std.testing.expect(!editor.isDirty() and !helper.isDirty());
+                for ([_][]const u8{ editor.path, helper_path }) |path| {
+                    const contents = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, arena.allocator(), .limited(64 * 1024));
+                    try std.testing.expect(std.mem.indexOf(u8, contents, "// saved by extension") != null);
+                }
+                const passed = command.result.object.get("testsPassed") orelse return error.CSharpTestResultMissing;
+                const failed = command.result.object.get("testsFailed") orelse return error.CSharpTestResultMissing;
+                try std.testing.expect(passed == .integer and failed == .integer);
+                if (test_case.passed != passed.integer or test_case.failed != failed.integer) {
+                    std.log.warn("C# {s} test results: passed {d}, failed {d}", .{ test_case.symbol, passed.integer, failed.integer });
+                    for (host.services.output_service.channels.items) |channel| {
+                        if (std.ascii.findIgnoreCase(channel.descriptor.id, "Test Log") == null) continue;
+                        channel.model.update(.Append, null) catch continue;
+                        std.log.warn("C# test log: {s}", .{channel.model.content});
+                    }
+                }
+                try std.testing.expectEqual(test_case.passed, passed.integer);
+                try std.testing.expectEqual(test_case.failed, failed.integer);
+            }
+        }
+
+        test "Gallery workflow: C# extension runs real xUnit tests at the editor cursor" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "ProbeTests.cs", "using Xunit;\n\npublic class ProbeTests\n{\n    [Fact]\n    public void Passing() => Assert.Equal(2, 1 + 1);\n    [Fact]\n    public void Failing() => Assert.Equal(2, 1 + 2);\n}\n", null, "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
+                .{ .path = "Helper.cs", .contents = "public static class Helper { }\n" },
+                .{ .path = "ProbeTests.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\"/><PackageReference Include=\"xunit\" Version=\"2.9.3\"/><PackageReference Include=\"xunit.runner.visualstudio\" Version=\"2.8.2\"/></ItemGroup></Project>\n" },
+                .{ .path = "global.json", .contents = "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}" },
+            }, verifyCSharpTestCommand, &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, prepareCSharpTestWorkspace);
+        }
+
+        fn verifyCSharpTestCaller(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const a = std.testing.allocator;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            try expectCSharpHover(wb, try csharpPosition(model, 7, "TranscriptOutput"), "TranscriptOutput");
+            // A large workspace can publish hover before design-time MSBuild
+            // finishes loading the referenced projects. Wait for cross-file
+            // symbol resolution, not just the registered provider.
+            const deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                if (wb.activeTab().?.editor != editor) try wb.openPath(editor.path);
+                try editor.setCursorPosition(try csharpPosition(model, 7, "TranscriptOutput"));
+                try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+                try waitNavigation(wb);
+                const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
+                defer a.free(key);
+                if (std.mem.endsWith(u8, key, "/TranscriptOutput.cs")) return;
+                if (wb.quick_access.isOpen()) wb.quick_access.inputService().hide();
+                const retry = time_compat.milliTimestamp(io) + 1000;
+                while (time_compat.milliTimestamp(io) < retry) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+            }
+            for (host.services.output_service.channels.items) |channel| {
+                if (std.ascii.findIgnoreCase(channel.descriptor.id, "muhammad-sammy.csharp") == null) continue;
+                channel.model.update(.Append, null) catch continue;
+                const content = channel.model.content;
+                if (content.len > 0) std.log.warn("C# TestCaller output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 32768..] });
+            }
+            return error.CSharpTestCallerDefinitionMissing;
+        }
+
+        // Explicitly opt in to opening an existing TestCaller checkout; no
+        // fixture files are written into it and the extension profile is temporary.
+        test "C# local workspace: TestCaller Roslyn cross-file navigation" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const path = std.c.getenv("MINECODE_TESTCALLER_WORKSPACE") orelse return error.SkipZigTest;
+            try verifyGalleryWorkflowInWorkspace("muhammad-sammy.csharp", "Program.cs", "", null, "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{}, verifyCSharpTestCaller, &.{}, null, std.mem.span(path));
+        }
+
+        test "Gallery workflow: Java extension publishes a real JDT type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("redhat.java", "src/Main.java", "public class Main { public static int answer() { return \"bad\"; } }\n", "cannot convert from String to int", "{\"java.server.launchMode\":\"Standard\",\"java.project.sourcePaths\":[\"src\"],\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":false}", .{}, &.{}, null);
+        }
+
+        test "Gallery workflow: Haskell extension publishes a real GHC type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("haskell.haskell", "Main.hs", "module Main where\nanswer :: Int\nanswer = \"bad\"\nmain :: IO ()\nmain = print answer\n", "Couldn't match", "{\"haskell.manageHLS\":\"PATH\",\"haskell.serverExecutablePath\":\"haskell-language-server-wrapper\"}", .{}, &.{
+                .{ .path = "hie.yaml", .contents = "cradle:\n  direct:\n    arguments: [Main.hs]\n" },
+            }, null);
+        }
+
+        test "Gallery workflow: Rust Analyzer reports a real Cargo type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("rust-lang.rust-analyzer", "src/lib.rs", "pub fn answer() -> i32 { \"bad\" }\n", "expected i32", "{}", .{}, &.{
+                .{ .path = "Cargo.toml", .contents = "[package]\nname = \"gallery_probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n" },
+            }, null);
+        }
+
+        fn verifySwiftPackageTasks(host: *Extensions, workbench: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const deadline = time_compat.milliTimestamp(io) + 30_000;
+            var completed = false;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.mem.indexOf(u8, channel.descriptor.id, "swiftlang.swift-vscode") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const output = channel.model.content;
+                    if (std.mem.indexOf(u8, output, "Describing Package: ... done.") != null and
+                        std.mem.indexOf(u8, output, "Determining Dependencies: ... done.") != null and
+                        std.mem.indexOf(u8, output, "Resolving Dependencies: ... done.") != null)
+                    {
+                        completed = true;
+                        break;
+                    }
+                }
+                if (completed) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(completed);
+            try std.testing.expect(host.views_extension_point.?.getTreeView("projectPanel") != null);
+        }
+
+        test "Gallery workflow: Swift extension diagnoses a SwiftPM project through SourceKit-LSP" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("swiftlang.swift-vscode", "Sources/GalleryProbe/Probe.swift", "public func answer() -> Int { return \"bad\" }\n", "Cannot convert return expression", "{}", .{}, &.{
+                .{ .path = "Package.swift", .contents = "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"GalleryProbe\", targets: [.target(name: \"GalleryProbe\")])\n" },
+            }, verifySwiftPackageTasks);
+        }
+
+        test "Extensions: manifest commands activate lazily and preserve cross-extension arguments" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "caller");
+            try tmp.dir.createDirPath(io, "target");
+            try tmp.dir.writeFile(io, .{ .sub_path = "caller/package.json", .data = "{\"name\":\"lazy-caller\",\"publisher\":\"fixture\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"contributes\":{\"commands\":[{\"command\":\"fixture.lazy.call\",\"title\":\"Lazy Caller\"}]}}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "caller/main.js", .data = "exports.activate = context => { const vscode = require('vscode'); context.subscriptions.push(vscode.commands.registerCommand('fixture.lazy.call', async () => { const value = await vscode.commands.executeCommand('fixture.lazy.target', { value: 'original' }); await vscode.commands.executeCommand('setContext', 'fixture.lazy.result', value); })); };" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "target/package.json", .data = "{\"name\":\"lazy-target\",\"publisher\":\"fixture\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"contributes\":{\"commands\":[{\"command\":\"fixture.lazy.target\",\"title\":\"Lazy Target\"}]}}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "target/main.js", .data = "exports.activate = context => context.subscriptions.push(require('vscode').commands.registerCommand('fixture.lazy.target', arg => arg.value + '-ok'));" });
+            const caller = try tmp.dir.realPathFileAlloc(io, "caller", a);
+            defer a.free(caller);
+            const target = try tmp.dir.realPathFileAlloc(io, "target", a);
+            defer a.free(target);
+            const profile = try tmp.dir.realPathFileAlloc(io, ".", a);
+            defer a.free(profile);
+            const window = try TestWindow.init(a, io, &.{}, 90, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const host = try Extensions.init(a, io, wb.extensionHostServices(), &.{ .{ .path = caller }, .{ .path = target } }, profile, "host/dist");
+            defer host.deinit();
+            try std.testing.expect(!host.commands_actor.?.registrations.contains("fixture.lazy.call"));
+            try std.testing.expect(!host.commands_actor.?.registrations.contains("fixture.lazy.target"));
+            try std.testing.expectEqualStrings("Lazy Caller", wb.commands.getRegistration("fixture.lazy.call").?.descriptor.title);
+            try std.testing.expect(wb.commands.getRegistration("fixture.lazy.call").?.isInPalette());
+            try wb.commands.execute("fixture.lazy.call");
+            const keys = try host.services.context_keys(host.services.common.context);
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const value = keys.getValue("fixture.lazy.result");
+                if (value == .string and std.mem.eql(u8, value.string, "original-ok")) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(host.commands_actor.?.registrations.contains("fixture.lazy.call"));
+            try std.testing.expect(host.commands_actor.?.registrations.contains("fixture.lazy.target"));
+            try std.testing.expectEqualStrings("original-ok", keys.getValue("fixture.lazy.result").string);
+        }
+
         test "Extensions: acknowledged live delta activates added extension and protects active removal" {
             if (!build_options.e2e) return error.SkipZigTest;
             const allocator = std.testing.allocator;
@@ -2657,7 +4717,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(Extensions.DeltaResult.pending, try host.applyDescriptionDelta(&.{.{ .path = new_path }}, completion));
             // Acknowledgement precedes the added extension's activation.
             const delta_deadline = time_compat.milliTimestamp(io) + 10_000;
-            while ((!result.done or workbench.commands.get("fixture.delta.hello") == null) and time_compat.milliTimestamp(io) < delta_deadline) {
+            while ((!result.done or !host.commands_actor.?.registrations.contains("fixture.delta.hello")) and time_compat.milliTimestamp(io) < delta_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
@@ -2806,6 +4866,99 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.references_view.pending_search == null);
         }
 
+        test "Extensions: public reference commands and workspace saveAll reach shared editor services" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const io = std.testing.io;
+            const a = std.testing.allocator;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "source.json", .data = "{\n}\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "target.json", .data = "é😀x\n" });
+            const source_path = try tmp.dir.realPathFileAlloc(io, "source.json", a);
+            defer a.free(source_path);
+            const target_path = try tmp.dir.realPathFileAlloc(io, "target.json", a);
+            defer a.free(target_path);
+            const profile = try tmp.dir.realPathFileAlloc(io, ".", a);
+            defer a.free(profile);
+            const window = try TestWindow.init(a, io, &.{ source_path, target_path }, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.enableLanguageFeatures();
+            try wb.openPath(source_path);
+            const source = wb.activeTab().?.editor;
+            try wb.openPath(target_path);
+            const target = wb.activeTab().?.editor;
+            try wb.openPath(source_path);
+            const host = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, profile, "host/dist");
+            defer host.deinit();
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            const source_uri = try std_uri.encodedResource(scratch, source.model.uri());
+            const target_uri = try std_uri.encodedResource(scratch, target.model.uri());
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!host.commands_actor.?.registrations.contains("fixture.executeReferences") and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(host.commands_actor.?.registrations.contains("fixture.executeReferences"));
+            var references: ExtensionCommandProbe = .{ .allocator = scratch };
+            const request = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.executeReferences" } }, .{ .json = .{ .string = source_uri } }, .{ .json = .{ .string = target_uri } } }, null, .{ .context = &references, .callback = ExtensionCommandProbe.ready });
+            defer if (!references.done) host.host.rpc.cancel(request);
+            try references.wait(wb, 5000);
+            try std.testing.expect(references.result == .array and references.result.array.items.len == 3);
+            const external_reference = references.result.array.items[2].object;
+            try std.testing.expectEqualStrings(target_uri, external_reference.get("uri").?.string);
+            try std.testing.expectEqual(@as(i64, 3), external_reference.get("start").?.integer);
+            const model = wb.symbol_navigation.pending_references orelse return error.ReferencePickerMissing;
+            const index = for (model.references, 0..) |reference, index| {
+                if (std.mem.endsWith(u8, reference.uri(), "/target.json")) break index;
+            } else return error.ReferenceTargetMissing;
+            const id = try std.fmt.allocPrint(scratch, "ref:{d}", .{index});
+            const picker = wb.quick_access.inputService().pickerRef();
+            for (picker.items.items, 0..) |item, item_index| if (item == .item and std.mem.eql(u8, item.item.id, id)) {
+                picker.setActiveIndex(item_index);
+                picker.accept();
+                break;
+            };
+            try std.testing.expectEqual(target, wb.activeTab().?.editor);
+            const selection = (try target.getModelSelections());
+            defer a.free(selection);
+            try std.testing.expectEqual(@as(usize, 7), selection[0].startColumn);
+            try std.testing.expectEqual(@as(usize, 8), selection[0].endColumn);
+            // Both dirty editors go through the real onWillSave participant.
+            var command: ExtensionCommandProbe = .{ .allocator = scratch };
+            const enable = try command.start(host, wb, "fixture.enableSaveParticipant");
+            defer if (!command.done) host.host.rpc.cancel(enable);
+            try command.wait(wb, 5000);
+            try target.setCursorPosition(Position.init(1, target.model.getLineMaxColumn(1)));
+            try target.insertText("!");
+            try wb.openPath(source_path);
+            try source.setCursorPosition(Position.init(1, 1));
+            try source.insertText(" ");
+            try std.testing.expect(source.isDirty() and target.isDirty());
+            const save = try command.start(host, wb, "fixture.saveAll");
+            defer if (!command.done) host.host.rpc.cancel(save);
+            try command.wait(wb, 10_000);
+            try std.testing.expect(command.result == .bool and command.result.bool);
+            try std.testing.expect(!source.isDirty() and !target.isDirty());
+            const source_bytes = try tmp.dir.readFileAlloc(io, "source.json", scratch, .limited(1024));
+            const target_bytes = try tmp.dir.readFileAlloc(io, "target.json", scratch, .limited(1024));
+            try std.testing.expectEqualStrings("  {\n}\n", source_bytes);
+            try std.testing.expectEqualStrings(" é😀x!\n", target_bytes);
+            for ([_]usize{ 2, 1 }) |line| {
+                try source.setCursorPosition(Position.init(line, 1));
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const selection_request = try command.start(host, wb, "fixture.activeSelection");
+                defer if (!command.done) host.host.rpc.cancel(selection_request);
+                try command.wait(wb, 5000);
+                try std.testing.expect(command.result == .object);
+                try std.testing.expectEqualStrings(source_uri, command.result.object.get("uri").?.string);
+                try std.testing.expectEqual(@as(usize, line), host.last_selections.items[0].endLineNumber);
+                try std.testing.expectEqual(@as(i64, @intCast(line - 1)), command.result.object.get("line").?.integer);
+            }
+        }
+
         test "Extensions: language feature registration reaches the workbench registries" {
             // The fixture registers definition/declaration/implementation/type
             // definition/reference providers so the bridge actions run without tsserver.
@@ -2827,7 +4980,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer workbench_window.deinit();
             try workbench.enableLanguageFeatures();
 
-            var extension_host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/data-language-fixture", "host/dist");
+            var extension_host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-language-fixture", "host/dist");
             defer extension_host.deinit();
 
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
@@ -3506,7 +5659,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // The aborted case exercises the same owner teardown used by
             // init's error path, before the save participant is registered.
             var host: ?*Extensions = if (abort_start)
-                try Extensions.create(a, io, workbench.extensionHostServices(), extension_paths, root, "host/dist")
+                try Extensions.create(a, io, workbench.extensionHostServices(), extension_paths, root, "host/dist", .{})
             else
                 try Extensions.init(a, io, workbench.extensionHostServices(), extension_paths, root, "host/dist");
             defer if (host) |extension_host| extension_host.deinit();
@@ -4012,7 +6165,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 allocator,
                 io,
                 workbench.extensionHostServices(),
-                &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }},
+                &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }},
                 ".cache-ext/data-relative-fixture",
                 "host/dist",
             );
@@ -4060,16 +6213,16 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(extension_host.active.?.tab == second);
             try std.testing.expect(extension_host.tabs_task.at == null);
             try second.editor.setCursorPosition(Position.init(2, 1));
-            try std.testing.expect(extension_host.selection_task.at != null);
+            try std.testing.expectEqual(@as(usize, 2), extension_host.last_selections.items[0].endLineNumber);
             second.editor.emitCurrentViewState();
             try std.testing.expect(extension_host.visible_ranges_task.at != null);
             second.editor.model.setLanguage("plaintext");
             try std.testing.expectEqualStrings("plaintext", extension_host.active.?.language_id);
             for (0..256) |_| {
-                if (extension_host.tabs_task.at == null and extension_host.selection_task.at == null and extension_host.visible_ranges_task.at == null) break;
+                if (extension_host.tabs_task.at == null and extension_host.visible_ranges_task.at == null) break;
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
             }
-            try std.testing.expect(extension_host.tabs_task.at == null and extension_host.selection_task.at == null and extension_host.visible_ranges_task.at == null);
+            try std.testing.expect(extension_host.tabs_task.at == null and extension_host.visible_ranges_task.at == null);
             try std.testing.expectEqual(@as(usize, 2), extension_host.last_selections.items[0].endLineNumber);
             _ = try workbench.closeActive();
             try std.testing.expect(extension_host.active.?.tab == tab);
@@ -4090,7 +6243,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const wb = window.workbench;
             try wb.enableLanguageFeatures();
-            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/data-diff-lens-fixture", "host/dist");
+            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-diff-lens-fixture", "host/dist");
             defer extensions.deinit();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"old\":1}", "{\"new\":2}", "Original", "Modified");
             const tab = wb.activeTab().?;
@@ -4151,7 +6304,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const wb = window.workbench;
             try wb.enableLanguageFeatures();
-            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/data-diff-highlight-fixture", "host/dist");
+            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-diff-highlight-fixture", "host/dist");
             defer extensions.deinit();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"word\":1}", "{\"word\":2}", "Original", "Modified");
             const diff = wb.activeTab().?.diff.?.widget;
@@ -4289,7 +6442,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const wb = window.workbench;
             try wb.enableLanguageFeatures();
-            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/data-diff-hover-fixture", "host/dist");
+            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-diff-hover-fixture", "host/dist");
             defer extensions.deinit();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"word\":1}", "{\"word\":2}", "HoverOriginal", "HoverModified");
             const tab = wb.activeTab().?;
@@ -4455,7 +6608,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var primary: quick_diff.QuickDiffProvider = .{ .context = @constCast(&{}), .id = "fixture.primary", .label = "Native baseline", .kind = .primary, .get_original_fn = native.original };
             const registration = try wb.scm.quick_diff_api.?.addQuickDiffProvider(&primary);
             defer registration.dispose();
-            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/quick-diff", .is_under_development = true }}, ".cache-ext/data-quickdiff-fixture", "host/dist");
+            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/quick-diff", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-quickdiff-fixture", "host/dist");
             defer extensions.deinit();
             const editor = wb.activeTab().?.editor;
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
@@ -4531,6 +6684,21 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             _ = try commands.call(extensions, arena, command_id, "fixture.quickDiff.dispose", null);
             try Pump.settle(extensions, wb, model, 1);
             try std.testing.expectEqual(@as(usize, 0), extensions.quick_diff_actor.?.informations.count());
+            // Definition links use the same virtual URI resolver as quick diff.
+            try editor.setCursorPosition(Position.init(1, 2));
+            try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+            try waitNavigation(wb);
+            const navigation_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (!std.mem.eql(u8, wb.activeTab().?.editor.model.uri().scheme, "quickdiff-fixture") and time_compat.milliTimestamp(io) < navigation_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const navigated = wb.activeTab().?.editor;
+            try std.testing.expectEqualStrings("quickdiff-fixture", navigated.model.uri().scheme);
+            try std.testing.expectEqualStrings("/baseline #?.txt", try std_uri.path(navigated.model.uri(), arena));
+            try std.testing.expectEqualStrings("source=fixture#query", try std_uri.query(navigated.model.uri(), arena));
+            try std.testing.expectEqualStrings("second", try navigated.model.borrowLineContent(2));
+            try std.testing.expectEqual(@as(usize, 2), navigated.modelCursorPosition().lineNumber);
         }
 
         test "Extensions: multi-diff tabs expose declared pairs and offscreen documents through virtualization" {
@@ -4564,7 +6732,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const wb = window.workbench;
             try wb.enableLanguageFeatures();
-            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/data-multi-diff-fixture", "host/dist");
+            const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-multi-diff-fixture", "host/dist");
             defer extensions.deinit();
             const features = wb.language_features.?;
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
@@ -5959,7 +8127,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer host.deinit();
             const command = "merge-conflict.accept.all-incoming";
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
-            while (workbench.commands.get(command) == null and time_compat.milliTimestamp(std.testing.io) < deadline) {
+            while (!host.commands_actor.?.registrations.contains(command) and time_compat.milliTimestamp(std.testing.io) < deadline) {
                 _ = host.pump();
                 time_compat.sleepMillis(std.testing.io, 10);
             }
@@ -5995,7 +8163,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer allocator.free(settings_path);
             try workbench.setUserSettingsPaths(&.{settings_path});
             try workbench.setUserConfigurationValue("editor.formatOnType", .{ .bool = true });
-            const ext = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true }}, ".cache-ext/on-type-fixture", "host/dist");
+            const ext = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/on-type-fixture", "host/dist");
             defer ext.deinit();
             const editor = workbench.activeTab().?.editor;
             const FormatOnType = @import("../../../editor/contrib/format/browser/formatActions.zig").FormatOnType;
@@ -6240,6 +8408,543 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(ext.task_service.pending == null);
             try std.testing.expect(workbench.quick_access.isOpen());
             try std.testing.expectEqualStrings("Fixture task", picker.activeItem().?.label);
+        }
+
+        test "Extensions: testing controller publishes diffs, profiles and live run results" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.initWithProposalPolicy(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/testing-api", .is_under_development = true }}, ".cache-ext/testing-api-fixture", "host/dist", .{ .enabled_extensions = &.{"minecode.testing-api-fixture"} });
+            defer ext.deinit();
+            const Result = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response == .json and response.json == .bool and response.json.bool;
+                    if (response == .err) std.log.warn("Testing fixture rejected: {s}: {s}", .{ response.err.name, response.err.message });
+                }
+            };
+            var activation: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            const activation_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(activation.done);
+            var result: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.testing.run" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (!result.done and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            const testing_service = &wb.testing_service;
+            if (!result.done or !result.success) std.log.warn("Testing fixture state: {d} controllers, {d} items, {d} profiles, {d} runs", .{ testing_service.controllers.count(), testing_service.collection.items.count(), testing_service.profiles.profiles.items.len, testing_service.results.runs.count() });
+            try std.testing.expect(result.done);
+            try std.testing.expect(result.success);
+            try std.testing.expectEqual(@as(usize, 1), testing_service.controllers.count());
+            try std.testing.expectEqual(@as(usize, 4), testing_service.collection.items.count());
+            try std.testing.expectEqual(@as(usize, 1), testing_service.profiles.profiles.items.len);
+            try std.testing.expectEqual(@as(usize, 1), testing_service.results.runs.count());
+            const run = testing_service.results.runs.values()[0];
+            try std.testing.expect(run.completed_at != null);
+            const states = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            try std.testing.expectEqual(states.passed, run.items.get("fixture-testing\x00suite\x00pass").?.computed);
+            try std.testing.expectEqual(states.failed, run.items.get("fixture-testing\x00suite\x00fail").?.computed);
+            try std.testing.expect(std.mem.indexOf(u8, run.tasks.items[0].output.items, "fixture test output") != null);
+            try std.testing.expect(std.mem.indexOf(u8, run.tasks.items[0].output.items, &.{ 0, 255, 65 }) != null);
+            const testing_view = wb.testing_contribution.view;
+            try std.testing.expectEqual(@as(usize, 4), testing_view.tree.count());
+            try std.testing.expect(try wb.showActivityById("workbench.view.extension.test"));
+            try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.view.testing"));
+            const context = try ext.services.context_keys(ext.services.common.context);
+            try wb.commands.execute("testing.refreshTests");
+            try std.testing.expect(testing_service.refreshing_count > 0);
+            const refresh_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (testing_service.refreshing_count > 0 and time_compat.milliTimestamp(io) < refresh_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqual(@as(usize, 0), testing_service.refreshing_count);
+            try std.testing.expectEqualStrings("Fixture suite refreshed 1", testing_service.collection.getItem("fixture-testing\x00suite").?.label);
+            try wb.commands.execute("testing.refreshTests");
+            const cancel_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < cancel_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const started = context.getValue("fixture.testing.refreshStarted");
+                if (started == .number and started.number == 2) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(testing_service.refreshing_count > 0);
+            try wb.commands.execute("testing.cancelTestRefresh");
+            const canceled_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < canceled_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const canceled = context.getValue("fixture.testing.refreshCanceled");
+                if (canceled == .number and canceled.number == 2) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqual(@as(usize, 0), testing_service.refreshing_count);
+            try std.testing.expectEqual(@as(f64, 2), context.getValue("fixture.testing.refreshCanceled").number);
+            try wb.commands.execute("testing.showMostRecentOutput");
+            const results_view = wb.testing_contribution.results_view;
+            const content = results_view.content;
+            try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.panel.testResults.view"));
+            try std.testing.expectEqualStrings("workbench.panel.testResults", wb.geometry().activePanelId());
+            try std.testing.expect(std.mem.indexOf(u8, content.text, "fixture test output") != null);
+            const history = &content.history;
+            const failing = for (0..history.tree.count()) |index| {
+                const item = history.renderedItem(index) orelse continue;
+                if (item.kind == .test_case and std.mem.endsWith(u8, item.test_id, "\x00fail")) break item;
+            } else return error.MissingTestResult;
+            const passing = for (0..history.tree.count()) |index| {
+                const item = history.renderedItem(index) orelse continue;
+                if (item.kind == .test_case and std.mem.endsWith(u8, item.test_id, "\x00pass")) break item;
+            } else return error.MissingTestResult;
+            var enter = ui.KeyEvent{ .key = .enter };
+            history.select(failing);
+            try std.testing.expect(try content.handleKey(&enter));
+            try std.testing.expect(std.mem.indexOf(u8, content.text, "fixture assertion failed") != null);
+            var grid = try ui.CellGrid.init(a, 90, 12);
+            defer grid.deinit();
+            content.render(&grid, .{ .x = 0, .y = 0, .w = 90, .h = 12 });
+            const row = try grid.rowText(a, 1);
+            defer a.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "fixture assertion failed") != null);
+            history.select(passing);
+            try std.testing.expect(try content.handleKey(&enter));
+            try std.testing.expectEqualStrings("passed-only output\n", content.text);
+            try wb.commands.execute("testing.reRunFailedFromLastRun");
+            const rerun_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < rerun_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (testing_service.results.runs.count() == 2 and testing_service.results.runs.values()[1].completed_at != null) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqual(@as(usize, 2), testing_service.results.runs.count());
+            const rerun = testing_service.results.runs.values()[1];
+            try std.testing.expect(rerun.completed_at != null);
+            try std.testing.expectEqual(states.failed, rerun.items.get("fixture-testing\x00suite\x00fail").?.computed);
+            try std.testing.expect(rerun.items.get("fixture-testing\x00suite\x00pass") == null);
+        }
+
+        test "Extensions: task API fetches providers and executes a real native process with lifecycle events" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/task-provider", .is_under_development = true }}, ".cache-ext/task-execution-fixture", "host/dist");
+            defer ext.deinit();
+            const Result = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response == .json and response.json == .bool and response.json.bool;
+                    if (response == .err) std.log.warn("Task fixture rejected: {s}: {s}", .{ response.err.name, response.err.message });
+                }
+            };
+            var activation: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "onTaskType:fixture" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            const activation_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(activation.done);
+            var result: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.execute" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            const service = wb.terminal_service.?;
+            while (!result.done and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (comptime @import("builtin").os.tag != .windows) if (service.active()) |instance| {
+                    _ = try instance.feedOutput();
+                    instance.flushInput();
+                    if (instance.waitForExit(0)) {
+                        instance.onProcessExit();
+                        try wb.disposeExitedTerminal(instance);
+                    }
+                };
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            try std.testing.expect(result.success);
+            try std.testing.expectEqual(@as(usize, 0), ext.task_service.active.count());
+            // CustomExecution supplies an actual extension-owned PTY; no
+            // native shell or simulated process event is substituted.
+            result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.custom" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const custom_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!result.done and time_compat.milliTimestamp(io) < custom_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            try std.testing.expect(result.success);
+            try std.testing.expectEqual(@as(usize, 0), ext.task_service.active.count());
+            try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
+        }
+
+        test "Extensions: terminal API observes native shell output, environment, PID and exit" {
+            if (!build_options.e2e or !@import("../../../platform/terminal/node/pty.zig").is_supported) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.initWithProposalPolicy(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/terminal-api", .is_under_development = true }}, ".cache-ext/terminal-api-fixture", "host/dist", .{ .enabled_extensions = &.{"minecode.terminal-api-fixture"} });
+            defer ext.deinit();
+            const Result = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response == .json and response.json == .bool and response.json.bool;
+                    if (response == .err) std.log.warn("Terminal fixture rejected: {s}: {s}", .{ response.err.name, response.err.message });
+                }
+            };
+            var activation: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            const activation_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(activation.done);
+            var result: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.terminal.run" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            const service = wb.terminal_service.?;
+            var saw_panel = false;
+            while (!result.done and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (wb.terminalPanelActive()) saw_panel = true;
+                // The application's descriptor-ready loop drives these same
+                // TerminalInstance events; no synthetic process or output.
+                if (comptime @import("builtin").os.tag != .windows) if (service.active()) |instance| {
+                    _ = try instance.feedOutput();
+                    instance.flushInput();
+                    if (instance.waitForExit(0)) {
+                        instance.onProcessExit();
+                        try wb.disposeExitedTerminal(instance);
+                    }
+                };
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            try std.testing.expect(result.success);
+            try std.testing.expect(saw_panel);
+            try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
+            try std.testing.expectEqual(@as(usize, 0), ext.terminal_actor.?.terminals.count());
+            result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.terminal.custom" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const custom_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!result.done and time_compat.milliTimestamp(io) < custom_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            try std.testing.expect(result.success);
+            try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
+            try std.testing.expectEqual(@as(usize, 0), ext.terminal_actor.?.terminals.count());
+            const profiles = &service.profile_service;
+            try std.testing.expectEqual(@as(usize, 1), profiles.profiles.items.len);
+            try wb.terminal_action_services.runMenuAction("contributed-profile:minecode.terminal-api-fixture:fixture.profile");
+            const profile_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (service.instanceCount() == 0 and time_compat.milliTimestamp(io) < profile_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            const profile_instance = service.active() orelse return error.MissingContributedProfileTerminal;
+            try std.testing.expectEqualStrings("Fixture contributed profile", profile_instance.displayTitle());
+            try wb.disposeExtensionTerminal(profile_instance.id);
+        }
+
+        test "Extensions: terminal collections restore into a replacement Node host" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const Run = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response == .json and response.json == .bool and response.json.bool;
+                }
+                fn run(ext: *Extensions, command: []const u8) !void {
+                    var activation: @This() = .{};
+                    _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = reply });
+                    try wait(ext, &activation);
+                    var result: @This() = .{};
+                    _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = &result, .callback = reply });
+                    try wait(ext, &result);
+                    try std.testing.expect(result.success);
+                }
+                fn wait(ext: *Extensions, result: *@This()) !void {
+                    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+                    while (!result.done and time_compat.milliTimestamp(std.testing.io) < deadline) {
+                        _ = ext.services.window.dispatch(time_compat.milliTimestamp(std.testing.io));
+                        time_compat.sleepMillis(std.testing.io, 5);
+                    }
+                    try std.testing.expect(result.done);
+                }
+            };
+            const paths: []const Extensions.ExtensionPath = &.{.{ .path = "host/test-fixtures/terminal-api", .is_under_development = true }};
+            const policy: manager.ProposalPolicy = .{ .enabled_extensions = &.{"minecode.terminal-api-fixture"} };
+            {
+                const ext = try Extensions.initWithProposalPolicy(a, io, wb.extensionHostServices(), paths, ".cache-ext/terminal-restart-fixture", "host/dist", policy);
+                defer ext.deinit();
+                try Run.run(ext, "fixture.terminal.storeCollection");
+                try std.testing.expectEqual(@as(usize, 1), wb.terminal_service.?.environment_collections.collections.count());
+            }
+            {
+                const ext = try Extensions.initWithProposalPolicy(a, io, wb.extensionHostServices(), paths, ".cache-ext/terminal-restart-fixture", "host/dist", policy);
+                defer ext.deinit();
+                try Run.run(ext, "fixture.terminal.readCollection");
+                try std.testing.expectEqual(@as(usize, 0), wb.terminal_service.?.environment_collections.collections.count());
+            }
+        }
+
+        test "Extensions: contributed custom tree loads lazily and sends selection, command and refresh events" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/tree-view", .is_under_development = true }}, ".cache-ext/tree-view-fixture", "host/dist");
+            defer ext.deinit();
+            const tree = ext.views_extension_point.?.getTreeView("fixture.tree") orelse return error.MissingTree;
+            try std.testing.expect(tree.provider == null);
+            try std.testing.expect(try wb.showActivityById("workbench.view.extension.fixture-tree"));
+            try std.testing.expect(tree.body_visible);
+            const Wait = struct {
+                fn children(host: *Extensions, view: @TypeOf(tree), count: usize) !void {
+                    const deadline = time_compat.milliTimestamp(std.testing.io) + 8000;
+                    while (time_compat.milliTimestamp(std.testing.io) < deadline) {
+                        _ = host.services.window.dispatch(time_compat.milliTimestamp(std.testing.io));
+                        if (view.tree.count() == count and !view.tree.hasPending()) return;
+                        time_compat.sleepMillis(std.testing.io, 5);
+                    }
+                    return error.TreeChildrenTimeout;
+                }
+            };
+            try Wait.children(ext, tree, 2);
+            try std.testing.expectEqualStrings("Parent", tree.tree.renderedItem(0).?.data.label);
+            try std.testing.expectEqualStrings("Fixture tree message", tree.message);
+            tree.tree.setFocus(true);
+            tree.tree.setSelectionElement(tree.tree.renderedItem(0));
+            const pane = tree.pane();
+            var expand = ui.KeyEvent{ .key = .right };
+            try std.testing.expect(try pane.handle_key(pane.context, &expand));
+            try Wait.children(ext, tree, 3);
+            try std.testing.expectEqualStrings("Child", tree.tree.renderedItem(1).?.data.label);
+            var grid = try ui.CellGrid.init(a, 28, 8);
+            defer grid.deinit();
+            try pane.render_body(pane.context, &grid, .{ .x = 0, .y = 0, .w = 28, .h = 8 }, true);
+            const row = try grid.rowText(a, 2);
+            defer a.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "Child") != null);
+            var down = ui.KeyEvent{ .key = .down };
+            try std.testing.expect(try pane.handle_key(pane.context, &down));
+            var accept = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try pane.handle_key(pane.context, &accept));
+            const Result = struct {
+                done: bool = false,
+                value: [256]u8 = undefined,
+                len: usize = 0,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    if (response == .err) std.log.warn("Tree fixture RPC rejected: {s}: {s}", .{ response.err.name, response.err.message });
+                    if (response == .json and response.json == .string) {
+                        self.len = @min(self.value.len, response.json.string.len);
+                        @memcpy(self.value[0..self.len], response.json.string[0..self.len]);
+                    }
+                }
+            };
+            var result: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.tree.events" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!result.done and time_compat.milliTimestamp(io) < deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            const events = result.value[0..result.len];
+            try std.testing.expect(std.mem.indexOf(u8, events, "expanded:parent") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "selection:child") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "open:child") != null);
+            // Collapse and refresh the parent's branch so reveal must await
+            // a new lazy getChildren reply, rather than just selecting a row.
+            tree.tree.setSelectionElement(tree.tree.renderedItem(0));
+            var collapse = ui.KeyEvent{ .key = .left };
+            try std.testing.expect(try pane.handle_key(pane.context, &collapse));
+            try ext.host.executeContributedCommand("fixture.tree.refresh", &.{});
+            const refresh_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < refresh_deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                if (tree.tree.renderedItem(1)) |item| if (std.mem.eql(u8, item.data.label, "Leaf 1")) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqualStrings("Leaf 1", tree.tree.renderedItem(1).?.data.label);
+            try std.testing.expectEqual(@as(usize, 2), tree.tree.count());
+            result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.tree.reveal" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const reveal_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!result.done and time_compat.milliTimestamp(io) < reveal_deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            try std.testing.expectEqualStrings("child", result.value[0..result.len]);
+            try std.testing.expectEqualStrings("Child", tree.tree.selectionElement().?.data.label);
+            try std.testing.expect(try wb.showActivityById("explorer"));
+            try std.testing.expect(!tree.body_visible);
+        }
+
+        test "Extensions: contributed panel tree mounts and follows panel visibility" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/tree-view", .is_under_development = true }}, ".cache-ext/tree-panel-fixture", "host/dist");
+            const container_id = "workbench.view.extension.fixture-tree-panel";
+            defer ext.deinit();
+            const tree = ext.views_extension_point.?.getTreeView("fixture.panel") orelse return error.MissingTree;
+            try std.testing.expect(tree.provider == null and !tree.body_visible);
+            try std.testing.expect(!try wb.showActivityById(container_id));
+            try wb.commands.execute("fixture.panel.focus");
+            try std.testing.expect(tree.body_visible and wb.focus == .panel);
+            try std.testing.expectEqualStrings(container_id, wb.geometry().activePanelId());
+            const deadline = time_compat.milliTimestamp(io) + 8_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (tree.tree.count() == 1 and !tree.tree.hasPending()) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqualStrings("Panel row", tree.tree.renderedItem(0).?.data.label);
+            const container = wb.panel_part.getViewPaneContainer(container_id) orelse return error.MissingContainer;
+            var grid = try ui.CellGrid.init(a, 32, 8);
+            defer grid.deinit();
+            try container.render(&grid, .{ .x = 0, .y = 0, .w = 32, .h = 8 }, true, null);
+            const row = try grid.rowText(a, 0);
+            defer a.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "Panel row") != null);
+            try std.testing.expect(try wb.openPanelContainer(@import("../../contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID));
+            try std.testing.expect(!tree.body_visible);
+            try wb.commands.execute("fixture.panel.focus");
+            try std.testing.expect(tree.body_visible);
+        }
+
+        test "Extensions: quick input accepts, validates, persists and cancels through the Node host" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{}) catch return error.SkipZigTest;
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/quick-input", .is_under_development = true }}, ".cache-ext/quick-input-fixture", "host/dist");
+            defer ext.deinit();
+            const Result = struct {
+                done: bool = false,
+                value: [512]u8 = undefined,
+                len: usize = 0,
+                success: bool = false,
+                fn reply(ctx: *anyopaque, result: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(ctx));
+                    self.done = true;
+                    if (result == .json and result.json == .string) {
+                        self.len = @min(result.json.string.len, self.value.len);
+                        @memcpy(self.value[0..self.len], result.json.string[0..self.len]);
+                        self.success = true;
+                    } else if (result == .json and result.json == .bool) self.success = result.json.bool;
+                }
+                fn request(self: *@This(), host: *Extensions, command: []const u8) !void {
+                    self.* = .{};
+                    _ = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = self, .callback = reply });
+                }
+                fn wait(self: *@This(), host: *Extensions, condition: enum { items, validation, done }) !void {
+                    const picker = host.services.quick_access.inputService().pickerRef();
+                    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+                    while (time_compat.milliTimestamp(std.testing.io) < deadline) {
+                        _ = host.services.window.dispatch(time_compat.milliTimestamp(std.testing.io));
+                        if (switch (condition) {
+                            .items => picker.visible and picker.rows.items.len > 0,
+                            .validation => picker.visible and picker.validation_message.len > 0,
+                            .done => self.done,
+                        }) return;
+                        time_compat.sleepMillis(std.testing.io, 5);
+                    }
+                    return error.QuickInputTimeout;
+                }
+            };
+            var result: Result = .{};
+            const picker = wb.quick_access.inputService().pickerRef();
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &result, .callback = Result.reply });
+            try result.wait(ext, .done);
+            try result.request(ext, "fixture.quickPick");
+            try result.wait(ext, .items);
+            try std.testing.expectEqualStrings("Fixture picker", picker.title);
+            try std.testing.expectEqualStrings("Select entries", picker.placeholder);
+            try std.testing.expect(picker.isChecked("0"));
+            try picker.setValue("search term");
+            try std.testing.expectEqualStrings("Second", picker.activeItem().?.label);
+            try picker.toggleActiveChecked();
+            picker.accept();
+            try result.wait(ext, .done);
+            try std.testing.expect(result.success);
+            try std.testing.expectEqualStrings("Initial,Second", result.value[0..result.len]);
+            try result.request(ext, "fixture.inputBox");
+            try result.wait(ext, .validation);
+            try std.testing.expectEqualStrings("Enter valid", picker.validation_message);
+            picker.accept();
+            try picker.setValue("valid");
+            picker.accept();
+            try result.wait(ext, .done);
+            try std.testing.expectEqualStrings("valid", result.value[0..result.len]);
+            try result.request(ext, "fixture.persistentPick");
+            try result.wait(ext, .items);
+            picker.triggerButton(null, picker.buttons[0]);
+            try picker.setValue("Beta");
+            const active = picker.activeItem().?;
+            picker.triggerButton(active.id, active.buttons[0]);
+            picker.accept();
+            try result.wait(ext, .done);
+            const events = result.value[0..result.len];
+            try std.testing.expect(std.mem.indexOf(u8, events, "button:Back") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "itemButton:Beta") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "value:Beta") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "active:Beta") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "selection:Beta|accept|hide") != null);
+            try result.request(ext, "fixture.cancelPick");
+            try result.wait(ext, .done);
+            try std.testing.expect(result.success);
+            try std.testing.expect(!picker.visible);
         }
 
         test "Extensions: account sessions need a grant for the requesting extension and scopes" {

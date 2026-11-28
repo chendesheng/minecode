@@ -341,3 +341,18 @@ test "CompressedObjectTreeModel: collapse state survives child updates" {
     defer allocator.free(recompressed);
     try expectRows(&.{ &.{ 1, 11, 111 }, &.{1112}, &.{1113} }, recompressed);
 }
+
+test "CompressedObjectTreeModel: root refresh retains identity lookup and removes stale descendants" {
+    const a = testing.allocator;
+    var model = try Model.init(a, "refresh", false);
+    defer model.deinit();
+    try model.setChildren(null, &.{.{ .element = 1, .collapsible = true, .children = &.{.{ .element = 2 }} }});
+    try testing.expect(model.has(2));
+    const original = try model.getNode(1);
+    try model.setChildren(null, &.{.{ .element = 1, .collapsible = true, .children = &.{} }});
+    try testing.expect(!model.has(2));
+    try testing.expectEqual(original, try model.getNode(1));
+    try model.setChildren(1, &.{.{ .element = 3 }});
+    try testing.expect(model.has(3));
+    try testing.expectEqual(original, try model.getNode(1));
+}

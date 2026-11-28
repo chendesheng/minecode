@@ -1,9 +1,242 @@
-// Port of ViewContainersDataRenderer and ViewsDataRenderer in
-// `src/vs/workbench/api/browser/viewsExtensionPoint.ts`.
-// This describes contributed views; mounting arbitrary contributed views
-// remains a separate extension-point lifecycle.
+// Port of the custom tree-view and container registration in
+// src/vs/workbench/api/browser/viewsExtensionPoint.ts. The terminal's
+// existing ViewsRegistry/ViewDescriptorService own descriptor and model
+// events. Sidebar and panel tree panes use the shared ViewPaneContainer factory;
+// webview and secondary sidebar contributions remain unported.
 const std = @import("std");
 const features = @import("../../services/extensionManagement/common/extensionFeatures.zig");
+const views = @import("../../common/views.zig");
+const keys = @import("../../../platform/contextkey/common/contextkey.zig");
+const ViewsService = @import("../../services/views/browser/viewsService.zig").ViewsService;
+const CustomTreeView = @import("../../browser/parts/views/treeView.zig").CustomTreeView;
+const host_manager = @import("../../services/extensions/common/extensionHostManager.zig");
+const Allocator = std.mem.Allocator;
+const Commands = @import("../../browser/commands.zig").CommandRegistry;
+const actions = @import("../../../platform/actions/common/actions.zig");
+const IViewsService = @import("../../services/views/common/viewsService.zig").IViewsService;
+const Value = std.json.Value;
+
+pub const ViewsExtensionPoint = struct {
+    allocator: Allocator,
+    storage: std.heap.ArenaAllocator,
+    service: *ViewsService,
+    context_keys: *keys.ContextKeyService,
+    commands: *Commands,
+    host: @import("../../browser/parts/views/treeView.zig").Host,
+    containers: std.ArrayList([]const u8) = .empty,
+    tree_views: std.StringHashMapUnmanaged(Registration) = .empty,
+    listener: ?usize = null,
+    activation_enabled: bool = false,
+
+    const Registration = struct {
+        tree: *CustomTreeView,
+        container: []const u8,
+        when: ?*const keys.Expr,
+        focus_command: ?[]const u8,
+        title: []const u8,
+        description: []const u8 = "",
+        badge: ?i64 = null,
+    };
+
+    const FocusAction = struct {
+        service: IViewsService,
+        id: []const u8,
+        fn run(context: *anyopaque) !void {
+            const self: *FocusAction = @ptrCast(@alignCast(context));
+            _ = try self.service.open_view(self.service.context, self.id, true);
+        }
+    };
+
+    pub fn init(a: Allocator, service: *ViewsService, context_keys: *keys.ContextKeyService, commands: *Commands, host: @import("../../browser/parts/views/treeView.zig").Host) ViewsExtensionPoint {
+        return .{ .allocator = a, .storage = .init(a), .service = service, .context_keys = context_keys, .commands = commands, .host = host };
+    }
+
+    pub fn deinit(self: *ViewsExtensionPoint) void {
+        if (self.listener) |listener| self.context_keys.onDidChangeContext.unlisten(listener);
+        var iterator = self.tree_views.valueIterator();
+        while (iterator.next()) |entry| {
+            const id = entry.tree.id;
+            if (entry.focus_command) |command| self.commands.unregister(command);
+            self.service.view_descriptor_service.views_registry.?.deregisterViews(&.{id}, entry.container) catch {};
+            self.service.unmountContributedPane(entry.container, id);
+            entry.tree.deinit();
+        }
+        self.tree_views.deinit(self.allocator);
+        for (self.containers.items) |id| self.service.view_descriptor_service.registry.deregister(id) catch {};
+        self.containers.deinit(self.allocator);
+        self.storage.deinit();
+    }
+
+    pub fn getTreeView(self: *ViewsExtensionPoint, id: []const u8) ?*CustomTreeView {
+        return if (self.tree_views.get(id)) |entry| entry.tree else null;
+    }
+
+    pub fn register(self: *ViewsExtensionPoint, extensions: []const host_manager.ExtensionDescription) !void {
+        if (self.listener == null) self.listener = try self.context_keys.onDidChangeContext.listen(self, contextChanged);
+        // Upstream registers all containers before resolving any view targets.
+        for (extensions) |extension| try self.registerContainers(field(field(extension.manifest, "contributes"), "viewsContainers"));
+        for (extensions) |extension| try self.registerViews(field(field(extension.manifest, "contributes"), "views"));
+    }
+
+    pub fn enableActivation(self: *ViewsExtensionPoint) void {
+        self.activation_enabled = true;
+        var iterator = self.tree_views.valueIterator();
+        while (iterator.next()) |entry| entry.tree.enableActivation();
+    }
+
+    fn registerContainers(self: *ViewsExtensionPoint, contributions: Value) !void {
+        try self.registerContainersInLocation(field(contributions, "activitybar"), .sidebar);
+        try self.registerContainersInLocation(field(contributions, "panel"), .panel);
+    }
+
+    fn registerContainersInLocation(self: *ViewsExtensionPoint, contributions: Value, location: views.ViewContainerLocation) !void {
+        if (contributions != .array) return;
+        const a = self.storage.allocator();
+        const registry = self.service.view_descriptor_service.registry;
+        for (contributions.array.items) |item| {
+            const name = string(field(item, "id")) orelse continue;
+            const title = string(field(item, "title")) orelse continue;
+            if (name.len == 0) continue;
+            var valid = true;
+            for (name) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '_' and ch != '-') {
+                valid = false;
+            };
+            if (!valid) continue;
+            const id = try std.fmt.allocPrint(a, "workbench.view.extension.{s}", .{name});
+            if (registry.get(id) != null) continue;
+            try self.containers.ensureUnusedCapacity(self.allocator, 1);
+            _ = try registry.register(.{
+                .id = id,
+                .title = try a.dupe(u8, title),
+                .glyph = 0xeae8,
+                .hide_if_empty = true,
+                .order = 20 + self.containers.items.len,
+            }, location, .{});
+            self.containers.appendAssumeCapacity(id);
+        }
+    }
+
+    fn registerViews(self: *ViewsExtensionPoint, contribution: Value) !void {
+        if (contribution != .object) return;
+        const a = self.storage.allocator();
+        const registry = self.service.view_descriptor_service.views_registry.?;
+        for (contribution.object.keys(), contribution.object.values()) |container_key, value| {
+            if (value != .array) continue;
+            // The native built-in view container IDs are their existing aliases.
+            const custom_id = try std.fmt.allocPrint(a, "workbench.view.extension.{s}", .{container_key});
+            const container_id: []const u8 = if (eq(container_key, "explorer") or eq(container_key, "scm")) container_key else custom_id;
+            const container = self.service.view_descriptor_service.registry.get(container_id) orelse continue;
+            if (container.location == .auxiliary_bar) continue;
+            for (value.array.items, 0..) |item, index| {
+                const kind = string(field(item, "type")) orelse "tree";
+                if (!eq(kind, "tree")) continue;
+                const id = string(field(item, "id")) orelse continue;
+                const name = string(field(item, "name")) orelse continue;
+                if (id.len == 0 or registry.getView(id) != null) continue;
+                const owned_id = try a.dupe(u8, id);
+                const owned_name = try a.dupe(u8, name);
+                const visibility = string(field(item, "visibility")) orelse "visible";
+                var when: ?*const keys.Expr = null;
+                if (string(field(item, "when"))) |expression| {
+                    var parser = keys.Parser.init(a, .{});
+                    defer parser.deinit();
+                    when = try parser.parse(try a.dupe(u8, expression));
+                    // Invalid expressions do not expose an unauthorized view.
+                    if (when == null) continue;
+                }
+                const tree = try CustomTreeView.create(self.allocator, owned_id, owned_name, self.host);
+                errdefer tree.deinit();
+                try self.tree_views.ensureUnusedCapacity(self.allocator, 1);
+                try registry.registerViews(&.{.{
+                    .id = owned_id,
+                    .name = owned_name,
+                    .visible = !eq(visibility, "hidden"),
+                    .available = self.context_keys.contextMatchesRules(when),
+                    .collapsed = eq(visibility, "collapsed") or eq(container.id, "explorer") or eq(container.id, "scm"),
+                    // Until custom pane moves can transfer factories, their
+                    // instance remains in the container specified by the manifest.
+                    .can_move = false,
+                    .order = 100 + index,
+                }}, container.id);
+                self.service.mountContributedPane(container.id, tree.pane()) catch |err| {
+                    try registry.deregisterViews(&.{owned_id}, container.id);
+                    if (err == error.UnsupportedStandaloneContainer or err == error.UnsupportedViewContainerLocation) {
+                        tree.deinit();
+                        continue;
+                    }
+                    return err;
+                };
+                errdefer {
+                    registry.deregisterViews(&.{owned_id}, container.id) catch {};
+                    self.service.unmountContributedPane(container.id, owned_id);
+                }
+                const focus_command = try self.registerFocusCommand(owned_id, owned_name, container.title, when);
+                if (self.activation_enabled) tree.enableActivation();
+                self.tree_views.putAssumeCapacityNoClobber(owned_id, .{ .tree = tree, .container = container.id, .when = when, .focus_command = focus_command, .title = owned_name });
+            }
+        }
+    }
+
+    fn registerFocusCommand(self: *ViewsExtensionPoint, id: []const u8, name: []const u8, category: []const u8, when: ?*const keys.Expr) !?[]const u8 {
+        const a = self.storage.allocator();
+        const command = try std.fmt.allocPrint(a, "{s}.focus", .{id});
+        if (self.commands.get(command) != null) return null;
+        const action = try a.create(FocusAction);
+        action.* = .{ .service = self.service.interface(), .id = id };
+        try self.commands.registerCommand(.{
+            .id = command,
+            .context = action,
+            .run = FocusAction.run,
+        }, .{ .id = command, .title = try std.fmt.allocPrint(a, "Focus on {s} View", .{name}), .category = category }, .{});
+        if (self.commands.menus.getMenuItemPtr(actions.menu_ids.CommandPalette, command)) |menu| {
+            menu.when = when;
+            if (self.commands.registrations.getPtr(command)) |registration| {
+                if (registration.palette_registration) |*tracked| tracked.when = when;
+            }
+            self.commands.menus.on_did_change.fire(.{ .menu = actions.menu_ids.CommandPalette }) catch {};
+        }
+        return command;
+    }
+
+    pub fn setTitle(self: *ViewsExtensionPoint, id: []const u8, title: []const u8, description: []const u8) !void {
+        const entry = self.tree_views.getPtr(id) orelse return error.UnknownView;
+        entry.title = try self.storage.allocator().dupe(u8, title);
+        entry.description = try self.storage.allocator().dupe(u8, description);
+        try self.updateTitle(entry);
+    }
+
+    pub fn setBadge(self: *ViewsExtensionPoint, id: []const u8, value: ?i64) !void {
+        const entry = self.tree_views.getPtr(id) orelse return error.UnknownView;
+        entry.badge = value;
+        try self.updateTitle(entry);
+    }
+
+    fn updateTitle(self: *ViewsExtensionPoint, entry: *const Registration) !void {
+        const a = self.storage.allocator();
+        var title = entry.title;
+        if (entry.description.len > 0) title = try std.fmt.allocPrint(a, "{s} — {s}", .{ title, entry.description });
+        if (entry.badge) |badge| title = try std.fmt.allocPrint(a, "{s} ({d})", .{ title, badge });
+        if (self.service.getViewPaneContainer(entry.container)) |container| container.setPaneTitle(entry.tree.id, title);
+        self.host.changed(self.host.context);
+    }
+
+    fn contextChanged(_: keys.ContextKeyChangeEvent, self: *ViewsExtensionPoint) !void {
+        var iterator = self.tree_views.valueIterator();
+        while (iterator.next()) |entry| {
+            if (entry.when) |expression| self.service.view_descriptor_service.setViewAvailable(entry.tree.id, self.context_keys.contextMatchesRules(expression));
+        }
+    }
+};
+
+fn field(value: Value, key: []const u8) Value {
+    return if (value == .object) value.object.get(key) orelse .null else .null;
+}
+fn string(value: Value) ?[]const u8 {
+    return if (value == .string) value.string else null;
+}
+fn eq(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, a, b);
+}
 
 fn groupedFeature(comptime id: []const u8, comptime label: []const u8, comptime name_key: []const u8, comptime name_label: []const u8) features.Descriptor {
     const Renderer = struct {

@@ -45,7 +45,7 @@ themselves live in [AGENTS.md](../AGENTS.md), user-facing setup lives in
 `minecode` ports the editor, view/model layers, workbench services and the
 extension-host bridge of VS Code into Zig, then replaces the browser only at
 the outer edge: a cell-grid DOM/layout/paint library, a terminal event loop,
-a POSIX pty and libghostty-vt for the integrated terminal, and a Node process
+a native POSIX PTY or Windows ConPTY and libghostty-vt for the integrated terminal, and a Node process
 for the real extension host. Upstream files are never modified. Behavior is
 ported into `src/vs/...` at the mirrored upstream path, and built-in
 extension sources into `src/extensions/...` mirroring `vscode/extensions/...`.
@@ -262,8 +262,11 @@ uses only a developer virtualenv. Replay is hermetic:
 zig build test-oracle
 ```
 
-See [scripts/oracle/README.md](../scripts/oracle/README.md). The Helix pin is
-coupled to its patch and the committed cassettes; bump them together.
+See [scripts/oracle/README.md](../scripts/oracle/README.md). Both recorders
+capture the visible text height and the viewport top-left
+(`scroll.top_line`/`scroll.left`), and replay asserts them alongside text,
+mode, selections and cursors. The Helix pin is coupled to its patch and the
+committed cassettes; bump them together.
 
 Native and cross builds use the `third_party/oniguruma` git submodule by default,
 pinned to Oniguruma **6.9.10** at commit
@@ -376,8 +379,67 @@ full VS Code `out/` build is not required.
 The local transport follows VS Code's IPC endpoint contract: Unix domain sockets
 on macOS/Linux and native named pipes on Windows. The Node launcher and WindowIo
 RPC dispatch are shared. Windows CI includes a pinned Node-host startup and
-extension activation/RPC interop test; the integrated terminal's PTY support is
-still a separate platform gap.
+extension activation/RPC interop test. The integrated terminal's Windows
+ConPTY backend delivers readiness and exit through the window dispatcher;
+its native runtime tests still require Windows verification. The local
+MainThreadTerminalService owns extension terminal API subscriptions to shared
+TerminalService and TerminalInstance events. Extension-owned pseudoterminals
+use TerminalProcessExtHostProxy rather than a native process; contributed
+panel profiles activate their provider and launch through TerminalService.
+The task service owns provider fetching, task identity, execution and lifecycle
+subscriptions, including the process-ready sentinel and exit-code events for
+CustomExecution. Version 2.0 workspace task configuration now loads process
+and shell tasks (including OS overrides and workspace-folder variables) into
+that same selection, execution and event flow. The actual C# extension's
+generated build task runs this way. The terminal's parsed VT actions deliver
+logical lines (including wrapped rows) to the StartStopProblemCollector, which
+uses the upstream `$msCompile` pattern and shared MarkerService. A failing
+C# build publishes compiler diagnostics and the next successful build clears
+them without touching Roslyn's markers. Other variable resolvers, dependency
+graphs, additional/custom/background problem matchers, task reuse,
+shell-execution API events and editor-area profile placement remain unported.
+
+MainThreadTesting connects extension controllers to the window's shared test
+collection, profile service and result service. The Testing contribution
+mounts a Test Explorer pane through the same view registry and pane container
+as other contributions; collection/result events update its tree and context
+keys. The native host opens source locations using the shared URI and UTF-16
+range conversion. Run and failed-rerun actions use the test service's owned
+asynchronous requests. Refresh owns cancellable window work, flushes the real
+controller diffs, and publishes refreshing context and completion events.
+Results contain test/task messages and actual output;
+the Test Results panel displays task output and selected messages. Editor
+decorations, coverage and persistent results remain unported.
+
+The registered configuration defaults include the upstream editor model
+indentation and file-formatting properties used by language-server clients.
+These are language-overridable schema defaults, not the detected options of
+the active editor. The file settings are exposed to extensions; registration
+alone does not implement the corresponding save participants.
+
+The development and release Node bundles include the genuine upstream Git
+and Git Base entry points and their helper scripts. This makes the upstream
+`vscode.git` extension exports available to dependent Node extensions instead
+of advertising only the native Git manifest. The native SCM service remains
+workbench owner. MainThreadSCM receives provider/group/resource diffs and
+input/focus events; matching native provider identity and canonical root
+reuse the existing SCM repository instead of registering a second one.
+The extension host retains its real Git API repository model. External
+provider history/quick diff/artifact UI, source-control input document and
+validation, timeline, and file decorations remain incomplete. The pinned `@vscode/fs-copyfile` addon is built on macOS and
+uses its own Node fallback on other platforms.
+
+The extension host's existing trusted local workspace initialization now uses
+its workspace trust adapter. Resource trust queries resolve canonical native
+paths and only inherit trust inside selected workspace roots. External roots
+receive no grant; the persisted restricted-mode manager and trust prompt UI
+remain unported. The workspace `saveAll` request resolves through
+`IEditorService`, deduplicates modified documents across editor groups and
+awaits their ordinary save participants and disk writes before replying. Untitled
+Save As remains unsupported rather than reporting a successful save. Cursor
+selection mirroring uses the editor's public model-selection event, as in
+`MainThreadTextEditor`, and publishes the change before a subsequent
+extension command reads `activeTextEditor.selection`.
 
 The bundle must come from the **pinned VS Code 1.147.0** tree (commit
 `e31c2e5`): the Zig workbench's generated RPC actor table only matches that
@@ -454,8 +516,19 @@ grapheme clusters.
 Extensions can also contribute language features through the ported
 language-feature bridge: hover, completion, definition, declaration,
 implementation, type definition, references, document symbols, code actions and
-document/range/on-type formatting register in `LanguageFeaturesService`, and
-diagnostics feed the marker service, which paints severity-colored squiggly
+document/range/on-type formatting register in `LanguageFeaturesService`.
+Definition links to provider-backed non-file URIs use `ICodeEditorService`
+and the shared text-model resolver, preserving the URI query and target
+selection rather than rejecting generated/virtual source locations. The
+real Node Quick Diff fixture also verifies navigation to the virtual model.
+The upstream model-and-position location commands aggregate and deduplicate
+providers through the same Go-to-Symbol owner, resolve unopened documents and
+retain the destination's original UTF-16 ranges for public API results and
+navigation. `goToLocations`/`peekLocations`/`showReferences` use the shared
+terminal reference picker, so a contributed CodeLens can open its real
+references instead of dropping the command. The fixture verifies cross-file
+selection after a non-BMP character on the destination line.
+Diagnostics feed the marker service, which paints severity-colored squiggly
 range underlines, overview-ruler marks, the `Problems` panel view and the workspace
 error/warning/info status counts. Hovering a squiggle (or `gh` with the caret in
 the range) shows the severity and marker message, linked diagnostic code and
@@ -489,6 +562,31 @@ working copies (including unmounted file models). Hover and code-action provider
 results support asynchronous cancellation; other
 `MainThreadLanguageFeatures` methods remain incomplete.
 
+Extension quick inputs use the registered `MainThreadQuickOpen` actor and
+the same native quick-input service as the palette. One-shot asynchronous
+picks and validated inputs settle on the owning session's accept, hide or
+cancellation; persistent pickers and input boxes emit active, selection,
+value, button, accept and hide events back to the pinned host. The terminal
+input widget masks passwords before creating text nodes, uses whole-cell
+buttons and displays title, prompt and validation text. Ctrl+Space toggles
+the active item in a multi-select picker, and Tab traverses its header and
+item buttons. Resource-specific icon/label expansion, detailed validation
+severity styling and native file/folder dialogs remain incomplete.
+
+Contributed tree views are registered from extension manifests in
+`ViewsExtensionPoint`, using the existing view registries, descriptor models
+and sidebar PaneView factory. The `MainThreadTreeViews` actor translates the
+pinned host's child batches into stable handle-owned items in the shared
+AsyncDataTree. Child replies update the view on the dispatcher and pending
+requests are cancelled when the tree is replaced or disposed. Visibility
+activates `onView:<id>`; context values from `setContext` are owned by the
+window context service and drive descriptor availability. The terminal
+renders native tree rows, selection, checkbox and expansion state, with
+focus commands, item commands, refresh and asynchronous ancestor reveal.
+Panel/secondary sidebar trees, view/item context menus, inline actions,
+multiple selection, custom moves, rich icons/tooltips, drag/drop and
+resolve-node behavior remain incomplete.
+
 Host stderr is written to `<data dir>/extension-host.log` (normally
 `<user-data-dir>/logs/extension-host.log`) so it cannot
 corrupt the TUI frame. Startup failures that disable the host are logged to
@@ -520,8 +618,26 @@ pre-release bookmark occupy separate terminal cells, as illustrated in
 [terminal UI](terminal-ui.md#extensions-views-and-editor); browser icon assets
 and webview rendering are not ported.
 
+The installed default `package.nls.json` is applied to the in-memory Node-host
+manifest using the shared extension NLS traversal. Contributed command
+labels, view names, configuration metadata and other values use their actual
+localized display strings without altering the signed package. Explicit
+command-palette when clauses are evaluated against the current context,
+including the task service's real supported-execution registration.
+The declarative command extension point registers those localized commands
+before activation; invoking one activates its declaring extension, then calls
+the real runtime command. Manifest and runtime command registrations keep
+separate lifetimes. Language-pack selection and the remaining contributed
+menu/keybinding placements are not yet ported.
+
 The local host receives enabled-description deltas where supported and
-reports activation timings. Already-activated extensions that cannot be
+reports activation timings and logs extension activation/runtime errors by
+identifier. Initial and delta host descriptions go through the same
+`ExtensionsProposedApi` policy: known proposals only, product grants override
+the manifest and explicit launch grants, and third-party packages do not
+self-authorize. Full upstream development-product exceptions and the
+individual proposed API implementations remain incomplete.
+Already-activated extensions that cannot be
 removed via a delta require Restart Extensions. Startup-owned language,
 grammar, theme, snippet and configuration contributions still require an
 editor restart. Full profile/server switching, additional recommendation
@@ -529,6 +645,42 @@ providers, runtime error/access telemetry, chat/MCP-specific renderers, trust
 and policy integration, and dynamic declarative registration remain portable
 gaps. See [Extensions UI and host architecture](extensions.md#current-extensions-ui-port)
 and [usage](usage.md#extensions-side-panel) for specifics.
+
+## Testing results panel
+
+The registered Test Results panel mounts when the window has results. The
+Testing Explorer's Show Output action reveals the latest task. Its result
+history uses the shared ObjectTree (tasks, tests, messages and older runs);
+selecting entries shows the corresponding live output range or error message,
+expected/actual text and stack labels. Test output notifications preserve raw
+binary bytes together with test/location metadata and offsets. Tab changes
+focus between the history and output; vertical keys scroll the output.
+The terminal renderer displays text and filters terminal marker sequences.
+ANSI styling/selection, rich markdown/diff/stack navigation, coverage,
+editor peek/decorations and persisted results remain portable gaps.
+
+## Contributed panel trees
+
+Custom tree containers declared in the activity bar or panel use the same
+registered ViewPaneContainer, descriptor model and visibility events.
+PanelPart owns its mounted containers and passes focus/visibility to them;
+the terminal renderer and input dispatcher resolve the active registered
+container. Webview and secondary-sidebar contributions, moving custom
+pane factories across locations and browser-only drag/drop remain unported.
+
+## Extension-originated Run Without Debugging
+
+The window owns DebugService and its live DebugSessions. MainThreadDebugService
+registers extension configuration providers and adapter factories, resolves the
+configuration, and uses the pinned extension host to create the real adapter.
+DAP initialization, launch/attach, configuration completion, custom events,
+reverse terminal requests and disconnect are delivered by the adapter stream.
+The extension host receives started/active/terminated session notifications;
+the Java Test runner exercises this path for a real JUnit run. Session state
+and outstanding startup work are disposed with the owning host. Only explicit
+non-debug launches are accepted. The debugger UI, breakpoint/variable model,
+interactive stepping, custom debug adapter requests and launch configuration
+selection are not yet ported.
 
 ## Build, packaging, and CI
 

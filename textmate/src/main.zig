@@ -67,6 +67,8 @@ pub const Registry = struct {
 
     pub fn dispose(self: *Registry) void {
         self.sync_registry.dispose();
+        var keys = self.loaded_scopes.keyIterator();
+        while (keys.next()) |key| self.allocator.free(key.*);
         self.loaded_scopes.deinit();
         const allocator = self.allocator;
         allocator.destroy(self);
@@ -139,7 +141,13 @@ pub const Registry = struct {
                     .top_level_repository => |reference| reference.scope_name,
                 };
                 if (self.loaded_scopes.contains(scope_name)) continue;
-                try self.loaded_scopes.put(scope_name, {});
+                // A request can refer to a transient dependency list or
+                // an extension catalog owned by the caller.
+                const owned_scope = try self.allocator.dupe(u8, scope_name);
+                self.loaded_scopes.put(owned_scope, {}) catch |err| {
+                    self.allocator.free(owned_scope);
+                    return err;
+                };
 
                 const loaded = try self.options.load_grammar(self.options.context, io, scope_name);
                 if (loaded) |raw_grammar| {

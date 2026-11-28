@@ -30,7 +30,7 @@ const IRequestContext = request_types.IRequestContext;
 const IRequestOptions = request_types.IRequestOptions;
 const VSBuffer = @import("../../../base/common/buffer.zig").VSBuffer;
 
-/// Hard cap for a buffered response body. Remote Markdown images are additionally
+/// Default cap for a buffered response body. Remote Markdown images are additionally
 /// capped by the media-preview decoder.
 pub const max_body_bytes: usize = 64 * 1024 * 1024;
 
@@ -163,14 +163,14 @@ pub const RequestService = struct {
             // stored response for that URL.
             if (self.http_cache) |cache| cache.invalidate(url);
         }
-        return self.contextFromResponse(&response);
+        return self.contextFromResponse(&response, options.response_body_limit orelse max_body_bytes);
     }
 
     fn cachedGet(self: *RequestService, url: []const u8, options: IRequestOptions) !IRequestContext {
         const cache = self.httpCache() orelse {
             var response = try self.perform(self.allocator, self.io, options, url, null);
             defer response.deinit(self.allocator);
-            return self.contextFromResponse(&response);
+            return self.contextFromResponse(&response, options.response_body_limit orelse max_body_bytes);
         };
 
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -187,7 +187,7 @@ pub const RequestService = struct {
             now_ms,
         );
         defer response.deinit(self.allocator);
-        return self.contextFromResponse(&response);
+        return self.contextFromResponse(&response, options.response_body_limit orelse max_body_bytes);
     }
 
     fn httpCache(self: *RequestService) ?*ui.HttpCache {
@@ -319,7 +319,7 @@ pub const RequestService = struct {
 
         const body_bytes = if (response.request.method.responseHasBody()) blk: {
             const reader = response.reader(&.{});
-            const bytes = reader.allocRemaining(allocator, .limited(max_body_bytes)) catch |err| switch (err) {
+            const bytes = reader.allocRemaining(allocator, .limited(options.response_body_limit orelse max_body_bytes)) catch |err| switch (err) {
                 error.StreamTooLong => return error.BodyTooLarge,
                 error.OutOfMemory => return error.OutOfMemory,
                 error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
@@ -334,7 +334,10 @@ pub const RequestService = struct {
         };
     }
 
-    fn contextFromResponse(self: *RequestService, response: *const ui.HttpResponse) !IRequestContext {
+    fn contextFromResponse(self: *RequestService, response: *const ui.HttpResponse, body_limit: usize) !IRequestContext {
+        // A cache hit or 304 revalidation may reuse a response fetched by a
+        // caller with a different limit. Apply the current caller's bound too.
+        if (response.body.len > body_limit) return error.BodyTooLarge;
         var headers = IHeaders.init(self.allocator);
         errdefer headers.deinit();
         for (response.headers.items.items) |header| {

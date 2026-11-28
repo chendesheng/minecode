@@ -64,20 +64,11 @@ pub const Version = struct {
     }
 
     pub fn isCompatible(self: Version) bool {
+        return self.isCompatibleWithTargetPlatform(currentTargetPlatform());
+    }
+
+    pub fn isCompatibleWithTargetPlatform(self: Version, local: []const u8) bool {
         if (self.targetPlatform) |target| {
-            const platform = switch (builtin.os.tag) {
-                .macos => "darwin",
-                .windows => "win32",
-                .linux => "linux",
-                else => "unknown",
-            };
-            const arch = switch (builtin.cpu.arch) {
-                .x86_64 => "x64",
-                .aarch64 => "arm64",
-                .arm => "armhf",
-                else => "unknown",
-            };
-            const local = platform ++ "-" ++ arch;
             if (!std.mem.eql(u8, target, "universal") and !std.mem.eql(u8, target, "undefined") and !std.mem.eql(u8, target, local)) return false;
         }
         if (self.property("Microsoft.VisualStudio.Code.Engine")) |engine| {
@@ -87,6 +78,35 @@ pub const Version = struct {
         return true;
     }
 };
+pub fn currentTargetPlatform() []const u8 {
+    const platform = switch (builtin.os.tag) {
+        .macos => "darwin",
+        .windows => "win32",
+        .linux => "linux",
+        else => "unknown",
+    };
+    const arch = switch (builtin.cpu.arch) {
+        .x86_64 => "x64",
+        .aarch64 => "arm64",
+        .arm => "armhf",
+        else => "unknown",
+    };
+    return platform ++ "-" ++ arch;
+}
+
+// Upstream sortExtensionVersions prefers an exact target over a universal
+// build of the same release. Registry ordering is not a selection policy.
+fn isPreferredVersion(candidate: Version, previous: Version, target: []const u8) bool {
+    const current = std.SemanticVersion.parse(candidate.version) catch return false;
+    const old = std.SemanticVersion.parse(previous.version) catch return true;
+    return switch (current.order(old)) {
+        .gt => true,
+        .lt => false,
+        .eq => std.mem.eql(u8, candidate.targetPlatform orelse "", target) and
+            !std.mem.eql(u8, previous.targetPlatform orelse "", target),
+    };
+}
+
 pub const Publisher = struct { publisherName: []const u8, displayName: ?[]const u8 = null, domain: ?[]const u8 = null, isDomainVerified: ?bool = null };
 pub const Statistic = struct { statisticName: []const u8, value: f64 };
 pub const GalleryExtension = struct {
@@ -104,17 +124,19 @@ pub const GalleryExtension = struct {
     /// Choose the newest compatible release (or prerelease when requested).
     /// An explicit version never silently falls back to a different version.
     pub fn selectVersion(self: GalleryExtension, exact: ?[]const u8, prefer_prerelease: bool) ?Version {
+        return self.selectVersionForTarget(exact, prefer_prerelease, currentTargetPlatform());
+    }
+
+    pub fn selectVersionForTarget(self: GalleryExtension, exact: ?[]const u8, prefer_prerelease: bool, target: []const u8) ?Version {
         var best: ?Version = null;
         for (self.versions) |version| {
-            if (!version.isCompatible()) continue;
+            if (!version.isCompatibleWithTargetPlatform(target)) continue;
             if (version.asset("Microsoft.VisualStudio.Services.VSIXPackage") == null) continue;
             if (exact) |value| {
                 if (!std.mem.eql(u8, value, version.version)) continue;
             } else if (!prefer_prerelease and version.isPreRelease()) continue;
             if (best) |previous| {
-                const current = std.SemanticVersion.parse(version.version) catch continue;
-                const old = std.SemanticVersion.parse(previous.version) catch continue;
-                if (current.order(old) != .gt) continue;
+                if (!isPreferredVersion(version, previous, target)) continue;
             }
             best = version;
         }
@@ -129,9 +151,7 @@ pub const GalleryExtension = struct {
             if (!version.isCompatible() or version.isPreRelease() != prerelease) continue;
             if (version.asset("Microsoft.VisualStudio.Services.VSIXPackage") == null) continue;
             if (best) |previous| {
-                const current = std.SemanticVersion.parse(version.version) catch continue;
-                const old = std.SemanticVersion.parse(previous.version) catch continue;
-                if (current.order(old) != .gt) continue;
+                if (!isPreferredVersion(version, previous, currentTargetPlatform())) continue;
             }
             best = version;
         }
@@ -181,6 +201,7 @@ const OpenVsxFiles = struct {
     changelog: ?[]const u8 = null,
     icon: ?[]const u8 = null,
     license: ?[]const u8 = null,
+    sha256: ?[]const u8 = null,
 };
 const OpenVsxEngines = struct { vscode: ?[]const u8 = null };
 const OpenVsxVersion = struct {
@@ -196,6 +217,7 @@ const OpenVsxVersion = struct {
     preRelease: bool = false,
     engines: OpenVsxEngines = .{},
     categories: ?[]const []const u8 = null,
+    license: ?[]const u8 = null,
     downloadCount: ?f64 = null,
     averageRating: ?f64 = null,
     reviewCount: ?f64 = null,
@@ -236,11 +258,13 @@ const OpenVsxExact = struct {
             .{ .kind = "Microsoft.VisualStudio.Services.Content.Changelog", .value = item.files.changelog },
             .{ .kind = "Microsoft.VisualStudio.Services.Icons.Default", .value = item.files.icon },
             .{ .kind = "Microsoft.VisualStudio.Services.Content.License", .value = item.files.license },
+            .{ .kind = "OpenVSX.SHA256", .value = item.files.sha256 },
         }) |asset| if (asset.value) |url| {
             if (std.mem.startsWith(u8, url, "https://")) try files.append(allocator, .{ .assetType = asset.kind, .source = url });
         };
         var properties: std.ArrayList(Property) = .empty;
         try properties.append(allocator, .{ .key = "Microsoft.VisualStudio.Code.Engine", .value = engine });
+        if (item.license) |license| try properties.append(allocator, .{ .key = "OpenVSX.License", .value = license });
         if (item.preRelease) try properties.append(allocator, .{ .key = "Microsoft.VisualStudio.Code.PreRelease", .value = "true" });
         try self.versions.append(allocator, .{ .version = item.version, .targetPlatform = item.targetPlatform, .lastUpdated = item.timestamp, .files = files.items, .properties = properties.items });
         if (self.current == null) {
@@ -489,12 +513,27 @@ pub const ExtensionGalleryService = struct {
 /// Fetch a gallery asset using the same network boundary as query. Caller owns
 /// the bytes; missing assets are reported rather than synthesized.
 pub fn getAsset(allocator: Allocator, io: std.Io, url: []const u8) ![]u8 {
+    return getAssetWithLimit(allocator, io, url, null);
+}
+
+/// Use the same archive size boundary as local VSIX installation, not the
+/// generic metadata/README response cap. Upstream streams the VSIX to disk;
+/// the current Zig installer consumes owned archive bytes.
+pub const max_vsix_bytes = 1024 * 1024 * 1024;
+
+pub fn downloadPackage(allocator: Allocator, io: std.Io, url: []const u8) ![]u8 {
+    return getAssetWithLimit(allocator, io, url, max_vsix_bytes);
+}
+
+fn getAssetWithLimit(allocator: Allocator, io: std.Io, url: []const u8, limit: ?usize) ![]u8 {
     var request = request_mod.RequestService.init(allocator, io);
     defer request.deinit();
-    var response = try request.request(.{ .url = url, .call_site = "extensionGalleryService.getAsset" });
-    defer response.deinit();
+    var response = try request.request(.{ .url = url, .call_site = "extensionGalleryService.getAsset", .response_body_limit = limit });
+    errdefer response.deinit();
     if (response.status_code != 200) return error.GalleryRequestFailed;
-    return allocator.dupe(u8, response.body.bytes);
+    // Transfer ownership instead of duplicating very large archives.
+    response.headers.deinit();
+    return response.body.bytes;
 }
 
 /// Date.parse boundary for the gallery's ISO 8601 timestamps. Fractions beyond

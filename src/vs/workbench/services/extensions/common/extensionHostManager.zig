@@ -9,6 +9,7 @@
 // the TUI thread and is the only place that dispatches RPC messages.
 const std = @import("std");
 const builtin = @import("builtin");
+pub const ProposalPolicy = @import("extensionsProposedApi.zig").Policy;
 const ipc = @import("../../../../base/parts/ipc/node/ipc.net.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
@@ -68,6 +69,7 @@ pub const ExtensionDescription = struct {
     is_builtin: bool = false,
     /// An extension loaded from a development/unpacked location.
     is_under_development: bool = false,
+    explicit_proposed_api: bool = false,
 
     pub fn deinit(self: *ExtensionDescription, allocator: Allocator) void {
         for (self.activation_events) |event| allocator.free(event);
@@ -83,6 +85,7 @@ pub const Options = struct {
     /// host/dist/extensionHost.mjs
     host_script: []const u8,
     extensions: []const *const ExtensionDescription,
+    proposal_policy: ProposalPolicy = .{},
     workspace_path: ?[]const u8 = null,
     workspace_data: ?std.json.Value = null,
     workspace_name: []const u8 = "workspace",
@@ -656,11 +659,12 @@ pub fn extensionIdentifierJson(arena: Allocator, identifier: []const u8) !std.js
 }
 
 /// Common IExtensionDescription shape used by both initial data and deltas.
-pub fn extensionDescriptionJson(arena: Allocator, extension: *const ExtensionDescription) !std.json.Value {
+pub fn extensionDescriptionJson(arena: Allocator, extension: *const ExtensionDescription, policy: ProposalPolicy) !std.json.Value {
     var description = switch (extension.manifest) {
         .object => |object| try object.clone(arena),
         else => return error.InvalidManifest,
     };
+    try policy.update(arena, &description, extension.identifier, extension.is_builtin, extension.explicit_proposed_api);
     try description.put(arena, "id", .{ .string = try arena.dupe(u8, extension.identifier) });
     try description.put(arena, "identifier", try extensionIdentifierJson(arena, extension.identifier));
     try description.put(arena, "extensionLocation", try fileUri(arena, extension.path));
@@ -678,13 +682,17 @@ pub fn extensionDescriptionJson(arena: Allocator, extension: *const ExtensionDes
 /// ExtensionHostManager.deltaExtensions: all extensions and the local host's
 /// assigned extensions change together in the single-host terminal topology.
 pub fn buildExtensionsDelta(arena: Allocator, version: u32, remove: []const []const u8, add: []const *const ExtensionDescription) !std.json.Value {
+    return buildExtensionsDeltaWithPolicy(arena, version, remove, add, .{});
+}
+
+pub fn buildExtensionsDeltaWithPolicy(arena: Allocator, version: u32, remove: []const []const u8, add: []const *const ExtensionDescription, policy: ProposalPolicy) !std.json.Value {
     var to_remove = std.json.Array.init(arena);
     for (remove) |identifier| try to_remove.append(try extensionIdentifierJson(arena, identifier));
     var to_add = std.json.Array.init(arena);
     var my_to_add = std.json.Array.init(arena);
     var activation_events: std.json.ObjectMap = .empty;
     for (add) |extension| {
-        const value = try extensionDescriptionJson(arena, extension);
+        const value = try extensionDescriptionJson(arena, extension, policy);
         try to_add.append(value);
         try my_to_add.append(value.object.get("identifier").?);
         try activation_events.put(arena, extension.identifier, value.object.get("activationEvents").?);
@@ -752,7 +760,7 @@ pub fn buildInitData(
     var my_extensions = std.json.Array.init(arena);
 
     for (options.extensions) |extension| {
-        const description = try extensionDescriptionJson(arena, extension);
+        const description = try extensionDescriptionJson(arena, extension, options.proposal_policy);
         try all_extensions.append(description);
         try activation_map.put(arena, try arena.dupe(u8, extension.identifier), description.object.get("activationEvents").?);
         try my_extensions.append(description.object.get("identifier").?);
@@ -802,8 +810,9 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
     defer allocator.free(text);
     const sanitized = try @import("../../../../platform/configuration/common/configurationModels.zig").stripJsonc(allocator, text);
     defer allocator.free(sanitized);
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, sanitized, .{ .allocate = .alloc_always });
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, sanitized, .{ .allocate = .alloc_always });
     errdefer parsed.deinit();
+    try @import("../../../../platform/extensionManagement/common/extensionNls.zig").localizeDefaultManifest(parsed.arena.allocator(), io, extension_path, &parsed.value);
     const value = parsed.value;
 
     const object = switch (value) {
@@ -839,6 +848,15 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
                     if (id == .string) try appendActivation(&events, "onAuthenticationRequest:", id.string);
                 };
             }
+            if (points.object.get("terminal")) |terminal| {
+                if (terminal == .object) if (terminal.object.get("profiles")) |profiles| {
+                    if (profiles == .array) for (profiles.array.items) |profile| {
+                        if (profile != .object) continue;
+                        const id = profile.object.get("id") orelse continue;
+                        if (id == .string) try appendActivation(&events, "onTerminalProfile:", id.string);
+                    };
+                };
+            }
             if (points.object.get("commands")) |commands| {
                 if (commands == .array) for (commands.array.items) |command| {
                     if (command != .object) continue;
@@ -871,4 +889,14 @@ test "activation events include implicit commands without eager activation" {
         if (std.mem.eql(u8, event, "onCommand:editor.emmet.action.wrapWithAbbreviation")) command = true;
     }
     try std.testing.expect(language and command);
+}
+
+test "activation events include implicit terminal profiles" {
+    const a = std.testing.allocator;
+    var description = try readExtensionDescription(a, std.testing.io, "host/test-fixtures/terminal-api");
+    defer description.deinit(a);
+    for (description.activation_events) |event| {
+        if (std.mem.eql(u8, event, "onTerminalProfile:fixture.profile")) return;
+    }
+    return error.MissingTerminalProfileActivation;
 }

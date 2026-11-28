@@ -200,11 +200,13 @@ pub const ReferencesModel = struct {
 fn compareLocations(a: LocationLink, b: LocationLink) isize {
     const uri_order = std.mem.order(u8, a.uri, b.uri);
     if (uri_order != .eq) return if (uri_order == .lt) -1 else 1;
-    return range_mod.compareRangesUsingStarts(&a.range, &b.range);
+    const a_range = a.range_utf16 orelse a.range;
+    const b_range = b.range_utf16 orelse b.range;
+    return range_mod.compareRangesUsingStarts(&a_range, &b_range);
 }
 
 fn sameLocation(a: LocationLink, b: LocationLink) bool {
-    return std.mem.eql(u8, a.uri, b.uri) and range_mod.compareRangesUsingStarts(&a.range, &b.range) == 0;
+    return compareLocations(a, b) == 0;
 }
 
 fn distanceTo(line: usize, column: usize, position: Position) usize {

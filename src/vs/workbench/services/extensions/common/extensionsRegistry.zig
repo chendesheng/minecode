@@ -97,10 +97,7 @@ pub const Registry = struct {
     }
 
     pub fn grammarForLanguage(self: *const Registry, id: []const u8) ?Grammar {
-        for (self.grammars) |item| {
-            if (std.mem.eql(u8, item.language, id)) return item;
-        }
-        return null;
+        return scopes.forLanguage(self.grammars, id);
     }
 
     pub fn theme(self: *const Registry, id: []const u8) ?Theme {

@@ -185,6 +185,16 @@ const RegistryChange = @import("../../../../base/common/event.zig").Emitter(usiz
 /// Terminal adapter of SymbolNavigationAction.runEditorCommand. The native
 /// picker is used instead of the browser peek widget; resource opening is
 /// delegated to the window's code editor service boundary.
+/// Arguments of upstream editor.action.goToLocations and its peek alias.
+pub const GenericLocationsArgs = struct {
+    resource: []const u8,
+    position: Position, // UTF-16 at the extension API boundary
+    locations: []const LocationLink,
+    multiple: enum { peek, goto, goto_and_peek } = .peek,
+    no_results_message: ?[]const u8 = null,
+    open_in_peek: bool = false,
+};
+
 pub const SymbolNavigationActionHost = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
@@ -233,6 +243,62 @@ pub const SymbolNavigationActionHost = struct {
                 }
             }.run,
         };
+    }
+
+    pub fn genericActions(self: *SymbolNavigationActionHost) [3]platform_actions.Action2 {
+        return .{ self.genericAction("editor.action.goToLocations", false), self.genericAction("editor.action.peekLocations", true), self.genericAction("editor.action.showReferences", true) };
+    }
+
+    fn genericAction(self: *SymbolNavigationActionHost, comptime id: []const u8, comptime peek: bool) platform_actions.Action2 {
+        return .{
+            .command = .{ .id = id, .title = if (peek) "Peek Locations" else "Go to Locations" },
+            .context = self,
+            .run_fn = struct {
+                fn run(_: *anyopaque, _: ServicesAccessor) !void {
+                    return error.InvalidArgument;
+                }
+            }.run,
+            .run_with_argument_fn = struct {
+                fn run(context: *anyopaque, _: ServicesAccessor, argument: @import("../../../../platform/commands/common/commands.zig").CommandArgument) !void {
+                    const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
+                    var args = (argument.as(GenericLocationsArgs) orelse return error.InvalidArgument).*;
+                    if (peek) args.open_in_peek = true;
+                    try owner.showLocations(args);
+                }
+            }.run,
+        };
+    }
+
+    fn showLocations(self: *SymbolNavigationActionHost, args: GenericLocationsArgs) !void {
+        self.cancelNavigation();
+        if (self.quick_input.isVisible()) self.quick_input.hide();
+        self.pending_references = null;
+        _ = self.arena.reset(.retain_capacity);
+        const arena = self.arena.allocator();
+        const Range = @import("../../../common/core/range.zig").Range;
+        const start = Range.fromPositions(args.position, args.position);
+        try self.host.open_link(self.host.context, .{ .uri = args.resource, .range = start, .target_selection_range = start, .range_utf16 = start, .target_selection_range_utf16 = start });
+        const editor = self.host.active_editor(self.host.context) orelse return error.EditorUnavailable;
+        const current_uri = try std_uri.resourceKey(arena, editor.model.uri());
+        if (!std.mem.eql(u8, current_uri, args.resource)) return error.EditorUnavailable;
+        if (args.locations.len == 0) {
+            if (args.no_results_message) |message| editor.setMessage("{s}", .{message});
+            return;
+        }
+        const links = try arena.dupe(LocationLink, args.locations);
+        for (links) |*link| link.uri = try arena.dupe(u8, link.uri);
+        const descriptor: ActionDescriptor = .{ .kind = .references, .id = "editor.action.goToLocation", .label = "Go to Any Symbol", .title = "Locations", .no_result_template = "No results for '{s}'", .no_result_generic = "No results", .always_show_list = args.open_in_peek };
+        if (!args.open_in_peek and args.multiple != .peek) {
+            const references = try arena.create(ReferencesModel);
+            references.* = try ReferencesModel.init(arena, links, descriptor.title);
+            if (references.references.len == 0) return;
+            try self.navigateToReference(&references.references[0]);
+            if (args.multiple == .goto or references.references.len < 2) return;
+            self.pending_references = references;
+            try self.showReferencePicker(self.host.active_editor(self.host.context) orelse editor, references, &descriptor);
+            return;
+        }
+        _ = try self.showNavigationResult(editor, &descriptor, editor.modelCursorPosition(), links);
     }
 
     pub fn runEditorCommand(self: *SymbolNavigationActionHost, action: *const ActionDescriptor) !bool {

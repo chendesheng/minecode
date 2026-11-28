@@ -24,6 +24,7 @@ pub const OpenOptions = struct {
     /// actual model resolves, not at the caller or against a different model.
     selection_utf16: ?@import("../../../../editor/common/core/position.zig").Position = null,
     selection_model: ?@import("../../../../editor/common/core/range.zig").Range = null,
+    selection_range_utf16: ?@import("../../../../editor/common/core/range.zig").Range = null,
     on_text_editor_opened: ?*const fn (*@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor) void = null,
 };
 
@@ -46,6 +47,7 @@ pub const IEditorService = struct {
     active_editor_pane_fn: *const fn (*anyopaque) ?editor.IVisibleEditorPane,
     active_editor_fn: *const fn (*anyopaque) ?*EditorInput,
     open_editor_fn: *const fn (*anyopaque, []const u8, OpenOptions) anyerror!void,
+    save_all_fn: ?*const fn (*anyopaque, *@import("../../../../base/common/windowDispatch.zig").Queue, bool) anyerror!bool = null,
     open_text_resource_fn: ?*const fn (*anyopaque, *@import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput, EditorTarget) anyerror!void = null,
     request_open_resource_uri_fn: ?*const fn (*anyopaque, std.Uri, []const u8) anyerror!void = null,
     open_multi_diff_source_fn: ?*const fn (*anyopaque, []const u8, []const u8) anyerror!void = null,
@@ -58,6 +60,11 @@ pub const IEditorService = struct {
     on_did_active_editor_change: *Emitter(?*EditorInput),
     on_did_visible_editors_change: *Emitter(void),
     on_did_close_editor: *Emitter(IEditorCloseEvent),
+
+    pub fn saveAll(self: IEditorService, window: *@import("../../../../base/common/windowDispatch.zig").Queue, include_untitled: bool) !bool {
+        const save = self.save_all_fn orelse return error.SaveUnsupported;
+        return save(self.context, window, include_untitled);
+    }
 
     pub fn openEditor(self: IEditorService, resource: []const u8, options: OpenOptions) !void {
         try self.open_editor_fn(self.context, resource, options);

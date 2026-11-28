@@ -18,13 +18,87 @@ pub const PickResultHandler = *const fn (*anyopaque, ?*const Item) anyerror!void
 
 pub const InputResultHandler = *const fn (*anyopaque, ?[]const u8) anyerror!void;
 
+pub const ValueSelection = struct { start: usize, end: usize };
+
+/// A session models upstream IQuickInput's visible controller. The owner
+/// retains borrowed item and string storage until hide or replacement.
+pub const Button = struct { handle: i64, tooltip: []const u8 = "", checked: ?bool = null, glyph: u21 = '⋯' };
+
+pub const SessionOptions = struct {
+    items: []const QuickPickItem = &.{},
+    buttons: []const Button = &.{},
+    placeholder: []const u8 = "",
+    title: []const u8 = "",
+    prompt: []const u8 = "",
+    validation_message: []const u8 = "",
+    value: []const u8 = "",
+    value_selection: ?ValueSelection = null,
+    active_id: ?[]const u8 = null,
+    selected_ids: []const []const u8 = &.{},
+    free_input: bool = false,
+    can_select_many: bool = false,
+    match_on_description: bool = false,
+    match_on_detail: bool = false,
+    sort_by_label: bool = false,
+    password: bool = false,
+    enabled: bool = true,
+    busy: bool = false,
+    ignore_focus_out: bool = false,
+};
+
+pub const SessionUpdate = struct {
+    items: ?[]const QuickPickItem = null,
+    buttons: ?[]const Button = null,
+    placeholder: ?[]const u8 = null,
+    title: ?[]const u8 = null,
+    prompt: ?[]const u8 = null,
+    validation_message: ?[]const u8 = null,
+    value: ?[]const u8 = null,
+    value_selection: ?ValueSelection = null,
+    active_id: ?[]const u8 = null,
+    selected_ids: ?[]const []const u8 = null,
+    can_select_many: ?bool = null,
+    match_on_description: ?bool = null,
+    match_on_detail: ?bool = null,
+    sort_by_label: ?bool = null,
+    password: ?bool = null,
+    enabled: ?bool = null,
+    busy: ?bool = null,
+    ignore_focus_out: ?bool = null,
+};
+
+pub const SessionCallbacks = struct {
+    context: *anyopaque,
+    on_accept: *const fn (*anyopaque, []const u8, []const []const u8) void,
+    on_hide: *const fn (*anyopaque) void,
+    on_value: ?*const fn (*anyopaque, []const u8) void = null,
+    on_active: ?*const fn (*anyopaque, ?[]const u8) void = null,
+    on_selection: ?*const fn (*anyopaque, []const []const u8) void = null,
+    on_button: ?*const fn (*anyopaque, ?[]const u8, Button) void = null,
+};
+
 pub const IQuickInputService = struct {
     quick_access: @import("quickAccess.zig").IQuickAccessController,
     context: *anyopaque,
     pick_fn: *const fn (*anyopaque, []const QuickPickItem, IPickOptions, PickResultHandler, *anyopaque) anyerror!void,
     input_fn: *const fn (*anyopaque, []const u8, InputResultHandler, *anyopaque) anyerror!void,
+    show_session_fn: *const fn (*anyopaque, SessionOptions, SessionCallbacks) anyerror!void,
+    update_session_fn: *const fn (*anyopaque, *anyopaque, SessionUpdate) anyerror!bool,
+    hide_session_fn: *const fn (*anyopaque, *anyopaque) void,
     on_show: *@import("../../../base/common/event.zig").Emitter(void),
     on_hide: *@import("../../../base/common/event.zig").Emitter(void),
+
+    pub fn showSession(self: IQuickInputService, options: SessionOptions, callbacks: SessionCallbacks) !void {
+        try self.show_session_fn(self.context, options, callbacks);
+    }
+
+    pub fn updateSession(self: IQuickInputService, owner: *anyopaque, update: SessionUpdate) !bool {
+        return self.update_session_fn(self.context, owner, update);
+    }
+
+    pub fn hideSession(self: IQuickInputService, owner: *anyopaque) void {
+        self.hide_session_fn(self.context, owner);
+    }
 
     pub fn input(self: IQuickInputService, placeholder: []const u8, handler: InputResultHandler, context: *anyopaque) !void {
         try self.input_fn(self.context, placeholder, handler, context);
@@ -47,12 +121,14 @@ pub const ItemAction = enum { open_side, configure_keybinding, remove_history };
 
 pub const Item = struct {
     actions: []const ItemAction = &.{},
+    buttons: []const Button = &.{},
     file_icon: bool = false,
     keycaps: []const []const u8 = &.{},
     id: []const u8 = "",
     label: []const u8,
     description: []const u8 = "",
     detail: []const u8 = "",
+    always_show: bool = false,
     highlights: Highlights = .{},
     /// Runs when the item is accepted. The picker hides before this is called.
     accept_context: ?*anyopaque = null,

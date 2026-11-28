@@ -35,12 +35,16 @@ pub const Position = layout_mod.Position;
 pub const Badge = pane.Badge;
 
 const Part = @import("../../part.zig").Part;
+const ViewPaneContainer = @import("../views/viewPaneContainer.zig").ViewPaneContainer;
+const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 
 pub const PanelPart = struct {
     base: Part,
     allocator: Allocator,
     pane: pane.PaneCompositePart,
     visible: bool = false,
+    focused: bool = false,
+    view_pane_containers: std.StringHashMapUnmanaged(ContainerRegistration) = .empty,
     /// Terminal cells. Upstream stores pixels in the layout service.
     size: usize = 10,
     position: Position = .bottom,
@@ -63,6 +67,8 @@ pub const PanelPart = struct {
     /// Last painted title grid; unchanged chrome is blitted instead of being
     /// cleared and laid out again on every editor frame.
     title_signature: ?u64 = null,
+
+    const ContainerRegistration = struct { container: *ViewPaneContainer, title_listener: SignalSubscription, hide_if_empty: bool };
 
     pub const TitleNode = struct {
         id: []const u8,
@@ -91,6 +97,9 @@ pub const PanelPart = struct {
     }
 
     pub fn deinit(self: *PanelPart) void {
+        var registrations = self.view_pane_containers.valueIterator();
+        while (registrations.next()) |entry| entry.title_listener.dispose();
+        self.view_pane_containers.deinit(self.allocator);
         self.base.deinit();
         if (self.title_surface) |*surface| surface.deinit();
         self.title_surface = null;
@@ -173,9 +182,58 @@ pub const PanelPart = struct {
         };
     }
 
+    /// ViewPaneContainers registered by contributions to the panel use the
+    /// same visibility and focus lifecycle as sidebar containers.
+    pub fn registerViewPaneContainer(self: *PanelPart, container: *ViewPaneContainer, hide_if_empty: bool) !void {
+        const listener = try container.on_title_area_update.listenSignal(self, onContributedContainerChanged);
+        errdefer listener.dispose();
+        try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, .{ .container = container, .title_listener = listener, .hide_if_empty = hide_if_empty });
+        errdefer _ = self.view_pane_containers.remove(container.model.container.id);
+        container.setVisible(self.visible and self.pane.active_id != null and std.mem.eql(u8, self.pane.active_id.?, container.model.container.id));
+        try self.onContributedContainerChanged();
+    }
+
+    fn onContributedContainerChanged(self: *PanelPart) !void {
+        var registrations = self.view_pane_containers.iterator();
+        while (registrations.next()) |entry| {
+            const registration = entry.value_ptr;
+            if (!registration.hide_if_empty) continue;
+            const active = self.pane.active_id != null and std.mem.eql(u8, self.pane.active_id.?, entry.key_ptr.*);
+            const has_views = for (registration.container.model.views.items) |view| {
+                if (view.available and view.in_container and view.visible) break true;
+            } else false;
+            _ = try self.pane.setPaneCompositeVisible(entry.key_ptr.*, active or has_views);
+        }
+        try self.onTitleMenuChanged();
+    }
+
+    pub fn unregisterViewPaneContainer(self: *PanelPart, container: *ViewPaneContainer) void {
+        container.setVisible(false);
+        container.setFocused(false);
+        if (self.view_pane_containers.fetchRemove(container.model.container.id)) |entry| entry.value.title_listener.dispose();
+        self.onTitleMenuChanged() catch {};
+    }
+
+    pub fn getViewPaneContainer(self: *const PanelPart, id: []const u8) ?*ViewPaneContainer {
+        return if (self.view_pane_containers.get(id)) |entry| entry.container else null;
+    }
+
+    pub fn activeViewPaneContainer(self: *const PanelPart) ?*ViewPaneContainer {
+        return self.getViewPaneContainer(self.pane.active_id orelse return null);
+    }
+
+    pub fn setFocused(self: *PanelPart, focused: bool) void {
+        self.focused = focused;
+        if (self.activeViewPaneContainer()) |container| container.setFocused(focused and self.visible);
+    }
+
     pub fn setVisible(self: *PanelPart, visible: bool) !void {
         if (self.visible == visible) return;
         self.visible = visible;
+        if (self.activeViewPaneContainer()) |container| {
+            container.setVisible(visible);
+            container.setFocused(self.focused and visible);
+        }
         try self.base.setVisible(visible);
         try self.on_did_change.fire({});
     }
@@ -235,11 +293,22 @@ pub const PanelPart = struct {
     }
 
     pub fn openPaneCompositeWithFocus(self: *PanelPart, id: []const u8, focus: bool) !bool {
+        if (self.pane.getPaneComposite(id) == null) return false;
+        if (self.pane.active_id != null and !std.mem.eql(u8, self.pane.active_id.?, id)) {
+            if (self.activeViewPaneContainer()) |container| {
+                container.setFocused(false);
+                container.setVisible(false);
+            }
+        }
         const opened = try self.pane.openPaneComposite(id, focus);
         if (opened == null) return false;
         if (!self.visible) {
             self.visible = true;
             try self.base.setVisible(true);
+        }
+        if (self.activeViewPaneContainer()) |container| {
+            container.setVisible(true);
+            container.setFocused(self.focused);
         }
         try self.on_did_change.fire({});
         return true;
@@ -250,6 +319,10 @@ pub const PanelPart = struct {
     }
 
     pub fn hideActivePaneComposite(self: *PanelPart) !void {
+        if (self.activeViewPaneContainer()) |container| {
+            container.setFocused(false);
+            container.setVisible(false);
+        }
         try self.pane.hideActivePaneComposite();
         if (self.visible) {
             self.visible = false;

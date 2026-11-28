@@ -23,6 +23,22 @@ pub const QuickPick = struct {
     allocator: Allocator,
     value: std.array_list.Managed(u8),
     placeholder: []const u8 = "",
+    title: []const u8 = "",
+    buttons: []const quick_input.Button = &.{},
+    on_button_context: ?*anyopaque = null,
+    on_button: ?*const fn (*anyopaque, ?[]const u8, quick_input.Button) void = null,
+    prompt: []const u8 = "",
+    validation_message: []const u8 = "",
+    enabled: bool = true,
+    password: bool = false,
+    ignore_focus_out: bool = false,
+    can_select_many: bool = false,
+    checked_ids: std.array_list.Managed([]u8),
+    value_selection: ?quick_input.ValueSelection = null,
+    on_active_context: ?*anyopaque = null,
+    on_active: ?*const fn (*anyopaque) void = null,
+    on_selection_context: ?*anyopaque = null,
+    on_selection: ?*const fn (*anyopaque) void = null,
     items: std.array_list.Managed(QuickPickItem),
     /// Visible rows exclude inline group separators. Values index the provider items.
     rows: std.array_list.Managed(usize),
@@ -50,10 +66,13 @@ pub const QuickPick = struct {
             .value = std.array_list.Managed(u8).init(allocator),
             .items = std.array_list.Managed(QuickPickItem).init(allocator),
             .rows = std.array_list.Managed(usize).init(allocator),
+            .checked_ids = std.array_list.Managed([]u8).init(allocator),
         };
     }
 
     pub fn deinit(self: *QuickPick) void {
+        self.clearChecked();
+        self.checked_ids.deinit();
         self.rows.deinit();
         self.items.deinit();
         self.value.deinit();
@@ -69,13 +88,86 @@ pub const QuickPick = struct {
         self.busy = false;
         self.item_activation = .first;
         self.placeholder = "";
+        self.title = "";
+        self.buttons = &.{};
+        self.prompt = "";
+        self.validation_message = "";
+        self.enabled = true;
+        self.password = false;
+        self.ignore_focus_out = false;
+        self.can_select_many = false;
+        self.value_selection = null;
+        self.clearChecked();
     }
 
     pub fn setValue(self: *QuickPick, value: []const u8) !void {
         if (std.mem.eql(u8, self.value.items, value)) return;
         self.value.clearRetainingCapacity();
         try self.value.appendSlice(value);
+        self.value_selection = null;
         if (self.on_change) |callback| callback(self.on_change_context.?);
+    }
+
+    fn clearChecked(self: *QuickPick) void {
+        for (self.checked_ids.items) |id| self.allocator.free(id);
+        self.checked_ids.clearRetainingCapacity();
+    }
+
+    pub fn isChecked(self: *const QuickPick, id: []const u8) bool {
+        for (self.checked_ids.items) |checked| if (std.mem.eql(u8, id, checked)) return true;
+        return false;
+    }
+
+    pub fn setCheckedIds(self: *QuickPick, ids: []const []const u8) !void {
+        var next: std.array_list.Managed([]u8) = .init(self.allocator);
+        errdefer {
+            for (next.items) |id| self.allocator.free(id);
+            next.deinit();
+        }
+        for (ids) |id| {
+            if (id.len == 0) continue;
+            if (for (next.items) |existing| {
+                if (std.mem.eql(u8, id, existing)) break true;
+            } else false) continue;
+            const owned = try self.allocator.dupe(u8, id);
+            errdefer self.allocator.free(owned);
+            try next.append(owned);
+        }
+        self.clearChecked();
+        self.checked_ids.deinit();
+        self.checked_ids = next;
+        self.notifySelection();
+    }
+
+    pub fn toggleActiveChecked(self: *QuickPick) !void {
+        if (!self.can_select_many or !self.enabled) return;
+        const item = self.activeItem() orelse return;
+        for (self.checked_ids.items, 0..) |id, index| {
+            if (std.mem.eql(u8, id, item.id)) {
+                self.allocator.free(self.checked_ids.orderedRemove(index));
+                self.notifySelection();
+                return;
+            }
+        }
+        const owned = try self.allocator.dupe(u8, item.id);
+        errdefer self.allocator.free(owned);
+        try self.checked_ids.append(owned);
+        self.notifySelection();
+    }
+
+    pub fn notifyActive(self: *QuickPick) void {
+        if (self.on_active) |callback| callback(self.on_active_context.?);
+    }
+
+    pub fn notifySelection(self: *QuickPick) void {
+        if (self.on_selection) |callback| callback(self.on_selection_context.?);
+    }
+
+    pub fn triggerButton(self: *QuickPick, id: ?[]const u8, button: quick_input.Button) void {
+        if (!self.enabled) return;
+        var triggered = button;
+        if (button.checked) |checked| triggered.checked = !checked;
+        if (self.on_button) |callback| callback(self.on_button_context.?, id, triggered);
     }
 
     pub fn setPlaceholder(self: *QuickPick, placeholder: []const u8) void {
@@ -108,6 +200,8 @@ pub const QuickPick = struct {
             .second => self.secondItemIndex(),
             .last => self.lastItemIndex(),
         };
+        self.selected_index = null;
+        self.notifyActive();
     }
 
     pub fn removeItem(self: *QuickPick, index: usize) void {
@@ -161,11 +255,13 @@ pub const QuickPick = struct {
     }
 
     pub fn setActiveIndex(self: *QuickPick, index: ?usize) void {
+        const previous = self.active_index;
         self.active_index = index;
         if (index) |value| {
-            if (value >= self.items.items.len) self.active_index = null;
+            if (value >= self.items.items.len or self.items.items[value] != .item) self.active_index = null;
             self.revealActive();
         }
+        if (previous != self.active_index) self.notifyActive();
     }
 
     pub fn focusNext(self: *QuickPick) void {
@@ -177,13 +273,12 @@ pub const QuickPick = struct {
     }
 
     pub fn focusFirst(self: *QuickPick) void {
-        self.active_index = self.firstItemIndex();
+        self.setActiveIndex(self.firstItemIndex());
         self.scroll_top = 0;
     }
 
     pub fn focusLast(self: *QuickPick) void {
-        self.active_index = self.lastItemIndex();
-        self.revealActive();
+        self.setActiveIndex(self.lastItemIndex());
     }
 
     pub fn focusNextPage(self: *QuickPick) void {
@@ -195,7 +290,9 @@ pub const QuickPick = struct {
     }
 
     pub fn accept(self: *QuickPick) void {
+        if (!self.enabled) return;
         self.selected_index = self.active_index;
+        if (!self.can_select_many) self.notifySelection();
         if (self.on_accept) |callback| callback(self.on_accept_context.?);
     }
 

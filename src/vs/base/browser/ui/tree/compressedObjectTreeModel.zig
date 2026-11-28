@@ -390,7 +390,10 @@ pub fn CompressedObjectTreeModel(comptime T: type) type {
             }
             var inserted = std.AutoHashMap(T, void).init(self.allocator);
             defer inserted.deinit();
-            try self.setModelChildren(null, elements.items, 0, &inserted);
+            // Upstream uses diffDepth: Infinity for root updates because
+            // compression and refreshed lazy branches can change descendants
+            // even when the root identities remain identical.
+            try self.setModelChildren(null, elements.items, std.math.maxInt(usize), &inserted);
         }
 
         /// Applies a recompressed branch to the object model. If the compressed

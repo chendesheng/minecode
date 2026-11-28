@@ -31,20 +31,20 @@ test "Run Task activates its type, requests contributed tasks and runs the selec
             try std.testing.expectEqual(@as(usize, 1), self.activations);
             try std.testing.expect(valid_types.object.get("build").?.bool);
             const tasks = try std.json.parseFromSliceLeaky(std.json.Value, arena,
-                \\[{"name":"Compile","execution":{"process":"zig","args":["build"],"options":{"cwd":"/example"}}}]
+                \\[{"name":"Compile","definition":{"type":"build"},"source":{"extensionId":"test.tasks","label":"build","scope":2},"execution":{"process":"zig","args":["build"],"options":{"cwd":"/example"}}}]
             , .{});
             return tasks.array.items;
         }
-        fn run(context: *anyopaque, name: []const u8, executable: []const u8, args: []const []const u8, cwd: ?[]const u8) !void {
+        fn run(context: *anyopaque, arena: std.mem.Allocator, task: std.json.Value) !?*@import("../../../terminal/browser/terminalInstance.zig").TerminalInstance {
             const self: *@This() = @ptrCast(@alignCast(context));
-            try std.testing.expectEqualStrings("Compile", name);
-            try std.testing.expectEqualStrings("/usr/bin/env", executable);
-            try std.testing.expectEqual(@as(usize, 3), args.len);
-            try std.testing.expectEqualStrings("--", args[0]);
-            try std.testing.expectEqualStrings("zig", args[1]);
-            try std.testing.expectEqualStrings("build", args[2]);
-            try std.testing.expectEqualStrings("/example", cwd.?);
+            const config = try @import("../../browser/terminalTaskSystem.zig").launchConfig(arena, task, "/bin/bash");
+            try std.testing.expectEqualStrings("Compile", config.name.?);
+            try std.testing.expectEqualStrings("zig", config.shell.?);
+            try std.testing.expectEqual(@as(usize, 1), config.args.?.len);
+            try std.testing.expectEqualStrings("build", config.args.?[0]);
+            try std.testing.expectEqualStrings("/example", config.cwd.?);
             self.ran = true;
+            return null;
         }
         fn changed(_: void, self: *@This()) !void {
             self.changes += 1;

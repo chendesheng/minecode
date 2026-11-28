@@ -47,6 +47,7 @@ pub const CodeLensContribution = struct {
     contribution_registered: bool = false,
     pending_picker: ?struct { service: quick_input.IQuickInputService, line: usize } = null,
     active_picker: ?*PickSession = null,
+    pending_picked_command: ?struct { line: usize, title: []u8 } = null,
     registry_listener: ?usize = null,
     content_listener: ?usize = null,
     language_listener: ?usize = null,
@@ -77,7 +78,7 @@ pub const CodeLensContribution = struct {
         allocator: Allocator,
         arena: std.heap.ArenaAllocator,
         line: usize,
-        model: *model_mod.CodeLensModel,
+        model: ?*model_mod.CodeLensModel,
 
         fn dispose(self: *PickSession) void {
             self.arena.deinit();
@@ -90,21 +91,24 @@ pub const CodeLensContribution = struct {
             const owner = self.owner orelse return;
             if (owner.active_picker == self) owner.active_picker = null;
             const selected_item = item orelse return;
-            const model = owner.model orelse return;
-            if (model == self.model) {
+            // Upstream only reselects from the current model if the model
+            // that supplied the pick is disposed. Its command and cache are
+            // still valid during a refresh's unresolved replacement.
+            if (self.model) |model| {
                 const index = std.fmt.parseInt(usize, selected_item.id, 10) catch return;
                 if (index >= model.lenses.items.len) return;
                 const command = model.lenses.items[index].symbol.command orelse return;
                 if (command.id.len != 0) try owner.commands.execute(owner.commands.context, command);
                 return;
             }
-            for (model.lenses.items) |lens| {
-                if (lens.symbol.range.startLineNumber != self.line) continue;
-                const command = lens.symbol.command orelse continue;
-                if (command.id.len == 0 or !std.mem.eql(u8, command.title, selected_item.label)) continue;
-                try owner.commands.execute(owner.commands.context, command);
+            // getModel() upstream awaits both fetch and resolve before trying
+            // to locate the equivalent command on the replacement model.
+            if (owner.modelPending()) {
+                owner.clearPendingPickedCommand();
+                owner.pending_picked_command = .{ .line = self.line, .title = try owner.allocator.dupe(u8, selected_item.label) };
                 return;
             }
+            try owner.executeNamedLens(self.line, selected_item.label);
         }
     };
 
@@ -231,6 +235,7 @@ pub const CodeLensContribution = struct {
     fn localDispose(self: *CodeLensContribution) void {
         self.enabled = false;
         self.pending_picker = null;
+        self.clearPendingPickedCommand();
         self.fetch_task.schedule(null);
         self.resolve_task.schedule(null);
         self.cache_expiry.schedule(null);
@@ -250,14 +255,42 @@ pub const CodeLensContribution = struct {
             self.zones.changeViewZones(self, removeWidgets) catch {};
             anchor.restore(self.editor);
         }
-        if (self.model) |model| model.dispose();
+        if (self.model) |model| self.disposeModel(model);
         self.model = null;
         self.clearOldModels();
     }
 
+    fn disposeModel(self: *CodeLensContribution, model: *model_mod.CodeLensModel) void {
+        if (self.active_picker) |picker| if (picker.model == model) {
+            picker.model = null;
+        };
+        model.dispose();
+    }
+
     fn clearOldModels(self: *CodeLensContribution) void {
-        for (self.old_models.items) |model| model.dispose();
+        for (self.old_models.items) |model| self.disposeModel(model);
         self.old_models.clearRetainingCapacity();
+    }
+
+    fn clearPendingPickedCommand(self: *CodeLensContribution) void {
+        if (self.pending_picked_command) |pending| self.allocator.free(pending.title);
+        self.pending_picked_command = null;
+    }
+
+    fn executeNamedLens(self: *CodeLensContribution, line: usize, title: []const u8) !void {
+        const model = self.model orelse return;
+        for (model.lenses.items) |lens| {
+            if (lens.symbol.range.startLineNumber != line) continue;
+            const command = lens.symbol.command orelse continue;
+            if (command.id.len != 0 and std.mem.eql(u8, command.title, title)) {
+                try self.commands.execute(self.commands.context, command);
+                return;
+            }
+        }
+    }
+
+    fn modelPending(self: *CodeLensContribution) bool {
+        return self.pending_fetch != null or self.fetch_task.at != null or self.pending_resolves.items.len != 0 or self.resolve_task.at != null;
     }
 
     fn removeWidgets(self: *CodeLensContribution, accessor: browser.IViewZoneChangeAccessor) !void {
@@ -542,7 +575,7 @@ pub const CodeLensContribution = struct {
     pub fn showLensesInCurrentLine(self: *CodeLensContribution, service: quick_input.IQuickInputService) !void {
         if (!self.enabled) return;
         const line = self.editor.modelCursorPosition().lineNumber;
-        if (self.pending_fetch != null or self.fetch_task.at != null or self.pending_resolves.items.len != 0 or self.resolve_task.at != null) {
+        if (self.modelPending()) {
             self.pending_picker = .{ .service = service, .line = line };
             return;
         }
@@ -550,6 +583,12 @@ pub const CodeLensContribution = struct {
     }
 
     fn finishPendingPicker(self: *CodeLensContribution) void {
+        if (self.pending_picked_command) |pending_command| {
+            self.pending_picked_command = null;
+            defer self.allocator.free(pending_command.title);
+            self.executeNamedLens(pending_command.line, pending_command.title) catch {};
+            return;
+        }
         const pending = self.pending_picker orelse return;
         self.pending_picker = null;
         self.showOnLine(pending.service, pending.line) catch {};

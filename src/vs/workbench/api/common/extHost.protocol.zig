@@ -5,7 +5,6 @@
 // Pinned host: VS Code 1.147.0. The identifier order and the void/promise
 // split are part of the wire contract (docs/extensions.md §5.2).
 
-
 pub const pinned_version = "1.147.0";
 pub const main_context_count = 89;
 pub const ext_host_context_count = 82;
@@ -14,2981 +13,2976 @@ pub const max_nid: u8 = 171;
 pub const MethodKind = enum { notification, request };
 
 pub const Method = struct {
-	name: []const u8,
-	kind: MethodKind,
+    name: []const u8,
+    kind: MethodKind,
 };
 
 pub const ProxyIdentifier = struct {
-	key: []const u8,
-	sid: []const u8,
-	nid: u8,
+    key: []const u8,
+    sid: []const u8,
+    nid: u8,
 };
 
 pub const identifier_table = [_]?ProxyIdentifier{
-	null,
-	.{ .key = "MainThreadAuthentication", .sid = "MainThreadAuthentication", .nid = 1 },
-	.{ .key = "MainThreadBulkEdits", .sid = "MainThreadBulkEdits", .nid = 2 },
-	.{ .key = "MainThreadLanguageModels", .sid = "MainThreadLanguageModels", .nid = 3 },
-	.{ .key = "MainThreadEmbeddings", .sid = "MainThreadEmbeddings", .nid = 4 },
-	.{ .key = "MainThreadChatAgents2", .sid = "MainThreadChatAgents2", .nid = 5 },
-	.{ .key = "MainThreadCodeMapper", .sid = "MainThreadCodeMapper", .nid = 6 },
-	.{ .key = "MainThreadLanguageModelTools", .sid = "MainThreadChatSkills", .nid = 7 },
-	.{ .key = "MainThreadGitExtension", .sid = "MainThreadGitExtension", .nid = 8 },
-	.{ .key = "MainThreadClipboard", .sid = "MainThreadClipboard", .nid = 9 },
-	.{ .key = "MainThreadCommands", .sid = "MainThreadCommands", .nid = 10 },
-	.{ .key = "MainThreadComments", .sid = "MainThreadComments", .nid = 11 },
-	.{ .key = "MainThreadConfiguration", .sid = "MainThreadConfiguration", .nid = 12 },
-	.{ .key = "MainThreadConsole", .sid = "MainThreadConsole", .nid = 13 },
-	.{ .key = "MainThreadDebugService", .sid = "MainThreadDebugService", .nid = 14 },
-	.{ .key = "MainThreadDecorations", .sid = "MainThreadDecorations", .nid = 15 },
-	.{ .key = "MainThreadDiagnostics", .sid = "MainThreadDiagnostics", .nid = 16 },
-	.{ .key = "MainThreadDialogs", .sid = "MainThreadDiaglogs", .nid = 17 },
-	.{ .key = "MainThreadDocuments", .sid = "MainThreadDocuments", .nid = 18 },
-	.{ .key = "MainThreadDocumentContentProviders", .sid = "MainThreadDocumentContentProviders", .nid = 19 },
-	.{ .key = "MainThreadTextEditors", .sid = "MainThreadTextEditors", .nid = 20 },
-	.{ .key = "MainThreadEditorInsets", .sid = "MainThreadEditorInsets", .nid = 21 },
-	.{ .key = "MainThreadEditorTabs", .sid = "MainThreadEditorTabs", .nid = 22 },
-	.{ .key = "MainThreadErrors", .sid = "MainThreadErrors", .nid = 23 },
-	.{ .key = "MainThreadTreeViews", .sid = "MainThreadTreeViews", .nid = 24 },
-	.{ .key = "MainThreadDownloadService", .sid = "MainThreadDownloadService", .nid = 25 },
-	.{ .key = "MainThreadLanguageFeatures", .sid = "MainThreadLanguageFeatures", .nid = 26 },
-	.{ .key = "MainThreadLanguages", .sid = "MainThreadLanguages", .nid = 27 },
-	.{ .key = "MainThreadLogger", .sid = "MainThreadLogger", .nid = 28 },
-	.{ .key = "MainThreadMessageService", .sid = "MainThreadMessageService", .nid = 29 },
-	.{ .key = "MainThreadOutputService", .sid = "MainThreadOutputService", .nid = 30 },
-	.{ .key = "MainThreadProgress", .sid = "MainThreadProgress", .nid = 31 },
-	.{ .key = "MainThreadQuickDiff", .sid = "MainThreadQuickDiff", .nid = 32 },
-	.{ .key = "MainThreadAgentEditorComments", .sid = "MainThreadAgentEditorComments", .nid = 33 },
-	.{ .key = "MainThreadDocumentDiff", .sid = "MainThreadDocumentDiff", .nid = 34 },
-	.{ .key = "MainThreadQuickOpen", .sid = "MainThreadQuickOpen", .nid = 35 },
-	.{ .key = "MainThreadStatusBar", .sid = "MainThreadStatusBar", .nid = 36 },
-	.{ .key = "MainThreadSecretState", .sid = "MainThreadSecretState", .nid = 37 },
-	.{ .key = "MainThreadStorage", .sid = "MainThreadStorage", .nid = 38 },
-	.{ .key = "MainThreadSpeech", .sid = "MainThreadSpeechProvider", .nid = 39 },
-	.{ .key = "MainThreadTelemetry", .sid = "MainThreadTelemetry", .nid = 40 },
-	.{ .key = "MainThreadMeteredConnection", .sid = "MainThreadMeteredConnection", .nid = 41 },
-	.{ .key = "MainThreadTerminalService", .sid = "MainThreadTerminalService", .nid = 42 },
-	.{ .key = "MainThreadTerminalShellIntegration", .sid = "MainThreadTerminalShellIntegration", .nid = 43 },
-	.{ .key = "MainThreadWebviews", .sid = "MainThreadWebviews", .nid = 44 },
-	.{ .key = "MainThreadWebviewPanels", .sid = "MainThreadWebviewPanels", .nid = 45 },
-	.{ .key = "MainThreadWebviewViews", .sid = "MainThreadWebviewViews", .nid = 46 },
-	.{ .key = "MainThreadCustomEditors", .sid = "MainThreadCustomEditors", .nid = 47 },
-	.{ .key = "MainThreadUrls", .sid = "MainThreadUrls", .nid = 48 },
-	.{ .key = "MainThreadUriOpeners", .sid = "MainThreadUriOpeners", .nid = 49 },
-	.{ .key = "MainThreadProfileContentHandlers", .sid = "MainThreadProfileContentHandlers", .nid = 50 },
-	.{ .key = "MainThreadWorkspace", .sid = "MainThreadWorkspace", .nid = 51 },
-	.{ .key = "MainThreadFileSystem", .sid = "MainThreadFileSystem", .nid = 52 },
-	.{ .key = "MainThreadFileSystemEventService", .sid = "MainThreadFileSystemEventService", .nid = 53 },
-	.{ .key = "MainThreadExtensionService", .sid = "MainThreadExtensionService", .nid = 54 },
-	.{ .key = "MainThreadSCM", .sid = "MainThreadSCM", .nid = 55 },
-	.{ .key = "MainThreadSearch", .sid = "MainThreadSearch", .nid = 56 },
-	.{ .key = "MainThreadShare", .sid = "MainThreadShare", .nid = 57 },
-	.{ .key = "MainThreadTask", .sid = "MainThreadTask", .nid = 58 },
-	.{ .key = "MainThreadWindow", .sid = "MainThreadWindow", .nid = 59 },
-	.{ .key = "MainThreadPower", .sid = "MainThreadPower", .nid = 60 },
-	.{ .key = "MainThreadGitHub", .sid = "MainThreadGitHub", .nid = 61 },
-	.{ .key = "MainThreadLabelService", .sid = "MainThreadLabelService", .nid = 62 },
-	.{ .key = "MainThreadNotebook", .sid = "MainThreadNotebook", .nid = 63 },
-	.{ .key = "MainThreadNotebookDocuments", .sid = "MainThreadNotebookDocumentsShape", .nid = 64 },
-	.{ .key = "MainThreadNotebookEditors", .sid = "MainThreadNotebookEditorsShape", .nid = 65 },
-	.{ .key = "MainThreadNotebookKernels", .sid = "MainThreadNotebookKernels", .nid = 66 },
-	.{ .key = "MainThreadNotebookRenderers", .sid = "MainThreadNotebookRenderers", .nid = 67 },
-	.{ .key = "MainThreadInteractive", .sid = "MainThreadInteractive", .nid = 68 },
-	.{ .key = "MainThreadTheming", .sid = "MainThreadTheming", .nid = 69 },
-	.{ .key = "MainThreadTunnelService", .sid = "MainThreadTunnelService", .nid = 70 },
-	.{ .key = "MainThreadManagedSockets", .sid = "MainThreadManagedSockets", .nid = 71 },
-	.{ .key = "MainThreadBrowserTunnelProxy", .sid = "MainThreadBrowserTunnelProxy", .nid = 72 },
-	.{ .key = "MainThreadTimeline", .sid = "MainThreadTimeline", .nid = 73 },
-	.{ .key = "MainThreadChatArtifactIntegrations", .sid = "MainThreadChatArtifactIntegrations", .nid = 74 },
-	.{ .key = "MainThreadTesting", .sid = "MainThreadTesting", .nid = 75 },
-	.{ .key = "MainThreadLocalization", .sid = "MainThreadLocalizationShape", .nid = 76 },
-	.{ .key = "MainThreadMcp", .sid = "MainThreadMcpShape", .nid = 77 },
-	.{ .key = "MainThreadAiRelatedInformation", .sid = "MainThreadAiRelatedInformation", .nid = 78 },
-	.{ .key = "MainThreadAiEmbeddingVector", .sid = "MainThreadAiEmbeddingVector", .nid = 79 },
-	.{ .key = "MainThreadChatStatus", .sid = "MainThreadChatStatus", .nid = 80 },
-	.{ .key = "MainThreadChatQuota", .sid = "MainThreadChatQuota", .nid = 81 },
-	.{ .key = "MainThreadChatInputNotification", .sid = "MainThreadChatInputNotification", .nid = 82 },
-	.{ .key = "MainThreadAiSettingsSearch", .sid = "MainThreadAiSettingsSearch", .nid = 83 },
-	.{ .key = "MainThreadDataChannels", .sid = "MainThreadDataChannels", .nid = 84 },
-	.{ .key = "MainThreadChatSessions", .sid = "MainThreadChatSessions", .nid = 85 },
-	.{ .key = "MainThreadChatOutputRenderer", .sid = "MainThreadChatOutputRenderer", .nid = 86 },
-	.{ .key = "MainThreadChatContext", .sid = "MainThreadChatContext", .nid = 87 },
-	.{ .key = "MainThreadChatDebug", .sid = "MainThreadChatDebug", .nid = 88 },
-	.{ .key = "MainThreadBrowsers", .sid = "MainThreadBrowsers", .nid = 89 },
-	.{ .key = "ExtHostCodeMapper", .sid = "ExtHostCodeMapper", .nid = 90 },
-	.{ .key = "ExtHostCommands", .sid = "ExtHostCommands", .nid = 91 },
-	.{ .key = "ExtHostConfiguration", .sid = "ExtHostConfiguration", .nid = 92 },
-	.{ .key = "ExtHostDiagnostics", .sid = "ExtHostDiagnostics", .nid = 93 },
-	.{ .key = "ExtHostDebugService", .sid = "ExtHostDebugService", .nid = 94 },
-	.{ .key = "ExtHostDecorations", .sid = "ExtHostDecorations", .nid = 95 },
-	.{ .key = "ExtHostDocumentsAndEditors", .sid = "ExtHostDocumentsAndEditors", .nid = 96 },
-	.{ .key = "ExtHostDocuments", .sid = "ExtHostDocuments", .nid = 97 },
-	.{ .key = "ExtHostDocumentContentProviders", .sid = "ExtHostDocumentContentProviders", .nid = 98 },
-	.{ .key = "ExtHostDocumentSaveParticipant", .sid = "ExtHostDocumentSaveParticipant", .nid = 99 },
-	.{ .key = "ExtHostEditors", .sid = "ExtHostEditors", .nid = 100 },
-	.{ .key = "ExtHostTreeViews", .sid = "ExtHostTreeViews", .nid = 101 },
-	.{ .key = "ExtHostFileSystem", .sid = "ExtHostFileSystem", .nid = 102 },
-	.{ .key = "ExtHostFileSystemInfo", .sid = "ExtHostFileSystemInfo", .nid = 103 },
-	.{ .key = "ExtHostFileSystemEventService", .sid = "ExtHostFileSystemEventService", .nid = 104 },
-	.{ .key = "ExtHostLanguages", .sid = "ExtHostLanguages", .nid = 105 },
-	.{ .key = "ExtHostLanguageFeatures", .sid = "ExtHostLanguageFeatures", .nid = 106 },
-	.{ .key = "ExtHostQuickOpen", .sid = "ExtHostQuickOpen", .nid = 107 },
-	.{ .key = "ExtHostQuickDiff", .sid = "ExtHostQuickDiff", .nid = 108 },
-	.{ .key = "ExtHostAgentEditorComments", .sid = "ExtHostAgentEditorComments", .nid = 109 },
-	.{ .key = "ExtHostStatusBar", .sid = "ExtHostStatusBar", .nid = 110 },
-	.{ .key = "ExtHostShare", .sid = "ExtHostShare", .nid = 111 },
-	.{ .key = "ExtHostExtensionService", .sid = "ExtHostExtensionService", .nid = 112 },
-	.{ .key = "ExtHostLogLevelServiceShape", .sid = "ExtHostLogLevelServiceShape", .nid = 113 },
-	.{ .key = "ExtHostTerminalService", .sid = "ExtHostTerminalService", .nid = 114 },
-	.{ .key = "ExtHostTerminalShellIntegration", .sid = "ExtHostTerminalShellIntegration", .nid = 115 },
-	.{ .key = "ExtHostSCM", .sid = "ExtHostSCM", .nid = 116 },
-	.{ .key = "ExtHostSearch", .sid = "ExtHostSearch", .nid = 117 },
-	.{ .key = "ExtHostTask", .sid = "ExtHostTask", .nid = 118 },
-	.{ .key = "ExtHostWorkspace", .sid = "ExtHostWorkspace", .nid = 119 },
-	.{ .key = "ExtHostWindow", .sid = "ExtHostWindow", .nid = 120 },
-	.{ .key = "ExtHostPower", .sid = "ExtHostPower", .nid = 121 },
-	.{ .key = "ExtHostWebviews", .sid = "ExtHostWebviews", .nid = 122 },
-	.{ .key = "ExtHostWebviewPanels", .sid = "ExtHostWebviewPanels", .nid = 123 },
-	.{ .key = "ExtHostCustomEditors", .sid = "ExtHostCustomEditors", .nid = 124 },
-	.{ .key = "ExtHostWebviewViews", .sid = "ExtHostWebviewViews", .nid = 125 },
-	.{ .key = "ExtHostEditorInsets", .sid = "ExtHostEditorInsets", .nid = 126 },
-	.{ .key = "ExtHostEditorTabs", .sid = "ExtHostEditorTabs", .nid = 127 },
-	.{ .key = "ExtHostProgress", .sid = "ExtHostProgress", .nid = 128 },
-	.{ .key = "ExtHostComments", .sid = "ExtHostComments", .nid = 129 },
-	.{ .key = "ExtHostSecretState", .sid = "ExtHostSecretState", .nid = 130 },
-	.{ .key = "ExtHostStorage", .sid = "ExtHostStorage", .nid = 131 },
-	.{ .key = "ExtHostUrls", .sid = "ExtHostUrls", .nid = 132 },
-	.{ .key = "ExtHostUriOpeners", .sid = "ExtHostUriOpeners", .nid = 133 },
-	.{ .key = "ExtHostChatOutputRenderer", .sid = "ExtHostChatOutputRenderer", .nid = 134 },
-	.{ .key = "ExtHostProfileContentHandlers", .sid = "ExtHostProfileContentHandlers", .nid = 135 },
-	.{ .key = "ExtHostOutputService", .sid = "ExtHostOutputService", .nid = 136 },
-	.{ .key = "ExtHostLabelService", .sid = "ExtHostLabelService", .nid = 137 },
-	.{ .key = "ExtHostNotebook", .sid = "ExtHostNotebook", .nid = 138 },
-	.{ .key = "ExtHostNotebookDocuments", .sid = "ExtHostNotebookDocuments", .nid = 139 },
-	.{ .key = "ExtHostNotebookEditors", .sid = "ExtHostNotebookEditors", .nid = 140 },
-	.{ .key = "ExtHostNotebookKernels", .sid = "ExtHostNotebookKernels", .nid = 141 },
-	.{ .key = "ExtHostNotebookRenderers", .sid = "ExtHostNotebookRenderers", .nid = 142 },
-	.{ .key = "ExtHostNotebookDocumentSaveParticipant", .sid = "ExtHostNotebookDocumentSaveParticipant", .nid = 143 },
-	.{ .key = "ExtHostInteractive", .sid = "ExtHostInteractive", .nid = 144 },
-	.{ .key = "ExtHostChatAgents2", .sid = "ExtHostChatAgents", .nid = 145 },
-	.{ .key = "ExtHostLanguageModelTools", .sid = "ExtHostChatSkills", .nid = 146 },
-	.{ .key = "ExtHostChatProvider", .sid = "ExtHostChatProvider", .nid = 147 },
-	.{ .key = "ExtHostChatContext", .sid = "ExtHostChatContext", .nid = 148 },
-	.{ .key = "ExtHostChatDebug", .sid = "ExtHostChatDebug", .nid = 149 },
-	.{ .key = "ExtHostSpeech", .sid = "ExtHostSpeech", .nid = 150 },
-	.{ .key = "ExtHostEmbeddings", .sid = "ExtHostEmbeddings", .nid = 151 },
-	.{ .key = "ExtHostAiRelatedInformation", .sid = "ExtHostAiRelatedInformation", .nid = 152 },
-	.{ .key = "ExtHostAiEmbeddingVector", .sid = "ExtHostAiEmbeddingVector", .nid = 153 },
-	.{ .key = "ExtHostAiSettingsSearch", .sid = "ExtHostAiSettingsSearch", .nid = 154 },
-	.{ .key = "ExtHostTheming", .sid = "ExtHostTheming", .nid = 155 },
-	.{ .key = "ExtHostTunnelService", .sid = "ExtHostTunnelService", .nid = 156 },
-	.{ .key = "ExtHostManagedSockets", .sid = "ExtHostManagedSockets", .nid = 157 },
-	.{ .key = "ExtHostBrowserTunnelProxy", .sid = "ExtHostBrowserTunnelProxy", .nid = 158 },
-	.{ .key = "ExtHostAuthentication", .sid = "ExtHostAuthentication", .nid = 159 },
-	.{ .key = "ExtHostTimeline", .sid = "ExtHostTimeline", .nid = 160 },
-	.{ .key = "ExtHostChatArtifactIntegrations", .sid = "ExtHostChatArtifactIntegrations", .nid = 161 },
-	.{ .key = "ExtHostTesting", .sid = "ExtHostTesting", .nid = 162 },
-	.{ .key = "ExtHostTelemetry", .sid = "ExtHostTelemetry", .nid = 163 },
-	.{ .key = "ExtHostMeteredConnection", .sid = "ExtHostMeteredConnection", .nid = 164 },
-	.{ .key = "ExtHostLocalization", .sid = "ExtHostLocalization", .nid = 165 },
-	.{ .key = "ExtHostMcp", .sid = "ExtHostMcp", .nid = 166 },
-	.{ .key = "ExtHostDataChannels", .sid = "ExtHostDataChannels", .nid = 167 },
-	.{ .key = "ExtHostChatSessions", .sid = "ExtHostChatSessions", .nid = 168 },
-	.{ .key = "ExtHostChatQuota", .sid = "ExtHostChatQuota", .nid = 169 },
-	.{ .key = "ExtHostGitExtension", .sid = "ExtHostGitExtension", .nid = 170 },
-	.{ .key = "ExtHostBrowsers", .sid = "ExtHostBrowsers", .nid = 171 },
+    null,
+    .{ .key = "MainThreadAuthentication", .sid = "MainThreadAuthentication", .nid = 1 },
+    .{ .key = "MainThreadBulkEdits", .sid = "MainThreadBulkEdits", .nid = 2 },
+    .{ .key = "MainThreadLanguageModels", .sid = "MainThreadLanguageModels", .nid = 3 },
+    .{ .key = "MainThreadEmbeddings", .sid = "MainThreadEmbeddings", .nid = 4 },
+    .{ .key = "MainThreadChatAgents2", .sid = "MainThreadChatAgents2", .nid = 5 },
+    .{ .key = "MainThreadCodeMapper", .sid = "MainThreadCodeMapper", .nid = 6 },
+    .{ .key = "MainThreadLanguageModelTools", .sid = "MainThreadChatSkills", .nid = 7 },
+    .{ .key = "MainThreadGitExtension", .sid = "MainThreadGitExtension", .nid = 8 },
+    .{ .key = "MainThreadClipboard", .sid = "MainThreadClipboard", .nid = 9 },
+    .{ .key = "MainThreadCommands", .sid = "MainThreadCommands", .nid = 10 },
+    .{ .key = "MainThreadComments", .sid = "MainThreadComments", .nid = 11 },
+    .{ .key = "MainThreadConfiguration", .sid = "MainThreadConfiguration", .nid = 12 },
+    .{ .key = "MainThreadConsole", .sid = "MainThreadConsole", .nid = 13 },
+    .{ .key = "MainThreadDebugService", .sid = "MainThreadDebugService", .nid = 14 },
+    .{ .key = "MainThreadDecorations", .sid = "MainThreadDecorations", .nid = 15 },
+    .{ .key = "MainThreadDiagnostics", .sid = "MainThreadDiagnostics", .nid = 16 },
+    .{ .key = "MainThreadDialogs", .sid = "MainThreadDiaglogs", .nid = 17 },
+    .{ .key = "MainThreadDocuments", .sid = "MainThreadDocuments", .nid = 18 },
+    .{ .key = "MainThreadDocumentContentProviders", .sid = "MainThreadDocumentContentProviders", .nid = 19 },
+    .{ .key = "MainThreadTextEditors", .sid = "MainThreadTextEditors", .nid = 20 },
+    .{ .key = "MainThreadEditorInsets", .sid = "MainThreadEditorInsets", .nid = 21 },
+    .{ .key = "MainThreadEditorTabs", .sid = "MainThreadEditorTabs", .nid = 22 },
+    .{ .key = "MainThreadErrors", .sid = "MainThreadErrors", .nid = 23 },
+    .{ .key = "MainThreadTreeViews", .sid = "MainThreadTreeViews", .nid = 24 },
+    .{ .key = "MainThreadDownloadService", .sid = "MainThreadDownloadService", .nid = 25 },
+    .{ .key = "MainThreadLanguageFeatures", .sid = "MainThreadLanguageFeatures", .nid = 26 },
+    .{ .key = "MainThreadLanguages", .sid = "MainThreadLanguages", .nid = 27 },
+    .{ .key = "MainThreadLogger", .sid = "MainThreadLogger", .nid = 28 },
+    .{ .key = "MainThreadMessageService", .sid = "MainThreadMessageService", .nid = 29 },
+    .{ .key = "MainThreadOutputService", .sid = "MainThreadOutputService", .nid = 30 },
+    .{ .key = "MainThreadProgress", .sid = "MainThreadProgress", .nid = 31 },
+    .{ .key = "MainThreadQuickDiff", .sid = "MainThreadQuickDiff", .nid = 32 },
+    .{ .key = "MainThreadAgentEditorComments", .sid = "MainThreadAgentEditorComments", .nid = 33 },
+    .{ .key = "MainThreadDocumentDiff", .sid = "MainThreadDocumentDiff", .nid = 34 },
+    .{ .key = "MainThreadQuickOpen", .sid = "MainThreadQuickOpen", .nid = 35 },
+    .{ .key = "MainThreadStatusBar", .sid = "MainThreadStatusBar", .nid = 36 },
+    .{ .key = "MainThreadSecretState", .sid = "MainThreadSecretState", .nid = 37 },
+    .{ .key = "MainThreadStorage", .sid = "MainThreadStorage", .nid = 38 },
+    .{ .key = "MainThreadSpeech", .sid = "MainThreadSpeechProvider", .nid = 39 },
+    .{ .key = "MainThreadTelemetry", .sid = "MainThreadTelemetry", .nid = 40 },
+    .{ .key = "MainThreadMeteredConnection", .sid = "MainThreadMeteredConnection", .nid = 41 },
+    .{ .key = "MainThreadTerminalService", .sid = "MainThreadTerminalService", .nid = 42 },
+    .{ .key = "MainThreadTerminalShellIntegration", .sid = "MainThreadTerminalShellIntegration", .nid = 43 },
+    .{ .key = "MainThreadWebviews", .sid = "MainThreadWebviews", .nid = 44 },
+    .{ .key = "MainThreadWebviewPanels", .sid = "MainThreadWebviewPanels", .nid = 45 },
+    .{ .key = "MainThreadWebviewViews", .sid = "MainThreadWebviewViews", .nid = 46 },
+    .{ .key = "MainThreadCustomEditors", .sid = "MainThreadCustomEditors", .nid = 47 },
+    .{ .key = "MainThreadUrls", .sid = "MainThreadUrls", .nid = 48 },
+    .{ .key = "MainThreadUriOpeners", .sid = "MainThreadUriOpeners", .nid = 49 },
+    .{ .key = "MainThreadProfileContentHandlers", .sid = "MainThreadProfileContentHandlers", .nid = 50 },
+    .{ .key = "MainThreadWorkspace", .sid = "MainThreadWorkspace", .nid = 51 },
+    .{ .key = "MainThreadFileSystem", .sid = "MainThreadFileSystem", .nid = 52 },
+    .{ .key = "MainThreadFileSystemEventService", .sid = "MainThreadFileSystemEventService", .nid = 53 },
+    .{ .key = "MainThreadExtensionService", .sid = "MainThreadExtensionService", .nid = 54 },
+    .{ .key = "MainThreadSCM", .sid = "MainThreadSCM", .nid = 55 },
+    .{ .key = "MainThreadSearch", .sid = "MainThreadSearch", .nid = 56 },
+    .{ .key = "MainThreadShare", .sid = "MainThreadShare", .nid = 57 },
+    .{ .key = "MainThreadTask", .sid = "MainThreadTask", .nid = 58 },
+    .{ .key = "MainThreadWindow", .sid = "MainThreadWindow", .nid = 59 },
+    .{ .key = "MainThreadPower", .sid = "MainThreadPower", .nid = 60 },
+    .{ .key = "MainThreadGitHub", .sid = "MainThreadGitHub", .nid = 61 },
+    .{ .key = "MainThreadLabelService", .sid = "MainThreadLabelService", .nid = 62 },
+    .{ .key = "MainThreadNotebook", .sid = "MainThreadNotebook", .nid = 63 },
+    .{ .key = "MainThreadNotebookDocuments", .sid = "MainThreadNotebookDocumentsShape", .nid = 64 },
+    .{ .key = "MainThreadNotebookEditors", .sid = "MainThreadNotebookEditorsShape", .nid = 65 },
+    .{ .key = "MainThreadNotebookKernels", .sid = "MainThreadNotebookKernels", .nid = 66 },
+    .{ .key = "MainThreadNotebookRenderers", .sid = "MainThreadNotebookRenderers", .nid = 67 },
+    .{ .key = "MainThreadInteractive", .sid = "MainThreadInteractive", .nid = 68 },
+    .{ .key = "MainThreadTheming", .sid = "MainThreadTheming", .nid = 69 },
+    .{ .key = "MainThreadTunnelService", .sid = "MainThreadTunnelService", .nid = 70 },
+    .{ .key = "MainThreadManagedSockets", .sid = "MainThreadManagedSockets", .nid = 71 },
+    .{ .key = "MainThreadBrowserTunnelProxy", .sid = "MainThreadBrowserTunnelProxy", .nid = 72 },
+    .{ .key = "MainThreadTimeline", .sid = "MainThreadTimeline", .nid = 73 },
+    .{ .key = "MainThreadChatArtifactIntegrations", .sid = "MainThreadChatArtifactIntegrations", .nid = 74 },
+    .{ .key = "MainThreadTesting", .sid = "MainThreadTesting", .nid = 75 },
+    .{ .key = "MainThreadLocalization", .sid = "MainThreadLocalizationShape", .nid = 76 },
+    .{ .key = "MainThreadMcp", .sid = "MainThreadMcpShape", .nid = 77 },
+    .{ .key = "MainThreadAiRelatedInformation", .sid = "MainThreadAiRelatedInformation", .nid = 78 },
+    .{ .key = "MainThreadAiEmbeddingVector", .sid = "MainThreadAiEmbeddingVector", .nid = 79 },
+    .{ .key = "MainThreadChatStatus", .sid = "MainThreadChatStatus", .nid = 80 },
+    .{ .key = "MainThreadChatQuota", .sid = "MainThreadChatQuota", .nid = 81 },
+    .{ .key = "MainThreadChatInputNotification", .sid = "MainThreadChatInputNotification", .nid = 82 },
+    .{ .key = "MainThreadAiSettingsSearch", .sid = "MainThreadAiSettingsSearch", .nid = 83 },
+    .{ .key = "MainThreadDataChannels", .sid = "MainThreadDataChannels", .nid = 84 },
+    .{ .key = "MainThreadChatSessions", .sid = "MainThreadChatSessions", .nid = 85 },
+    .{ .key = "MainThreadChatOutputRenderer", .sid = "MainThreadChatOutputRenderer", .nid = 86 },
+    .{ .key = "MainThreadChatContext", .sid = "MainThreadChatContext", .nid = 87 },
+    .{ .key = "MainThreadChatDebug", .sid = "MainThreadChatDebug", .nid = 88 },
+    .{ .key = "MainThreadBrowsers", .sid = "MainThreadBrowsers", .nid = 89 },
+    .{ .key = "ExtHostCodeMapper", .sid = "ExtHostCodeMapper", .nid = 90 },
+    .{ .key = "ExtHostCommands", .sid = "ExtHostCommands", .nid = 91 },
+    .{ .key = "ExtHostConfiguration", .sid = "ExtHostConfiguration", .nid = 92 },
+    .{ .key = "ExtHostDiagnostics", .sid = "ExtHostDiagnostics", .nid = 93 },
+    .{ .key = "ExtHostDebugService", .sid = "ExtHostDebugService", .nid = 94 },
+    .{ .key = "ExtHostDecorations", .sid = "ExtHostDecorations", .nid = 95 },
+    .{ .key = "ExtHostDocumentsAndEditors", .sid = "ExtHostDocumentsAndEditors", .nid = 96 },
+    .{ .key = "ExtHostDocuments", .sid = "ExtHostDocuments", .nid = 97 },
+    .{ .key = "ExtHostDocumentContentProviders", .sid = "ExtHostDocumentContentProviders", .nid = 98 },
+    .{ .key = "ExtHostDocumentSaveParticipant", .sid = "ExtHostDocumentSaveParticipant", .nid = 99 },
+    .{ .key = "ExtHostEditors", .sid = "ExtHostEditors", .nid = 100 },
+    .{ .key = "ExtHostTreeViews", .sid = "ExtHostTreeViews", .nid = 101 },
+    .{ .key = "ExtHostFileSystem", .sid = "ExtHostFileSystem", .nid = 102 },
+    .{ .key = "ExtHostFileSystemInfo", .sid = "ExtHostFileSystemInfo", .nid = 103 },
+    .{ .key = "ExtHostFileSystemEventService", .sid = "ExtHostFileSystemEventService", .nid = 104 },
+    .{ .key = "ExtHostLanguages", .sid = "ExtHostLanguages", .nid = 105 },
+    .{ .key = "ExtHostLanguageFeatures", .sid = "ExtHostLanguageFeatures", .nid = 106 },
+    .{ .key = "ExtHostQuickOpen", .sid = "ExtHostQuickOpen", .nid = 107 },
+    .{ .key = "ExtHostQuickDiff", .sid = "ExtHostQuickDiff", .nid = 108 },
+    .{ .key = "ExtHostAgentEditorComments", .sid = "ExtHostAgentEditorComments", .nid = 109 },
+    .{ .key = "ExtHostStatusBar", .sid = "ExtHostStatusBar", .nid = 110 },
+    .{ .key = "ExtHostShare", .sid = "ExtHostShare", .nid = 111 },
+    .{ .key = "ExtHostExtensionService", .sid = "ExtHostExtensionService", .nid = 112 },
+    .{ .key = "ExtHostLogLevelServiceShape", .sid = "ExtHostLogLevelServiceShape", .nid = 113 },
+    .{ .key = "ExtHostTerminalService", .sid = "ExtHostTerminalService", .nid = 114 },
+    .{ .key = "ExtHostTerminalShellIntegration", .sid = "ExtHostTerminalShellIntegration", .nid = 115 },
+    .{ .key = "ExtHostSCM", .sid = "ExtHostSCM", .nid = 116 },
+    .{ .key = "ExtHostSearch", .sid = "ExtHostSearch", .nid = 117 },
+    .{ .key = "ExtHostTask", .sid = "ExtHostTask", .nid = 118 },
+    .{ .key = "ExtHostWorkspace", .sid = "ExtHostWorkspace", .nid = 119 },
+    .{ .key = "ExtHostWindow", .sid = "ExtHostWindow", .nid = 120 },
+    .{ .key = "ExtHostPower", .sid = "ExtHostPower", .nid = 121 },
+    .{ .key = "ExtHostWebviews", .sid = "ExtHostWebviews", .nid = 122 },
+    .{ .key = "ExtHostWebviewPanels", .sid = "ExtHostWebviewPanels", .nid = 123 },
+    .{ .key = "ExtHostCustomEditors", .sid = "ExtHostCustomEditors", .nid = 124 },
+    .{ .key = "ExtHostWebviewViews", .sid = "ExtHostWebviewViews", .nid = 125 },
+    .{ .key = "ExtHostEditorInsets", .sid = "ExtHostEditorInsets", .nid = 126 },
+    .{ .key = "ExtHostEditorTabs", .sid = "ExtHostEditorTabs", .nid = 127 },
+    .{ .key = "ExtHostProgress", .sid = "ExtHostProgress", .nid = 128 },
+    .{ .key = "ExtHostComments", .sid = "ExtHostComments", .nid = 129 },
+    .{ .key = "ExtHostSecretState", .sid = "ExtHostSecretState", .nid = 130 },
+    .{ .key = "ExtHostStorage", .sid = "ExtHostStorage", .nid = 131 },
+    .{ .key = "ExtHostUrls", .sid = "ExtHostUrls", .nid = 132 },
+    .{ .key = "ExtHostUriOpeners", .sid = "ExtHostUriOpeners", .nid = 133 },
+    .{ .key = "ExtHostChatOutputRenderer", .sid = "ExtHostChatOutputRenderer", .nid = 134 },
+    .{ .key = "ExtHostProfileContentHandlers", .sid = "ExtHostProfileContentHandlers", .nid = 135 },
+    .{ .key = "ExtHostOutputService", .sid = "ExtHostOutputService", .nid = 136 },
+    .{ .key = "ExtHostLabelService", .sid = "ExtHostLabelService", .nid = 137 },
+    .{ .key = "ExtHostNotebook", .sid = "ExtHostNotebook", .nid = 138 },
+    .{ .key = "ExtHostNotebookDocuments", .sid = "ExtHostNotebookDocuments", .nid = 139 },
+    .{ .key = "ExtHostNotebookEditors", .sid = "ExtHostNotebookEditors", .nid = 140 },
+    .{ .key = "ExtHostNotebookKernels", .sid = "ExtHostNotebookKernels", .nid = 141 },
+    .{ .key = "ExtHostNotebookRenderers", .sid = "ExtHostNotebookRenderers", .nid = 142 },
+    .{ .key = "ExtHostNotebookDocumentSaveParticipant", .sid = "ExtHostNotebookDocumentSaveParticipant", .nid = 143 },
+    .{ .key = "ExtHostInteractive", .sid = "ExtHostInteractive", .nid = 144 },
+    .{ .key = "ExtHostChatAgents2", .sid = "ExtHostChatAgents", .nid = 145 },
+    .{ .key = "ExtHostLanguageModelTools", .sid = "ExtHostChatSkills", .nid = 146 },
+    .{ .key = "ExtHostChatProvider", .sid = "ExtHostChatProvider", .nid = 147 },
+    .{ .key = "ExtHostChatContext", .sid = "ExtHostChatContext", .nid = 148 },
+    .{ .key = "ExtHostChatDebug", .sid = "ExtHostChatDebug", .nid = 149 },
+    .{ .key = "ExtHostSpeech", .sid = "ExtHostSpeech", .nid = 150 },
+    .{ .key = "ExtHostEmbeddings", .sid = "ExtHostEmbeddings", .nid = 151 },
+    .{ .key = "ExtHostAiRelatedInformation", .sid = "ExtHostAiRelatedInformation", .nid = 152 },
+    .{ .key = "ExtHostAiEmbeddingVector", .sid = "ExtHostAiEmbeddingVector", .nid = 153 },
+    .{ .key = "ExtHostAiSettingsSearch", .sid = "ExtHostAiSettingsSearch", .nid = 154 },
+    .{ .key = "ExtHostTheming", .sid = "ExtHostTheming", .nid = 155 },
+    .{ .key = "ExtHostTunnelService", .sid = "ExtHostTunnelService", .nid = 156 },
+    .{ .key = "ExtHostManagedSockets", .sid = "ExtHostManagedSockets", .nid = 157 },
+    .{ .key = "ExtHostBrowserTunnelProxy", .sid = "ExtHostBrowserTunnelProxy", .nid = 158 },
+    .{ .key = "ExtHostAuthentication", .sid = "ExtHostAuthentication", .nid = 159 },
+    .{ .key = "ExtHostTimeline", .sid = "ExtHostTimeline", .nid = 160 },
+    .{ .key = "ExtHostChatArtifactIntegrations", .sid = "ExtHostChatArtifactIntegrations", .nid = 161 },
+    .{ .key = "ExtHostTesting", .sid = "ExtHostTesting", .nid = 162 },
+    .{ .key = "ExtHostTelemetry", .sid = "ExtHostTelemetry", .nid = 163 },
+    .{ .key = "ExtHostMeteredConnection", .sid = "ExtHostMeteredConnection", .nid = 164 },
+    .{ .key = "ExtHostLocalization", .sid = "ExtHostLocalization", .nid = 165 },
+    .{ .key = "ExtHostMcp", .sid = "ExtHostMcp", .nid = 166 },
+    .{ .key = "ExtHostDataChannels", .sid = "ExtHostDataChannels", .nid = 167 },
+    .{ .key = "ExtHostChatSessions", .sid = "ExtHostChatSessions", .nid = 168 },
+    .{ .key = "ExtHostChatQuota", .sid = "ExtHostChatQuota", .nid = 169 },
+    .{ .key = "ExtHostGitExtension", .sid = "ExtHostGitExtension", .nid = 170 },
+    .{ .key = "ExtHostBrowsers", .sid = "ExtHostBrowsers", .nid = 171 },
 };
 
 pub const MainThreadAuthentication = struct {
-	pub const key = "MainThreadAuthentication";
-	pub const sid = "MainThreadAuthentication";
-	pub const nid: u8 = 1;
-	pub const methods = [_]Method{
-		.{ .name = "$registerAuthenticationProvider", .kind = .request },
-		.{ .name = "$unregisterAuthenticationProvider", .kind = .request },
-		.{ .name = "$ensureProvider", .kind = .request },
-		.{ .name = "$sendDidChangeSessions", .kind = .request },
-		.{ .name = "$getSession", .kind = .request },
-		.{ .name = "$getAccounts", .kind = .request },
-		.{ .name = "$removeSession", .kind = .request },
-		.{ .name = "$waitForUriHandler", .kind = .request },
-		.{ .name = "$showContinueNotification", .kind = .request },
-		.{ .name = "$showDeviceCodeModal", .kind = .request },
-		.{ .name = "$promptForClientRegistration", .kind = .request },
-		.{ .name = "$promptForResourceClientSecret", .kind = .request },
-		.{ .name = "$registerDynamicAuthenticationProvider", .kind = .request },
-		.{ .name = "$setSessionsForDynamicAuthProvider", .kind = .request },
-		.{ .name = "$sendDidChangeDynamicProviderInfo", .kind = .request },
-	};
+    pub const key = "MainThreadAuthentication";
+    pub const sid = "MainThreadAuthentication";
+    pub const nid: u8 = 1;
+    pub const methods = [_]Method{
+        .{ .name = "$registerAuthenticationProvider", .kind = .request },
+        .{ .name = "$unregisterAuthenticationProvider", .kind = .request },
+        .{ .name = "$ensureProvider", .kind = .request },
+        .{ .name = "$sendDidChangeSessions", .kind = .request },
+        .{ .name = "$getSession", .kind = .request },
+        .{ .name = "$getAccounts", .kind = .request },
+        .{ .name = "$removeSession", .kind = .request },
+        .{ .name = "$waitForUriHandler", .kind = .request },
+        .{ .name = "$showContinueNotification", .kind = .request },
+        .{ .name = "$showDeviceCodeModal", .kind = .request },
+        .{ .name = "$promptForClientRegistration", .kind = .request },
+        .{ .name = "$promptForResourceClientSecret", .kind = .request },
+        .{ .name = "$registerDynamicAuthenticationProvider", .kind = .request },
+        .{ .name = "$setSessionsForDynamicAuthProvider", .kind = .request },
+        .{ .name = "$sendDidChangeDynamicProviderInfo", .kind = .request },
+    };
 };
 
 pub const MainThreadBulkEdits = struct {
-	pub const key = "MainThreadBulkEdits";
-	pub const sid = "MainThreadBulkEdits";
-	pub const nid: u8 = 2;
-	pub const methods = [_]Method{
-		.{ .name = "$tryApplyWorkspaceEdit", .kind = .request },
-	};
+    pub const key = "MainThreadBulkEdits";
+    pub const sid = "MainThreadBulkEdits";
+    pub const nid: u8 = 2;
+    pub const methods = [_]Method{
+        .{ .name = "$tryApplyWorkspaceEdit", .kind = .request },
+    };
 };
 
 pub const MainThreadLanguageModels = struct {
-	pub const key = "MainThreadLanguageModels";
-	pub const sid = "MainThreadLanguageModels";
-	pub const nid: u8 = 3;
-	pub const methods = [_]Method{
-		.{ .name = "$registerLanguageModelProvider", .kind = .notification },
-		.{ .name = "$onLMProviderChange", .kind = .notification },
-		.{ .name = "$unregisterProvider", .kind = .notification },
-		.{ .name = "$tryStartChatRequest", .kind = .request },
-		.{ .name = "$reportResponsePart", .kind = .request },
-		.{ .name = "$reportResponseDone", .kind = .request },
-		.{ .name = "$selectChatModels", .kind = .request },
-		.{ .name = "$countTokens", .kind = .request },
-		.{ .name = "$cancelLanguageModelChatRequest", .kind = .notification },
-		.{ .name = "$fileIsIgnored", .kind = .request },
-		.{ .name = "$registerFileIgnoreProvider", .kind = .notification },
-		.{ .name = "$unregisterFileIgnoreProvider", .kind = .notification },
-	};
+    pub const key = "MainThreadLanguageModels";
+    pub const sid = "MainThreadLanguageModels";
+    pub const nid: u8 = 3;
+    pub const methods = [_]Method{
+        .{ .name = "$registerLanguageModelProvider", .kind = .notification },
+        .{ .name = "$onLMProviderChange", .kind = .notification },
+        .{ .name = "$unregisterProvider", .kind = .notification },
+        .{ .name = "$tryStartChatRequest", .kind = .request },
+        .{ .name = "$reportResponsePart", .kind = .request },
+        .{ .name = "$reportResponseDone", .kind = .request },
+        .{ .name = "$selectChatModels", .kind = .request },
+        .{ .name = "$countTokens", .kind = .request },
+        .{ .name = "$cancelLanguageModelChatRequest", .kind = .notification },
+        .{ .name = "$fileIsIgnored", .kind = .request },
+        .{ .name = "$registerFileIgnoreProvider", .kind = .notification },
+        .{ .name = "$unregisterFileIgnoreProvider", .kind = .notification },
+    };
 };
 
 pub const MainThreadEmbeddings = struct {
-	pub const key = "MainThreadEmbeddings";
-	pub const sid = "MainThreadEmbeddings";
-	pub const nid: u8 = 4;
-	pub const methods = [_]Method{
-		.{ .name = "$registerEmbeddingProvider", .kind = .notification },
-		.{ .name = "$unregisterEmbeddingProvider", .kind = .notification },
-		.{ .name = "$computeEmbeddings", .kind = .request },
-	};
+    pub const key = "MainThreadEmbeddings";
+    pub const sid = "MainThreadEmbeddings";
+    pub const nid: u8 = 4;
+    pub const methods = [_]Method{
+        .{ .name = "$registerEmbeddingProvider", .kind = .notification },
+        .{ .name = "$unregisterEmbeddingProvider", .kind = .notification },
+        .{ .name = "$computeEmbeddings", .kind = .request },
+    };
 };
 
 pub const MainThreadChatAgents2 = struct {
-	pub const key = "MainThreadChatAgents2";
-	pub const sid = "MainThreadChatAgents2";
-	pub const nid: u8 = 5;
-	pub const methods = [_]Method{
-		.{ .name = "$registerAgent", .kind = .notification },
-		.{ .name = "$registerChatParticipantDetectionProvider", .kind = .notification },
-		.{ .name = "$unregisterChatParticipantDetectionProvider", .kind = .notification },
-		.{ .name = "$registerPromptFileProvider", .kind = .notification },
-		.{ .name = "$unregisterPromptFileProvider", .kind = .notification },
-		.{ .name = "$onDidChangePromptFiles", .kind = .notification },
-		.{ .name = "$registerChatSessionCustomizationProvider", .kind = .notification },
-		.{ .name = "$unregisterChatSessionCustomizationProvider", .kind = .notification },
-		.{ .name = "$onDidChangeCustomizations", .kind = .notification },
-		.{ .name = "$registerAgentCompletionsProvider", .kind = .notification },
-		.{ .name = "$unregisterAgentCompletionsProvider", .kind = .notification },
-		.{ .name = "$updateAgent", .kind = .notification },
-		.{ .name = "$unregisterAgent", .kind = .notification },
-		.{ .name = "$transferActiveChatSession", .kind = .request },
-		.{ .name = "$provideCustomAgents", .kind = .request },
-		.{ .name = "$provideInstructions", .kind = .request },
-		.{ .name = "$provideSkills", .kind = .request },
-		.{ .name = "$provideSlashCommands", .kind = .request },
-		.{ .name = "$provideHooks", .kind = .request },
-		.{ .name = "$providePlugins", .kind = .request },
-	};
+    pub const key = "MainThreadChatAgents2";
+    pub const sid = "MainThreadChatAgents2";
+    pub const nid: u8 = 5;
+    pub const methods = [_]Method{
+        .{ .name = "$registerAgent", .kind = .notification },
+        .{ .name = "$registerChatParticipantDetectionProvider", .kind = .notification },
+        .{ .name = "$unregisterChatParticipantDetectionProvider", .kind = .notification },
+        .{ .name = "$registerPromptFileProvider", .kind = .notification },
+        .{ .name = "$unregisterPromptFileProvider", .kind = .notification },
+        .{ .name = "$onDidChangePromptFiles", .kind = .notification },
+        .{ .name = "$registerChatSessionCustomizationProvider", .kind = .notification },
+        .{ .name = "$unregisterChatSessionCustomizationProvider", .kind = .notification },
+        .{ .name = "$onDidChangeCustomizations", .kind = .notification },
+        .{ .name = "$registerAgentCompletionsProvider", .kind = .notification },
+        .{ .name = "$unregisterAgentCompletionsProvider", .kind = .notification },
+        .{ .name = "$updateAgent", .kind = .notification },
+        .{ .name = "$unregisterAgent", .kind = .notification },
+        .{ .name = "$transferActiveChatSession", .kind = .request },
+        .{ .name = "$provideCustomAgents", .kind = .request },
+        .{ .name = "$provideInstructions", .kind = .request },
+        .{ .name = "$provideSkills", .kind = .request },
+        .{ .name = "$provideSlashCommands", .kind = .request },
+        .{ .name = "$provideHooks", .kind = .request },
+        .{ .name = "$providePlugins", .kind = .request },
+    };
 };
 
 pub const MainThreadCodeMapper = struct {
-	pub const key = "MainThreadCodeMapper";
-	pub const sid = "MainThreadCodeMapper";
-	pub const nid: u8 = 6;
-	pub const methods = [_]Method{
-		.{ .name = "$registerCodeMapperProvider", .kind = .notification },
-		.{ .name = "$unregisterCodeMapperProvider", .kind = .notification },
-		.{ .name = "$handleProgress", .kind = .request },
-	};
+    pub const key = "MainThreadCodeMapper";
+    pub const sid = "MainThreadCodeMapper";
+    pub const nid: u8 = 6;
+    pub const methods = [_]Method{
+        .{ .name = "$registerCodeMapperProvider", .kind = .notification },
+        .{ .name = "$unregisterCodeMapperProvider", .kind = .notification },
+        .{ .name = "$handleProgress", .kind = .request },
+    };
 };
 
 pub const MainThreadLanguageModelTools = struct {
-	pub const key = "MainThreadLanguageModelTools";
-	pub const sid = "MainThreadChatSkills";
-	pub const nid: u8 = 7;
-	pub const methods = [_]Method{
-		.{ .name = "$getTools", .kind = .request },
-		.{ .name = "$acceptToolProgress", .kind = .notification },
-		.{ .name = "$invokeTool", .kind = .request },
-		.{ .name = "$countTokensForInvocation", .kind = .request },
-		.{ .name = "$registerTool", .kind = .notification },
-		.{ .name = "$registerToolWithDefinition", .kind = .notification },
-		.{ .name = "$unregisterTool", .kind = .notification },
-	};
+    pub const key = "MainThreadLanguageModelTools";
+    pub const sid = "MainThreadChatSkills";
+    pub const nid: u8 = 7;
+    pub const methods = [_]Method{
+        .{ .name = "$getTools", .kind = .request },
+        .{ .name = "$acceptToolProgress", .kind = .notification },
+        .{ .name = "$invokeTool", .kind = .request },
+        .{ .name = "$countTokensForInvocation", .kind = .request },
+        .{ .name = "$registerTool", .kind = .notification },
+        .{ .name = "$registerToolWithDefinition", .kind = .notification },
+        .{ .name = "$unregisterTool", .kind = .notification },
+    };
 };
 
 pub const MainThreadGitExtension = struct {
-	pub const key = "MainThreadGitExtension";
-	pub const sid = "MainThreadGitExtension";
-	pub const nid: u8 = 8;
-	pub const methods = [_]Method{
-		.{ .name = "$onDidChangeRepository", .kind = .request },
-	};
+    pub const key = "MainThreadGitExtension";
+    pub const sid = "MainThreadGitExtension";
+    pub const nid: u8 = 8;
+    pub const methods = [_]Method{
+        .{ .name = "$onDidChangeRepository", .kind = .request },
+    };
 };
 
 pub const MainThreadClipboard = struct {
-	pub const key = "MainThreadClipboard";
-	pub const sid = "MainThreadClipboard";
-	pub const nid: u8 = 9;
-	pub const methods = [_]Method{
-		.{ .name = "$readText", .kind = .request },
-		.{ .name = "$writeText", .kind = .request },
-	};
+    pub const key = "MainThreadClipboard";
+    pub const sid = "MainThreadClipboard";
+    pub const nid: u8 = 9;
+    pub const methods = [_]Method{
+        .{ .name = "$readText", .kind = .request },
+        .{ .name = "$writeText", .kind = .request },
+    };
 };
 
 pub const MainThreadCommands = struct {
-	pub const key = "MainThreadCommands";
-	pub const sid = "MainThreadCommands";
-	pub const nid: u8 = 10;
-	pub const methods = [_]Method{
-		.{ .name = "$registerCommand", .kind = .notification },
-		.{ .name = "$unregisterCommand", .kind = .notification },
-		.{ .name = "$fireCommandActivationEvent", .kind = .notification },
-		.{ .name = "$executeCommand", .kind = .request },
-		.{ .name = "$getCommands", .kind = .request },
-	};
+    pub const key = "MainThreadCommands";
+    pub const sid = "MainThreadCommands";
+    pub const nid: u8 = 10;
+    pub const methods = [_]Method{
+        .{ .name = "$registerCommand", .kind = .notification },
+        .{ .name = "$unregisterCommand", .kind = .notification },
+        .{ .name = "$fireCommandActivationEvent", .kind = .notification },
+        .{ .name = "$executeCommand", .kind = .request },
+        .{ .name = "$getCommands", .kind = .request },
+    };
 };
 
 pub const MainThreadComments = struct {
-	pub const key = "MainThreadComments";
-	pub const sid = "MainThreadComments";
-	pub const nid: u8 = 11;
-	pub const methods = [_]Method{
-		.{ .name = "$registerCommentController", .kind = .notification },
-		.{ .name = "$unregisterCommentController", .kind = .notification },
-		.{ .name = "$updateCommentControllerFeatures", .kind = .notification },
-		.{ .name = "$createCommentThread", .kind = .request },
-		.{ .name = "$updateCommentThread", .kind = .notification },
-		.{ .name = "$deleteCommentThread", .kind = .notification },
-		.{ .name = "$updateCommentingRanges", .kind = .notification },
-		.{ .name = "$revealCommentThread", .kind = .request },
-		.{ .name = "$hideCommentThread", .kind = .notification },
-	};
+    pub const key = "MainThreadComments";
+    pub const sid = "MainThreadComments";
+    pub const nid: u8 = 11;
+    pub const methods = [_]Method{
+        .{ .name = "$registerCommentController", .kind = .notification },
+        .{ .name = "$unregisterCommentController", .kind = .notification },
+        .{ .name = "$updateCommentControllerFeatures", .kind = .notification },
+        .{ .name = "$createCommentThread", .kind = .request },
+        .{ .name = "$updateCommentThread", .kind = .notification },
+        .{ .name = "$deleteCommentThread", .kind = .notification },
+        .{ .name = "$updateCommentingRanges", .kind = .notification },
+        .{ .name = "$revealCommentThread", .kind = .request },
+        .{ .name = "$hideCommentThread", .kind = .notification },
+    };
 };
 
 pub const MainThreadConfiguration = struct {
-	pub const key = "MainThreadConfiguration";
-	pub const sid = "MainThreadConfiguration";
-	pub const nid: u8 = 12;
-	pub const methods = [_]Method{
-		.{ .name = "$updateConfigurationOption", .kind = .request },
-		.{ .name = "$removeConfigurationOption", .kind = .request },
-	};
+    pub const key = "MainThreadConfiguration";
+    pub const sid = "MainThreadConfiguration";
+    pub const nid: u8 = 12;
+    pub const methods = [_]Method{
+        .{ .name = "$updateConfigurationOption", .kind = .request },
+        .{ .name = "$removeConfigurationOption", .kind = .request },
+    };
 };
 
 pub const MainThreadConsole = struct {
-	pub const key = "MainThreadConsole";
-	pub const sid = "MainThreadConsole";
-	pub const nid: u8 = 13;
-	pub const methods = [_]Method{
-		.{ .name = "$logExtensionHostMessage", .kind = .notification },
-	};
+    pub const key = "MainThreadConsole";
+    pub const sid = "MainThreadConsole";
+    pub const nid: u8 = 13;
+    pub const methods = [_]Method{
+        .{ .name = "$logExtensionHostMessage", .kind = .notification },
+    };
 };
 
 pub const MainThreadDebugService = struct {
-	pub const key = "MainThreadDebugService";
-	pub const sid = "MainThreadDebugService";
-	pub const nid: u8 = 14;
-	pub const methods = [_]Method{
-		.{ .name = "$registerDebugTypes", .kind = .notification },
-		.{ .name = "$sessionCached", .kind = .notification },
-		.{ .name = "$acceptDAMessage", .kind = .notification },
-		.{ .name = "$acceptDAError", .kind = .notification },
-		.{ .name = "$acceptDAExit", .kind = .notification },
-		.{ .name = "$registerDebugConfigurationProvider", .kind = .request },
-		.{ .name = "$registerDebugAdapterDescriptorFactory", .kind = .request },
-		.{ .name = "$unregisterDebugConfigurationProvider", .kind = .notification },
-		.{ .name = "$unregisterDebugAdapterDescriptorFactory", .kind = .notification },
-		.{ .name = "$startDebugging", .kind = .request },
-		.{ .name = "$stopDebugging", .kind = .request },
-		.{ .name = "$setDebugSessionName", .kind = .notification },
-		.{ .name = "$customDebugAdapterRequest", .kind = .request },
-		.{ .name = "$getDebugProtocolBreakpoint", .kind = .request },
-		.{ .name = "$appendDebugConsole", .kind = .notification },
-		.{ .name = "$registerBreakpoints", .kind = .request },
-		.{ .name = "$unregisterBreakpoints", .kind = .request },
-		.{ .name = "$registerDebugVisualizer", .kind = .notification },
-		.{ .name = "$unregisterDebugVisualizer", .kind = .notification },
-		.{ .name = "$registerDebugVisualizerTree", .kind = .notification },
-		.{ .name = "$unregisterDebugVisualizerTree", .kind = .notification },
-	};
+    pub const key = "MainThreadDebugService";
+    pub const sid = "MainThreadDebugService";
+    pub const nid: u8 = 14;
+    pub const methods = [_]Method{
+        .{ .name = "$registerDebugTypes", .kind = .notification },
+        .{ .name = "$sessionCached", .kind = .notification },
+        .{ .name = "$acceptDAMessage", .kind = .notification },
+        .{ .name = "$acceptDAError", .kind = .notification },
+        .{ .name = "$acceptDAExit", .kind = .notification },
+        .{ .name = "$registerDebugConfigurationProvider", .kind = .request },
+        .{ .name = "$registerDebugAdapterDescriptorFactory", .kind = .request },
+        .{ .name = "$unregisterDebugConfigurationProvider", .kind = .notification },
+        .{ .name = "$unregisterDebugAdapterDescriptorFactory", .kind = .notification },
+        .{ .name = "$startDebugging", .kind = .request },
+        .{ .name = "$stopDebugging", .kind = .request },
+        .{ .name = "$setDebugSessionName", .kind = .notification },
+        .{ .name = "$customDebugAdapterRequest", .kind = .request },
+        .{ .name = "$getDebugProtocolBreakpoint", .kind = .request },
+        .{ .name = "$appendDebugConsole", .kind = .notification },
+        .{ .name = "$registerBreakpoints", .kind = .request },
+        .{ .name = "$unregisterBreakpoints", .kind = .request },
+        .{ .name = "$registerDebugVisualizer", .kind = .notification },
+        .{ .name = "$unregisterDebugVisualizer", .kind = .notification },
+        .{ .name = "$registerDebugVisualizerTree", .kind = .notification },
+        .{ .name = "$unregisterDebugVisualizerTree", .kind = .notification },
+    };
 };
 
 pub const MainThreadDecorations = struct {
-	pub const key = "MainThreadDecorations";
-	pub const sid = "MainThreadDecorations";
-	pub const nid: u8 = 15;
-	pub const methods = [_]Method{
-		.{ .name = "$registerDecorationProvider", .kind = .notification },
-		.{ .name = "$unregisterDecorationProvider", .kind = .notification },
-		.{ .name = "$onDidChange", .kind = .notification },
-	};
+    pub const key = "MainThreadDecorations";
+    pub const sid = "MainThreadDecorations";
+    pub const nid: u8 = 15;
+    pub const methods = [_]Method{
+        .{ .name = "$registerDecorationProvider", .kind = .notification },
+        .{ .name = "$unregisterDecorationProvider", .kind = .notification },
+        .{ .name = "$onDidChange", .kind = .notification },
+    };
 };
 
 pub const MainThreadDiagnostics = struct {
-	pub const key = "MainThreadDiagnostics";
-	pub const sid = "MainThreadDiagnostics";
-	pub const nid: u8 = 16;
-	pub const methods = [_]Method{
-		.{ .name = "$changeMany", .kind = .notification },
-		.{ .name = "$clear", .kind = .notification },
-	};
+    pub const key = "MainThreadDiagnostics";
+    pub const sid = "MainThreadDiagnostics";
+    pub const nid: u8 = 16;
+    pub const methods = [_]Method{
+        .{ .name = "$changeMany", .kind = .notification },
+        .{ .name = "$clear", .kind = .notification },
+    };
 };
 
 pub const MainThreadDialogs = struct {
-	pub const key = "MainThreadDialogs";
-	pub const sid = "MainThreadDiaglogs";
-	pub const nid: u8 = 17;
-	pub const methods = [_]Method{
-		.{ .name = "$showOpenDialog", .kind = .request },
-		.{ .name = "$showSaveDialog", .kind = .request },
-	};
+    pub const key = "MainThreadDialogs";
+    pub const sid = "MainThreadDiaglogs";
+    pub const nid: u8 = 17;
+    pub const methods = [_]Method{
+        .{ .name = "$showOpenDialog", .kind = .request },
+        .{ .name = "$showSaveDialog", .kind = .request },
+    };
 };
 
 pub const MainThreadDocuments = struct {
-	pub const key = "MainThreadDocuments";
-	pub const sid = "MainThreadDocuments";
-	pub const nid: u8 = 18;
-	pub const methods = [_]Method{
-		.{ .name = "$tryCreateDocument", .kind = .request },
-		.{ .name = "$tryOpenDocument", .kind = .request },
-		.{ .name = "$trySaveDocument", .kind = .request },
-	};
+    pub const key = "MainThreadDocuments";
+    pub const sid = "MainThreadDocuments";
+    pub const nid: u8 = 18;
+    pub const methods = [_]Method{
+        .{ .name = "$tryCreateDocument", .kind = .request },
+        .{ .name = "$tryOpenDocument", .kind = .request },
+        .{ .name = "$trySaveDocument", .kind = .request },
+    };
 };
 
 pub const MainThreadDocumentContentProviders = struct {
-	pub const key = "MainThreadDocumentContentProviders";
-	pub const sid = "MainThreadDocumentContentProviders";
-	pub const nid: u8 = 19;
-	pub const methods = [_]Method{
-		.{ .name = "$registerTextContentProvider", .kind = .notification },
-		.{ .name = "$unregisterTextContentProvider", .kind = .notification },
-		.{ .name = "$onVirtualDocumentChange", .kind = .request },
-	};
+    pub const key = "MainThreadDocumentContentProviders";
+    pub const sid = "MainThreadDocumentContentProviders";
+    pub const nid: u8 = 19;
+    pub const methods = [_]Method{
+        .{ .name = "$registerTextContentProvider", .kind = .notification },
+        .{ .name = "$unregisterTextContentProvider", .kind = .notification },
+        .{ .name = "$onVirtualDocumentChange", .kind = .request },
+    };
 };
 
 pub const MainThreadTextEditors = struct {
-	pub const key = "MainThreadTextEditors";
-	pub const sid = "MainThreadTextEditors";
-	pub const nid: u8 = 20;
-	pub const methods = [_]Method{
-		.{ .name = "$tryShowTextDocument", .kind = .request },
-		.{ .name = "$registerTextEditorDecorationType", .kind = .notification },
-		.{ .name = "$removeTextEditorDecorationType", .kind = .notification },
-		.{ .name = "$tryShowEditor", .kind = .request },
-		.{ .name = "$tryHideEditor", .kind = .request },
-		.{ .name = "$trySetOptions", .kind = .request },
-		.{ .name = "$trySetDecorations", .kind = .request },
-		.{ .name = "$trySetDecorationsFast", .kind = .request },
-		.{ .name = "$tryRevealRange", .kind = .request },
-		.{ .name = "$trySetSelections", .kind = .request },
-		.{ .name = "$tryApplyEdits", .kind = .request },
-		.{ .name = "$tryInsertSnippet", .kind = .request },
-		.{ .name = "$getDiffInformation", .kind = .request },
-	};
+    pub const key = "MainThreadTextEditors";
+    pub const sid = "MainThreadTextEditors";
+    pub const nid: u8 = 20;
+    pub const methods = [_]Method{
+        .{ .name = "$tryShowTextDocument", .kind = .request },
+        .{ .name = "$registerTextEditorDecorationType", .kind = .notification },
+        .{ .name = "$removeTextEditorDecorationType", .kind = .notification },
+        .{ .name = "$tryShowEditor", .kind = .request },
+        .{ .name = "$tryHideEditor", .kind = .request },
+        .{ .name = "$trySetOptions", .kind = .request },
+        .{ .name = "$trySetDecorations", .kind = .request },
+        .{ .name = "$trySetDecorationsFast", .kind = .request },
+        .{ .name = "$tryRevealRange", .kind = .request },
+        .{ .name = "$trySetSelections", .kind = .request },
+        .{ .name = "$tryApplyEdits", .kind = .request },
+        .{ .name = "$tryInsertSnippet", .kind = .request },
+        .{ .name = "$getDiffInformation", .kind = .request },
+    };
 };
 
 pub const MainThreadEditorInsets = struct {
-	pub const key = "MainThreadEditorInsets";
-	pub const sid = "MainThreadEditorInsets";
-	pub const nid: u8 = 21;
-	pub const methods = [_]Method{
-		.{ .name = "$createEditorInset", .kind = .request },
-		.{ .name = "$disposeEditorInset", .kind = .notification },
-		.{ .name = "$setHtml", .kind = .notification },
-		.{ .name = "$setOptions", .kind = .notification },
-		.{ .name = "$postMessage", .kind = .request },
-	};
+    pub const key = "MainThreadEditorInsets";
+    pub const sid = "MainThreadEditorInsets";
+    pub const nid: u8 = 21;
+    pub const methods = [_]Method{
+        .{ .name = "$createEditorInset", .kind = .request },
+        .{ .name = "$disposeEditorInset", .kind = .notification },
+        .{ .name = "$setHtml", .kind = .notification },
+        .{ .name = "$setOptions", .kind = .notification },
+        .{ .name = "$postMessage", .kind = .request },
+    };
 };
 
 pub const MainThreadEditorTabs = struct {
-	pub const key = "MainThreadEditorTabs";
-	pub const sid = "MainThreadEditorTabs";
-	pub const nid: u8 = 22;
-	pub const methods = [_]Method{
-		.{ .name = "$moveTab", .kind = .notification },
-		.{ .name = "$closeTab", .kind = .request },
-		.{ .name = "$closeGroup", .kind = .request },
-	};
+    pub const key = "MainThreadEditorTabs";
+    pub const sid = "MainThreadEditorTabs";
+    pub const nid: u8 = 22;
+    pub const methods = [_]Method{
+        .{ .name = "$moveTab", .kind = .notification },
+        .{ .name = "$closeTab", .kind = .request },
+        .{ .name = "$closeGroup", .kind = .request },
+    };
 };
 
 pub const MainThreadErrors = struct {
-	pub const key = "MainThreadErrors";
-	pub const sid = "MainThreadErrors";
-	pub const nid: u8 = 23;
-	pub const methods = [_]Method{
-		.{ .name = "$onUnexpectedError", .kind = .notification },
-	};
+    pub const key = "MainThreadErrors";
+    pub const sid = "MainThreadErrors";
+    pub const nid: u8 = 23;
+    pub const methods = [_]Method{
+        .{ .name = "$onUnexpectedError", .kind = .notification },
+    };
 };
 
 pub const MainThreadTreeViews = struct {
-	pub const key = "MainThreadTreeViews";
-	pub const sid = "MainThreadTreeViews";
-	pub const nid: u8 = 24;
-	pub const methods = [_]Method{
-		.{ .name = "$registerTreeViewDataProvider", .kind = .request },
-		.{ .name = "$refresh", .kind = .request },
-		.{ .name = "$reveal", .kind = .request },
-		.{ .name = "$setMessage", .kind = .notification },
-		.{ .name = "$setTitle", .kind = .notification },
-		.{ .name = "$setBadge", .kind = .notification },
-		.{ .name = "$resolveDropFileData", .kind = .request },
-		.{ .name = "$disposeTree", .kind = .request },
-		.{ .name = "$logResolveTreeNodeFailure", .kind = .notification },
-	};
+    pub const key = "MainThreadTreeViews";
+    pub const sid = "MainThreadTreeViews";
+    pub const nid: u8 = 24;
+    pub const methods = [_]Method{
+        .{ .name = "$registerTreeViewDataProvider", .kind = .request },
+        .{ .name = "$refresh", .kind = .request },
+        .{ .name = "$reveal", .kind = .request },
+        .{ .name = "$setMessage", .kind = .notification },
+        .{ .name = "$setTitle", .kind = .notification },
+        .{ .name = "$setBadge", .kind = .notification },
+        .{ .name = "$resolveDropFileData", .kind = .request },
+        .{ .name = "$disposeTree", .kind = .request },
+        .{ .name = "$logResolveTreeNodeFailure", .kind = .notification },
+    };
 };
 
 pub const MainThreadDownloadService = struct {
-	pub const key = "MainThreadDownloadService";
-	pub const sid = "MainThreadDownloadService";
-	pub const nid: u8 = 25;
-	pub const methods = [_]Method{
-		.{ .name = "$download", .kind = .request },
-	};
+    pub const key = "MainThreadDownloadService";
+    pub const sid = "MainThreadDownloadService";
+    pub const nid: u8 = 25;
+    pub const methods = [_]Method{
+        .{ .name = "$download", .kind = .request },
+    };
 };
 
 pub const MainThreadLanguageFeatures = struct {
-	pub const key = "MainThreadLanguageFeatures";
-	pub const sid = "MainThreadLanguageFeatures";
-	pub const nid: u8 = 26;
-	pub const methods = [_]Method{
-		.{ .name = "$unregister", .kind = .notification },
-		.{ .name = "$registerDocumentSymbolProvider", .kind = .notification },
-		.{ .name = "$registerCodeLensSupport", .kind = .notification },
-		.{ .name = "$emitCodeLensEvent", .kind = .notification },
-		.{ .name = "$registerDefinitionSupport", .kind = .notification },
-		.{ .name = "$registerDeclarationSupport", .kind = .notification },
-		.{ .name = "$registerImplementationSupport", .kind = .notification },
-		.{ .name = "$registerTypeDefinitionSupport", .kind = .notification },
-		.{ .name = "$registerHoverProvider", .kind = .notification },
-		.{ .name = "$registerEvaluatableExpressionProvider", .kind = .notification },
-		.{ .name = "$registerInlineValuesProvider", .kind = .notification },
-		.{ .name = "$emitInlineValuesEvent", .kind = .notification },
-		.{ .name = "$registerDocumentHighlightProvider", .kind = .notification },
-		.{ .name = "$registerMultiDocumentHighlightProvider", .kind = .notification },
-		.{ .name = "$registerLinkedEditingRangeProvider", .kind = .notification },
-		.{ .name = "$registerReferenceSupport", .kind = .notification },
-		.{ .name = "$registerCodeActionSupport", .kind = .notification },
-		.{ .name = "$registerPasteEditProvider", .kind = .notification },
-		.{ .name = "$registerDocumentFormattingSupport", .kind = .notification },
-		.{ .name = "$registerRangeFormattingSupport", .kind = .notification },
-		.{ .name = "$registerOnTypeFormattingSupport", .kind = .notification },
-		.{ .name = "$registerNavigateTypeSupport", .kind = .notification },
-		.{ .name = "$registerRenameSupport", .kind = .notification },
-		.{ .name = "$registerNewSymbolNamesProvider", .kind = .notification },
-		.{ .name = "$registerDocumentSemanticTokensProvider", .kind = .notification },
-		.{ .name = "$emitDocumentSemanticTokensEvent", .kind = .notification },
-		.{ .name = "$registerDocumentRangeSemanticTokensProvider", .kind = .notification },
-		.{ .name = "$emitDocumentRangeSemanticTokensEvent", .kind = .notification },
-		.{ .name = "$registerCompletionsProvider", .kind = .notification },
-		.{ .name = "$registerInlineCompletionsSupport", .kind = .notification },
-		.{ .name = "$emitInlineCompletionsChange", .kind = .notification },
-		.{ .name = "$emitInlineCompletionModelInfoChange", .kind = .notification },
-		.{ .name = "$emitInlineCompletionProviderOptionsChange", .kind = .notification },
-		.{ .name = "$registerSignatureHelpProvider", .kind = .notification },
-		.{ .name = "$registerInlayHintsProvider", .kind = .notification },
-		.{ .name = "$emitInlayHintsEvent", .kind = .notification },
-		.{ .name = "$registerDocumentLinkProvider", .kind = .notification },
-		.{ .name = "$registerDocumentColorProvider", .kind = .notification },
-		.{ .name = "$registerFoldingRangeProvider", .kind = .notification },
-		.{ .name = "$emitFoldingRangeEvent", .kind = .notification },
-		.{ .name = "$registerSelectionRangeProvider", .kind = .notification },
-		.{ .name = "$registerCallHierarchyProvider", .kind = .notification },
-		.{ .name = "$registerTypeHierarchyProvider", .kind = .notification },
-		.{ .name = "$registerDocumentOnDropEditProvider", .kind = .notification },
-		.{ .name = "$resolvePasteFileData", .kind = .request },
-		.{ .name = "$resolveDocumentOnDropFileData", .kind = .request },
-		.{ .name = "$setLanguageConfiguration", .kind = .notification },
-	};
+    pub const key = "MainThreadLanguageFeatures";
+    pub const sid = "MainThreadLanguageFeatures";
+    pub const nid: u8 = 26;
+    pub const methods = [_]Method{
+        .{ .name = "$unregister", .kind = .notification },
+        .{ .name = "$registerDocumentSymbolProvider", .kind = .notification },
+        .{ .name = "$registerCodeLensSupport", .kind = .notification },
+        .{ .name = "$emitCodeLensEvent", .kind = .notification },
+        .{ .name = "$registerDefinitionSupport", .kind = .notification },
+        .{ .name = "$registerDeclarationSupport", .kind = .notification },
+        .{ .name = "$registerImplementationSupport", .kind = .notification },
+        .{ .name = "$registerTypeDefinitionSupport", .kind = .notification },
+        .{ .name = "$registerHoverProvider", .kind = .notification },
+        .{ .name = "$registerEvaluatableExpressionProvider", .kind = .notification },
+        .{ .name = "$registerInlineValuesProvider", .kind = .notification },
+        .{ .name = "$emitInlineValuesEvent", .kind = .notification },
+        .{ .name = "$registerDocumentHighlightProvider", .kind = .notification },
+        .{ .name = "$registerMultiDocumentHighlightProvider", .kind = .notification },
+        .{ .name = "$registerLinkedEditingRangeProvider", .kind = .notification },
+        .{ .name = "$registerReferenceSupport", .kind = .notification },
+        .{ .name = "$registerCodeActionSupport", .kind = .notification },
+        .{ .name = "$registerPasteEditProvider", .kind = .notification },
+        .{ .name = "$registerDocumentFormattingSupport", .kind = .notification },
+        .{ .name = "$registerRangeFormattingSupport", .kind = .notification },
+        .{ .name = "$registerOnTypeFormattingSupport", .kind = .notification },
+        .{ .name = "$registerNavigateTypeSupport", .kind = .notification },
+        .{ .name = "$registerRenameSupport", .kind = .notification },
+        .{ .name = "$registerNewSymbolNamesProvider", .kind = .notification },
+        .{ .name = "$registerDocumentSemanticTokensProvider", .kind = .notification },
+        .{ .name = "$emitDocumentSemanticTokensEvent", .kind = .notification },
+        .{ .name = "$registerDocumentRangeSemanticTokensProvider", .kind = .notification },
+        .{ .name = "$emitDocumentRangeSemanticTokensEvent", .kind = .notification },
+        .{ .name = "$registerCompletionsProvider", .kind = .notification },
+        .{ .name = "$registerInlineCompletionsSupport", .kind = .notification },
+        .{ .name = "$emitInlineCompletionsChange", .kind = .notification },
+        .{ .name = "$emitInlineCompletionModelInfoChange", .kind = .notification },
+        .{ .name = "$emitInlineCompletionProviderOptionsChange", .kind = .notification },
+        .{ .name = "$registerSignatureHelpProvider", .kind = .notification },
+        .{ .name = "$registerInlayHintsProvider", .kind = .notification },
+        .{ .name = "$emitInlayHintsEvent", .kind = .notification },
+        .{ .name = "$registerDocumentLinkProvider", .kind = .notification },
+        .{ .name = "$registerDocumentColorProvider", .kind = .notification },
+        .{ .name = "$registerFoldingRangeProvider", .kind = .notification },
+        .{ .name = "$emitFoldingRangeEvent", .kind = .notification },
+        .{ .name = "$registerSelectionRangeProvider", .kind = .notification },
+        .{ .name = "$registerCallHierarchyProvider", .kind = .notification },
+        .{ .name = "$registerTypeHierarchyProvider", .kind = .notification },
+        .{ .name = "$registerDocumentOnDropEditProvider", .kind = .notification },
+        .{ .name = "$resolvePasteFileData", .kind = .request },
+        .{ .name = "$resolveDocumentOnDropFileData", .kind = .request },
+        .{ .name = "$setLanguageConfiguration", .kind = .notification },
+    };
 };
 
 pub const MainThreadLanguages = struct {
-	pub const key = "MainThreadLanguages";
-	pub const sid = "MainThreadLanguages";
-	pub const nid: u8 = 27;
-	pub const methods = [_]Method{
-		.{ .name = "$changeLanguage", .kind = .request },
-		.{ .name = "$tokensAtPosition", .kind = .request },
-		.{ .name = "$computeFullSyntaxHighlighting", .kind = .request },
-		.{ .name = "$setLanguageStatus", .kind = .notification },
-		.{ .name = "$removeLanguageStatus", .kind = .notification },
-	};
+    pub const key = "MainThreadLanguages";
+    pub const sid = "MainThreadLanguages";
+    pub const nid: u8 = 27;
+    pub const methods = [_]Method{
+        .{ .name = "$changeLanguage", .kind = .request },
+        .{ .name = "$tokensAtPosition", .kind = .request },
+        .{ .name = "$computeFullSyntaxHighlighting", .kind = .request },
+        .{ .name = "$setLanguageStatus", .kind = .notification },
+        .{ .name = "$removeLanguageStatus", .kind = .notification },
+    };
 };
 
 pub const MainThreadLogger = struct {
-	pub const key = "MainThreadLogger";
-	pub const sid = "MainThreadLogger";
-	pub const nid: u8 = 28;
-	pub const methods = [_]Method{
-		.{ .name = "$log", .kind = .notification },
-		.{ .name = "$flush", .kind = .notification },
-		.{ .name = "$createLogger", .kind = .request },
-		.{ .name = "$registerLogger", .kind = .request },
-		.{ .name = "$deregisterLogger", .kind = .request },
-		.{ .name = "$setVisibility", .kind = .request },
-	};
+    pub const key = "MainThreadLogger";
+    pub const sid = "MainThreadLogger";
+    pub const nid: u8 = 28;
+    pub const methods = [_]Method{
+        .{ .name = "$log", .kind = .notification },
+        .{ .name = "$flush", .kind = .notification },
+        .{ .name = "$createLogger", .kind = .request },
+        .{ .name = "$registerLogger", .kind = .request },
+        .{ .name = "$deregisterLogger", .kind = .request },
+        .{ .name = "$setVisibility", .kind = .request },
+    };
 };
 
 pub const MainThreadMessageService = struct {
-	pub const key = "MainThreadMessageService";
-	pub const sid = "MainThreadMessageService";
-	pub const nid: u8 = 29;
-	pub const methods = [_]Method{
-		.{ .name = "$showMessage", .kind = .request },
-	};
+    pub const key = "MainThreadMessageService";
+    pub const sid = "MainThreadMessageService";
+    pub const nid: u8 = 29;
+    pub const methods = [_]Method{
+        .{ .name = "$showMessage", .kind = .request },
+    };
 };
 
 pub const MainThreadOutputService = struct {
-	pub const key = "MainThreadOutputService";
-	pub const sid = "MainThreadOutputService";
-	pub const nid: u8 = 30;
-	pub const methods = [_]Method{
-		.{ .name = "$register", .kind = .request },
-		.{ .name = "$update", .kind = .request },
-		.{ .name = "$reveal", .kind = .request },
-		.{ .name = "$close", .kind = .request },
-		.{ .name = "$dispose", .kind = .request },
-	};
+    pub const key = "MainThreadOutputService";
+    pub const sid = "MainThreadOutputService";
+    pub const nid: u8 = 30;
+    pub const methods = [_]Method{
+        .{ .name = "$register", .kind = .request },
+        .{ .name = "$update", .kind = .request },
+        .{ .name = "$reveal", .kind = .request },
+        .{ .name = "$close", .kind = .request },
+        .{ .name = "$dispose", .kind = .request },
+    };
 };
 
 pub const MainThreadProgress = struct {
-	pub const key = "MainThreadProgress";
-	pub const sid = "MainThreadProgress";
-	pub const nid: u8 = 31;
-	pub const methods = [_]Method{
-		.{ .name = "$startProgress", .kind = .request },
-		.{ .name = "$progressReport", .kind = .notification },
-		.{ .name = "$progressEnd", .kind = .notification },
-	};
+    pub const key = "MainThreadProgress";
+    pub const sid = "MainThreadProgress";
+    pub const nid: u8 = 31;
+    pub const methods = [_]Method{
+        .{ .name = "$startProgress", .kind = .request },
+        .{ .name = "$progressReport", .kind = .notification },
+        .{ .name = "$progressEnd", .kind = .notification },
+    };
 };
 
 pub const MainThreadQuickDiff = struct {
-	pub const key = "MainThreadQuickDiff";
-	pub const sid = "MainThreadQuickDiff";
-	pub const nid: u8 = 32;
-	pub const methods = [_]Method{
-		.{ .name = "$registerQuickDiffProvider", .kind = .request },
-		.{ .name = "$unregisterQuickDiffProvider", .kind = .request },
-		.{ .name = "$createSourceControlDiffInformation", .kind = .request },
-		.{ .name = "$disposeSourceControlDiffInformation", .kind = .request },
-	};
+    pub const key = "MainThreadQuickDiff";
+    pub const sid = "MainThreadQuickDiff";
+    pub const nid: u8 = 32;
+    pub const methods = [_]Method{
+        .{ .name = "$registerQuickDiffProvider", .kind = .request },
+        .{ .name = "$unregisterQuickDiffProvider", .kind = .request },
+        .{ .name = "$createSourceControlDiffInformation", .kind = .request },
+        .{ .name = "$disposeSourceControlDiffInformation", .kind = .request },
+    };
 };
 
 pub const MainThreadAgentEditorComments = struct {
-	pub const key = "MainThreadAgentEditorComments";
-	pub const sid = "MainThreadAgentEditorComments";
-	pub const nid: u8 = 33;
-	pub const methods = [_]Method{
-		.{ .name = "$createAgentEditorComments", .kind = .request },
-		.{ .name = "$addComment", .kind = .request },
-		.{ .name = "$deleteComment", .kind = .request },
-		.{ .name = "$disposeAgentEditorComments", .kind = .request },
-	};
+    pub const key = "MainThreadAgentEditorComments";
+    pub const sid = "MainThreadAgentEditorComments";
+    pub const nid: u8 = 33;
+    pub const methods = [_]Method{
+        .{ .name = "$createAgentEditorComments", .kind = .request },
+        .{ .name = "$addComment", .kind = .request },
+        .{ .name = "$deleteComment", .kind = .request },
+        .{ .name = "$disposeAgentEditorComments", .kind = .request },
+    };
 };
 
 pub const MainThreadDocumentDiff = struct {
-	pub const key = "MainThreadDocumentDiff";
-	pub const sid = "MainThreadDocumentDiff";
-	pub const nid: u8 = 34;
-	pub const methods = [_]Method{
-		.{ .name = "$computeDocumentDiff", .kind = .request },
-	};
+    pub const key = "MainThreadDocumentDiff";
+    pub const sid = "MainThreadDocumentDiff";
+    pub const nid: u8 = 34;
+    pub const methods = [_]Method{
+        .{ .name = "$computeDocumentDiff", .kind = .request },
+    };
 };
 
 pub const MainThreadQuickOpen = struct {
-	pub const key = "MainThreadQuickOpen";
-	pub const sid = "MainThreadQuickOpen";
-	pub const nid: u8 = 35;
-	pub const methods = [_]Method{
-		.{ .name = "$show", .kind = .request },
-		.{ .name = "$setItems", .kind = .request },
-		.{ .name = "$setError", .kind = .request },
-		.{ .name = "$input", .kind = .request },
-		.{ .name = "$createOrUpdate", .kind = .request },
-		.{ .name = "$dispose", .kind = .request },
-	};
+    pub const key = "MainThreadQuickOpen";
+    pub const sid = "MainThreadQuickOpen";
+    pub const nid: u8 = 35;
+    pub const methods = [_]Method{
+        .{ .name = "$show", .kind = .request },
+        .{ .name = "$setItems", .kind = .request },
+        .{ .name = "$setError", .kind = .request },
+        .{ .name = "$input", .kind = .request },
+        .{ .name = "$createOrUpdate", .kind = .request },
+        .{ .name = "$dispose", .kind = .request },
+    };
 };
 
 pub const MainThreadStatusBar = struct {
-	pub const key = "MainThreadStatusBar";
-	pub const sid = "MainThreadStatusBar";
-	pub const nid: u8 = 36;
-	pub const methods = [_]Method{
-		.{ .name = "$setEntry", .kind = .notification },
-		.{ .name = "$disposeEntry", .kind = .notification },
-	};
+    pub const key = "MainThreadStatusBar";
+    pub const sid = "MainThreadStatusBar";
+    pub const nid: u8 = 36;
+    pub const methods = [_]Method{
+        .{ .name = "$setEntry", .kind = .notification },
+        .{ .name = "$disposeEntry", .kind = .notification },
+    };
 };
 
 pub const MainThreadSecretState = struct {
-	pub const key = "MainThreadSecretState";
-	pub const sid = "MainThreadSecretState";
-	pub const nid: u8 = 37;
-	pub const methods = [_]Method{
-		.{ .name = "$getPassword", .kind = .request },
-		.{ .name = "$setPassword", .kind = .request },
-		.{ .name = "$deletePassword", .kind = .request },
-		.{ .name = "$getKeys", .kind = .request },
-	};
+    pub const key = "MainThreadSecretState";
+    pub const sid = "MainThreadSecretState";
+    pub const nid: u8 = 37;
+    pub const methods = [_]Method{
+        .{ .name = "$getPassword", .kind = .request },
+        .{ .name = "$setPassword", .kind = .request },
+        .{ .name = "$deletePassword", .kind = .request },
+        .{ .name = "$getKeys", .kind = .request },
+    };
 };
 
 pub const MainThreadStorage = struct {
-	pub const key = "MainThreadStorage";
-	pub const sid = "MainThreadStorage";
-	pub const nid: u8 = 38;
-	pub const methods = [_]Method{
-		.{ .name = "$initializeExtensionStorage", .kind = .request },
-		.{ .name = "$setValue", .kind = .request },
-		.{ .name = "$registerExtensionStorageKeysToSync", .kind = .notification },
-	};
+    pub const key = "MainThreadStorage";
+    pub const sid = "MainThreadStorage";
+    pub const nid: u8 = 38;
+    pub const methods = [_]Method{
+        .{ .name = "$initializeExtensionStorage", .kind = .request },
+        .{ .name = "$setValue", .kind = .request },
+        .{ .name = "$registerExtensionStorageKeysToSync", .kind = .notification },
+    };
 };
 
 pub const MainThreadSpeech = struct {
-	pub const key = "MainThreadSpeech";
-	pub const sid = "MainThreadSpeechProvider";
-	pub const nid: u8 = 39;
-	pub const methods = [_]Method{
-		.{ .name = "$registerProvider", .kind = .notification },
-		.{ .name = "$registerVoiceLiveSessionProvider", .kind = .notification },
-		.{ .name = "$unregisterProvider", .kind = .notification },
-		.{ .name = "$emitSpeechToTextEvent", .kind = .notification },
-		.{ .name = "$emitTextToSpeechEvent", .kind = .notification },
-		.{ .name = "$emitKeywordRecognitionEvent", .kind = .notification },
-	};
+    pub const key = "MainThreadSpeech";
+    pub const sid = "MainThreadSpeechProvider";
+    pub const nid: u8 = 39;
+    pub const methods = [_]Method{
+        .{ .name = "$registerProvider", .kind = .notification },
+        .{ .name = "$registerVoiceLiveSessionProvider", .kind = .notification },
+        .{ .name = "$unregisterProvider", .kind = .notification },
+        .{ .name = "$emitSpeechToTextEvent", .kind = .notification },
+        .{ .name = "$emitTextToSpeechEvent", .kind = .notification },
+        .{ .name = "$emitKeywordRecognitionEvent", .kind = .notification },
+    };
 };
 
 pub const MainThreadTelemetry = struct {
-	pub const key = "MainThreadTelemetry";
-	pub const sid = "MainThreadTelemetry";
-	pub const nid: u8 = 40;
-	pub const methods = [_]Method{
-		.{ .name = "$publicLog", .kind = .notification },
-	};
+    pub const key = "MainThreadTelemetry";
+    pub const sid = "MainThreadTelemetry";
+    pub const nid: u8 = 40;
+    pub const methods = [_]Method{
+        .{ .name = "$publicLog", .kind = .notification },
+    };
 };
 
 pub const MainThreadMeteredConnection = struct {
-	pub const key = "MainThreadMeteredConnection";
-	pub const sid = "MainThreadMeteredConnection";
-	pub const nid: u8 = 41;
-	pub const methods = [_]Method{
-	};
+    pub const key = "MainThreadMeteredConnection";
+    pub const sid = "MainThreadMeteredConnection";
+    pub const nid: u8 = 41;
+    pub const methods = [_]Method{};
 };
 
 pub const MainThreadTerminalService = struct {
-	pub const key = "MainThreadTerminalService";
-	pub const sid = "MainThreadTerminalService";
-	pub const nid: u8 = 42;
-	pub const methods = [_]Method{
-		.{ .name = "$createTerminal", .kind = .request },
-		.{ .name = "$dispose", .kind = .notification },
-		.{ .name = "$hide", .kind = .notification },
-		.{ .name = "$sendText", .kind = .notification },
-		.{ .name = "$show", .kind = .notification },
-		.{ .name = "$registerProcessSupport", .kind = .notification },
-		.{ .name = "$registerProfileProvider", .kind = .notification },
-		.{ .name = "$unregisterProfileProvider", .kind = .notification },
-		.{ .name = "$registerCompletionProvider", .kind = .notification },
-		.{ .name = "$unregisterCompletionProvider", .kind = .notification },
-		.{ .name = "$registerQuickFixProvider", .kind = .notification },
-		.{ .name = "$unregisterQuickFixProvider", .kind = .notification },
-		.{ .name = "$setEnvironmentVariableCollection", .kind = .notification },
-		.{ .name = "$startSendingDataEvents", .kind = .notification },
-		.{ .name = "$stopSendingDataEvents", .kind = .notification },
-		.{ .name = "$startSendingCommandEvents", .kind = .notification },
-		.{ .name = "$stopSendingCommandEvents", .kind = .notification },
-		.{ .name = "$startLinkProvider", .kind = .notification },
-		.{ .name = "$stopLinkProvider", .kind = .notification },
-		.{ .name = "$sendProcessData", .kind = .notification },
-		.{ .name = "$sendProcessReady", .kind = .notification },
-		.{ .name = "$sendProcessProperty", .kind = .notification },
-		.{ .name = "$sendProcessExit", .kind = .notification },
-	};
+    pub const key = "MainThreadTerminalService";
+    pub const sid = "MainThreadTerminalService";
+    pub const nid: u8 = 42;
+    pub const methods = [_]Method{
+        .{ .name = "$createTerminal", .kind = .request },
+        .{ .name = "$dispose", .kind = .notification },
+        .{ .name = "$hide", .kind = .notification },
+        .{ .name = "$sendText", .kind = .notification },
+        .{ .name = "$show", .kind = .notification },
+        .{ .name = "$registerProcessSupport", .kind = .notification },
+        .{ .name = "$registerProfileProvider", .kind = .notification },
+        .{ .name = "$unregisterProfileProvider", .kind = .notification },
+        .{ .name = "$registerCompletionProvider", .kind = .notification },
+        .{ .name = "$unregisterCompletionProvider", .kind = .notification },
+        .{ .name = "$registerQuickFixProvider", .kind = .notification },
+        .{ .name = "$unregisterQuickFixProvider", .kind = .notification },
+        .{ .name = "$setEnvironmentVariableCollection", .kind = .notification },
+        .{ .name = "$startSendingDataEvents", .kind = .notification },
+        .{ .name = "$stopSendingDataEvents", .kind = .notification },
+        .{ .name = "$startSendingCommandEvents", .kind = .notification },
+        .{ .name = "$stopSendingCommandEvents", .kind = .notification },
+        .{ .name = "$startLinkProvider", .kind = .notification },
+        .{ .name = "$stopLinkProvider", .kind = .notification },
+        .{ .name = "$sendProcessData", .kind = .notification },
+        .{ .name = "$sendProcessReady", .kind = .notification },
+        .{ .name = "$sendProcessProperty", .kind = .notification },
+        .{ .name = "$sendProcessExit", .kind = .notification },
+    };
 };
 
 pub const MainThreadTerminalShellIntegration = struct {
-	pub const key = "MainThreadTerminalShellIntegration";
-	pub const sid = "MainThreadTerminalShellIntegration";
-	pub const nid: u8 = 43;
-	pub const methods = [_]Method{
-		.{ .name = "$executeCommand", .kind = .notification },
-	};
+    pub const key = "MainThreadTerminalShellIntegration";
+    pub const sid = "MainThreadTerminalShellIntegration";
+    pub const nid: u8 = 43;
+    pub const methods = [_]Method{
+        .{ .name = "$executeCommand", .kind = .notification },
+    };
 };
 
 pub const MainThreadWebviews = struct {
-	pub const key = "MainThreadWebviews";
-	pub const sid = "MainThreadWebviews";
-	pub const nid: u8 = 44;
-	pub const methods = [_]Method{
-		.{ .name = "$setHtml", .kind = .notification },
-		.{ .name = "$setOptions", .kind = .notification },
-		.{ .name = "$postMessage", .kind = .request },
-	};
+    pub const key = "MainThreadWebviews";
+    pub const sid = "MainThreadWebviews";
+    pub const nid: u8 = 44;
+    pub const methods = [_]Method{
+        .{ .name = "$setHtml", .kind = .notification },
+        .{ .name = "$setOptions", .kind = .notification },
+        .{ .name = "$postMessage", .kind = .request },
+    };
 };
 
 pub const MainThreadWebviewPanels = struct {
-	pub const key = "MainThreadWebviewPanels";
-	pub const sid = "MainThreadWebviewPanels";
-	pub const nid: u8 = 45;
-	pub const methods = [_]Method{
-		.{ .name = "$createWebviewPanel", .kind = .notification },
-		.{ .name = "$disposeWebview", .kind = .notification },
-		.{ .name = "$reveal", .kind = .notification },
-		.{ .name = "$setTitle", .kind = .notification },
-		.{ .name = "$setIconPath", .kind = .notification },
-		.{ .name = "$registerSerializer", .kind = .notification },
-		.{ .name = "$unregisterSerializer", .kind = .notification },
-	};
+    pub const key = "MainThreadWebviewPanels";
+    pub const sid = "MainThreadWebviewPanels";
+    pub const nid: u8 = 45;
+    pub const methods = [_]Method{
+        .{ .name = "$createWebviewPanel", .kind = .notification },
+        .{ .name = "$disposeWebview", .kind = .notification },
+        .{ .name = "$reveal", .kind = .notification },
+        .{ .name = "$setTitle", .kind = .notification },
+        .{ .name = "$setIconPath", .kind = .notification },
+        .{ .name = "$registerSerializer", .kind = .notification },
+        .{ .name = "$unregisterSerializer", .kind = .notification },
+    };
 };
 
 pub const MainThreadWebviewViews = struct {
-	pub const key = "MainThreadWebviewViews";
-	pub const sid = "MainThreadWebviewViews";
-	pub const nid: u8 = 46;
-	pub const methods = [_]Method{
-		.{ .name = "$registerWebviewViewProvider", .kind = .notification },
-		.{ .name = "$unregisterWebviewViewProvider", .kind = .notification },
-		.{ .name = "$setWebviewViewTitle", .kind = .notification },
-		.{ .name = "$setWebviewViewDescription", .kind = .notification },
-		.{ .name = "$setWebviewViewBadge", .kind = .notification },
-		.{ .name = "$show", .kind = .notification },
-	};
+    pub const key = "MainThreadWebviewViews";
+    pub const sid = "MainThreadWebviewViews";
+    pub const nid: u8 = 46;
+    pub const methods = [_]Method{
+        .{ .name = "$registerWebviewViewProvider", .kind = .notification },
+        .{ .name = "$unregisterWebviewViewProvider", .kind = .notification },
+        .{ .name = "$setWebviewViewTitle", .kind = .notification },
+        .{ .name = "$setWebviewViewDescription", .kind = .notification },
+        .{ .name = "$setWebviewViewBadge", .kind = .notification },
+        .{ .name = "$show", .kind = .notification },
+    };
 };
 
 pub const MainThreadCustomEditors = struct {
-	pub const key = "MainThreadCustomEditors";
-	pub const sid = "MainThreadCustomEditors";
-	pub const nid: u8 = 47;
-	pub const methods = [_]Method{
-		.{ .name = "$onDidChangeCustomTextEditorSelection", .kind = .notification },
-		.{ .name = "$registerTextEditorProvider", .kind = .notification },
-		.{ .name = "$registerCustomEditorProvider", .kind = .notification },
-		.{ .name = "$unregisterEditorProvider", .kind = .notification },
-		.{ .name = "$onDidEdit", .kind = .notification },
-		.{ .name = "$onContentChange", .kind = .notification },
-	};
+    pub const key = "MainThreadCustomEditors";
+    pub const sid = "MainThreadCustomEditors";
+    pub const nid: u8 = 47;
+    pub const methods = [_]Method{
+        .{ .name = "$onDidChangeCustomTextEditorSelection", .kind = .notification },
+        .{ .name = "$registerTextEditorProvider", .kind = .notification },
+        .{ .name = "$registerCustomEditorProvider", .kind = .notification },
+        .{ .name = "$unregisterEditorProvider", .kind = .notification },
+        .{ .name = "$onDidEdit", .kind = .notification },
+        .{ .name = "$onContentChange", .kind = .notification },
+    };
 };
 
 pub const MainThreadUrls = struct {
-	pub const key = "MainThreadUrls";
-	pub const sid = "MainThreadUrls";
-	pub const nid: u8 = 48;
-	pub const methods = [_]Method{
-		.{ .name = "$registerUriHandler", .kind = .request },
-		.{ .name = "$unregisterUriHandler", .kind = .request },
-		.{ .name = "$createAppUri", .kind = .request },
-	};
+    pub const key = "MainThreadUrls";
+    pub const sid = "MainThreadUrls";
+    pub const nid: u8 = 48;
+    pub const methods = [_]Method{
+        .{ .name = "$registerUriHandler", .kind = .request },
+        .{ .name = "$unregisterUriHandler", .kind = .request },
+        .{ .name = "$createAppUri", .kind = .request },
+    };
 };
 
 pub const MainThreadUriOpeners = struct {
-	pub const key = "MainThreadUriOpeners";
-	pub const sid = "MainThreadUriOpeners";
-	pub const nid: u8 = 49;
-	pub const methods = [_]Method{
-		.{ .name = "$registerUriOpener", .kind = .request },
-		.{ .name = "$unregisterUriOpener", .kind = .request },
-	};
+    pub const key = "MainThreadUriOpeners";
+    pub const sid = "MainThreadUriOpeners";
+    pub const nid: u8 = 49;
+    pub const methods = [_]Method{
+        .{ .name = "$registerUriOpener", .kind = .request },
+        .{ .name = "$unregisterUriOpener", .kind = .request },
+    };
 };
 
 pub const MainThreadProfileContentHandlers = struct {
-	pub const key = "MainThreadProfileContentHandlers";
-	pub const sid = "MainThreadProfileContentHandlers";
-	pub const nid: u8 = 50;
-	pub const methods = [_]Method{
-		.{ .name = "$registerProfileContentHandler", .kind = .request },
-		.{ .name = "$unregisterProfileContentHandler", .kind = .request },
-	};
+    pub const key = "MainThreadProfileContentHandlers";
+    pub const sid = "MainThreadProfileContentHandlers";
+    pub const nid: u8 = 50;
+    pub const methods = [_]Method{
+        .{ .name = "$registerProfileContentHandler", .kind = .request },
+        .{ .name = "$unregisterProfileContentHandler", .kind = .request },
+    };
 };
 
 pub const MainThreadWorkspace = struct {
-	pub const key = "MainThreadWorkspace";
-	pub const sid = "MainThreadWorkspace";
-	pub const nid: u8 = 51;
-	pub const methods = [_]Method{
-		.{ .name = "$startFileSearch", .kind = .request },
-		.{ .name = "$startTextSearch", .kind = .request },
-		.{ .name = "$checkExists", .kind = .request },
-		.{ .name = "$save", .kind = .request },
-		.{ .name = "$saveAll", .kind = .request },
-		.{ .name = "$updateWorkspaceFolders", .kind = .request },
-		.{ .name = "$resolveProxy", .kind = .request },
-		.{ .name = "$lookupAuthorization", .kind = .request },
-		.{ .name = "$lookupKerberosAuthorization", .kind = .request },
-		.{ .name = "$loadCertificates", .kind = .request },
-		.{ .name = "$requestResourceTrust", .kind = .request },
-		.{ .name = "$requestWorkspaceTrust", .kind = .request },
-		.{ .name = "$isResourceTrusted", .kind = .request },
-		.{ .name = "$registerEditSessionIdentityProvider", .kind = .notification },
-		.{ .name = "$unregisterEditSessionIdentityProvider", .kind = .notification },
-		.{ .name = "$registerCanonicalUriProvider", .kind = .notification },
-		.{ .name = "$unregisterCanonicalUriProvider", .kind = .notification },
-		.{ .name = "$resolveDecoding", .kind = .request },
-		.{ .name = "$validateDetectedEncoding", .kind = .request },
-		.{ .name = "$resolveEncoding", .kind = .request },
-	};
+    pub const key = "MainThreadWorkspace";
+    pub const sid = "MainThreadWorkspace";
+    pub const nid: u8 = 51;
+    pub const methods = [_]Method{
+        .{ .name = "$startFileSearch", .kind = .request },
+        .{ .name = "$startTextSearch", .kind = .request },
+        .{ .name = "$checkExists", .kind = .request },
+        .{ .name = "$save", .kind = .request },
+        .{ .name = "$saveAll", .kind = .request },
+        .{ .name = "$updateWorkspaceFolders", .kind = .request },
+        .{ .name = "$resolveProxy", .kind = .request },
+        .{ .name = "$lookupAuthorization", .kind = .request },
+        .{ .name = "$lookupKerberosAuthorization", .kind = .request },
+        .{ .name = "$loadCertificates", .kind = .request },
+        .{ .name = "$requestResourceTrust", .kind = .request },
+        .{ .name = "$requestWorkspaceTrust", .kind = .request },
+        .{ .name = "$isResourceTrusted", .kind = .request },
+        .{ .name = "$registerEditSessionIdentityProvider", .kind = .notification },
+        .{ .name = "$unregisterEditSessionIdentityProvider", .kind = .notification },
+        .{ .name = "$registerCanonicalUriProvider", .kind = .notification },
+        .{ .name = "$unregisterCanonicalUriProvider", .kind = .notification },
+        .{ .name = "$resolveDecoding", .kind = .request },
+        .{ .name = "$validateDetectedEncoding", .kind = .request },
+        .{ .name = "$resolveEncoding", .kind = .request },
+    };
 };
 
 pub const MainThreadFileSystem = struct {
-	pub const key = "MainThreadFileSystem";
-	pub const sid = "MainThreadFileSystem";
-	pub const nid: u8 = 52;
-	pub const methods = [_]Method{
-		.{ .name = "$registerFileSystemProvider", .kind = .request },
-		.{ .name = "$unregisterProvider", .kind = .notification },
-		.{ .name = "$onFileSystemChange", .kind = .notification },
-		.{ .name = "$stat", .kind = .request },
-		.{ .name = "$readdir", .kind = .request },
-		.{ .name = "$readFile", .kind = .request },
-		.{ .name = "$writeFile", .kind = .request },
-		.{ .name = "$rename", .kind = .request },
-		.{ .name = "$copy", .kind = .request },
-		.{ .name = "$mkdir", .kind = .request },
-		.{ .name = "$delete", .kind = .request },
-		.{ .name = "$ensureActivation", .kind = .request },
-	};
+    pub const key = "MainThreadFileSystem";
+    pub const sid = "MainThreadFileSystem";
+    pub const nid: u8 = 52;
+    pub const methods = [_]Method{
+        .{ .name = "$registerFileSystemProvider", .kind = .request },
+        .{ .name = "$unregisterProvider", .kind = .notification },
+        .{ .name = "$onFileSystemChange", .kind = .notification },
+        .{ .name = "$stat", .kind = .request },
+        .{ .name = "$readdir", .kind = .request },
+        .{ .name = "$readFile", .kind = .request },
+        .{ .name = "$writeFile", .kind = .request },
+        .{ .name = "$rename", .kind = .request },
+        .{ .name = "$copy", .kind = .request },
+        .{ .name = "$mkdir", .kind = .request },
+        .{ .name = "$delete", .kind = .request },
+        .{ .name = "$ensureActivation", .kind = .request },
+    };
 };
 
 pub const MainThreadFileSystemEventService = struct {
-	pub const key = "MainThreadFileSystemEventService";
-	pub const sid = "MainThreadFileSystemEventService";
-	pub const nid: u8 = 53;
-	pub const methods = [_]Method{
-		.{ .name = "$watch", .kind = .notification },
-		.{ .name = "$unwatch", .kind = .notification },
-	};
+    pub const key = "MainThreadFileSystemEventService";
+    pub const sid = "MainThreadFileSystemEventService";
+    pub const nid: u8 = 53;
+    pub const methods = [_]Method{
+        .{ .name = "$watch", .kind = .notification },
+        .{ .name = "$unwatch", .kind = .notification },
+    };
 };
 
 pub const MainThreadExtensionService = struct {
-	pub const key = "MainThreadExtensionService";
-	pub const sid = "MainThreadExtensionService";
-	pub const nid: u8 = 54;
-	pub const methods = [_]Method{
-		.{ .name = "$getExtension", .kind = .request },
-		.{ .name = "$activateExtension", .kind = .request },
-		.{ .name = "$onWillActivateExtension", .kind = .request },
-		.{ .name = "$onDidActivateExtension", .kind = .notification },
-		.{ .name = "$onExtensionActivationError", .kind = .request },
-		.{ .name = "$onExtensionRuntimeError", .kind = .notification },
-		.{ .name = "$setPerformanceMarks", .kind = .request },
-		.{ .name = "$asBrowserUri", .kind = .request },
-	};
+    pub const key = "MainThreadExtensionService";
+    pub const sid = "MainThreadExtensionService";
+    pub const nid: u8 = 54;
+    pub const methods = [_]Method{
+        .{ .name = "$getExtension", .kind = .request },
+        .{ .name = "$activateExtension", .kind = .request },
+        .{ .name = "$onWillActivateExtension", .kind = .request },
+        .{ .name = "$onDidActivateExtension", .kind = .notification },
+        .{ .name = "$onExtensionActivationError", .kind = .request },
+        .{ .name = "$onExtensionRuntimeError", .kind = .notification },
+        .{ .name = "$setPerformanceMarks", .kind = .request },
+        .{ .name = "$asBrowserUri", .kind = .request },
+    };
 };
 
 pub const MainThreadSCM = struct {
-	pub const key = "MainThreadSCM";
-	pub const sid = "MainThreadSCM";
-	pub const nid: u8 = 55;
-	pub const methods = [_]Method{
-		.{ .name = "$registerSourceControl", .kind = .request },
-		.{ .name = "$updateSourceControl", .kind = .request },
-		.{ .name = "$unregisterSourceControl", .kind = .request },
-		.{ .name = "$registerGroups", .kind = .request },
-		.{ .name = "$updateGroup", .kind = .request },
-		.{ .name = "$updateGroupLabel", .kind = .request },
-		.{ .name = "$unregisterGroup", .kind = .request },
-		.{ .name = "$spliceResourceStates", .kind = .request },
-		.{ .name = "$setInputBoxValue", .kind = .request },
-		.{ .name = "$setInputBoxPlaceholder", .kind = .request },
-		.{ .name = "$setInputBoxEnablement", .kind = .request },
-		.{ .name = "$setInputBoxVisibility", .kind = .request },
-		.{ .name = "$showValidationMessage", .kind = .request },
-		.{ .name = "$setValidationProviderIsEnabled", .kind = .request },
-		.{ .name = "$onDidChangeHistoryProviderCurrentHistoryItemRefs", .kind = .request },
-		.{ .name = "$onDidChangeHistoryProviderHistoryItemRefs", .kind = .request },
-		.{ .name = "$onDidChangeArtifacts", .kind = .request },
-	};
+    pub const key = "MainThreadSCM";
+    pub const sid = "MainThreadSCM";
+    pub const nid: u8 = 55;
+    pub const methods = [_]Method{
+        .{ .name = "$registerSourceControl", .kind = .request },
+        .{ .name = "$updateSourceControl", .kind = .request },
+        .{ .name = "$unregisterSourceControl", .kind = .request },
+        .{ .name = "$registerGroups", .kind = .request },
+        .{ .name = "$updateGroup", .kind = .request },
+        .{ .name = "$updateGroupLabel", .kind = .request },
+        .{ .name = "$unregisterGroup", .kind = .request },
+        .{ .name = "$spliceResourceStates", .kind = .request },
+        .{ .name = "$setInputBoxValue", .kind = .request },
+        .{ .name = "$setInputBoxPlaceholder", .kind = .request },
+        .{ .name = "$setInputBoxEnablement", .kind = .request },
+        .{ .name = "$setInputBoxVisibility", .kind = .request },
+        .{ .name = "$showValidationMessage", .kind = .request },
+        .{ .name = "$setValidationProviderIsEnabled", .kind = .request },
+        .{ .name = "$onDidChangeHistoryProviderCurrentHistoryItemRefs", .kind = .request },
+        .{ .name = "$onDidChangeHistoryProviderHistoryItemRefs", .kind = .request },
+        .{ .name = "$onDidChangeArtifacts", .kind = .request },
+    };
 };
 
 pub const MainThreadSearch = struct {
-	pub const key = "MainThreadSearch";
-	pub const sid = "MainThreadSearch";
-	pub const nid: u8 = 56;
-	pub const methods = [_]Method{
-		.{ .name = "$registerFileSearchProvider", .kind = .notification },
-		.{ .name = "$registerAITextSearchProvider", .kind = .notification },
-		.{ .name = "$registerTextSearchProvider", .kind = .notification },
-		.{ .name = "$unregisterProvider", .kind = .notification },
-		.{ .name = "$handleFileMatch", .kind = .notification },
-		.{ .name = "$handleTextMatch", .kind = .notification },
-		.{ .name = "$handleKeywordResult", .kind = .notification },
-		.{ .name = "$handleTelemetry", .kind = .notification },
-	};
+    pub const key = "MainThreadSearch";
+    pub const sid = "MainThreadSearch";
+    pub const nid: u8 = 56;
+    pub const methods = [_]Method{
+        .{ .name = "$registerFileSearchProvider", .kind = .notification },
+        .{ .name = "$registerAITextSearchProvider", .kind = .notification },
+        .{ .name = "$registerTextSearchProvider", .kind = .notification },
+        .{ .name = "$unregisterProvider", .kind = .notification },
+        .{ .name = "$handleFileMatch", .kind = .notification },
+        .{ .name = "$handleTextMatch", .kind = .notification },
+        .{ .name = "$handleKeywordResult", .kind = .notification },
+        .{ .name = "$handleTelemetry", .kind = .notification },
+    };
 };
 
 pub const MainThreadShare = struct {
-	pub const key = "MainThreadShare";
-	pub const sid = "MainThreadShare";
-	pub const nid: u8 = 57;
-	pub const methods = [_]Method{
-		.{ .name = "$registerShareProvider", .kind = .notification },
-		.{ .name = "$unregisterShareProvider", .kind = .notification },
-	};
+    pub const key = "MainThreadShare";
+    pub const sid = "MainThreadShare";
+    pub const nid: u8 = 57;
+    pub const methods = [_]Method{
+        .{ .name = "$registerShareProvider", .kind = .notification },
+        .{ .name = "$unregisterShareProvider", .kind = .notification },
+    };
 };
 
 pub const MainThreadTask = struct {
-	pub const key = "MainThreadTask";
-	pub const sid = "MainThreadTask";
-	pub const nid: u8 = 58;
-	pub const methods = [_]Method{
-		.{ .name = "$createTaskId", .kind = .request },
-		.{ .name = "$registerTaskProvider", .kind = .request },
-		.{ .name = "$unregisterTaskProvider", .kind = .request },
-		.{ .name = "$fetchTasks", .kind = .request },
-		.{ .name = "$getTaskExecution", .kind = .request },
-		.{ .name = "$executeTask", .kind = .request },
-		.{ .name = "$terminateTask", .kind = .request },
-		.{ .name = "$registerTaskSystem", .kind = .notification },
-		.{ .name = "$customExecutionComplete", .kind = .request },
-		.{ .name = "$registerSupportedExecutions", .kind = .request },
-	};
+    pub const key = "MainThreadTask";
+    pub const sid = "MainThreadTask";
+    pub const nid: u8 = 58;
+    pub const methods = [_]Method{
+        .{ .name = "$createTaskId", .kind = .request },
+        .{ .name = "$registerTaskProvider", .kind = .request },
+        .{ .name = "$unregisterTaskProvider", .kind = .request },
+        .{ .name = "$fetchTasks", .kind = .request },
+        .{ .name = "$getTaskExecution", .kind = .request },
+        .{ .name = "$executeTask", .kind = .request },
+        .{ .name = "$terminateTask", .kind = .request },
+        .{ .name = "$registerTaskSystem", .kind = .notification },
+        .{ .name = "$customExecutionComplete", .kind = .request },
+        .{ .name = "$registerSupportedExecutions", .kind = .request },
+    };
 };
 
 pub const MainThreadWindow = struct {
-	pub const key = "MainThreadWindow";
-	pub const sid = "MainThreadWindow";
-	pub const nid: u8 = 59;
-	pub const methods = [_]Method{
-		.{ .name = "$getInitialState", .kind = .request },
-		.{ .name = "$openUri", .kind = .request },
-		.{ .name = "$asExternalUri", .kind = .request },
-	};
+    pub const key = "MainThreadWindow";
+    pub const sid = "MainThreadWindow";
+    pub const nid: u8 = 59;
+    pub const methods = [_]Method{
+        .{ .name = "$getInitialState", .kind = .request },
+        .{ .name = "$openUri", .kind = .request },
+        .{ .name = "$asExternalUri", .kind = .request },
+    };
 };
 
 pub const MainThreadPower = struct {
-	pub const key = "MainThreadPower";
-	pub const sid = "MainThreadPower";
-	pub const nid: u8 = 60;
-	pub const methods = [_]Method{
-		.{ .name = "$getSystemIdleState", .kind = .request },
-		.{ .name = "$getSystemIdleTime", .kind = .request },
-		.{ .name = "$getCurrentThermalState", .kind = .request },
-		.{ .name = "$isOnBatteryPower", .kind = .request },
-		.{ .name = "$startPowerSaveBlocker", .kind = .request },
-		.{ .name = "$stopPowerSaveBlocker", .kind = .request },
-		.{ .name = "$isPowerSaveBlockerStarted", .kind = .request },
-	};
+    pub const key = "MainThreadPower";
+    pub const sid = "MainThreadPower";
+    pub const nid: u8 = 60;
+    pub const methods = [_]Method{
+        .{ .name = "$getSystemIdleState", .kind = .request },
+        .{ .name = "$getSystemIdleTime", .kind = .request },
+        .{ .name = "$getCurrentThermalState", .kind = .request },
+        .{ .name = "$isOnBatteryPower", .kind = .request },
+        .{ .name = "$startPowerSaveBlocker", .kind = .request },
+        .{ .name = "$stopPowerSaveBlocker", .kind = .request },
+        .{ .name = "$isPowerSaveBlockerStarted", .kind = .request },
+    };
 };
 
 pub const MainThreadGitHub = struct {
-	pub const key = "MainThreadGitHub";
-	pub const sid = "MainThreadGitHub";
-	pub const nid: u8 = 61;
-	pub const methods = [_]Method{
-		.{ .name = "$getClient", .kind = .request },
-		.{ .name = "$getAnonymousClient", .kind = .request },
-		.{ .name = "$releaseClient", .kind = .notification },
-		.{ .name = "$getGist", .kind = .request },
-		.{ .name = "$createGist", .kind = .request },
-		.{ .name = "$getGitHubUser", .kind = .request },
-		.{ .name = "$getGitHubRepository", .kind = .request },
-		.{ .name = "$listGitHubRepositories", .kind = .request },
-		.{ .name = "$searchGitHubRepositories", .kind = .request },
-		.{ .name = "$listGitHubBranches", .kind = .request },
-		.{ .name = "$createGitHubRepository", .kind = .request },
-		.{ .name = "$forkGitHubRepository", .kind = .request },
-		.{ .name = "$listGitHubPullRequests", .kind = .request },
-		.{ .name = "$createGitHubPullRequest", .kind = .request },
-		.{ .name = "$getGitHubRepositoryViewerInfo", .kind = .request },
-		.{ .name = "$listGitHubRulesetConnection", .kind = .request },
-		.{ .name = "$listGitHubAssignableUsers", .kind = .request },
-		.{ .name = "$getGitHubCommitAuthor", .kind = .request },
-	};
+    pub const key = "MainThreadGitHub";
+    pub const sid = "MainThreadGitHub";
+    pub const nid: u8 = 61;
+    pub const methods = [_]Method{
+        .{ .name = "$getClient", .kind = .request },
+        .{ .name = "$getAnonymousClient", .kind = .request },
+        .{ .name = "$releaseClient", .kind = .notification },
+        .{ .name = "$getGist", .kind = .request },
+        .{ .name = "$createGist", .kind = .request },
+        .{ .name = "$getGitHubUser", .kind = .request },
+        .{ .name = "$getGitHubRepository", .kind = .request },
+        .{ .name = "$listGitHubRepositories", .kind = .request },
+        .{ .name = "$searchGitHubRepositories", .kind = .request },
+        .{ .name = "$listGitHubBranches", .kind = .request },
+        .{ .name = "$createGitHubRepository", .kind = .request },
+        .{ .name = "$forkGitHubRepository", .kind = .request },
+        .{ .name = "$listGitHubPullRequests", .kind = .request },
+        .{ .name = "$createGitHubPullRequest", .kind = .request },
+        .{ .name = "$getGitHubRepositoryViewerInfo", .kind = .request },
+        .{ .name = "$listGitHubRulesetConnection", .kind = .request },
+        .{ .name = "$listGitHubAssignableUsers", .kind = .request },
+        .{ .name = "$getGitHubCommitAuthor", .kind = .request },
+    };
 };
 
 pub const MainThreadLabelService = struct {
-	pub const key = "MainThreadLabelService";
-	pub const sid = "MainThreadLabelService";
-	pub const nid: u8 = 62;
-	pub const methods = [_]Method{
-		.{ .name = "$registerResourceLabelFormatter", .kind = .notification },
-		.{ .name = "$unregisterResourceLabelFormatter", .kind = .notification },
-	};
+    pub const key = "MainThreadLabelService";
+    pub const sid = "MainThreadLabelService";
+    pub const nid: u8 = 62;
+    pub const methods = [_]Method{
+        .{ .name = "$registerResourceLabelFormatter", .kind = .notification },
+        .{ .name = "$unregisterResourceLabelFormatter", .kind = .notification },
+    };
 };
 
 pub const MainThreadNotebook = struct {
-	pub const key = "MainThreadNotebook";
-	pub const sid = "MainThreadNotebook";
-	pub const nid: u8 = 63;
-	pub const methods = [_]Method{
-		.{ .name = "$registerNotebookSerializer", .kind = .notification },
-		.{ .name = "$unregisterNotebookSerializer", .kind = .notification },
-		.{ .name = "$registerNotebookCellStatusBarItemProvider", .kind = .request },
-		.{ .name = "$unregisterNotebookCellStatusBarItemProvider", .kind = .request },
-		.{ .name = "$emitCellStatusBarEvent", .kind = .notification },
-	};
+    pub const key = "MainThreadNotebook";
+    pub const sid = "MainThreadNotebook";
+    pub const nid: u8 = 63;
+    pub const methods = [_]Method{
+        .{ .name = "$registerNotebookSerializer", .kind = .notification },
+        .{ .name = "$unregisterNotebookSerializer", .kind = .notification },
+        .{ .name = "$registerNotebookCellStatusBarItemProvider", .kind = .request },
+        .{ .name = "$unregisterNotebookCellStatusBarItemProvider", .kind = .request },
+        .{ .name = "$emitCellStatusBarEvent", .kind = .notification },
+    };
 };
 
 pub const MainThreadNotebookDocuments = struct {
-	pub const key = "MainThreadNotebookDocuments";
-	pub const sid = "MainThreadNotebookDocumentsShape";
-	pub const nid: u8 = 64;
-	pub const methods = [_]Method{
-		.{ .name = "$tryCreateNotebook", .kind = .request },
-		.{ .name = "$tryOpenNotebook", .kind = .request },
-		.{ .name = "$trySaveNotebook", .kind = .request },
-	};
+    pub const key = "MainThreadNotebookDocuments";
+    pub const sid = "MainThreadNotebookDocumentsShape";
+    pub const nid: u8 = 64;
+    pub const methods = [_]Method{
+        .{ .name = "$tryCreateNotebook", .kind = .request },
+        .{ .name = "$tryOpenNotebook", .kind = .request },
+        .{ .name = "$trySaveNotebook", .kind = .request },
+    };
 };
 
 pub const MainThreadNotebookEditors = struct {
-	pub const key = "MainThreadNotebookEditors";
-	pub const sid = "MainThreadNotebookEditorsShape";
-	pub const nid: u8 = 65;
-	pub const methods = [_]Method{
-		.{ .name = "$tryShowNotebookDocument", .kind = .request },
-		.{ .name = "$tryRevealRange", .kind = .request },
-		.{ .name = "$trySetSelections", .kind = .notification },
-	};
+    pub const key = "MainThreadNotebookEditors";
+    pub const sid = "MainThreadNotebookEditorsShape";
+    pub const nid: u8 = 65;
+    pub const methods = [_]Method{
+        .{ .name = "$tryShowNotebookDocument", .kind = .request },
+        .{ .name = "$tryRevealRange", .kind = .request },
+        .{ .name = "$trySetSelections", .kind = .notification },
+    };
 };
 
 pub const MainThreadNotebookKernels = struct {
-	pub const key = "MainThreadNotebookKernels";
-	pub const sid = "MainThreadNotebookKernels";
-	pub const nid: u8 = 66;
-	pub const methods = [_]Method{
-		.{ .name = "$postMessage", .kind = .request },
-		.{ .name = "$addKernel", .kind = .request },
-		.{ .name = "$updateKernel", .kind = .notification },
-		.{ .name = "$removeKernel", .kind = .notification },
-		.{ .name = "$updateNotebookPriority", .kind = .notification },
-		.{ .name = "$createExecution", .kind = .notification },
-		.{ .name = "$updateExecution", .kind = .notification },
-		.{ .name = "$completeExecution", .kind = .notification },
-		.{ .name = "$createNotebookExecution", .kind = .notification },
-		.{ .name = "$beginNotebookExecution", .kind = .notification },
-		.{ .name = "$completeNotebookExecution", .kind = .notification },
-		.{ .name = "$addKernelDetectionTask", .kind = .request },
-		.{ .name = "$removeKernelDetectionTask", .kind = .notification },
-		.{ .name = "$addKernelSourceActionProvider", .kind = .request },
-		.{ .name = "$removeKernelSourceActionProvider", .kind = .notification },
-		.{ .name = "$emitNotebookKernelSourceActionsChangeEvent", .kind = .notification },
-		.{ .name = "$receiveVariable", .kind = .notification },
-		.{ .name = "$variablesUpdated", .kind = .notification },
-	};
+    pub const key = "MainThreadNotebookKernels";
+    pub const sid = "MainThreadNotebookKernels";
+    pub const nid: u8 = 66;
+    pub const methods = [_]Method{
+        .{ .name = "$postMessage", .kind = .request },
+        .{ .name = "$addKernel", .kind = .request },
+        .{ .name = "$updateKernel", .kind = .notification },
+        .{ .name = "$removeKernel", .kind = .notification },
+        .{ .name = "$updateNotebookPriority", .kind = .notification },
+        .{ .name = "$createExecution", .kind = .notification },
+        .{ .name = "$updateExecution", .kind = .notification },
+        .{ .name = "$completeExecution", .kind = .notification },
+        .{ .name = "$createNotebookExecution", .kind = .notification },
+        .{ .name = "$beginNotebookExecution", .kind = .notification },
+        .{ .name = "$completeNotebookExecution", .kind = .notification },
+        .{ .name = "$addKernelDetectionTask", .kind = .request },
+        .{ .name = "$removeKernelDetectionTask", .kind = .notification },
+        .{ .name = "$addKernelSourceActionProvider", .kind = .request },
+        .{ .name = "$removeKernelSourceActionProvider", .kind = .notification },
+        .{ .name = "$emitNotebookKernelSourceActionsChangeEvent", .kind = .notification },
+        .{ .name = "$receiveVariable", .kind = .notification },
+        .{ .name = "$variablesUpdated", .kind = .notification },
+    };
 };
 
 pub const MainThreadNotebookRenderers = struct {
-	pub const key = "MainThreadNotebookRenderers";
-	pub const sid = "MainThreadNotebookRenderers";
-	pub const nid: u8 = 67;
-	pub const methods = [_]Method{
-		.{ .name = "$postMessage", .kind = .request },
-	};
+    pub const key = "MainThreadNotebookRenderers";
+    pub const sid = "MainThreadNotebookRenderers";
+    pub const nid: u8 = 67;
+    pub const methods = [_]Method{
+        .{ .name = "$postMessage", .kind = .request },
+    };
 };
 
 pub const MainThreadInteractive = struct {
-	pub const key = "MainThreadInteractive";
-	pub const sid = "MainThreadInteractive";
-	pub const nid: u8 = 68;
-	pub const methods = [_]Method{
-	};
+    pub const key = "MainThreadInteractive";
+    pub const sid = "MainThreadInteractive";
+    pub const nid: u8 = 68;
+    pub const methods = [_]Method{};
 };
 
 pub const MainThreadTheming = struct {
-	pub const key = "MainThreadTheming";
-	pub const sid = "MainThreadTheming";
-	pub const nid: u8 = 69;
-	pub const methods = [_]Method{
-	};
+    pub const key = "MainThreadTheming";
+    pub const sid = "MainThreadTheming";
+    pub const nid: u8 = 69;
+    pub const methods = [_]Method{};
 };
 
 pub const MainThreadTunnelService = struct {
-	pub const key = "MainThreadTunnelService";
-	pub const sid = "MainThreadTunnelService";
-	pub const nid: u8 = 70;
-	pub const methods = [_]Method{
-		.{ .name = "$openTunnel", .kind = .request },
-		.{ .name = "$closeTunnel", .kind = .request },
-		.{ .name = "$getTunnels", .kind = .request },
-		.{ .name = "$setTunnelProvider", .kind = .request },
-		.{ .name = "$hasTunnelProvider", .kind = .request },
-		.{ .name = "$setRemoteTunnelService", .kind = .request },
-		.{ .name = "$setCandidateFilter", .kind = .request },
-		.{ .name = "$onFoundNewCandidates", .kind = .request },
-		.{ .name = "$setCandidatePortSource", .kind = .request },
-		.{ .name = "$registerPortsAttributesProvider", .kind = .request },
-		.{ .name = "$unregisterPortsAttributesProvider", .kind = .request },
-	};
+    pub const key = "MainThreadTunnelService";
+    pub const sid = "MainThreadTunnelService";
+    pub const nid: u8 = 70;
+    pub const methods = [_]Method{
+        .{ .name = "$openTunnel", .kind = .request },
+        .{ .name = "$closeTunnel", .kind = .request },
+        .{ .name = "$getTunnels", .kind = .request },
+        .{ .name = "$setTunnelProvider", .kind = .request },
+        .{ .name = "$hasTunnelProvider", .kind = .request },
+        .{ .name = "$setRemoteTunnelService", .kind = .request },
+        .{ .name = "$setCandidateFilter", .kind = .request },
+        .{ .name = "$onFoundNewCandidates", .kind = .request },
+        .{ .name = "$setCandidatePortSource", .kind = .request },
+        .{ .name = "$registerPortsAttributesProvider", .kind = .request },
+        .{ .name = "$unregisterPortsAttributesProvider", .kind = .request },
+    };
 };
 
 pub const MainThreadManagedSockets = struct {
-	pub const key = "MainThreadManagedSockets";
-	pub const sid = "MainThreadManagedSockets";
-	pub const nid: u8 = 71;
-	pub const methods = [_]Method{
-		.{ .name = "$registerSocketFactory", .kind = .request },
-		.{ .name = "$unregisterSocketFactory", .kind = .request },
-		.{ .name = "$onDidManagedSocketHaveData", .kind = .notification },
-		.{ .name = "$onDidManagedSocketClose", .kind = .notification },
-		.{ .name = "$onDidManagedSocketEnd", .kind = .notification },
-	};
+    pub const key = "MainThreadManagedSockets";
+    pub const sid = "MainThreadManagedSockets";
+    pub const nid: u8 = 71;
+    pub const methods = [_]Method{
+        .{ .name = "$registerSocketFactory", .kind = .request },
+        .{ .name = "$unregisterSocketFactory", .kind = .request },
+        .{ .name = "$onDidManagedSocketHaveData", .kind = .notification },
+        .{ .name = "$onDidManagedSocketClose", .kind = .notification },
+        .{ .name = "$onDidManagedSocketEnd", .kind = .notification },
+    };
 };
 
 pub const MainThreadBrowserTunnelProxy = struct {
-	pub const key = "MainThreadBrowserTunnelProxy";
-	pub const sid = "MainThreadBrowserTunnelProxy";
-	pub const nid: u8 = 72;
-	pub const methods = [_]Method{
-		.{ .name = "$openNetworkConnection", .kind = .request },
-		.{ .name = "$readNetworkConnection", .kind = .request },
-		.{ .name = "$writeNetworkConnection", .kind = .request },
-		.{ .name = "$endNetworkConnection", .kind = .request },
-		.{ .name = "$closeNetworkConnection", .kind = .notification },
-	};
+    pub const key = "MainThreadBrowserTunnelProxy";
+    pub const sid = "MainThreadBrowserTunnelProxy";
+    pub const nid: u8 = 72;
+    pub const methods = [_]Method{
+        .{ .name = "$openNetworkConnection", .kind = .request },
+        .{ .name = "$readNetworkConnection", .kind = .request },
+        .{ .name = "$writeNetworkConnection", .kind = .request },
+        .{ .name = "$endNetworkConnection", .kind = .request },
+        .{ .name = "$closeNetworkConnection", .kind = .notification },
+    };
 };
 
 pub const MainThreadTimeline = struct {
-	pub const key = "MainThreadTimeline";
-	pub const sid = "MainThreadTimeline";
-	pub const nid: u8 = 73;
-	pub const methods = [_]Method{
-		.{ .name = "$registerTimelineProvider", .kind = .notification },
-		.{ .name = "$unregisterTimelineProvider", .kind = .notification },
-		.{ .name = "$registerWorkspaceTimelineProvider", .kind = .notification },
-		.{ .name = "$unregisterWorkspaceTimelineProvider", .kind = .notification },
-		.{ .name = "$emitTimelineChangeEvent", .kind = .notification },
-		.{ .name = "$emitWorkspaceTimelineChangeEvent", .kind = .notification },
-	};
+    pub const key = "MainThreadTimeline";
+    pub const sid = "MainThreadTimeline";
+    pub const nid: u8 = 73;
+    pub const methods = [_]Method{
+        .{ .name = "$registerTimelineProvider", .kind = .notification },
+        .{ .name = "$unregisterTimelineProvider", .kind = .notification },
+        .{ .name = "$registerWorkspaceTimelineProvider", .kind = .notification },
+        .{ .name = "$unregisterWorkspaceTimelineProvider", .kind = .notification },
+        .{ .name = "$emitTimelineChangeEvent", .kind = .notification },
+        .{ .name = "$emitWorkspaceTimelineChangeEvent", .kind = .notification },
+    };
 };
 
 pub const MainThreadChatArtifactIntegrations = struct {
-	pub const key = "MainThreadChatArtifactIntegrations";
-	pub const sid = "MainThreadChatArtifactIntegrations";
-	pub const nid: u8 = 74;
-	pub const methods = [_]Method{
-		.{ .name = "$registerProvider", .kind = .notification },
-		.{ .name = "$unregisterProvider", .kind = .notification },
-		.{ .name = "$onDidChangeProvider", .kind = .notification },
-		.{ .name = "$onDidChangeIntegration", .kind = .notification },
-		.{ .name = "$onDidChangeDetails", .kind = .notification },
-		.{ .name = "$runAutomation", .kind = .request },
-		.{ .name = "$writeAutomationState", .kind = .request },
-		.{ .name = "$reconcileAutomationRun", .kind = .request },
-		.{ .name = "$disableAutomation", .kind = .request },
-	};
+    pub const key = "MainThreadChatArtifactIntegrations";
+    pub const sid = "MainThreadChatArtifactIntegrations";
+    pub const nid: u8 = 74;
+    pub const methods = [_]Method{
+        .{ .name = "$registerProvider", .kind = .notification },
+        .{ .name = "$unregisterProvider", .kind = .notification },
+        .{ .name = "$onDidChangeProvider", .kind = .notification },
+        .{ .name = "$onDidChangeIntegration", .kind = .notification },
+        .{ .name = "$onDidChangeDetails", .kind = .notification },
+        .{ .name = "$runAutomation", .kind = .request },
+        .{ .name = "$writeAutomationState", .kind = .request },
+        .{ .name = "$reconcileAutomationRun", .kind = .request },
+        .{ .name = "$disableAutomation", .kind = .request },
+    };
 };
 
 pub const MainThreadTesting = struct {
-	pub const key = "MainThreadTesting";
-	pub const sid = "MainThreadTesting";
-	pub const nid: u8 = 75;
-	pub const methods = [_]Method{
-		.{ .name = "$registerTestController", .kind = .notification },
-		.{ .name = "$updateController", .kind = .notification },
-		.{ .name = "$unregisterTestController", .kind = .notification },
-		.{ .name = "$subscribeToDiffs", .kind = .notification },
-		.{ .name = "$unsubscribeFromDiffs", .kind = .notification },
-		.{ .name = "$publishDiff", .kind = .notification },
-		.{ .name = "$getCoverageDetails", .kind = .request },
-		.{ .name = "$publishTestRunProfile", .kind = .notification },
-		.{ .name = "$updateTestRunConfig", .kind = .notification },
-		.{ .name = "$removeTestProfile", .kind = .notification },
-		.{ .name = "$applyTestRunUpdates", .kind = .notification },
-		.{ .name = "$runTests", .kind = .request },
-		.{ .name = "$addTestsToRun", .kind = .notification },
-		.{ .name = "$updateTestStateInRun", .kind = .notification },
-		.{ .name = "$appendTestMessagesInRun", .kind = .notification },
-		.{ .name = "$appendOutputToRun", .kind = .notification },
-		.{ .name = "$appendCoverage", .kind = .notification },
-		.{ .name = "$startedTestRunTask", .kind = .notification },
-		.{ .name = "$finishedTestRunTask", .kind = .notification },
-		.{ .name = "$startedExtensionTestRun", .kind = .notification },
-		.{ .name = "$finishedExtensionTestRun", .kind = .notification },
-		.{ .name = "$markTestRetired", .kind = .notification },
-	};
+    pub const key = "MainThreadTesting";
+    pub const sid = "MainThreadTesting";
+    pub const nid: u8 = 75;
+    pub const methods = [_]Method{
+        .{ .name = "$registerTestController", .kind = .notification },
+        .{ .name = "$updateController", .kind = .notification },
+        .{ .name = "$unregisterTestController", .kind = .notification },
+        .{ .name = "$subscribeToDiffs", .kind = .notification },
+        .{ .name = "$unsubscribeFromDiffs", .kind = .notification },
+        .{ .name = "$publishDiff", .kind = .notification },
+        .{ .name = "$getCoverageDetails", .kind = .request },
+        .{ .name = "$publishTestRunProfile", .kind = .notification },
+        .{ .name = "$updateTestRunConfig", .kind = .notification },
+        .{ .name = "$removeTestProfile", .kind = .notification },
+        .{ .name = "$applyTestRunUpdates", .kind = .notification },
+        .{ .name = "$runTests", .kind = .request },
+        .{ .name = "$addTestsToRun", .kind = .notification },
+        .{ .name = "$updateTestStateInRun", .kind = .notification },
+        .{ .name = "$appendTestMessagesInRun", .kind = .notification },
+        .{ .name = "$appendOutputToRun", .kind = .notification },
+        .{ .name = "$appendCoverage", .kind = .notification },
+        .{ .name = "$startedTestRunTask", .kind = .notification },
+        .{ .name = "$finishedTestRunTask", .kind = .notification },
+        .{ .name = "$startedExtensionTestRun", .kind = .notification },
+        .{ .name = "$finishedExtensionTestRun", .kind = .notification },
+        .{ .name = "$markTestRetired", .kind = .notification },
+    };
 };
 
 pub const MainThreadLocalization = struct {
-	pub const key = "MainThreadLocalization";
-	pub const sid = "MainThreadLocalizationShape";
-	pub const nid: u8 = 76;
-	pub const methods = [_]Method{
-		.{ .name = "$fetchBuiltInBundleUri", .kind = .request },
-		.{ .name = "$fetchBundleContents", .kind = .request },
-	};
+    pub const key = "MainThreadLocalization";
+    pub const sid = "MainThreadLocalizationShape";
+    pub const nid: u8 = 76;
+    pub const methods = [_]Method{
+        .{ .name = "$fetchBuiltInBundleUri", .kind = .request },
+        .{ .name = "$fetchBundleContents", .kind = .request },
+    };
 };
 
 pub const MainThreadMcp = struct {
-	pub const key = "MainThreadMcp";
-	pub const sid = "MainThreadMcpShape";
-	pub const nid: u8 = 77;
-	pub const methods = [_]Method{
-		.{ .name = "$checkMcpServerAllowed", .kind = .request },
-		.{ .name = "$onDidChangeState", .kind = .notification },
-		.{ .name = "$onDidPublishLog", .kind = .notification },
-		.{ .name = "$onDidReceiveMessage", .kind = .notification },
-		.{ .name = "$upsertMcpCollection", .kind = .notification },
-		.{ .name = "$deleteMcpCollection", .kind = .notification },
-		.{ .name = "$getTokenFromServerMetadata", .kind = .request },
-		.{ .name = "$getTokenForProviderId", .kind = .request },
-		.{ .name = "$logMcpAuthSetup", .kind = .notification },
-		.{ .name = "$startMcpGateway", .kind = .request },
-		.{ .name = "$disposeMcpGateway", .kind = .notification },
-	};
+    pub const key = "MainThreadMcp";
+    pub const sid = "MainThreadMcpShape";
+    pub const nid: u8 = 77;
+    pub const methods = [_]Method{
+        .{ .name = "$checkMcpServerAllowed", .kind = .request },
+        .{ .name = "$onDidChangeState", .kind = .notification },
+        .{ .name = "$onDidPublishLog", .kind = .notification },
+        .{ .name = "$onDidReceiveMessage", .kind = .notification },
+        .{ .name = "$upsertMcpCollection", .kind = .notification },
+        .{ .name = "$deleteMcpCollection", .kind = .notification },
+        .{ .name = "$getTokenFromServerMetadata", .kind = .request },
+        .{ .name = "$getTokenForProviderId", .kind = .request },
+        .{ .name = "$logMcpAuthSetup", .kind = .notification },
+        .{ .name = "$startMcpGateway", .kind = .request },
+        .{ .name = "$disposeMcpGateway", .kind = .notification },
+    };
 };
 
 pub const MainThreadAiRelatedInformation = struct {
-	pub const key = "MainThreadAiRelatedInformation";
-	pub const sid = "MainThreadAiRelatedInformation";
-	pub const nid: u8 = 78;
-	pub const methods = [_]Method{
-		.{ .name = "$getAiRelatedInformation", .kind = .request },
-		.{ .name = "$registerAiRelatedInformationProvider", .kind = .notification },
-		.{ .name = "$unregisterAiRelatedInformationProvider", .kind = .notification },
-	};
+    pub const key = "MainThreadAiRelatedInformation";
+    pub const sid = "MainThreadAiRelatedInformation";
+    pub const nid: u8 = 78;
+    pub const methods = [_]Method{
+        .{ .name = "$getAiRelatedInformation", .kind = .request },
+        .{ .name = "$registerAiRelatedInformationProvider", .kind = .notification },
+        .{ .name = "$unregisterAiRelatedInformationProvider", .kind = .notification },
+    };
 };
 
 pub const MainThreadAiEmbeddingVector = struct {
-	pub const key = "MainThreadAiEmbeddingVector";
-	pub const sid = "MainThreadAiEmbeddingVector";
-	pub const nid: u8 = 79;
-	pub const methods = [_]Method{
-		.{ .name = "$registerAiEmbeddingVectorProvider", .kind = .notification },
-		.{ .name = "$unregisterAiEmbeddingVectorProvider", .kind = .notification },
-	};
+    pub const key = "MainThreadAiEmbeddingVector";
+    pub const sid = "MainThreadAiEmbeddingVector";
+    pub const nid: u8 = 79;
+    pub const methods = [_]Method{
+        .{ .name = "$registerAiEmbeddingVectorProvider", .kind = .notification },
+        .{ .name = "$unregisterAiEmbeddingVectorProvider", .kind = .notification },
+    };
 };
 
 pub const MainThreadChatStatus = struct {
-	pub const key = "MainThreadChatStatus";
-	pub const sid = "MainThreadChatStatus";
-	pub const nid: u8 = 80;
-	pub const methods = [_]Method{
-		.{ .name = "$setEntry", .kind = .notification },
-		.{ .name = "$disposeEntry", .kind = .notification },
-	};
+    pub const key = "MainThreadChatStatus";
+    pub const sid = "MainThreadChatStatus";
+    pub const nid: u8 = 80;
+    pub const methods = [_]Method{
+        .{ .name = "$setEntry", .kind = .notification },
+        .{ .name = "$disposeEntry", .kind = .notification },
+    };
 };
 
 pub const MainThreadChatQuota = struct {
-	pub const key = "MainThreadChatQuota";
-	pub const sid = "MainThreadChatQuota";
-	pub const nid: u8 = 81;
-	pub const methods = [_]Method{
-		.{ .name = "$updateQuotas", .kind = .notification },
-	};
+    pub const key = "MainThreadChatQuota";
+    pub const sid = "MainThreadChatQuota";
+    pub const nid: u8 = 81;
+    pub const methods = [_]Method{
+        .{ .name = "$updateQuotas", .kind = .notification },
+    };
 };
 
 pub const MainThreadChatInputNotification = struct {
-	pub const key = "MainThreadChatInputNotification";
-	pub const sid = "MainThreadChatInputNotification";
-	pub const nid: u8 = 82;
-	pub const methods = [_]Method{
-		.{ .name = "$setNotification", .kind = .notification },
-		.{ .name = "$disposeNotification", .kind = .notification },
-	};
+    pub const key = "MainThreadChatInputNotification";
+    pub const sid = "MainThreadChatInputNotification";
+    pub const nid: u8 = 82;
+    pub const methods = [_]Method{
+        .{ .name = "$setNotification", .kind = .notification },
+        .{ .name = "$disposeNotification", .kind = .notification },
+    };
 };
 
 pub const MainThreadAiSettingsSearch = struct {
-	pub const key = "MainThreadAiSettingsSearch";
-	pub const sid = "MainThreadAiSettingsSearch";
-	pub const nid: u8 = 83;
-	pub const methods = [_]Method{
-		.{ .name = "$registerAiSettingsSearchProvider", .kind = .notification },
-		.{ .name = "$unregisterAiSettingsSearchProvider", .kind = .notification },
-		.{ .name = "$handleSearchResult", .kind = .notification },
-	};
+    pub const key = "MainThreadAiSettingsSearch";
+    pub const sid = "MainThreadAiSettingsSearch";
+    pub const nid: u8 = 83;
+    pub const methods = [_]Method{
+        .{ .name = "$registerAiSettingsSearchProvider", .kind = .notification },
+        .{ .name = "$unregisterAiSettingsSearchProvider", .kind = .notification },
+        .{ .name = "$handleSearchResult", .kind = .notification },
+    };
 };
 
 pub const MainThreadDataChannels = struct {
-	pub const key = "MainThreadDataChannels";
-	pub const sid = "MainThreadDataChannels";
-	pub const nid: u8 = 84;
-	pub const methods = [_]Method{
-		.{ .name = "$createLinkPresentationWatcher", .kind = .notification },
-		.{ .name = "$disposeLinkPresentationWatcher", .kind = .notification },
-		.{ .name = "$registerLinkPresentationProvider", .kind = .notification },
-		.{ .name = "$unregisterLinkPresentationProvider", .kind = .notification },
-		.{ .name = "$acceptLinkPresentationProviderData", .kind = .notification },
-	};
+    pub const key = "MainThreadDataChannels";
+    pub const sid = "MainThreadDataChannels";
+    pub const nid: u8 = 84;
+    pub const methods = [_]Method{
+        .{ .name = "$createLinkPresentationWatcher", .kind = .notification },
+        .{ .name = "$disposeLinkPresentationWatcher", .kind = .notification },
+        .{ .name = "$registerLinkPresentationProvider", .kind = .notification },
+        .{ .name = "$unregisterLinkPresentationProvider", .kind = .notification },
+        .{ .name = "$acceptLinkPresentationProviderData", .kind = .notification },
+    };
 };
 
 pub const MainThreadChatSessions = struct {
-	pub const key = "MainThreadChatSessions";
-	pub const sid = "MainThreadChatSessions";
-	pub const nid: u8 = 85;
-	pub const methods = [_]Method{
-		.{ .name = "$registerChatSessionItemController", .kind = .notification },
-		.{ .name = "$updateChatSessionItemControllerCapabilities", .kind = .notification },
-		.{ .name = "$unregisterChatSessionItemController", .kind = .notification },
-		.{ .name = "$updateChatSessionItems", .kind = .request },
-		.{ .name = "$addOrUpdateChatSessionItem", .kind = .request },
-		.{ .name = "$onDidCommitChatSessionItem", .kind = .notification },
-		.{ .name = "$registerChatSessionContentProvider", .kind = .notification },
-		.{ .name = "$unregisterChatSessionContentProvider", .kind = .notification },
-		.{ .name = "$onDidChangeChatSessionOptions", .kind = .notification },
-		.{ .name = "$onDidChangeChatSessionProviderOptions", .kind = .notification },
-		.{ .name = "$updateChatSessionInputState", .kind = .notification },
-		.{ .name = "$handleProgressChunk", .kind = .request },
-		.{ .name = "$handleAnchorResolve", .kind = .notification },
-		.{ .name = "$handleProgressComplete", .kind = .notification },
-	};
+    pub const key = "MainThreadChatSessions";
+    pub const sid = "MainThreadChatSessions";
+    pub const nid: u8 = 85;
+    pub const methods = [_]Method{
+        .{ .name = "$registerChatSessionItemController", .kind = .notification },
+        .{ .name = "$updateChatSessionItemControllerCapabilities", .kind = .notification },
+        .{ .name = "$unregisterChatSessionItemController", .kind = .notification },
+        .{ .name = "$updateChatSessionItems", .kind = .request },
+        .{ .name = "$addOrUpdateChatSessionItem", .kind = .request },
+        .{ .name = "$onDidCommitChatSessionItem", .kind = .notification },
+        .{ .name = "$registerChatSessionContentProvider", .kind = .notification },
+        .{ .name = "$unregisterChatSessionContentProvider", .kind = .notification },
+        .{ .name = "$onDidChangeChatSessionOptions", .kind = .notification },
+        .{ .name = "$onDidChangeChatSessionProviderOptions", .kind = .notification },
+        .{ .name = "$updateChatSessionInputState", .kind = .notification },
+        .{ .name = "$handleProgressChunk", .kind = .request },
+        .{ .name = "$handleAnchorResolve", .kind = .notification },
+        .{ .name = "$handleProgressComplete", .kind = .notification },
+    };
 };
 
 pub const MainThreadChatOutputRenderer = struct {
-	pub const key = "MainThreadChatOutputRenderer";
-	pub const sid = "MainThreadChatOutputRenderer";
-	pub const nid: u8 = 86;
-	pub const methods = [_]Method{
-		.{ .name = "$registerChatOutputRenderer", .kind = .notification },
-		.{ .name = "$unregisterChatOutputRenderer", .kind = .notification },
-	};
+    pub const key = "MainThreadChatOutputRenderer";
+    pub const sid = "MainThreadChatOutputRenderer";
+    pub const nid: u8 = 86;
+    pub const methods = [_]Method{
+        .{ .name = "$registerChatOutputRenderer", .kind = .notification },
+        .{ .name = "$unregisterChatOutputRenderer", .kind = .notification },
+    };
 };
 
 pub const MainThreadChatContext = struct {
-	pub const key = "MainThreadChatContext";
-	pub const sid = "MainThreadChatContext";
-	pub const nid: u8 = 87;
-	pub const methods = [_]Method{
-		.{ .name = "$registerChatWorkspaceContextProvider", .kind = .notification },
-		.{ .name = "$registerChatExplicitContextProvider", .kind = .notification },
-		.{ .name = "$registerChatResourceContextProvider", .kind = .notification },
-		.{ .name = "$unregisterChatContextProvider", .kind = .notification },
-		.{ .name = "$updateWorkspaceContextItems", .kind = .notification },
-		.{ .name = "$executeChatContextItemCommand", .kind = .request },
-	};
+    pub const key = "MainThreadChatContext";
+    pub const sid = "MainThreadChatContext";
+    pub const nid: u8 = 87;
+    pub const methods = [_]Method{
+        .{ .name = "$registerChatWorkspaceContextProvider", .kind = .notification },
+        .{ .name = "$registerChatExplicitContextProvider", .kind = .notification },
+        .{ .name = "$registerChatResourceContextProvider", .kind = .notification },
+        .{ .name = "$unregisterChatContextProvider", .kind = .notification },
+        .{ .name = "$updateWorkspaceContextItems", .kind = .notification },
+        .{ .name = "$executeChatContextItemCommand", .kind = .request },
+    };
 };
 
 pub const MainThreadChatDebug = struct {
-	pub const key = "MainThreadChatDebug";
-	pub const sid = "MainThreadChatDebug";
-	pub const nid: u8 = 88;
-	pub const methods = [_]Method{
-		.{ .name = "$registerChatDebugLogProvider", .kind = .notification },
-		.{ .name = "$unregisterChatDebugLogProvider", .kind = .notification },
-		.{ .name = "$acceptChatDebugEvent", .kind = .notification },
-		.{ .name = "$subscribeToCoreDebugEvents", .kind = .notification },
-		.{ .name = "$unsubscribeFromCoreDebugEvents", .kind = .notification },
-	};
+    pub const key = "MainThreadChatDebug";
+    pub const sid = "MainThreadChatDebug";
+    pub const nid: u8 = 88;
+    pub const methods = [_]Method{
+        .{ .name = "$registerChatDebugLogProvider", .kind = .notification },
+        .{ .name = "$unregisterChatDebugLogProvider", .kind = .notification },
+        .{ .name = "$acceptChatDebugEvent", .kind = .notification },
+        .{ .name = "$subscribeToCoreDebugEvents", .kind = .notification },
+        .{ .name = "$unsubscribeFromCoreDebugEvents", .kind = .notification },
+    };
 };
 
 pub const MainThreadBrowsers = struct {
-	pub const key = "MainThreadBrowsers";
-	pub const sid = "MainThreadBrowsers";
-	pub const nid: u8 = 89;
-	pub const methods = [_]Method{
-		.{ .name = "$openBrowserTab", .kind = .request },
-		.{ .name = "$closeBrowserTab", .kind = .request },
-		.{ .name = "$startCDPSession", .kind = .request },
-		.{ .name = "$closeCDPSession", .kind = .request },
-		.{ .name = "$sendCDPMessage", .kind = .request },
-	};
+    pub const key = "MainThreadBrowsers";
+    pub const sid = "MainThreadBrowsers";
+    pub const nid: u8 = 89;
+    pub const methods = [_]Method{
+        .{ .name = "$openBrowserTab", .kind = .request },
+        .{ .name = "$closeBrowserTab", .kind = .request },
+        .{ .name = "$startCDPSession", .kind = .request },
+        .{ .name = "$closeCDPSession", .kind = .request },
+        .{ .name = "$sendCDPMessage", .kind = .request },
+    };
 };
 
 pub const ExtHostCodeMapper = struct {
-	pub const key = "ExtHostCodeMapper";
-	pub const sid = "ExtHostCodeMapper";
-	pub const nid: u8 = 90;
-	pub const methods = [_]Method{
-		.{ .name = "$mapCode", .kind = .request },
-	};
+    pub const key = "ExtHostCodeMapper";
+    pub const sid = "ExtHostCodeMapper";
+    pub const nid: u8 = 90;
+    pub const methods = [_]Method{
+        .{ .name = "$mapCode", .kind = .request },
+    };
 };
 
 pub const ExtHostCommands = struct {
-	pub const key = "ExtHostCommands";
-	pub const sid = "ExtHostCommands";
-	pub const nid: u8 = 91;
-	pub const methods = [_]Method{
-		.{ .name = "$executeContributedCommand", .kind = .request },
-		.{ .name = "$getContributedCommandMetadata", .kind = .request },
-	};
+    pub const key = "ExtHostCommands";
+    pub const sid = "ExtHostCommands";
+    pub const nid: u8 = 91;
+    pub const methods = [_]Method{
+        .{ .name = "$executeContributedCommand", .kind = .request },
+        .{ .name = "$getContributedCommandMetadata", .kind = .request },
+    };
 };
 
 pub const ExtHostConfiguration = struct {
-	pub const key = "ExtHostConfiguration";
-	pub const sid = "ExtHostConfiguration";
-	pub const nid: u8 = 92;
-	pub const methods = [_]Method{
-		.{ .name = "$initializeConfiguration", .kind = .notification },
-		.{ .name = "$acceptConfigurationChanged", .kind = .notification },
-	};
+    pub const key = "ExtHostConfiguration";
+    pub const sid = "ExtHostConfiguration";
+    pub const nid: u8 = 92;
+    pub const methods = [_]Method{
+        .{ .name = "$initializeConfiguration", .kind = .notification },
+        .{ .name = "$acceptConfigurationChanged", .kind = .notification },
+    };
 };
 
 pub const ExtHostDiagnostics = struct {
-	pub const key = "ExtHostDiagnostics";
-	pub const sid = "ExtHostDiagnostics";
-	pub const nid: u8 = 93;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptMarkersChange", .kind = .notification },
-	};
+    pub const key = "ExtHostDiagnostics";
+    pub const sid = "ExtHostDiagnostics";
+    pub const nid: u8 = 93;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptMarkersChange", .kind = .notification },
+    };
 };
 
 pub const ExtHostDebugService = struct {
-	pub const key = "ExtHostDebugService";
-	pub const sid = "ExtHostDebugService";
-	pub const nid: u8 = 94;
-	pub const methods = [_]Method{
-		.{ .name = "$substituteVariables", .kind = .request },
-		.{ .name = "$runInTerminal", .kind = .request },
-		.{ .name = "$startDASession", .kind = .request },
-		.{ .name = "$stopDASession", .kind = .request },
-		.{ .name = "$sendDAMessage", .kind = .notification },
-		.{ .name = "$resolveDebugConfiguration", .kind = .request },
-		.{ .name = "$resolveDebugConfigurationWithSubstitutedVariables", .kind = .request },
-		.{ .name = "$provideDebugConfigurations", .kind = .request },
-		.{ .name = "$provideDebugAdapter", .kind = .request },
-		.{ .name = "$acceptDebugSessionStarted", .kind = .notification },
-		.{ .name = "$acceptDebugSessionTerminated", .kind = .notification },
-		.{ .name = "$acceptDebugSessionActiveChanged", .kind = .notification },
-		.{ .name = "$acceptDebugSessionCustomEvent", .kind = .notification },
-		.{ .name = "$acceptBreakpointsDelta", .kind = .notification },
-		.{ .name = "$acceptDebugSessionNameChanged", .kind = .notification },
-		.{ .name = "$acceptStackFrameFocus", .kind = .notification },
-		.{ .name = "$provideDebugVisualizers", .kind = .request },
-		.{ .name = "$resolveDebugVisualizer", .kind = .request },
-		.{ .name = "$executeDebugVisualizerCommand", .kind = .request },
-		.{ .name = "$disposeDebugVisualizers", .kind = .notification },
-		.{ .name = "$getVisualizerTreeItem", .kind = .request },
-		.{ .name = "$getVisualizerTreeItemChildren", .kind = .request },
-		.{ .name = "$editVisualizerTreeItem", .kind = .request },
-		.{ .name = "$disposeVisualizedTree", .kind = .notification },
-	};
+    pub const key = "ExtHostDebugService";
+    pub const sid = "ExtHostDebugService";
+    pub const nid: u8 = 94;
+    pub const methods = [_]Method{
+        .{ .name = "$substituteVariables", .kind = .request },
+        .{ .name = "$runInTerminal", .kind = .request },
+        .{ .name = "$startDASession", .kind = .request },
+        .{ .name = "$stopDASession", .kind = .request },
+        .{ .name = "$sendDAMessage", .kind = .notification },
+        .{ .name = "$resolveDebugConfiguration", .kind = .request },
+        .{ .name = "$resolveDebugConfigurationWithSubstitutedVariables", .kind = .request },
+        .{ .name = "$provideDebugConfigurations", .kind = .request },
+        .{ .name = "$provideDebugAdapter", .kind = .request },
+        .{ .name = "$acceptDebugSessionStarted", .kind = .notification },
+        .{ .name = "$acceptDebugSessionTerminated", .kind = .notification },
+        .{ .name = "$acceptDebugSessionActiveChanged", .kind = .notification },
+        .{ .name = "$acceptDebugSessionCustomEvent", .kind = .notification },
+        .{ .name = "$acceptBreakpointsDelta", .kind = .notification },
+        .{ .name = "$acceptDebugSessionNameChanged", .kind = .notification },
+        .{ .name = "$acceptStackFrameFocus", .kind = .notification },
+        .{ .name = "$provideDebugVisualizers", .kind = .request },
+        .{ .name = "$resolveDebugVisualizer", .kind = .request },
+        .{ .name = "$executeDebugVisualizerCommand", .kind = .request },
+        .{ .name = "$disposeDebugVisualizers", .kind = .notification },
+        .{ .name = "$getVisualizerTreeItem", .kind = .request },
+        .{ .name = "$getVisualizerTreeItemChildren", .kind = .request },
+        .{ .name = "$editVisualizerTreeItem", .kind = .request },
+        .{ .name = "$disposeVisualizedTree", .kind = .notification },
+    };
 };
 
 pub const ExtHostDecorations = struct {
-	pub const key = "ExtHostDecorations";
-	pub const sid = "ExtHostDecorations";
-	pub const nid: u8 = 95;
-	pub const methods = [_]Method{
-		.{ .name = "$provideDecorations", .kind = .request },
-	};
+    pub const key = "ExtHostDecorations";
+    pub const sid = "ExtHostDecorations";
+    pub const nid: u8 = 95;
+    pub const methods = [_]Method{
+        .{ .name = "$provideDecorations", .kind = .request },
+    };
 };
 
 pub const ExtHostDocumentsAndEditors = struct {
-	pub const key = "ExtHostDocumentsAndEditors";
-	pub const sid = "ExtHostDocumentsAndEditors";
-	pub const nid: u8 = 96;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptDocumentsAndEditorsDelta", .kind = .notification },
-	};
+    pub const key = "ExtHostDocumentsAndEditors";
+    pub const sid = "ExtHostDocumentsAndEditors";
+    pub const nid: u8 = 96;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptDocumentsAndEditorsDelta", .kind = .notification },
+    };
 };
 
 pub const ExtHostDocuments = struct {
-	pub const key = "ExtHostDocuments";
-	pub const sid = "ExtHostDocuments";
-	pub const nid: u8 = 97;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptModelLanguageChanged", .kind = .notification },
-		.{ .name = "$acceptModelSaved", .kind = .notification },
-		.{ .name = "$acceptDirtyStateChanged", .kind = .notification },
-		.{ .name = "$acceptEncodingChanged", .kind = .notification },
-		.{ .name = "$acceptModelChanged", .kind = .notification },
-	};
+    pub const key = "ExtHostDocuments";
+    pub const sid = "ExtHostDocuments";
+    pub const nid: u8 = 97;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptModelLanguageChanged", .kind = .notification },
+        .{ .name = "$acceptModelSaved", .kind = .notification },
+        .{ .name = "$acceptDirtyStateChanged", .kind = .notification },
+        .{ .name = "$acceptEncodingChanged", .kind = .notification },
+        .{ .name = "$acceptModelChanged", .kind = .notification },
+    };
 };
 
 pub const ExtHostDocumentContentProviders = struct {
-	pub const key = "ExtHostDocumentContentProviders";
-	pub const sid = "ExtHostDocumentContentProviders";
-	pub const nid: u8 = 98;
-	pub const methods = [_]Method{
-		.{ .name = "$provideTextDocumentContent", .kind = .request },
-	};
+    pub const key = "ExtHostDocumentContentProviders";
+    pub const sid = "ExtHostDocumentContentProviders";
+    pub const nid: u8 = 98;
+    pub const methods = [_]Method{
+        .{ .name = "$provideTextDocumentContent", .kind = .request },
+    };
 };
 
 pub const ExtHostDocumentSaveParticipant = struct {
-	pub const key = "ExtHostDocumentSaveParticipant";
-	pub const sid = "ExtHostDocumentSaveParticipant";
-	pub const nid: u8 = 99;
-	pub const methods = [_]Method{
-		.{ .name = "$participateInSave", .kind = .request },
-	};
+    pub const key = "ExtHostDocumentSaveParticipant";
+    pub const sid = "ExtHostDocumentSaveParticipant";
+    pub const nid: u8 = 99;
+    pub const methods = [_]Method{
+        .{ .name = "$participateInSave", .kind = .request },
+    };
 };
 
 pub const ExtHostEditors = struct {
-	pub const key = "ExtHostEditors";
-	pub const sid = "ExtHostEditors";
-	pub const nid: u8 = 100;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptEditorPropertiesChanged", .kind = .notification },
-		.{ .name = "$acceptEditorPositionData", .kind = .notification },
-		.{ .name = "$acceptEditorDiffInformation", .kind = .notification },
-	};
+    pub const key = "ExtHostEditors";
+    pub const sid = "ExtHostEditors";
+    pub const nid: u8 = 100;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptEditorPropertiesChanged", .kind = .notification },
+        .{ .name = "$acceptEditorPositionData", .kind = .notification },
+        .{ .name = "$acceptEditorDiffInformation", .kind = .notification },
+    };
 };
 
 pub const ExtHostTreeViews = struct {
-	pub const key = "ExtHostTreeViews";
-	pub const sid = "ExtHostTreeViews";
-	pub const nid: u8 = 101;
-	pub const methods = [_]Method{
-		.{ .name = "$getChildren", .kind = .request },
-		.{ .name = "$handleDrop", .kind = .request },
-		.{ .name = "$handleDrag", .kind = .request },
-		.{ .name = "$releaseDragOperation", .kind = .notification },
-		.{ .name = "$setExpanded", .kind = .notification },
-		.{ .name = "$setSelectionAndFocus", .kind = .notification },
-		.{ .name = "$setVisible", .kind = .notification },
-		.{ .name = "$changeCheckboxState", .kind = .notification },
-		.{ .name = "$hasResolve", .kind = .request },
-		.{ .name = "$resolve", .kind = .request },
-	};
+    pub const key = "ExtHostTreeViews";
+    pub const sid = "ExtHostTreeViews";
+    pub const nid: u8 = 101;
+    pub const methods = [_]Method{
+        .{ .name = "$getChildren", .kind = .request },
+        .{ .name = "$handleDrop", .kind = .request },
+        .{ .name = "$handleDrag", .kind = .request },
+        .{ .name = "$releaseDragOperation", .kind = .notification },
+        .{ .name = "$setExpanded", .kind = .notification },
+        .{ .name = "$setSelectionAndFocus", .kind = .notification },
+        .{ .name = "$setVisible", .kind = .notification },
+        .{ .name = "$changeCheckboxState", .kind = .notification },
+        .{ .name = "$hasResolve", .kind = .request },
+        .{ .name = "$resolve", .kind = .request },
+    };
 };
 
 pub const ExtHostFileSystem = struct {
-	pub const key = "ExtHostFileSystem";
-	pub const sid = "ExtHostFileSystem";
-	pub const nid: u8 = 102;
-	pub const methods = [_]Method{
-		.{ .name = "$stat", .kind = .request },
-		.{ .name = "$readdir", .kind = .request },
-		.{ .name = "$readFile", .kind = .request },
-		.{ .name = "$writeFile", .kind = .request },
-		.{ .name = "$rename", .kind = .request },
-		.{ .name = "$copy", .kind = .request },
-		.{ .name = "$mkdir", .kind = .request },
-		.{ .name = "$delete", .kind = .request },
-		.{ .name = "$watch", .kind = .notification },
-		.{ .name = "$unwatch", .kind = .notification },
-		.{ .name = "$open", .kind = .request },
-		.{ .name = "$close", .kind = .request },
-		.{ .name = "$read", .kind = .request },
-		.{ .name = "$write", .kind = .request },
-	};
+    pub const key = "ExtHostFileSystem";
+    pub const sid = "ExtHostFileSystem";
+    pub const nid: u8 = 102;
+    pub const methods = [_]Method{
+        .{ .name = "$stat", .kind = .request },
+        .{ .name = "$readdir", .kind = .request },
+        .{ .name = "$readFile", .kind = .request },
+        .{ .name = "$writeFile", .kind = .request },
+        .{ .name = "$rename", .kind = .request },
+        .{ .name = "$copy", .kind = .request },
+        .{ .name = "$mkdir", .kind = .request },
+        .{ .name = "$delete", .kind = .request },
+        .{ .name = "$watch", .kind = .notification },
+        .{ .name = "$unwatch", .kind = .notification },
+        .{ .name = "$open", .kind = .request },
+        .{ .name = "$close", .kind = .request },
+        .{ .name = "$read", .kind = .request },
+        .{ .name = "$write", .kind = .request },
+    };
 };
 
 pub const ExtHostFileSystemInfo = struct {
-	pub const key = "ExtHostFileSystemInfo";
-	pub const sid = "ExtHostFileSystemInfo";
-	pub const nid: u8 = 103;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptProviderInfos", .kind = .notification },
-	};
+    pub const key = "ExtHostFileSystemInfo";
+    pub const sid = "ExtHostFileSystemInfo";
+    pub const nid: u8 = 103;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptProviderInfos", .kind = .notification },
+    };
 };
 
 pub const ExtHostFileSystemEventService = struct {
-	pub const key = "ExtHostFileSystemEventService";
-	pub const sid = "ExtHostFileSystemEventService";
-	pub const nid: u8 = 104;
-	pub const methods = [_]Method{
-		.{ .name = "$onFileEvent", .kind = .notification },
-		.{ .name = "$onWillRunFileOperation", .kind = .request },
-		.{ .name = "$onDidRunFileOperation", .kind = .notification },
-	};
+    pub const key = "ExtHostFileSystemEventService";
+    pub const sid = "ExtHostFileSystemEventService";
+    pub const nid: u8 = 104;
+    pub const methods = [_]Method{
+        .{ .name = "$onFileEvent", .kind = .notification },
+        .{ .name = "$onWillRunFileOperation", .kind = .request },
+        .{ .name = "$onDidRunFileOperation", .kind = .notification },
+    };
 };
 
 pub const ExtHostLanguages = struct {
-	pub const key = "ExtHostLanguages";
-	pub const sid = "ExtHostLanguages";
-	pub const nid: u8 = 105;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptLanguageIds", .kind = .notification },
-		.{ .name = "$acceptSyntaxHighlightingThemeChanged", .kind = .notification },
-	};
+    pub const key = "ExtHostLanguages";
+    pub const sid = "ExtHostLanguages";
+    pub const nid: u8 = 105;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptLanguageIds", .kind = .notification },
+        .{ .name = "$acceptSyntaxHighlightingThemeChanged", .kind = .notification },
+    };
 };
 
 pub const ExtHostLanguageFeatures = struct {
-	pub const key = "ExtHostLanguageFeatures";
-	pub const sid = "ExtHostLanguageFeatures";
-	pub const nid: u8 = 106;
-	pub const methods = [_]Method{
-		.{ .name = "$provideDocumentSymbols", .kind = .request },
-		.{ .name = "$provideCodeLenses", .kind = .request },
-		.{ .name = "$resolveCodeLens", .kind = .request },
-		.{ .name = "$releaseCodeLenses", .kind = .notification },
-		.{ .name = "$provideDefinition", .kind = .request },
-		.{ .name = "$provideDeclaration", .kind = .request },
-		.{ .name = "$provideImplementation", .kind = .request },
-		.{ .name = "$provideTypeDefinition", .kind = .request },
-		.{ .name = "$provideHover", .kind = .request },
-		.{ .name = "$releaseHover", .kind = .notification },
-		.{ .name = "$provideEvaluatableExpression", .kind = .request },
-		.{ .name = "$provideInlineValues", .kind = .request },
-		.{ .name = "$provideDocumentHighlights", .kind = .request },
-		.{ .name = "$provideMultiDocumentHighlights", .kind = .request },
-		.{ .name = "$provideLinkedEditingRanges", .kind = .request },
-		.{ .name = "$provideReferences", .kind = .request },
-		.{ .name = "$provideCodeActions", .kind = .request },
-		.{ .name = "$resolveCodeAction", .kind = .request },
-		.{ .name = "$releaseCodeActions", .kind = .notification },
-		.{ .name = "$prepareDocumentPaste", .kind = .request },
-		.{ .name = "$providePasteEdits", .kind = .request },
-		.{ .name = "$resolvePasteEdit", .kind = .request },
-		.{ .name = "$releasePasteEdits", .kind = .notification },
-		.{ .name = "$provideDocumentFormattingEdits", .kind = .request },
-		.{ .name = "$provideDocumentRangeFormattingEdits", .kind = .request },
-		.{ .name = "$provideDocumentRangesFormattingEdits", .kind = .request },
-		.{ .name = "$provideOnTypeFormattingEdits", .kind = .request },
-		.{ .name = "$provideWorkspaceSymbols", .kind = .request },
-		.{ .name = "$resolveWorkspaceSymbol", .kind = .request },
-		.{ .name = "$releaseWorkspaceSymbols", .kind = .notification },
-		.{ .name = "$provideRenameEdits", .kind = .request },
-		.{ .name = "$resolveRenameLocation", .kind = .request },
-		.{ .name = "$supportsAutomaticNewSymbolNamesTriggerKind", .kind = .request },
-		.{ .name = "$provideNewSymbolNames", .kind = .request },
-		.{ .name = "$provideDocumentSemanticTokens", .kind = .request },
-		.{ .name = "$releaseDocumentSemanticTokens", .kind = .notification },
-		.{ .name = "$provideDocumentRangeSemanticTokens", .kind = .request },
-		.{ .name = "$provideCompletionItems", .kind = .request },
-		.{ .name = "$resolveCompletionItem", .kind = .request },
-		.{ .name = "$releaseCompletionItems", .kind = .notification },
-		.{ .name = "$provideInlineCompletions", .kind = .request },
-		.{ .name = "$handleInlineCompletionDidShow", .kind = .notification },
-		.{ .name = "$handleInlineCompletionPartialAccept", .kind = .notification },
-		.{ .name = "$handleInlineCompletionEndOfLifetime", .kind = .notification },
-		.{ .name = "$handleInlineCompletionRejection", .kind = .notification },
-		.{ .name = "$freeInlineCompletionsList", .kind = .notification },
-		.{ .name = "$acceptInlineCompletionsUnificationState", .kind = .notification },
-		.{ .name = "$handleInlineCompletionSetCurrentModelId", .kind = .notification },
-		.{ .name = "$handleInlineCompletionSetProviderOption", .kind = .notification },
-		.{ .name = "$provideSignatureHelp", .kind = .request },
-		.{ .name = "$releaseSignatureHelp", .kind = .notification },
-		.{ .name = "$provideInlayHints", .kind = .request },
-		.{ .name = "$resolveInlayHint", .kind = .request },
-		.{ .name = "$releaseInlayHints", .kind = .notification },
-		.{ .name = "$provideDocumentLinks", .kind = .request },
-		.{ .name = "$resolveDocumentLink", .kind = .request },
-		.{ .name = "$releaseDocumentLinks", .kind = .notification },
-		.{ .name = "$provideDocumentColors", .kind = .request },
-		.{ .name = "$provideColorPresentations", .kind = .request },
-		.{ .name = "$provideFoldingRanges", .kind = .request },
-		.{ .name = "$provideSelectionRanges", .kind = .request },
-		.{ .name = "$prepareCallHierarchy", .kind = .request },
-		.{ .name = "$provideCallHierarchyIncomingCalls", .kind = .request },
-		.{ .name = "$provideCallHierarchyOutgoingCalls", .kind = .request },
-		.{ .name = "$releaseCallHierarchy", .kind = .notification },
-		.{ .name = "$setWordDefinitions", .kind = .notification },
-		.{ .name = "$prepareTypeHierarchy", .kind = .request },
-		.{ .name = "$provideTypeHierarchySupertypes", .kind = .request },
-		.{ .name = "$provideTypeHierarchySubtypes", .kind = .request },
-		.{ .name = "$releaseTypeHierarchy", .kind = .notification },
-		.{ .name = "$provideDocumentOnDropEdits", .kind = .request },
-		.{ .name = "$releaseDocumentOnDropEdits", .kind = .notification },
-	};
+    pub const key = "ExtHostLanguageFeatures";
+    pub const sid = "ExtHostLanguageFeatures";
+    pub const nid: u8 = 106;
+    pub const methods = [_]Method{
+        .{ .name = "$provideDocumentSymbols", .kind = .request },
+        .{ .name = "$provideCodeLenses", .kind = .request },
+        .{ .name = "$resolveCodeLens", .kind = .request },
+        .{ .name = "$releaseCodeLenses", .kind = .notification },
+        .{ .name = "$provideDefinition", .kind = .request },
+        .{ .name = "$provideDeclaration", .kind = .request },
+        .{ .name = "$provideImplementation", .kind = .request },
+        .{ .name = "$provideTypeDefinition", .kind = .request },
+        .{ .name = "$provideHover", .kind = .request },
+        .{ .name = "$releaseHover", .kind = .notification },
+        .{ .name = "$provideEvaluatableExpression", .kind = .request },
+        .{ .name = "$provideInlineValues", .kind = .request },
+        .{ .name = "$provideDocumentHighlights", .kind = .request },
+        .{ .name = "$provideMultiDocumentHighlights", .kind = .request },
+        .{ .name = "$provideLinkedEditingRanges", .kind = .request },
+        .{ .name = "$provideReferences", .kind = .request },
+        .{ .name = "$provideCodeActions", .kind = .request },
+        .{ .name = "$resolveCodeAction", .kind = .request },
+        .{ .name = "$releaseCodeActions", .kind = .notification },
+        .{ .name = "$prepareDocumentPaste", .kind = .request },
+        .{ .name = "$providePasteEdits", .kind = .request },
+        .{ .name = "$resolvePasteEdit", .kind = .request },
+        .{ .name = "$releasePasteEdits", .kind = .notification },
+        .{ .name = "$provideDocumentFormattingEdits", .kind = .request },
+        .{ .name = "$provideDocumentRangeFormattingEdits", .kind = .request },
+        .{ .name = "$provideDocumentRangesFormattingEdits", .kind = .request },
+        .{ .name = "$provideOnTypeFormattingEdits", .kind = .request },
+        .{ .name = "$provideWorkspaceSymbols", .kind = .request },
+        .{ .name = "$resolveWorkspaceSymbol", .kind = .request },
+        .{ .name = "$releaseWorkspaceSymbols", .kind = .notification },
+        .{ .name = "$provideRenameEdits", .kind = .request },
+        .{ .name = "$resolveRenameLocation", .kind = .request },
+        .{ .name = "$supportsAutomaticNewSymbolNamesTriggerKind", .kind = .request },
+        .{ .name = "$provideNewSymbolNames", .kind = .request },
+        .{ .name = "$provideDocumentSemanticTokens", .kind = .request },
+        .{ .name = "$releaseDocumentSemanticTokens", .kind = .notification },
+        .{ .name = "$provideDocumentRangeSemanticTokens", .kind = .request },
+        .{ .name = "$provideCompletionItems", .kind = .request },
+        .{ .name = "$resolveCompletionItem", .kind = .request },
+        .{ .name = "$releaseCompletionItems", .kind = .notification },
+        .{ .name = "$provideInlineCompletions", .kind = .request },
+        .{ .name = "$handleInlineCompletionDidShow", .kind = .notification },
+        .{ .name = "$handleInlineCompletionPartialAccept", .kind = .notification },
+        .{ .name = "$handleInlineCompletionEndOfLifetime", .kind = .notification },
+        .{ .name = "$handleInlineCompletionRejection", .kind = .notification },
+        .{ .name = "$freeInlineCompletionsList", .kind = .notification },
+        .{ .name = "$acceptInlineCompletionsUnificationState", .kind = .notification },
+        .{ .name = "$handleInlineCompletionSetCurrentModelId", .kind = .notification },
+        .{ .name = "$handleInlineCompletionSetProviderOption", .kind = .notification },
+        .{ .name = "$provideSignatureHelp", .kind = .request },
+        .{ .name = "$releaseSignatureHelp", .kind = .notification },
+        .{ .name = "$provideInlayHints", .kind = .request },
+        .{ .name = "$resolveInlayHint", .kind = .request },
+        .{ .name = "$releaseInlayHints", .kind = .notification },
+        .{ .name = "$provideDocumentLinks", .kind = .request },
+        .{ .name = "$resolveDocumentLink", .kind = .request },
+        .{ .name = "$releaseDocumentLinks", .kind = .notification },
+        .{ .name = "$provideDocumentColors", .kind = .request },
+        .{ .name = "$provideColorPresentations", .kind = .request },
+        .{ .name = "$provideFoldingRanges", .kind = .request },
+        .{ .name = "$provideSelectionRanges", .kind = .request },
+        .{ .name = "$prepareCallHierarchy", .kind = .request },
+        .{ .name = "$provideCallHierarchyIncomingCalls", .kind = .request },
+        .{ .name = "$provideCallHierarchyOutgoingCalls", .kind = .request },
+        .{ .name = "$releaseCallHierarchy", .kind = .notification },
+        .{ .name = "$setWordDefinitions", .kind = .notification },
+        .{ .name = "$prepareTypeHierarchy", .kind = .request },
+        .{ .name = "$provideTypeHierarchySupertypes", .kind = .request },
+        .{ .name = "$provideTypeHierarchySubtypes", .kind = .request },
+        .{ .name = "$releaseTypeHierarchy", .kind = .notification },
+        .{ .name = "$provideDocumentOnDropEdits", .kind = .request },
+        .{ .name = "$releaseDocumentOnDropEdits", .kind = .notification },
+    };
 };
 
 pub const ExtHostQuickOpen = struct {
-	pub const key = "ExtHostQuickOpen";
-	pub const sid = "ExtHostQuickOpen";
-	pub const nid: u8 = 107;
-	pub const methods = [_]Method{
-		.{ .name = "$onItemSelected", .kind = .notification },
-		.{ .name = "$validateInput", .kind = .request },
-		.{ .name = "$onDidChangeActive", .kind = .notification },
-		.{ .name = "$onDidChangeSelection", .kind = .notification },
-		.{ .name = "$onDidAccept", .kind = .notification },
-		.{ .name = "$onDidChangeValue", .kind = .notification },
-		.{ .name = "$onDidTriggerButton", .kind = .notification },
-		.{ .name = "$onDidTriggerItemButton", .kind = .notification },
-		.{ .name = "$onDidHide", .kind = .notification },
-	};
+    pub const key = "ExtHostQuickOpen";
+    pub const sid = "ExtHostQuickOpen";
+    pub const nid: u8 = 107;
+    pub const methods = [_]Method{
+        .{ .name = "$onItemSelected", .kind = .notification },
+        .{ .name = "$validateInput", .kind = .request },
+        .{ .name = "$onDidChangeActive", .kind = .notification },
+        .{ .name = "$onDidChangeSelection", .kind = .notification },
+        .{ .name = "$onDidAccept", .kind = .notification },
+        .{ .name = "$onDidChangeValue", .kind = .notification },
+        .{ .name = "$onDidTriggerButton", .kind = .notification },
+        .{ .name = "$onDidTriggerItemButton", .kind = .notification },
+        .{ .name = "$onDidHide", .kind = .notification },
+    };
 };
 
 pub const ExtHostQuickDiff = struct {
-	pub const key = "ExtHostQuickDiff";
-	pub const sid = "ExtHostQuickDiff";
-	pub const nid: u8 = 108;
-	pub const methods = [_]Method{
-		.{ .name = "$provideOriginalResource", .kind = .request },
-		.{ .name = "$acceptSourceControlDiffInformation", .kind = .notification },
-	};
+    pub const key = "ExtHostQuickDiff";
+    pub const sid = "ExtHostQuickDiff";
+    pub const nid: u8 = 108;
+    pub const methods = [_]Method{
+        .{ .name = "$provideOriginalResource", .kind = .request },
+        .{ .name = "$acceptSourceControlDiffInformation", .kind = .notification },
+    };
 };
 
 pub const ExtHostAgentEditorComments = struct {
-	pub const key = "ExtHostAgentEditorComments";
-	pub const sid = "ExtHostAgentEditorComments";
-	pub const nid: u8 = 109;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptAgentEditorComments", .kind = .notification },
-		.{ .name = "$revealAgentEditorComment", .kind = .notification },
-	};
+    pub const key = "ExtHostAgentEditorComments";
+    pub const sid = "ExtHostAgentEditorComments";
+    pub const nid: u8 = 109;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptAgentEditorComments", .kind = .notification },
+        .{ .name = "$revealAgentEditorComment", .kind = .notification },
+    };
 };
 
 pub const ExtHostStatusBar = struct {
-	pub const key = "ExtHostStatusBar";
-	pub const sid = "ExtHostStatusBar";
-	pub const nid: u8 = 110;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptStaticEntries", .kind = .notification },
-		.{ .name = "$provideTooltip", .kind = .request },
-	};
+    pub const key = "ExtHostStatusBar";
+    pub const sid = "ExtHostStatusBar";
+    pub const nid: u8 = 110;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptStaticEntries", .kind = .notification },
+        .{ .name = "$provideTooltip", .kind = .request },
+    };
 };
 
 pub const ExtHostShare = struct {
-	pub const key = "ExtHostShare";
-	pub const sid = "ExtHostShare";
-	pub const nid: u8 = 111;
-	pub const methods = [_]Method{
-		.{ .name = "$provideShare", .kind = .request },
-	};
+    pub const key = "ExtHostShare";
+    pub const sid = "ExtHostShare";
+    pub const nid: u8 = 111;
+    pub const methods = [_]Method{
+        .{ .name = "$provideShare", .kind = .request },
+    };
 };
 
 pub const ExtHostExtensionService = struct {
-	pub const key = "ExtHostExtensionService";
-	pub const sid = "ExtHostExtensionService";
-	pub const nid: u8 = 112;
-	pub const methods = [_]Method{
-		.{ .name = "$resolveAuthority", .kind = .request },
-		.{ .name = "$getCanonicalURI", .kind = .request },
-		.{ .name = "$startExtensionHost", .kind = .request },
-		.{ .name = "$extensionTestsExecute", .kind = .request },
-		.{ .name = "$activateByEvent", .kind = .request },
-		.{ .name = "$activate", .kind = .request },
-		.{ .name = "$setRemoteEnvironment", .kind = .request },
-		.{ .name = "$updateRemoteConnectionData", .kind = .request },
-		.{ .name = "$deltaExtensions", .kind = .request },
-		.{ .name = "$test_latency", .kind = .request },
-		.{ .name = "$test_up", .kind = .request },
-		.{ .name = "$test_down", .kind = .request },
-	};
+    pub const key = "ExtHostExtensionService";
+    pub const sid = "ExtHostExtensionService";
+    pub const nid: u8 = 112;
+    pub const methods = [_]Method{
+        .{ .name = "$resolveAuthority", .kind = .request },
+        .{ .name = "$getCanonicalURI", .kind = .request },
+        .{ .name = "$startExtensionHost", .kind = .request },
+        .{ .name = "$extensionTestsExecute", .kind = .request },
+        .{ .name = "$activateByEvent", .kind = .request },
+        .{ .name = "$activate", .kind = .request },
+        .{ .name = "$setRemoteEnvironment", .kind = .request },
+        .{ .name = "$updateRemoteConnectionData", .kind = .request },
+        .{ .name = "$deltaExtensions", .kind = .request },
+        .{ .name = "$test_latency", .kind = .request },
+        .{ .name = "$test_up", .kind = .request },
+        .{ .name = "$test_down", .kind = .request },
+    };
 };
 
 pub const ExtHostLogLevelServiceShape = struct {
-	pub const key = "ExtHostLogLevelServiceShape";
-	pub const sid = "ExtHostLogLevelServiceShape";
-	pub const nid: u8 = 113;
-	pub const methods = [_]Method{
-		.{ .name = "$setLogLevel", .kind = .notification },
-	};
+    pub const key = "ExtHostLogLevelServiceShape";
+    pub const sid = "ExtHostLogLevelServiceShape";
+    pub const nid: u8 = 113;
+    pub const methods = [_]Method{
+        .{ .name = "$setLogLevel", .kind = .notification },
+    };
 };
 
 pub const ExtHostTerminalService = struct {
-	pub const key = "ExtHostTerminalService";
-	pub const sid = "ExtHostTerminalService";
-	pub const nid: u8 = 114;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptTerminalClosed", .kind = .notification },
-		.{ .name = "$acceptTerminalOpened", .kind = .notification },
-		.{ .name = "$acceptActiveTerminalChanged", .kind = .notification },
-		.{ .name = "$acceptTerminalProcessId", .kind = .notification },
-		.{ .name = "$acceptTerminalProcessData", .kind = .notification },
-		.{ .name = "$acceptDidExecuteCommand", .kind = .notification },
-		.{ .name = "$acceptTerminalTitleChange", .kind = .notification },
-		.{ .name = "$acceptTerminalDimensions", .kind = .notification },
-		.{ .name = "$acceptTerminalMaximumDimensions", .kind = .notification },
-		.{ .name = "$acceptTerminalInteraction", .kind = .notification },
-		.{ .name = "$acceptTerminalSelection", .kind = .notification },
-		.{ .name = "$acceptTerminalShellType", .kind = .notification },
-		.{ .name = "$startExtensionTerminal", .kind = .request },
-		.{ .name = "$acceptProcessAckDataEvent", .kind = .notification },
-		.{ .name = "$acceptProcessInput", .kind = .notification },
-		.{ .name = "$acceptProcessResize", .kind = .notification },
-		.{ .name = "$acceptProcessShutdown", .kind = .notification },
-		.{ .name = "$acceptProcessRequestInitialCwd", .kind = .notification },
-		.{ .name = "$acceptProcessRequestCwd", .kind = .notification },
-		.{ .name = "$acceptProcessRequestLatency", .kind = .request },
-		.{ .name = "$provideLinks", .kind = .request },
-		.{ .name = "$activateLink", .kind = .notification },
-		.{ .name = "$initEnvironmentVariableCollections", .kind = .notification },
-		.{ .name = "$acceptDefaultProfile", .kind = .notification },
-		.{ .name = "$createContributedProfileTerminal", .kind = .request },
-		.{ .name = "$provideTerminalQuickFixes", .kind = .request },
-		.{ .name = "$provideTerminalCompletions", .kind = .request },
-	};
+    pub const key = "ExtHostTerminalService";
+    pub const sid = "ExtHostTerminalService";
+    pub const nid: u8 = 114;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptTerminalClosed", .kind = .notification },
+        .{ .name = "$acceptTerminalOpened", .kind = .notification },
+        .{ .name = "$acceptActiveTerminalChanged", .kind = .notification },
+        .{ .name = "$acceptTerminalProcessId", .kind = .notification },
+        .{ .name = "$acceptTerminalProcessData", .kind = .notification },
+        .{ .name = "$acceptDidExecuteCommand", .kind = .notification },
+        .{ .name = "$acceptTerminalTitleChange", .kind = .notification },
+        .{ .name = "$acceptTerminalDimensions", .kind = .notification },
+        .{ .name = "$acceptTerminalMaximumDimensions", .kind = .notification },
+        .{ .name = "$acceptTerminalInteraction", .kind = .notification },
+        .{ .name = "$acceptTerminalSelection", .kind = .notification },
+        .{ .name = "$acceptTerminalShellType", .kind = .notification },
+        .{ .name = "$startExtensionTerminal", .kind = .request },
+        .{ .name = "$acceptProcessAckDataEvent", .kind = .notification },
+        .{ .name = "$acceptProcessInput", .kind = .notification },
+        .{ .name = "$acceptProcessResize", .kind = .notification },
+        .{ .name = "$acceptProcessShutdown", .kind = .notification },
+        .{ .name = "$acceptProcessRequestInitialCwd", .kind = .notification },
+        .{ .name = "$acceptProcessRequestCwd", .kind = .notification },
+        .{ .name = "$acceptProcessRequestLatency", .kind = .request },
+        .{ .name = "$provideLinks", .kind = .request },
+        .{ .name = "$activateLink", .kind = .notification },
+        .{ .name = "$initEnvironmentVariableCollections", .kind = .notification },
+        .{ .name = "$acceptDefaultProfile", .kind = .notification },
+        .{ .name = "$createContributedProfileTerminal", .kind = .request },
+        .{ .name = "$provideTerminalQuickFixes", .kind = .request },
+        .{ .name = "$provideTerminalCompletions", .kind = .request },
+    };
 };
 
 pub const ExtHostTerminalShellIntegration = struct {
-	pub const key = "ExtHostTerminalShellIntegration";
-	pub const sid = "ExtHostTerminalShellIntegration";
-	pub const nid: u8 = 115;
-	pub const methods = [_]Method{
-		.{ .name = "$shellIntegrationChange", .kind = .notification },
-		.{ .name = "$shellExecutionStart", .kind = .notification },
-		.{ .name = "$shellExecutionEnd", .kind = .notification },
-		.{ .name = "$shellExecutionData", .kind = .notification },
-		.{ .name = "$shellEnvChange", .kind = .notification },
-		.{ .name = "$cwdChange", .kind = .notification },
-		.{ .name = "$closeTerminal", .kind = .notification },
-	};
+    pub const key = "ExtHostTerminalShellIntegration";
+    pub const sid = "ExtHostTerminalShellIntegration";
+    pub const nid: u8 = 115;
+    pub const methods = [_]Method{
+        .{ .name = "$shellIntegrationChange", .kind = .notification },
+        .{ .name = "$shellExecutionStart", .kind = .notification },
+        .{ .name = "$shellExecutionEnd", .kind = .notification },
+        .{ .name = "$shellExecutionData", .kind = .notification },
+        .{ .name = "$shellEnvChange", .kind = .notification },
+        .{ .name = "$cwdChange", .kind = .notification },
+        .{ .name = "$closeTerminal", .kind = .notification },
+    };
 };
 
 pub const ExtHostSCM = struct {
-	pub const key = "ExtHostSCM";
-	pub const sid = "ExtHostSCM";
-	pub const nid: u8 = 116;
-	pub const methods = [_]Method{
-		.{ .name = "$provideOriginalResource", .kind = .request },
-		.{ .name = "$provideSecondaryOriginalResource", .kind = .request },
-		.{ .name = "$onInputBoxValueChange", .kind = .notification },
-		.{ .name = "$executeResourceCommand", .kind = .request },
-		.{ .name = "$validateInput", .kind = .request },
-		.{ .name = "$setSelectedSourceControl", .kind = .request },
-		.{ .name = "$provideHistoryItemRefs", .kind = .request },
-		.{ .name = "$provideHistoryItems", .kind = .request },
-		.{ .name = "$provideHistoryItemChanges", .kind = .request },
-		.{ .name = "$resolveHistoryItem", .kind = .request },
-		.{ .name = "$resolveHistoryItemChatContext", .kind = .request },
-		.{ .name = "$resolveHistoryItemChangeRangeChatContext", .kind = .request },
-		.{ .name = "$resolveHistoryItemRefsCommonAncestor", .kind = .request },
-		.{ .name = "$provideArtifactGroups", .kind = .request },
-		.{ .name = "$provideArtifacts", .kind = .request },
-	};
+    pub const key = "ExtHostSCM";
+    pub const sid = "ExtHostSCM";
+    pub const nid: u8 = 116;
+    pub const methods = [_]Method{
+        .{ .name = "$provideOriginalResource", .kind = .request },
+        .{ .name = "$provideSecondaryOriginalResource", .kind = .request },
+        .{ .name = "$onInputBoxValueChange", .kind = .notification },
+        .{ .name = "$executeResourceCommand", .kind = .request },
+        .{ .name = "$validateInput", .kind = .request },
+        .{ .name = "$setSelectedSourceControl", .kind = .request },
+        .{ .name = "$provideHistoryItemRefs", .kind = .request },
+        .{ .name = "$provideHistoryItems", .kind = .request },
+        .{ .name = "$provideHistoryItemChanges", .kind = .request },
+        .{ .name = "$resolveHistoryItem", .kind = .request },
+        .{ .name = "$resolveHistoryItemChatContext", .kind = .request },
+        .{ .name = "$resolveHistoryItemChangeRangeChatContext", .kind = .request },
+        .{ .name = "$resolveHistoryItemRefsCommonAncestor", .kind = .request },
+        .{ .name = "$provideArtifactGroups", .kind = .request },
+        .{ .name = "$provideArtifacts", .kind = .request },
+    };
 };
 
 pub const ExtHostSearch = struct {
-	pub const key = "ExtHostSearch";
-	pub const sid = "ExtHostSearch";
-	pub const nid: u8 = 117;
-	pub const methods = [_]Method{
-		.{ .name = "$enableExtensionHostSearch", .kind = .notification },
-		.{ .name = "$getAIName", .kind = .request },
-		.{ .name = "$provideFileSearchResults", .kind = .request },
-		.{ .name = "$provideAITextSearchResults", .kind = .request },
-		.{ .name = "$provideTextSearchResults", .kind = .request },
-		.{ .name = "$clearCache", .kind = .request },
-	};
+    pub const key = "ExtHostSearch";
+    pub const sid = "ExtHostSearch";
+    pub const nid: u8 = 117;
+    pub const methods = [_]Method{
+        .{ .name = "$enableExtensionHostSearch", .kind = .notification },
+        .{ .name = "$getAIName", .kind = .request },
+        .{ .name = "$provideFileSearchResults", .kind = .request },
+        .{ .name = "$provideAITextSearchResults", .kind = .request },
+        .{ .name = "$provideTextSearchResults", .kind = .request },
+        .{ .name = "$clearCache", .kind = .request },
+    };
 };
 
 pub const ExtHostTask = struct {
-	pub const key = "ExtHostTask";
-	pub const sid = "ExtHostTask";
-	pub const nid: u8 = 118;
-	pub const methods = [_]Method{
-		.{ .name = "$provideTasks", .kind = .request },
-		.{ .name = "$resolveTask", .kind = .request },
-		.{ .name = "$onWillStartTask", .kind = .notification },
-		.{ .name = "$onDidStartTask", .kind = .notification },
-		.{ .name = "$onDidStartTaskProcess", .kind = .notification },
-		.{ .name = "$onDidEndTaskProcess", .kind = .notification },
-		.{ .name = "$OnDidEndTask", .kind = .notification },
-		.{ .name = "$onDidStartTaskProblemMatchers", .kind = .notification },
-		.{ .name = "$onDidEndTaskProblemMatchers", .kind = .notification },
-		.{ .name = "$resolveVariables", .kind = .request },
-		.{ .name = "$jsonTasksSupported", .kind = .request },
-		.{ .name = "$findExecutable", .kind = .request },
-	};
+    pub const key = "ExtHostTask";
+    pub const sid = "ExtHostTask";
+    pub const nid: u8 = 118;
+    pub const methods = [_]Method{
+        .{ .name = "$provideTasks", .kind = .request },
+        .{ .name = "$resolveTask", .kind = .request },
+        .{ .name = "$onWillStartTask", .kind = .notification },
+        .{ .name = "$onDidStartTask", .kind = .notification },
+        .{ .name = "$onDidStartTaskProcess", .kind = .notification },
+        .{ .name = "$onDidEndTaskProcess", .kind = .notification },
+        .{ .name = "$OnDidEndTask", .kind = .notification },
+        .{ .name = "$onDidStartTaskProblemMatchers", .kind = .notification },
+        .{ .name = "$onDidEndTaskProblemMatchers", .kind = .notification },
+        .{ .name = "$resolveVariables", .kind = .request },
+        .{ .name = "$jsonTasksSupported", .kind = .request },
+        .{ .name = "$findExecutable", .kind = .request },
+    };
 };
 
 pub const ExtHostWorkspace = struct {
-	pub const key = "ExtHostWorkspace";
-	pub const sid = "ExtHostWorkspace";
-	pub const nid: u8 = 119;
-	pub const methods = [_]Method{
-		.{ .name = "$initializeWorkspace", .kind = .notification },
-		.{ .name = "$acceptWorkspaceData", .kind = .notification },
-		.{ .name = "$handleTextSearchResult", .kind = .notification },
-		.{ .name = "$onDidGrantWorkspaceTrust", .kind = .notification },
-		.{ .name = "$onDidChangeWorkspaceTrustedFolders", .kind = .notification },
-		.{ .name = "$getEditSessionIdentifier", .kind = .request },
-		.{ .name = "$provideEditSessionIdentityMatch", .kind = .request },
-		.{ .name = "$onWillCreateEditSessionIdentity", .kind = .request },
-		.{ .name = "$provideCanonicalUri", .kind = .request },
-	};
+    pub const key = "ExtHostWorkspace";
+    pub const sid = "ExtHostWorkspace";
+    pub const nid: u8 = 119;
+    pub const methods = [_]Method{
+        .{ .name = "$initializeWorkspace", .kind = .notification },
+        .{ .name = "$acceptWorkspaceData", .kind = .notification },
+        .{ .name = "$handleTextSearchResult", .kind = .notification },
+        .{ .name = "$onDidGrantWorkspaceTrust", .kind = .notification },
+        .{ .name = "$onDidChangeWorkspaceTrustedFolders", .kind = .notification },
+        .{ .name = "$getEditSessionIdentifier", .kind = .request },
+        .{ .name = "$provideEditSessionIdentityMatch", .kind = .request },
+        .{ .name = "$onWillCreateEditSessionIdentity", .kind = .request },
+        .{ .name = "$provideCanonicalUri", .kind = .request },
+    };
 };
 
 pub const ExtHostWindow = struct {
-	pub const key = "ExtHostWindow";
-	pub const sid = "ExtHostWindow";
-	pub const nid: u8 = 120;
-	pub const methods = [_]Method{
-		.{ .name = "$onDidChangeWindowFocus", .kind = .notification },
-		.{ .name = "$onDidChangeWindowActive", .kind = .notification },
-		.{ .name = "$onDidChangeActiveNativeWindowHandle", .kind = .notification },
-	};
+    pub const key = "ExtHostWindow";
+    pub const sid = "ExtHostWindow";
+    pub const nid: u8 = 120;
+    pub const methods = [_]Method{
+        .{ .name = "$onDidChangeWindowFocus", .kind = .notification },
+        .{ .name = "$onDidChangeWindowActive", .kind = .notification },
+        .{ .name = "$onDidChangeActiveNativeWindowHandle", .kind = .notification },
+    };
 };
 
 pub const ExtHostPower = struct {
-	pub const key = "ExtHostPower";
-	pub const sid = "ExtHostPower";
-	pub const nid: u8 = 121;
-	pub const methods = [_]Method{
-		.{ .name = "$onDidSuspend", .kind = .notification },
-		.{ .name = "$onDidResume", .kind = .notification },
-		.{ .name = "$onDidChangeOnBatteryPower", .kind = .notification },
-		.{ .name = "$onDidChangeThermalState", .kind = .notification },
-		.{ .name = "$onDidChangeSpeedLimit", .kind = .notification },
-		.{ .name = "$onWillShutdown", .kind = .notification },
-		.{ .name = "$onDidLockScreen", .kind = .notification },
-		.{ .name = "$onDidUnlockScreen", .kind = .notification },
-	};
+    pub const key = "ExtHostPower";
+    pub const sid = "ExtHostPower";
+    pub const nid: u8 = 121;
+    pub const methods = [_]Method{
+        .{ .name = "$onDidSuspend", .kind = .notification },
+        .{ .name = "$onDidResume", .kind = .notification },
+        .{ .name = "$onDidChangeOnBatteryPower", .kind = .notification },
+        .{ .name = "$onDidChangeThermalState", .kind = .notification },
+        .{ .name = "$onDidChangeSpeedLimit", .kind = .notification },
+        .{ .name = "$onWillShutdown", .kind = .notification },
+        .{ .name = "$onDidLockScreen", .kind = .notification },
+        .{ .name = "$onDidUnlockScreen", .kind = .notification },
+    };
 };
 
 pub const ExtHostWebviews = struct {
-	pub const key = "ExtHostWebviews";
-	pub const sid = "ExtHostWebviews";
-	pub const nid: u8 = 122;
-	pub const methods = [_]Method{
-		.{ .name = "$onMessage", .kind = .notification },
-		.{ .name = "$onMissingCsp", .kind = .notification },
-	};
+    pub const key = "ExtHostWebviews";
+    pub const sid = "ExtHostWebviews";
+    pub const nid: u8 = 122;
+    pub const methods = [_]Method{
+        .{ .name = "$onMessage", .kind = .notification },
+        .{ .name = "$onMissingCsp", .kind = .notification },
+    };
 };
 
 pub const ExtHostWebviewPanels = struct {
-	pub const key = "ExtHostWebviewPanels";
-	pub const sid = "ExtHostWebviewPanels";
-	pub const nid: u8 = 123;
-	pub const methods = [_]Method{
-		.{ .name = "$onDidChangeWebviewPanelViewStates", .kind = .notification },
-		.{ .name = "$onDidDisposeWebviewPanel", .kind = .request },
-		.{ .name = "$deserializeWebviewPanel", .kind = .request },
-	};
+    pub const key = "ExtHostWebviewPanels";
+    pub const sid = "ExtHostWebviewPanels";
+    pub const nid: u8 = 123;
+    pub const methods = [_]Method{
+        .{ .name = "$onDidChangeWebviewPanelViewStates", .kind = .notification },
+        .{ .name = "$onDidDisposeWebviewPanel", .kind = .request },
+        .{ .name = "$deserializeWebviewPanel", .kind = .request },
+    };
 };
 
 pub const ExtHostCustomEditors = struct {
-	pub const key = "ExtHostCustomEditors";
-	pub const sid = "ExtHostCustomEditors";
-	pub const nid: u8 = 124;
-	pub const methods = [_]Method{
-		.{ .name = "$resolveCustomTextEditorNavigation", .kind = .request },
-		.{ .name = "$disposeCustomTextEditorNavigation", .kind = .notification },
-		.{ .name = "$revealCustomTextEditorRange", .kind = .request },
-		.{ .name = "$captureCustomTextEditorViewState", .kind = .request },
-		.{ .name = "$restoreCustomTextEditorViewState", .kind = .request },
-		.{ .name = "$releaseCustomTextEditorViewState", .kind = .notification },
-		.{ .name = "$resolveCustomEditor", .kind = .request },
-		.{ .name = "$resolveCustomEditorInlineDiff", .kind = .request },
-		.{ .name = "$resolveCustomEditorSideBySideDiff", .kind = .request },
-		.{ .name = "$createCustomDocument", .kind = .request },
-		.{ .name = "$disposeCustomDocument", .kind = .request },
-		.{ .name = "$undo", .kind = .request },
-		.{ .name = "$redo", .kind = .request },
-		.{ .name = "$revert", .kind = .request },
-		.{ .name = "$disposeEdits", .kind = .notification },
-		.{ .name = "$onSave", .kind = .request },
-		.{ .name = "$onSaveAs", .kind = .request },
-		.{ .name = "$backup", .kind = .request },
-		.{ .name = "$onMoveCustomEditor", .kind = .request },
-	};
+    pub const key = "ExtHostCustomEditors";
+    pub const sid = "ExtHostCustomEditors";
+    pub const nid: u8 = 124;
+    pub const methods = [_]Method{
+        .{ .name = "$resolveCustomTextEditorNavigation", .kind = .request },
+        .{ .name = "$disposeCustomTextEditorNavigation", .kind = .notification },
+        .{ .name = "$revealCustomTextEditorRange", .kind = .request },
+        .{ .name = "$captureCustomTextEditorViewState", .kind = .request },
+        .{ .name = "$restoreCustomTextEditorViewState", .kind = .request },
+        .{ .name = "$releaseCustomTextEditorViewState", .kind = .notification },
+        .{ .name = "$resolveCustomEditor", .kind = .request },
+        .{ .name = "$resolveCustomEditorInlineDiff", .kind = .request },
+        .{ .name = "$resolveCustomEditorSideBySideDiff", .kind = .request },
+        .{ .name = "$createCustomDocument", .kind = .request },
+        .{ .name = "$disposeCustomDocument", .kind = .request },
+        .{ .name = "$undo", .kind = .request },
+        .{ .name = "$redo", .kind = .request },
+        .{ .name = "$revert", .kind = .request },
+        .{ .name = "$disposeEdits", .kind = .notification },
+        .{ .name = "$onSave", .kind = .request },
+        .{ .name = "$onSaveAs", .kind = .request },
+        .{ .name = "$backup", .kind = .request },
+        .{ .name = "$onMoveCustomEditor", .kind = .request },
+    };
 };
 
 pub const ExtHostWebviewViews = struct {
-	pub const key = "ExtHostWebviewViews";
-	pub const sid = "ExtHostWebviewViews";
-	pub const nid: u8 = 125;
-	pub const methods = [_]Method{
-		.{ .name = "$resolveWebviewView", .kind = .request },
-		.{ .name = "$onDidChangeWebviewViewVisibility", .kind = .notification },
-		.{ .name = "$disposeWebviewView", .kind = .notification },
-	};
+    pub const key = "ExtHostWebviewViews";
+    pub const sid = "ExtHostWebviewViews";
+    pub const nid: u8 = 125;
+    pub const methods = [_]Method{
+        .{ .name = "$resolveWebviewView", .kind = .request },
+        .{ .name = "$onDidChangeWebviewViewVisibility", .kind = .notification },
+        .{ .name = "$disposeWebviewView", .kind = .notification },
+    };
 };
 
 pub const ExtHostEditorInsets = struct {
-	pub const key = "ExtHostEditorInsets";
-	pub const sid = "ExtHostEditorInsets";
-	pub const nid: u8 = 126;
-	pub const methods = [_]Method{
-		.{ .name = "$onDidDispose", .kind = .notification },
-		.{ .name = "$onDidReceiveMessage", .kind = .notification },
-	};
+    pub const key = "ExtHostEditorInsets";
+    pub const sid = "ExtHostEditorInsets";
+    pub const nid: u8 = 126;
+    pub const methods = [_]Method{
+        .{ .name = "$onDidDispose", .kind = .notification },
+        .{ .name = "$onDidReceiveMessage", .kind = .notification },
+    };
 };
 
 pub const ExtHostEditorTabs = struct {
-	pub const key = "ExtHostEditorTabs";
-	pub const sid = "ExtHostEditorTabs";
-	pub const nid: u8 = 127;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptEditorTabModel", .kind = .notification },
-		.{ .name = "$acceptTabGroupUpdate", .kind = .notification },
-		.{ .name = "$acceptTabOperation", .kind = .notification },
-	};
+    pub const key = "ExtHostEditorTabs";
+    pub const sid = "ExtHostEditorTabs";
+    pub const nid: u8 = 127;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptEditorTabModel", .kind = .notification },
+        .{ .name = "$acceptTabGroupUpdate", .kind = .notification },
+        .{ .name = "$acceptTabOperation", .kind = .notification },
+    };
 };
 
 pub const ExtHostProgress = struct {
-	pub const key = "ExtHostProgress";
-	pub const sid = "ExtHostProgress";
-	pub const nid: u8 = 128;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptProgressCanceled", .kind = .notification },
-	};
+    pub const key = "ExtHostProgress";
+    pub const sid = "ExtHostProgress";
+    pub const nid: u8 = 128;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptProgressCanceled", .kind = .notification },
+    };
 };
 
 pub const ExtHostComments = struct {
-	pub const key = "ExtHostComments";
-	pub const sid = "ExtHostComments";
-	pub const nid: u8 = 129;
-	pub const methods = [_]Method{
-		.{ .name = "$createCommentThreadTemplate", .kind = .request },
-		.{ .name = "$updateCommentThreadTemplate", .kind = .request },
-		.{ .name = "$updateCommentThread", .kind = .request },
-		.{ .name = "$deleteCommentThread", .kind = .notification },
-		.{ .name = "$provideCommentingRanges", .kind = .request },
-		.{ .name = "$toggleReaction", .kind = .request },
-		.{ .name = "$setActiveComment", .kind = .request },
-	};
+    pub const key = "ExtHostComments";
+    pub const sid = "ExtHostComments";
+    pub const nid: u8 = 129;
+    pub const methods = [_]Method{
+        .{ .name = "$createCommentThreadTemplate", .kind = .request },
+        .{ .name = "$updateCommentThreadTemplate", .kind = .request },
+        .{ .name = "$updateCommentThread", .kind = .request },
+        .{ .name = "$deleteCommentThread", .kind = .notification },
+        .{ .name = "$provideCommentingRanges", .kind = .request },
+        .{ .name = "$toggleReaction", .kind = .request },
+        .{ .name = "$setActiveComment", .kind = .request },
+    };
 };
 
 pub const ExtHostSecretState = struct {
-	pub const key = "ExtHostSecretState";
-	pub const sid = "ExtHostSecretState";
-	pub const nid: u8 = 130;
-	pub const methods = [_]Method{
-		.{ .name = "$onDidChangePassword", .kind = .request },
-	};
+    pub const key = "ExtHostSecretState";
+    pub const sid = "ExtHostSecretState";
+    pub const nid: u8 = 130;
+    pub const methods = [_]Method{
+        .{ .name = "$onDidChangePassword", .kind = .request },
+    };
 };
 
 pub const ExtHostStorage = struct {
-	pub const key = "ExtHostStorage";
-	pub const sid = "ExtHostStorage";
-	pub const nid: u8 = 131;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptValue", .kind = .notification },
-	};
+    pub const key = "ExtHostStorage";
+    pub const sid = "ExtHostStorage";
+    pub const nid: u8 = 131;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptValue", .kind = .notification },
+    };
 };
 
 pub const ExtHostUrls = struct {
-	pub const key = "ExtHostUrls";
-	pub const sid = "ExtHostUrls";
-	pub const nid: u8 = 132;
-	pub const methods = [_]Method{
-		.{ .name = "$handleExternalUri", .kind = .request },
-	};
+    pub const key = "ExtHostUrls";
+    pub const sid = "ExtHostUrls";
+    pub const nid: u8 = 132;
+    pub const methods = [_]Method{
+        .{ .name = "$handleExternalUri", .kind = .request },
+    };
 };
 
 pub const ExtHostUriOpeners = struct {
-	pub const key = "ExtHostUriOpeners";
-	pub const sid = "ExtHostUriOpeners";
-	pub const nid: u8 = 133;
-	pub const methods = [_]Method{
-		.{ .name = "$canOpenUri", .kind = .request },
-		.{ .name = "$openUri", .kind = .request },
-	};
+    pub const key = "ExtHostUriOpeners";
+    pub const sid = "ExtHostUriOpeners";
+    pub const nid: u8 = 133;
+    pub const methods = [_]Method{
+        .{ .name = "$canOpenUri", .kind = .request },
+        .{ .name = "$openUri", .kind = .request },
+    };
 };
 
 pub const ExtHostChatOutputRenderer = struct {
-	pub const key = "ExtHostChatOutputRenderer";
-	pub const sid = "ExtHostChatOutputRenderer";
-	pub const nid: u8 = 134;
-	pub const methods = [_]Method{
-		.{ .name = "$renderChatOutput", .kind = .request },
-	};
+    pub const key = "ExtHostChatOutputRenderer";
+    pub const sid = "ExtHostChatOutputRenderer";
+    pub const nid: u8 = 134;
+    pub const methods = [_]Method{
+        .{ .name = "$renderChatOutput", .kind = .request },
+    };
 };
 
 pub const ExtHostProfileContentHandlers = struct {
-	pub const key = "ExtHostProfileContentHandlers";
-	pub const sid = "ExtHostProfileContentHandlers";
-	pub const nid: u8 = 135;
-	pub const methods = [_]Method{
-		.{ .name = "$saveProfile", .kind = .request },
-		.{ .name = "$readProfile", .kind = .request },
-	};
+    pub const key = "ExtHostProfileContentHandlers";
+    pub const sid = "ExtHostProfileContentHandlers";
+    pub const nid: u8 = 135;
+    pub const methods = [_]Method{
+        .{ .name = "$saveProfile", .kind = .request },
+        .{ .name = "$readProfile", .kind = .request },
+    };
 };
 
 pub const ExtHostOutputService = struct {
-	pub const key = "ExtHostOutputService";
-	pub const sid = "ExtHostOutputService";
-	pub const nid: u8 = 136;
-	pub const methods = [_]Method{
-		.{ .name = "$setVisibleChannel", .kind = .notification },
-	};
+    pub const key = "ExtHostOutputService";
+    pub const sid = "ExtHostOutputService";
+    pub const nid: u8 = 136;
+    pub const methods = [_]Method{
+        .{ .name = "$setVisibleChannel", .kind = .notification },
+    };
 };
 
 pub const ExtHostLabelService = struct {
-	pub const key = "ExtHostLabelService";
-	pub const sid = "ExtHostLabelService";
-	pub const nid: u8 = 137;
-	pub const methods = [_]Method{
-		.{ .name = "$registerResourceLabelFormatter", .kind = .request },
-	};
+    pub const key = "ExtHostLabelService";
+    pub const sid = "ExtHostLabelService";
+    pub const nid: u8 = 137;
+    pub const methods = [_]Method{
+        .{ .name = "$registerResourceLabelFormatter", .kind = .request },
+    };
 };
 
 pub const ExtHostNotebook = struct {
-	pub const key = "ExtHostNotebook";
-	pub const sid = "ExtHostNotebook";
-	pub const nid: u8 = 138;
-	pub const methods = [_]Method{
-		.{ .name = "$provideNotebookCellStatusBarItems", .kind = .request },
-		.{ .name = "$releaseNotebookCellStatusBarItems", .kind = .notification },
-		.{ .name = "$dataToNotebook", .kind = .request },
-		.{ .name = "$notebookToData", .kind = .request },
-		.{ .name = "$saveNotebook", .kind = .request },
-		.{ .name = "$searchInNotebooks", .kind = .request },
-	};
+    pub const key = "ExtHostNotebook";
+    pub const sid = "ExtHostNotebook";
+    pub const nid: u8 = 138;
+    pub const methods = [_]Method{
+        .{ .name = "$provideNotebookCellStatusBarItems", .kind = .request },
+        .{ .name = "$releaseNotebookCellStatusBarItems", .kind = .notification },
+        .{ .name = "$dataToNotebook", .kind = .request },
+        .{ .name = "$notebookToData", .kind = .request },
+        .{ .name = "$saveNotebook", .kind = .request },
+        .{ .name = "$searchInNotebooks", .kind = .request },
+    };
 };
 
 pub const ExtHostNotebookDocuments = struct {
-	pub const key = "ExtHostNotebookDocuments";
-	pub const sid = "ExtHostNotebookDocuments";
-	pub const nid: u8 = 139;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptModelChanged", .kind = .notification },
-		.{ .name = "$acceptDirtyStateChanged", .kind = .notification },
-		.{ .name = "$acceptModelSaved", .kind = .notification },
-	};
+    pub const key = "ExtHostNotebookDocuments";
+    pub const sid = "ExtHostNotebookDocuments";
+    pub const nid: u8 = 139;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptModelChanged", .kind = .notification },
+        .{ .name = "$acceptDirtyStateChanged", .kind = .notification },
+        .{ .name = "$acceptModelSaved", .kind = .notification },
+    };
 };
 
 pub const ExtHostNotebookEditors = struct {
-	pub const key = "ExtHostNotebookEditors";
-	pub const sid = "ExtHostNotebookEditors";
-	pub const nid: u8 = 140;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptEditorPropertiesChanged", .kind = .notification },
-		.{ .name = "$acceptEditorViewColumns", .kind = .notification },
-	};
+    pub const key = "ExtHostNotebookEditors";
+    pub const sid = "ExtHostNotebookEditors";
+    pub const nid: u8 = 140;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptEditorPropertiesChanged", .kind = .notification },
+        .{ .name = "$acceptEditorViewColumns", .kind = .notification },
+    };
 };
 
 pub const ExtHostNotebookKernels = struct {
-	pub const key = "ExtHostNotebookKernels";
-	pub const sid = "ExtHostNotebookKernels";
-	pub const nid: u8 = 141;
-	pub const methods = [_]Method{
-		.{ .name = "$acceptNotebookAssociation", .kind = .notification },
-		.{ .name = "$executeCells", .kind = .request },
-		.{ .name = "$cancelCells", .kind = .request },
-		.{ .name = "$acceptKernelMessageFromRenderer", .kind = .notification },
-		.{ .name = "$provideKernelSourceActions", .kind = .request },
-		.{ .name = "$provideVariables", .kind = .request },
-	};
+    pub const key = "ExtHostNotebookKernels";
+    pub const sid = "ExtHostNotebookKernels";
+    pub const nid: u8 = 141;
+    pub const methods = [_]Method{
+        .{ .name = "$acceptNotebookAssociation", .kind = .notification },
+        .{ .name = "$executeCells", .kind = .request },
+        .{ .name = "$cancelCells", .kind = .request },
+        .{ .name = "$acceptKernelMessageFromRenderer", .kind = .notification },
+        .{ .name = "$provideKernelSourceActions", .kind = .request },
+        .{ .name = "$provideVariables", .kind = .request },
+    };
 };
 
 pub const ExtHostNotebookRenderers = struct {
-	pub const key = "ExtHostNotebookRenderers";
-	pub const sid = "ExtHostNotebookRenderers";
-	pub const nid: u8 = 142;
-	pub const methods = [_]Method{
-		.{ .name = "$postRendererMessage", .kind = .notification },
-	};
+    pub const key = "ExtHostNotebookRenderers";
+    pub const sid = "ExtHostNotebookRenderers";
+    pub const nid: u8 = 142;
+    pub const methods = [_]Method{
+        .{ .name = "$postRendererMessage", .kind = .notification },
+    };
 };
 
 pub const ExtHostNotebookDocumentSaveParticipant = struct {
-	pub const key = "ExtHostNotebookDocumentSaveParticipant";
-	pub const sid = "ExtHostNotebookDocumentSaveParticipant";
-	pub const nid: u8 = 143;
-	pub const methods = [_]Method{
-		.{ .name = "$participateInSave", .kind = .request },
-	};
+    pub const key = "ExtHostNotebookDocumentSaveParticipant";
+    pub const sid = "ExtHostNotebookDocumentSaveParticipant";
+    pub const nid: u8 = 143;
+    pub const methods = [_]Method{
+        .{ .name = "$participateInSave", .kind = .request },
+    };
 };
 
 pub const ExtHostInteractive = struct {
-	pub const key = "ExtHostInteractive";
-	pub const sid = "ExtHostInteractive";
-	pub const nid: u8 = 144;
-	pub const methods = [_]Method{
-		.{ .name = "$willAddInteractiveDocument", .kind = .notification },
-		.{ .name = "$willRemoveInteractiveDocument", .kind = .notification },
-	};
+    pub const key = "ExtHostInteractive";
+    pub const sid = "ExtHostInteractive";
+    pub const nid: u8 = 144;
+    pub const methods = [_]Method{
+        .{ .name = "$willAddInteractiveDocument", .kind = .notification },
+        .{ .name = "$willRemoveInteractiveDocument", .kind = .notification },
+    };
 };
 
 pub const ExtHostChatAgents2 = struct {
-	pub const key = "ExtHostChatAgents2";
-	pub const sid = "ExtHostChatAgents";
-	pub const nid: u8 = 145;
-	pub const methods = [_]Method{
-		.{ .name = "$invokeAgent", .kind = .request },
-		.{ .name = "$provideFollowups", .kind = .request },
-		.{ .name = "$acceptFeedback", .kind = .notification },
-		.{ .name = "$handleQuestionCarouselAnswer", .kind = .notification },
-		.{ .name = "$acceptAction", .kind = .notification },
-		.{ .name = "$invokeCompletionProvider", .kind = .request },
-		.{ .name = "$provideChatTitle", .kind = .request },
-		.{ .name = "$provideChatSummary", .kind = .request },
-		.{ .name = "$releaseSession", .kind = .notification },
-		.{ .name = "$detectChatParticipant", .kind = .request },
-		.{ .name = "$providePromptFiles", .kind = .request },
-		.{ .name = "$provideChatSessionCustomizations", .kind = .request },
-		.{ .name = "$provideSourceFolders", .kind = .request },
-		.{ .name = "$setRequestTools", .kind = .notification },
-		.{ .name = "$setYieldRequested", .kind = .notification },
-		.{ .name = "$acceptActiveChatSession", .kind = .notification },
-		.{ .name = "$onDidChangeCustomAgents", .kind = .notification },
-		.{ .name = "$onDidChangeInstructions", .kind = .notification },
-		.{ .name = "$onDidChangeSkills", .kind = .notification },
-		.{ .name = "$onDidChangeSlashCommands", .kind = .notification },
-		.{ .name = "$onDidChangeHooks", .kind = .notification },
-		.{ .name = "$onDidChangePlugins", .kind = .notification },
-	};
+    pub const key = "ExtHostChatAgents2";
+    pub const sid = "ExtHostChatAgents";
+    pub const nid: u8 = 145;
+    pub const methods = [_]Method{
+        .{ .name = "$invokeAgent", .kind = .request },
+        .{ .name = "$provideFollowups", .kind = .request },
+        .{ .name = "$acceptFeedback", .kind = .notification },
+        .{ .name = "$handleQuestionCarouselAnswer", .kind = .notification },
+        .{ .name = "$acceptAction", .kind = .notification },
+        .{ .name = "$invokeCompletionProvider", .kind = .request },
+        .{ .name = "$provideChatTitle", .kind = .request },
+        .{ .name = "$provideChatSummary", .kind = .request },
+        .{ .name = "$releaseSession", .kind = .notification },
+        .{ .name = "$detectChatParticipant", .kind = .request },
+        .{ .name = "$providePromptFiles", .kind = .request },
+        .{ .name = "$provideChatSessionCustomizations", .kind = .request },
+        .{ .name = "$provideSourceFolders", .kind = .request },
+        .{ .name = "$setRequestTools", .kind = .notification },
+        .{ .name = "$setYieldRequested", .kind = .notification },
+        .{ .name = "$acceptActiveChatSession", .kind = .notification },
+        .{ .name = "$onDidChangeCustomAgents", .kind = .notification },
+        .{ .name = "$onDidChangeInstructions", .kind = .notification },
+        .{ .name = "$onDidChangeSkills", .kind = .notification },
+        .{ .name = "$onDidChangeSlashCommands", .kind = .notification },
+        .{ .name = "$onDidChangeHooks", .kind = .notification },
+        .{ .name = "$onDidChangePlugins", .kind = .notification },
+    };
 };
 
 pub const ExtHostLanguageModelTools = struct {
-	pub const key = "ExtHostLanguageModelTools";
-	pub const sid = "ExtHostChatSkills";
-	pub const nid: u8 = 146;
-	pub const methods = [_]Method{
-		.{ .name = "$onDidChangeTools", .kind = .notification },
-		.{ .name = "$invokeTool", .kind = .request },
-		.{ .name = "$countTokensForInvocation", .kind = .request },
-		.{ .name = "$handleToolStream", .kind = .request },
-		.{ .name = "$prepareToolInvocation", .kind = .request },
-	};
+    pub const key = "ExtHostLanguageModelTools";
+    pub const sid = "ExtHostChatSkills";
+    pub const nid: u8 = 146;
+    pub const methods = [_]Method{
+        .{ .name = "$onDidChangeTools", .kind = .notification },
+        .{ .name = "$invokeTool", .kind = .request },
+        .{ .name = "$countTokensForInvocation", .kind = .request },
+        .{ .name = "$handleToolStream", .kind = .request },
+        .{ .name = "$prepareToolInvocation", .kind = .request },
+    };
 };
 
 pub const ExtHostChatProvider = struct {
-	pub const key = "ExtHostChatProvider";
-	pub const sid = "ExtHostChatProvider";
-	pub const nid: u8 = 147;
-	pub const methods = [_]Method{
-		.{ .name = "$provideLanguageModelChatInfo", .kind = .request },
-		.{ .name = "$updateModelAccesslist", .kind = .notification },
-		.{ .name = "$onChatModelsChange", .kind = .notification },
-		.{ .name = "$startChatRequest", .kind = .request },
-		.{ .name = "$acceptResponsePart", .kind = .request },
-		.{ .name = "$acceptResponseDone", .kind = .request },
-		.{ .name = "$cancelLanguageModelChatRequest", .kind = .notification },
-		.{ .name = "$provideTokenLength", .kind = .request },
-		.{ .name = "$isFileIgnored", .kind = .request },
-	};
+    pub const key = "ExtHostChatProvider";
+    pub const sid = "ExtHostChatProvider";
+    pub const nid: u8 = 147;
+    pub const methods = [_]Method{
+        .{ .name = "$provideLanguageModelChatInfo", .kind = .request },
+        .{ .name = "$updateModelAccesslist", .kind = .notification },
+        .{ .name = "$onChatModelsChange", .kind = .notification },
+        .{ .name = "$startChatRequest", .kind = .request },
+        .{ .name = "$acceptResponsePart", .kind = .request },
+        .{ .name = "$acceptResponseDone", .kind = .request },
+        .{ .name = "$cancelLanguageModelChatRequest", .kind = .notification },
+        .{ .name = "$provideTokenLength", .kind = .request },
+        .{ .name = "$isFileIgnored", .kind = .request },
+    };
 };
 
 pub const ExtHostChatContext = struct {
-	pub const key = "ExtHostChatContext";
-	pub const sid = "ExtHostChatContext";
-	pub const nid: u8 = 148;
-	pub const methods = [_]Method{
-		.{ .name = "$provideWorkspaceChatContext", .kind = .request },
-		.{ .name = "$provideExplicitChatContext", .kind = .request },
-		.{ .name = "$resolveExplicitChatContext", .kind = .request },
-		.{ .name = "$provideResourceChatContext", .kind = .request },
-		.{ .name = "$resolveResourceChatContext", .kind = .request },
-		.{ .name = "$executeChatContextItemCommand", .kind = .request },
-	};
+    pub const key = "ExtHostChatContext";
+    pub const sid = "ExtHostChatContext";
+    pub const nid: u8 = 148;
+    pub const methods = [_]Method{
+        .{ .name = "$provideWorkspaceChatContext", .kind = .request },
+        .{ .name = "$provideExplicitChatContext", .kind = .request },
+        .{ .name = "$resolveExplicitChatContext", .kind = .request },
+        .{ .name = "$provideResourceChatContext", .kind = .request },
+        .{ .name = "$resolveResourceChatContext", .kind = .request },
+        .{ .name = "$executeChatContextItemCommand", .kind = .request },
+    };
 };
 
 pub const ExtHostChatDebug = struct {
-	pub const key = "ExtHostChatDebug";
-	pub const sid = "ExtHostChatDebug";
-	pub const nid: u8 = 149;
-	pub const methods = [_]Method{
-		.{ .name = "$provideChatDebugLog", .kind = .request },
-		.{ .name = "$resolveChatDebugLogEvent", .kind = .request },
-		.{ .name = "$exportChatDebugLog", .kind = .request },
-		.{ .name = "$importChatDebugLog", .kind = .request },
-		.{ .name = "$getAvailableDebugSessionResources", .kind = .request },
-		.{ .name = "$onCoreDebugEvent", .kind = .notification },
-	};
+    pub const key = "ExtHostChatDebug";
+    pub const sid = "ExtHostChatDebug";
+    pub const nid: u8 = 149;
+    pub const methods = [_]Method{
+        .{ .name = "$provideChatDebugLog", .kind = .request },
+        .{ .name = "$resolveChatDebugLogEvent", .kind = .request },
+        .{ .name = "$exportChatDebugLog", .kind = .request },
+        .{ .name = "$importChatDebugLog", .kind = .request },
+        .{ .name = "$getAvailableDebugSessionResources", .kind = .request },
+        .{ .name = "$onCoreDebugEvent", .kind = .notification },
+    };
 };
 
 pub const ExtHostSpeech = struct {
-	pub const key = "ExtHostSpeech";
-	pub const sid = "ExtHostSpeech";
-	pub const nid: u8 = 150;
-	pub const methods = [_]Method{
-		.{ .name = "$createSpeechToTextSession", .kind = .request },
-		.{ .name = "$cancelSpeechToTextSession", .kind = .request },
-		.{ .name = "$createTextToSpeechSession", .kind = .request },
-		.{ .name = "$synthesizeSpeech", .kind = .request },
-		.{ .name = "$cancelTextToSpeechSession", .kind = .request },
-		.{ .name = "$createKeywordRecognitionSession", .kind = .request },
-		.{ .name = "$cancelKeywordRecognitionSession", .kind = .request },
-		.{ .name = "$createVoiceLiveSession", .kind = .request },
-	};
+    pub const key = "ExtHostSpeech";
+    pub const sid = "ExtHostSpeech";
+    pub const nid: u8 = 150;
+    pub const methods = [_]Method{
+        .{ .name = "$createSpeechToTextSession", .kind = .request },
+        .{ .name = "$cancelSpeechToTextSession", .kind = .request },
+        .{ .name = "$createTextToSpeechSession", .kind = .request },
+        .{ .name = "$synthesizeSpeech", .kind = .request },
+        .{ .name = "$cancelTextToSpeechSession", .kind = .request },
+        .{ .name = "$createKeywordRecognitionSession", .kind = .request },
+        .{ .name = "$cancelKeywordRecognitionSession", .kind = .request },
+        .{ .name = "$createVoiceLiveSession", .kind = .request },
+    };
 };
 
 pub const ExtHostEmbeddings = struct {
-	pub const key = "ExtHostEmbeddings";
-	pub const sid = "ExtHostEmbeddings";
-	pub const nid: u8 = 151;
-	pub const methods = [_]Method{
-		.{ .name = "$provideEmbeddings", .kind = .request },
-		.{ .name = "$acceptEmbeddingModels", .kind = .notification },
-	};
+    pub const key = "ExtHostEmbeddings";
+    pub const sid = "ExtHostEmbeddings";
+    pub const nid: u8 = 151;
+    pub const methods = [_]Method{
+        .{ .name = "$provideEmbeddings", .kind = .request },
+        .{ .name = "$acceptEmbeddingModels", .kind = .notification },
+    };
 };
 
 pub const ExtHostAiRelatedInformation = struct {
-	pub const key = "ExtHostAiRelatedInformation";
-	pub const sid = "ExtHostAiRelatedInformation";
-	pub const nid: u8 = 152;
-	pub const methods = [_]Method{
-		.{ .name = "$provideAiRelatedInformation", .kind = .request },
-	};
+    pub const key = "ExtHostAiRelatedInformation";
+    pub const sid = "ExtHostAiRelatedInformation";
+    pub const nid: u8 = 152;
+    pub const methods = [_]Method{
+        .{ .name = "$provideAiRelatedInformation", .kind = .request },
+    };
 };
 
 pub const ExtHostAiEmbeddingVector = struct {
-	pub const key = "ExtHostAiEmbeddingVector";
-	pub const sid = "ExtHostAiEmbeddingVector";
-	pub const nid: u8 = 153;
-	pub const methods = [_]Method{
-		.{ .name = "$provideAiEmbeddingVector", .kind = .request },
-	};
+    pub const key = "ExtHostAiEmbeddingVector";
+    pub const sid = "ExtHostAiEmbeddingVector";
+    pub const nid: u8 = 153;
+    pub const methods = [_]Method{
+        .{ .name = "$provideAiEmbeddingVector", .kind = .request },
+    };
 };
 
 pub const ExtHostAiSettingsSearch = struct {
-	pub const key = "ExtHostAiSettingsSearch";
-	pub const sid = "ExtHostAiSettingsSearch";
-	pub const nid: u8 = 154;
-	pub const methods = [_]Method{
-		.{ .name = "$startSearch", .kind = .request },
-	};
+    pub const key = "ExtHostAiSettingsSearch";
+    pub const sid = "ExtHostAiSettingsSearch";
+    pub const nid: u8 = 154;
+    pub const methods = [_]Method{
+        .{ .name = "$startSearch", .kind = .request },
+    };
 };
 
 pub const ExtHostTheming = struct {
-	pub const key = "ExtHostTheming";
-	pub const sid = "ExtHostTheming";
-	pub const nid: u8 = 155;
-	pub const methods = [_]Method{
-		.{ .name = "$onColorThemeChange", .kind = .notification },
-	};
+    pub const key = "ExtHostTheming";
+    pub const sid = "ExtHostTheming";
+    pub const nid: u8 = 155;
+    pub const methods = [_]Method{
+        .{ .name = "$onColorThemeChange", .kind = .notification },
+    };
 };
 
 pub const ExtHostTunnelService = struct {
-	pub const key = "ExtHostTunnelService";
-	pub const sid = "ExtHostTunnelService";
-	pub const nid: u8 = 156;
-	pub const methods = [_]Method{
-		.{ .name = "$forwardPort", .kind = .request },
-		.{ .name = "$closeTunnel", .kind = .request },
-		.{ .name = "$onDidTunnelsChange", .kind = .request },
-		.{ .name = "$registerCandidateFinder", .kind = .request },
-		.{ .name = "$applyCandidateFilter", .kind = .request },
-		.{ .name = "$providePortAttributes", .kind = .request },
-	};
+    pub const key = "ExtHostTunnelService";
+    pub const sid = "ExtHostTunnelService";
+    pub const nid: u8 = 156;
+    pub const methods = [_]Method{
+        .{ .name = "$forwardPort", .kind = .request },
+        .{ .name = "$closeTunnel", .kind = .request },
+        .{ .name = "$onDidTunnelsChange", .kind = .request },
+        .{ .name = "$registerCandidateFinder", .kind = .request },
+        .{ .name = "$applyCandidateFilter", .kind = .request },
+        .{ .name = "$providePortAttributes", .kind = .request },
+    };
 };
 
 pub const ExtHostManagedSockets = struct {
-	pub const key = "ExtHostManagedSockets";
-	pub const sid = "ExtHostManagedSockets";
-	pub const nid: u8 = 157;
-	pub const methods = [_]Method{
-		.{ .name = "$openRemoteSocket", .kind = .request },
-		.{ .name = "$remoteSocketWrite", .kind = .notification },
-		.{ .name = "$remoteSocketEnd", .kind = .notification },
-		.{ .name = "$remoteSocketDrain", .kind = .request },
-	};
+    pub const key = "ExtHostManagedSockets";
+    pub const sid = "ExtHostManagedSockets";
+    pub const nid: u8 = 157;
+    pub const methods = [_]Method{
+        .{ .name = "$openRemoteSocket", .kind = .request },
+        .{ .name = "$remoteSocketWrite", .kind = .notification },
+        .{ .name = "$remoteSocketEnd", .kind = .notification },
+        .{ .name = "$remoteSocketDrain", .kind = .request },
+    };
 };
 
 pub const ExtHostBrowserTunnelProxy = struct {
-	pub const key = "ExtHostBrowserTunnelProxy";
-	pub const sid = "ExtHostBrowserTunnelProxy";
-	pub const nid: u8 = 158;
-	pub const methods = [_]Method{
-		.{ .name = "$acquireNetworkProxy", .kind = .request },
-		.{ .name = "$releaseNetworkProxy", .kind = .notification },
-	};
+    pub const key = "ExtHostBrowserTunnelProxy";
+    pub const sid = "ExtHostBrowserTunnelProxy";
+    pub const nid: u8 = 158;
+    pub const methods = [_]Method{
+        .{ .name = "$acquireNetworkProxy", .kind = .request },
+        .{ .name = "$releaseNetworkProxy", .kind = .notification },
+    };
 };
 
 pub const ExtHostAuthentication = struct {
-	pub const key = "ExtHostAuthentication";
-	pub const sid = "ExtHostAuthentication";
-	pub const nid: u8 = 159;
-	pub const methods = [_]Method{
-		.{ .name = "$getSessions", .kind = .request },
-		.{ .name = "$createSession", .kind = .request },
-		.{ .name = "$getSessionsFromChallenges", .kind = .request },
-		.{ .name = "$createSessionFromChallenges", .kind = .request },
-		.{ .name = "$removeSession", .kind = .request },
-		.{ .name = "$onDidChangeAuthenticationSessions", .kind = .request },
-		.{ .name = "$onDidUnregisterAuthenticationProvider", .kind = .request },
-		.{ .name = "$registerDynamicAuthProvider", .kind = .request },
-		.{ .name = "$registerXaaAuthProvider", .kind = .request },
-		.{ .name = "$onDidChangeDynamicAuthProviderTokens", .kind = .request },
-	};
+    pub const key = "ExtHostAuthentication";
+    pub const sid = "ExtHostAuthentication";
+    pub const nid: u8 = 159;
+    pub const methods = [_]Method{
+        .{ .name = "$getSessions", .kind = .request },
+        .{ .name = "$createSession", .kind = .request },
+        .{ .name = "$getSessionsFromChallenges", .kind = .request },
+        .{ .name = "$createSessionFromChallenges", .kind = .request },
+        .{ .name = "$removeSession", .kind = .request },
+        .{ .name = "$onDidChangeAuthenticationSessions", .kind = .request },
+        .{ .name = "$onDidUnregisterAuthenticationProvider", .kind = .request },
+        .{ .name = "$registerDynamicAuthProvider", .kind = .request },
+        .{ .name = "$registerXaaAuthProvider", .kind = .request },
+        .{ .name = "$onDidChangeDynamicAuthProviderTokens", .kind = .request },
+    };
 };
 
 pub const ExtHostTimeline = struct {
-	pub const key = "ExtHostTimeline";
-	pub const sid = "ExtHostTimeline";
-	pub const nid: u8 = 160;
-	pub const methods = [_]Method{
-		.{ .name = "$getTimeline", .kind = .request },
-	};
+    pub const key = "ExtHostTimeline";
+    pub const sid = "ExtHostTimeline";
+    pub const nid: u8 = 160;
+    pub const methods = [_]Method{
+        .{ .name = "$getTimeline", .kind = .request },
+    };
 };
 
 pub const ExtHostChatArtifactIntegrations = struct {
-	pub const key = "ExtHostChatArtifactIntegrations";
-	pub const sid = "ExtHostChatArtifactIntegrations";
-	pub const nid: u8 = 161;
-	pub const methods = [_]Method{
-		.{ .name = "$match", .kind = .request },
-		.{ .name = "$signIn", .kind = .request },
-		.{ .name = "$createIntegration", .kind = .request },
-		.{ .name = "$disposeIntegration", .kind = .notification },
-		.{ .name = "$acquireDetails", .kind = .request },
-		.{ .name = "$loadMoreDetails", .kind = .request },
-		.{ .name = "$runItemAction", .kind = .request },
-		.{ .name = "$disposeDetails", .kind = .notification },
-		.{ .name = "$prepareAction", .kind = .request },
-		.{ .name = "$runAction", .kind = .request },
-		.{ .name = "$providePrompt", .kind = .request },
-		.{ .name = "$reconcileAction", .kind = .request },
-		.{ .name = "$activateAutomation", .kind = .request },
-		.{ .name = "$onDidChangeAutomation", .kind = .notification },
-		.{ .name = "$disposeAutomation", .kind = .notification },
-	};
+    pub const key = "ExtHostChatArtifactIntegrations";
+    pub const sid = "ExtHostChatArtifactIntegrations";
+    pub const nid: u8 = 161;
+    pub const methods = [_]Method{
+        .{ .name = "$match", .kind = .request },
+        .{ .name = "$signIn", .kind = .request },
+        .{ .name = "$createIntegration", .kind = .request },
+        .{ .name = "$disposeIntegration", .kind = .notification },
+        .{ .name = "$acquireDetails", .kind = .request },
+        .{ .name = "$loadMoreDetails", .kind = .request },
+        .{ .name = "$runItemAction", .kind = .request },
+        .{ .name = "$disposeDetails", .kind = .notification },
+        .{ .name = "$prepareAction", .kind = .request },
+        .{ .name = "$runAction", .kind = .request },
+        .{ .name = "$providePrompt", .kind = .request },
+        .{ .name = "$reconcileAction", .kind = .request },
+        .{ .name = "$activateAutomation", .kind = .request },
+        .{ .name = "$onDidChangeAutomation", .kind = .notification },
+        .{ .name = "$disposeAutomation", .kind = .notification },
+    };
 };
 
 pub const ExtHostTesting = struct {
-	pub const key = "ExtHostTesting";
-	pub const sid = "ExtHostTesting";
-	pub const nid: u8 = 162;
-	pub const methods = [_]Method{
-		.{ .name = "$runControllerTests", .kind = .request },
-		.{ .name = "$startContinuousRun", .kind = .request },
-		.{ .name = "$cancelExtensionTestRun", .kind = .notification },
-		.{ .name = "$acceptDiff", .kind = .notification },
-		.{ .name = "$expandTest", .kind = .request },
-		.{ .name = "$getCoverageDetails", .kind = .request },
-		.{ .name = "$disposeRun", .kind = .notification },
-		.{ .name = "$configureRunProfile", .kind = .notification },
-		.{ .name = "$refreshTests", .kind = .request },
-		.{ .name = "$syncTests", .kind = .request },
-		.{ .name = "$setDefaultRunProfiles", .kind = .notification },
-		.{ .name = "$getTestsRelatedToCode", .kind = .request },
-		.{ .name = "$getCodeRelatedToTest", .kind = .request },
-		.{ .name = "$publishTestResults", .kind = .notification },
-		.{ .name = "$provideTestFollowups", .kind = .request },
-		.{ .name = "$executeTestFollowup", .kind = .request },
-		.{ .name = "$disposeTestFollowups", .kind = .notification },
-	};
+    pub const key = "ExtHostTesting";
+    pub const sid = "ExtHostTesting";
+    pub const nid: u8 = 162;
+    pub const methods = [_]Method{
+        .{ .name = "$runControllerTests", .kind = .request },
+        .{ .name = "$startContinuousRun", .kind = .request },
+        .{ .name = "$cancelExtensionTestRun", .kind = .notification },
+        .{ .name = "$acceptDiff", .kind = .notification },
+        .{ .name = "$expandTest", .kind = .request },
+        .{ .name = "$getCoverageDetails", .kind = .request },
+        .{ .name = "$disposeRun", .kind = .notification },
+        .{ .name = "$configureRunProfile", .kind = .notification },
+        .{ .name = "$refreshTests", .kind = .request },
+        .{ .name = "$syncTests", .kind = .request },
+        .{ .name = "$setDefaultRunProfiles", .kind = .notification },
+        .{ .name = "$getTestsRelatedToCode", .kind = .request },
+        .{ .name = "$getCodeRelatedToTest", .kind = .request },
+        .{ .name = "$publishTestResults", .kind = .notification },
+        .{ .name = "$provideTestFollowups", .kind = .request },
+        .{ .name = "$executeTestFollowup", .kind = .request },
+        .{ .name = "$disposeTestFollowups", .kind = .notification },
+    };
 };
 
 pub const ExtHostTelemetry = struct {
-	pub const key = "ExtHostTelemetry";
-	pub const sid = "ExtHostTelemetry";
-	pub const nid: u8 = 163;
-	pub const methods = [_]Method{
-		.{ .name = "$initializeTelemetryLevel", .kind = .notification },
-		.{ .name = "$onDidChangeTelemetryLevel", .kind = .notification },
-	};
+    pub const key = "ExtHostTelemetry";
+    pub const sid = "ExtHostTelemetry";
+    pub const nid: u8 = 163;
+    pub const methods = [_]Method{
+        .{ .name = "$initializeTelemetryLevel", .kind = .notification },
+        .{ .name = "$onDidChangeTelemetryLevel", .kind = .notification },
+    };
 };
 
 pub const ExtHostMeteredConnection = struct {
-	pub const key = "ExtHostMeteredConnection";
-	pub const sid = "ExtHostMeteredConnection";
-	pub const nid: u8 = 164;
-	pub const methods = [_]Method{
-		.{ .name = "$initializeIsConnectionMetered", .kind = .notification },
-		.{ .name = "$onDidChangeIsConnectionMetered", .kind = .notification },
-	};
+    pub const key = "ExtHostMeteredConnection";
+    pub const sid = "ExtHostMeteredConnection";
+    pub const nid: u8 = 164;
+    pub const methods = [_]Method{
+        .{ .name = "$initializeIsConnectionMetered", .kind = .notification },
+        .{ .name = "$onDidChangeIsConnectionMetered", .kind = .notification },
+    };
 };
 
 pub const ExtHostLocalization = struct {
-	pub const key = "ExtHostLocalization";
-	pub const sid = "ExtHostLocalization";
-	pub const nid: u8 = 165;
-	pub const methods = [_]Method{
-	};
+    pub const key = "ExtHostLocalization";
+    pub const sid = "ExtHostLocalization";
+    pub const nid: u8 = 165;
+    pub const methods = [_]Method{};
 };
 
 pub const ExtHostMcp = struct {
-	pub const key = "ExtHostMcp";
-	pub const sid = "ExtHostMcp";
-	pub const nid: u8 = 166;
-	pub const methods = [_]Method{
-		.{ .name = "$substituteVariables", .kind = .request },
-		.{ .name = "$expandEnvironmentVariables", .kind = .request },
-		.{ .name = "$resolveMcpPolicyVariables", .kind = .request },
-		.{ .name = "$resolveMcpLaunch", .kind = .request },
-		.{ .name = "$startMcp", .kind = .notification },
-		.{ .name = "$stopMcp", .kind = .notification },
-		.{ .name = "$sendMessage", .kind = .notification },
-		.{ .name = "$waitForInitialCollectionProviders", .kind = .request },
-		.{ .name = "$onDidChangeMcpServerDefinitions", .kind = .notification },
-		.{ .name = "$onDidChangeGatewayServers", .kind = .notification },
-	};
+    pub const key = "ExtHostMcp";
+    pub const sid = "ExtHostMcp";
+    pub const nid: u8 = 166;
+    pub const methods = [_]Method{
+        .{ .name = "$substituteVariables", .kind = .request },
+        .{ .name = "$expandEnvironmentVariables", .kind = .request },
+        .{ .name = "$resolveMcpPolicyVariables", .kind = .request },
+        .{ .name = "$resolveMcpLaunch", .kind = .request },
+        .{ .name = "$startMcp", .kind = .notification },
+        .{ .name = "$stopMcp", .kind = .notification },
+        .{ .name = "$sendMessage", .kind = .notification },
+        .{ .name = "$waitForInitialCollectionProviders", .kind = .request },
+        .{ .name = "$onDidChangeMcpServerDefinitions", .kind = .notification },
+        .{ .name = "$onDidChangeGatewayServers", .kind = .notification },
+    };
 };
 
 pub const ExtHostDataChannels = struct {
-	pub const key = "ExtHostDataChannels";
-	pub const sid = "ExtHostDataChannels";
-	pub const nid: u8 = 167;
-	pub const methods = [_]Method{
-		.{ .name = "$onDidReceiveData", .kind = .notification },
-		.{ .name = "$acceptLinkPresentationRules", .kind = .notification },
-		.{ .name = "$acceptLinkPresentation", .kind = .notification },
-		.{ .name = "$createLinkPresentationWatcher", .kind = .request },
-		.{ .name = "$disposeLinkPresentationWatcher", .kind = .notification },
-	};
+    pub const key = "ExtHostDataChannels";
+    pub const sid = "ExtHostDataChannels";
+    pub const nid: u8 = 167;
+    pub const methods = [_]Method{
+        .{ .name = "$onDidReceiveData", .kind = .notification },
+        .{ .name = "$acceptLinkPresentationRules", .kind = .notification },
+        .{ .name = "$acceptLinkPresentation", .kind = .notification },
+        .{ .name = "$createLinkPresentationWatcher", .kind = .request },
+        .{ .name = "$disposeLinkPresentationWatcher", .kind = .notification },
+    };
 };
 
 pub const ExtHostChatSessions = struct {
-	pub const key = "ExtHostChatSessions";
-	pub const sid = "ExtHostChatSessions";
-	pub const nid: u8 = 168;
-	pub const methods = [_]Method{
-		.{ .name = "$refreshChatSessionItems", .kind = .request },
-		.{ .name = "$onDidChangeChatSessionItemState", .kind = .notification },
-		.{ .name = "$newChatSessionItem", .kind = .request },
-		.{ .name = "$provideChatSessionContent", .kind = .request },
-		.{ .name = "$interruptChatSessionActiveResponse", .kind = .request },
-		.{ .name = "$disposeChatSessionContent", .kind = .request },
-		.{ .name = "$invokeChatSessionRequestHandler", .kind = .request },
-		.{ .name = "$provideChatSessionProviderOptions", .kind = .request },
-		.{ .name = "$provideHandleOptionsChange", .kind = .request },
-		.{ .name = "$forkChatSession", .kind = .request },
-		.{ .name = "$resolveChatSessionItem", .kind = .request },
-		.{ .name = "$provideChatSessionInputState", .kind = .request },
-	};
+    pub const key = "ExtHostChatSessions";
+    pub const sid = "ExtHostChatSessions";
+    pub const nid: u8 = 168;
+    pub const methods = [_]Method{
+        .{ .name = "$refreshChatSessionItems", .kind = .request },
+        .{ .name = "$onDidChangeChatSessionItemState", .kind = .notification },
+        .{ .name = "$newChatSessionItem", .kind = .request },
+        .{ .name = "$provideChatSessionContent", .kind = .request },
+        .{ .name = "$interruptChatSessionActiveResponse", .kind = .request },
+        .{ .name = "$disposeChatSessionContent", .kind = .request },
+        .{ .name = "$invokeChatSessionRequestHandler", .kind = .request },
+        .{ .name = "$provideChatSessionProviderOptions", .kind = .request },
+        .{ .name = "$provideHandleOptionsChange", .kind = .request },
+        .{ .name = "$forkChatSession", .kind = .request },
+        .{ .name = "$resolveChatSessionItem", .kind = .request },
+        .{ .name = "$provideChatSessionInputState", .kind = .request },
+    };
 };
 
 pub const ExtHostChatQuota = struct {
-	pub const key = "ExtHostChatQuota";
-	pub const sid = "ExtHostChatQuota";
-	pub const nid: u8 = 169;
-	pub const methods = [_]Method{
-	};
+    pub const key = "ExtHostChatQuota";
+    pub const sid = "ExtHostChatQuota";
+    pub const nid: u8 = 169;
+    pub const methods = [_]Method{};
 };
 
 pub const ExtHostGitExtension = struct {
-	pub const key = "ExtHostGitExtension";
-	pub const sid = "ExtHostGitExtension";
-	pub const nid: u8 = 170;
-	pub const methods = [_]Method{
-		.{ .name = "$isGitExtensionAvailable", .kind = .request },
-		.{ .name = "$openRepository", .kind = .request },
-		.{ .name = "$getRefs", .kind = .request },
-		.{ .name = "$getRepositoryState", .kind = .request },
-		.{ .name = "$diffBetweenWithStats", .kind = .request },
-		.{ .name = "$diffBetweenWithStats2", .kind = .request },
-		.{ .name = "$commitFiles", .kind = .request },
-	};
+    pub const key = "ExtHostGitExtension";
+    pub const sid = "ExtHostGitExtension";
+    pub const nid: u8 = 170;
+    pub const methods = [_]Method{
+        .{ .name = "$isGitExtensionAvailable", .kind = .request },
+        .{ .name = "$openRepository", .kind = .request },
+        .{ .name = "$getRefs", .kind = .request },
+        .{ .name = "$getRepositoryState", .kind = .request },
+        .{ .name = "$diffBetweenWithStats", .kind = .request },
+        .{ .name = "$diffBetweenWithStats2", .kind = .request },
+        .{ .name = "$commitFiles", .kind = .request },
+    };
 };
 
 pub const ExtHostBrowsers = struct {
-	pub const key = "ExtHostBrowsers";
-	pub const sid = "ExtHostBrowsers";
-	pub const nid: u8 = 171;
-	pub const methods = [_]Method{
-		.{ .name = "$onDidOpenBrowserTab", .kind = .notification },
-		.{ .name = "$onDidCloseBrowserTab", .kind = .notification },
-		.{ .name = "$onDidChangeActiveBrowserTab", .kind = .notification },
-		.{ .name = "$onDidChangeBrowserTabState", .kind = .notification },
-		.{ .name = "$onCDPSessionMessage", .kind = .notification },
-		.{ .name = "$onCDPSessionClosed", .kind = .notification },
-	};
+    pub const key = "ExtHostBrowsers";
+    pub const sid = "ExtHostBrowsers";
+    pub const nid: u8 = 171;
+    pub const methods = [_]Method{
+        .{ .name = "$onDidOpenBrowserTab", .kind = .notification },
+        .{ .name = "$onDidCloseBrowserTab", .kind = .notification },
+        .{ .name = "$onDidChangeActiveBrowserTab", .kind = .notification },
+        .{ .name = "$onDidChangeBrowserTabState", .kind = .notification },
+        .{ .name = "$onCDPSessionMessage", .kind = .notification },
+        .{ .name = "$onCDPSessionClosed", .kind = .notification },
+    };
 };
 
 pub const MainContext = enum(u8) {
-	MainThreadAuthentication = 1,
-	MainThreadBulkEdits = 2,
-	MainThreadLanguageModels = 3,
-	MainThreadEmbeddings = 4,
-	MainThreadChatAgents2 = 5,
-	MainThreadCodeMapper = 6,
-	MainThreadLanguageModelTools = 7,
-	MainThreadGitExtension = 8,
-	MainThreadClipboard = 9,
-	MainThreadCommands = 10,
-	MainThreadComments = 11,
-	MainThreadConfiguration = 12,
-	MainThreadConsole = 13,
-	MainThreadDebugService = 14,
-	MainThreadDecorations = 15,
-	MainThreadDiagnostics = 16,
-	MainThreadDialogs = 17,
-	MainThreadDocuments = 18,
-	MainThreadDocumentContentProviders = 19,
-	MainThreadTextEditors = 20,
-	MainThreadEditorInsets = 21,
-	MainThreadEditorTabs = 22,
-	MainThreadErrors = 23,
-	MainThreadTreeViews = 24,
-	MainThreadDownloadService = 25,
-	MainThreadLanguageFeatures = 26,
-	MainThreadLanguages = 27,
-	MainThreadLogger = 28,
-	MainThreadMessageService = 29,
-	MainThreadOutputService = 30,
-	MainThreadProgress = 31,
-	MainThreadQuickDiff = 32,
-	MainThreadAgentEditorComments = 33,
-	MainThreadDocumentDiff = 34,
-	MainThreadQuickOpen = 35,
-	MainThreadStatusBar = 36,
-	MainThreadSecretState = 37,
-	MainThreadStorage = 38,
-	MainThreadSpeech = 39,
-	MainThreadTelemetry = 40,
-	MainThreadMeteredConnection = 41,
-	MainThreadTerminalService = 42,
-	MainThreadTerminalShellIntegration = 43,
-	MainThreadWebviews = 44,
-	MainThreadWebviewPanels = 45,
-	MainThreadWebviewViews = 46,
-	MainThreadCustomEditors = 47,
-	MainThreadUrls = 48,
-	MainThreadUriOpeners = 49,
-	MainThreadProfileContentHandlers = 50,
-	MainThreadWorkspace = 51,
-	MainThreadFileSystem = 52,
-	MainThreadFileSystemEventService = 53,
-	MainThreadExtensionService = 54,
-	MainThreadSCM = 55,
-	MainThreadSearch = 56,
-	MainThreadShare = 57,
-	MainThreadTask = 58,
-	MainThreadWindow = 59,
-	MainThreadPower = 60,
-	MainThreadGitHub = 61,
-	MainThreadLabelService = 62,
-	MainThreadNotebook = 63,
-	MainThreadNotebookDocuments = 64,
-	MainThreadNotebookEditors = 65,
-	MainThreadNotebookKernels = 66,
-	MainThreadNotebookRenderers = 67,
-	MainThreadInteractive = 68,
-	MainThreadTheming = 69,
-	MainThreadTunnelService = 70,
-	MainThreadManagedSockets = 71,
-	MainThreadBrowserTunnelProxy = 72,
-	MainThreadTimeline = 73,
-	MainThreadChatArtifactIntegrations = 74,
-	MainThreadTesting = 75,
-	MainThreadLocalization = 76,
-	MainThreadMcp = 77,
-	MainThreadAiRelatedInformation = 78,
-	MainThreadAiEmbeddingVector = 79,
-	MainThreadChatStatus = 80,
-	MainThreadChatQuota = 81,
-	MainThreadChatInputNotification = 82,
-	MainThreadAiSettingsSearch = 83,
-	MainThreadDataChannels = 84,
-	MainThreadChatSessions = 85,
-	MainThreadChatOutputRenderer = 86,
-	MainThreadChatContext = 87,
-	MainThreadChatDebug = 88,
-	MainThreadBrowsers = 89,
+    MainThreadAuthentication = 1,
+    MainThreadBulkEdits = 2,
+    MainThreadLanguageModels = 3,
+    MainThreadEmbeddings = 4,
+    MainThreadChatAgents2 = 5,
+    MainThreadCodeMapper = 6,
+    MainThreadLanguageModelTools = 7,
+    MainThreadGitExtension = 8,
+    MainThreadClipboard = 9,
+    MainThreadCommands = 10,
+    MainThreadComments = 11,
+    MainThreadConfiguration = 12,
+    MainThreadConsole = 13,
+    MainThreadDebugService = 14,
+    MainThreadDecorations = 15,
+    MainThreadDiagnostics = 16,
+    MainThreadDialogs = 17,
+    MainThreadDocuments = 18,
+    MainThreadDocumentContentProviders = 19,
+    MainThreadTextEditors = 20,
+    MainThreadEditorInsets = 21,
+    MainThreadEditorTabs = 22,
+    MainThreadErrors = 23,
+    MainThreadTreeViews = 24,
+    MainThreadDownloadService = 25,
+    MainThreadLanguageFeatures = 26,
+    MainThreadLanguages = 27,
+    MainThreadLogger = 28,
+    MainThreadMessageService = 29,
+    MainThreadOutputService = 30,
+    MainThreadProgress = 31,
+    MainThreadQuickDiff = 32,
+    MainThreadAgentEditorComments = 33,
+    MainThreadDocumentDiff = 34,
+    MainThreadQuickOpen = 35,
+    MainThreadStatusBar = 36,
+    MainThreadSecretState = 37,
+    MainThreadStorage = 38,
+    MainThreadSpeech = 39,
+    MainThreadTelemetry = 40,
+    MainThreadMeteredConnection = 41,
+    MainThreadTerminalService = 42,
+    MainThreadTerminalShellIntegration = 43,
+    MainThreadWebviews = 44,
+    MainThreadWebviewPanels = 45,
+    MainThreadWebviewViews = 46,
+    MainThreadCustomEditors = 47,
+    MainThreadUrls = 48,
+    MainThreadUriOpeners = 49,
+    MainThreadProfileContentHandlers = 50,
+    MainThreadWorkspace = 51,
+    MainThreadFileSystem = 52,
+    MainThreadFileSystemEventService = 53,
+    MainThreadExtensionService = 54,
+    MainThreadSCM = 55,
+    MainThreadSearch = 56,
+    MainThreadShare = 57,
+    MainThreadTask = 58,
+    MainThreadWindow = 59,
+    MainThreadPower = 60,
+    MainThreadGitHub = 61,
+    MainThreadLabelService = 62,
+    MainThreadNotebook = 63,
+    MainThreadNotebookDocuments = 64,
+    MainThreadNotebookEditors = 65,
+    MainThreadNotebookKernels = 66,
+    MainThreadNotebookRenderers = 67,
+    MainThreadInteractive = 68,
+    MainThreadTheming = 69,
+    MainThreadTunnelService = 70,
+    MainThreadManagedSockets = 71,
+    MainThreadBrowserTunnelProxy = 72,
+    MainThreadTimeline = 73,
+    MainThreadChatArtifactIntegrations = 74,
+    MainThreadTesting = 75,
+    MainThreadLocalization = 76,
+    MainThreadMcp = 77,
+    MainThreadAiRelatedInformation = 78,
+    MainThreadAiEmbeddingVector = 79,
+    MainThreadChatStatus = 80,
+    MainThreadChatQuota = 81,
+    MainThreadChatInputNotification = 82,
+    MainThreadAiSettingsSearch = 83,
+    MainThreadDataChannels = 84,
+    MainThreadChatSessions = 85,
+    MainThreadChatOutputRenderer = 86,
+    MainThreadChatContext = 87,
+    MainThreadChatDebug = 88,
+    MainThreadBrowsers = 89,
 };
 
 pub const ExtHostContext = enum(u8) {
-	ExtHostCodeMapper = 90,
-	ExtHostCommands = 91,
-	ExtHostConfiguration = 92,
-	ExtHostDiagnostics = 93,
-	ExtHostDebugService = 94,
-	ExtHostDecorations = 95,
-	ExtHostDocumentsAndEditors = 96,
-	ExtHostDocuments = 97,
-	ExtHostDocumentContentProviders = 98,
-	ExtHostDocumentSaveParticipant = 99,
-	ExtHostEditors = 100,
-	ExtHostTreeViews = 101,
-	ExtHostFileSystem = 102,
-	ExtHostFileSystemInfo = 103,
-	ExtHostFileSystemEventService = 104,
-	ExtHostLanguages = 105,
-	ExtHostLanguageFeatures = 106,
-	ExtHostQuickOpen = 107,
-	ExtHostQuickDiff = 108,
-	ExtHostAgentEditorComments = 109,
-	ExtHostStatusBar = 110,
-	ExtHostShare = 111,
-	ExtHostExtensionService = 112,
-	ExtHostLogLevelServiceShape = 113,
-	ExtHostTerminalService = 114,
-	ExtHostTerminalShellIntegration = 115,
-	ExtHostSCM = 116,
-	ExtHostSearch = 117,
-	ExtHostTask = 118,
-	ExtHostWorkspace = 119,
-	ExtHostWindow = 120,
-	ExtHostPower = 121,
-	ExtHostWebviews = 122,
-	ExtHostWebviewPanels = 123,
-	ExtHostCustomEditors = 124,
-	ExtHostWebviewViews = 125,
-	ExtHostEditorInsets = 126,
-	ExtHostEditorTabs = 127,
-	ExtHostProgress = 128,
-	ExtHostComments = 129,
-	ExtHostSecretState = 130,
-	ExtHostStorage = 131,
-	ExtHostUrls = 132,
-	ExtHostUriOpeners = 133,
-	ExtHostChatOutputRenderer = 134,
-	ExtHostProfileContentHandlers = 135,
-	ExtHostOutputService = 136,
-	ExtHostLabelService = 137,
-	ExtHostNotebook = 138,
-	ExtHostNotebookDocuments = 139,
-	ExtHostNotebookEditors = 140,
-	ExtHostNotebookKernels = 141,
-	ExtHostNotebookRenderers = 142,
-	ExtHostNotebookDocumentSaveParticipant = 143,
-	ExtHostInteractive = 144,
-	ExtHostChatAgents2 = 145,
-	ExtHostLanguageModelTools = 146,
-	ExtHostChatProvider = 147,
-	ExtHostChatContext = 148,
-	ExtHostChatDebug = 149,
-	ExtHostSpeech = 150,
-	ExtHostEmbeddings = 151,
-	ExtHostAiRelatedInformation = 152,
-	ExtHostAiEmbeddingVector = 153,
-	ExtHostAiSettingsSearch = 154,
-	ExtHostTheming = 155,
-	ExtHostTunnelService = 156,
-	ExtHostManagedSockets = 157,
-	ExtHostBrowserTunnelProxy = 158,
-	ExtHostAuthentication = 159,
-	ExtHostTimeline = 160,
-	ExtHostChatArtifactIntegrations = 161,
-	ExtHostTesting = 162,
-	ExtHostTelemetry = 163,
-	ExtHostMeteredConnection = 164,
-	ExtHostLocalization = 165,
-	ExtHostMcp = 166,
-	ExtHostDataChannels = 167,
-	ExtHostChatSessions = 168,
-	ExtHostChatQuota = 169,
-	ExtHostGitExtension = 170,
-	ExtHostBrowsers = 171,
+    ExtHostCodeMapper = 90,
+    ExtHostCommands = 91,
+    ExtHostConfiguration = 92,
+    ExtHostDiagnostics = 93,
+    ExtHostDebugService = 94,
+    ExtHostDecorations = 95,
+    ExtHostDocumentsAndEditors = 96,
+    ExtHostDocuments = 97,
+    ExtHostDocumentContentProviders = 98,
+    ExtHostDocumentSaveParticipant = 99,
+    ExtHostEditors = 100,
+    ExtHostTreeViews = 101,
+    ExtHostFileSystem = 102,
+    ExtHostFileSystemInfo = 103,
+    ExtHostFileSystemEventService = 104,
+    ExtHostLanguages = 105,
+    ExtHostLanguageFeatures = 106,
+    ExtHostQuickOpen = 107,
+    ExtHostQuickDiff = 108,
+    ExtHostAgentEditorComments = 109,
+    ExtHostStatusBar = 110,
+    ExtHostShare = 111,
+    ExtHostExtensionService = 112,
+    ExtHostLogLevelServiceShape = 113,
+    ExtHostTerminalService = 114,
+    ExtHostTerminalShellIntegration = 115,
+    ExtHostSCM = 116,
+    ExtHostSearch = 117,
+    ExtHostTask = 118,
+    ExtHostWorkspace = 119,
+    ExtHostWindow = 120,
+    ExtHostPower = 121,
+    ExtHostWebviews = 122,
+    ExtHostWebviewPanels = 123,
+    ExtHostCustomEditors = 124,
+    ExtHostWebviewViews = 125,
+    ExtHostEditorInsets = 126,
+    ExtHostEditorTabs = 127,
+    ExtHostProgress = 128,
+    ExtHostComments = 129,
+    ExtHostSecretState = 130,
+    ExtHostStorage = 131,
+    ExtHostUrls = 132,
+    ExtHostUriOpeners = 133,
+    ExtHostChatOutputRenderer = 134,
+    ExtHostProfileContentHandlers = 135,
+    ExtHostOutputService = 136,
+    ExtHostLabelService = 137,
+    ExtHostNotebook = 138,
+    ExtHostNotebookDocuments = 139,
+    ExtHostNotebookEditors = 140,
+    ExtHostNotebookKernels = 141,
+    ExtHostNotebookRenderers = 142,
+    ExtHostNotebookDocumentSaveParticipant = 143,
+    ExtHostInteractive = 144,
+    ExtHostChatAgents2 = 145,
+    ExtHostLanguageModelTools = 146,
+    ExtHostChatProvider = 147,
+    ExtHostChatContext = 148,
+    ExtHostChatDebug = 149,
+    ExtHostSpeech = 150,
+    ExtHostEmbeddings = 151,
+    ExtHostAiRelatedInformation = 152,
+    ExtHostAiEmbeddingVector = 153,
+    ExtHostAiSettingsSearch = 154,
+    ExtHostTheming = 155,
+    ExtHostTunnelService = 156,
+    ExtHostManagedSockets = 157,
+    ExtHostBrowserTunnelProxy = 158,
+    ExtHostAuthentication = 159,
+    ExtHostTimeline = 160,
+    ExtHostChatArtifactIntegrations = 161,
+    ExtHostTesting = 162,
+    ExtHostTelemetry = 163,
+    ExtHostMeteredConnection = 164,
+    ExtHostLocalization = 165,
+    ExtHostMcp = 166,
+    ExtHostDataChannels = 167,
+    ExtHostChatSessions = 168,
+    ExtHostChatQuota = 169,
+    ExtHostGitExtension = 170,
+    ExtHostBrowsers = 171,
 };
 
 pub fn identifier(nid: u8) ?ProxyIdentifier {
-	if (nid == 0 or nid > max_nid) return null;
-	return identifier_table[nid];
+    if (nid == 0 or nid > max_nid) return null;
+    return identifier_table[nid];
 }
 
 pub fn actorForSid(sid: []const u8) ?ProxyIdentifier {
-	for (identifier_table) |maybe_entry| {
-		const entry = maybe_entry orelse continue;
-		if (std.mem.eql(u8, entry.sid, sid)) return entry;
-	}
-	return null;
+    for (identifier_table) |maybe_entry| {
+        const entry = maybe_entry orelse continue;
+        if (std.mem.eql(u8, entry.sid, sid)) return entry;
+    }
+    return null;
 }
 
 pub fn methodFor(nid: u8, name: []const u8) ?Method {
-	return switch (nid) {
-		1 => find(MainThreadAuthentication.methods, name),
-		2 => find(MainThreadBulkEdits.methods, name),
-		3 => find(MainThreadLanguageModels.methods, name),
-		4 => find(MainThreadEmbeddings.methods, name),
-		5 => find(MainThreadChatAgents2.methods, name),
-		6 => find(MainThreadCodeMapper.methods, name),
-		7 => find(MainThreadLanguageModelTools.methods, name),
-		8 => find(MainThreadGitExtension.methods, name),
-		9 => find(MainThreadClipboard.methods, name),
-		10 => find(MainThreadCommands.methods, name),
-		11 => find(MainThreadComments.methods, name),
-		12 => find(MainThreadConfiguration.methods, name),
-		13 => find(MainThreadConsole.methods, name),
-		14 => find(MainThreadDebugService.methods, name),
-		15 => find(MainThreadDecorations.methods, name),
-		16 => find(MainThreadDiagnostics.methods, name),
-		17 => find(MainThreadDialogs.methods, name),
-		18 => find(MainThreadDocuments.methods, name),
-		19 => find(MainThreadDocumentContentProviders.methods, name),
-		20 => find(MainThreadTextEditors.methods, name),
-		21 => find(MainThreadEditorInsets.methods, name),
-		22 => find(MainThreadEditorTabs.methods, name),
-		23 => find(MainThreadErrors.methods, name),
-		24 => find(MainThreadTreeViews.methods, name),
-		25 => find(MainThreadDownloadService.methods, name),
-		26 => find(MainThreadLanguageFeatures.methods, name),
-		27 => find(MainThreadLanguages.methods, name),
-		28 => find(MainThreadLogger.methods, name),
-		29 => find(MainThreadMessageService.methods, name),
-		30 => find(MainThreadOutputService.methods, name),
-		31 => find(MainThreadProgress.methods, name),
-		32 => find(MainThreadQuickDiff.methods, name),
-		33 => find(MainThreadAgentEditorComments.methods, name),
-		34 => find(MainThreadDocumentDiff.methods, name),
-		35 => find(MainThreadQuickOpen.methods, name),
-		36 => find(MainThreadStatusBar.methods, name),
-		37 => find(MainThreadSecretState.methods, name),
-		38 => find(MainThreadStorage.methods, name),
-		39 => find(MainThreadSpeech.methods, name),
-		40 => find(MainThreadTelemetry.methods, name),
-		41 => find(MainThreadMeteredConnection.methods, name),
-		42 => find(MainThreadTerminalService.methods, name),
-		43 => find(MainThreadTerminalShellIntegration.methods, name),
-		44 => find(MainThreadWebviews.methods, name),
-		45 => find(MainThreadWebviewPanels.methods, name),
-		46 => find(MainThreadWebviewViews.methods, name),
-		47 => find(MainThreadCustomEditors.methods, name),
-		48 => find(MainThreadUrls.methods, name),
-		49 => find(MainThreadUriOpeners.methods, name),
-		50 => find(MainThreadProfileContentHandlers.methods, name),
-		51 => find(MainThreadWorkspace.methods, name),
-		52 => find(MainThreadFileSystem.methods, name),
-		53 => find(MainThreadFileSystemEventService.methods, name),
-		54 => find(MainThreadExtensionService.methods, name),
-		55 => find(MainThreadSCM.methods, name),
-		56 => find(MainThreadSearch.methods, name),
-		57 => find(MainThreadShare.methods, name),
-		58 => find(MainThreadTask.methods, name),
-		59 => find(MainThreadWindow.methods, name),
-		60 => find(MainThreadPower.methods, name),
-		61 => find(MainThreadGitHub.methods, name),
-		62 => find(MainThreadLabelService.methods, name),
-		63 => find(MainThreadNotebook.methods, name),
-		64 => find(MainThreadNotebookDocuments.methods, name),
-		65 => find(MainThreadNotebookEditors.methods, name),
-		66 => find(MainThreadNotebookKernels.methods, name),
-		67 => find(MainThreadNotebookRenderers.methods, name),
-		68 => find(MainThreadInteractive.methods, name),
-		69 => find(MainThreadTheming.methods, name),
-		70 => find(MainThreadTunnelService.methods, name),
-		71 => find(MainThreadManagedSockets.methods, name),
-		72 => find(MainThreadBrowserTunnelProxy.methods, name),
-		73 => find(MainThreadTimeline.methods, name),
-		74 => find(MainThreadChatArtifactIntegrations.methods, name),
-		75 => find(MainThreadTesting.methods, name),
-		76 => find(MainThreadLocalization.methods, name),
-		77 => find(MainThreadMcp.methods, name),
-		78 => find(MainThreadAiRelatedInformation.methods, name),
-		79 => find(MainThreadAiEmbeddingVector.methods, name),
-		80 => find(MainThreadChatStatus.methods, name),
-		81 => find(MainThreadChatQuota.methods, name),
-		82 => find(MainThreadChatInputNotification.methods, name),
-		83 => find(MainThreadAiSettingsSearch.methods, name),
-		84 => find(MainThreadDataChannels.methods, name),
-		85 => find(MainThreadChatSessions.methods, name),
-		86 => find(MainThreadChatOutputRenderer.methods, name),
-		87 => find(MainThreadChatContext.methods, name),
-		88 => find(MainThreadChatDebug.methods, name),
-		89 => find(MainThreadBrowsers.methods, name),
-		90 => find(ExtHostCodeMapper.methods, name),
-		91 => find(ExtHostCommands.methods, name),
-		92 => find(ExtHostConfiguration.methods, name),
-		93 => find(ExtHostDiagnostics.methods, name),
-		94 => find(ExtHostDebugService.methods, name),
-		95 => find(ExtHostDecorations.methods, name),
-		96 => find(ExtHostDocumentsAndEditors.methods, name),
-		97 => find(ExtHostDocuments.methods, name),
-		98 => find(ExtHostDocumentContentProviders.methods, name),
-		99 => find(ExtHostDocumentSaveParticipant.methods, name),
-		100 => find(ExtHostEditors.methods, name),
-		101 => find(ExtHostTreeViews.methods, name),
-		102 => find(ExtHostFileSystem.methods, name),
-		103 => find(ExtHostFileSystemInfo.methods, name),
-		104 => find(ExtHostFileSystemEventService.methods, name),
-		105 => find(ExtHostLanguages.methods, name),
-		106 => find(ExtHostLanguageFeatures.methods, name),
-		107 => find(ExtHostQuickOpen.methods, name),
-		108 => find(ExtHostQuickDiff.methods, name),
-		109 => find(ExtHostAgentEditorComments.methods, name),
-		110 => find(ExtHostStatusBar.methods, name),
-		111 => find(ExtHostShare.methods, name),
-		112 => find(ExtHostExtensionService.methods, name),
-		113 => find(ExtHostLogLevelServiceShape.methods, name),
-		114 => find(ExtHostTerminalService.methods, name),
-		115 => find(ExtHostTerminalShellIntegration.methods, name),
-		116 => find(ExtHostSCM.methods, name),
-		117 => find(ExtHostSearch.methods, name),
-		118 => find(ExtHostTask.methods, name),
-		119 => find(ExtHostWorkspace.methods, name),
-		120 => find(ExtHostWindow.methods, name),
-		121 => find(ExtHostPower.methods, name),
-		122 => find(ExtHostWebviews.methods, name),
-		123 => find(ExtHostWebviewPanels.methods, name),
-		124 => find(ExtHostCustomEditors.methods, name),
-		125 => find(ExtHostWebviewViews.methods, name),
-		126 => find(ExtHostEditorInsets.methods, name),
-		127 => find(ExtHostEditorTabs.methods, name),
-		128 => find(ExtHostProgress.methods, name),
-		129 => find(ExtHostComments.methods, name),
-		130 => find(ExtHostSecretState.methods, name),
-		131 => find(ExtHostStorage.methods, name),
-		132 => find(ExtHostUrls.methods, name),
-		133 => find(ExtHostUriOpeners.methods, name),
-		134 => find(ExtHostChatOutputRenderer.methods, name),
-		135 => find(ExtHostProfileContentHandlers.methods, name),
-		136 => find(ExtHostOutputService.methods, name),
-		137 => find(ExtHostLabelService.methods, name),
-		138 => find(ExtHostNotebook.methods, name),
-		139 => find(ExtHostNotebookDocuments.methods, name),
-		140 => find(ExtHostNotebookEditors.methods, name),
-		141 => find(ExtHostNotebookKernels.methods, name),
-		142 => find(ExtHostNotebookRenderers.methods, name),
-		143 => find(ExtHostNotebookDocumentSaveParticipant.methods, name),
-		144 => find(ExtHostInteractive.methods, name),
-		145 => find(ExtHostChatAgents2.methods, name),
-		146 => find(ExtHostLanguageModelTools.methods, name),
-		147 => find(ExtHostChatProvider.methods, name),
-		148 => find(ExtHostChatContext.methods, name),
-		149 => find(ExtHostChatDebug.methods, name),
-		150 => find(ExtHostSpeech.methods, name),
-		151 => find(ExtHostEmbeddings.methods, name),
-		152 => find(ExtHostAiRelatedInformation.methods, name),
-		153 => find(ExtHostAiEmbeddingVector.methods, name),
-		154 => find(ExtHostAiSettingsSearch.methods, name),
-		155 => find(ExtHostTheming.methods, name),
-		156 => find(ExtHostTunnelService.methods, name),
-		157 => find(ExtHostManagedSockets.methods, name),
-		158 => find(ExtHostBrowserTunnelProxy.methods, name),
-		159 => find(ExtHostAuthentication.methods, name),
-		160 => find(ExtHostTimeline.methods, name),
-		161 => find(ExtHostChatArtifactIntegrations.methods, name),
-		162 => find(ExtHostTesting.methods, name),
-		163 => find(ExtHostTelemetry.methods, name),
-		164 => find(ExtHostMeteredConnection.methods, name),
-		165 => find(ExtHostLocalization.methods, name),
-		166 => find(ExtHostMcp.methods, name),
-		167 => find(ExtHostDataChannels.methods, name),
-		168 => find(ExtHostChatSessions.methods, name),
-		169 => find(ExtHostChatQuota.methods, name),
-		170 => find(ExtHostGitExtension.methods, name),
-		171 => find(ExtHostBrowsers.methods, name),
-		else => null,
-	};
+    return switch (nid) {
+        1 => find(&MainThreadAuthentication.methods, name),
+        2 => find(&MainThreadBulkEdits.methods, name),
+        3 => find(&MainThreadLanguageModels.methods, name),
+        4 => find(&MainThreadEmbeddings.methods, name),
+        5 => find(&MainThreadChatAgents2.methods, name),
+        6 => find(&MainThreadCodeMapper.methods, name),
+        7 => find(&MainThreadLanguageModelTools.methods, name),
+        8 => find(&MainThreadGitExtension.methods, name),
+        9 => find(&MainThreadClipboard.methods, name),
+        10 => find(&MainThreadCommands.methods, name),
+        11 => find(&MainThreadComments.methods, name),
+        12 => find(&MainThreadConfiguration.methods, name),
+        13 => find(&MainThreadConsole.methods, name),
+        14 => find(&MainThreadDebugService.methods, name),
+        15 => find(&MainThreadDecorations.methods, name),
+        16 => find(&MainThreadDiagnostics.methods, name),
+        17 => find(&MainThreadDialogs.methods, name),
+        18 => find(&MainThreadDocuments.methods, name),
+        19 => find(&MainThreadDocumentContentProviders.methods, name),
+        20 => find(&MainThreadTextEditors.methods, name),
+        21 => find(&MainThreadEditorInsets.methods, name),
+        22 => find(&MainThreadEditorTabs.methods, name),
+        23 => find(&MainThreadErrors.methods, name),
+        24 => find(&MainThreadTreeViews.methods, name),
+        25 => find(&MainThreadDownloadService.methods, name),
+        26 => find(&MainThreadLanguageFeatures.methods, name),
+        27 => find(&MainThreadLanguages.methods, name),
+        28 => find(&MainThreadLogger.methods, name),
+        29 => find(&MainThreadMessageService.methods, name),
+        30 => find(&MainThreadOutputService.methods, name),
+        31 => find(&MainThreadProgress.methods, name),
+        32 => find(&MainThreadQuickDiff.methods, name),
+        33 => find(&MainThreadAgentEditorComments.methods, name),
+        34 => find(&MainThreadDocumentDiff.methods, name),
+        35 => find(&MainThreadQuickOpen.methods, name),
+        36 => find(&MainThreadStatusBar.methods, name),
+        37 => find(&MainThreadSecretState.methods, name),
+        38 => find(&MainThreadStorage.methods, name),
+        39 => find(&MainThreadSpeech.methods, name),
+        40 => find(&MainThreadTelemetry.methods, name),
+        41 => find(&MainThreadMeteredConnection.methods, name),
+        42 => find(&MainThreadTerminalService.methods, name),
+        43 => find(&MainThreadTerminalShellIntegration.methods, name),
+        44 => find(&MainThreadWebviews.methods, name),
+        45 => find(&MainThreadWebviewPanels.methods, name),
+        46 => find(&MainThreadWebviewViews.methods, name),
+        47 => find(&MainThreadCustomEditors.methods, name),
+        48 => find(&MainThreadUrls.methods, name),
+        49 => find(&MainThreadUriOpeners.methods, name),
+        50 => find(&MainThreadProfileContentHandlers.methods, name),
+        51 => find(&MainThreadWorkspace.methods, name),
+        52 => find(&MainThreadFileSystem.methods, name),
+        53 => find(&MainThreadFileSystemEventService.methods, name),
+        54 => find(&MainThreadExtensionService.methods, name),
+        55 => find(&MainThreadSCM.methods, name),
+        56 => find(&MainThreadSearch.methods, name),
+        57 => find(&MainThreadShare.methods, name),
+        58 => find(&MainThreadTask.methods, name),
+        59 => find(&MainThreadWindow.methods, name),
+        60 => find(&MainThreadPower.methods, name),
+        61 => find(&MainThreadGitHub.methods, name),
+        62 => find(&MainThreadLabelService.methods, name),
+        63 => find(&MainThreadNotebook.methods, name),
+        64 => find(&MainThreadNotebookDocuments.methods, name),
+        65 => find(&MainThreadNotebookEditors.methods, name),
+        66 => find(&MainThreadNotebookKernels.methods, name),
+        67 => find(&MainThreadNotebookRenderers.methods, name),
+        68 => find(&MainThreadInteractive.methods, name),
+        69 => find(&MainThreadTheming.methods, name),
+        70 => find(&MainThreadTunnelService.methods, name),
+        71 => find(&MainThreadManagedSockets.methods, name),
+        72 => find(&MainThreadBrowserTunnelProxy.methods, name),
+        73 => find(&MainThreadTimeline.methods, name),
+        74 => find(&MainThreadChatArtifactIntegrations.methods, name),
+        75 => find(&MainThreadTesting.methods, name),
+        76 => find(&MainThreadLocalization.methods, name),
+        77 => find(&MainThreadMcp.methods, name),
+        78 => find(&MainThreadAiRelatedInformation.methods, name),
+        79 => find(&MainThreadAiEmbeddingVector.methods, name),
+        80 => find(&MainThreadChatStatus.methods, name),
+        81 => find(&MainThreadChatQuota.methods, name),
+        82 => find(&MainThreadChatInputNotification.methods, name),
+        83 => find(&MainThreadAiSettingsSearch.methods, name),
+        84 => find(&MainThreadDataChannels.methods, name),
+        85 => find(&MainThreadChatSessions.methods, name),
+        86 => find(&MainThreadChatOutputRenderer.methods, name),
+        87 => find(&MainThreadChatContext.methods, name),
+        88 => find(&MainThreadChatDebug.methods, name),
+        89 => find(&MainThreadBrowsers.methods, name),
+        90 => find(&ExtHostCodeMapper.methods, name),
+        91 => find(&ExtHostCommands.methods, name),
+        92 => find(&ExtHostConfiguration.methods, name),
+        93 => find(&ExtHostDiagnostics.methods, name),
+        94 => find(&ExtHostDebugService.methods, name),
+        95 => find(&ExtHostDecorations.methods, name),
+        96 => find(&ExtHostDocumentsAndEditors.methods, name),
+        97 => find(&ExtHostDocuments.methods, name),
+        98 => find(&ExtHostDocumentContentProviders.methods, name),
+        99 => find(&ExtHostDocumentSaveParticipant.methods, name),
+        100 => find(&ExtHostEditors.methods, name),
+        101 => find(&ExtHostTreeViews.methods, name),
+        102 => find(&ExtHostFileSystem.methods, name),
+        103 => find(&ExtHostFileSystemInfo.methods, name),
+        104 => find(&ExtHostFileSystemEventService.methods, name),
+        105 => find(&ExtHostLanguages.methods, name),
+        106 => find(&ExtHostLanguageFeatures.methods, name),
+        107 => find(&ExtHostQuickOpen.methods, name),
+        108 => find(&ExtHostQuickDiff.methods, name),
+        109 => find(&ExtHostAgentEditorComments.methods, name),
+        110 => find(&ExtHostStatusBar.methods, name),
+        111 => find(&ExtHostShare.methods, name),
+        112 => find(&ExtHostExtensionService.methods, name),
+        113 => find(&ExtHostLogLevelServiceShape.methods, name),
+        114 => find(&ExtHostTerminalService.methods, name),
+        115 => find(&ExtHostTerminalShellIntegration.methods, name),
+        116 => find(&ExtHostSCM.methods, name),
+        117 => find(&ExtHostSearch.methods, name),
+        118 => find(&ExtHostTask.methods, name),
+        119 => find(&ExtHostWorkspace.methods, name),
+        120 => find(&ExtHostWindow.methods, name),
+        121 => find(&ExtHostPower.methods, name),
+        122 => find(&ExtHostWebviews.methods, name),
+        123 => find(&ExtHostWebviewPanels.methods, name),
+        124 => find(&ExtHostCustomEditors.methods, name),
+        125 => find(&ExtHostWebviewViews.methods, name),
+        126 => find(&ExtHostEditorInsets.methods, name),
+        127 => find(&ExtHostEditorTabs.methods, name),
+        128 => find(&ExtHostProgress.methods, name),
+        129 => find(&ExtHostComments.methods, name),
+        130 => find(&ExtHostSecretState.methods, name),
+        131 => find(&ExtHostStorage.methods, name),
+        132 => find(&ExtHostUrls.methods, name),
+        133 => find(&ExtHostUriOpeners.methods, name),
+        134 => find(&ExtHostChatOutputRenderer.methods, name),
+        135 => find(&ExtHostProfileContentHandlers.methods, name),
+        136 => find(&ExtHostOutputService.methods, name),
+        137 => find(&ExtHostLabelService.methods, name),
+        138 => find(&ExtHostNotebook.methods, name),
+        139 => find(&ExtHostNotebookDocuments.methods, name),
+        140 => find(&ExtHostNotebookEditors.methods, name),
+        141 => find(&ExtHostNotebookKernels.methods, name),
+        142 => find(&ExtHostNotebookRenderers.methods, name),
+        143 => find(&ExtHostNotebookDocumentSaveParticipant.methods, name),
+        144 => find(&ExtHostInteractive.methods, name),
+        145 => find(&ExtHostChatAgents2.methods, name),
+        146 => find(&ExtHostLanguageModelTools.methods, name),
+        147 => find(&ExtHostChatProvider.methods, name),
+        148 => find(&ExtHostChatContext.methods, name),
+        149 => find(&ExtHostChatDebug.methods, name),
+        150 => find(&ExtHostSpeech.methods, name),
+        151 => find(&ExtHostEmbeddings.methods, name),
+        152 => find(&ExtHostAiRelatedInformation.methods, name),
+        153 => find(&ExtHostAiEmbeddingVector.methods, name),
+        154 => find(&ExtHostAiSettingsSearch.methods, name),
+        155 => find(&ExtHostTheming.methods, name),
+        156 => find(&ExtHostTunnelService.methods, name),
+        157 => find(&ExtHostManagedSockets.methods, name),
+        158 => find(&ExtHostBrowserTunnelProxy.methods, name),
+        159 => find(&ExtHostAuthentication.methods, name),
+        160 => find(&ExtHostTimeline.methods, name),
+        161 => find(&ExtHostChatArtifactIntegrations.methods, name),
+        162 => find(&ExtHostTesting.methods, name),
+        163 => find(&ExtHostTelemetry.methods, name),
+        164 => find(&ExtHostMeteredConnection.methods, name),
+        165 => find(&ExtHostLocalization.methods, name),
+        166 => find(&ExtHostMcp.methods, name),
+        167 => find(&ExtHostDataChannels.methods, name),
+        168 => find(&ExtHostChatSessions.methods, name),
+        169 => find(&ExtHostChatQuota.methods, name),
+        170 => find(&ExtHostGitExtension.methods, name),
+        171 => find(&ExtHostBrowsers.methods, name),
+        else => null,
+    };
 }
 
 fn find(methods: []const Method, name: []const u8) ?Method {
-	for (methods) |method| {
-		if (std.mem.eql(u8, method.name, name)) return method;
-	}
-	return null;
+    for (methods) |method| {
+        if (std.mem.eql(u8, method.name, name)) return method;
+    }
+    return null;
 }
 
 const std = @import("std");
