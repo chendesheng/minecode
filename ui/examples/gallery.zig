@@ -82,16 +82,23 @@ pub fn main(init: std.process.Init) !void {
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
+    var window_io = try ui.WindowIo.init(allocator, init.io);
+    defer window_io.deinit();
+    var wake = try common.WakePipe.init();
+    defer wake.deinit(init.io);
+
     var surface = try common.fullscreenSurface(allocator);
     defer surface.deinit();
 
     var app = Gallery{
         .allocator = allocator,
         .surface = &surface,
-        .io = init.io,
+        .window_io = &window_io,
+        .wake = &wake,
         .placeholder_hint = common.terminalPlaceholderHint(init.environ_map),
     };
     defer app.deinit();
+    window_io.setWake(.{ .context = &wake, .notify = common.WakePipe.notify });
 
     try app.openSelected();
     try app.present(init.io);
@@ -100,9 +107,10 @@ pub fn main(init: std.process.Init) !void {
 const Gallery = struct {
     allocator: Allocator,
     surface: *ui.Surface,
-    /// Host Io passed to scenes through `Example.provide_io`. The gallery uses
-    /// the blocking Io; the standalone runner passes its window-owned Io.
-    io: std.Io,
+    /// Window-owned Io for scene image loads (`Example.provide_io`) and its
+    /// wake pipe, so a download never blocks the gallery loop.
+    window_io: *ui.WindowIo,
+    wake: *common.WakePipe,
     selected: usize = 0,
     scroll: usize = 0,
     hovered: ?usize = null,
@@ -122,6 +130,9 @@ const Gallery = struct {
     previous: ?common.Example = null,
 
     fn deinit(self: *Gallery) void {
+        // Drop the store's runtime references while the scene runtimes are
+        // still alive; the surface itself is owned by `main`.
+        self.surface.setImageRuntime(null);
         if (self.previous) |previous| {
             if (previous.deinit) |destroy| destroy(previous.context);
         }
@@ -142,7 +153,7 @@ const Gallery = struct {
         self.scene = null;
         self.scene = try entries[self.selected].open(self.allocator);
         if (self.scene) |scene| {
-            if (scene.provide_io) |provide| provide(scene.context, self.io);
+            if (scene.provide_io) |provide| provide(scene.context, self.window_io.io());
         }
         try self.prepareScene();
         self.ensureVisible();
@@ -520,6 +531,7 @@ const Gallery = struct {
         var fds = [_]std.posix.pollfd{
             .{ .fd = std.posix.STDIN_FILENO, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = resize_fd, .events = std.posix.POLL.IN, .revents = 0 },
+            .{ .fd = self.wake.read_fd, .events = std.posix.POLL.IN, .revents = 0 },
         };
         while (!self.quit) {
             _ = std.posix.poll(&fds, -1) catch continue;
@@ -534,6 +546,16 @@ const Gallery = struct {
                     try self.presentFrame(out);
                     try out.flush();
                 }
+            }
+
+            if ((fds[2].revents & std.posix.POLL.IN) != 0) {
+                self.wake.drain();
+                while (self.window_io.dispatch()) {}
+                // Image loads complete on the window thread; rebuild the scene
+                // so captions follow the load state and repaint.
+                try self.rebuild();
+                try self.presentFrame(out);
+                try out.flush();
             }
 
             if (!stdin_ready) continue;
