@@ -192,8 +192,14 @@ jobs:
           ghc: '9.12.2'
           hls: '2.14.0.0'
           cabal: '3.16.1.0'
+      - name: Provision pinned .NET SDK for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_dotnet_toolchain
+        uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
+        with:
+          dotnet-version: '10.0.100'
       - name: Test locked Open VSX packages and implemented workflows
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
         run: zig build test-gallery-extensions --summary all
