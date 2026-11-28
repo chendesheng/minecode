@@ -93,3 +93,21 @@ test "ExtensionGalleryService: native Open VSX search preserves pagination and c
     try std.testing.expectEqualStrings("https://open-vsx.org/download/1", version.asset("Microsoft.VisualStudio.Services.VSIXPackage").?);
     try std.testing.expectEqualStrings("2.0.0-next.1", extension.selectVersion(null, true).?.version);
 }
+
+test "ExtensionGalleryService: prefers platform-specific assets at the same version" {
+    const asset = gallery.Asset{ .assetType = "Microsoft.VisualStudio.Services.VSIXPackage", .source = "https://example.test/package" };
+    const local = gallery.currentTargetPlatform();
+    const extension = gallery.GalleryExtension{
+        .extensionName = "example",
+        .publisher = .{ .publisherName = "pub" },
+        .versions = &.{
+            .{ .version = "2.0.0", .targetPlatform = "universal", .files = &.{asset} },
+            .{ .version = "2.0.0", .targetPlatform = local, .files = &.{asset} },
+            .{ .version = "1.0.0", .targetPlatform = local, .files = &.{asset} },
+        },
+    };
+    try std.testing.expectEqualStrings(local, extension.selectVersion(null, false).?.targetPlatform.?);
+    try std.testing.expectEqualStrings(local, extension.selectVersion("2.0.0", false).?.targetPlatform.?);
+    try std.testing.expectEqualStrings(local, extension.selectReleaseChannel(false).?.targetPlatform.?);
+    try std.testing.expectEqualStrings("universal", extension.selectVersionForTarget(null, false, "other-platform").?.targetPlatform.?);
+}
