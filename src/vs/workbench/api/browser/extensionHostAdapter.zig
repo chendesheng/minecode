@@ -400,6 +400,7 @@ pub const Extensions = struct {
             .context = self,
             .window = services.window,
             .workspace = .{ .context = services.workspace, .io = services.window.io },
+            .marker_service = services.marker_service,
             .activate = activateTaskType,
             .run_terminal = runTaskInTerminal,
             .terminate_terminal = terminalDispose,

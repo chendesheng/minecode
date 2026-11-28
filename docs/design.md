@@ -391,9 +391,13 @@ subscriptions, including the process-ready sentinel and exit-code events for
 CustomExecution. Version 2.0 workspace task configuration now loads process
 and shell tasks (including OS overrides and workspace-folder variables) into
 that same selection, execution and event flow. The actual C# extension's
-generated build task runs this way. Other variable resolvers, dependency
-graphs, problem matcher collection, task reuse, shell-execution API events
-and editor-area profile placement remain unported.
+generated build task runs this way. The terminal's parsed VT actions deliver
+logical lines (including wrapped rows) to the StartStopProblemCollector, which
+uses the upstream `$msCompile` pattern and shared MarkerService. A failing
+C# build publishes compiler diagnostics and the next successful build clears
+them without touching Roslyn's markers. Other variable resolvers, dependency
+graphs, additional/custom/background problem matchers, task reuse,
+shell-execution API events and editor-area profile placement remain unported.
 
 MainThreadTesting connects extension controllers to the window's shared test
 collection, profile service and result service. The Testing contribution
