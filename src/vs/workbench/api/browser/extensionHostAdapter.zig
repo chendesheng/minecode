@@ -2829,7 +2829,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("const obj = { a: 1, b: \"é\" };\n", formatted.items);
         }
 
-        fn verifyGalleryDiagnostic(id: []const u8, file_name: []const u8, code: []const u8, settings: []const u8, policy: manager.ProposalPolicy) !void {
+        const GalleryFixtureFile = struct { path: []const u8, contents: []const u8 };
+
+        fn verifyGalleryDiagnostic(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: []const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile) !void {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -2848,17 +2850,30 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
             defer inventory.deinit(allocator);
             const extension = inventory.find(id) orelse return error.MissingInstalledExtension;
+            for (extra_files) |extra| {
+                const extra_path = try std.fs.path.join(allocator, &.{ "workspace", extra.path });
+                defer allocator.free(extra_path);
+                if (std.fs.path.dirname(extra_path)) |parent| try tmp.dir.createDirPath(io, parent);
+                try tmp.dir.writeFile(io, .{ .sub_path = extra_path, .data = extra.contents });
+            }
             const relative = try std.fs.path.join(allocator, &.{ "workspace", file_name });
             defer allocator.free(relative);
+            if (std.fs.path.dirname(relative)) |parent| try tmp.dir.createDirPath(io, parent);
             try tmp.dir.writeFile(io, .{ .sub_path = relative, .data = code });
             const file = try tmp.dir.realPathFileAlloc(io, relative, allocator);
             defer allocator.free(file);
             try tmp.dir.writeFile(io, .{ .sub_path = "profile/settings.json", .data = settings });
             const settings_path = try tmp.dir.realPathFileAlloc(io, "profile/settings.json", allocator);
             defer allocator.free(settings_path);
+            var catalog = try declarative_registry.scanDescriptions(allocator, io, inventory.all);
+            defer catalog.deinit();
+            const tokenizer = @import("../../../editor/common/model/tokens/textMateTokenizer.zig");
+            tokenizer.setGrammarCatalog(catalog.grammars);
+            defer tokenizer.setGrammarCatalog(&.{});
             const window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 30, .{ .initial_user_settings_paths = &.{settings_path} }, null);
             defer window.deinit();
             const workbench = window.workbench;
+            workbench.setDeclarativeExtensions(&catalog);
             try workbench.setWorkspaceFolders(&.{workspace});
             try workbench.openPath(file);
             try workbench.enableLanguageFeatures();
@@ -2872,17 +2887,20 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 allocator: Allocator,
                 service: *MarkerService.MarkerService,
                 resource: markers_mod.Resource,
+                expected: []const u8,
                 found: bool = false,
 
                 fn changed(_: MarkerService.MarkerChangeEvent, self: *@This()) !void {
                     const items = try self.service.read(self.allocator, .{ .resource = self.resource });
                     defer self.allocator.free(items);
                     for (items) |item| {
-                        if (item.severity == markers_mod.MarkerSeverity.Error) self.found = true;
+                        if (item.severity == markers_mod.MarkerSeverity.Error and std.mem.indexOf(u8, item.message, self.expected) != null) {
+                            self.found = true;
+                        }
                     }
                 }
             };
-            var signal: DiagnosticEvent = .{ .allocator = allocator, .service = markers, .resource = resource };
+            var signal: DiagnosticEvent = .{ .allocator = allocator, .service = markers, .resource = resource, .expected = expected_diagnostic };
             const listener = try markers.on_marker_changed.listen(&signal, DiagnosticEvent.changed);
             defer markers.on_marker_changed.unlisten(listener);
             const host = try Extensions.initWithProposalPolicy(allocator, io, workbench.extensionHostServices(), &.{.{ .path = extension.location }}, profile, "host/dist", policy);
@@ -2898,7 +2916,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Gallery workflow: YAML extension publishes a real syntax diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryDiagnostic("redhat.vscode-yaml", "example.yaml", "name: [one, two\n", "{}", .{});
+            try verifyGalleryDiagnostic("redhat.vscode-yaml", "example.yaml", "name: [one, two\n", "Flow sequence", "{}", .{}, &.{});
         }
 
         test "Gallery workflow: Pyrefly bundled server publishes a real Python type diagnostic" {
@@ -2906,7 +2924,21 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // The actual package requests an experimental hover API.
             // Explicitly grant the declared known proposal for this fixture,
             // but this test qualifies type diagnostics, not verbose hovers.
-            try verifyGalleryDiagnostic("meta.pyrefly", "example.py", "def f() -> int:\n    return 'bad'\n", "{\"pyrefly.pyreflyExecutable\":\"bundled\",\"python.pyrefly.typeCheckingMode\":\"strict\",\"python.pyrefly.displayTypeErrors\":\"force-on\"}", .{ .enabled_extensions = &.{"meta.pyrefly"} });
+            try verifyGalleryDiagnostic("meta.pyrefly", "example.py", "def f() -> int:\n    return 'bad'\n", "is not assignable to declared return type", "{\"pyrefly.pyreflyExecutable\":\"bundled\",\"python.pyrefly.typeCheckingMode\":\"strict\",\"python.pyrefly.displayTypeErrors\":\"force-on\"}", .{ .enabled_extensions = &.{"meta.pyrefly"} }, &.{});
+        }
+
+        test "Gallery workflow: Gleam language server publishes a real type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryDiagnostic("gleam.gleam", "src/gallery_probe.gleam", "pub fn main() -> Int { \"bad\" }\n", "Type mismatch", "{}", .{}, &.{
+                .{ .path = "gleam.toml", .contents = "name = \"gallery_probe\"\nversion = \"1.0.0\"\ntarget = \"javascript\"\n" },
+            });
+        }
+
+        test "Gallery workflow: Elm language server checks an actual Elm project" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryDiagnostic("Elmtooling.elm-ls-vscode", "src/Main.elm", "module Main exposing (value)\n\nvalue : Int\nvalue = \"bad\"\n", "Type mismatch error.", "{\"elmLS.skipInstallPackageConfirmation\":true}", .{}, &.{
+                .{ .path = "elm.json", .contents = "{\"type\":\"application\",\"source-directories\":[\"src\"],\"elm-version\":\"0.19.2\",\"dependencies\":{\"direct\":{\"elm/core\":\"1.0.5\",\"elm/json\":\"1.1.3\"},\"indirect\":{}},\"test-dependencies\":{\"direct\":{},\"indirect\":{}}}" },
+            });
         }
 
         test "Extensions: acknowledged live delta activates added extension and protects active removal" {

@@ -1043,6 +1043,9 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const run_gallery_workflows = std.Build.Step.Run.create(b, "run gallery workflow tests");
     run_gallery_workflows.addArtifactArg(gallery_workflows);
     run_gallery_workflows.stdio = .inherit;
+    // Elm may download the fixture's exact dependencies. Keep the compiler
+    // cache separate from the user's ordinary ELM_HOME.
+    run_gallery_workflows.setEnvironmentVariable("ELM_HOME", b.root.joinString(b.allocator, ".zig-cache/gallery-elm-home") catch @panic("OOM"));
     // The declarative tests need the normal built-in catalog.
     run_gallery_workflows.step.dependOn(b.getInstallStep());
     gallery_test_step.dependOn(&run_gallery_workflows.step);

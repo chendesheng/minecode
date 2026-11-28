@@ -111,8 +111,21 @@ jobs:
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
         shell: pwsh
         run: zig build test --summary all
-      - name: Test locked Open VSX packages and implemented workflows
+      - name: Provision pinned Gleam compiler for the gallery workflow
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_toolchain
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          gleam-version: '1.19.2'
+          otp-version: false
+          version-type: strict
+      - name: Provision pinned Elm compiler for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_elm_toolchain
+        shell: pwsh
+        run: npm install --global elm@0.19.2-0
+      - name: Test locked Open VSX packages and implemented workflows
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
         run: zig build test-gallery-extensions --summary all
