@@ -50,10 +50,13 @@ pub const AbstractTaskService = struct {
         task: Value,
         terminal: *TerminalInstance,
         exit_listener: ?Subscription = null,
+        ready_listener: ?Subscription = null,
+        process_started: bool = false,
         dispose_listener: ?Subscription = null,
 
         fn destroy(self: *ActiveTask) void {
             if (self.exit_listener) |listener| listener.dispose();
+            if (self.ready_listener) |listener| listener.dispose();
             if (self.dispose_listener) |listener| listener.dispose();
             self.arena.deinit();
             self.owner.allocator.destroy(self);
@@ -65,16 +68,27 @@ pub const AbstractTaskService = struct {
                 .id = self.id,
                 .task = self.task,
                 .terminal_id = self.terminal.id,
-                .process_id = if (kind == .process_started) self.terminal.processId() else null,
+                .process_id = if (kind == .process_started) self.terminal.taskProcessId() else null,
                 .exit_code = code,
             }) catch {};
         }
 
         fn finish(self: *ActiveTask, code: ?i32) void {
             _ = self.owner.active.remove(self.id);
-            if (self.terminal.process != null) self.fire(.process_ended, code);
+            self.signalProcessStarted();
+            self.fire(.process_ended, code);
             self.fire(.end, code);
             self.destroy();
+        }
+
+        fn signalProcessStarted(self: *ActiveTask) void {
+            if (self.process_started) return;
+            self.process_started = true;
+            self.fire(.process_started, null);
+        }
+
+        fn ready(_: i64, self: *ActiveTask) !void {
+            self.signalProcessStarted();
         }
 
         fn exited(exit: PtyExit, self: *ActiveTask) !void {
@@ -219,11 +233,13 @@ pub const AbstractTaskService = struct {
         };
         active.* = .{ .owner = self, .id = id, .task = task, .arena = arena, .terminal = terminal };
         errdefer if (active.exit_listener) |listener| listener.dispose();
+        errdefer if (active.ready_listener) |listener| listener.dispose();
         active.exit_listener = try terminal.onExit.listenDisposable(active, ActiveTask.exited);
+        if (terminal.onDidProcessReady) |*event| active.ready_listener = try event.listenDisposable(active, ActiveTask.ready);
         if (terminal.onDidDispose) |*event| active.dispose_listener = try event.listenDisposable(active, ActiveTask.disposed);
         self.active.putAssumeCapacityNoClobber(id, active);
         active.fire(.start, null);
-        if (terminal.process != null) active.fire(.process_started, null);
+        if (terminal.taskProcessId() != null) active.signalProcessStarted();
     }
 
     fn terminateTask(context: *anyopaque, id: []const u8) !void {

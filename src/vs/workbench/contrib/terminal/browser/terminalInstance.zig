@@ -81,6 +81,7 @@ pub const TerminalInstance = struct {
     onExit: Emitter(pty.Exit),
     onDidDispose: ?Emitter(*TerminalInstance) = null,
     onData: ?Emitter([]const u8) = null,
+    onDidProcessReady: ?Emitter(i64) = null,
     onDidInputData: ?Emitter(void) = null,
     onDidChangeDimensions: ?Emitter(void) = null,
     onDidChangeTitle: ?Emitter(void) = null,
@@ -135,6 +136,7 @@ pub const TerminalInstance = struct {
             .onExit = .init(allocator),
             .onDidDispose = .init(allocator),
             .onData = .init(allocator),
+            .onDidProcessReady = .init(allocator),
             .onDidInputData = .init(allocator),
             .onDidChangeDimensions = .init(allocator),
             .onDidChangeTitle = .init(allocator),
@@ -216,6 +218,7 @@ pub const TerminalInstance = struct {
             event.deinit();
         }
         if (self.onData) |*event| event.deinit();
+        if (self.onDidProcessReady) |*event| event.deinit();
         if (self.onDidInputData) |*event| event.deinit();
         if (self.onDidChangeDimensions) |*event| event.deinit();
         if (self.onDidChangeTitle) |*event| event.deinit();
@@ -272,6 +275,16 @@ pub const TerminalInstance = struct {
 
     pub fn processId(self: *const TerminalInstance) ?u32 {
         if (self.process) |native| return @intCast(native.pid);
+        if (self.extension_process) |proxy| {
+            if (proxy.pid) |pid| return std.math.cast(u32, pid);
+        }
+        return null;
+    }
+
+    // Task process-ready events use the upstream extension PTY sentinel -1
+    // even though Terminal.processId exposes no native OS process for it.
+    pub fn taskProcessId(self: *const TerminalInstance) ?i64 {
+        if (self.process) |native| return @intCast(native.pid);
         if (self.extension_process) |proxy| return proxy.pid;
         return null;
     }
@@ -284,6 +297,7 @@ pub const TerminalInstance = struct {
         if (self.extension_process) |*proxy| {
             proxy.ready(pid);
             if (cwd.len > 0) hostPwd(self, cwd);
+            if (self.onDidProcessReady) |*event| event.fire(pid) catch {};
         }
     }
 

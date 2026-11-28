@@ -13,7 +13,7 @@ pub const TaskEvent = struct {
     id: []const u8,
     task: std.json.Value,
     terminal_id: usize,
-    process_id: ?u32 = null,
+    process_id: ?i64 = null,
     exit_code: ?i32 = null,
 };
 
