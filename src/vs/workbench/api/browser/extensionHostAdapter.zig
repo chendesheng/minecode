@@ -3605,6 +3605,83 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyGradleTasks, &.{}, prepareGradleWorkspace);
         }
 
+        fn prepareJavaTestWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "mvn", "-B", "-ntp", "test-compile" });
+        }
+
+        fn verifyJavaTests(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const a = std.testing.allocator;
+            const service = &wb.testing_service;
+            var pass_id: ?[]u8 = null;
+            defer if (pass_id) |id| a.free(id);
+            var fail_id: ?[]u8 = null;
+            defer if (fail_id) |id| a.free(id);
+            var opened = false;
+            var expanded: std.StringHashMapUnmanaged(void) = .empty;
+            defer {
+                var keys = expanded.keyIterator();
+                while (keys.next()) |id| a.free(id.*);
+                expanded.deinit(a);
+            }
+            const discovery_deadline = time_compat.milliTimestamp(io) + 120_000;
+            while (time_compat.milliTimestamp(io) < discovery_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!opened and service.controllers.count() > 0) {
+                    opened = try wb.showActivityById("workbench.view.extension.test");
+                    if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                var next: ?[]const u8 = null;
+                for (service.collection.items.values()) |item| {
+                    if (pass_id == null and std.mem.startsWith(u8, item.label, "testPass")) pass_id = try a.dupe(u8, item.id);
+                    if (fail_id == null and std.mem.startsWith(u8, item.label, "testFail")) fail_id = try a.dupe(u8, item.id);
+                    if (next == null and item.expand == .expandable and !expanded.contains(item.id)) next = item.id;
+                }
+                if (next) |id| {
+                    const owned = try a.dupe(u8, id);
+                    expanded.put(a, owned, {}) catch |err| {
+                        a.free(owned);
+                        return err;
+                    };
+                    try service.expand(owned, 3);
+                }
+                if (opened and pass_id != null and fail_id != null and service.profiles.profiles.items.len > 0) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (pass_id == null or fail_id == null) {
+                std.log.warn("Java Test discovery: {d} controllers, {d} items, {d} profiles", .{ service.controllers.count(), service.collection.items.count(), service.profiles.profiles.items.len });
+                for (service.collection.items.values()) |item| std.log.warn("Java discovered test: {s}", .{item.label});
+            } else {
+                try wb.commands.execute("testing.runAll");
+                const run_deadline = time_compat.milliTimestamp(io) + 120_000;
+                while (time_compat.milliTimestamp(io) < run_deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    try driveGalleryTerminal(wb);
+                    if (service.results.runs.count() > 0 and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                    time_compat.sleepMillis(io, 10);
+                }
+            }
+            const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            if (pass_id == null or fail_id == null or service.results.stateById(pass_id.?) != .passed or service.results.stateById(fail_id.?) != .failed) {
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "java") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (content.len > 0) std.log.warn("Java test output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 16000..] });
+                }
+            }
+            try std.testing.expect(opened and pass_id != null and fail_id != null);
+            try std.testing.expectEqual(State.passed, service.results.stateById(pass_id.?));
+            try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
+        }
+
+        test "Gallery workflow: Java Test discovers and runs real JUnit tests" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("vscjava.vscode-java-test", "src/test/java/ProbeTest.java", "import org.junit.Test;\nimport static org.junit.Assert.assertEquals;\npublic class ProbeTest {\n @Test public void testPass() { assertEquals(1,1); }\n @Test public void testFail() { assertEquals(1,2); }\n}\n", null, "{\"java.server.launchMode\":\"Standard\",\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":true}", .{}, &.{
+                .{ .path = "pom.xml", .contents = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>minecode</groupId><artifactId>gallery-junit</artifactId><version>1.0.0</version><properties><maven.compiler.release>17</maven.compiler.release></properties><dependencies><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency></dependencies><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.0</version></plugin></plugins></build></project>" },
+            }, verifyJavaTests, &.{}, prepareJavaTestWorkspace);
+        }
+
         fn prepareRubyWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
             try runGalleryTool(a, io, workspace, &.{ "git", "init", "--initial-branch=main" });
             try runGalleryTool(a, io, workspace, &.{ "bundle", "config", "set", "--local", "path", "vendor/bundle" });
