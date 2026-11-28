@@ -215,6 +215,49 @@ a confirmed extension runtime failure.
 - **New/remaining:** `GALLERY` native platform VSIX and runtime-acquisition dependency; `ACT` solution/workspace discovery and runtime extension exports; `INPUT` project/solution and context selection; `LANG` completion, CodeLens, semantic tokens, navigation, refactoring/rename, format and source-generator data; `EDITOR`/`WORKSPACE` metadata-as-source, generated documents, project and file changes; `TASK`/`TERM` restore/build/run and normal tests; `TEST` if the real extension registers test providers. Non-debug execution only; verify runtime acquisition without assuming debugger registration is needed.
 - **Prove:** load an SDK-style multi-project solution, acquire/select runtime, restore, navigate across projects and into metadata source, complete, diagnose, apply a refactor and format, build/run/test the fixture with `dotnet`, change project context and restart the server.
 
+##### C# qualification on macOS
+
+The pinned native `muhammad-sammy.csharp` 2.160.9-g01198ecc1f and
+`ms-dotnettools.vscode-dotnet-runtime` 3.2.0 VSIX signatures have been verified.
+The expanded real Roslyn fixture creates and restores an SDK-style solution
+with separate application and library projects. It has passed the type error,
+completion result, visible hover and signature hint, cross-project definition,
+rename edits in both documents, formatting, metadata-as-source navigation,
+semantic highlighting with the contributed C# theme, rendered parameter inlay
+hints, reference CodeLens selection and the references view, solution selection
+the extension's restore command, and a real quick fix adding a missing
+`using System.Collections.Generic;` import. Roslyn's own test runner has also built
+and executed a real xUnit project, returning one passing and one failing test
+when invoked at their respective editor cursor positions. Both dirty source
+files were saved before the run. The deterministic Node fixture also verifies public reference commands with cross-file UTF-16
+ranges and awaited `workspace.saveAll(false)` of multiple dirty editors,
+including the real save participant.
+
+For a user's existing project (rather than the disposable CI solution), an
+opt-in read/navigation check opens TestCaller with its already installed .NET
+SDK and a temporary extension profile. In the local macOS run, the system
+.NET 8.0.404/9.0.100 SDK installation loaded the project and Roslyn navigated
+from `Program.cs` to `TranscriptOutput.cs`; no TestCaller source changes were
+made. The deterministic fixture uses .NET 10.0.100 to keep CI pinned.
+
+```sh
+MINECODE_TESTCALLER_WORKSPACE=/absolute/path/to/TestCaller \
+  zig build test-gallery-extensions \
+  -Dgallery-install-filter='Gallery install: muhammad-sammy.csharp' \
+  -Dgallery-workflow-filter='C# local workspace'
+```
+
+A second SDK solution has also passed source-generator rerun and navigation
+into generated source, linked-file project context selection and status,
+Roslyn restart and subsequent hover, and the genuine extension's task asset
+generation followed by executing its configured build task in Minecode's
+terminal. The fixture's .NET SDK build and run produced the expected output.
+Additional provider/UI paths, full task problem matching and dependency
+resolution, and native Linux/Windows still require qualification. The C#
+package's non-debug test command
+uses Roslyn's own test runner/output rather than a VS Code TestController.
+Interactive debugging is not part of this qualification.
+
 #### 22. [haskell.haskell](https://open-vsx.org/extension/haskell/haskell) — Haskell, 2.8.3
 
 - Runtime: GHC, Cabal/Stack and a matching Haskell Language Server; pack includes `haskell.language-haskell`. Activation languages: Haskell, literate Haskell and Cabal.
@@ -369,7 +412,7 @@ through the workbench harness, not mock extensions or language servers.
 | Java Dependency | 0.27.7 | The genuine Java Projects provider activates alongside JDT; its registered focus command opens a populated project tree in the unmanaged Java fixture. Build-tool-specific projects and contextual actions remain unverified. |
 | Java Test | 0.47.0 | The genuine JUnit 4.13.2 fixture is compiled using Maven, discovered through the Java Test controller and run from Testing Explorer using the installed Java Debug companion and non-debug DAP lifecycle. Its two real test methods report one pass and one failure. Debug UI and coverage are not included. |
 | Java Pack | 0.31.2 | Installs and enables all six genuine pack dependencies; JDT reports a String/int mismatch and registers completion, and the Java Projects companion populates its tree. Each remaining companion workflow is tracked separately. |
-| C# | 2.160.9-g01198ecc1f | Actual bundled Roslyn server, runtime-acquisition companion and .NET SDK 10.0.100 load a restored SDK project, report a string/int mismatch and register completion. The gallery harness includes normal built-in C# file associations; the workbench exposes upstream editor/file formatting defaults needed by Roslyn's configuration request. |
+| C# | 2.160.9-g01198ecc1f | Real Roslyn and runtime-acquisition companion load a restored two-project solution; type diagnostics, completion, hover, signature help, cross-project definition and rename, formatting, semantic highlighting and inlay hints, reference CodeLens, metadata navigation, solution picker, restore and a real missing-import quick fix passed. The real xUnit runner reports passing and failing tests at the selected editor cursor. An opt-in local TestCaller project also passed hover and cross-file navigation with the installed system SDKs. Generated source, project-context switching, server restart and generated build-task execution also passed. Full qualification remains pending (see C# section). |
 | Haskell | 2.8.3 | Actual [HLS 2.14.0.0](https://github.com/haskell/haskell-language-server/releases/tag/2.14.0.0) with GHC 9.12.2 and a direct cradle reports an Int/String mismatch and registers completion. The language-haskell syntax pack is installed normally. |
 | Swift | 2.18.1 (locked stable fallback) | Actual [Swift 6.3.2 and SourceKit-LSP](https://forums.swift.org/t/announcing-swift-6-3-2/86698) publish a type mismatch, register completion and complete the extension's own `swift package describe`, `show-dependencies` and `resolve` CustomExecution tasks. Its required LLDB-DAP dependency 0.4.1 is installed and activated; interactive debugging remains excluded. |
 

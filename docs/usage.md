@@ -345,6 +345,16 @@ on scroll; publisher, install counts, ratings, channel and update metadata
 appear in list rows and the editor. The extension icon remains unchanged when
 a pre-release bookmark is shown.
 
+For C#, install `@id:muhammad-sammy.csharp` and let the gallery install its
+.NET runtime acquisition dependency. Install a .NET SDK compatible with your
+project, then open the project or solution folder. The genuine Roslyn server
+has been exercised with project references, completion, hover, signature help,
+diagnostics, cross-project navigation/rename, quick fixes, formatting, CodeLens,
+semantic colors, inlay hints, generated/metadata source and real xUnit tests.
+The extension can generate project assets; use **Tasks: Run Task** → **Workspace
+tasks** → **build** to run the generated build task. Interactive debugging
+and build problem matching remain gaps. See [C# qualification and remaining features](open-vsx-compatibility.md#c-qualification-on-macos).
+
 Manifest-contributed tree views can appear in their own sidebar activity or
 panel tab and receive normal focus/visibility events.
 

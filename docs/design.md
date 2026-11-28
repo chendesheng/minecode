@@ -620,8 +620,11 @@ labels, view names, configuration metadata and other values use their actual
 localized display strings without altering the signed package. Explicit
 command-palette when clauses are evaluated against the current context,
 including the task service's real supported-execution registration.
-Language-pack selection and declarative command registration before activation
-remain unported.
+The declarative command extension point registers those localized commands
+before activation; invoking one activates its declaring extension, then calls
+the real runtime command. Manifest and runtime command registrations keep
+separate lifetimes. Language-pack selection and the remaining contributed
+menu/keybinding placements are not yet ported.
 
 The local host receives enabled-description deltas where supported and
 reports activation timings and logs extension activation/runtime errors by
