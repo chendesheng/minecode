@@ -222,6 +222,7 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .notification = host.notification_api,
         .dialog = host.dialog_api,
         .views = host.views_api,
+        .view_registration_service = &host.window_views,
         .marker_service = host.marker_service,
         .quick_diff = host.scm.quick_diff_api.?.*,
         .quick_diff_models = host.scm.quick_diff_model_api.?.*,

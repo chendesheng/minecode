@@ -50,6 +50,8 @@ const Position = @import("../../../editor/common/core/position.zig").Position;
 const CursorColumns = @import("../../../editor/common/core/cursorColumns.zig").CursorColumns;
 const ui = @import("ui");
 const MainThreadLanguageFeatures = @import("./mainThreadLanguageFeatures.zig").MainThreadLanguageFeatures;
+const MainThreadTreeViews = @import("mainThreadTreeViews.zig").MainThreadTreeViews;
+const ViewsExtensionPoint = @import("viewsExtensionPoint.zig").ViewsExtensionPoint;
 const MainThreadQuickOpen = @import("./mainThreadQuickOpen.zig").MainThreadQuickOpen;
 const MainThreadQuickDiff = @import("./mainThreadQuickDiff.zig").MainThreadQuickDiff;
 const MainThreadDocumentContentProviders = @import("./mainThreadDocumentContentProviders.zig").MainThreadDocumentContentProviders;
@@ -172,6 +174,8 @@ pub const Extensions = struct {
     languages_actor: ?@import("mainThreadLanguages.zig").MainThreadLanguages = null,
     quick_diff_actor: ?MainThreadQuickDiff = null,
     quick_open_actor: ?MainThreadQuickOpen = null,
+    views_extension_point: ?ViewsExtensionPoint = null,
+    tree_views_actor: ?MainThreadTreeViews = null,
     document_content_actor: ?MainThreadDocumentContentProviders = null,
     bulk_edit_actor: ?@import("mainThreadBulkEdits.zig").MainThreadBulkEdits = null,
     diagnostics_actor: ?*MainThreadDiagnostics = null,
@@ -436,6 +440,10 @@ pub const Extensions = struct {
         try self.file_events_actor.?.attach();
         self.progress_actor = .init(allocator, services.progress_service, .{ .context = self, .cancel = cancelProgress });
         errdefer self.progress_actor.?.deinit();
+        self.views_extension_point = ViewsExtensionPoint.init(allocator, services.view_registration_service, try services.context_keys(services.common.context), services.common.commands, .{ .context = self, .activate = activateTreeView, .changed = requestTerminalFrame });
+        errdefer self.views_extension_point.?.deinit();
+        self.tree_views_actor = .{ .allocator = allocator, .extension_point = &self.views_extension_point.?, .views = services.views, .proxy = .{ .context = self, .request = treeViewsRequestAsync, .notify = treeViewsNotify, .execute = executeTreeCommand } };
+        try self.views_extension_point.?.register(self.descriptions);
         self.registerActors();
         self.initLanguageActors() catch |err| {
             std.log.warn("language feature actors unavailable: {s}", .{@errorName(err)});
@@ -471,6 +479,7 @@ pub const Extensions = struct {
         self.inline_completions.deinit();
         if (self.quick_diff_actor) |*actor| actor.deinit();
         if (self.quick_open_actor) |*actor| actor.deinit();
+        if (self.views_extension_point) |*point| point.deinit();
         if (self.document_content_actor) |*actor| actor.deinit();
         if (self.bulk_edit_actor) |*actor| actor.deinit();
         if (self.documents_actor) |*actor| actor.deinit();
@@ -631,6 +640,8 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDiagnostics });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadDocumentContentProviders)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDocumentContentProviders });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadTreeViews)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTreeViews });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadQuickOpen)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeQuickOpen });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadQuickDiff)) {
@@ -742,6 +753,38 @@ pub const Extensions = struct {
         pending.* = .{ .owner = self, .request_id = 0, .callback = callback };
         pending.request_id = try self.host.call(proxyIdentifier.identifierFromEnum(actor), method, args, @import("../../../base/common/cancellation.zig").CancellationToken.None, .{ .context = pending, .callback = AsyncActorRequest.complete });
         return .{ .context = pending, .disposeFn = AsyncActorRequest.cancel };
+    }
+
+    fn activateTreeView(context: *anyopaque, id: []const u8) void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        const event = std.fmt.allocPrint(self.allocator, "onView:{s}", .{id}) catch return;
+        defer self.allocator.free(event);
+        self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }) catch {};
+    }
+
+    fn treeViewsRequestAsync(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
+        return requestActorAsync(context, protocol.ExtHostContext.ExtHostTreeViews, method, args, callback);
+    }
+
+    fn treeViewsNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTreeViews), method, args);
+    }
+
+    fn executeTreeCommand(context: *anyopaque, id: []const u8, args: std.json.Value) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.commands_actor) |*actor| if (actor.registrations.contains(id)) {
+            return self.host.executeContributedCommand(id, if (args == .array) args.array.items else &.{});
+        };
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        _ = try executeHostCommand(context, id, args, arena.allocator());
+    }
+
+    fn invokeTreeViews(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.tree_views_actor) |*actor| return actor.invoke(method, args);
+        return error.ExtensionHostUnavailable;
     }
 
     fn quickOpenRequestAsync(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
@@ -1506,6 +1549,7 @@ pub const Extensions = struct {
 
         try self.syncActiveDocument();
         try self.syncTabs();
+        if (self.views_extension_point) |*point| point.enableActivation();
     }
 
     fn onEagerStartComplete(context: *anyopaque, reply: rpc.Reply) void {
@@ -2516,8 +2560,10 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         return null;
     }
     if (std.mem.eql(u8, command, "_setContext") or std.mem.eql(u8, command, "setContext")) {
-        // Context keys are accepted for extension compatibility; the Node API
-        // surface does not yet expose a terminal context-key registry.
+        if (args.len == 0 or args[0] != .string) return error.InvalidArguments;
+        const keys = try self.services.context_keys(self.services.common.context);
+        try keys.setCustomContext(args[0].string, if (args.len > 1) args[1] else .null);
+        self.requestRender();
         return null;
     }
     if (self.services.common.commands.get(command) != null) {
@@ -6597,6 +6643,105 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(ext.task_service.pending == null);
             try std.testing.expect(workbench.quick_access.isOpen());
             try std.testing.expectEqualStrings("Fixture task", picker.activeItem().?.label);
+        }
+
+        test "Extensions: contributed custom tree loads lazily and sends selection, command and refresh events" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/tree-view", .is_under_development = true }}, ".cache-ext/tree-view-fixture", "host/dist");
+            defer ext.deinit();
+            const tree = ext.views_extension_point.?.getTreeView("fixture.tree") orelse return error.MissingTree;
+            try std.testing.expect(tree.provider == null);
+            try std.testing.expect(try wb.showActivityById("workbench.view.extension.fixture-tree"));
+            try std.testing.expect(tree.body_visible);
+            const Wait = struct {
+                fn children(host: *Extensions, view: @TypeOf(tree), count: usize) !void {
+                    const deadline = time_compat.milliTimestamp(std.testing.io) + 8000;
+                    while (time_compat.milliTimestamp(std.testing.io) < deadline) {
+                        _ = host.services.window.dispatch(time_compat.milliTimestamp(std.testing.io));
+                        if (view.tree.count() == count and !view.tree.hasPending()) return;
+                        time_compat.sleepMillis(std.testing.io, 5);
+                    }
+                    return error.TreeChildrenTimeout;
+                }
+            };
+            try Wait.children(ext, tree, 2);
+            try std.testing.expectEqualStrings("Parent", tree.tree.renderedItem(0).?.data.label);
+            try std.testing.expectEqualStrings("Fixture tree message", tree.message);
+            tree.tree.setFocus(true);
+            tree.tree.setSelectionElement(tree.tree.renderedItem(0));
+            const pane = tree.pane();
+            var expand = ui.KeyEvent{ .key = .right };
+            try std.testing.expect(try pane.handle_key(pane.context, &expand));
+            try Wait.children(ext, tree, 3);
+            try std.testing.expectEqualStrings("Child", tree.tree.renderedItem(1).?.data.label);
+            var grid = try ui.CellGrid.init(a, 28, 8);
+            defer grid.deinit();
+            try pane.render_body(pane.context, &grid, .{ .x = 0, .y = 0, .w = 28, .h = 8 }, true);
+            const row = try grid.rowText(a, 2);
+            defer a.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "Child") != null);
+            var down = ui.KeyEvent{ .key = .down };
+            try std.testing.expect(try pane.handle_key(pane.context, &down));
+            var accept = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try pane.handle_key(pane.context, &accept));
+            const Result = struct {
+                done: bool = false,
+                value: [256]u8 = undefined,
+                len: usize = 0,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    if (response == .err) std.log.warn("Tree fixture RPC rejected: {s}: {s}", .{ response.err.name, response.err.message });
+                    if (response == .json and response.json == .string) {
+                        self.len = @min(self.value.len, response.json.string.len);
+                        @memcpy(self.value[0..self.len], response.json.string[0..self.len]);
+                    }
+                }
+            };
+            var result: Result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.tree.events" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!result.done and time_compat.milliTimestamp(io) < deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            const events = result.value[0..result.len];
+            try std.testing.expect(std.mem.indexOf(u8, events, "expanded:parent") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "selection:child") != null);
+            try std.testing.expect(std.mem.indexOf(u8, events, "open:child") != null);
+            // Collapse and refresh the parent's branch so reveal must await
+            // a new lazy getChildren reply, rather than just selecting a row.
+            tree.tree.setSelectionElement(tree.tree.renderedItem(0));
+            var collapse = ui.KeyEvent{ .key = .left };
+            try std.testing.expect(try pane.handle_key(pane.context, &collapse));
+            try ext.host.executeContributedCommand("fixture.tree.refresh", &.{});
+            const refresh_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < refresh_deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                if (tree.tree.renderedItem(1)) |item| if (std.mem.eql(u8, item.data.label, "Leaf 1")) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqualStrings("Leaf 1", tree.tree.renderedItem(1).?.data.label);
+            try std.testing.expectEqual(@as(usize, 2), tree.tree.count());
+            result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.tree.reveal" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const reveal_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!result.done and time_compat.milliTimestamp(io) < reveal_deadline) {
+                _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            try std.testing.expectEqualStrings("child", result.value[0..result.len]);
+            try std.testing.expectEqualStrings("Child", tree.tree.selectionElement().?.data.label);
+            try std.testing.expect(try wb.showActivityById("explorer"));
+            try std.testing.expect(!tree.body_visible);
         }
 
         test "Extensions: quick input accepts, validates, persists and cancels through the Node host" {

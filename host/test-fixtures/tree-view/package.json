@@ -1,0 +1,16 @@
+{
+  "name": "tree-view-fixture",
+  "publisher": "minecode",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.100.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onView:fixture.tree"],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "fixture-tree", "title": "Fixture Tree", "icon": "$(list-tree)" }]
+    },
+    "views": {
+      "fixture-tree": [{ "id": "fixture.tree", "name": "Fixture Items" }]
+    }
+  }
+}
