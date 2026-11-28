@@ -6784,6 +6784,56 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 0), ext.terminal_actor.?.terminals.count());
         }
 
+        test "Extensions: terminal collections restore into a replacement Node host" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const Run = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response == .json and response.json == .bool and response.json.bool;
+                }
+                fn run(ext: *Extensions, command: []const u8) !void {
+                    var activation: @This() = .{};
+                    _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = reply });
+                    try wait(ext, &activation);
+                    var result: @This() = .{};
+                    _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = &result, .callback = reply });
+                    try wait(ext, &result);
+                    try std.testing.expect(result.success);
+                }
+                fn wait(ext: *Extensions, result: *@This()) !void {
+                    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+                    while (!result.done and time_compat.milliTimestamp(std.testing.io) < deadline) {
+                        _ = ext.services.window.dispatch(time_compat.milliTimestamp(std.testing.io));
+                        time_compat.sleepMillis(std.testing.io, 5);
+                    }
+                    try std.testing.expect(result.done);
+                }
+            };
+            const paths: []const Extensions.ExtensionPath = &.{.{ .path = "host/test-fixtures/terminal-api", .is_under_development = true }};
+            const policy: manager.ProposalPolicy = .{ .enabled_extensions = &.{"minecode.terminal-api-fixture"} };
+            {
+                const ext = try Extensions.initWithProposalPolicy(a, io, wb.extensionHostServices(), paths, ".cache-ext/terminal-restart-fixture", "host/dist", policy);
+                defer ext.deinit();
+                try Run.run(ext, "fixture.terminal.storeCollection");
+                try std.testing.expectEqual(@as(usize, 1), wb.terminal_service.?.environment_collections.collections.count());
+            }
+            {
+                const ext = try Extensions.initWithProposalPolicy(a, io, wb.extensionHostServices(), paths, ".cache-ext/terminal-restart-fixture", "host/dist", policy);
+                defer ext.deinit();
+                try Run.run(ext, "fixture.terminal.readCollection");
+                try std.testing.expectEqual(@as(usize, 0), wb.terminal_service.?.environment_collections.collections.count());
+            }
+        }
+
         test "Extensions: contributed custom tree loads lazily and sends selection, command and refresh events" {
             if (!build_options.e2e) return error.SkipZigTest;
             const a = std.testing.allocator;

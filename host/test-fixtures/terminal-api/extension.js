@@ -2,6 +2,15 @@ const vscode = require('vscode');
 const windows = process.platform === 'win32';
 
 exports.activate = context => {
+    context.subscriptions.push(vscode.commands.registerCommand('fixture.terminal.storeCollection', () => {
+        context.environmentVariableCollection.replace('MINECODE_TERMINAL_RESTART', 'retained');
+        return true;
+    }));
+    context.subscriptions.push(vscode.commands.registerCommand('fixture.terminal.readCollection', () => {
+        const value = context.environmentVariableCollection.get('MINECODE_TERMINAL_RESTART');
+        context.environmentVariableCollection.clear();
+        return value?.value === 'retained' && value.type === vscode.EnvironmentVariableMutatorType.Replace;
+    }));
     context.subscriptions.push(vscode.commands.registerCommand('fixture.terminal.run', async () => {
         context.environmentVariableCollection.persistent = false;
         context.environmentVariableCollection.prepend('MINECODE_TERMINAL_FIXTURE', 'prefix-');
