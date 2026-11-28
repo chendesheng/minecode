@@ -884,6 +884,8 @@ comptime {
     _ = @import("./vs/workbench/contrib/tasks/browser/terminalTaskSystem.zig");
     _ = @import("./vs/workbench/contrib/tasks/test/browser/abstractTaskService.test.zig");
     _ = @import("./vs/workbench/contrib/tasks/test/common/taskConfiguration.test.zig");
+    _ = @import("./vs/workbench/contrib/tasks/test/common/problemMatcher.test.zig");
+    _ = @import("./vs/workbench/contrib/tasks/test/common/problemCollectors.test.zig");
 }
 comptime {
     _ = @import("./vs/platform/instantiation/test/common/instantiationService.test.zig");

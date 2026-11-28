@@ -5,6 +5,8 @@ const std = @import("std");
 const contracts = @import("../common/taskService.zig");
 const task_types = @import("../common/tasks.zig");
 const task_configuration = @import("../common/taskConfiguration.zig");
+const StartStopProblemCollector = @import("../common/problemCollectors.zig").StartStopProblemCollector;
+const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
 const WorkspaceContext = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const manager = @import("../../../services/extensions/common/extensionHostManager.zig");
 const CommandRegistry = @import("../../../browser/commands.zig").CommandRegistry;
@@ -26,6 +28,7 @@ pub const Host = struct {
     context: *anyopaque,
     window: ?*Window.Queue = null,
     workspace: ?struct { context: *WorkspaceContext, io: std.Io } = null,
+    marker_service: ?*MarkerService = null,
     activate: *const fn (*anyopaque, Allocator, []const u8) anyerror!void,
     run_terminal: *const fn (*anyopaque, Allocator, Value) anyerror!?*TerminalInstance,
     terminate_terminal: ?*const fn (*anyopaque, usize) anyerror!void = null,
@@ -58,11 +61,18 @@ pub const AbstractTaskService = struct {
         ready_listener: ?Subscription = null,
         process_started: bool = false,
         dispose_listener: ?Subscription = null,
+        line_listener: ?Subscription = null,
+        problem_collector: ?StartStopProblemCollector = null,
 
         fn destroy(self: *ActiveTask) void {
             if (self.exit_listener) |listener| listener.dispose();
             if (self.ready_listener) |listener| listener.dispose();
             if (self.dispose_listener) |listener| listener.dispose();
+            if (self.line_listener) |listener| {
+                listener.dispose();
+                self.terminal.emulator.line_data_enabled = false;
+            }
+            if (self.problem_collector) |*collector| collector.deinit();
             self.arena.deinit();
             self.owner.allocator.destroy(self);
         }
@@ -80,6 +90,7 @@ pub const AbstractTaskService = struct {
 
         fn finish(self: *ActiveTask, code: ?i32) void {
             _ = self.owner.active.remove(self.id);
+            if (self.problem_collector) |*collector| collector.done() catch |err| std.log.warn("Cannot deliver task diagnostics: {s}", .{@errorName(err)});
             self.signalProcessStarted();
             self.fire(.process_ended, code);
             self.fire(.end, code);
@@ -94,6 +105,10 @@ pub const AbstractTaskService = struct {
 
         fn ready(_: i64, self: *ActiveTask) !void {
             self.signalProcessStarted();
+        }
+
+        fn lineData(line: []const u8, self: *ActiveTask) !void {
+            if (self.problem_collector) |*collector| try collector.processLine(line);
         }
 
         fn exited(exit: PtyExit, self: *ActiveTask) !void {
@@ -242,16 +257,27 @@ pub const AbstractTaskService = struct {
         try self.active.ensureUnusedCapacity(self.allocator, 1);
         const active = try self.allocator.create(ActiveTask);
         errdefer self.allocator.destroy(active);
+        var collector = if (self.host.marker_service) |service| try StartStopProblemCollector.forTask(self.allocator, service, task) else null;
+        errdefer if (collector) |*value_collector| value_collector.deinit();
         const custom = task_types.string(task_types.field(task, "execution"), "customExecution") != null;
         if (custom) self.on_did_state_change.fire(.{ .kind = .custom_accepted, .id = id, .task = task, .terminal_id = 0 }) catch {};
         errdefer if (custom) self.on_did_state_change.fire(.{ .kind = .end, .id = id, .task = task, .terminal_id = 0 }) catch {};
         const terminal = (try self.host.run_terminal(self.host.context, a, task)) orelse {
             // The portable picker test supplies a recording launch boundary.
             self.allocator.destroy(active);
+            if (collector) |*value_collector| value_collector.deinit();
             arena.deinit();
             return;
         };
-        active.* = .{ .owner = self, .id = id, .task = task, .arena = arena, .terminal = terminal };
+        active.* = .{ .owner = self, .id = id, .task = task, .arena = arena, .terminal = terminal, .problem_collector = collector };
+        if (active.problem_collector != null) if (terminal.onLineData) |*event| {
+            active.line_listener = try event.listenDisposable(active, ActiveTask.lineData);
+            terminal.emulator.line_data_enabled = true;
+        };
+        errdefer if (active.line_listener) |listener| {
+            listener.dispose();
+            terminal.emulator.line_data_enabled = false;
+        };
         errdefer if (active.exit_listener) |listener| listener.dispose();
         errdefer if (active.ready_listener) |listener| listener.dispose();
         active.exit_listener = try terminal.onExit.listenDisposable(active, ActiveTask.exited);
