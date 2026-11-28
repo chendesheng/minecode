@@ -111,6 +111,11 @@ jobs:
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
         shell: pwsh
         run: zig build test --summary all
+      - name: Test locked Open VSX packages and implemented workflows
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        timeout-minutes: 45
+        shell: pwsh
+        run: zig build test-gallery-extensions --summary all
       - name: Preserve extension-host logs on failure
         if: failure()
         uses: actions/upload-artifact@v4

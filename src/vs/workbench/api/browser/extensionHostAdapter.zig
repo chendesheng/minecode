@@ -2623,6 +2623,247 @@ fn countListenerCall(context: *anyopaque) void {
 pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) type {
     return struct {
         const TestWindow = @import("../../test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
+        const gallery_qualification = @import("../../../platform/extensionManagement/test/node/galleryQualification.zig");
+        const gallery_service = @import("../../../platform/extensionManagement/common/extensionGalleryService.zig");
+        const gallery_scanner = @import("../../../platform/extensionManagement/common/extensionsScannerService.zig");
+        const declarative_registry = @import("../../services/extensions/common/extensionsRegistry.zig");
+
+        fn installGalleryFixture(allocator: Allocator, io: Io, location: []const u8, id: []const u8) !void {
+            var lock = try gallery_qualification.loadLock(allocator);
+            defer lock.deinit();
+            const platform = gallery_qualification.findPlatform(lock.value, gallery_service.currentTargetPlatform()) orelse return error.UnlockedPlatform;
+            try gallery_qualification.install(allocator, io, platform, location, "zig-out/share/minecode/extensions", id);
+        }
+
+        test "Gallery workflow: MagicPython grammar wins and tokenizes decorated Python" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const tokenizer = @import("../../../editor/common/model/tokens/textMateTokenizer.zig");
+            const registry = @import("../../services/textMate/common/TMScopeRegistry.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDir(io, "extensions", .default_dir);
+            const location = try tmp.dir.realPathFileAlloc(io, "extensions", allocator);
+            defer allocator.free(location);
+            try installGalleryFixture(allocator, io, location, "magicstack.MagicPython");
+            try std.Io.Dir.cwd().access(io, "zig-out/share/minecode/extensions/python/package.json", .{});
+            var inventory = try gallery_scanner.scanAllExtensions(allocator, io, "zig-out/share/minecode/extensions", location);
+            defer inventory.deinit(allocator);
+            var catalog = try declarative_registry.scanDescriptions(allocator, io, inventory.all);
+            defer catalog.deinit();
+            const installed = inventory.find("magicstack.MagicPython") orelse return error.MissingInstalledExtension;
+            const grammar = catalog.grammarForLanguage("python") orelse return error.MissingGrammar;
+            try std.testing.expectEqualStrings(installed.location, grammar.root);
+            try std.testing.expectEqualStrings(grammar.location, registry.forScope(catalog.grammars, grammar.scope).?.location);
+            tokenizer.setGrammarCatalog(catalog.grammars);
+            defer tokenizer.setGrammarCatalog(&.{});
+
+            var worker = try tokenizer.WorkerRegistry.init(allocator);
+            defer worker.deinit();
+            const support = (try worker.loadGrammarForLanguage(io, "python", 1)) orelse return error.MissingGrammar;
+            const result = try support.tokenizeLine(io, "@decorator", null, 500);
+            try std.testing.expect(!result.stopped_early);
+            var found = false;
+            for (result.tokens) |token| {
+                for (token.scopes) |scope| {
+                    if (std.mem.eql(u8, scope, "entity.name.function.decorator.python")) found = true;
+                }
+            }
+            try std.testing.expect(found);
+
+            try tmp.dir.writeFile(io, .{ .sub_path = "example.py3", .data = "@decorator\ndef function(arg: int):\n    return f'{arg}'\n" });
+            const file = try tmp.dir.realPathFileAlloc(io, "example.py3", allocator);
+            defer allocator.free(file);
+            const window = try TestWindow.init(allocator, io, &.{file}, 100, 30);
+            defer window.deinit();
+            window.workbench.setDeclarativeExtensions(&catalog);
+            const tab = window.workbench.activeTab() orelse return error.MissingEditor;
+            try std.testing.expectEqualStrings("python", tab.editor.languageId());
+        }
+
+        test "Gallery workflow: PythonSnippets completion edits mirrored placeholders" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const Suggest = @import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDir(io, "extensions", .default_dir);
+            const location = try tmp.dir.realPathFileAlloc(io, "extensions", allocator);
+            defer allocator.free(location);
+            try installGalleryFixture(allocator, io, location, "EricSia.pythonsnippets3");
+            var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
+            defer inventory.deinit(allocator);
+            var catalog = try declarative_registry.scanDescriptions(allocator, io, inventory.all);
+            defer catalog.deinit();
+            try tmp.dir.writeFile(io, .{ .sub_path = "example.py", .data = "swap" });
+            const file = try tmp.dir.realPathFileAlloc(io, "example.py", allocator);
+            defer allocator.free(file);
+            const window = try TestWindow.init(allocator, io, &.{file}, 100, 30);
+            defer window.deinit();
+            window.workbench.setDeclarativeExtensions(&catalog);
+            try window.workbench.enableLanguageFeatures();
+            const tab = window.workbench.activeTab() orelse return error.MissingEditor;
+            const editor = tab.editor;
+            try editor.setCursorPosition(Position.init(1, 5));
+            window.workbench.focusEditor();
+            const controller = editor.getContribution(Suggest) orelse return error.MissingSuggestController;
+            var trigger = ui.KeyEvent{ .key = .{ .char = ' ' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(try controller.handleKey(&trigger, 0));
+            const selected = controller.model.selectedItem() orelse return error.MissingSnippet;
+            try std.testing.expectEqualStrings("swap", selected.label);
+            try std.testing.expectEqualStrings("${1:a}, ${2:b} = $2, $1", selected.insert_text);
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            try std.testing.expect(controller.hasSnippetSession());
+            try editor.typeCharacter("left");
+            var next = ui.KeyEvent{ .key = .tab };
+            try std.testing.expect(try controller.handleKey(&next, 0));
+            try editor.typeCharacter("right");
+            var line = try editor.model.getLineContent(1);
+            defer line.deinit();
+            try std.testing.expectEqualStrings("left, right = right, left", line.items);
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(try controller.handleKey(&escape, 0));
+            try std.testing.expect(!controller.hasSnippetSession());
+        }
+
+        test "Gallery workflow: Prettier formats JavaScript through the real Node extension host" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "extensions");
+            try tmp.dir.createDirPath(io, "profile");
+            try tmp.dir.createDirPath(io, "workspace");
+            const location = try tmp.dir.realPathFileAlloc(io, "extensions", allocator);
+            defer allocator.free(location);
+            const profile = try tmp.dir.realPathFileAlloc(io, "profile", allocator);
+            defer allocator.free(profile);
+            const workspace = try tmp.dir.realPathFileAlloc(io, "workspace", allocator);
+            defer allocator.free(workspace);
+            try installGalleryFixture(allocator, io, location, "esbenp.prettier-vscode");
+            var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
+            defer inventory.deinit(allocator);
+            const extension = inventory.find("esbenp.prettier-vscode") orelse return error.MissingInstalledExtension;
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/example.js", .data = "const  obj={a:1,b:'é'}\n" });
+            const file = try tmp.dir.realPathFileAlloc(io, "workspace/example.js", allocator);
+            defer allocator.free(file);
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 30);
+            defer window.deinit();
+            const workbench = window.workbench;
+            try workbench.setWorkspaceFolders(&.{workspace});
+            try workbench.openPath(file);
+            try workbench.enableLanguageFeatures();
+            const editor = workbench.activeTab().?.editor;
+            const model = editor.model;
+            const features = workbench.language_features.?;
+            const ProviderEvent = struct {
+                registered: bool = false,
+                fn changed(count: usize, self: *@This()) !void {
+                    if (count != 0) self.registered = true;
+                }
+            };
+            var registered: ProviderEvent = .{};
+            const registration_listener = try features.document_formatting_edit_provider.on_did_change.listen(&registered, ProviderEvent.changed);
+            defer features.document_formatting_edit_provider.on_did_change.unlisten(registration_listener);
+            const host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = extension.location }}, profile, "host/dist");
+            defer host.deinit();
+            const activation_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (!registered.registered and time_compat.milliTimestamp(io) < activation_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(registered.registered);
+            try std.testing.expect(features.document_formatting_edit_provider.has(model));
+
+            const ContentEvent = struct {
+                changed: bool = false,
+                fn onChanged(_: @import("../../../editor/common/textModelEvents.zig").InternalModelContentChangeEvent, self: *@This()) !void {
+                    self.changed = true;
+                }
+            };
+            var content: ContentEvent = .{};
+            const content_listener = try model.onDidChangeContentWithContextId(&content, ContentEvent.onChanged);
+            defer model.removeDidChangeContentListener(content_listener);
+            try editor.formatDocument();
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (!content.changed and time_compat.milliTimestamp(io) < deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(content.changed);
+            var formatted = try model.getValue(.LF, false);
+            defer formatted.deinit();
+            try std.testing.expectEqualStrings("const obj = { a: 1, b: \"é\" };\n", formatted.items);
+        }
+
+        test "Gallery workflow: YAML extension publishes a real syntax diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "extensions");
+            try tmp.dir.createDirPath(io, "profile");
+            try tmp.dir.createDirPath(io, "workspace");
+            const location = try tmp.dir.realPathFileAlloc(io, "extensions", allocator);
+            defer allocator.free(location);
+            const profile = try tmp.dir.realPathFileAlloc(io, "profile", allocator);
+            defer allocator.free(profile);
+            const workspace = try tmp.dir.realPathFileAlloc(io, "workspace", allocator);
+            defer allocator.free(workspace);
+            try installGalleryFixture(allocator, io, location, "redhat.vscode-yaml");
+            var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
+            defer inventory.deinit(allocator);
+            const extension = inventory.find("redhat.vscode-yaml") orelse return error.MissingInstalledExtension;
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/example.yaml", .data = "name: [one, two\n" });
+            const file = try tmp.dir.realPathFileAlloc(io, "workspace/example.yaml", allocator);
+            defer allocator.free(file);
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 30);
+            defer window.deinit();
+            const workbench = window.workbench;
+            try workbench.setWorkspaceFolders(&.{workspace});
+            try workbench.openPath(file);
+            try workbench.enableLanguageFeatures();
+            const editor = workbench.activeTab().?.editor;
+            const model = editor.model;
+            const markers = workbench.marker_service.?;
+            const MarkerService = @import("../../../platform/markers/common/markerService.zig");
+            var resource = try markers_mod.Resource.fromUri(allocator, model.uri());
+            defer resource.deinit(allocator);
+            const DiagnosticEvent = struct {
+                allocator: Allocator,
+                service: *MarkerService.MarkerService,
+                resource: markers_mod.Resource,
+                found: bool = false,
+
+                fn changed(_: MarkerService.MarkerChangeEvent, self: *@This()) !void {
+                    const items = try self.service.read(self.allocator, .{ .resource = self.resource });
+                    defer self.allocator.free(items);
+                    for (items) |item| {
+                        if (item.severity == markers_mod.MarkerSeverity.Error) self.found = true;
+                    }
+                }
+            };
+            var signal: DiagnosticEvent = .{ .allocator = allocator, .service = markers, .resource = resource };
+            const listener = try markers.on_marker_changed.listen(&signal, DiagnosticEvent.changed);
+            defer markers.on_marker_changed.unlisten(listener);
+            const host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = extension.location }}, profile, "host/dist");
+            defer host.deinit();
+            const deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (!signal.found and time_compat.milliTimestamp(io) < deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(signal.found);
+            try std.testing.expect(workbench.language_features.?.completion_provider.has(model));
+        }
+
         test "Extensions: acknowledged live delta activates added extension and protects active removal" {
             if (!build_options.e2e) return error.SkipZigTest;
             const allocator = std.testing.allocator;
