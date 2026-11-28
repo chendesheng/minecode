@@ -396,8 +396,8 @@ as other contributions; collection/result events update its tree and context
 keys. The native host opens source locations using the shared URI and UTF-16
 range conversion. Run and failed-rerun actions use the test service's owned
 asynchronous requests. Results contain test/task messages and actual output;
-a results panel, editor decorations, coverage and persistent results remain
-unported.
+the Test Results panel displays task output and selected messages. Editor
+decorations, coverage and persistent results remain unported.
 
 The registered configuration defaults include the upstream editor model
 indentation and file-formatting properties used by language-server clients.
@@ -604,6 +604,19 @@ providers, runtime error/access telemetry, chat/MCP-specific renderers, trust
 and policy integration, and dynamic declarative registration remain portable
 gaps. See [Extensions UI and host architecture](extensions.md#current-extensions-ui-port)
 and [usage](usage.md#extensions-side-panel) for specifics.
+
+## Testing results panel
+
+The registered Test Results panel mounts when the window has results. The
+Testing Explorer's Show Output action reveals the latest task. Its result
+history uses the shared ObjectTree (tasks, tests, messages and older runs);
+selecting entries shows the corresponding live output range or error message,
+expected/actual text and stack labels. Test output notifications preserve raw
+binary bytes together with test/location metadata and offsets. Tab changes
+focus between the history and output; vertical keys scroll the output.
+The terminal renderer displays text and filters terminal marker sequences.
+ANSI styling/selection, rich markdown/diff/stack navigation, coverage,
+editor peek/decorations and persisted results remain portable gaps.
 
 ## Contributed panel trees
 

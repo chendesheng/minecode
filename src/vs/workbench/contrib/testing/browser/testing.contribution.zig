@@ -12,13 +12,16 @@ const Subscription = @import("../../../../base/common/event.zig").SignalSubscrip
 const Window = @import("../../../../base/common/windowDispatch.zig").Queue;
 const TestService = @import("../common/testServiceImpl.zig").TestService;
 const explorer = @import("testingExplorerView.zig");
+const TestResultsView = @import("testingOutputPeek.zig").TestResultsView;
 pub const container_id = "workbench.view.extension.test";
 
 pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     _ = try registry.register(.{ .id = container_id, .title = "Testing", .glyph = 0xeb8e, .order = 6, .hide_if_empty = true }, .sidebar, .{});
+    _ = try registry.register(.{ .id = TestResultsView.container_id, .title = "Test Results", .glyph = 0xeaaf, .order = 3, .hide_if_empty = true, .lazy_mount = true }, .panel, .{ .do_not_register_open_command = true });
 }
 pub fn registerViews(registry: *views.ViewsRegistry) !void {
     try registry.registerViews(&.{.{ .id = explorer.TestingExplorerView.ID, .name = "Test Explorer", .available = false, .can_toggle_visibility = false }}, container_id);
+    try registry.registerViews(&.{.{ .id = TestResultsView.ID, .name = "Test Results", .available = false, .can_toggle_visibility = false, .can_move = false }}, TestResultsView.container_id);
 }
 
 pub const TestingContribution = struct {
@@ -26,6 +29,8 @@ pub const TestingContribution = struct {
     service: *TestService,
     views_service: *ViewsService,
     view: *explorer.TestingExplorerView,
+    results_view: *TestResultsView,
+    results_mounted: bool = false,
     mounted: bool = false,
     controller_listener: ?Subscription = null,
     result_listener: ?Subscription = null,
@@ -36,8 +41,11 @@ pub const TestingContribution = struct {
     pub fn create(a: std.mem.Allocator, service: *TestService, views_service: *ViewsService, window: *Window, host: explorer.Host) !*TestingContribution {
         const self = try a.create(TestingContribution);
         errdefer a.destroy(self);
-        self.* = .{ .allocator = a, .service = service, .views_service = views_service, .view = try explorer.TestingExplorerView.create(a, service, window, host) };
+        self.* = .{ .allocator = a, .service = service, .views_service = views_service, .view = try explorer.TestingExplorerView.create(a, service, window, host), .results_view = undefined };
         errdefer self.view.deinit();
+        self.results_view = try TestResultsView.create(a, &service.results, .{ .context = host.context, .changed = host.changed });
+        errdefer self.results_view.deinit();
+        self.view.show_output = .{ .context = self, .run = showResultsFromExplorer };
         self.controller_listener = try service.on_did_change.listenSignal(self, controllerChanged);
         errdefer self.controller_listener.?.dispose();
         self.result_listener = try service.results.on_did_change.listenSignal(self, resultsChanged);
@@ -51,6 +59,8 @@ pub const TestingContribution = struct {
         if (self.has_results) |key| key.dispose();
         if (self.running) |key| key.dispose();
         if (self.mounted) self.views_service.unmountContributedPane(container_id, explorer.TestingExplorerView.ID);
+        if (self.results_mounted) self.views_service.unmountContributedPane(TestResultsView.container_id, TestResultsView.ID);
+        self.results_view.deinit();
         self.view.deinit();
         self.allocator.destroy(self);
     }
@@ -82,8 +92,23 @@ pub const TestingContribution = struct {
         }
         self.view.host.changed(self.view.host.context);
     }
+    fn showResultsFromExplorer(context: *anyopaque) !void {
+        const self: *TestingContribution = @ptrCast(@alignCast(context));
+        const view = (try self.views_service.interface().openView(TestResultsView, true)) orelse return;
+        try view.showLatestRun();
+    }
+
     fn resultsChanged(self: *TestingContribution) !void {
-        if (self.has_results) |key| key.set(.{ .boolean = self.service.results.runs.count() > 0 });
+        const has_any = self.service.results.runs.count() > 0;
+        if (self.has_results) |key| key.set(.{ .boolean = has_any });
+        self.views_service.view_descriptor_service.setViewAvailable(TestResultsView.ID, has_any);
+        if (has_any and !self.results_mounted) {
+            try self.views_service.mountContributedPane(TestResultsView.container_id, self.results_view.pane());
+            self.results_mounted = true;
+        } else if (!has_any and self.results_mounted) {
+            self.views_service.unmountContributedPane(TestResultsView.container_id, TestResultsView.ID);
+            self.results_mounted = false;
+        }
         if (self.running) |key| {
             var running = false;
             for (self.service.results.runs.values()) |run| if (run.completed_at == null) {
@@ -110,6 +135,12 @@ fn action(comptime id: []const u8, comptime title: []const u8, precondition: *co
 fn show(_: *anyopaque, accessor: Accessor) !void {
     _ = try (try accessor.get(views_api.views_service_id)).openView(explorer.TestingExplorerView, true);
 }
+fn showMostRecentOutput(_: *anyopaque, accessor: Accessor) !void {
+    const service = try accessor.get(views_api.views_service_id);
+    const view = (try service.openView(TestResultsView, true)) orelse return;
+    try view.showLatestRun();
+}
+
 pub const view_actions = [_]Action2{
     .{ .command = .{ .id = container_id, .title = "Show Testing", .category = "View", .precondition = &has_provider }, .f1 = true, .context = @constCast(&{}), .run_fn = show },
     action("testing.runAll", "Run All Tests", &has_provider),
@@ -118,5 +149,6 @@ pub const view_actions = [_]Action2{
     action("testing.reRunFailTests", "Rerun Failed Tests", &has_results),
     action("testing.refreshTests", "Refresh Tests", &has_provider),
     action("testing.cancelRun", "Cancel Test Run", &is_running),
+    .{ .command = .{ .id = "testing.showMostRecentOutput", .title = "Show Output", .category = "Test", .precondition = &has_results }, .f1 = true, .context = @constCast(&{}), .run_fn = showMostRecentOutput },
     action("testing.collapseAll", "Collapse All Tests", &has_provider),
 };

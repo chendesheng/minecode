@@ -32,6 +32,7 @@ pub const TestingExplorerView = struct {
     projection: projection.TreeProjection,
     collection_listener: ?Subscription = null,
     result_listener: ?Subscription = null,
+    show_output: ?struct { context: *anyopaque, run: *const fn (*anyopaque) anyerror!void } = null,
 
     pub fn create(a: Allocator, service: *TestService, window: *Window, host: Host) !*TestingExplorerView {
         const self = try a.create(TestingExplorerView);
@@ -148,6 +149,7 @@ pub const TestingExplorerView = struct {
             .{ .id = "testing.runAll", .label = "Run All Tests", .glyph = '▶' },
             .{ .id = "testing.refreshTests", .label = "Refresh Tests", .glyph = '↻' },
             .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .glyph = '■' },
+            .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .glyph = 0xea85 },
             .{ .id = "testing.collapseAll", .label = "Collapse All", .glyph = 0xeac5 },
         };
     }
@@ -158,6 +160,10 @@ pub const TestingExplorerView = struct {
     }
 
     pub fn runAction(self: *TestingExplorerView, id: []const u8) !void {
+        if (std.mem.eql(u8, id, "testing.showMostRecentOutput")) {
+            if (self.show_output) |callback| try callback.run(callback.context);
+            return;
+        }
         if (std.mem.eql(u8, id, "testing.runAll")) return self.startRun(.all, null);
         if (std.mem.eql(u8, id, "testing.runSelected") or std.mem.eql(u8, id, "testing.run")) {
             if (self.tree.view.selectedElement()) |element| try self.startRun(.selected, element.id);
