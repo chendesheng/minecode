@@ -312,6 +312,7 @@ pub const TerminalWorkbench = struct {
     progress_service: @import("../vs/workbench/services/progress/browser/progressService.zig").ProgressService,
     extension_logger_service: @import("../vs/platform/log/common/fileLog.zig").FileLoggerService,
     output_service: @import("../vs/workbench/contrib/output/browser/outputServices.zig").OutputService,
+    testing_service: @import("../vs/workbench/contrib/testing/common/testServiceImpl.zig").TestService,
     output_view: ?@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane,
     file_service_api: @import("../vs/platform/files/common/files.zig").IFileService,
     working_copy_file_service: @import("../vs/workbench/services/workingCopy/common/workingCopyFileService.zig").WorkingCopyFileService,
@@ -1515,6 +1516,8 @@ pub const TerminalWorkbench = struct {
         self.view_descriptor_service.views_registry = &self.views_registry;
         try self.view_descriptor_service.attach();
         _ = try self.view_descriptor_service.on_did_change_container.listen(self, onViewContainerChanged);
+        self.testing_service = .init(self.allocator, self.io);
+        errdefer self.testing_service.deinit();
         self.notification_storage = storage_mod.InMemoryStorageService.init(self.allocator);
         errdefer self.notification_storage.deinit();
         if (options.application_storage_path) |path| self.notification_storage.attachApplicationStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Application storage unavailable: {s}", .{@errorName(err)});
@@ -1729,6 +1732,7 @@ pub const TerminalWorkbench = struct {
         self.statusbar.deinit();
         self.notification_service.deinit();
         self.notification_storage.deinit();
+        self.testing_service.deinit();
         self.panel_part.deinit();
         self.window_views.deinit();
         self.sidebar_part.deinit();

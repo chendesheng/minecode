@@ -1,0 +1,71 @@
+const vscode = require('vscode');
+
+function descendants(items) {
+    const result = [];
+    function visit(item) {
+        result.push(item);
+        if (item.children) item.children.forEach(child => visit(child));
+    }
+    items.forEach(visit);
+    return result;
+}
+
+exports.activate = context => {
+    const controller = vscode.tests.createTestController('fixture-testing', 'Fixture testing');
+    context.subscriptions.push(controller);
+    const uri = vscode.Uri.joinPath(context.extensionUri, 'extension.js');
+    const suite = controller.createTestItem('suite', 'Fixture suite', uri);
+    const passed = controller.createTestItem('pass', 'Fixture passing', uri);
+    const failed = controller.createTestItem('fail', 'Fixture failing', uri);
+    failed.range = new vscode.Range(0, 0, 0, 1);
+    suite.children.add(passed);
+    suite.children.add(failed);
+    controller.items.add(suite);
+    const profile = controller.createRunProfile('Run fixture', vscode.TestRunProfileKind.Run, request => {
+        const run = controller.createTestRun(request, 'Fixture test run');
+        run.enqueued(passed);
+        run.started(passed);
+        run.passed(passed, 4);
+        run.started(failed);
+        const message = new vscode.TestMessage('fixture assertion failed');
+        message.location = new vscode.Location(uri, failed.range);
+        run.failed(failed, message, 9);
+        run.appendOutput('fixture test output\r\n');
+        run.appendOutput(Uint8Array.of(0, 255, 65));
+        run.end();
+    }, true);
+    context.subscriptions.push(profile);
+    context.subscriptions.push(vscode.commands.registerCommand('fixture.testing.run', async () => {
+        const observer = vscode.tests.createTestObserver();
+        try {
+            await new Promise(resolve => {
+                if (observer.tests.some(item => item.label === 'Fixture testing')) {
+                    resolve();
+                    return;
+                }
+                const subscription = observer.onDidChangeTest(event => {
+                    if (event.added.some(item => item.label === 'Fixture failing') || observer.tests.some(item => item.label === 'Fixture testing')) {
+                        subscription.dispose();
+                        resolve();
+                    }
+                });
+            });
+            const published = new Promise(resolve => {
+                const subscription = vscode.tests.onDidChangeTestResults(() => {
+                    subscription.dispose();
+                    resolve();
+                });
+            });
+            await vscode.tests.runTests(new vscode.TestRunRequest([passed, failed], [], profile));
+            await published;
+            const snapshot = descendants(vscode.tests.testResults[0]?.results || []);
+            const pass = snapshot.find(item => item.label === 'Fixture passing');
+            const fail = snapshot.find(item => item.label === 'Fixture failing');
+            return pass?.taskStates[0]?.state === vscode.TestResultState.Passed &&
+                fail?.taskStates[0]?.state === vscode.TestResultState.Failed &&
+                fail.taskStates[0].messages[0]?.message === 'fixture assertion failed';
+        } finally {
+            observer.dispose();
+        }
+    }));
+};
