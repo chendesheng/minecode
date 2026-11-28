@@ -340,6 +340,10 @@ on scroll; publisher, install counts, ratings, channel and update metadata
 appear in list rows and the editor. The extension icon remains unchanged when
 a pre-release bookmark is shown.
 
+Extensions can request non-debug adapter launches (including Java Test JUnit
+runs) through the real Node host. Interactive debugger views and breakpoint
+controls are not available.
+
 Clicking a row or pressing Enter opens a read-only, singleton extension editor
 preview tab, not `package.json`. Its tabs display README, registered Features,
 changelog, dependencies and extension pack when available. Dependency and pack

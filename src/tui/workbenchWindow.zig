@@ -313,6 +313,7 @@ pub const TerminalWorkbench = struct {
     extension_logger_service: @import("../vs/platform/log/common/fileLog.zig").FileLoggerService,
     output_service: @import("../vs/workbench/contrib/output/browser/outputServices.zig").OutputService,
     testing_contribution: *@import("../vs/workbench/contrib/testing/browser/testing.contribution.zig").TestingContribution,
+    debug_service: @import("../vs/workbench/contrib/debug/browser/debugService.zig").DebugService,
     testing_service: @import("../vs/workbench/contrib/testing/common/testServiceImpl.zig").TestService,
     output_view: ?@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane,
     file_service_api: @import("../vs/platform/files/common/files.zig").IFileService,
@@ -1517,6 +1518,8 @@ pub const TerminalWorkbench = struct {
         self.view_descriptor_service.views_registry = &self.views_registry;
         try self.view_descriptor_service.attach();
         _ = try self.view_descriptor_service.on_did_change_container.listen(self, onViewContainerChanged);
+        self.debug_service = .init(self.allocator, self.io);
+        errdefer self.debug_service.deinit();
         self.testing_service = .init(self.allocator, self.io);
         errdefer self.testing_service.deinit();
         self.notification_storage = storage_mod.InMemoryStorageService.init(self.allocator);
@@ -1737,6 +1740,7 @@ pub const TerminalWorkbench = struct {
         self.notification_service.deinit();
         self.notification_storage.deinit();
         self.testing_service.deinit();
+        self.debug_service.deinit();
         self.panel_part.deinit();
         self.window_views.deinit();
         self.sidebar_part.deinit();
