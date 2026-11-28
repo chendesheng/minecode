@@ -3571,6 +3571,72 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, null);
         }
 
+        fn verifyGoTests(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const service = &wb.testing_service;
+            const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            var opened = false;
+            var pass_id: ?[]const u8 = null;
+            var fail_id: ?[]const u8 = null;
+            var bench_id: ?[]const u8 = null;
+            const discovery_deadline = time_compat.milliTimestamp(io) + 60_000;
+            while (time_compat.milliTimestamp(io) < discovery_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!opened and service.controllers.count() > 0) {
+                    opened = try wb.showActivityById("workbench.view.extension.test");
+                    if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                if (service.refreshing_count == 0) for (service.collection.items.values()) |item| {
+                    if (pass_id == null and std.mem.eql(u8, item.label, "TestPassing")) pass_id = try scratch.dupe(u8, item.id);
+                    if (fail_id == null and std.mem.eql(u8, item.label, "TestFailing")) fail_id = try scratch.dupe(u8, item.id);
+                    if (bench_id == null and std.mem.eql(u8, item.label, "BenchmarkDouble")) bench_id = try scratch.dupe(u8, item.id);
+                };
+                if (opened and pass_id != null and fail_id != null and bench_id != null and service.profiles.profiles.items.len > 0) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (pass_id == null or fail_id == null or bench_id == null) {
+                std.log.warn("Go discovery: {d} controllers, {d} items, {d} profiles", .{ service.controllers.count(), service.collection.items.count(), service.profiles.profiles.items.len });
+                for (service.collection.items.values()) |item| std.log.warn("Go discovered test: {s}", .{item.label});
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "golang.go") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    if (channel.model.content.len > 0) std.log.warn("Go output ({s}): {s}", .{ channel.descriptor.id, channel.model.content[0..@min(channel.model.content.len, 16384)] });
+                }
+            }
+            try std.testing.expect(opened and pass_id != null and fail_id != null and bench_id != null);
+            try std.testing.expect(service.profiles.profiles.items.len > 0);
+            try wb.commands.execute("testing.runAll");
+            const run_deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (time_compat.milliTimestamp(io) < run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() > 0 and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (service.results.stateById(pass_id.?) != .passed or service.results.stateById(fail_id.?) != .failed or service.results.stateById(bench_id.?) != .passed) {
+                for (service.results.runs.values()) |run| {
+                    std.log.warn("Go run {s}: completed {any}, {d} tasks, {d} items", .{ run.id, run.completed_at, run.tasks.items.len, run.items.count() });
+                    for (run.items.values()) |item| std.log.warn("Go result {s}: {s}", .{ item.id, @tagName(item.computed) });
+                    for (run.tasks.items) |task| std.log.warn("Go run output: {s}", .{task.output.items});
+                }
+            }
+            try std.testing.expectEqual(State.passed, service.results.stateById(pass_id.?));
+            try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
+            try std.testing.expectEqual(State.passed, service.results.stateById(bench_id.?));
+            try verifyTestResultsPanel(wb, fail_id.?);
+        }
+
+        test "Gallery workflow: Go extension discovers and runs real tests and benchmarks" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("golang.Go", "probe_test.go", "package probe\nimport \"testing\"\nfunc TestPassing(t *testing.T) { if Double(21) != 42 { t.Fatal(\"incorrect answer\") } }\nfunc TestFailing(t *testing.T) { t.Fatal(\"intentional gallery failure\") }\nfunc BenchmarkDouble(b *testing.B) { for i := 0; i < b.N; i++ { _ = Double(i) } }\n", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.testExplorer.enable\":true,\"go.testExplorer.alwaysRunBenchmarks\":true}", .{}, &.{
+                .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
+                .{ .path = "probe.go", .contents = "package probe\nfunc Double(n int) int { return n * 2 }\n" },
+            }, verifyGoTests);
+        }
+
         fn prepareComposerWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
             const source = std.c.getenv("MINECODE_GALLERY_COMPOSER_PHAR") orelse return error.MissingComposerPhar;
             const bytes = try std.Io.Dir.cwd().readFileAlloc(io, std.mem.span(source), a, .limited(8 * 1024 * 1024));
