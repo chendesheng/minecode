@@ -91,6 +91,9 @@ pub const IRequestOptions = struct {
     /// Identifies the call site making this request.
     call_site: []const u8 = "",
     diagnostic_id: ?[]const u8 = null,
+    /// Zig buffers the response instead of returning the upstream stream.
+    /// A consumer with its own bounded storage contract can supply that limit.
+    response_body_limit: ?usize = null,
 };
 
 pub const IRequestContext = struct {

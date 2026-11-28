@@ -201,6 +201,7 @@ const OpenVsxFiles = struct {
     changelog: ?[]const u8 = null,
     icon: ?[]const u8 = null,
     license: ?[]const u8 = null,
+    sha256: ?[]const u8 = null,
 };
 const OpenVsxEngines = struct { vscode: ?[]const u8 = null };
 const OpenVsxVersion = struct {
@@ -256,6 +257,7 @@ const OpenVsxExact = struct {
             .{ .kind = "Microsoft.VisualStudio.Services.Content.Changelog", .value = item.files.changelog },
             .{ .kind = "Microsoft.VisualStudio.Services.Icons.Default", .value = item.files.icon },
             .{ .kind = "Microsoft.VisualStudio.Services.Content.License", .value = item.files.license },
+            .{ .kind = "OpenVSX.SHA256", .value = item.files.sha256 },
         }) |asset| if (asset.value) |url| {
             if (std.mem.startsWith(u8, url, "https://")) try files.append(allocator, .{ .assetType = asset.kind, .source = url });
         };
@@ -509,12 +511,27 @@ pub const ExtensionGalleryService = struct {
 /// Fetch a gallery asset using the same network boundary as query. Caller owns
 /// the bytes; missing assets are reported rather than synthesized.
 pub fn getAsset(allocator: Allocator, io: std.Io, url: []const u8) ![]u8 {
+    return getAssetWithLimit(allocator, io, url, null);
+}
+
+/// Use the same archive size boundary as local VSIX installation, not the
+/// generic metadata/README response cap. Upstream streams the VSIX to disk;
+/// the current Zig installer consumes owned archive bytes.
+pub const max_vsix_bytes = 1024 * 1024 * 1024;
+
+pub fn downloadPackage(allocator: Allocator, io: std.Io, url: []const u8) ![]u8 {
+    return getAssetWithLimit(allocator, io, url, max_vsix_bytes);
+}
+
+fn getAssetWithLimit(allocator: Allocator, io: std.Io, url: []const u8, limit: ?usize) ![]u8 {
     var request = request_mod.RequestService.init(allocator, io);
     defer request.deinit();
-    var response = try request.request(.{ .url = url, .call_site = "extensionGalleryService.getAsset" });
-    defer response.deinit();
+    var response = try request.request(.{ .url = url, .call_site = "extensionGalleryService.getAsset", .response_body_limit = limit });
+    errdefer response.deinit();
     if (response.status_code != 200) return error.GalleryRequestFailed;
-    return allocator.dupe(u8, response.body.bytes);
+    // Transfer ownership instead of duplicating very large archives.
+    response.headers.deinit();
+    return response.body.bytes;
 }
 
 /// Date.parse boundary for the gallery's ISO 8601 timestamps. Fractions beyond
