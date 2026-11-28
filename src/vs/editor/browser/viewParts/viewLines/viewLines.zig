@@ -325,6 +325,8 @@ pub const ViewLines = struct {
     pub const LinePaintData = struct {
         flags: []u32,
         background: ?ui.Color = null,
+        base_background: ui.Color = .{ .r = 30, .g = 30, .b = 30 },
+        decorations: []const @import("../decorations/decorations.zig").LineDecoration = &.{},
         folded_ellipsis: bool = false,
         folded_ellipsis_style: ui.Style = .{},
         guides: []view_line.ViewLine.Guide = &.{},
@@ -371,6 +373,8 @@ pub const ViewLines = struct {
                 .top_cells = @as(isize, @intCast(options.top_row)) + @as(isize, @intFromFloat(self.context.view_layout.getVerticalOffsetForLineNumber(line_number, false))) - @as(isize, self.context.view_layout.getCurrentViewport().top),
                 .width_cells = options.width_cells,
                 .background = data.background,
+                .base_background = data.base_background,
+                .decorations = data.decorations,
                 .flags = data.flags,
                 .decoration_bits_fn = options.decoration_bits_fn,
                 .folded_ellipsis = data.folded_ellipsis,

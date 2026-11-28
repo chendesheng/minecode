@@ -2291,6 +2291,7 @@ pub const View = struct {
             .selected_flag = CellFlag.selected,
             .secondary_cursor_flag = CellFlag.secondary_cursor,
             .background_color = self.currentLineBackground(),
+            .base_background = themedColor(self.theme_colors, "editor.background", .{ 30, 30, 30 }),
             .ellipsis_style = .{ .color = color(continuation_color) },
         });
 
@@ -6266,6 +6267,40 @@ test "View: diff line backgrounds and filler rows composite over the dark theme"
     const themed_grid = view.surface.grid();
     try std.testing.expectEqual(ui.cell.packColor(color(.{ 0x12, 0x34, 0x56 })), themed_grid.bg[themed_grid.index(gutter, 0)]);
     try std.testing.expectEqual(ui.cell.packColor(color(.{ 0xab, 0xcd, 0xef })), themed_grid.bg[themed_grid.index(gutter, 1)]);
+}
+
+test "View: extension-authored translucent background preserves text and clears with range" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "abcd\nsecond", "test.go", 20, 4);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    try editor.setCursorPosition(Position.init(2, 1));
+    var options = ModelDecorationOptions.init("extension coverage", .NeverGrowsWhenTypingAtEdges);
+    options.className = "extension-coverage";
+    options.terminal_background = .{ .r = 64, .g = 128, .b = 128, .a = 0.5 };
+    const ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(1, 2, 1, 4), .options = &options }}, 60);
+    defer allocator.free(ids);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+    const grid = view.surface.grid();
+    const gutter = editor.gutterWidth();
+    const tint = ui.cell.packColor(color(.{ 47, 79, 79 }));
+    try std.testing.expectEqual(tint, grid.bg[grid.index(gutter + 1, 0)]);
+    try std.testing.expectEqual(tint, grid.bg[grid.index(gutter + 2, 0)]);
+    try std.testing.expectEqual(@as(u32, 0), grid.bg[grid.index(gutter + 3, 0)]);
+    const row = try grid.rowText(allocator, 0);
+    defer allocator.free(row);
+    try std.testing.expect(std.mem.indexOf(u8, row, "abcd") != null);
+    const removed = try editor.model.deltaDecorations(ids, &.{}, 60);
+    defer allocator.free(removed);
+    try view.renderAnsi(&out.writer);
+    const after = view.surface.grid();
+    try std.testing.expectEqual(@as(u32, 0), after.bg[after.index(gutter + 1, 0)]);
 }
 
 test "View: char-insert and char-delete inline classes paint cell backgrounds" {

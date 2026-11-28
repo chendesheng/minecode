@@ -384,6 +384,8 @@ pub const ViewLine = struct {
         width_cells: usize,
         height_cells: usize = 1,
         background: ?ui.Color = null,
+        base_background: ui.Color = .{ .r = 30, .g = 30, .b = 30 },
+        decorations: []const @import("../decorations/decorations.zig").LineDecoration = &.{},
         flags: []u32,
         decoration_bits_fn: ?*const fn (classes: []const u8) u32 = null,
         /// Upstream `inline-folded`: a collapsed region paints an ellipsis
@@ -428,6 +430,7 @@ pub const ViewLine = struct {
         line.clearChildren();
 
         const rendered = self.rendered_view_line orelse return line;
+        try paintDecorationBackgrounds(doc, line, options);
         try paintParts(doc, line, &rendered.input, &rendered.rendered, options, style_fn);
         return line;
     }
@@ -448,6 +451,7 @@ pub const ViewLine = struct {
         errdefer doc.destroy(line);
         try line.addClass(view_lines_css.Class.view_line);
         setPaintGeometry(line, options);
+        try paintDecorationBackgrounds(doc, line, options);
         try paintParts(doc, line, input, rendered, options, style_fn);
         return line;
     }
@@ -463,6 +467,40 @@ pub const ViewLine = struct {
             .overflow = .hidden,
             .background = options.background,
         });
+    }
+
+    // The browser's DecorationsOverlay inserts a background rectangle for
+    // each visible range. Terminal cells have no alpha; resolve the authored
+    // color against the line/editor background and paint it before text.
+    fn paintDecorationBackgrounds(doc: *ui.Document, line: *ui.Node, options: PaintOptions) !void {
+        for (options.decorations) |decoration| {
+            const background = decoration.background orelse continue;
+            if (background.a == 0) continue;
+            const range = decoration.cell_range orelse if (decoration.whole_line) @import("../decorations/decorations.zig").CellRange{ .start = 0, .end = options.width_cells } else continue;
+            const start = @min(range.start, options.width_cells);
+            const end = @min(range.end, options.width_cells);
+            if (start >= end) continue;
+            const base = options.background orelse options.base_background;
+            const alpha = std.math.clamp(background.a, 0, 1);
+            const node = try doc.createElement(.div);
+            node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(start) },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(end - start) },
+                .height = .{ .cells = 1 },
+                .background = .{
+                    .r = blendChannel(background.r, base.r, alpha),
+                    .g = blendChannel(background.g, base.g, alpha),
+                    .b = blendChannel(background.b, base.b, alpha),
+                },
+            });
+            _ = try line.appendChild(node);
+        }
+    }
+
+    fn blendChannel(foreground: u8, background: u8, alpha: f32) u8 {
+        return @intFromFloat(@round(@as(f32, @floatFromInt(foreground)) * alpha + @as(f32, @floatFromInt(background)) * (1 - alpha)));
     }
 
     fn paintParts(
@@ -711,6 +749,20 @@ fn paintKeyOf(options: ViewLine.PaintOptions) u64 {
         hasher.update(std.mem.asBytes(&guide.color));
     }
     hasher.update(&[_]u8{@intFromBool(options.folded_ellipsis)});
+    for (options.decorations) |decoration| {
+        if (decoration.background) |background| {
+            hasher.update(&.{ background.r, background.g, background.b });
+            hasher.update(std.mem.asBytes(&background.a));
+            hasher.update(&.{@intFromBool(decoration.whole_line)});
+            hasher.update(std.mem.asBytes(&options.width_cells));
+            if (decoration.cell_range) |range| {
+                hasher.update(std.mem.asBytes(&range.start));
+                hasher.update(std.mem.asBytes(&range.end));
+            }
+            const base = options.background orelse options.base_background;
+            hasher.update(&.{ base.r, base.g, base.b });
+        }
+    }
     return hasher.final();
 }
 

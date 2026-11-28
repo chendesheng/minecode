@@ -409,7 +409,14 @@ asynchronous requests. Refresh owns cancellable window work, flushes the real
 controller diffs, and publishes refreshing context and completion events.
 Results contain test/task messages and actual output;
 the Test Results panel displays task output and selected messages. Editor
-decorations, coverage and persistent results remain unported.
+decorations, native TestCoverage results and persistent results remain unported.
+The Go extension's separate legacy coverage command instead registers
+TextEditor decoration types; the window's CodeEditorService owns those
+registrations and tracks their current model ranges. The existing
+DecorationsOverlay projects authored background colors into view lines.
+The terminal supports RGB/RGBA/hex backgrounds and whole-line/range drawing;
+other decoration render options and multiple simultaneous mirrored editors
+remain gaps.
 
 The registered configuration defaults include the upstream editor model
 indentation and file-formatting properties used by language-server clients.
