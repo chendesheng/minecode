@@ -7794,6 +7794,43 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!tree.body_visible);
         }
 
+        test "Extensions: contributed panel tree mounts and follows panel visibility" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const ext = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/tree-view", .is_under_development = true }}, ".cache-ext/tree-panel-fixture", "host/dist");
+            const container_id = "workbench.view.extension.fixture-tree-panel";
+            defer ext.deinit();
+            const tree = ext.views_extension_point.?.getTreeView("fixture.panel") orelse return error.MissingTree;
+            try std.testing.expect(tree.provider == null and !tree.body_visible);
+            try std.testing.expect(!try wb.showActivityById(container_id));
+            try wb.commands.execute("fixture.panel.focus");
+            try std.testing.expect(tree.body_visible and wb.focus == .panel);
+            try std.testing.expectEqualStrings(container_id, wb.geometry().activePanelId());
+            const deadline = time_compat.milliTimestamp(io) + 8_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (tree.tree.count() == 1 and !tree.tree.hasPending()) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqualStrings("Panel row", tree.tree.renderedItem(0).?.data.label);
+            const container = wb.panel_part.getViewPaneContainer(container_id) orelse return error.MissingContainer;
+            var grid = try ui.CellGrid.init(a, 32, 8);
+            defer grid.deinit();
+            try container.render(&grid, .{ .x = 0, .y = 0, .w = 32, .h = 8 }, true, null);
+            const row = try grid.rowText(a, 0);
+            defer a.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "Panel row") != null);
+            try std.testing.expect(try wb.openPanelContainer(@import("../../contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID));
+            try std.testing.expect(!tree.body_visible);
+            try wb.commands.execute("fixture.panel.focus");
+            try std.testing.expect(tree.body_visible);
+        }
+
         test "Extensions: quick input accepts, validates, persists and cancels through the Node host" {
             if (!build_options.e2e) return error.SkipZigTest;
             const a = std.testing.allocator;

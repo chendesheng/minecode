@@ -340,6 +340,9 @@ on scroll; publisher, install counts, ratings, channel and update metadata
 appear in list rows and the editor. The extension icon remains unchanged when
 a pre-release bookmark is shown.
 
+Manifest-contributed tree views can appear in their own sidebar activity or
+panel tab and receive normal focus/visibility events.
+
 Extensions can request non-debug adapter launches (including Java Test JUnit
 runs) through the real Node host. Interactive debugger views and breakpoint
 controls are not available.

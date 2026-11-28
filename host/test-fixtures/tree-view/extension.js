@@ -20,12 +20,19 @@ exports.activate = context => {
         },
         getParent: element => element === 'child' ? 'parent' : undefined,
     };
+    const panel = vscode.window.createTreeView('fixture.panel', {
+        treeDataProvider: {
+            getChildren: async () => ['panel-row'],
+            getTreeItem: element => new vscode.TreeItem(element === 'panel-row' ? 'Panel row' : element),
+        },
+    });
+    panel.onDidChangeVisibility(event => events.push('panel-visible:' + event.visible));
     const view = vscode.window.createTreeView('fixture.tree', { treeDataProvider: provider, showCollapseAll: true });
     view.message = 'Fixture tree message';
     view.onDidChangeVisibility(event => events.push('visible:' + event.visible));
     view.onDidExpandElement(event => events.push('expanded:' + event.element));
     view.onDidChangeSelection(event => events.push('selection:' + event.selection.join(',')));
-    context.subscriptions.push(changed, view,
+    context.subscriptions.push(changed, view, panel,
         vscode.commands.registerCommand('fixture.tree.open', element => events.push('open:' + element)),
         vscode.commands.registerCommand('fixture.tree.events', () => events.join('|')),
         vscode.commands.registerCommand('fixture.tree.reveal', async () => {

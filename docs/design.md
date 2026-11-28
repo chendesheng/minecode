@@ -605,6 +605,15 @@ and policy integration, and dynamic declarative registration remain portable
 gaps. See [Extensions UI and host architecture](extensions.md#current-extensions-ui-port)
 and [usage](usage.md#extensions-side-panel) for specifics.
 
+## Contributed panel trees
+
+Custom tree containers declared in the activity bar or panel use the same
+registered ViewPaneContainer, descriptor model and visibility events.
+PanelPart owns its mounted containers and passes focus/visibility to them;
+the terminal renderer and input dispatcher resolve the active registered
+container. Webview and secondary-sidebar contributions, moving custom
+pane factories across locations and browser-only drag/drop remain unported.
+
 ## Extension-originated Run Without Debugging
 
 The window owns DebugService and its live DebugSessions. MainThreadDebugService

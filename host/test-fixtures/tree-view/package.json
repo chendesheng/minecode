@@ -4,13 +4,15 @@
   "version": "1.0.0",
   "engines": { "vscode": "^1.100.0" },
   "main": "./extension.js",
-  "activationEvents": ["onView:fixture.tree"],
+  "activationEvents": ["onView:fixture.tree", "onView:fixture.panel"],
   "contributes": {
     "viewsContainers": {
-      "activitybar": [{ "id": "fixture-tree", "title": "Fixture Tree", "icon": "$(list-tree)" }]
+      "activitybar": [{ "id": "fixture-tree", "title": "Fixture Tree", "icon": "$(list-tree)" }],
+      "panel": [{ "id": "fixture-tree-panel", "title": "Fixture Tree Panel", "icon": "$(list-tree)" }]
     },
     "views": {
-      "fixture-tree": [{ "id": "fixture.tree", "name": "Fixture Items" }]
+      "fixture-tree": [{ "id": "fixture.tree", "name": "Fixture Items" }],
+      "fixture-tree-panel": [{ "id": "fixture.panel", "name": "Fixture Panel Items" }]
     }
   }
 }
