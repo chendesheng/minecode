@@ -605,6 +605,20 @@ and policy integration, and dynamic declarative registration remain portable
 gaps. See [Extensions UI and host architecture](extensions.md#current-extensions-ui-port)
 and [usage](usage.md#extensions-side-panel) for specifics.
 
+## Extension-originated Run Without Debugging
+
+The window owns DebugService and its live DebugSessions. MainThreadDebugService
+registers extension configuration providers and adapter factories, resolves the
+configuration, and uses the pinned extension host to create the real adapter.
+DAP initialization, launch/attach, configuration completion, custom events,
+reverse terminal requests and disconnect are delivered by the adapter stream.
+The extension host receives started/active/terminated session notifications;
+the Java Test runner exercises this path for a real JUnit run. Session state
+and outstanding startup work are disposed with the owning host. Only explicit
+non-debug launches are accepted. The debugger UI, breakpoint/variable model,
+interactive stepping, custom debug adapter requests and launch configuration
+selection are not yet ported.
+
 ## Build, packaging, and CI
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same native build,

@@ -866,6 +866,7 @@ comptime {
     _ = @import("./vs/platform/request/test/node/requestService.test.zig");
 }
 comptime {
+    _ = @import("./vs/workbench/contrib/debug/test/browser/debugSession.test.zig");
     _ = @import("./vs/workbench/contrib/testing/common/testId.zig");
     _ = @import("./vs/workbench/contrib/testing/common/testTypes.zig");
     _ = @import("./vs/workbench/contrib/testing/common/mainThreadTestCollection.zig");

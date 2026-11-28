@@ -178,6 +178,7 @@ pub const Extensions = struct {
     views_extension_point: ?ViewsExtensionPoint = null,
     tree_views_actor: ?MainThreadTreeViews = null,
     terminal_actor: ?MainThreadTerminalService = null,
+    debug_actor: ?@import("mainThreadDebugService.zig").MainThreadDebugService = null,
     testing_actor: ?@import("mainThreadTesting.zig").MainThreadTesting = null,
     scm_actor: ?@import("mainThreadSCM.zig").MainThreadSCM = null,
     document_content_actor: ?MainThreadDocumentContentProviders = null,
@@ -468,6 +469,8 @@ pub const Extensions = struct {
                 try profiles.declare(description.identifier, id, title);
             }
         }
+        self.debug_actor = .{ .allocator = allocator, .window = services.window, .service = services.debug_service, .host = .{ .context = self, .request = debugRequest, .notify = debugNotify, .activate = activateTaskType } };
+        errdefer self.debug_actor.?.deinit();
         self.testing_actor = .{ .allocator = allocator, .window = services.window, .service = services.testing_service, .host = .{ .context = self, .run = runControllerTests, .notify = testingNotify } };
         errdefer self.testing_actor.?.deinit();
         try self.testing_actor.?.attach();
@@ -512,6 +515,7 @@ pub const Extensions = struct {
         if (self.views_extension_point) |*point| point.deinit();
         if (self.terminal_actor) |*actor| actor.deinit();
         if (self.testing_actor) |*actor| actor.deinit();
+        if (self.debug_actor) |*actor| actor.deinit();
         if (self.scm_actor) |*actor| actor.deinit();
         if (self.document_content_actor) |*actor| actor.deinit();
         if (self.bulk_edit_actor) |*actor| actor.deinit();
@@ -711,6 +715,8 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeEditorTabs });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadSCM)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeSCM });
+            } else if (nid == @backingInt(protocol.MainContext.MainThreadDebugService)) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDebug });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadTesting)) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTesting });
             } else if (nid == @backingInt(protocol.MainContext.MainThreadTask)) {
@@ -1122,6 +1128,22 @@ pub const Extensions = struct {
     fn invokeSCM(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
         if (self.scm_actor) |*actor| return actor.invoke(method, args, arena);
+        return error.ExtensionHostUnavailable;
+    }
+
+    fn debugRequest(context: *anyopaque, arena: Allocator, method: []const u8, args: []const rpc.Arg, after_token: bool) !std.json.Value {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostDebugService), method, args, if (after_token) .None else null, 60_000);
+    }
+
+    fn debugNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostDebugService), method, args);
+    }
+
+    fn invokeDebug(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.debug_actor) |*actor| return actor.invoke(method, args, arena);
         return error.ExtensionHostUnavailable;
     }
 
