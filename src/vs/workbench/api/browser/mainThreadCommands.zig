@@ -11,7 +11,9 @@ const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
 const manager = @import("../../services/extensions/common/extensionHostManager.zig");
 
-const actions = @import("../../../platform/actions/common/actions.zig");
+const menus_extension_point = @import("../../services/actions/common/menusExtensionPoint.zig");
+const Window = @import("../../../base/common/windowDispatch.zig").Queue;
+const proxyIdentifier = @import("../../services/extensions/common/proxyIdentifier.zig");
 const keys = @import("../../../platform/contextkey/common/contextkey.zig");
 const CommandRegistry = @import("../../browser/commands.zig").CommandRegistry;
 
@@ -19,7 +21,6 @@ const ContributedCommand = struct {
     host: *manager.HostManager,
     id: []const u8,
     arena: std.heap.ArenaAllocator,
-    enablement: ?*const keys.Expr = null,
 
     fn run(context: *anyopaque) !void {
         const self: *@This() = @ptrCast(@alignCast(context));
@@ -52,6 +53,9 @@ pub const MainThreadCommands = struct {
     registry: *CommandRegistry,
     extensions: []const manager.ExtensionDescription,
     registrations: std.StringHashMap(?*ContributedCommand),
+    declarations: ?menus_extension_point.CommandsExtensionPoint = null,
+    window: ?*Window = null,
+    activations: std.Io.Group = .init,
 
     pub fn init(
         allocator: Allocator,
@@ -73,6 +77,8 @@ pub const MainThreadCommands = struct {
     }
 
     pub fn deinit(self: *MainThreadCommands) void {
+        if (self.window) |window| self.activations.cancel(window.io);
+        if (self.declarations) |*declarations| declarations.deinit();
         var iterator = self.registrations.iterator();
         while (iterator.next()) |entry| {
             self.disposeCommand(entry.value_ptr.*);
@@ -80,6 +86,95 @@ pub const MainThreadCommands = struct {
         }
         self.registrations.deinit();
     }
+
+    /// The manifest contributes commands before the executable host has
+    /// activated. Runtime registrations below remain a separate lifecycle.
+    pub fn attachDeclarations(self: *MainThreadCommands, window: ?*Window) !void {
+        self.window = window;
+        self.declarations = .init(self.allocator, self.registry, .{ .context = self, .execute = executeDeclared });
+        errdefer {
+            self.declarations.?.deinit();
+            self.declarations = null;
+        }
+        try self.syncDeclarations(self.extensions);
+    }
+
+    pub fn syncDeclarations(self: *MainThreadCommands, extensions: []const manager.ExtensionDescription) !void {
+        self.extensions = extensions;
+        if (self.declarations) |*declarations| try declarations.reconcile(extensions);
+    }
+
+    fn executeDeclared(context: *anyopaque, id: []const u8, values: []const std.json.Value) !void {
+        const self: *MainThreadCommands = @ptrCast(@alignCast(context));
+        if (self.registrations.contains(id)) return self.host.executeContributedCommand(id, values);
+        const window = self.window orelse return error.ExtensionHostUnavailable;
+        const request = try ActivationRequest.create(self, id, values, false);
+        errdefer request.destroy();
+        try self.activations.concurrent(window.io, ActivationRequest.run, .{ request, null, 0 });
+    }
+
+    const ActivationRequest = struct {
+        owner: *MainThreadCommands,
+        arena: std.heap.ArenaAllocator,
+        id: []const u8,
+        args: []std.json.Value,
+        retry_after_activation: bool,
+
+        fn create(owner: *MainThreadCommands, id: []const u8, values: []const std.json.Value, retry: bool) !*ActivationRequest {
+            const request = try owner.allocator.create(ActivationRequest);
+            errdefer owner.allocator.destroy(request);
+            request.* = .{ .owner = owner, .arena = .init(owner.allocator), .id = undefined, .args = undefined, .retry_after_activation = retry };
+            errdefer request.arena.deinit();
+            const a = request.arena.allocator();
+            request.id = try a.dupe(u8, id);
+            request.args = try a.alloc(std.json.Value, values.len);
+            for (values, request.args) |value, *target| target.* = try rpc.cloneJsonValue(a, value);
+            return request;
+        }
+
+        fn destroy(self: *ActivationRequest) void {
+            const allocator = self.owner.allocator;
+            self.arena.deinit();
+            allocator.destroy(self);
+        }
+
+        fn start(context: *anyopaque, channel: *rpc.RpcProtocol, id: u32) void {
+            const self: *ActivationRequest = @ptrCast(@alignCast(context));
+            self.owner.activations.concurrent(self.owner.window.?.io, run, .{ self, channel, id }) catch |err| {
+                channel.sendReply(id, .{ .err = .{ .name = @errorName(err), .message = @errorName(err) } });
+                self.destroy();
+            };
+        }
+
+        fn run(self: *ActivationRequest, channel: ?*rpc.RpcProtocol, request_id: u32) void {
+            defer self.destroy();
+            const value = self.activateAndExecute() catch |err| {
+                if (channel) |reply_channel| {
+                    const message = if (err == error.RetryContributedCommand) "$executeCommand:retry" else @errorName(err);
+                    reply_channel.sendReply(request_id, .{ .err = .{ .name = "Error", .message = message } });
+                } else if (err != error.Canceled) std.log.scoped(.extension_commands).warn("Command {s} failed: {s}", .{ self.id, @errorName(err) });
+                return;
+            };
+            if (channel) |reply_channel| reply_channel.sendReply(request_id, .{ .json = value });
+        }
+
+        fn activateAndExecute(self: *ActivationRequest) !std.json.Value {
+            const actor = self.owner;
+            const a = self.arena.allocator();
+            if (!actor.registrations.contains(self.id)) {
+                const event = try std.fmt.allocPrint(a, "onCommand:{s}", .{self.id});
+                const extension_service = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService);
+                _ = try actor.host.requestAwait(actor.window.?, a, extension_service, "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }, null, std.math.maxInt(u32));
+            }
+            // Upstream ExtHostCommands retries locally after activating a
+            // command with arguments; this preserves original JS objects.
+            if (self.retry_after_activation) return error.RetryContributedCommand;
+            const call_args = try a.alloc(rpc.Arg, self.args.len + 1);
+            call_args[0] = .{ .json = .{ .string = self.id } };
+            for (self.args, call_args[1..]) |value, *arg| arg.* = .{ .json = value };
+            return actor.host.requestAwait(actor.window.?, a, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", call_args, null, std.math.maxInt(u32));
+        }
+    };
 
     fn disposeCommand(self: *MainThreadCommands, value: ?*ContributedCommand) void {
         const cmd = value orelse return;
@@ -90,59 +185,10 @@ pub const MainThreadCommands = struct {
         self.allocator.destroy(cmd);
     }
 
-    fn registerContributed(self: *MainThreadCommands, id: []const u8) !?*ContributedCommand {
+    fn registerRuntime(self: *MainThreadCommands, id: []const u8) !?*ContributedCommand {
         if (self.registry.get(id) != null) return null;
-        for (self.extensions) |extension| {
-            const points = extension.manifest.object.get("contributes") orelse continue;
-            if (points != .object) continue;
-            const commands = points.object.get("commands") orelse continue;
-            if (commands != .array) continue;
-            for (commands.array.items) |item| {
-                if (item != .object) continue;
-                const command = item.object.get("command") orelse continue;
-                if (command != .string or !std.mem.eql(u8, command.string, id)) continue;
-                const title = item.object.get("title") orelse continue;
-                if (title != .string) continue;
-                const binding = try self.allocator.create(ContributedCommand);
-                errdefer self.allocator.destroy(binding);
-                binding.* = .{ .host = self.host, .id = id, .arena = .init(self.allocator) };
-                errdefer binding.arena.deinit();
-                var valid = true;
-                if (item.object.get("enablement")) |rule| {
-                    if (rule == .string) {
-                        var parser = keys.Parser.init(binding.arena.allocator(), .{});
-                        defer parser.deinit();
-                        binding.enablement = try parser.parse(try binding.arena.allocator().dupe(u8, rule.string));
-                        valid = binding.enablement != null;
-                    }
-                }
-                const category = item.object.get("category");
-                const a = binding.arena.allocator();
-                const palette = try paletteCondition(a, points.object, id);
-                errdefer self.registry.unregister(id);
-                try self.registry.registerCommand(.{ .id = id, .context = binding, .run = ContributedCommand.run, .run_with_argument = ContributedCommand.runWithArgument }, .{
-                    .id = id,
-                    .title = try a.dupe(u8, title.string),
-                    .category = if (category != null and category.? == .string) try a.dupe(u8, category.?.string) else "",
-                    .precondition = binding.enablement,
-                }, .{ .show_in_palette = valid and palette.valid });
-                // The command palette consumes the same context-key
-                // expressions as other menu registrations. Conditional rows
-                // remain registered and become visible on context changes.
-                if (palette.when) |when| {
-                    if (self.registry.menus.getMenuItemPtr(actions.menu_ids.CommandPalette, id)) |menu| {
-                        menu.when = when;
-                        if (self.registry.registrations.getPtr(id)) |registration| {
-                            if (registration.palette_registration) |*tracked| tracked.when = when;
-                        }
-                        self.registry.menus.on_did_change.fire(.{ .menu = actions.menu_ids.CommandPalette }) catch {};
-                    }
-                }
-                return binding;
-            }
-        }
-        // Commands registered at runtime (including converted CodeLens
-        // commands) are executable even without a manifest palette entry.
+        // Commands registered at runtime without a declaration (for example
+        // converted CodeLens commands) still execute but have no palette row.
         const binding = try self.allocator.create(ContributedCommand);
         errdefer self.allocator.destroy(binding);
         binding.* = .{ .host = self.host, .id = id, .arena = .init(self.allocator) };
@@ -163,7 +209,7 @@ pub const MainThreadCommands = struct {
                 const owned = try self.allocator.dupe(u8, id);
                 errdefer self.allocator.free(owned);
                 try self.registrations.ensureUnusedCapacity(1);
-                self.registrations.putAssumeCapacity(owned, try self.registerContributed(owned));
+                self.registrations.putAssumeCapacity(owned, try self.registerRuntime(owned));
             }
             return .empty;
         }
@@ -184,7 +230,19 @@ pub const MainThreadCommands = struct {
         }
         if (std.mem.eql(u8, method, "$executeCommand")) {
             const id = stringArg(args, 0) orelse return error.InvalidArguments;
-            const command_args = if (args.len > 1 and args[1] == .json) args[1].json else std.json.Value{ .array = std.json.Array.init(arena) };
+            const command_args = if (args.len > 1) args[1].jsonValue() orelse .null else .null;
+            if (self.window != null) {
+                const declared = if (self.declarations) |*point| point.declarations.contains(id) else false;
+                const runtime = if (self.registrations.get(id)) |binding| binding != null else false;
+                if (declared or runtime) {
+                    const values = if (command_args == .array) command_args.array.items else &.{};
+                    const registered = self.registrations.contains(id);
+                    const retry = !registered and values.len > 0 and args.len > 2 and args[2] == .json and args[2].json == .bool and args[2].json.bool;
+                    if (args.len > 1 and args[1] == .json_buffers and !retry) return error.UnsupportedCommandBuffers;
+                    const request = try ActivationRequest.create(self, id, if (retry) &.{} else values, retry);
+                    return .{ .deferred = .{ .context = request, .start = ActivationRequest.start } };
+                }
+            }
             const result = self.command_host.execute(self.command_host.context, id, command_args, arena) catch return error.RequestFailed;
             if (result) |value| return .{ .json = value };
             return .empty;
@@ -237,6 +295,9 @@ test "MainThreadCommands: tracks registrations and dispatches" {
     defer description.deinit(allocator);
     var actor = try MainThreadCommands.init(allocator, undefined, .{ .context = undefined, .execute = Fake.execute }, &registry, &.{description}, null);
     defer actor.deinit();
+    try actor.attachDeclarations(null);
+    try std.testing.expectEqualStrings("Fixture Echo", registry.getRegistration("echo").?.descriptor.title);
+    try std.testing.expect(!actor.registrations.contains("echo"));
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
@@ -245,7 +306,9 @@ test "MainThreadCommands: tracks registrations and dispatches" {
     try std.testing.expectEqualStrings("Fixture Echo", registry.getRegistration("echo").?.descriptor.title);
     const commands = try actor.invoke("$getCommands", &.{}, arena.allocator());
     try std.testing.expect(commands == .json);
-    try std.testing.expectEqual(@as(usize, 1), commands.json.array.items.len);
+    try std.testing.expect(for (commands.json.array.items) |command| {
+        if (command == .string and std.mem.eql(u8, command.string, "echo")) break true;
+    } else false);
 
     var execute_args = [_]rpc.Arg{
         .{ .json = .{ .string = "echo" } },
@@ -256,57 +319,6 @@ test "MainThreadCommands: tracks registrations and dispatches" {
     try std.testing.expectEqualStrings("echo", reply.json.string);
 
     try std.testing.expectEqual(rpc.HandlerReply.empty, try actor.invoke("$unregisterCommand", &register, arena.allocator()));
-    try std.testing.expect(registry.get("echo") == null);
-}
-
-const PaletteCondition = struct { valid: bool = true, when: ?*const keys.Expr = null };
-
-fn paletteCondition(a: Allocator, points: std.json.ObjectMap, id: []const u8) !PaletteCondition {
-    const menus = points.get("menus") orelse return .{};
-    if (menus != .object) return .{};
-    const palette = menus.object.get("commandPalette") orelse return .{};
-    if (palette != .array) return .{};
-    var expressions: std.ArrayList(*const keys.Expr) = .empty;
-    var found = false;
-    for (palette.array.items) |entry| {
-        if (entry != .object) continue;
-        const command = entry.object.get("command") orelse continue;
-        if (command != .string or !std.mem.eql(u8, command.string, id)) continue;
-        found = true;
-        const when = entry.object.get("when") orelse return .{};
-        if (when != .string) continue;
-        var parser = keys.Parser.init(a, .{});
-        defer parser.deinit();
-        const expression = parser.parse(try a.dupe(u8, when.string)) catch null;
-        if (expression) |valid| try expressions.append(a, valid);
-    }
-    if (!found) return .{};
-    if (expressions.items.len == 0) return .{ .valid = false };
-    if (expressions.items.len == 1) return .{ .when = expressions.items[0] };
-    const combined = try a.create(keys.Expr);
-    combined.* = .{ .Or = try expressions.toOwnedSlice(a) };
-    return .{ .when = combined };
-}
-
-test "MainThreadCommands: command palette conditions evaluate and multiple clauses are alternatives" {
-    const a = std.testing.allocator;
-    var arena = std.heap.ArenaAllocator.init(a);
-    defer arena.deinit();
-    const scratch = arena.allocator();
-    const points = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"menus\":{\"commandPalette\":[{\"command\":\"fixture\",\"when\":\"shellExecutionSupported && !virtualWorkspace\"},{\"command\":\"fixture\",\"when\":\"fixtureOverride\"}]}}", .{});
-    const condition = try paletteCondition(scratch, points.object, "fixture");
-    try std.testing.expect(condition.valid and condition.when != null);
-    var context = keys.ContextKeyService.init(a);
-    defer context.deinit();
-    const service = context.interface();
-    const shell = try service.createKey("shellExecutionSupported", .{ .boolean = false });
-    defer shell.dispose();
-    const override = try service.createKey("fixtureOverride", .{ .boolean = false });
-    defer override.dispose();
-    try std.testing.expect(!service.contextMatchesRules(condition.when));
-    shell.set(.{ .boolean = true });
-    try std.testing.expect(service.contextMatchesRules(condition.when));
-    shell.set(.{ .boolean = false });
-    override.set(.{ .boolean = true });
-    try std.testing.expect(service.contextMatchesRules(condition.when));
+    try std.testing.expect(registry.get("echo") != null);
+    try std.testing.expect(!actor.registrations.contains("echo"));
 }
