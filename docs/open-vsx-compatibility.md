@@ -348,6 +348,7 @@ through the workbench harness, not mock extensions or language servers.
 | Package | Version | Scenario passed |
 | --- | --- | --- |
 | Python | 2026.10.0 | Actual Python extension with its Python Environments companion enabled discovers a disposable unittest class through its test controller. The user-facing Testing Explorer Run All action runs the real Python unittest process and reports one pass and one failure. Interpreter selection and pytest remain unverified. Pylance is unavailable; the installed optional debugpy package reports an unauthorized debug-specific proposal when activated. |
+| Python Environments | 1.44.0 | Enabled together with Python 2026.10.0 in the real unittest workspace. Both contributed providers register; the environment-manager focus command opens the Python activity and Python Projects and Environment Managers receive nonempty trees from the genuine extension. Creation, switching, package management and terminal activation remain unverified. |
 | MagicPython | 1.1.1 | Installed user grammar overrides the built-in definition; decorated Python scope tokenization and Python file association. |
 | Python Snippets | 3.3.18 | Actual `swap` completion, snippet insertion, mirrored placeholder editing and cancellation. |
 | Prettier | 12.4.0 | Real pinned Node extension host activates and formats an unformatted non-ASCII JavaScript document through the editor formatter. |
