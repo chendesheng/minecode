@@ -1510,6 +1510,7 @@ pub const TerminalWorkbench = struct {
         self.view_descriptor_service = ViewDescriptorService.init(self.allocator, &self.view_containers_registry);
         errdefer self.view_descriptor_service.deinit();
         self.window_views = ViewsService.init(self.allocator, &self.view_descriptor_service, &self.sidebar_part);
+        self.window_views.activity_bar = &self.activity_bar_part;
         errdefer self.window_views.deinit();
         self.view_descriptor_service.views_registry = &self.views_registry;
         try self.view_descriptor_service.attach();

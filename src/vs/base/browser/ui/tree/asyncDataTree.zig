@@ -749,7 +749,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 try self.tree.setChildren(node, elements.items);
             }
             if (selected) |value| {
-                if (value.element != null and self.tree.has(value)) self.tree.setSelectionElement(value);
+                if (self.tree.has(value) and value.element != null) self.tree.setSelectionElement(value);
             }
         }
 
