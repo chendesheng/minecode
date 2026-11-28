@@ -847,6 +847,15 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
                     if (id == .string) try appendActivation(&events, "onAuthenticationRequest:", id.string);
                 };
             }
+            if (points.object.get("terminal")) |terminal| {
+                if (terminal == .object) if (terminal.object.get("profiles")) |profiles| {
+                    if (profiles == .array) for (profiles.array.items) |profile| {
+                        if (profile != .object) continue;
+                        const id = profile.object.get("id") orelse continue;
+                        if (id == .string) try appendActivation(&events, "onTerminalProfile:", id.string);
+                    };
+                };
+            }
             if (points.object.get("commands")) |commands| {
                 if (commands == .array) for (commands.array.items) |command| {
                     if (command != .object) continue;
@@ -879,4 +888,14 @@ test "activation events include implicit commands without eager activation" {
         if (std.mem.eql(u8, event, "onCommand:editor.emmet.action.wrapWithAbbreviation")) command = true;
     }
     try std.testing.expect(language and command);
+}
+
+test "activation events include implicit terminal profiles" {
+    const a = std.testing.allocator;
+    var description = try readExtensionDescription(a, std.testing.io, "host/test-fixtures/terminal-api");
+    defer description.deinit(a);
+    for (description.activation_events) |event| {
+        if (std.mem.eql(u8, event, "onTerminalProfile:fixture.profile")) return;
+    }
+    return error.MissingTerminalProfileActivation;
 }

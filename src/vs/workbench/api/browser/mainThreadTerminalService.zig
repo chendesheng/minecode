@@ -83,6 +83,7 @@ pub const MainThreadTerminalService = struct {
     }
 
     pub fn deinit(self: *MainThreadTerminalService) void {
+        self.service.profile_service.detach();
         // An extension process cannot outlive its Node host. Dispose it
         // before releasing the callback context; native terminals survive.
         while (true) {
@@ -140,6 +141,16 @@ pub const MainThreadTerminalService = struct {
     }
 
     pub fn invoke(self: *MainThreadTerminalService, method: []const u8, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
+        if (eq(method, "$registerProfileProvider")) {
+            const id = string(arg(args, 0)) orelse return error.InvalidArguments;
+            const extension_id = string(arg(args, 1)) orelse return error.InvalidArguments;
+            try self.service.profile_service.registerProvider(extension_id, id);
+            return .empty;
+        }
+        if (eq(method, "$unregisterProfileProvider")) {
+            self.service.profile_service.unregisterProvider(string(arg(args, 0)) orelse return error.InvalidArguments);
+            return .empty;
+        }
         if (eq(method, "$registerProcessSupport")) {
             self.process_support_registered = boolean(arg(args, 0)) orelse false;
             return .empty;

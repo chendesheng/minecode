@@ -70,6 +70,7 @@ pub const TerminalService = struct {
     editor: TerminalEditorService,
     background: std.array_list.Managed(*TerminalInstance),
     environment_collections: EnvironmentVariableService,
+    profile_service: @import("terminalProfileService.zig").TerminalProfileService,
     on_did_create_instance: Emitter(*TerminalInstance),
     next_id: usize = 1,
 
@@ -96,6 +97,7 @@ pub const TerminalService = struct {
             .editor = TerminalEditorService.init(allocator),
             .background = .init(allocator),
             .environment_collections = .init(allocator),
+            .profile_service = .init(allocator, options.window),
             .on_did_create_instance = .init(allocator),
         };
         return self;
@@ -108,6 +110,7 @@ pub const TerminalService = struct {
         }
         for (self.background.items) |instance| instance.deinit();
         self.background.deinit();
+        self.profile_service.deinit();
         self.environment_collections.deinit();
         self.on_did_create_instance.deinit();
         self.group.deinit();

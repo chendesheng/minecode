@@ -2,6 +2,15 @@ const vscode = require('vscode');
 const windows = process.platform === 'win32';
 
 exports.activate = context => {
+    context.subscriptions.push(vscode.window.registerTerminalProfileProvider('fixture.profile', {
+        provideTerminalProfile() {
+            return new vscode.TerminalProfile({
+                name: 'Fixture contributed profile',
+                shellPath: windows ? (process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe') : '/bin/sh',
+                shellArgs: windows ? ['/d', '/q'] : []
+            });
+        }
+    }));
     context.subscriptions.push(vscode.commands.registerCommand('fixture.terminal.storeCollection', () => {
         context.environmentVariableCollection.replace('MINECODE_TERMINAL_RESTART', 'retained');
         return true;
