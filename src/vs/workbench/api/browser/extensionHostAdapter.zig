@@ -4430,6 +4430,129 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyCSharpProjectCommands, &.{}, prepareCSharpProjectWorkspace);
         }
 
+        fn prepareCSharpTestWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "--ignore-failed-sources" });
+        }
+
+        fn verifyCSharpTestCommand(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            try expectCSharpHover(wb, try csharpPosition(model, 6, "Assert"), "Assert");
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const helper_path = try std.fs.path.join(arena.allocator(), &.{ wb.workspaceFolderPath().?, "Helper.cs" });
+            try wb.openPath(helper_path);
+            const helper = wb.activeTab().?.editor;
+            try helper.setCursorPosition(Position.init(helper.model.getLineCount(), 1));
+            try helper.insertText("// saved by extension\n");
+            try wb.openPath(editor.path);
+            try editor.setCursorPosition(Position.init(model.getLineCount(), 1));
+            try editor.insertText("// saved by extension\n");
+            try std.testing.expect(editor.isDirty() and helper.isDirty());
+            for ([_]struct { line: usize, symbol: []const u8, passed: i64, failed: i64 }{
+                .{ .line = 6, .symbol = "Passing", .passed = 1, .failed = 0 },
+                .{ .line = 8, .symbol = "Failing", .passed = 0, .failed = 1 },
+            }) |test_case| {
+                try editor.setCursorPosition(try csharpPosition(model, test_case.line, test_case.symbol));
+                // Deliver the cursor change through the normal event queue
+                // before invoking the extension's selection-based command.
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                var command: ExtensionCommandProbe = .{ .allocator = arena.allocator() };
+                const selection_request = try command.start(host, wb, "fixture.activeSelection");
+                defer if (!command.done) host.host.rpc.cancel(selection_request);
+                try command.wait(wb, 5_000);
+                if (command.result != .object) return error.CSharpSelectionMissing;
+                const active_line = command.result.object.get("line") orelse return error.CSharpSelectionMissing;
+                const active_uri = command.result.object.get("uri") orelse return error.CSharpSelectionMissing;
+                if (active_line != .integer or active_line.integer != @as(i64, @intCast(test_case.line - 1))) {
+                    std.log.warn("C# selection mismatch: native line {d}, Node line {any}, URI {any}", .{ editor.modelCursorPosition().lineNumber, active_line, active_uri });
+                    return error.CSharpSelectionMismatch;
+                }
+                const request = try command.start(host, wb, "dotnet.test.runTestsInContext");
+                defer if (!command.done) host.host.rpc.cancel(request);
+                try command.wait(wb, 120_000);
+                if (command.result != .object) {
+                    for (host.services.output_service.channels.items) |channel| {
+                        if (std.ascii.findIgnoreCase(channel.descriptor.id, "muhammad-sammy.csharp") == null) continue;
+                        channel.model.update(.Append, null) catch continue;
+                        const content = channel.model.content;
+                        if (content.len > 0) std.log.warn("C# test output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 16384..] });
+                    }
+                    return error.CSharpTestResultMissing;
+                }
+                try std.testing.expect(!editor.isDirty() and !helper.isDirty());
+                for ([_][]const u8{ editor.path, helper_path }) |path| {
+                    const contents = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, arena.allocator(), .limited(64 * 1024));
+                    try std.testing.expect(std.mem.indexOf(u8, contents, "// saved by extension") != null);
+                }
+                const passed = command.result.object.get("testsPassed") orelse return error.CSharpTestResultMissing;
+                const failed = command.result.object.get("testsFailed") orelse return error.CSharpTestResultMissing;
+                try std.testing.expect(passed == .integer and failed == .integer);
+                if (test_case.passed != passed.integer or test_case.failed != failed.integer) {
+                    std.log.warn("C# {s} test results: passed {d}, failed {d}", .{ test_case.symbol, passed.integer, failed.integer });
+                    for (host.services.output_service.channels.items) |channel| {
+                        if (std.ascii.findIgnoreCase(channel.descriptor.id, "Test Log") == null) continue;
+                        channel.model.update(.Append, null) catch continue;
+                        std.log.warn("C# test log: {s}", .{channel.model.content});
+                    }
+                }
+                try std.testing.expectEqual(test_case.passed, passed.integer);
+                try std.testing.expectEqual(test_case.failed, failed.integer);
+            }
+        }
+
+        test "Gallery workflow: C# extension runs real xUnit tests at the editor cursor" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "ProbeTests.cs", "using Xunit;\n\npublic class ProbeTests\n{\n    [Fact]\n    public void Passing() => Assert.Equal(2, 1 + 1);\n    [Fact]\n    public void Failing() => Assert.Equal(2, 1 + 2);\n}\n", null, "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
+                .{ .path = "Helper.cs", .contents = "public static class Helper { }\n" },
+                .{ .path = "ProbeTests.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\"/><PackageReference Include=\"xunit\" Version=\"2.9.3\"/><PackageReference Include=\"xunit.runner.visualstudio\" Version=\"2.8.2\"/></ItemGroup></Project>\n" },
+                .{ .path = "global.json", .contents = "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}" },
+            }, verifyCSharpTestCommand, &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, prepareCSharpTestWorkspace);
+        }
+
+        fn verifyCSharpTestCaller(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const a = std.testing.allocator;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            try expectCSharpHover(wb, try csharpPosition(model, 7, "TranscriptOutput"), "TranscriptOutput");
+            // A large workspace can publish hover before design-time MSBuild
+            // finishes loading the referenced projects. Wait for cross-file
+            // symbol resolution, not just the registered provider.
+            const deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                if (wb.activeTab().?.editor != editor) try wb.openPath(editor.path);
+                try editor.setCursorPosition(try csharpPosition(model, 7, "TranscriptOutput"));
+                try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+                try waitNavigation(wb);
+                const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
+                defer a.free(key);
+                if (std.mem.endsWith(u8, key, "/TranscriptOutput.cs")) return;
+                if (wb.quick_access.isOpen()) wb.quick_access.inputService().hide();
+                const retry = time_compat.milliTimestamp(io) + 1000;
+                while (time_compat.milliTimestamp(io) < retry) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+            }
+            for (host.services.output_service.channels.items) |channel| {
+                if (std.ascii.findIgnoreCase(channel.descriptor.id, "muhammad-sammy.csharp") == null) continue;
+                channel.model.update(.Append, null) catch continue;
+                const content = channel.model.content;
+                if (content.len > 0) std.log.warn("C# TestCaller output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 32768..] });
+            }
+            return error.CSharpTestCallerDefinitionMissing;
+        }
+
+        // Explicitly opt in to opening an existing TestCaller checkout; no
+        // fixture files are written into it and the extension profile is temporary.
+        test "C# local workspace: TestCaller Roslyn cross-file navigation" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const path = std.c.getenv("MINECODE_TESTCALLER_WORKSPACE") orelse return error.SkipZigTest;
+            try verifyGalleryWorkflowInWorkspace("muhammad-sammy.csharp", "Program.cs", "", null, "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{}, verifyCSharpTestCaller, &.{}, null, std.mem.span(path));
+        }
+
         test "Gallery workflow: Java extension publishes a real JDT type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifyGalleryWorkflow("redhat.java", "src/Main.java", "public class Main { public static int answer() { return \"bad\"; } }\n", "cannot convert from String to int", "{\"java.server.launchMode\":\"Standard\",\"java.project.sourcePaths\":[\"src\"],\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":false}", .{}, &.{}, null);
