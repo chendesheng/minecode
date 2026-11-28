@@ -252,8 +252,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Join-Path $env:RUNNER_TEMP 'apache-maven-3.9.11/bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "MAVEN_OPTS=-Dmaven.repo.local=$(Join-Path $env:RUNNER_TEMP 'gallery-maven-repo')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Provision checksum-verified Gradle
+        if: ${{ !cancelled() && steps.gallery_java_toolchain.outcome == 'success' }}
+        id: gallery_gradle_toolchain
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'gradle-8.14.3-bin.zip'
+          Invoke-WebRequest 'https://services.gradle.org/distributions/gradle-8.14.3-bin.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531') { throw 'Gradle checksum mismatch' }
+          Expand-Archive -Path $archive -DestinationPath $env:RUNNER_TEMP
+          (Join-Path $env:RUNNER_TEMP 'gradle-8.14.3/bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "GRADLE_USER_HOME=$(Join-Path $env:RUNNER_TEMP 'gallery-gradle-home')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Test locked Open VSX packages and implemented workflows
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' && steps.gallery_composer_toolchain.outcome == 'success' && steps.gallery_ruby_toolchain.outcome == 'success' && steps.gallery_maven_toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' && steps.gallery_composer_toolchain.outcome == 'success' && steps.gallery_ruby_toolchain.outcome == 'success' && steps.gallery_maven_toolchain.outcome == 'success' && steps.gallery_gradle_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
         run: zig build test-gallery-extensions --summary all

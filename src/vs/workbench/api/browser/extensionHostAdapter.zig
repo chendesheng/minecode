@@ -3499,6 +3499,90 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try verifyGalleryWorkflow("vscjava.vscode-java-pack", "src/Probe.java", "public class Probe { public static int answer() { return \"bad\"; } }\n", "cannot convert from String to int", "{\"java.server.launchMode\":\"Standard\",\"java.project.sourcePaths\":[\"src\"],\"java.configuration.updateBuildConfiguration\":\"automatic\",\"java.import.gradle.enabled\":false,\"java.import.maven.enabled\":false}", .{}, &.{}, verifyJavaProjectsPack);
         }
 
+        fn prepareGradleWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "gradle", "wrapper", "--gradle-version", "8.14.3", "--distribution-type", "bin", "--gradle-distribution-sha256-sum", "bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531", "--no-daemon" });
+        }
+
+        fn verifyGradleTasks(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const point = &host.views_extension_point.?;
+            const view_ids = [_][]const u8{ "gradleTasksView", "gradleDefaultProjectsView", "recentTasksView", "gradleDaemonsView" };
+            const deadline = time_compat.milliTimestamp(io) + 60_000;
+            const context = try host.services.context_keys(host.services.common.context);
+            var focus_id: ?[]const u8 = null;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const active = context.getValue("gradle:activated");
+                const ready = for (view_ids) |id| {
+                    const view = point.getTreeView(id) orelse break false;
+                    if (view.provider == null) break false;
+                } else true;
+                if (ready and active == .boolean and active.boolean) {
+                    const default = context.getValue("gradle:defaultView");
+                    const id = if (default == .boolean and default.boolean) "gradleDefaultProjectsView" else "gradleTasksView";
+                    if (focus_id == null or !std.mem.eql(u8, focus_id.?, id)) {
+                        try wb.commands.execute(if (std.mem.eql(u8, id, "gradleTasksView")) "gradleTasksView.focus" else "gradleDefaultProjectsView.focus");
+                        focus_id = id;
+                    }
+                    const view = point.getTreeView(id).?;
+                    if (view.body_visible and view.tree.count() > 0 and !view.tree.hasPending()) break;
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            for (view_ids) |id| try std.testing.expect(point.getTreeView(id).?.provider != null);
+            try std.testing.expect(focus_id != null);
+            const tree = point.getTreeView(focus_id.?).?;
+            try std.testing.expect(tree.body_visible and tree.tree.count() > 0);
+            try wb.commands.execute("workbench.action.tasks.runTask");
+            const picker = wb.quick_access.inputService().pickerRef();
+            try picker.setValue("gradle");
+            try std.testing.expectEqualStrings("gradle", picker.activeItem().?.id);
+            picker.accept();
+            const task_deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (time_compat.milliTimestamp(io) < task_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (host.task_service.pending == null and picker.visible and picker.rows.items.len > 0) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (!picker.visible or picker.rows.items.len == 0) {
+                std.log.warn("Gradle task picker: visible {}, {d} providers, {d} tasks", .{ picker.visible, host.task_service.providers.count(), host.task_service.tasks.len });
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "gradle") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (content.len > 0) std.log.warn("Gradle output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 16000..] });
+                }
+            }
+            try std.testing.expect(picker.visible);
+            try picker.setValue("galleryProbe");
+            try std.testing.expect(picker.activeItem() != null);
+            try std.testing.expect(std.ascii.findIgnoreCase(picker.activeItem().?.label, "galleryProbe") != null);
+            picker.accept();
+            const root = wb.workspaceFolderPath().?;
+            const output = try std.fs.path.join(a, &.{ root, "gallery-gradle.txt" });
+            defer a.free(output);
+            const run_deadline = time_compat.milliTimestamp(io) + 120_000;
+            while (time_compat.milliTimestamp(io) < run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try driveGalleryTerminal(wb);
+                if (std.Io.Dir.cwd().access(io, output, .{})) |_| {
+                    if (host.task_service.active.count() == 0) break;
+                } else |_| {}
+                time_compat.sleepMillis(io, 10);
+            }
+            const contents = try std.Io.Dir.cwd().readFileAlloc(io, output, a, .limited(4096));
+            defer a.free(contents);
+            try std.testing.expectEqualStrings("ok", contents);
+        }
+
+        test "Gallery workflow: Gradle extension loads wrapper tasks and runs a real task" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("vscjava.vscode-gradle", "build.gradle", "tasks.register('galleryProbe') { doLast { file('gallery-gradle.txt').text = 'ok' } }\n", null, "{}", .{}, &.{
+                .{ .path = "settings.gradle", .contents = "rootProject.name = 'gallery-probe'\n" },
+            }, verifyGradleTasks, &.{}, prepareGradleWorkspace);
+        }
+
         fn prepareRubyWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
             try runGalleryTool(a, io, workspace, &.{ "git", "init", "--initial-branch=main" });
             try runGalleryTool(a, io, workspace, &.{ "bundle", "config", "set", "--local", "path", "vendor/bundle" });
