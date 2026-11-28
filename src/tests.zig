@@ -197,6 +197,7 @@ comptime {
     _ = @import("./vs/editor/common/core/2d/rect.zig");
     _ = @import("./vs/editor/common/core/editOperation.zig");
     _ = @import("./vs/editor/common/core/misc/textModelDefaults.zig");
+    _ = @import("./vs/editor/common/config/editorConfigurationSchema.zig");
     _ = @import("./vs/editor/common/core/ranges/rangeMapping.zig");
     _ = @import("./vs/editor/common/model/decorationProvider.zig");
     _ = @import("./vs/editor/common/model.zig");

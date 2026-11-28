@@ -399,6 +399,12 @@ asynchronous requests. Results contain test/task messages and actual output;
 a results panel, editor decorations, coverage and persistent results remain
 unported.
 
+The registered configuration defaults include the upstream editor model
+indentation and file-formatting properties used by language-server clients.
+These are language-overridable schema defaults, not the detected options of
+the active editor. The file settings are exposed to extensions; registration
+alone does not implement the corresponding save participants.
+
 The bundle must come from the **pinned VS Code 1.147.0** tree (commit
 `e31c2e5`): the Zig workbench's generated RPC actor table only matches that
 version, and a mismatch makes every handshake call land on the wrong actor.
