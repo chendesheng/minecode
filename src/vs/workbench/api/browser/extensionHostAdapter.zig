@@ -399,6 +399,7 @@ pub const Extensions = struct {
         try self.task_service.init(allocator, services.common.commands, services.common.quick_input, self.descriptions, .{
             .context = self,
             .window = services.window,
+            .workspace = .{ .context = services.workspace, .io = services.window.io },
             .activate = activateTaskType,
             .run_terminal = runTaskInTerminal,
             .terminate_terminal = terminalDispose,

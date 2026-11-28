@@ -4,6 +4,8 @@
 const std = @import("std");
 const contracts = @import("../common/taskService.zig");
 const task_types = @import("../common/tasks.zig");
+const task_configuration = @import("../common/taskConfiguration.zig");
+const WorkspaceContext = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const manager = @import("../../../services/extensions/common/extensionHostManager.zig");
 const CommandRegistry = @import("../../../browser/commands.zig").CommandRegistry;
 const QuickInputService = @import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
@@ -18,10 +20,12 @@ const PtyExit = @import("../../../../platform/terminal/node/pty.zig").Exit;
 const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const Value = std.json.Value;
 const run_command = "workbench.action.tasks.runTask";
+const workspace_tasks_type = "$workspace";
 
 pub const Host = struct {
     context: *anyopaque,
     window: ?*Window.Queue = null,
+    workspace: ?struct { context: *WorkspaceContext, io: std.Io } = null,
     activate: *const fn (*anyopaque, Allocator, []const u8) anyerror!void,
     run_terminal: *const fn (*anyopaque, Allocator, Value) anyerror!?*TerminalInstance,
     terminate_terminal: ?*const fn (*anyopaque, usize) anyerror!void = null,
@@ -128,11 +132,10 @@ pub const AbstractTaskService = struct {
             .on_did_state_change = .init(allocator),
         };
         self.completion = .{ .queue = host.window, .context = self, .run = completed, .progress = true };
-        for (extensions) |extension| {
-            if (definitions(extension) == null) continue;
-            try commands.registerCommand(.{ .id = run_command, .context = self, .run = chooseType }, .{ .id = run_command, .title = "Run Task", .category = "Tasks" }, .{});
-            break;
-        }
+        const has_tasks = host.workspace != null or for (extensions) |extension| {
+            if (definitions(extension) != null) break true;
+        } else false;
+        if (has_tasks) try commands.registerCommand(.{ .id = run_command, .context = self, .run = chooseType }, .{ .id = run_command, .title = "Run Task", .category = "Tasks" }, .{});
     }
 
     pub fn deinit(self: *@This()) void {
@@ -176,6 +179,16 @@ pub const AbstractTaskService = struct {
             for (self.providers.values()) |provider| try kinds.put(arena, provider.kind, {});
         }
         var result: std.ArrayList(Value) = .empty;
+        if (self.host.workspace) |workspace| {
+            if (requested_type == null or std.mem.eql(u8, requested_type.?, "process") or std.mem.eql(u8, requested_type.?, "shell")) {
+                const configured = try task_configuration.load(arena, workspace.io, workspace.context);
+                for (configured) |task| {
+                    const kind = task_types.string(task_types.field(task, "definition"), "type") orelse continue;
+                    if (requested_type) |requested| if (!std.mem.eql(u8, requested, kind)) continue;
+                    try result.append(arena, try self.normalize(arena, task));
+                }
+            }
+        }
         for (kinds.keys()) |kind| {
             const event = try std.fmt.allocPrint(arena, "onTaskType:{s}", .{kind});
             try self.host.activate(self.host.context, arena, event);
@@ -314,6 +327,9 @@ pub const AbstractTaskService = struct {
                 try items.append(arena, .{ .item = .{ .id = kind, .label = kind } });
             }
         }
+        if (self.host.workspace) |workspace| if (workspace.context.getWorkspace().folders.items.len != 0) {
+            try items.append(arena, .{ .item = .{ .id = workspace_tasks_type, .label = "Workspace tasks" } });
+        };
         try self.quick_input.showPick(items.items, .{ .placeholder = "Select a task type" }, chooseTask, self);
     }
 
@@ -357,6 +373,24 @@ pub const AbstractTaskService = struct {
 
     fn collectTasks(self: *AbstractTaskService, kind: []const u8) !void {
         const arena = self.choices.allocator();
+        if (std.mem.eql(u8, kind, workspace_tasks_type)) {
+            const workspace = self.host.workspace orelse return error.TaskNotFound;
+            const configured = try task_configuration.load(arena, workspace.io, workspace.context);
+            var items: std.ArrayList(Item) = .empty;
+            var selected: std.ArrayList(Value) = .empty;
+            for (configured) |task| {
+                const name = task_types.string(task, "name") orelse continue;
+                const index = try std.fmt.allocPrint(arena, "{d}", .{selected.items.len});
+                try items.append(arena, .{ .item = .{ .id = index, .label = name, .description = task_types.string(task, "detail") orelse "Workspace" } });
+                try selected.append(arena, try self.normalize(arena, task));
+            }
+            if (self.host.window) |window| {
+                try window.io.checkCancel();
+                if (window.scheduler != null and self.quick_input.isVisible()) return;
+            }
+            self.tasks = selected.items;
+            return self.quick_input.showPick(items.items, .{ .placeholder = "Select a task to run", .no_results_label = "No tasks found" }, run, self);
+        }
         const event = try std.fmt.allocPrint(arena, "onTaskType:{s}", .{kind});
         try self.host.activate(self.host.context, arena, event);
         var types: std.json.ObjectMap = .empty;
