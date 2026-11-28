@@ -70,8 +70,8 @@ jobs:
         run: zig build
       - name: Install Node host dependencies
         working-directory: host
-        # esbuild and the optional native host packages do not need their
-        # native install scripts for these interoperability tests.
+        # esbuild and the pinned node-pty prebuilds do not need native
+        # install scripts; the integration-asset check loads node-pty.
         run: npm ci --ignore-scripts
       - name: Bundle the JSON language server
         working-directory: host
@@ -103,6 +103,8 @@ jobs:
           foreach ($asset in $requiredAssets) {
             if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Integration test asset missing: $asset" }
           }
+          node -e "if (typeof require('./dist/node_modules/node-pty').spawn !== 'function') process.exit(1)"
+          if ($LASTEXITCODE -ne 0) { throw "Pinned native node-pty module failed to load" }
       - name: Test extension-host and language-server interoperability
         timeout-minutes: 20
         shell: pwsh
