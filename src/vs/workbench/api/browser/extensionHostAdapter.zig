@@ -3925,6 +3925,134 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try verifyGalleryWorkflowInWorkspace("golang.Go", "active_test.go", "", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.testExplorer.enable\":true}", .{}, &.{}, verifyGoLocalWorkspace, &.{}, null, std.mem.span(path));
         }
 
+        fn verifyGoProjectCommands(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 2, "Double"), "Double");
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            var command: ExtensionCommandProbe = .{ .allocator = scratch };
+            const coverage_request = try command.start(host, wb, "go.test.coverage");
+            defer if (!command.done) host.host.rpc.cancel(coverage_request);
+            try command.wait(wb, 90_000);
+            const coverage_deadline = time_compat.milliTimestamp(io) + 20_000;
+            var covered = false;
+            var uncovered = false;
+            while (time_compat.milliTimestamp(io) < coverage_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const decorations = try model.getAllDecorations(0, false);
+                defer a.free(decorations);
+                for (decorations) |decoration| if (decoration.options.terminal_background) |color| {
+                    if (color.r == 64 and color.g == 128 and color.b == 128) covered = true;
+                    if (color.r == 128 and color.g == 64 and color.b == 64) uncovered = true;
+                };
+                if (covered and uncovered) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(covered and uncovered);
+            const clear_request = try command.start(host, wb, "go.test.coverage");
+            defer if (!command.done) host.host.rpc.cancel(clear_request);
+            try command.wait(wb, 15_000);
+            const clear_deadline = time_compat.milliTimestamp(io) + 10_000;
+            var cleared = false;
+            while (time_compat.milliTimestamp(io) < clear_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const decorations = try model.getAllDecorations(0, false);
+                defer a.free(decorations);
+                cleared = for (decorations) |decoration| {
+                    if (decoration.options.terminal_background != null) break false;
+                } else true;
+                if (cleared) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(cleared);
+            // The actual Go build commands log process completion from the
+            // execFile callback, not just command registration or launch.
+            for ([_]struct { command: []const u8, completed_with: []const u8 }{
+                .{ .command = "go.build.package", .completed_with = "build -o" },
+                .{ .command = "go.build.workspace", .completed_with = "build example.com/galleryprobe" },
+            }) |build| {
+                const build_request = try command.start(host, wb, build.command);
+                defer if (!command.done) host.host.rpc.cancel(build_request);
+                try command.wait(wb, 15_000);
+                const deadline = time_compat.milliTimestamp(io) + 60_000;
+                var finished = false;
+                while (time_compat.milliTimestamp(io) < deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    for (host.services.output_service.channels.items) |channel| {
+                        if (std.ascii.findIgnoreCase(channel.descriptor.id, "golang.go") == null) continue;
+                        channel.model.update(.Append, null) catch continue;
+                        var lines = std.mem.splitScalar(u8, channel.model.content, '\n');
+                        while (lines.next()) |line| {
+                            if (std.mem.indexOf(u8, line, "Finished running tool:") != null and std.mem.indexOf(u8, line, build.completed_with) != null) finished = true;
+                        }
+                    }
+                    if (finished) break;
+                    time_compat.sleepMillis(io, 10);
+                }
+                try std.testing.expect(finished);
+            }
+            const tools_request = try command.start(host, wb, "go.locate.tools");
+            defer if (!command.done) host.host.rpc.cancel(tools_request);
+            try command.wait(wb, 30_000);
+            const report = wb.activeTab().?.editor.model;
+            try std.testing.expectEqualStrings("untitled", report.uri().scheme);
+            var report_content = try report.getValue(.LF, false);
+            defer report_content.deinit();
+            try std.testing.expect(std.mem.indexOf(u8, report_content.items, "# Tools Configuration") != null);
+            try std.testing.expect(std.mem.indexOf(u8, report_content.items, "gopls:") != null);
+            try wb.openPath(editor.path);
+            const restart_request = try command.start(host, wb, "go.languageserver.restart");
+            defer if (!command.done) host.host.rpc.cancel(restart_request);
+            try command.wait(wb, 60_000);
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 2, "Double"), "Double");
+            // Change go.mod and the call site via the editor, allowing the
+            // real file watcher and language client to reload the module.
+            const mod_path = try std.fs.path.join(scratch, &.{ wb.workspaceFolderPath().?, "go.mod" });
+            try wb.openPath(mod_path);
+            const mod_editor = wb.activeTab().?.editor;
+            try mod_editor.setSelections(&.{Selection.init(1, 1, 1, mod_editor.model.getLineMaxColumn(1))});
+            try mod_editor.insertText("module example.com/renamedprobe");
+            try mod_editor.save();
+            try wb.openPath(editor.path);
+            try editor.setSelections(&.{Selection.init(1, 1, model.getLineCount(), model.getLineMaxColumn(model.getLineCount()))});
+            try editor.insertText("package probe\nimport \"example.com/renamedprobe/sub\"\nfunc Double(n int) int { return sub.Twice(n) }\n");
+            try editor.save();
+            const navigation_deadline = time_compat.milliTimestamp(io) + 60_000;
+            var navigated = false;
+            while (time_compat.milliTimestamp(io) < navigation_deadline) {
+                try editor.setCursorPosition(try gallerySymbolPosition(model, 3, "Twice"));
+                try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+                try waitNavigation(wb);
+                const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
+                defer a.free(key);
+                if (std.mem.endsWith(u8, key, "/sub/math.go")) {
+                    navigated = true;
+                    break;
+                }
+                try wb.openPath(editor.path);
+                if (wb.quick_access.isOpen()) wb.quick_access.inputService().hide();
+                const retry = time_compat.milliTimestamp(io) + 1000;
+                while (time_compat.milliTimestamp(io) < retry) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+            }
+            try std.testing.expect(navigated);
+        }
+
+        test "Gallery workflow: Go extension runs coverage, builds and reloads a changed module" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("golang.Go", "probe.go", "package probe\nfunc Double(n int) int {\n if n < 0 { return -n }\n return n * 2\n}\n", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.buildOnSave\":\"off\",\"go.lintOnSave\":\"off\"}", .{}, &.{
+                .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
+                .{ .path = "probe_test.go", .contents = "package probe\nimport \"testing\"\nfunc TestDouble(t *testing.T) { if Double(21) != 42 { t.Fatal(\"incorrect\") } }\n" },
+                .{ .path = "sub/math.go", .contents = "package sub\nfunc Twice(n int) int { return n * 2 }\n" },
+            }, verifyGoProjectCommands);
+        }
+
         fn prepareComposerWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
             const source = std.c.getenv("MINECODE_GALLERY_COMPOSER_PHAR") orelse return error.MissingComposerPhar;
             const bytes = try std.Io.Dir.cwd().readFileAlloc(io, std.mem.span(source), a, .limited(8 * 1024 * 1024));
