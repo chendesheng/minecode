@@ -32,6 +32,11 @@ pub const Options = struct {
     args: []const []const u8 = &.{},
     cwd: ?[]const u8 = null,
     env: []const pty.EnvVar = &.{},
+    creation_env: []const pty.EnvVar = &.{},
+    ext_host_id: ?[]const u8 = null,
+    name: ?[]const u8 = null,
+    hidden_from_user: bool = false,
+    initial_text: ?[]const u8 = null,
     inherit_env: bool = true,
     /// Fallback dimensions until `layout` receives the view's cell size.
     cols: u16 = Constants.DefaultCols,
@@ -46,6 +51,7 @@ pub const Options = struct {
     multi_root: bool = false,
 };
 
+const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const CompletionShell = enum { bash, zsh, fish, pwsh };
 
 pub const TerminalInstance = struct {
@@ -61,7 +67,20 @@ pub const TerminalInstance = struct {
     emulator: TerminalEmulator,
     process_state: ProcessState = .running,
     exit: ?pty.Exit = null,
-    onExit: @import("../../../../base/common/event.zig").Emitter(pty.Exit),
+    onExit: Emitter(pty.Exit),
+    onDidDispose: ?Emitter(*TerminalInstance) = null,
+    onData: ?Emitter([]const u8) = null,
+    onDidInputData: ?Emitter(void) = null,
+    onDidChangeDimensions: ?Emitter(void) = null,
+    onDidChangeTitle: ?Emitter(void) = null,
+    onDidChangeCwd: ?Emitter(void) = null,
+    exit_reason: terminal.TerminalExitReason = .unknown,
+    launch_storage: ?std.heap.ArenaAllocator = null,
+    ext_host_id: ?[]const u8 = null,
+    shell_path: []const u8 = "",
+    shell_args: []const []const u8 = &.{},
+    creation_env: []const pty.EnvVar = &.{},
+    hidden_from_user: bool = false,
     cols: u16,
     rows: u16,
     /// Title sequence reported through OSC 0/2, if any.
@@ -98,6 +117,14 @@ pub const TerminalInstance = struct {
             .id = id,
             .process = process,
             .onExit = .init(allocator),
+            .onDidDispose = .init(allocator),
+            .onData = .init(allocator),
+            .onDidInputData = .init(allocator),
+            .onDidChangeDimensions = .init(allocator),
+            .onDidChangeTitle = .init(allocator),
+            .onDidChangeCwd = .init(allocator),
+            .launch_storage = .init(allocator),
+            .hidden_from_user = options.hidden_from_user,
             .emulator = undefined,
             .cols = options.cols,
             .rows = options.rows,
@@ -112,6 +139,18 @@ pub const TerminalInstance = struct {
             if (self.initial_cwd) |value| allocator.free(value);
             if (self.workspace_folder) |value| allocator.free(value);
         }
+        errdefer self.launch_storage.?.deinit();
+        const scratch = self.launch_storage.?.allocator();
+        self.shell_path = try scratch.dupe(u8, options.shell);
+        const args = try scratch.alloc([]const u8, options.args.len);
+        for (options.args, args) |arg, *target| target.* = try scratch.dupe(u8, arg);
+        self.shell_args = args;
+        const env = try scratch.alloc(pty.EnvVar, options.creation_env.len);
+        for (options.creation_env, env) |entry, *target| target.* = .{ .key = try scratch.dupe(u8, entry.key), .value = if (entry.value) |value| try scratch.dupe(u8, value) else null };
+        self.creation_env = env;
+        if (options.ext_host_id) |host_id| self.ext_host_id = try scratch.dupe(u8, host_id);
+        if (options.name) |name| self.static_title = try allocator.dupe(u8, name);
+        errdefer if (self.static_title) |value| allocator.free(value);
         self.shell_type = std.meta.stringToEnum(CompletionShell, std.fs.path.stem(options.shell));
         self.labels = try TerminalLabelComputer.init(allocator);
         self.labels.title_template = options.title_template;
@@ -137,10 +176,21 @@ pub const TerminalInstance = struct {
                 .render_hold = hostHold,
             },
         });
+        if (options.initial_text) |initial| self.emulator.feed(initial);
         return self;
     }
 
     pub fn deinit(self: *TerminalInstance) void {
+        if (self.onDidDispose) |*event| {
+            event.fire(self) catch {};
+            event.deinit();
+        }
+        if (self.onData) |*event| event.deinit();
+        if (self.onDidInputData) |*event| event.deinit();
+        if (self.onDidChangeDimensions) |*event| event.deinit();
+        if (self.onDidChangeTitle) |*event| event.deinit();
+        if (self.onDidChangeCwd) |*event| event.deinit();
+        if (self.launch_storage) |*storage| storage.deinit();
         self.onExit.deinit();
         self.emulator.deinit();
         self.process.deinit();
@@ -170,6 +220,7 @@ pub const TerminalInstance = struct {
             const n = try self.process.read(&buffer);
             if (n == 0) break;
             self.emulator.feed(buffer[0..n]);
+            if (self.onData) |*event| event.fire(buffer[0..n]) catch {};
             got = true;
         }
         return got;
@@ -183,6 +234,7 @@ pub const TerminalInstance = struct {
         _ = self.feedOutput() catch false;
         self.exit = result;
         self.process_state = .killed_by_process;
+        self.exit_reason = .process;
         self.process.closeMaster();
         self.onExit.fire(result) catch |err| std.log.err("Terminal exit listener failed: {s}", .{@errorName(err)});
     }
@@ -193,14 +245,35 @@ pub const TerminalInstance = struct {
         var bytes: [32]u8 = undefined;
         var writer = Io.Writer.fixed(&bytes);
         self.emulator.encodeFocus(&writer, focused) catch return true;
-        self.writeInput(writer.buffered());
+        self.writeProcessInput(writer.buffered());
         return true;
     }
 
     pub fn writeInput(self: *TerminalInstance, bytes: []const u8) void {
+        self.writeProcessInput(bytes);
+        if (bytes.len > 0) if (self.onDidInputData) |*event| event.fire({}) catch {};
+    }
+
+    fn writeProcessInput(self: *TerminalInstance, bytes: []const u8) void {
         self.process.write(bytes) catch {
             self.title_error = true;
         };
+    }
+
+    /// TerminalInstance.sendText: translate LF/CRLF into terminal Enter
+    /// bytes and append Enter only if requested and not already present.
+    pub fn sendText(self: *TerminalInstance, text: []const u8, should_execute: bool) !void {
+        var normalized: std.ArrayList(u8) = .empty;
+        defer normalized.deinit(self.allocator);
+        var i: usize = 0;
+        while (i < text.len) : (i += 1) {
+            if (text[i] == '\r' and i + 1 < text.len and text[i + 1] == '\n') continue;
+            try normalized.append(self.allocator, if (text[i] == '\n') '\r' else text[i]);
+        }
+        if (should_execute and (normalized.items.len == 0 or normalized.items[normalized.items.len - 1] != '\r')) try normalized.append(self.allocator, '\r');
+        try self.process.write(normalized.items);
+        if (normalized.items.len > 0) if (self.onDidInputData) |*event| event.fire({}) catch {};
+        self.scrollToBottom();
     }
 
     pub fn flushInput(self: *TerminalInstance) void {
@@ -216,6 +289,7 @@ pub const TerminalInstance = struct {
         self.rows = @max(rows, 1);
         try self.emulator.resize(self.cols, self.rows);
         try self.process.resize(self.cols, self.rows);
+        if (self.onDidChangeDimensions) |*event| event.fire({}) catch {};
     }
 
     /// Port of `TerminalInstance.layout`: apply the view's dimensions to the
@@ -259,6 +333,7 @@ pub const TerminalInstance = struct {
 
     fn refreshLabel(self: *TerminalInstance) void {
         self.labels.refresh(self.allocator, self) catch {};
+        if (self.onDidChangeTitle) |*event| event.fire({}) catch {};
     }
 
     pub fn isRunning(self: *const TerminalInstance) bool {
@@ -267,7 +342,7 @@ pub const TerminalInstance = struct {
 
     fn hostWrite(context: *anyopaque, data: []const u8) void {
         const self: *TerminalInstance = @ptrCast(@alignCast(context));
-        self.writeInput(data);
+        self.writeProcessInput(data);
     }
 
     fn hostBell(context: *anyopaque) void {
@@ -289,6 +364,7 @@ pub const TerminalInstance = struct {
         if (self.cwd) |old| self.allocator.free(old);
         self.cwd = copy;
         self.refreshLabel();
+        if (self.onDidChangeCwd) |*event| event.fire({}) catch {};
     }
 
     fn hostReset(context: *anyopaque) void {
