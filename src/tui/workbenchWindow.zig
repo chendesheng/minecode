@@ -2797,6 +2797,48 @@ pub const TerminalWorkbench = struct {
         try self.showTerminal();
     }
 
+    /// Native presentation boundary for MainThreadTerminalService.
+    pub fn showExtensionTerminal(self: *TerminalWorkbench, id: usize, preserve_focus: bool) !void {
+        const service = self.terminal_service orelse return;
+        if (try service.showInstance(id)) {
+            self.terminal_tabbed_view.setListFocused(false);
+            _ = try self.openPanelContainerWithFocus(TERMINAL_CONTAINER_ID, !preserve_focus);
+            self.revealActiveTerminalTab();
+            return;
+        }
+        for (self.part.group_views.items) |pane| {
+            for (pane.tabs.items) |tab| {
+                const instance = tab.terminalInstance() orelse continue;
+                if (instance.id != id) continue;
+                try pane.activateTab(tab);
+                pane.group.service.activateGroup(pane.group);
+                self.layoutAll();
+                if (!preserve_focus) self.focusEditor();
+                return;
+            }
+        }
+    }
+
+    pub fn hideExtensionTerminal(self: *TerminalWorkbench, id: usize) void {
+        const service = self.terminal_service orelse return;
+        if (service.active()) |instance| {
+            if (instance.id == id and self.terminalPanelActive()) self.hidePanel();
+        }
+    }
+
+    pub fn disposeExtensionTerminal(self: *TerminalWorkbench, id: usize) !void {
+        const service = self.terminal_service orelse return;
+        if (service.disposePanelInstance(id, .extension)) return self.onPanelTerminalsRemoved(service);
+        for (self.part.group_views.items) |pane| {
+            for (pane.tabs.items) |tab| {
+                const instance = tab.terminalInstance() orelse continue;
+                if (instance.id != id) continue;
+                instance.exit_reason = .extension;
+                return self.performCloseTab(pane, tab);
+            }
+        }
+    }
+
     pub fn killTerminal(self: *TerminalWorkbench) !void {
         try self.terminal_action_services.run(.kill);
     }
@@ -2876,6 +2918,7 @@ pub const TerminalWorkbench = struct {
         const service = self.terminal_service orelse return;
         const exit = instance.exit orelse return;
         reportTerminalExit(exit);
+        if (service.disposeBackgroundInstance(instance.id, .process)) return;
         for (service.group.instances.items, 0..) |candidate, index| {
             if (candidate == instance) return self.killPanelTerminal(index);
         }
