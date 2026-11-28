@@ -130,6 +130,7 @@ zig build example-wrap    # normal/nowrap/pre text flow, alignment and overflow
 zig build example-borders  # margin, padding and border boxes, nested absolute child
 zig build example-table    # bordered table with aligned columns
 zig build example-markdown # rendered markdown with a scrollbar: headings, lists, code and a table
+zig build example-image    # terminal image: a block img, an inline img and the alt-text fallback
 zig build example-tree     # box-drawing file tree
 zig build example-styling  # text attributes, truecolor, background swatches
 zig build example-css      # class records, ordered merging and inheritance
@@ -163,6 +164,11 @@ The subtitle and long todo text wrap, and the list window scrolls in row cells.
 `example-context-menu` demonstrates a native popup: click the `...` button or
 press `m`, navigate with the arrows, open `View & Sort` with Right/Enter, and
 dismiss with Escape or a click outside.
+`example-image` demonstrates the DOM `img` element: a block image and an
+atomic inline image, plus an `img` with no usable image that paints its `alt`
+text. It probes the terminal for kitty graphics and Unicode placeholders after
+entering raw mode; kitty, Ghostty and Rex render the pixels, and any other
+terminal shows the alt-text fallback. The scene is also in the gallery.
 
 `zig build examples` opens the fullscreen gallery instead of running all
 examples in sequence: a side navigation menu on the left and the selected

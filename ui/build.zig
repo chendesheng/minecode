@@ -77,6 +77,7 @@ pub fn build(b: *std.Build) void {
         .{ .step = "example-borders", .path = "examples/borders.zig", .description = "Run the borders example" },
         .{ .step = "example-table", .path = "examples/table.zig", .description = "Run the table example" },
         .{ .step = "example-markdown", .path = "examples/markdown.zig", .description = "Run the markdown example" },
+        .{ .step = "example-image", .path = "examples/image.zig", .description = "Run the terminal image example" },
         .{ .step = "example-tree", .path = "examples/tree.zig", .description = "Run the tree example" },
         .{ .step = "example-styling", .path = "examples/styling.zig", .description = "Run the styling example" },
         .{ .step = "example-css", .path = "examples/css.zig", .description = "Run the class/cascade example" },
