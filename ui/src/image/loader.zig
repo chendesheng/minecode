@@ -427,7 +427,10 @@ pub const Store = struct {
             if (self.remote_fetch) |fetch| {
                 return WindowIo.workerCall(io, callFetch, .{ fetch, allocator, key });
             }
-            return WindowIo.workerCall(io, httpFetch, .{ allocator, io, key });
+            // The fetch runs on the worker, so it must use the backing Io;
+            // `std.http` schedules its own async work and a WindowIo may only
+            // be used from the window thread.
+            return WindowIo.workerCall(io, httpFetch, .{ allocator, WindowIo.backingIo(io), key });
         }
         const file = try Io.Dir.cwd().readFileAlloc(io, key, allocator, .limited(decode.max_file_bytes));
         return file;

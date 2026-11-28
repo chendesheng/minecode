@@ -959,9 +959,12 @@ window thread, where it updates the cache and invalidates the layout; a plain
 `std.Io` performs the load inline. Paint uploads lazily and declares the
 virtual placement for the rendered grid, so rebuilding a view tree or scrolling
 does not refetch. `cd ui && zig build example-image` (or the `image` scene in
-`zig build examples`) shows a block image, an atomic inline image and the
-alt-text fallback; it probes the terminal for kitty graphics after entering raw
-mode.
+`zig build examples`) downloads a block image from the internet through
+`Node.setSrc` and the runner's window Io (choose the source with
+`-Durl=https://…`, default `https://httpbin.org/image/png`), shows an atomic
+inline image through the explicit `setImage` path and the alt-text fallback, and
+probes the terminal for kitty graphics after entering raw mode. A failed
+download keeps the alt text.
 
 The capability probe sends a 1x1 graphics query, the 0.50 feature query
 (`e=T,U=1`) and DA1. Unicode placeholders are enabled when the feature reply

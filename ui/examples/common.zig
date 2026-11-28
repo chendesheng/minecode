@@ -1,4 +1,5 @@
 const std = @import("std");
+const Io = std.Io;
 const ui = @import("ui");
 
 pub const Size = struct {
@@ -146,6 +147,10 @@ pub const Example = struct {
     /// left, so an image scene can queue `Runtime.deleteImage` and have the
     /// host flush it with the runtime.
     shutdown: ?*const fn (context: ?*anyopaque) void = null,
+    /// Supplies the host `Io` before the first build. Scenes use it for
+    /// `Node.setSrc`: the runner passes its window-owned `ui.WindowIo` so
+    /// network loads run asynchronously; the gallery passes its blocking Io.
+    provide_io: ?*const fn (context: ?*anyopaque, io: Io) void = null,
 };
 
 /// Hit-tests a pointer event, dispatches it to the document and synthesizes a
@@ -237,12 +242,46 @@ pub fn drainResizeWatcher(fd: std.posix.fd_t) void {
     }
 }
 
+/// A per-runner self-pipe. `ui.WindowIo` calls `notify` from a worker thread
+/// when a fiber becomes runnable; the event loop drains the pipe and dispatches
+/// the ready fiber, the same wake path the workbench uses.
+const WakePipe = struct {
+    read_fd: std.posix.fd_t,
+    write_fd: std.posix.fd_t,
+
+    fn init() !WakePipe {
+        const fds = try std.Io.Threaded.pipe2(.{ .NONBLOCK = true, .CLOEXEC = true });
+        return .{ .read_fd = fds[0], .write_fd = fds[1] };
+    }
+
+    fn deinit(self: *WakePipe, io: Io) void {
+        (std.Io.File{ .handle = self.read_fd, .flags = .{ .nonblocking = true } }).close(io);
+        (std.Io.File{ .handle = self.write_fd, .flags = .{ .nonblocking = true } }).close(io);
+    }
+
+    fn notify(context: *anyopaque) void {
+        const self: *WakePipe = @ptrCast(@alignCast(context));
+        _ = std.posix.system.write(self.write_fd, "x", 1);
+    }
+
+    fn drain(self: *WakePipe) void {
+        var buffer: [64]u8 = undefined;
+        while (true) {
+            const n = std.posix.read(self.read_fd, &buffer) catch return;
+            if (n == 0) return;
+        }
+    }
+};
+
 /// Creates a fullscreen surface, builds `example` under a full-size root and
 /// runs the static presenter (wait for `q`). The scene is rebuilt when the
 /// terminal resizes.
 pub fn runStatic(allocator: std.mem.Allocator, io: std.Io, example: Example) !void {
-    var runner = try Runner.init(allocator, example);
+    var runner = try Runner.init(allocator, io, example);
     defer runner.deinit();
+    runner.attachWindowIo();
+    runner.attachImages();
+    runner.provideIo();
     // Build after the runner reached its final address: nodes keep a
     // `*Document` back-pointer, so building inside `init` would leave them
     // pointing at the returned stack copy.
@@ -253,8 +292,11 @@ pub fn runStatic(allocator: std.mem.Allocator, io: std.Io, example: Example) !vo
 /// Same setup, but runs the interactive loop (keys, mouse, hover). The scene is
 /// rebuilt when the terminal resizes, with the pointer gesture state reset.
 pub fn runInteractive(allocator: std.mem.Allocator, io: std.Io, example: Example) !void {
-    var runner = try Runner.init(allocator, example);
+    var runner = try Runner.init(allocator, io, example);
     defer runner.deinit();
+    runner.attachWindowIo();
+    runner.attachImages();
+    runner.provideIo();
     // See `runStatic`: build only once the runner is at its final address.
     try runner.rebuildScene();
     try runner.runInteractive(io);
@@ -262,21 +304,57 @@ pub fn runInteractive(allocator: std.mem.Allocator, io: std.Io, example: Example
 
 const Runner = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
     example: Example,
     surface: ui.Surface,
+    window_io: ui.WindowIo,
+    wake: WakePipe,
 
-    fn init(allocator: std.mem.Allocator, example: Example) !Runner {
+    fn init(allocator: std.mem.Allocator, io: Io, example: Example) !Runner {
+        var window_io = try ui.WindowIo.init(allocator, io);
+        errdefer window_io.deinit();
+        var wake = try WakePipe.init();
+        errdefer wake.deinit(io);
         var surface = try fullscreenSurface(allocator);
         errdefer surface.deinit();
         return .{
             .allocator = allocator,
+            .io = io,
             .example = example,
             .surface = surface,
+            .window_io = window_io,
+            .wake = wake,
         };
     }
 
     fn deinit(self: *Runner) void {
+        // The surface store cancels in-flight image loads, which needs the
+        // window scheduler alive.
         self.surface.deinit();
+        self.window_io.setWake(null);
+        self.window_io.deinit();
+        self.wake.deinit(self.io);
+    }
+
+    fn attachWindowIo(self: *Runner) void {
+        self.window_io.setWake(.{ .context = &self.wake, .notify = WakePipe.notify });
+    }
+
+    fn provideIo(self: *Runner) void {
+        if (self.example.provide_io) |provide| provide(self.example.context, self.window_io.io());
+    }
+
+    /// Points the surface image store at the scene's runtime so `Node.setSrc`
+    /// can upload. Called before the first build; the probe enables the
+    /// protocol later on the same runtime.
+    fn attachImages(self: *Runner) void {
+        if (self.example.images) |images| self.surface.setImageRuntime(images);
+    }
+
+    /// Runs every window-thread fiber that is ready after a wake. A completed
+    /// image load invalidates the box tree; the caller rebuilds and repaints.
+    fn dispatchWindow(self: *Runner) void {
+        while (self.window_io.dispatch()) {}
     }
 
     /// Renders the scene and, when the example has one, its native overlay.
@@ -386,6 +464,7 @@ const Runner = struct {
         var fds = [_]std.posix.pollfd{
             .{ .fd = std.posix.STDIN_FILENO, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = resize_fd, .events = std.posix.POLL.IN, .revents = 0 },
+            .{ .fd = self.wake.read_fd, .events = std.posix.POLL.IN, .revents = 0 },
         };
         while (true) {
             _ = std.posix.poll(&fds, -1) catch continue;
@@ -398,6 +477,16 @@ const Runner = struct {
                     try self.present(out);
                     try out.flush();
                 }
+            }
+
+            if ((fds[2].revents & std.posix.POLL.IN) != 0) {
+                self.wake.drain();
+                self.dispatchWindow();
+                // A completed image load invalidated the box tree and may have
+                // changed the scene's status text; rebuild and repaint.
+                try self.rebuildScene();
+                try self.present(out);
+                try out.flush();
             }
 
             if (!stdin_ready) continue;
@@ -452,6 +541,7 @@ const Runner = struct {
         var fds = [_]std.posix.pollfd{
             .{ .fd = std.posix.STDIN_FILENO, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = resize_fd, .events = std.posix.POLL.IN, .revents = 0 },
+            .{ .fd = self.wake.read_fd, .events = std.posix.POLL.IN, .revents = 0 },
         };
         while (true) {
             _ = std.posix.poll(&fds, -1) catch continue;
@@ -465,6 +555,14 @@ const Runner = struct {
                     try self.present(out);
                     try out.flush();
                 }
+            }
+
+            if ((fds[2].revents & std.posix.POLL.IN) != 0) {
+                self.wake.drain();
+                self.dispatchWindow();
+                try self.rebuildScene();
+                try self.present(out);
+                try out.flush();
             }
 
             if (!stdin_ready) continue;
