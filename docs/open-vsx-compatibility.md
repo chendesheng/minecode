@@ -331,7 +331,9 @@ gallery transaction with a pinned source, checks SHA-256 and the actual
 registry signature, scans the profile and dependency closure, and removes it
 as a fresh profile transaction. It never changes user profiles. The native
 CI matrix runs the same target on all three operating systems; no CI run of
-the new target has yet been observed.
+the new target has yet been observed. The compiler cache for Elm is isolated
+under the disposable build cache; the native matrix installs pinned Gleam and
+Elm versions for the same project fixtures.
 
 **Observed macOS ARM64 baseline:** 25/25 installation tests passed, including
 native VSIXs and companion/pack dependencies, after fixing the generic 64 MiB
@@ -350,6 +352,8 @@ through the workbench harness, not mock extensions or language servers.
 | Prettier | 12.4.0 | Real pinned Node extension host activates and formats an unformatted non-ASCII JavaScript document through the editor formatter. |
 | YAML | 2.0.0 | Real extension/server publishes an error diagnostic for malformed YAML; completion provider is registered. |
 | Pyrefly | 1.5.0 | Real bundled native server publishes a Python type error with explicit strict configuration; completion provider is registered. This does not qualify hover verbosity or execution commands. |
+| Gleam | 2.13.1 | Actual Gleam 1.19.2 language server publishes a type error from a fresh project and registers completion; the shared CI matrix provisions the same compiler. |
+| Elm | 2.10.0 | Actual Elm 0.19.2 project (elm/core 1.0.5 and elm/json 1.1.3) reports an Int/String type mismatch and registers completion. Test controller/profile RPCs are still unsupported. |
 
 The real Node-host tests also identify unsupported bootstrap calls, including
 `MainThreadTerminalService.$registerProcessSupport`,
@@ -362,7 +366,7 @@ contracts, full development-product policy parity, and the shared
 `INPUT`, `TREE`, `TERM`, `TASK`, `TEST`, `RUN`, `GIT` and `EDITOR`
 ports remain open; none is marked qualified here.
 
-Local environment: Zig 0.17.0, Node 24.22.2, Python 3.14.7, macOS ARM64.
+Local environment: Zig 0.17.0, Node 24.22.2, Python 3.14.7, Gleam 1.19.2, Elm 0.19.2 (npm elm@0.19.2-0), macOS ARM64.
 The full three-OS toolchain and legitimate licensed-workflow provisioning is
 not yet established. The lock records license information, not license
 activation.
@@ -398,5 +402,5 @@ workflow above. Exact versions and assets are in the lock.
 | `muhammad-sammy.csharp` | Pending | Install passed; workflow pending | Pending |
 | `haskell.haskell` | Pending | Install passed; workflow pending | Pending |
 | `swiftlang.swift-vscode` | Pending | Install passed; workflow pending | Pending |
-| `Elmtooling.elm-ls-vscode` | Pending | Install passed; workflow pending | Pending |
-| `gleam.gleam` | Pending | Install passed; workflow pending | Pending |
+| `Elmtooling.elm-ls-vscode` | Pending | Install + scenario passed; full pending | Pending |
+| `gleam.gleam` | Pending | Install + scenario passed; full pending | Pending |
