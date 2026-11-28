@@ -267,7 +267,7 @@ add/delete/replace, multiple cursors, and scrolling (`Ctrl-d`/`Ctrl-u`,
 `Ctrl-f`/`Ctrl-b`, view-only `z` scrolling, alignment and seed reveals).
 
 Three additional `windows/` cases cover vertical splits and buffer switching
-(`C-w v`, `C-w` navigation, `g n`). They replay through the terminal workbench
+(`C-w v`, `g n`). They replay through the terminal workbench
 with the Helix extension active as part of the full `zig build test` suite and the focused
 `zig build test-window-cassettes` lane.
 
