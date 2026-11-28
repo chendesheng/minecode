@@ -10521,8 +10521,21 @@ test "Diff editor commands: CodeLens action uses the active provider context and
     const TextModel = @import("../vs/editor/common/model/textModel.zig").TextModel;
     const Provider = struct {
         runs: usize = 0,
-        fn provide(_: *anyopaque, arena: Allocator, _: *TextModel, _: CancellationToken) !?languages.CodeLensList {
-            return .{ .lenses = try arena.dupe(languages.CodeLens, &.{.{ .range = Range.init(1, 1, 1, 1), .command = .{ .id = "test.runLens", .title = "Run lens" } }}) };
+        refresh: bool = false,
+        changed: @import("../vs/base/common/event.zig").Emitter(void),
+        pending: ?struct { value: languages.CodeLens, callback: languages.CodeLensResolveCallback } = null,
+        fn provide(context: *anyopaque, arena: Allocator, model: *TextModel, _: CancellationToken) !?languages.CodeLensList {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return .{ .lenses = try arena.dupe(languages.CodeLens, &.{.{ .range = Range.init(1, 1, 1, 1), .command = if (self.refresh and std.mem.eql(u8, try model.borrowLineContent(1), "new")) null else .{ .id = "test.runLens", .title = "Run lens" } }}) };
+        }
+        fn requestResolve(context: *anyopaque, _: Allocator, _: *TextModel, symbol: languages.CodeLens, callback: languages.CodeLensResolveCallback) !?@import("../vs/base/common/lifecycle.zig").IDisposable {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.pending = .{ .value = symbol, .callback = callback };
+            return .{ .context = self, .disposeFn = cancelResolve };
+        }
+        fn cancelResolve(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.pending = null;
         }
         fn run(context: *anyopaque) !void {
             const self: *@This() = @ptrCast(@alignCast(context));
@@ -10546,10 +10559,11 @@ test "Diff editor commands: CodeLens action uses the active provider context and
     var options = widget.options;
     options.diff_code_lens = true;
     _ = try widget.updateOptions(options);
-    var provider: Provider = .{};
+    var provider: Provider = .{ .changed = .init(a) };
+    defer provider.changed.deinit();
     try wb.commands.registerCommand(.{ .id = "test.runLens", .context = &provider, .run = Provider.run }, .{ .id = "test.runLens", .title = "Run lens" }, .{ .show_in_palette = false });
     defer wb.commands.unregister("test.runLens");
-    const registration = try wb.language_features.?.code_lens_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_lenses = Provider.provide });
+    const registration = try wb.language_features.?.code_lens_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_lenses = Provider.provide, .on_did_change = &provider.changed, .request_resolve_code_lens = Provider.requestResolve });
     var registered = true;
     defer if (registered) registration.dispose();
     for (0..24) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
@@ -10568,8 +10582,27 @@ test "Diff editor commands: CodeLens action uses the active provider context and
     try std.testing.expect(wb.quick_access.isPickOpen());
     const picker = wb.quick_access.inputService().pickerRef();
     try std.testing.expectEqualStrings("Run lens", picker.activeItem().?.label);
+    // The provider refreshes while the quick picker still contains the
+    // original resolved command. Its replacement hasn't resolved yet.
+    const controller = tab.controllers.?.code_lens.?;
+    const picked_model = controller.model.?;
+    provider.refresh = true;
+    try provider.changed.fire({});
+    for (0..24) |_| {
+        _ = wb.window_events.dispatch(std.math.maxInt(i64));
+        if (provider.pending != null and controller.model != picked_model) break;
+    }
+    try std.testing.expect(controller.model != picked_model);
+    try std.testing.expect(provider.pending != null);
+    try std.testing.expect(controller.model.?.lenses.items[0].symbol.command == null);
+    try std.testing.expect(wb.quick_access.isPickOpen());
     picker.accept();
     try std.testing.expectEqual(1, provider.runs);
+    const pending = provider.pending.?;
+    provider.pending = null;
+    var resolved = pending.value;
+    resolved.command = .{ .id = "test.runLens", .title = "Run lens" };
+    pending.callback.complete(pending.callback.context, resolved);
     registration.dispose();
     registered = false;
     try std.testing.expect(!tab.editor.has_code_lens_provider);
