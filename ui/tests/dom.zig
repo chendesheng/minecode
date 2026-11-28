@@ -324,3 +324,38 @@ test "Document: a recycled node receives a new serial" {
     try std.testing.expect(!reused.recycled);
     try std.testing.expect(reused.serial != old_serial);
 }
+
+test "Document: an img element stores replaced content and falls back to alt text" {
+    const allocator = std.testing.allocator;
+    var doc = try Document.init(allocator, .{ .cols = 10, .rows = 2 });
+    defer doc.deinit();
+
+    // HTML's initial display for `img` is inline; the replacement box is
+    // atomic in the inline flow.
+    try std.testing.expectEqual(ui.style.Display.inline_, ui.dom.defaultDisplay(.img));
+
+    const img = try doc.createElement(.img);
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    _ = try root.appendChild(img);
+    try img.setAttribute("alt", "logo");
+
+    // No payload: the element is not replaced and paints its alt text.
+    try std.testing.expectEqualStrings("logo", img.altText());
+    try std.testing.expect(img.imageContent() == null);
+
+    img.setImage(.{ .image_id = 7, .width = 4, .height = 2 });
+    const image = img.imageContent().?;
+    try std.testing.expectEqual(@as(u32, 7), image.image_id);
+    try std.testing.expectEqual(@as(usize, 4), image.width);
+    try std.testing.expectEqual(@as(usize, 2), image.height);
+
+    // A payload the terminal cannot paint is treated like a failed load.
+    img.setImage(.{ .image_id = 0, .width = 4, .height = 2 });
+    try std.testing.expect(img.imageContent() == null);
+    try img.setAttribute("alt", "other");
+    try std.testing.expectEqualStrings("other", img.altText());
+
+    img.setImage(null);
+    try std.testing.expect(img.imageContent() == null);
+}

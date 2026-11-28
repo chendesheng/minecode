@@ -24,6 +24,7 @@ const wrap = @import("wrap.zig");
 const borders = @import("borders.zig");
 const table = @import("table.zig");
 const markdown = @import("markdown.zig");
+const image = @import("image.zig");
 const tree = @import("tree.zig");
 const styling = @import("styling.zig");
 const css = @import("css.zig");
@@ -58,6 +59,7 @@ const entries = [_]Entry{
     .{ .title = "borders", .open = borders.bordersExample },
     .{ .title = "table", .open = table.tableExample },
     .{ .title = "markdown", .open = markdown.markdownExample },
+    .{ .title = "image", .open = image.imageExample },
     .{ .title = "tree", .open = tree.treeExample },
     .{ .title = "styling", .open = styling.stylingExample },
     .{ .title = "css", .open = css.cssExample },
@@ -80,14 +82,23 @@ pub fn main(init: std.process.Init) !void {
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
+    var window_io = try ui.WindowIo.init(allocator, init.io);
+    defer window_io.deinit();
+    var wake = try common.WakePipe.init();
+    defer wake.deinit(init.io);
+
     var surface = try common.fullscreenSurface(allocator);
     defer surface.deinit();
 
     var app = Gallery{
         .allocator = allocator,
         .surface = &surface,
+        .window_io = &window_io,
+        .wake = &wake,
+        .placeholder_hint = common.terminalPlaceholderHint(init.environ_map),
     };
     defer app.deinit();
+    window_io.setWake(.{ .context = &wake, .notify = common.WakePipe.notify });
 
     try app.openSelected();
     try app.present(init.io);
@@ -96,6 +107,10 @@ pub fn main(init: std.process.Init) !void {
 const Gallery = struct {
     allocator: Allocator,
     surface: *ui.Surface,
+    /// Window-owned Io for scene image loads (`Example.provide_io`) and its
+    /// wake pipe, so a download never blocks the gallery loop.
+    window_io: *ui.WindowIo,
+    wake: *common.WakePipe,
     selected: usize = 0,
     scroll: usize = 0,
     hovered: ?usize = null,
@@ -104,21 +119,78 @@ const Gallery = struct {
     item_indices: [entries.len]?usize = @splat(null),
     router: common.MouseRouter = .{},
     quit: bool = false,
+    /// Kitty image capability probed once after entering raw mode. Scenes
+    /// that publish `img` elements receive it in `prepareScene`.
+    placeholder_hint: bool = false,
+    image_capability: ui.image.Capability = .none,
+    image_cell: common.CellPixels = .{},
+    /// A scene replaced by a selection change. It is shut down and destroyed
+    /// on the next frame, when the output stream is available to flush the
+    /// image deletion its shutdown hook queued.
+    previous: ?common.Example = null,
 
     fn deinit(self: *Gallery) void {
+        // Drop the store's runtime references while the scene runtimes are
+        // still alive; the surface itself is owned by `main`.
+        self.surface.setImageRuntime(null);
+        if (self.previous) |previous| {
+            if (previous.deinit) |destroy| destroy(previous.context);
+        }
+        self.previous = null;
         if (self.scene) |scene| {
             if (scene.deinit) |destroy| destroy(scene.context);
         }
     }
 
     fn openSelected(self: *Gallery) !void {
-        if (self.scene) |scene| {
-            if (scene.deinit) |destroy| destroy(scene.context);
+        // The surface image store must stop pointing at the outgoing scene's
+        // runtime before that scene is destroyed.
+        self.surface.setImageRuntime(null);
+        if (self.previous) |previous| {
+            if (previous.deinit) |destroy| destroy(previous.context);
         }
+        if (self.scene) |scene| self.previous = scene;
         self.scene = null;
         self.scene = try entries[self.selected].open(self.allocator);
+        if (self.scene) |scene| {
+            if (scene.provide_io) |provide| provide(scene.context, self.window_io.io());
+        }
+        try self.prepareScene();
         self.ensureVisible();
         try self.rebuild();
+    }
+
+    /// Applies the host's probed image capability and cell pixel size to the
+    /// selected scene's own image runtime so its build can publish payloads.
+    fn prepareScene(self: *Gallery) !void {
+        if (self.scene) |*scene| {
+            scene.placeholder_hint = self.placeholder_hint;
+            const images = scene.images orelse return;
+            images.setProtocol(self.image_capability);
+            images.setCellSize(self.image_cell.width_px, self.image_cell.height_px);
+            // `Node.setSrc` uploads through the surface store's runtime.
+            self.surface.setImageRuntime(images);
+        }
+    }
+
+    /// Flushes a replaced scene's queued image deletion (and frees it) while
+    /// the output stream is available.
+    fn flushPrevious(self: *Gallery, out: *std.Io.Writer) !void {
+        const previous = self.previous orelse return;
+        self.previous = null;
+        if (previous.shutdown) |shutdown| shutdown(previous.context);
+        if (previous.images) |images| try images.flush(out);
+        if (previous.deinit) |destroy| destroy(previous.context);
+    }
+
+    /// Queues the current scene's image deletion and flushes it before the
+    /// alternate screen is left.
+    fn finishScene(self: *Gallery, out: *std.Io.Writer) void {
+        const scene = self.scene orelse return;
+        if (scene.images == null) return;
+        if (scene.shutdown) |shutdown| shutdown(scene.context);
+        if (scene.images) |images| images.flush(out) catch return;
+        out.flush() catch {};
     }
 
     fn visibleRows(self: *const Gallery) usize {
@@ -405,6 +477,10 @@ const Gallery = struct {
     }
 
     fn presentFrame(self: *Gallery, out: *std.Io.Writer) !void {
+        try self.flushPrevious(out);
+        if (self.scene) |scene| {
+            if (scene.images) |images| try images.flush(out);
+        }
         var overlay: ?ui.Overlay = null;
         if (self.scene) |scene| {
             if (scene.overlay) |value| {
@@ -429,6 +505,24 @@ const Gallery = struct {
         defer {
             if (orig_termios) |orig| common.disableRawMode(orig) catch {};
         }
+        defer self.finishScene(out);
+
+        // Probe once inside the alternate screen so image scenes can publish
+        // their payloads, then apply the answer to the current scene.
+        self.image_capability = common.probeImageCapability(
+            self.allocator,
+            io,
+            out,
+            self.placeholder_hint,
+        );
+        self.image_cell = common.cellPixelSize();
+        if (self.scene) |scene| {
+            if (scene.images) |images| {
+                images.setProtocol(self.image_capability);
+                images.setCellSize(self.image_cell.width_px, self.image_cell.height_px);
+                try self.rebuild();
+            }
+        }
 
         try self.presentFrame(out);
         try out.flush();
@@ -437,6 +531,7 @@ const Gallery = struct {
         var fds = [_]std.posix.pollfd{
             .{ .fd = std.posix.STDIN_FILENO, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = resize_fd, .events = std.posix.POLL.IN, .revents = 0 },
+            .{ .fd = self.wake.read_fd, .events = std.posix.POLL.IN, .revents = 0 },
         };
         while (!self.quit) {
             _ = std.posix.poll(&fds, -1) catch continue;
@@ -451,6 +546,16 @@ const Gallery = struct {
                     try self.presentFrame(out);
                     try out.flush();
                 }
+            }
+
+            if ((fds[2].revents & std.posix.POLL.IN) != 0) {
+                self.wake.drain();
+                while (self.window_io.dispatch()) {}
+                // Image loads complete on the window thread; rebuild the scene
+                // so captions follow the load state and repaint.
+                try self.rebuild();
+                try self.presentFrame(out);
+                try out.flush();
             }
 
             if (!stdin_ready) continue;

@@ -19,6 +19,11 @@ pub const event = @import("dom/event.zig");
 pub const frame = @import("render/frame.zig");
 pub const grapheme = @import("render/grapheme.zig");
 pub const image = @import("terminal/image.zig");
+pub const image_decode = @import("image/decode.zig");
+pub const ImageStatus = @import("image/loader.zig").Status;
+pub const ImageEntry = @import("image/loader.zig").Entry;
+pub const ImageStore = @import("image/loader.zig").Store;
+pub const ImageFetch = @import("image/loader.zig").Fetch;
 pub const input = @import("terminal/input.zig");
 pub const inputbox = @import("widgets/inputbox.zig");
 pub const layout = @import("layout/layout.zig");
@@ -71,6 +76,7 @@ pub const ScrollWindow = scroll.ScrollWindow;
 pub const FocusEvent = event.FocusEvent;
 pub const Frame = frame.Frame;
 pub const HoverStyle = style.HoverStyle;
+pub const Image = dom.Image;
 pub const JustifyContent = style.JustifyContent;
 pub const Key = event.Key;
 pub const KeyEvent = event.KeyEvent;
@@ -102,3 +108,11 @@ pub const Surface = surface.Surface;
 
 /// Thread-affine async execution for window event loops.
 pub const WindowIo = @import("runtime/window_io.zig").WindowIo;
+
+/// HTTP response cache used by remote image sources (WebKit-derived policy).
+pub const http_cache = @import("net/http_cache.zig");
+pub const HttpCache = http_cache.Cache;
+pub const HttpFetch = http_cache.Fetch;
+pub const HttpHeader = http_cache.Header;
+pub const HttpRequest = http_cache.Request;
+pub const HttpResponse = http_cache.Response;

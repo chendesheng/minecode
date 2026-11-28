@@ -328,7 +328,7 @@ test "paint: cell borders are attributes on the box edge, not glyphs" {
 
     var grid = try CellGrid.init(allocator, 6, 3);
     defer grid.deinit();
-    paintTree(&tree, &doc, &grid);
+    try paintTree(&tree, &doc, &grid);
 
     // The border consumes no cells: the 3x1 content box is the whole border box.
     try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[0]);
@@ -828,4 +828,226 @@ test "paint: class cascade inherits color and an explicit false clears bold" {
     try std.testing.expectEqual(cell.packColor(.{ .r = 200, .g = 20, .b = 20 }), grid.fg[grid.index(0, 0)]);
     try std.testing.expectEqual(cell.packColor(.{ .r = 0, .g = 0, .b = 100 }), grid.bg[grid.index(0, 0)]);
     try std.testing.expect((grid.attrs[grid.index(0, 0)] & cell.Attr.bold) == 0);
+}
+
+test "paint: a replaced image paints placeholder cells with the image id" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 8, .rows = 2 });
+    defer doc.deinit();
+
+    const background = ui.Color{ .r = 1, .g = 2, .b = 3 };
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .cells = 8 },
+        .height = .{ .cells = 2 },
+        .background = background,
+    });
+    doc.setRoot(root);
+
+    const img = try doc.createElement(.img);
+    img.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 1 },
+        .top = .{ .cells = 0 },
+    });
+    img.setImage(.{ .image_id = 0x123456, .width = 3, .height = 2 });
+    _ = try root.appendChild(img);
+
+    var grid = try CellGrid.init(allocator, 8, 2);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    var buffer: [12]u8 = undefined;
+    var row: usize = 0;
+    while (row < 2) : (row += 1) {
+        var col: usize = 0;
+        while (col < 3) : (col += 1) {
+            const index = grid.index(1 + col, row);
+            try std.testing.expectEqual(@as(u32, ui.image.placeholder_codepoint), grid.cluster[index]);
+            try std.testing.expectEqual(@as(u32, 0x123456), grid.fg[index] & 0xFFFFFF);
+            try std.testing.expectEqual(cell.packColor(background), grid.bg[index]);
+            try std.testing.expectEqualStrings(ui.image.placeholderText(&buffer, row, col), grid.graphemeAt(1 + col, row));
+        }
+    }
+
+    // Cells outside the image keep the root's background fill, not a
+    // placeholder.
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[0]);
+    try std.testing.expectEqual(@as(u32, 0), grid.fg[0]);
+    try std.testing.expectEqual(cell.packColor(background), grid.bg[0]);
+}
+
+test "paint: a clipped image keeps its image row and column indices" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 6, .rows = 2 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .cells = 6 },
+        .height = .{ .cells = 2 },
+    });
+    doc.setRoot(root);
+
+    // Scrolled one row up: grid row 0 shows image row 1.
+    const img = try doc.createElement(.img);
+    img.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = -1 },
+    });
+    img.setImage(.{ .image_id = 7, .width = 2, .height = 2 });
+    _ = try root.appendChild(img);
+
+    var grid = try CellGrid.init(allocator, 6, 2);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    var buffer: [12]u8 = undefined;
+    try std.testing.expectEqualStrings(ui.image.placeholderText(&buffer, 1, 0), grid.graphemeAt(0, 0));
+    try std.testing.expectEqualStrings(ui.image.placeholderText(&buffer, 1, 1), grid.graphemeAt(1, 0));
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(0, 1)]);
+    try std.testing.expectEqual(@as(u32, 7), grid.fg[grid.index(1, 0)] & 0xFFFFFF);
+}
+
+test "paint: an overflow clip truncates a replaced image" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 8, .rows = 3 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .cells = 8 },
+        .height = .{ .cells = 3 },
+    });
+    doc.setRoot(root);
+
+    const clip_box = try doc.createElement(.div);
+    clip_box.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 1 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 2 },
+        .height = .{ .cells = 1 },
+        .overflow = .hidden,
+    });
+    _ = try root.appendChild(clip_box);
+
+    // Explicitly sized so the clipping box, not shrink-to-fit, decides the
+    // image's size.
+    const img = try doc.createElement(.img);
+    img.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 4 },
+        .height = .{ .cells = 2 },
+    });
+    img.setImage(.{ .image_id = 9, .width = 4, .height = 2 });
+    _ = try clip_box.appendChild(img);
+
+    var grid = try CellGrid.init(allocator, 8, 3);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    var buffer: [12]u8 = undefined;
+    try std.testing.expectEqualStrings(ui.image.placeholderText(&buffer, 0, 0), grid.graphemeAt(1, 0));
+    try std.testing.expectEqualStrings(ui.image.placeholderText(&buffer, 0, 1), grid.graphemeAt(2, 0));
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(3, 0)]);
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(4, 0)]);
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(1, 1)]);
+}
+
+test "paint: an image without content paints its alt text" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 8, .rows = 1 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .cells = 8 },
+        .height = .{ .cells = 1 },
+    });
+    doc.setRoot(root);
+
+    const img = try doc.createElement(.img);
+    try img.setAttribute("alt", "logo");
+    _ = try root.appendChild(img);
+
+    var grid = try CellGrid.init(allocator, 8, 1);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    const row = try grid.rowText(allocator, 0);
+    defer allocator.free(row);
+    try std.testing.expectEqualStrings("logo", row);
+}
+
+test "paint: a hidden replaced image paints nothing" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 4, .rows = 2 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .cells = 4 },
+        .height = .{ .cells = 2 },
+    });
+    doc.setRoot(root);
+
+    const img = try doc.createElement(.img);
+    img.setStyle(.{ .visibility = .hidden });
+    img.setImage(.{ .image_id = 3, .width = 2, .height = 2 });
+    _ = try root.appendChild(img);
+
+    var grid = try CellGrid.init(allocator, 4, 2);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[0]);
+    try std.testing.expectEqual(@as(u32, 0), grid.fg[0]);
+}
+
+test "paint: an out-of-flow child of an empty box still paints" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 6, .rows = 2 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .cells = 6 },
+        .height = .{ .cells = 2 },
+    });
+    doc.setRoot(root);
+
+    // The parent has no in-flow content, so its auto height is zero; the
+    // absolutely positioned child escapes it and must still paint.
+    const empty = try doc.createElement(.div);
+    _ = try root.appendChild(empty);
+
+    const child = try doc.createElement(.div);
+    child.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 1 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 2 },
+        .height = .{ .cells = 1 },
+        .background = .{ .r = 4, .g = 5, .b = 6 },
+    });
+    _ = try empty.appendChild(child);
+
+    var grid = try CellGrid.init(allocator, 6, 2);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    const filled = cell.packColor(.{ .r = 4, .g = 5, .b = 6 });
+    try std.testing.expectEqual(filled, grid.bg[grid.index(1, 0)]);
+    try std.testing.expectEqual(filled, grid.bg[grid.index(2, 0)]);
+    try std.testing.expectEqual(@as(u32, 0), grid.bg[grid.index(3, 0)]);
 }

@@ -49,13 +49,12 @@ pub const LinkHit = struct {
     href: []const u8,
 };
 
-/// One displayable image from the preview's catalog. `image_id` is the kitty
-/// image id the view registered for this file.
+/// One displayable image from the surface image store. `width`/`height` are the
+/// decoded pixel size used to reserve the row grid.
 pub const ImageSpec = struct {
     url: []const u8,
     width: usize,
     height: usize,
-    image_id: u32,
 };
 
 pub const CellSize = struct {
@@ -66,19 +65,20 @@ pub const CellSize = struct {
 pub const BuildOptions = struct {
     images: []const ImageSpec = &.{},
     cell: CellSize = .{},
-    /// The protocol's row/column diacritics address at most this many cells.
-    max_grid: usize = 297,
 };
 
 /// A block of rows reserved for an image. `row` is the document row of the
 /// image's top-left cell; placeholders use the full `cols x rows` grid so a
-/// partially scrolled image still lines up.
+/// partially scrolled image still lines up. `url`/`alt` are the upstream `src`
+/// and `alt` attributes, carried so the preview can publish a complete `img`
+/// element.
 pub const ImagePlacement = struct {
     row: usize,
     col: usize = 0,
     cols: usize,
     rows: usize,
-    image_id: u32,
+    url: []const u8 = "",
+    alt: []const u8 = "",
 };
 
 pub const Document = struct {
@@ -277,9 +277,10 @@ fn findSpec(specs: []const ImageSpec, url: []const u8) ?*const ImageSpec {
 
 /// Splits a line at displayable images: text before an image wraps as usual,
 /// the image reserves a block of blank rows at the content left edge, and text
-/// after it continues on the next row. The browser flows an `<img>` inline; a
-/// terminal cell grid has no replaced inline element, so the preview uses a
-/// block substitution (documented in README.md and docs/terminal-ui.md).
+/// after it continues on the next row. The browser flows an `<img>` inline; the
+/// preview body is a text-row projection for scroll sync rather than a ui box
+/// tree, so it uses a block substitution and publishes the ui replaced `img`
+/// element over the reserved grid (documented in docs/terminal-ui.md).
 fn appendLineSegments(
     allocator: Allocator,
     rows: *std.array_list.Managed(Row),
@@ -299,7 +300,7 @@ fn appendLineSegments(
                     try flushLineSegment(allocator, rows, links, line, segment.items, width);
                     segment.clearRetainingCapacity();
                 }
-                try appendImageBlock(rows, images, line, spec, width, options);
+                try appendImageBlock(rows, images, line, image, spec, width, options);
                 continue;
             }
         }
@@ -343,6 +344,7 @@ fn appendImageBlock(
     rows: *std.array_list.Managed(Row),
     images: *std.array_list.Managed(ImagePlacement),
     line: Line,
+    image: markdown.Image,
     spec: *const ImageSpec,
     width: usize,
     options: BuildOptions,
@@ -361,32 +363,18 @@ fn appendImageBlock(
         .col = 0,
         .cols = cells.cols,
         .rows = cells.rows,
-        .image_id = spec.image_id,
+        .url = image.url,
+        .alt = image.alt,
     });
 }
 
 const ImageCells = struct { cols: usize, rows: usize };
 
+/// Uses the ui image element's placement rule so the reserved row grid and the
+/// `img` element the preview publishes cannot drift apart.
 fn imageCells(spec: *const ImageSpec, width: usize, options: BuildOptions) ImageCells {
-    const cell_width = @max(options.cell.width_px, 1);
-    const cell_height = @max(options.cell.height_px, 1);
-    const max_grid = @max(@min(options.max_grid, ui.image.max_grid_index + 1), 1);
-    const image_width = @max(spec.width, 1);
-    const image_height = @max(spec.height, 1);
-    const available = @max(width, 1);
-
-    const natural_cols = @max((image_width + cell_width - 1) / cell_width, 1);
-    var cols = @min(@min(available, natural_cols), max_grid);
-    cols = @max(cols, 1);
-
-    const scaled_width_px: f64 = @floatFromInt(cols * cell_width);
-    const natural_width_px: f64 = @floatFromInt(image_width);
-    const natural_height_px: f64 = @floatFromInt(image_height);
-    const cell_height_px: f64 = @floatFromInt(cell_height);
-    const rows_float = (natural_height_px * scaled_width_px / natural_width_px) / cell_height_px;
-    var rows: usize = @intFromFloat(@max(1, @ceil(rows_float)));
-    rows = @min(@max(rows, 1), max_grid);
-    return .{ .cols = cols, .rows = rows };
+    const cells = ui.image.fitCells(spec.width, spec.height, options.cell.width_px, options.cell.height_px, width);
+    return .{ .cols = cells.width, .rows = cells.height };
 }
 
 fn continuationRow(allocator: Allocator, line: Line, spans: []const Span) ![]const Span {
@@ -483,7 +471,6 @@ test "previewDocument: displayable images reserve block rows and placements" {
         .url = "images/shot.png",
         .width = 80,
         .height = 40,
-        .image_id = 7,
     }};
     var document = try build(std.testing.allocator, &content, 40, .{
         .images = &specs,
@@ -493,10 +480,13 @@ test "previewDocument: displayable images reserve block rows and placements" {
 
     try std.testing.expectEqual(@as(usize, 1), document.images.len);
     const placement = document.images[0];
-    try std.testing.expectEqual(@as(u32, 7), placement.image_id);
     try std.testing.expectEqual(@as(usize, 10), placement.cols);
     try std.testing.expectEqual(@as(usize, 3), placement.rows);
     try std.testing.expect(placement.row > 0);
+    // The preview publishes the upstream `src` and `alt` attributes on the
+    // image element, including the alt-text fallback.
+    try std.testing.expectEqualStrings("images/shot.png", placement.url);
+    try std.testing.expectEqualStrings("shot", placement.alt);
 
     // The text before and after the image survives on separate rows, and the
     // image rows carry the paragraph block for source-line mapping.

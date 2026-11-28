@@ -9,6 +9,8 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const zigimg = b.dependency("zigimg", .{ .target = target, .optimize = optimize });
+    ui.addImport("zigimg", zigimg.module("zigimg"));
 
     const test_module = b.addModule("ui_tests", .{
         .root_source_file = b.path("tests/tests.zig"),
@@ -57,6 +59,12 @@ pub fn build(b: *std.Build) void {
     // Compile the benchmark as part of `test` so it cannot rot; do not run it.
     test_step.dependOn(&bench_exe.step);
 
+    const example_url = b.option(
+        []const u8,
+        "url",
+        "Image URL loaded by example-image (default: the scene's built-in URL)",
+    ) orelse "";
+
     const examples = [_]struct {
         step: []const u8,
         path: []const u8,
@@ -77,6 +85,7 @@ pub fn build(b: *std.Build) void {
         .{ .step = "example-borders", .path = "examples/borders.zig", .description = "Run the borders example" },
         .{ .step = "example-table", .path = "examples/table.zig", .description = "Run the table example" },
         .{ .step = "example-markdown", .path = "examples/markdown.zig", .description = "Run the markdown example" },
+        .{ .step = "example-image", .path = "examples/image.zig", .description = "Run the terminal image example" },
         .{ .step = "example-tree", .path = "examples/tree.zig", .description = "Run the tree example" },
         .{ .step = "example-styling", .path = "examples/styling.zig", .description = "Run the styling example" },
         .{ .step = "example-css", .path = "examples/css.zig", .description = "Run the class/cascade example" },
@@ -100,6 +109,11 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("ui", ui);
 
         const run = b.addRunArtifact(exe);
+        // `-Durl=<url>` selects the internet image for `example-image`.
+        if (example_url.len > 0 and std.mem.eql(u8, example.step, "example-image")) {
+            run.addArg("--url");
+            run.addArg(example_url);
+        }
         const step = b.step(example.step, example.description);
         step.dependOn(&run.step);
 

@@ -5481,6 +5481,26 @@ test "Workbench: markdown preview shows displayable images" {
     const preview = tab.markdown_preview.?;
     try std.testing.expect(preview.document != null);
     try std.testing.expectEqual(@as(usize, 1), preview.document.?.images.len);
+
+    // The placement is published as an `img` element whose explicit size is
+    // the reserved grid; its source loads through the surface image store and
+    // the ui painter writes the placeholder cells.
+    const placement = preview.document.?.images[0];
+    try std.testing.expectEqualStrings("shot.png", placement.url);
+    const image_surface = &preview.surface.?;
+    try std.testing.expect(image_surface.document().images.entryForSrc("shot.png") != null);
+    const preview_tree = image_surface.document().root.?;
+    var image_nodes: usize = 0;
+    var child = preview_tree.first_child;
+    while (child) |node| : (child = node.next) {
+        if (!node.isElement() or node.asElement().tag != .img) continue;
+        image_nodes += 1;
+        const rect = node.asElement().rect;
+        try std.testing.expectEqual(@as(f64, @floatFromInt(1 + placement.col)), rect.x);
+        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), rect.w);
+        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), rect.h);
+    }
+    try std.testing.expectEqual(@as(usize, 1), image_nodes);
 }
 
 test "Workbench: closing an image tab releases the terminal image" {

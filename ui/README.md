@@ -84,8 +84,36 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   cells (`U+10EEEE` + row/column diacritics + the image id in the foreground
   color). `Runtime` owns the id space and queues escape codes for the host to
   flush before the frame body; `putPlaceholder` writes ordinary cells so the
-  frame diff, clipping and scrolling need no special image layer. The library
-  does not decode image files; callers pass encoded payloads.
+  frame diff, clipping and scrolling need no special image layer.
+- An image pipeline for the DOM: `Node.setSrc(uri, io)` resolves the source
+  against the document's base path, reads or fetches it (file, `data:` and
+  `http(s)`), decodes it with the pinned `zigimg` package
+  (`ui/src/image/decode.zig`, shared with the workbench media preview) and
+  caches the result per document. Loads run as `ui.WindowIo` fibers: blocking
+  I/O suspends to the worker and the completion resumes on the window thread,
+  so the cache, terminal upload and layout are touched safely; a plain
+  `std.Io` loads inline. The painter uploads lazily and declares the kitty
+  placement for the box's rendered grid. Remote fetching can be overridden by
+  the host (`Store.remote_fetch`) to keep proxy, deadline and trust policy in
+  the platform's request service; the host returns status, headers and body so
+  the runtime's HTTP response cache (`ui/src/net/http_cache.zig`) can store the
+  response, serve it fresh with `Age`, revalidate it with
+  `If-None-Match`/`If-Modified-Since` and merge a `304`. The cache policy is
+  ported from WebKit's `CacheValidation`/`NetworkCache` decisions; storage is a
+  private in-memory LRU shared by every document on the runtime (no disk tier,
+  redirect-chain status, range storage or async stale-while-revalidate).
+  `Node.setImage` remains the explicit host-provided-payload path.
+- A DOM `img` replaced element. `Node.setImage` publishes an image id and an
+  intrinsic size in cells; layout treats the element as one atomic inline item
+  (or a block, per its `display`) and sizes `width`/`height: auto` from the
+  intrinsic size, scaling the other axis by the intrinsic ratio when one axis is
+  definite. The painter writes the kitty placeholder cells, clipped like text
+  but with image row/column indices that stay aligned when the image is partly
+  scrolled out. With no usable image (missing, failed, still loading, or a
+  runtime without placeholder support) the element paints its `alt` text in
+  place, like a browser's broken-image fallback. Placements are capped to the
+  kitty diacritic table (`ui.image.max_grid_index + 1` cells). See the Markdown
+  preview and `example-image` for consumers.
 - Keyboard and mouse events and focus: per-node listeners with
   capture/target/bubble, `Document.activeElement`, `focus`/`blur` plus
   `focusin`/`focusout`, and `Tab` traversal driven by `Element.focusable` /
@@ -120,6 +148,8 @@ zig build example-wrap    # normal/nowrap/pre text flow, alignment and overflow
 zig build example-borders  # margin, padding and border boxes, nested absolute child
 zig build example-table    # bordered table with aligned columns
 zig build example-markdown # rendered markdown with a scrollbar: headings, lists, code and a table
+zig build example-image    # terminal image: a block img downloaded from the web, an inline img and alt fallback
+zig build example-image -Durl=https://example.com/pic.png # pick the downloaded image
 zig build example-tree     # box-drawing file tree
 zig build example-styling  # text attributes, truecolor, background swatches
 zig build example-css      # class records, ordered merging and inheritance
@@ -153,6 +183,15 @@ The subtitle and long todo text wrap, and the list window scrolls in row cells.
 `example-context-menu` demonstrates a native popup: click the `...` button or
 press `m`, navigate with the arrows, open `View & Sort` with Right/Enter, and
 dismiss with Escape or a click outside.
+`example-image` demonstrates the DOM `img` element. The block image is
+downloaded from the internet by the ui image store (`Node.setSrc` with the
+runner's window-owned `ui.WindowIo`); the caption reports the decoded size, and
+a failed download keeps the alt text. An atomic inline image shows the explicit
+`Node.setImage` path, and a third `img` with no data paints its `alt` text. The
+default URL is `https://httpbin.org/image/png`; `-Durl=https://…` selects
+another. It probes the terminal for kitty graphics and Unicode placeholders
+after entering raw mode; kitty, Ghostty and Rex render the pixels, and any other
+terminal shows the alt-text fallback. The scene is also in the gallery.
 
 `zig build examples` opens the fullscreen gallery instead of running all
 examples in sequence: a side navigation menu on the left and the selected

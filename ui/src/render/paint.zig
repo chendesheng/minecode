@@ -8,12 +8,18 @@
 //!
 //! Borders paint as single-line box-drawing glyphs, or as cell-border protocol
 //! attributes on the box edge when the terminal supports them.
+//!
+//! Replaced `img` content paints as kitty Unicode-placeholder cells (the image
+//! id in the foreground color, `ui/src/terminal/image.zig`). Writing those
+//! cells interns a grapheme cluster, so painting is fallible; every other paint
+//! path is allocation-free.
 
 const std = @import("std");
 const box = @import("../layout/box.zig");
 const cell = @import("cell.zig");
 const cell_border = @import("cell_border.zig");
 const dom = @import("../dom/dom.zig");
+const image_mod = @import("../terminal/image.zig");
 const layout = @import("../layout/layout.zig");
 const style_mod = @import("../style/style.zig");
 
@@ -29,21 +35,21 @@ pub fn paintDocument(doc: *dom.Document, grid: *CellGrid) !void {
     defer tree.deinit();
     try tree.rebuild(doc);
     try layout.layoutTree(&tree, doc);
-    paintTree(&tree, doc, grid);
+    try paintTree(&tree, doc, grid);
 }
 
-pub fn paintTree(tree: *const box.BoxTree, doc: *const dom.Document, grid: *CellGrid) void {
-    paintTreeWithBorderCapabilities(tree, doc, grid, .{});
+pub fn paintTree(tree: *const box.BoxTree, doc: *const dom.Document, grid: *CellGrid) !void {
+    return paintTreeWithBorderCapabilities(tree, doc, grid, .{});
 }
 
-pub fn paintTreeWithBorderCapabilities(tree: *const box.BoxTree, doc: *const dom.Document, grid: *CellGrid, capabilities: cell_border.Capabilities) void {
+pub fn paintTreeWithBorderCapabilities(tree: *const box.BoxTree, doc: *const dom.Document, grid: *CellGrid, capabilities: cell_border.Capabilities) !void {
     const viewport = Rect{
         .x = 0,
         .y = 0,
         .w = @floatFromInt(doc.cols),
         .h = @floatFromInt(doc.rows),
     };
-    paintBox(doc, tree.root, grid, .{}, .visible, null, viewport, .{ .cell_borders = tree.cell_borders, .capabilities = capabilities });
+    try paintBox(doc, tree.root, grid, .{}, .visible, null, viewport, .{ .cell_borders = tree.cell_borders, .capabilities = capabilities });
 }
 
 const BorderOptions = struct {
@@ -64,7 +70,7 @@ fn paintBox(
     hover_visibility: ?style_mod.Visibility,
     clip: Rect,
     borders: BorderOptions,
-) void {
+) !void {
     if (clip.isEmpty()) return;
 
     switch (current.kind) {
@@ -91,7 +97,13 @@ fn paintBox(
             if (style.display == .none or style.display == .contents) return;
 
             const rect = current.rect;
-            if (rect.isEmpty()) return;
+            // An empty box still paints its out-of-flow descendants: an
+            // absolutely positioned child escapes the parent's zero height,
+            // and the anonymous inline box that holds an out-of-flow inline
+            // element has no in-flow content to give it a rect. The
+            // background/border writers below no-op on an empty rect, and an
+            // `overflow: hidden` box clips its children to the empty padding
+            // box as before.
 
             // Anonymous boxes copy their container's style, and `inherited`
             // already carries that merged paint. Re-merging the copy would
@@ -167,10 +179,90 @@ fn paintBox(
                 .hidden, .clip => Rect.intersect(clip, current.padding_rect),
             };
 
+            // A replaced box paints its image content instead of children.
+            // Source-loaded images upload lazily here and declare the terminal
+            // placement for the box's rendered cell grid, the way a browser
+            // resolves the image resource before drawing it.
+            if (current.image) |image| {
+                if (visible) {
+                    if (current.image_entry) |entry| {
+                        const image_id = try doc.images.ensureUploaded(entry);
+                        if (image_id != 0) {
+                            try doc.images.ensurePlaced(
+                                entry,
+                                cell.snap(current.content_rect.w),
+                                cell.snap(current.content_rect.h),
+                            );
+                            try paintImage(grid, current.content_rect, .{
+                                .image_id = image_id,
+                                .width = image.width,
+                                .height = image.height,
+                            }, own, clip);
+                        }
+                    } else {
+                        try paintImage(grid, current.content_rect, image, own, clip);
+                    }
+                }
+                return;
+            }
+
             for (current.children.items) |child| {
-                paintBox(doc, child, grid, own, visibility, child_hover_visibility, child_clip, borders);
+                try paintBox(doc, child, grid, own, visibility, child_hover_visibility, child_clip, borders);
             }
         },
+    }
+}
+
+/// Paints a replaced image as kitty Unicode-placeholder cells. Each cell keeps
+/// the normal cluster and colors, and its foreground color carries the image
+/// id; the terminal resolves it against the virtual placement the host
+/// published for the image. Cells are clipped like text, but the row/column
+/// diacritic indices stay relative to the whole image, so a partially scrolled
+/// image addresses the visible part instead of restarting at its origin.
+fn paintImage(
+    grid: *CellGrid,
+    rect: Rect,
+    image: dom.Image,
+    paint: PaintStyle,
+    clip: Rect,
+) !void {
+    if (rect.isEmpty()) return;
+
+    const origin_x: i64 = @intFromFloat(@floor(rect.x));
+    const origin_y: i64 = @intFromFloat(@floor(rect.y));
+    const width: i64 = @intFromFloat(@round(rect.w));
+    const height: i64 = @intFromFloat(@round(rect.h));
+    // The diacritic table addresses this many rows/columns; cells past it
+    // would repeat the last mark, so they are left empty instead.
+    const max_cells: i64 = @intCast(image_mod.max_grid_index + 1);
+
+    const clip_left: i64 = @intCast(cell.snap(clip.x));
+    const clip_top: i64 = @intCast(cell.snap(clip.y));
+    const clip_right: i64 = @intCast(@min(grid.cols, cell.snap(clip.right())));
+    const clip_bottom: i64 = @intCast(@min(grid.rows, cell.snap(clip.bottom())));
+
+    const first_col = @max(clip_left, @max(origin_x, 0));
+    const last_col = @min(clip_right, origin_x + @min(width, max_cells));
+    const first_row = @max(clip_top, @max(origin_y, 0));
+    const last_row = @min(clip_bottom, origin_y + @min(height, max_cells));
+    if (first_col >= last_col or first_row >= last_row) return;
+
+    var row = first_row;
+    while (row < last_row) : (row += 1) {
+        const image_row: usize = @intCast(row - origin_y);
+        var col = first_col;
+        while (col < last_col) : (col += 1) {
+            const image_col: usize = @intCast(col - origin_x);
+            try image_mod.putPlaceholderWithBackground(
+                grid,
+                @intCast(col),
+                @intCast(row),
+                image.image_id,
+                image_row,
+                image_col,
+                paint.bg,
+            );
+        }
     }
 }
 

@@ -16,7 +16,8 @@
 //! `docs/terminal-ui.md`:
 //!  * a link renders its text underlined and, when the URL differs, the URL in
 //!    dim text because cells cannot open a link;
-//!  * images render their alt text (there is no image protocol);
+//!  * hover images render their alt text; the document preview keeps the alt
+//!    text as its fallback and publishes displayable images as `img` elements;
 //!  * tables render as box-drawing grids with width-capped columns;
 //!  * raw HTML is dropped (there is no sanitizer/HTML renderer);
 //!  * a soft line break is preserved instead of being joined into the

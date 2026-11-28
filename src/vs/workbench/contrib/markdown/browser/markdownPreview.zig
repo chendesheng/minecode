@@ -12,7 +12,9 @@
 //! layer is replaced by a `ui.Surface` painted only for the visible rows; the
 //! renderer and scroll model live under
 //! `src/vs/editor/common/markdown` and
-//! `src/vs/workbench/contrib/markdown`.
+//! `src/vs/workbench/contrib/markdown`. Displayable images are published as
+//! `ui` `img` elements inside that surface, so the ui layout/paint pipeline
+//! owns their placeholder cells and alt-text fallback.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -34,14 +36,8 @@ const scroll_sync = @import("scrollSync.zig");
 const topmost = @import("topmostLineMonitor.zig");
 const scrolling = @import("scrolling.zig");
 const preview_config = @import("markdownPreviewConfig.zig");
-const mediaImage = @import("../../mediaPreview/common/mediaImage.zig");
-const TerminalImage = @import("../../mediaPreview/browser/terminalImage.zig").TerminalImage;
 const cellMetrics = @import("../../../../editor/common/core/cursorColumns.zig").CursorColumns;
 const RequestService = @import("../../../../platform/request/node/requestService.zig").RequestService;
-
-/// Upper bound for image reads/fetches in flight per preview. Completed jobs
-/// rebuild the document, which queues the next batch from the completion event.
-const max_concurrent_image_jobs = 4;
 
 const base_preview_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
 const base_preview_foreground = ui.Color{ .r = 204, .g = 204, .b = 204 };
@@ -51,79 +47,6 @@ const base_scrollbar_track = ui.Color{ .r = 30, .g = 32, .b = 40 };
 const base_scrollbar_thumb = ui.Color{ .r = 105, .g = 108, .b = 122 };
 const base_divider_color = ui.Color{ .r = 70, .g = 70, .b = 70 };
 
-/// One image read/decode job started by `syncImagesAsync`. The result is
-/// applied on the TUI thread on completion.
-const MarkdownImagePayload = struct {
-    decoded: mediaImage.Decoded,
-    size: usize,
-    mtime: Io.Timestamp,
-};
-
-const MarkdownImageResult = union(enum) {
-    image: MarkdownImagePayload,
-    failed,
-};
-
-const MarkdownImageJob = struct {
-    const Source = union(enum) {
-        file: []u8,
-        url: []u8,
-    };
-
-    preview: *MarkdownPreview,
-    future: Io.Future(MarkdownImageResult),
-    done: std.atomic.Value(bool) = .init(false),
-    key: []u8,
-    /// True once `publishImage` took ownership of `key` as the entry path.
-    key_consumed: bool = false,
-    source: Source,
-    /// Remote requests are canceled by a deadline callback after this timestamp.
-    deadline_ms: ?i64 = null,
-
-    fn deinit(self: *MarkdownImageJob, allocator: Allocator) void {
-        if (!self.key_consumed) allocator.free(self.key);
-        switch (self.source) {
-            .file => |path| allocator.free(path),
-            .url => |url| allocator.free(url),
-        }
-        allocator.destroy(self);
-    }
-};
-
-fn runMarkdownImageJob(job: *MarkdownImageJob) MarkdownImageResult {
-    defer job.preview.image_completion.post();
-    defer job.done.store(true, .release);
-    const async_io = job.preview.async_io orelse return .failed;
-    return switch (job.source) {
-        .file => |path| dispatch.workerCall(async_io, loadMarkdownLocalImage, .{ job.preview.allocator, dispatch.backingIo(async_io), path }),
-        .url => |url| dispatch.workerCall(async_io, loadMarkdownRemoteImage, .{ job.preview, url }),
-    };
-}
-
-fn loadMarkdownLocalImage(allocator: Allocator, io: Io, path: []const u8) MarkdownImageResult {
-    const info = Io.Dir.cwd().statFile(io, path, .{}) catch return .failed;
-    if (info.kind == .directory) return .failed;
-    const bytes = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(mediaImage.max_file_bytes)) catch return .failed;
-    defer allocator.free(bytes);
-    if (bytes.len == 0) return .failed;
-    const decoded = mediaImage.decode(allocator, bytes) catch return .failed;
-    return .{ .image = .{ .decoded = decoded, .size = bytes.len, .mtime = info.mtime } };
-}
-
-fn loadMarkdownRemoteImage(preview: *MarkdownPreview, url: []const u8) MarkdownImageResult {
-    const service = if (preview.request_service) |*value| value else return .failed;
-    const options = @import("../../../../base/parts/request/common/request.zig").IRequestOptions{
-        .url = url,
-        .call_site = "markdownPreview.image",
-        .timeout = 30_000,
-    };
-    var context = service.request(options) catch return .failed;
-    defer context.deinit();
-    if (context.body.bytes.len == 0 or context.body.bytes.len > mediaImage.max_file_bytes) return .failed;
-    const decoded = mediaImage.decode(preview.allocator, context.body.bytes) catch return .failed;
-    return .{ .image = .{ .decoded = decoded, .size = context.body.bytes.len, .mtime = Io.Timestamp.zero } };
-}
-
 pub const MarkdownPreview = struct {
     mermaid: @import("markdownRenderWorker.zig").Renderer,
     math: @import("markdownRenderWorker.zig").Renderer,
@@ -131,19 +54,17 @@ pub const MarkdownPreview = struct {
     editor: *Editor,
     runtime: ?*ui.image.Runtime = null,
     base_dir: []u8 = &.{},
-    /// Io used for file/network image reads. Null keeps the synchronous local
-    /// image path used by tests and by previews created before the workbench
-    /// hands over its async Io.
+    /// Io used by the worker scripts and the remote image transport. The
+    /// surface's `ui` image store performs the actual reads and fetches.
     async_io: ?Io = null,
     request_service: ?RequestService = null,
-    image_entries: std.StringHashMap(*ImageEntry),
+    /// Sizes of the images the surface's image store has resolved. The row
+    /// projection reserves rows for these; unresolved sources keep alt text.
     image_specs: std.array_list.Managed(preview_doc.ImageSpec),
-    /// In-flight image loads keyed by resolved path or URL. Keys are owned by
-    /// their job and removed before the job is freed.
-    image_loading: std.StringHashMap(*MarkdownImageJob),
-    image_jobs: std.array_list.Managed(*MarkdownImageJob),
-    /// Negative cache so a failing image is not re-requested on every paint.
-    image_failed: std.StringHashMap(void),
+    /// The window queue and its WindowIo. `Node.setSrc` loads images on the
+    /// window thread and the store's completion rebuilds the row projection.
+    window: ?*dispatch.Queue = null,
+    image_changed: bool = false,
     surface: ?ui.Surface = null,
     content: ?markdown.Content = null,
     document: ?preview_doc.Document = null,
@@ -169,7 +90,6 @@ pub const MarkdownPreview = struct {
     monitor_task: dispatch.Task = .{},
     render_completion: dispatch.Task = .{},
     image_completion: dispatch.Task = .{},
-    image_deadline: dispatch.Task = .{},
 
     refresh_timer: DeadlineTimer = .{},
     scrolling_timer: DeadlineTimer = .{},
@@ -179,7 +99,6 @@ pub const MarkdownPreview = struct {
     content_listener: usize,
     last_error: ?anyerror = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
-    image_background: u32 = 0,
 
     pub fn init(allocator: Allocator, editor: *Editor, window: ?*dispatch.Queue) !*MarkdownPreview {
         const self = try allocator.create(MarkdownPreview);
@@ -188,26 +107,16 @@ pub const MarkdownPreview = struct {
             .allocator = allocator,
             .editor = editor,
             .content_listener = undefined,
-            .image_entries = std.StringHashMap(*ImageEntry).init(allocator),
             .image_specs = std.array_list.Managed(preview_doc.ImageSpec).init(allocator),
+            .window = window,
             .mermaid = .{ .allocator = allocator, .script_name = "render-mermaid.mjs" },
             .math = .{ .allocator = allocator, .script_name = "render-math.mjs" },
-            .image_loading = std.StringHashMap(*MarkdownImageJob).init(allocator),
-            .image_jobs = std.array_list.Managed(*MarkdownImageJob).init(allocator),
-            .image_failed = std.StringHashMap(void).init(allocator),
         };
-        errdefer {
-            self.image_failed.deinit();
-            self.image_jobs.deinit();
-            self.image_loading.deinit();
-            self.image_specs.deinit();
-            self.image_entries.deinit();
-        }
+        errdefer self.image_specs.deinit();
         if (window) |queue| {
             self.monitor_task = .{ .queue = queue, .context = self, .run = onMonitorDeadline };
             self.render_completion = .{ .queue = queue, .context = self, .run = onRenderCompletion, .progress = true };
             self.image_completion = .{ .queue = queue, .context = self, .run = onImageCompletion, .progress = true };
-            self.image_deadline = .{ .queue = queue, .context = self, .run = onImageCompletion };
             self.refresh_timer.attachWindow(queue);
             self.scrolling_timer.attachWindow(queue);
             self.scroll_disabled_timer.attachWindow(queue);
@@ -229,9 +138,84 @@ pub const MarkdownPreview = struct {
 
     /// Attaches the workbench's terminal image runtime. Called once when the
     /// tab is created; a preview created without it keeps alt-text rendering.
+    /// The surface's `ui` image store uploads and places the images.
     pub fn setImageRuntime(self: *MarkdownPreview, runtime: ?*ui.image.Runtime) void {
+        if (self.runtime == runtime) return;
         self.runtime = runtime;
+        if (self.surface) |*surface| {
+            surface.setImageRuntime(runtime);
+            self.configureImages(surface) catch {};
+        }
         self.dirty = true;
+    }
+
+    /// Connects the surface's image store to the document base path and the
+    /// workbench image transport, and routes load completions to the preview.
+    fn configureImages(self: *MarkdownPreview, surface: *ui.Surface) !void {
+        try surface.setImageBasePath(self.base_dir);
+        surface.setImageRuntime(self.runtime);
+        const store = surface.document().images;
+        store.setOnChange(.{ .context = self, .notify = onImagesChanged });
+        if (self.request_service != null) {
+            store.setRemoteFetch(.{ .context = self, .fetch = fetchRemoteImage });
+        }
+    }
+
+    /// The window-owned Io (`ui.WindowIo`). Image sources load as fibers on the
+    /// window thread; previews without a window (unit tests) keep alt text.
+    fn imageIo(self: *const MarkdownPreview) ?Io {
+        const window = self.window orelse return null;
+        const scheduler = window.scheduler orelse return null;
+        return scheduler.io();
+    }
+
+    /// Routes a host image fetch through the ported request service, keeping
+    /// the proxy settings and the 30 s deadline at the platform boundary. The
+    /// status and headers travel with the body so the surface's HTTP cache can
+    /// apply WebKit's store/reuse policy; revalidation headers from the cache
+    /// are forwarded on the request.
+    fn fetchRemoteImage(
+        context: *anyopaque,
+        allocator: Allocator,
+        _: Io,
+        request: ui.HttpRequest,
+    ) anyerror!ui.HttpResponse {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        const service = if (self.request_service) |*value| value else return error.NoRequestService;
+        const request_types = @import("../../../../base/parts/request/common/request.zig");
+        var headers = request_types.IHeaders.init(allocator);
+        defer headers.deinit();
+        for (request.headers) |header| try headers.append(header.name, header.value);
+        const options = request_types.IRequestOptions{
+            .url = request.url,
+            .headers = &headers,
+            .call_site = "markdownPreview.image",
+            .timeout = 30_000,
+        };
+        var request_context = service.request(options) catch return error.FetchFailed;
+        defer request_context.deinit();
+        var response_headers = ui.http_cache.HeaderList.init(allocator);
+        errdefer response_headers.deinit();
+        for (request_context.headers.items.items) |header| {
+            try response_headers.append(header.name, header.value);
+        }
+        const status = request_context.status_code orelse return error.FetchFailed;
+        const body = try allocator.dupe(u8, request_context.body.bytes);
+        return .{ .status = status, .headers = response_headers, .body = body };
+    }
+
+    fn onImagesChanged(context: *anyopaque) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        self.image_changed = true;
+        self.image_completion.post();
+    }
+
+    fn onImageCompletion(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        if (!self.image_changed) return false;
+        self.image_changed = false;
+        self.rebuildDocumentAfterImages();
+        return true;
     }
 
     /// Enables asynchronous local image reads and remote image requests.
@@ -242,6 +226,7 @@ pub const MarkdownPreview = struct {
         self.mermaid.io = io;
         self.math.io = io;
         self.request_service = RequestService.init(self.allocator, dispatch.backingIo(io));
+        if (self.surface) |*surface| self.configureImages(surface) catch {};
     }
 
     pub fn setThemeColors(self: *MarkdownPreview, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -254,16 +239,9 @@ pub const MarkdownPreview = struct {
         self.math.deinit();
         self.render_completion.schedule(null);
         self.monitor_task.schedule(null);
-        self.cancelImageJobs();
         if (self.request_service) |*service| service.deinit();
         self.request_service = null;
-        self.releaseAllImages();
-        self.freeFailedImages();
-        self.image_failed.deinit();
-        self.image_jobs.deinit();
-        self.image_loading.deinit();
         self.image_specs.deinit();
-        self.image_entries.deinit();
         if (self.base_dir.len > 0) self.allocator.free(self.base_dir);
         self.editor.model.removeDidChangeContentListener(self.content_listener);
         self.editor.removeViewEventHandler(&self.view_handler);
@@ -277,12 +255,16 @@ pub const MarkdownPreview = struct {
         self.allocator.destroy(self);
     }
 
-    /// Drops terminal image data/placements while keeping the decoded payload;
-    /// the next build/paint re-uploads it. Used after a protocol or terminal
+    /// Cancels in-flight image loads on host shutdown.
+    pub fn cancelImageLoads(self: *MarkdownPreview) void {
+        if (self.surface) |*surface| surface.document().images.cancelPending();
+    }
+
+    /// Drops the terminal image data/placements while keeping the decoded
+    /// payload; the next paint re-uploads it. Used after a protocol or terminal
     /// resize cleared the screen.
     pub fn invalidateImages(self: *MarkdownPreview) void {
-        var iterator = self.image_entries.iterator();
-        while (iterator.next()) |entry| entry.value_ptr.*.terminal.invalidate();
+        if (self.surface) |*surface| surface.document().images.invalidateTerminal();
         self.dirty = true;
     }
 
@@ -315,13 +297,17 @@ pub const MarkdownPreview = struct {
         self.invalidateImages();
         if (self.surface) |*surface| {
             try surface.resize(width, height);
+            self.configureImages(surface) catch {};
         } else {
             self.surface = try ui.Surface.init(self.allocator, .{
                 .cols = width,
                 .rows = height,
                 .tab_size = 4,
                 .measure_width = cellMetrics.measureCodepoint,
+                .image_runtime = self.runtime,
+                .image_base_path = self.base_dir,
             });
+            self.configureImages(&self.surface.?) catch {};
         }
         if (self.content) |*content| {
             const replacement = try self.buildDocument(content);
@@ -347,7 +333,6 @@ pub const MarkdownPreview = struct {
     pub fn close(self: *MarkdownPreview) void {
         self.visible = false;
         self.refresh_timer.cancel();
-        self.cancelImageJobs();
     }
 
     pub fn refresh(self: *MarkdownPreview, force: bool) void {
@@ -408,25 +393,11 @@ pub const MarkdownPreview = struct {
         return true;
     }
 
-    fn onImageCompletion(context: *anyopaque, now: i64, _: bool) bool {
-        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
-        return self.applyImageJobs(now);
-    }
-
-    fn scheduleImageDeadline(self: *MarkdownPreview) void {
-        var deadline: ?i64 = null;
-        for (self.image_jobs.items) |job| {
-            if (job.deadline_ms) |at| deadline = @min(deadline orelse at, at);
-        }
-        self.image_deadline.schedule(deadline);
-    }
-
     pub fn paint(self: *MarkdownPreview, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         if (!self.visible or self.surface == null or w == 0 or h == 0) return;
         if (self.dirty) try self.buildNodes();
         const surface = &(self.surface orelse return);
         try surface.paintFrame();
-        try self.paintImagePlaceholders(surface.presentedGrid(), w);
         try ui.CellGrid.blit(&frame.next, surface.grid(), x, y, w, h);
     }
 
@@ -610,16 +581,6 @@ pub const MarkdownPreview = struct {
         self.active_block = if (found.previous) |element| element.block_id else 0;
     }
 
-    const ImageEntry = struct {
-        path: []u8,
-        mtime: Io.Timestamp,
-        size: usize,
-        width: usize,
-        height: usize,
-        terminal: *TerminalImage,
-        used: bool = false,
-    };
-
     fn documentBaseDir(allocator: Allocator, io: Io, path: []const u8) ![]u8 {
         var cwd_buffer: [Io.Dir.max_path_bytes]u8 = undefined;
         const cwd_length = Io.Dir.cwd().realPathFile(io, ".", &cwd_buffer) catch 0;
@@ -629,236 +590,11 @@ pub const MarkdownPreview = struct {
         return allocator.dupe(u8, directory);
     }
 
-    fn percentDecode(allocator: Allocator, text: []const u8) ![]u8 {
-        var out = try allocator.alloc(u8, text.len);
-        errdefer allocator.free(out);
-        var source: usize = 0;
-        var target: usize = 0;
-        while (source < text.len) {
-            if (text[source] == '%' and source + 2 < text.len) {
-                const high = std.fmt.charToDigit(text[source + 1], 16) catch {
-                    out[target] = text[source];
-                    source += 1;
-                    target += 1;
-                    continue;
-                };
-                const low = std.fmt.charToDigit(text[source + 2], 16) catch {
-                    out[target] = text[source];
-                    source += 1;
-                    target += 1;
-                    continue;
-                };
-                out[target] = (high << 4) | low;
-                source += 3;
-                target += 1;
-                continue;
-            }
-            out[target] = text[source];
-            source += 1;
-            target += 1;
-        }
-        return allocator.realloc(out, target);
-    }
-
-    /// Resolves a Markdown image URL to a local file path. Remote and data URLs
-    /// return null (the terminal preview does not fetch resources), and
-    /// fragments/query strings are stripped.
-    fn resolveImagePath(self: *const MarkdownPreview, allocator: Allocator, url: []const u8) !?[]u8 {
-        const trimmed = std.mem.trim(u8, url, " \t\r\n");
-        if (trimmed.len == 0) return null;
-        var end = trimmed.len;
-        if (std.mem.indexOfAny(u8, trimmed, "?#")) |index| end = index;
-        var raw = trimmed[0..end];
-        if (raw.len == 0) return null;
-        if (std.mem.startsWith(u8, raw, "http://") or std.mem.startsWith(u8, raw, "https://") or
-            std.mem.startsWith(u8, raw, "data:"))
-        {
-            return null;
-        }
-        if (std.mem.startsWith(u8, raw, "file://")) {
-            raw = raw["file://".len..];
-            if (std.mem.startsWith(u8, raw, "localhost/")) raw = raw["localhost".len..];
-        }
-        const decoded = try percentDecode(allocator, raw);
-        defer allocator.free(decoded);
-        if (decoded.len == 0) return null;
-        if (std.fs.path.isAbsolute(decoded)) return try std.fs.path.resolve(allocator, &.{decoded});
-        return try std.fs.path.resolve(allocator, &.{ self.base_dir, decoded });
-    }
-
     fn cellSize(self: *const MarkdownPreview) preview_doc.CellSize {
         if (self.runtime) |runtime| {
             return .{ .width_px = runtime.cell_width_px, .height_px = runtime.cell_height_px };
         }
         return .{};
-    }
-
-    fn syncImages(self: *MarkdownPreview, content: *const markdown.Content) !void {
-        if (self.async_io != null) return self.syncImagesAsync(content);
-        self.image_specs.clearRetainingCapacity();
-        var iterator = self.image_entries.iterator();
-        while (iterator.next()) |entry| entry.value_ptr.*.used = false;
-
-        const runtime = self.runtime orelse {
-            self.releaseUnusedImages();
-            return;
-        };
-        if (!runtime.enabled()) {
-            self.releaseUnusedImages();
-            return;
-        }
-
-        var seen = std.StringHashMap(void).init(self.allocator);
-        defer seen.deinit();
-        for (content.lines) |line| {
-            for (line.spans) |span| {
-                const image = span.image orelse continue;
-                if (seen.contains(image.url)) continue;
-                try seen.put(image.url, {});
-                const path = (try self.resolveImagePath(self.allocator, image.url)) orelse continue;
-                defer self.allocator.free(path);
-                const entry = try self.getOrLoadImage(path) orelse continue;
-                try self.image_specs.append(.{
-                    .url = image.url,
-                    .width = entry.width,
-                    .height = entry.height,
-                    .image_id = entry.terminal.id,
-                });
-            }
-        }
-        self.releaseUnusedImages();
-    }
-
-    fn syncImagesAsync(self: *MarkdownPreview, content: *const markdown.Content) !void {
-        self.image_specs.clearRetainingCapacity();
-        var iterator = self.image_entries.iterator();
-        while (iterator.next()) |entry| entry.value_ptr.*.used = false;
-
-        const runtime = self.runtime orelse {
-            self.releaseUnusedImages();
-            return;
-        };
-        if (!runtime.enabled()) {
-            self.releaseUnusedImages();
-            return;
-        }
-
-        var seen = std.StringHashMap(void).init(self.allocator);
-        defer seen.deinit();
-        for (content.lines) |line| {
-            for (line.spans) |span| {
-                const image = span.image orelse continue;
-                if (seen.contains(image.url)) continue;
-                try seen.put(image.url, {});
-
-                const trimmed = std.mem.trim(u8, image.url, " \t\r\n");
-                if (trimmed.len == 0) continue;
-                if (std.mem.startsWith(u8, trimmed, "data:")) continue;
-                const remote = std.mem.startsWith(u8, trimmed, "http://") or
-                    std.mem.startsWith(u8, trimmed, "https://");
-                if (remote) {
-                    if (self.image_entries.get(trimmed)) |entry| {
-                        entry.used = true;
-                        try self.appendSpec(image.url, entry);
-                        continue;
-                    }
-                    if (self.image_loading.contains(trimmed) or self.image_failed.contains(trimmed)) continue;
-                    if (self.image_jobs.items.len >= max_concurrent_image_jobs) continue;
-                    try self.queueImageLoad(trimmed, .{ .url = trimmed }, false);
-                    continue;
-                }
-
-                const path = (try self.resolveImagePath(self.allocator, image.url)) orelse continue;
-                defer self.allocator.free(path);
-                if (self.image_entries.get(path)) |entry| {
-                    entry.used = true;
-                    try self.appendSpec(image.url, entry);
-                    continue;
-                }
-                if (self.image_loading.contains(path) or self.image_failed.contains(path)) continue;
-                if (self.image_jobs.items.len >= max_concurrent_image_jobs) continue;
-                try self.queueImageLoad(path, .{ .file = path }, true);
-            }
-        }
-        self.releaseUnusedImages();
-    }
-
-    fn appendSpec(self: *MarkdownPreview, url: []const u8, entry: *const ImageEntry) !void {
-        try self.image_specs.append(.{
-            .url = url,
-            .width = entry.width,
-            .height = entry.height,
-            .image_id = entry.terminal.id,
-        });
-    }
-
-    const ImageSource = union(enum) {
-        file: []const u8,
-        url: []const u8,
-    };
-
-    fn queueImageLoad(self: *MarkdownPreview, key: []const u8, source: ImageSource, local: bool) !void {
-        const async_io = self.async_io orelse return;
-        try self.image_jobs.ensureUnusedCapacity(1);
-        try self.image_loading.ensureUnusedCapacity(1);
-        const key_copy = try self.allocator.dupe(u8, key);
-        errdefer self.allocator.free(key_copy);
-        const source_copy: MarkdownImageJob.Source = switch (source) {
-            .file => |path| .{ .file = try self.allocator.dupe(u8, path) },
-            .url => |url| .{ .url = try self.allocator.dupe(u8, url) },
-        };
-        errdefer switch (source_copy) {
-            .file => |path| self.allocator.free(path),
-            .url => |url| self.allocator.free(url),
-        };
-        const job = try self.allocator.create(MarkdownImageJob);
-        errdefer self.allocator.destroy(job);
-        job.* = .{
-            .preview = self,
-            .future = undefined,
-            .key = key_copy,
-            .source = source_copy,
-            .deadline_ms = if (local) null else time_compat.milliTimestamp(self.editor.clockIo()) + 30_000,
-        };
-        job.future = async_io.async(runMarkdownImageJob, .{job});
-        self.image_jobs.appendAssumeCapacity(job);
-        self.image_loading.putAssumeCapacity(job.key, job);
-        self.scheduleImageDeadline();
-    }
-
-    /// Applies completed image jobs on the TUI thread. Returns true when at
-    /// least one image entry or failure was published.
-    fn applyImageJobs(self: *MarkdownPreview, now: i64) bool {
-        const async_io = self.async_io orelse return false;
-        var applied = false;
-        var index = self.image_jobs.items.len;
-        while (index > 0) {
-            index -= 1;
-            const job = self.image_jobs.items[index];
-            const expired = if (job.deadline_ms) |deadline| now >= deadline else false;
-            if (!job.done.load(.acquire) and !expired) continue;
-            const result = if (expired)
-                job.future.cancel(async_io)
-            else
-                job.future.await(async_io);
-            _ = self.image_jobs.orderedRemove(index);
-            _ = self.image_loading.fetchRemove(job.key);
-            switch (result) {
-                .image => |payload| {
-                    if (self.publishImage(job.key, payload)) |_| {
-                        job.key_consumed = true;
-                    } else {
-                        self.markImageFailed(job.key);
-                    }
-                },
-                .failed => self.markImageFailed(job.key),
-            }
-            job.deinit(self.allocator);
-            applied = true;
-        }
-        if (applied) self.rebuildDocumentAfterImages();
-        self.scheduleImageDeadline();
-        return applied;
     }
 
     fn rebuildDocumentAfterImages(self: *MarkdownPreview) void {
@@ -873,199 +609,55 @@ pub const MarkdownPreview = struct {
         self.dirty = true;
     }
 
-    fn publishImage(self: *MarkdownPreview, key: []u8, payload: MarkdownImagePayload) ?*ImageEntry {
-        const runtime = self.runtime orelse {
-            var decoded = payload.decoded;
-            decoded.deinit(self.allocator);
-            return null;
-        };
-        if (!runtime.enabled()) {
-            var decoded = payload.decoded;
-            decoded.deinit(self.allocator);
-            return null;
-        }
-        const width = payload.decoded.width;
-        const height = payload.decoded.height;
-        const terminal = TerminalImage.init(self.allocator, runtime, payload.decoded) catch {
-            var decoded = payload.decoded;
-            decoded.deinit(self.allocator);
-            return null;
-        };
-        const entry = self.allocator.create(ImageEntry) catch {
-            terminal.deinit();
-            return null;
-        };
-        entry.* = .{
-            .path = key,
-            .mtime = payload.mtime,
-            .size = payload.size,
-            .width = width,
-            .height = height,
-            .terminal = terminal,
-            .used = true,
-        };
-        self.image_entries.put(key, entry) catch {
-            terminal.deinit();
-            self.allocator.destroy(entry);
-            return null;
-        };
-        self.dirty = true;
-        return entry;
-    }
-
-    fn markImageFailed(self: *MarkdownPreview, key: []const u8) void {
-        if (self.image_failed.count() >= 64) return;
-        const copy = self.allocator.dupe(u8, key) catch return;
-        self.image_failed.put(copy, {}) catch {
-            self.allocator.free(copy);
-        };
-    }
-
-    fn freeFailedImages(self: *MarkdownPreview) void {
-        var iterator = self.image_failed.keyIterator();
-        while (iterator.next()) |key| self.allocator.free(key.*);
-        self.image_failed.clearRetainingCapacity();
-    }
-
-    pub fn cancelImageJobs(self: *MarkdownPreview) void {
-        const async_io = self.async_io orelse return;
-        for (self.image_jobs.items) |job| {
-            const result = job.future.cancel(async_io);
-            if (result == .image) {
-                var decoded = result.image.decoded;
-                decoded.deinit(self.allocator);
-            }
-            job.deinit(self.allocator);
-        }
-        self.image_jobs.clearRetainingCapacity();
-        self.image_loading.clearRetainingCapacity();
-        self.image_completion.schedule(null);
-        self.image_deadline.schedule(null);
-    }
-
-    fn getOrLoadImage(self: *MarkdownPreview, path: []const u8) !?*ImageEntry {
-        const io = self.editor.io;
-        const stat = Io.Dir.cwd().statFile(io, path, .{}) catch {
-            self.removeImage(path);
-            return null;
-        };
-        if (self.image_entries.get(path)) |entry| {
-            if (entry.size == stat.size and std.meta.eql(entry.mtime, stat.mtime)) {
-                entry.used = true;
-                return entry;
-            }
-            self.removeImage(path);
-        }
-
-        const runtime = self.runtime orelse return null;
-        if (!runtime.enabled()) return null;
-        const bytes = Io.Dir.cwd().readFileAlloc(io, path, self.allocator, .limited(mediaImage.max_file_bytes)) catch return null;
-        defer self.allocator.free(bytes);
-        const decoded = mediaImage.decode(self.allocator, bytes) catch return null;
-        const image_width = decoded.width;
-        const image_height = decoded.height;
-        const terminal = TerminalImage.init(self.allocator, runtime, decoded) catch |err| {
-            var owned = decoded;
-            owned.deinit(self.allocator);
-            return err;
-        };
-        const key = try self.allocator.dupe(u8, path);
-        errdefer self.allocator.free(key);
-        const entry = try self.allocator.create(ImageEntry);
-        errdefer self.allocator.destroy(entry);
-        entry.* = .{
-            .path = key,
-            .mtime = stat.mtime,
-            .size = stat.size,
-            .width = image_width,
-            .height = image_height,
-            .terminal = terminal,
-            .used = true,
-        };
-        try self.image_entries.put(key, entry);
-        return entry;
-    }
-
-    fn removeImage(self: *MarkdownPreview, path: []const u8) void {
-        if (self.image_entries.fetchRemove(path)) |kv| {
-            kv.value.terminal.deinit();
-            self.allocator.free(kv.value.path);
-            self.allocator.destroy(kv.value);
-        }
-    }
-
-    fn releaseUnusedImages(self: *MarkdownPreview) void {
-        var unused = std.array_list.Managed(*ImageEntry).init(self.allocator);
-        defer unused.deinit();
-        var iterator = self.image_entries.iterator();
-        while (iterator.next()) |entry| {
-            if (!entry.value_ptr.*.used) unused.append(entry.value_ptr.*) catch continue;
-        }
-        for (unused.items) |entry| self.removeImage(entry.path);
-    }
-
-    fn releaseAllImages(self: *MarkdownPreview) void {
-        var iterator = self.image_entries.iterator();
-        while (iterator.next()) |entry| {
-            entry.value_ptr.*.terminal.deinit();
-            self.allocator.free(entry.value_ptr.*.path);
-            self.allocator.destroy(entry.value_ptr.*);
-        }
-        self.image_entries.clearRetainingCapacity();
-    }
-
     fn buildDocument(self: *MarkdownPreview, content: *const markdown.Content) !preview_doc.Document {
         try self.syncImages(content);
-        var document = try preview_doc.build(self.allocator, content, self.content_width, .{
+        return preview_doc.build(self.allocator, content, self.content_width, .{
             .images = self.image_specs.items,
             .cell = self.cellSize(),
         });
-        errdefer document.deinit();
-        try self.applyPlacements(&document);
-        return document;
     }
 
-    fn applyPlacements(self: *MarkdownPreview, document: *const preview_doc.Document) !void {
+    /// Queries the surface's image store for the images the row projection can
+    /// display. Unknown sources start a ui image load; until it completes the
+    /// renderer keeps the alt text and the completion rebuilds the rows.
+    fn syncImages(self: *MarkdownPreview, content: *const markdown.Content) !void {
+        self.image_specs.clearRetainingCapacity();
+        const surface = if (self.surface) |*value| value else return;
         const runtime = self.runtime orelse return;
         if (!runtime.enabled()) return;
-        for (document.images) |placement| {
-            var iterator = self.image_entries.iterator();
-            while (iterator.next()) |entry| {
-                const terminal = entry.value_ptr.*.terminal;
-                if (terminal.id != placement.image_id) continue;
-                try terminal.ensurePlacement(placement.cols, placement.rows);
-                break;
-            }
-        }
-    }
-
-    pub fn usesImagePath(self: *const MarkdownPreview, path: []const u8) bool {
-        var iterator = self.image_entries.iterator();
-        while (iterator.next()) |entry| {
-            if (std.mem.eql(u8, entry.key_ptr.*, path)) return true;
-        }
-        return false;
-    }
-
-    fn paintImagePlaceholders(self: *MarkdownPreview, grid: *ui.CellGrid, width: usize) !void {
-        const runtime = self.runtime orelse return;
-        if (!runtime.enabled()) return;
-        const document = if (self.document) |*value| value else return;
-        for (document.images) |placement| {
-            if (placement.row + placement.rows <= self.scroll or placement.row >= self.scroll + self.height) continue;
-            var image_row: usize = 0;
-            while (image_row < placement.rows) : (image_row += 1) {
-                const document_row = placement.row + image_row;
-                if (document_row < self.scroll or document_row >= self.scroll + self.height) continue;
-                const destination_row = document_row - self.scroll;
-                var image_col: usize = 0;
-                while (image_col < placement.cols) : (image_col += 1) {
-                    const destination_col = 1 + placement.col + image_col;
-                    if (destination_col >= width) continue;
-                    try ui.image.putPlaceholderWithBackground(grid, destination_col, destination_row, placement.image_id, image_row, image_col, self.image_background);
+        const store = surface.document().images;
+        const io = self.imageIo();
+        var seen = std.StringHashMap(void).init(self.allocator);
+        defer seen.deinit();
+        for (content.lines) |line| {
+            for (line.spans) |span| {
+                const image = span.image orelse continue;
+                const url = std.mem.trim(u8, image.url, " \t\r\n");
+                if (url.len == 0) continue;
+                if (seen.contains(url)) continue;
+                try seen.put(url, {});
+                if (store.entryForSrc(url)) |entry| {
+                    try self.appendSpec(url, entry.width_px, entry.height_px);
+                    continue;
                 }
+                if (store.statusForSrc(url) != .unknown) continue;
+                if (io) |value| _ = store.request(url, value);
             }
         }
+    }
+
+    fn appendSpec(self: *MarkdownPreview, url: []const u8, width: usize, height: usize) !void {
+        try self.image_specs.append(.{ .url = url, .width = width, .height = height });
+    }
+
+    /// The workbench calls this for changed files; a changed image source is
+    /// invalidated so the rebuilt rows read it again.
+    pub fn usesImagePath(self: *MarkdownPreview, path: []const u8) bool {
+        const surface = if (self.surface) |*value| value else return false;
+        const store = surface.document().images;
+        if (!store.hasKey(path)) return false;
+        store.invalidateSrc(path);
+        return true;
     }
 
     fn buildNodes(self: *MarkdownPreview) !void {
@@ -1085,7 +677,6 @@ pub const MarkdownPreview = struct {
             scrollbar_thumb = palette.colorOr("scrollbarSlider.background", base_scrollbar_thumb);
             divider_color = palette.colorOr("editorWidget.border", base_divider_color);
         }
-        self.image_background = ui.cell.packColor(preview_background);
         const surface = &(self.surface orelse return);
         const document = &(self.document orelse {
             const doc = surface.document();
@@ -1180,6 +771,8 @@ pub const MarkdownPreview = struct {
             }
         }
 
+        try self.appendImageNodes(doc, root);
+
         if (document.rows.len > self.height) {
             const track = try doc.createElement(.div);
             track.setStyle(.{
@@ -1209,6 +802,36 @@ pub const MarkdownPreview = struct {
         }
 
         self.dirty = false;
+    }
+
+    /// Publishes every displayable image intersecting the viewport as the ui
+    /// replaced `img` element. The Markdown body is a text-row projection for
+    /// scroll sync (not a ui box tree), so the preview document reserves the
+    /// image's rows and the element is positioned over that `cols x rows`
+    /// grid; its `src` loads through the surface image store, which paints the
+    /// kitty placeholder cells and owns the alt-text fallback.
+    fn appendImageNodes(self: *MarkdownPreview, doc: *ui.Document, root: *ui.Node) !void {
+        const document = if (self.document) |*value| value else return;
+        const io = self.imageIo();
+        const viewport_end = self.scroll + self.height;
+        for (document.images) |placement| {
+            if (placement.row + placement.rows <= self.scroll or placement.row >= viewport_end) continue;
+            const node = try doc.createElement(.img);
+            if (placement.url.len > 0) try node.setAttribute("src", placement.url);
+            if (placement.alt.len > 0) try node.setAttribute("alt", placement.alt);
+            node.setStyle(.{
+                .position = .absolute,
+                // CSS blockifies an absolutely positioned element; the image
+                // is a block in the preview's row layout.
+                .display = .block,
+                .left = .{ .cells = @floatFromInt(1 + placement.col) },
+                .top = .{ .cells = @as(f64, @floatFromInt(placement.row)) - @as(f64, @floatFromInt(self.scroll)) },
+                .width = .{ .cells = @floatFromInt(placement.cols) },
+                .height = .{ .cells = @floatFromInt(placement.rows) },
+            });
+            if (io) |value| node.setSrc(placement.url, value) catch {};
+            _ = try root.appendChild(node);
+        }
     }
 
     fn onSourceContentChanged(_: ModelContentChanged, self: *MarkdownPreview) anyerror!void {
@@ -1292,63 +915,31 @@ fn repeat(allocator: Allocator, text: []const u8, count: usize) ![]u8 {
     return result;
 }
 
-test "markdownPreview: resolves local image URLs and skips remote ones" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "# title", "/tmp/docs/readme.md", 40, 10);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    const preview = try MarkdownPreview.init(allocator, editor, null);
-    defer preview.deinit();
-
-    {
-        const path = (try preview.resolveImagePath(allocator, "images/a.png")).?;
-        defer allocator.free(path);
-        const expected = try std.fs.path.resolve(allocator, &.{ preview.base_dir, "images/a.png" });
-        defer allocator.free(expected);
-        try std.testing.expectEqualStrings(expected, path);
-    }
-    {
-        const path = (try preview.resolveImagePath(allocator, "/tmp/abs.png#fragment")).?;
-        defer allocator.free(path);
-        const expected = try std.fs.path.resolve(allocator, &.{"/tmp/abs.png"});
-        defer allocator.free(expected);
-        try std.testing.expectEqualStrings(expected, path);
-    }
-    {
-        const path = (try preview.resolveImagePath(allocator, "file:///tmp/a%20b.png")).?;
-        defer allocator.free(path);
-        const expected = try std.fs.path.resolve(allocator, &.{"/tmp/a b.png"});
-        defer allocator.free(expected);
-        try std.testing.expectEqualStrings(expected, path);
-    }
-    try std.testing.expect((try preview.resolveImagePath(allocator, "https://example.com/a.png")) == null);
-    try std.testing.expect((try preview.resolveImagePath(allocator, "data:image/png;base64,AAAA")) == null);
-}
-
-test "markdownPreview: async local image load lands via window dispatch" {
+test "markdownPreview: image sources load through the surface store" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "image.png", .data = &async_png_1x1 });
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const length = try tmp.dir.realPathFile(io, "image.png", &path_buffer);
-    const path = path_buffer[0..length];
+    const length = try tmp.dir.realPath(io, &path_buffer);
+    const base = path_buffer[0..length];
+    const markdown_path = try std.fs.path.resolve(allocator, &.{ base, "readme.md" });
+    defer allocator.free(markdown_path);
+    const image_path = try std.fs.path.resolve(allocator, &.{ base, "image.png" });
+    defer allocator.free(image_path);
 
-    var io_state = try ui.WindowIo.init(allocator, std.testing.io);
+    var io_state = try ui.WindowIo.init(allocator, io);
     defer io_state.deinit();
-    const async_io = io_state.io();
-    var window = dispatch.Queue{ .io = async_io, .scheduler = &io_state };
+    const window_io = io_state.io();
+    var window = dispatch.Queue{ .io = window_io, .scheduler = &io_state };
 
     var runtime = ui.image.Runtime.init(allocator);
     defer runtime.deinit();
     runtime.setProtocol(.unicode_placeholders);
     runtime.setCellSize(8, 16);
 
-    const editor = try Editor.createFromText(allocator, io, "# title", "/tmp/docs/readme.md", 40, 10);
+    const editor = try Editor.createFromText(allocator, io, "![shot](image.png)", markdown_path, 40, 10);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1356,18 +947,23 @@ test "markdownPreview: async local image load lands via window dispatch" {
     const preview = try MarkdownPreview.init(allocator, editor, &window);
     defer preview.deinit();
     preview.setImageRuntime(&runtime);
-    preview.setAsyncIo(async_io);
+    preview.setAsyncIo(window_io);
+    try preview.resize(40, 10);
+    try preview.open(null);
 
-    try preview.queueImageLoad(path, .{ .file = path }, true);
-    try std.testing.expect(preview.image_loading.contains(path));
+    const surface = &preview.surface.?;
+    const store = surface.document().images;
+    try std.testing.expectEqual(ui.ImageStatus.loading, store.statusForSrc("image.png"));
 
-    var waited: usize = 0;
-    while (preview.image_loading.contains(path) and waited < 2000) : (waited += 1) {
-        _ = window.dispatch(time_compat.milliTimestamp(std.testing.io));
-        std.testing.io.sleep(.fromMilliseconds(1), .awake) catch {};
+    var waits: usize = 0;
+    while (store.statusForSrc("image.png") != .ready and waits < 4000) : (waits += 1) {
+        _ = window.dispatch(time_compat.milliTimestamp(io));
+        io.sleep(.fromMilliseconds(1), .awake) catch {};
     }
-    try std.testing.expect(preview.usesImagePath(path));
-    try std.testing.expect(!preview.image_loading.contains(path));
+    try std.testing.expectEqual(ui.ImageStatus.ready, store.statusForSrc("image.png"));
+    try std.testing.expect(store.hasKey(image_path));
+    // A changed file invalidates the cached source so the rows re-read it.
+    try std.testing.expect(preview.usesImagePath(image_path));
 }
 
 test "markdownPreview: links request the pointer shape" {
@@ -1405,13 +1001,7 @@ test "markdownPreview: links request the pointer shape" {
     try std.testing.expectEqual(ui.Pointer.default, (try preview.pointerAt(39, 0)).?);
 }
 
-test "markdownPreview: percent decoding keeps malformed escapes" {
-    const allocator = std.testing.allocator;
-    const decoded = try MarkdownPreview.percentDecode(allocator, "a%20b%zzc%");
-    defer allocator.free(decoded);
-    try std.testing.expectEqualStrings("a b%zzc%", decoded);
-}
-
+/// A 1x1 PNG fixture for the preview's image-source test.
 const async_png_1x1 = [_]u8{
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
     0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
