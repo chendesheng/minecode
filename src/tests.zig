@@ -871,6 +871,8 @@ comptime {
     _ = @import("./vs/workbench/contrib/testing/common/testResult.zig");
     _ = @import("./vs/workbench/contrib/testing/common/testResultService.zig");
     _ = @import("./vs/workbench/contrib/testing/common/testServiceImpl.zig");
+    _ = @import("./vs/workbench/contrib/testing/browser/testing.contribution.zig");
+    _ = @import("./vs/workbench/contrib/testing/browser/testingExplorerView.zig");
     _ = @import("./vs/workbench/contrib/tasks/common/tasks.zig");
     _ = @import("./vs/workbench/contrib/tasks/browser/terminalTaskSystem.zig");
     _ = @import("./vs/workbench/contrib/tasks/test/browser/abstractTaskService.test.zig");

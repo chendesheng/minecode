@@ -312,6 +312,7 @@ pub const TerminalWorkbench = struct {
     progress_service: @import("../vs/workbench/services/progress/browser/progressService.zig").ProgressService,
     extension_logger_service: @import("../vs/platform/log/common/fileLog.zig").FileLoggerService,
     output_service: @import("../vs/workbench/contrib/output/browser/outputServices.zig").OutputService,
+    testing_contribution: *@import("../vs/workbench/contrib/testing/browser/testing.contribution.zig").TestingContribution,
     testing_service: @import("../vs/workbench/contrib/testing/common/testServiceImpl.zig").TestService,
     output_view: ?@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane,
     file_service_api: @import("../vs/platform/files/common/files.zig").IFileService,
@@ -1556,6 +1557,8 @@ pub const TerminalWorkbench = struct {
         try @import("../vs/workbench/workbench.common.main.zig").registerViewContainers(&self.view_containers_registry);
         try @import("../vs/workbench/workbench.common.main.zig").registerViews(&self.views_registry);
         try @import("../vs/workbench/browser/parts/paneCompositePartService.zig").PaneCompositePartService.populateParts(&self.sidebar_part, &self.panel_part, &self.view_descriptor_service);
+        self.testing_contribution = try @import("../vs/workbench/contrib/testing/browser/testing.contribution.zig").TestingContribution.create(self.allocator, &self.testing_service, &self.window_views, &self.window_events, .{ .context = self, .changed = requestWorkbenchFrame, .open_test = openTestingLocation });
+        errdefer self.testing_contribution.deinit();
         try self.initExplorerContainer();
         try self.sidebar_part.setWidth(28);
         try self.initStatusHint();
@@ -1689,6 +1692,7 @@ pub const TerminalWorkbench = struct {
 
     fn deinitShellModels(self: *TerminalWorkbench) void {
         extensions_view_host.detach(self);
+        self.testing_contribution.deinit();
         self.deinitBulkEditPreview();
         self.lists.deinit();
         self.core.disposeListeners();
@@ -4122,6 +4126,7 @@ pub const TerminalWorkbench = struct {
         try self.accessible_view.bindContextKeys(service.interface());
         try self.action_widget_service.bindContextKeys(service.interface());
         if (self.bulk_edit_preview) |*pane| try pane.bindContextKeys(service.interface());
+        try self.testing_contribution.bindContextKeys(service.interface());
         self.context_keys = service;
         self.commands.context_keys = service.interface();
         self.updateContextKeys();
@@ -4832,6 +4837,25 @@ fn outlineViewCurrentPosition(context: *anyopaque) ?Position {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const tab = self.activeTab() orelse return null;
     return tab.editor.modelSelection().getStartPosition();
+}
+
+fn openTestingLocation(context: *anyopaque, item: std.json.Value) !void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    if (item != .object) return;
+    const uri = item.object.get("uri") orelse return;
+    var arena = std.heap.ArenaAllocator.init(self.allocator);
+    defer arena.deinit();
+    const encoded = try std_uri.encodedResourceFromJson(arena.allocator(), uri);
+    const parsed = try std.Uri.parse(encoded);
+    if (!std.mem.eql(u8, parsed.scheme, "file")) return;
+    const path = try std_uri.fsPath(parsed, arena.allocator());
+    try self.openPath(path);
+    if (self.activeTab()) |tab| {
+        if (item.object.get("range")) |range| {
+            if (@import("../vs/workbench/api/browser/mainThreadLanguageFeatures.zig").rangeFromJson(tab.editor.model, range)) |selection| try tab.editor.setSelection(selection);
+        }
+    }
+    self.focusEditor();
 }
 
 fn requestWorkbenchFrame(context: *anyopaque) void {

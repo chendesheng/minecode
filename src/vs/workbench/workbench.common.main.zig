@@ -77,6 +77,7 @@ pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContain
     try @import("contrib/terminal/browser/terminal.contribution.zig").registerViewContainer(registry);
     try @import("contrib/extensions/browser/extensions.contribution.zig").registerViewContainer(registry);
     try @import("contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").registerViewContainer(registry);
+    try @import("contrib/testing/browser/testing.contribution.zig").registerViewContainer(registry);
 }
 
 pub fn registerViews(registry: *@import("common/views.zig").ViewsRegistry) !void {
@@ -84,6 +85,7 @@ pub fn registerViews(registry: *@import("common/views.zig").ViewsRegistry) !void
     try @import("contrib/outline/browser/outline.contribution.zig").registerViews(registry);
     try @import("contrib/scm/browser/scm.contribution.zig").registerViews(registry);
     try @import("contrib/extensions/browser/extensions.contribution.zig").registerViews(registry);
+    try @import("contrib/testing/browser/testing.contribution.zig").registerViews(registry);
 }
 
 pub fn registerMenus(menus: *MenuRegistry) !void {
@@ -129,6 +131,7 @@ pub const ActionContributions = struct {
 pub fn registerActions(commands: *CommandRegistry, instantiation: *InstantiationService, contributions: ActionContributions) !void {
     const panel_actions = @import("browser/parts/panel/panelActions.zig");
     try commands.registerAction(instantiation, quick_access_mod.quick_open_action);
+    for (@import("contrib/testing/browser/testing.contribution.zig").view_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, @import("contrib/quickaccess/browser/commandsQuickAccess.zig").ShowAllCommandsAction.descriptor);
     for (contributions.editor_status.actionDescriptors()) |action| try commands.registerAction(instantiation, action);
     for (@import("contrib/files/browser/fileCommands.zig").editor_actions) |action| try commands.registerAction(instantiation, action);

@@ -1,0 +1,122 @@
+// Port of the Testing view registration and actions from
+// src/vs/workbench/contrib/testing/browser/testing.contribution.ts and
+// testExplorerActions.ts. The window supplies only native navigation/rendering.
+const std = @import("std");
+const views = @import("../../../common/views.zig");
+const ViewsService = @import("../../../services/views/browser/viewsService.zig").ViewsService;
+const views_api = @import("../../../services/views/common/viewsService.zig");
+const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
+const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
+const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const Window = @import("../../../../base/common/windowDispatch.zig").Queue;
+const TestService = @import("../common/testServiceImpl.zig").TestService;
+const explorer = @import("testingExplorerView.zig");
+pub const container_id = "workbench.view.extension.test";
+
+pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
+    _ = try registry.register(.{ .id = container_id, .title = "Testing", .glyph = 0xeb8e, .order = 6, .hide_if_empty = true }, .sidebar, .{});
+}
+pub fn registerViews(registry: *views.ViewsRegistry) !void {
+    try registry.registerViews(&.{.{ .id = explorer.TestingExplorerView.ID, .name = "Test Explorer", .available = false, .can_toggle_visibility = false }}, container_id);
+}
+
+pub const TestingContribution = struct {
+    allocator: std.mem.Allocator,
+    service: *TestService,
+    views_service: *ViewsService,
+    view: *explorer.TestingExplorerView,
+    mounted: bool = false,
+    controller_listener: ?Subscription = null,
+    result_listener: ?Subscription = null,
+    provider_count: ?keys.IContextKey = null,
+    has_results: ?keys.IContextKey = null,
+    running: ?keys.IContextKey = null,
+
+    pub fn create(a: std.mem.Allocator, service: *TestService, views_service: *ViewsService, window: *Window, host: explorer.Host) !*TestingContribution {
+        const self = try a.create(TestingContribution);
+        errdefer a.destroy(self);
+        self.* = .{ .allocator = a, .service = service, .views_service = views_service, .view = try explorer.TestingExplorerView.create(a, service, window, host) };
+        errdefer self.view.deinit();
+        self.controller_listener = try service.on_did_change.listenSignal(self, controllerChanged);
+        errdefer self.controller_listener.?.dispose();
+        self.result_listener = try service.results.on_did_change.listenSignal(self, resultsChanged);
+        return self;
+    }
+
+    pub fn deinit(self: *TestingContribution) void {
+        if (self.controller_listener) |listener| listener.dispose();
+        if (self.result_listener) |listener| listener.dispose();
+        if (self.provider_count) |key| key.dispose();
+        if (self.has_results) |key| key.dispose();
+        if (self.running) |key| key.dispose();
+        if (self.mounted) self.views_service.unmountContributedPane(container_id, explorer.TestingExplorerView.ID);
+        self.view.deinit();
+        self.allocator.destroy(self);
+    }
+
+    pub fn bindContextKeys(self: *TestingContribution, service: keys.IContextKeyService) !void {
+        const count = try service.createKey("testing.providerCount", .{ .number = 0 });
+        errdefer count.dispose();
+        const results = try service.createKey("testing.hasAnyResults", .{ .boolean = false });
+        errdefer results.dispose();
+        const running = try service.createKey("testing.isRunning", .{ .boolean = false });
+        self.provider_count = count;
+        self.has_results = results;
+        self.running = running;
+        count.set(.{ .number = @floatFromInt(self.service.controllers.count()) });
+        try self.resultsChanged();
+    }
+
+    fn controllerChanged(self: *TestingContribution) !void {
+        const count = self.service.controllers.count();
+        if (self.provider_count) |key| key.set(.{ .number = @floatFromInt(count) });
+        const visible = count > 0;
+        self.views_service.view_descriptor_service.setViewAvailable(explorer.TestingExplorerView.ID, visible);
+        if (visible and !self.mounted) {
+            try self.views_service.mountContributedPane(container_id, self.view.pane());
+            self.mounted = true;
+        } else if (!visible and self.mounted) {
+            self.views_service.unmountContributedPane(container_id, explorer.TestingExplorerView.ID);
+            self.mounted = false;
+        }
+        self.view.host.changed(self.view.host.context);
+    }
+    fn resultsChanged(self: *TestingContribution) !void {
+        if (self.has_results) |key| key.set(.{ .boolean = self.service.results.runs.count() > 0 });
+        if (self.running) |key| {
+            var running = false;
+            for (self.service.results.runs.values()) |run| if (run.completed_at == null) {
+                running = true;
+                break;
+            };
+            key.set(.{ .boolean = running });
+        }
+    }
+};
+
+const has_provider: keys.Expr = .{ .Greater = .{ .key = "testing.providerCount", .value = .{ .number = 0 } } };
+const has_results: keys.Expr = .{ .Defined = "testing.hasAnyResults" };
+const is_running: keys.Expr = .{ .Defined = "testing.isRunning" };
+fn action(comptime id: []const u8, comptime title: []const u8, precondition: *const keys.Expr) Action2 {
+    return .{ .command = .{ .id = id, .title = title, .category = "Test", .precondition = precondition }, .f1 = true, .context = @constCast(&{}), .run_fn = struct {
+        fn run(_: *anyopaque, accessor: Accessor) !void {
+            const service = try accessor.get(views_api.views_service_id);
+            const view = service.getViewWithId(explorer.TestingExplorerView) orelse return;
+            try view.runAction(id);
+        }
+    }.run };
+}
+fn show(_: *anyopaque, accessor: Accessor) !void {
+    _ = try (try accessor.get(views_api.views_service_id)).openView(explorer.TestingExplorerView, true);
+}
+pub const view_actions = [_]Action2{
+    .{ .command = .{ .id = container_id, .title = "Show Testing", .category = "View", .precondition = &has_provider }, .f1 = true, .context = @constCast(&{}), .run_fn = show },
+    action("testing.runAll", "Run All Tests", &has_provider),
+    action("testing.runSelected", "Run Selected Tests", &has_provider),
+    action("testing.reRunFailedFromLastRun", "Rerun Failed Tests from Last Run", &has_results),
+    action("testing.reRunFailTests", "Rerun Failed Tests", &has_results),
+    action("testing.refreshTests", "Refresh Tests", &has_provider),
+    action("testing.cancelRun", "Cancel Test Run", &is_running),
+    action("testing.collapseAll", "Collapse All Tests", &has_provider),
+};
