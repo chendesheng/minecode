@@ -804,19 +804,12 @@ pub const MarkdownPreview = struct {
         self.dirty = false;
     }
 
-    /// Publishes every displayable image intersecting the viewport as an
-    /// absolute `img` element. The document layout already reserved the
-    /// image's rows (the terminal has no replaced inline element, so text
-    /// before and after an image continues on the surrounding rows); the
-    /// element's intrinsic size is exactly that `cols x rows` grid, and the ui
-    /// painter writes the kitty placeholder cells and the pane background.
-    /// Publishes every displayable image intersecting the viewport as an
-    /// absolute `img` element. The document layout already reserved the
-    /// image's rows (the terminal has no replaced inline element, so text
-    /// before and after an image continues on the surrounding rows); the
-    /// element's explicit size is that `cols x rows` grid and its `src` loads
-    /// through the surface's `ui` image store, which the painter writes as
-    /// kitty placeholder cells.
+    /// Publishes every displayable image intersecting the viewport as the ui
+    /// replaced `img` element. The Markdown body is a text-row projection for
+    /// scroll sync (not a ui box tree), so the preview document reserves the
+    /// image's rows and the element is positioned over that `cols x rows`
+    /// grid; its `src` loads through the surface image store, which paints the
+    /// kitty placeholder cells and owns the alt-text fallback.
     fn appendImageNodes(self: *MarkdownPreview, doc: *ui.Document, root: *ui.Node) !void {
         const document = if (self.document) |*value| value else return;
         const io = self.imageIo();

@@ -66,6 +66,14 @@ fn dirPath(dir: std.Io.Dir, io: std.Io, buffer: []u8) ![]const u8 {
     return buffer[0..length];
 }
 
+test "image loader: fits images into the available cell grid" {
+    const cells = ui.image.fitCells;
+    try std.testing.expectEqual(ui.image.FittedCells{ .width = 2, .height = 2 }, cells(16, 32, 8, 16, 80));
+    try std.testing.expectEqual(ui.image.FittedCells{ .width = 4, .height = 1 }, cells(64, 32, 8, 16, 4));
+    try std.testing.expectEqual(ui.image.FittedCells{ .width = 1, .height = 1 }, cells(1, 1, 8, 16, 80));
+    try std.testing.expectEqual(ui.image.FittedCells{ .width = 297, .height = 297 }, cells(100_000, 100_000, 1, 1, 1000));
+}
+
 test "image loader: reads a file, uploads it and paints placeholders" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

@@ -65,8 +65,6 @@ pub const CellSize = struct {
 pub const BuildOptions = struct {
     images: []const ImageSpec = &.{},
     cell: CellSize = .{},
-    /// The protocol's row/column diacritics address at most this many cells.
-    max_grid: usize = 297,
 };
 
 /// A block of rows reserved for an image. `row` is the document row of the
@@ -279,9 +277,10 @@ fn findSpec(specs: []const ImageSpec, url: []const u8) ?*const ImageSpec {
 
 /// Splits a line at displayable images: text before an image wraps as usual,
 /// the image reserves a block of blank rows at the content left edge, and text
-/// after it continues on the next row. The browser flows an `<img>` inline; a
-/// terminal cell grid has no replaced inline element, so the preview uses a
-/// block substitution (documented in README.md and docs/terminal-ui.md).
+/// after it continues on the next row. The browser flows an `<img>` inline; the
+/// preview body is a text-row projection for scroll sync rather than a ui box
+/// tree, so it uses a block substitution and publishes the ui replaced `img`
+/// element over the reserved grid (documented in docs/terminal-ui.md).
 fn appendLineSegments(
     allocator: Allocator,
     rows: *std.array_list.Managed(Row),
@@ -371,26 +370,11 @@ fn appendImageBlock(
 
 const ImageCells = struct { cols: usize, rows: usize };
 
+/// Uses the ui image element's placement rule so the reserved row grid and the
+/// `img` element the preview publishes cannot drift apart.
 fn imageCells(spec: *const ImageSpec, width: usize, options: BuildOptions) ImageCells {
-    const cell_width = @max(options.cell.width_px, 1);
-    const cell_height = @max(options.cell.height_px, 1);
-    const max_grid = @max(@min(options.max_grid, ui.image.max_grid_index + 1), 1);
-    const image_width = @max(spec.width, 1);
-    const image_height = @max(spec.height, 1);
-    const available = @max(width, 1);
-
-    const natural_cols = @max((image_width + cell_width - 1) / cell_width, 1);
-    var cols = @min(@min(available, natural_cols), max_grid);
-    cols = @max(cols, 1);
-
-    const scaled_width_px: f64 = @floatFromInt(cols * cell_width);
-    const natural_width_px: f64 = @floatFromInt(image_width);
-    const natural_height_px: f64 = @floatFromInt(image_height);
-    const cell_height_px: f64 = @floatFromInt(cell_height);
-    const rows_float = (natural_height_px * scaled_width_px / natural_width_px) / cell_height_px;
-    var rows: usize = @intFromFloat(@max(1, @ceil(rows_float)));
-    rows = @min(@max(rows, 1), max_grid);
-    return .{ .cols = cols, .rows = rows };
+    const cells = ui.image.fitCells(spec.width, spec.height, options.cell.width_px, options.cell.height_px, width);
+    return .{ .cols = cells.width, .rows = cells.height };
 }
 
 fn continuationRow(allocator: Allocator, line: Line, spans: []const Span) ![]const Span {

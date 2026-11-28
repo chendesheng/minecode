@@ -1003,8 +1003,9 @@ size is the `cols x rows` grid the preview document reserved, with `src` set
 through the surface image store. The preview no longer reads files, fetches
 URLs, decodes images or writes placeholder cells; it only resolves row sizes
 from the store and rebuilds the rows when a load completes. The document layout
-still reserves the image's own rows (a cell grid has no replaced inline element
-for the wrapped-text projection), and an image whose file is missing,
+still reserves the image's own rows because the preview body is a text-row
+projection for scroll sync rather than a ui box tree, and publishes the ui
+replaced `img` element over that grid; an image whose file is missing,
 unsupported or not yet loaded keeps its alt text.
 
 The pane/view split mirrors the Markdown contribution: `mediaPreview/common`
