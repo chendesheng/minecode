@@ -252,8 +252,11 @@ into generated source, linked-file project context selection and status,
 Roslyn restart and subsequent hover, and the genuine extension's task asset
 generation followed by executing its configured build task in Minecode's
 terminal. The fixture's .NET SDK build and run produced the expected output.
-Additional provider/UI paths, full task problem matching and dependency
-resolution, and native Linux/Windows still require qualification. The C#
+The same generated build task was then run with an intentional compiler type
+error: the real `$msCompile` matcher published `CS0029` against `Program.cs`
+and cleared the diagnostic after a repaired build. Additional provider/UI
+paths, other task matchers and dependency resolution, and native Linux/Windows
+still require qualification. The C#
 package's non-debug test command
 uses Roslyn's own test runner/output rather than a VS Code TestController.
 Interactive debugging is not part of this qualification.
@@ -412,7 +415,7 @@ through the workbench harness, not mock extensions or language servers.
 | Java Dependency | 0.27.7 | The genuine Java Projects provider activates alongside JDT; its registered focus command opens a populated project tree in the unmanaged Java fixture. Build-tool-specific projects and contextual actions remain unverified. |
 | Java Test | 0.47.0 | The genuine JUnit 4.13.2 fixture is compiled using Maven, discovered through the Java Test controller and run from Testing Explorer using the installed Java Debug companion and non-debug DAP lifecycle. Its two real test methods report one pass and one failure. Debug UI and coverage are not included. |
 | Java Pack | 0.31.2 | Installs and enables all six genuine pack dependencies; JDT reports a String/int mismatch and registers completion, and the Java Projects companion populates its tree. Each remaining companion workflow is tracked separately. |
-| C# | 2.160.9-g01198ecc1f | Real Roslyn and runtime-acquisition companion load a restored two-project solution; type diagnostics, completion, hover, signature help, cross-project definition and rename, formatting, semantic highlighting and inlay hints, reference CodeLens, metadata navigation, solution picker, restore and a real missing-import quick fix passed. The real xUnit runner reports passing and failing tests at the selected editor cursor. An opt-in local TestCaller project also passed hover and cross-file navigation with the installed system SDKs. Generated source, project-context switching, server restart and generated build-task execution also passed. Full qualification remains pending (see C# section). |
+| C# | 2.160.9-g01198ecc1f | Real Roslyn and runtime-acquisition companion load a restored two-project solution; type diagnostics, completion, hover, signature help, cross-project definition and rename, formatting, semantic highlighting and inlay hints, reference CodeLens, metadata navigation, solution picker, restore and a real missing-import quick fix passed. The real xUnit runner reports passing and failing tests at the selected editor cursor. An opt-in local TestCaller project also passed hover and cross-file navigation with the installed system SDKs. Generated source, project-context switching, server restart, generated build-task execution, and compiler marker publication/cleanup also passed. Full qualification remains pending (see C# section). |
 | Haskell | 2.8.3 | Actual [HLS 2.14.0.0](https://github.com/haskell/haskell-language-server/releases/tag/2.14.0.0) with GHC 9.12.2 and a direct cradle reports an Int/String mismatch and registers completion. The language-haskell syntax pack is installed normally. |
 | Swift | 2.18.1 (locked stable fallback) | Actual [Swift 6.3.2 and SourceKit-LSP](https://forums.swift.org/t/announcing-swift-6-3-2/86698) publish a type mismatch, register completion and complete the extension's own `swift package describe`, `show-dependencies` and `resolve` CustomExecution tasks. Its required LLDB-DAP dependency 0.4.1 is installed and activated; interactive debugging remains excluded. |
 

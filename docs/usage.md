@@ -352,8 +352,9 @@ has been exercised with project references, completion, hover, signature help,
 diagnostics, cross-project navigation/rename, quick fixes, formatting, CodeLens,
 semantic colors, inlay hints, generated/metadata source and real xUnit tests.
 The extension can generate project assets; use **Tasks: Run Task** → **Workspace
-tasks** → **build** to run the generated build task. Interactive debugging
-and build problem matching remain gaps. See [C# qualification and remaining features](open-vsx-compatibility.md#c-qualification-on-macos).
+tasks** → **build** to run the generated build task; its `$msCompile` errors
+and warnings appear in Problems and are cleared on a subsequent clean build.
+Interactive debugging and other task matcher types remain gaps. See [C# qualification and remaining features](open-vsx-compatibility.md#c-qualification-on-macos).
 
 Manifest-contributed tree views can appear in their own sidebar activity or
 panel tab and receive normal focus/visibility events.

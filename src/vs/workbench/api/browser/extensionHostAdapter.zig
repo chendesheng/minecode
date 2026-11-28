@@ -4381,6 +4381,33 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const tasks_path = try std.fs.path.join(scratch, &.{ wb.workspaceFolderPath().?, ".vscode", "tasks.json" });
             const tasks = try std.Io.Dir.cwd().readFileAlloc(io, tasks_path, scratch, .limited(64 * 1024));
             try std.testing.expect(std.mem.indexOf(u8, tasks, "dotnet") != null and std.mem.indexOf(u8, tasks, "build") != null);
+            try std.testing.expectEqual(@as(i32, 0), try runCSharpBuildTask(host, wb));
+            // Verify the generated task's actual $msCompile problem matcher
+            // independently of Roslyn's editor diagnostics.
+            try editor.setCursorPosition(Position.init(model.getLineCount(), 1));
+            try editor.insertText("int broken = \"not an int\";\n");
+            try editor.save();
+            try std.testing.expect((try runCSharpBuildTask(host, wb)) != 0);
+            const markers = wb.marker_service.?;
+            const errors = try markers.read(a, .{ .owner = "msCompile" });
+            defer a.free(errors);
+            var found = false;
+            for (errors) |marker| if (std.mem.eql(u8, marker.code orelse "", "CS0029") and std.mem.endsWith(u8, marker.resource.path, "Program.cs")) {
+                found = true;
+                break;
+            };
+            try std.testing.expect(found);
+            try editor.undo();
+            try editor.save();
+            try std.testing.expectEqual(@as(i32, 0), try runCSharpBuildTask(host, wb));
+            const cleared = try markers.read(a, .{ .owner = "msCompile" });
+            defer a.free(cleared);
+            try std.testing.expectEqual(@as(usize, 0), cleared.len);
+        }
+
+        fn runCSharpBuildTask(host: *Extensions, wb: *terminal_window_type) !i32 {
+            const io = std.testing.io;
+            const picker = wb.quick_access.inputService().pickerRef();
             const TaskResult = struct {
                 started: bool = false,
                 exit_code: ?i32 = null,
@@ -4417,7 +4444,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(io, 10);
             }
             try std.testing.expect(result.started);
-            try std.testing.expectEqual(@as(?i32, 0), result.exit_code);
+            return result.exit_code orelse error.CSharpBuildTimedOut;
         }
 
         test "Gallery workflow: C# extension generates source, switches contexts and restarts Roslyn" {
