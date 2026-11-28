@@ -20,7 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # Swift 6.3.2 ships a verified Ubuntu 24.04 toolchain.
+          - os: ubuntu-24.04
             name: Linux
           - os: macos-latest
             name: macOS
@@ -166,8 +167,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:GOBIN | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "GOBIN=$env:GOBIN" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Provision pinned Swift toolchain for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_swift_toolchain
+        uses: tryswift/setup-swift@6710b774d5e71e10b872db082a038c62ce563ba1 # v1.1.0
+        with:
+          swift-version: '6.3.2'
       - name: Test locked Open VSX packages and implemented workflows
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
         run: zig build test-gallery-extensions --summary all

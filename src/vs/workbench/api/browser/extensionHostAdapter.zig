@@ -2999,7 +2999,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try installGalleryFixture(allocator, io, location, id);
             var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
             defer inventory.deinit(allocator);
-            const extension = inventory.find(id) orelse return error.MissingInstalledExtension;
+            _ = inventory.find(id) orelse return error.MissingInstalledExtension;
+            const extension_paths = try allocator.alloc(Extensions.ExtensionPath, inventory.all.len);
+            defer allocator.free(extension_paths);
+            for (inventory.all, extension_paths) |installed, *path| path.* = .{ .path = installed.location };
             for (extra_files) |extra| {
                 const extra_path = try std.fs.path.join(allocator, &.{ "workspace", extra.path });
                 defer allocator.free(extra_path);
@@ -3053,12 +3056,23 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var signal: DiagnosticEvent = .{ .allocator = allocator, .service = markers, .resource = resource, .expected = expected_diagnostic };
             const listener = try markers.on_marker_changed.listen(&signal, DiagnosticEvent.changed);
             defer markers.on_marker_changed.unlisten(listener);
-            const host = try Extensions.initWithProposalPolicy(allocator, io, workbench.extensionHostServices(), &.{.{ .path = extension.location }}, profile, "host/dist", policy);
+            const host = try Extensions.initWithProposalPolicy(allocator, io, workbench.extensionHostServices(), extension_paths, profile, "host/dist", policy);
             defer host.deinit();
             const deadline = time_compat.milliTimestamp(io) + 30_000;
             while (!signal.found and time_compat.milliTimestamp(io) < deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
+            }
+            if (!signal.found) {
+                std.log.warn("Gallery {s}: completion provider registered = {}", .{ id, workbench.language_features.?.completion_provider.has(model) });
+                const actual = try markers.read(allocator, .{ .resource = resource });
+                defer allocator.free(actual);
+                for (actual) |marker| std.log.warn("Gallery {s} diagnostic: {s}", .{ id, marker.message });
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, id) == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    if (channel.model.content.len > 0) std.log.warn("Gallery {s} output ({s}): {s}", .{ id, channel.descriptor.id, channel.model.content[0..@min(channel.model.content.len, 16384)] });
+                }
             }
             try std.testing.expect(signal.found);
             try std.testing.expect(workbench.language_features.?.completion_provider.has(model));
@@ -3142,6 +3156,38 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try verifyGalleryDiagnostic("golang.Go", "main.go", "package main\nfunc answer() int { return \"bad\" }\nfunc main() {}\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\"}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
             }, null);
+        }
+
+        fn verifySwiftPackageTasks(host: *Extensions, workbench: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const deadline = time_compat.milliTimestamp(io) + 30_000;
+            var completed = false;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.mem.indexOf(u8, channel.descriptor.id, "swiftlang.swift-vscode") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const output = channel.model.content;
+                    if (std.mem.indexOf(u8, output, "Describing Package: ... done.") != null and
+                        std.mem.indexOf(u8, output, "Determining Dependencies: ... done.") != null and
+                        std.mem.indexOf(u8, output, "Resolving Dependencies: ... done.") != null)
+                    {
+                        completed = true;
+                        break;
+                    }
+                }
+                if (completed) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(completed);
+            try std.testing.expect(host.views_extension_point.?.getTreeView("projectPanel") != null);
+        }
+
+        test "Gallery workflow: Swift extension diagnoses a SwiftPM project through SourceKit-LSP" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryDiagnostic("swiftlang.swift-vscode", "Sources/GalleryProbe/Probe.swift", "public func answer() -> Int { return \"bad\" }\n", "Cannot convert return expression", "{}", .{}, &.{
+                .{ .path = "Package.swift", .contents = "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"GalleryProbe\", targets: [.target(name: \"GalleryProbe\")])\n" },
+            }, verifySwiftPackageTasks);
         }
 
         test "Extensions: acknowledged live delta activates added extension and protects active removal" {

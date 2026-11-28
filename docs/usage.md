@@ -194,8 +194,10 @@ the panel and the editor area while keeping its PTY and scrollback.
   terminals and restoring processes after closing the workbench are outside
   this port.
 - Extensions can create native process terminals, send text, use process-start
-  environment collections and observe process/output/close events. Contributed
-  profiles, custom pseudoterminals and shell-execution API events remain open.
+  environment collections and observe process/output/close events. Extension
+  pseudoterminals and contributed profiles in the panel menu work through the
+  same service. Shell-execution API events and disk persistence of extension
+  environment collections remain open.
 - The TUI represents browser codicons and split geometry with terminal cells.
   The side-list width is saved per profile.
 - Terminal text selection/copy, find, link opening, and shell-integration
@@ -265,7 +267,9 @@ The full development `zig build host` builds the launcher and executable
 extensions from the pinned checkout. These provide TypeScript/JavaScript, HTML, CSS/Less/SCSS, Emmet,
 PHP, Git Base, Search Result, configuration and manifest authoring, Merge Conflict,
 Simple Browser, Terminal Suggest, GitHub and Microsoft authentication, and the
-npm, Grunt, Gulp and Jake task providers. The build installs their bundles, language
+npm, Grunt, Gulp and Jake task providers. Extension tasks can launch native
+shell/process executions and extension-owned custom pseudoterminals; full
+workspace task configuration, problem matching and dependency graphs remain open. The build installs their bundles, language
 servers and TypeScript SDK under `lib/minecode` in the same prefix
 as `zig build` (including `--prefix`). Default releases use `-Dgallery-extensions=true` to omit the four optional
 language-feature packages and shared SDK. The ordinary native build requires
