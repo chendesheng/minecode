@@ -3,7 +3,8 @@
 //
 // Terminal adaptation: upstream's `Iterable<T> | Promise<Iterable<T>>` data
 // source contract is represented by `Children(T)`: a synchronous borrowed slice
-// or a `Pending(T)` request that the event-loop tick polls. There is no DOM,
+// or an event-completed request. Legacy synchronous worker adapters retain
+// their explicit `Pending(T)` wait path; new window RPC sources use events. There is no DOM,
 // find controller, drag/drop, accessibility layer or sticky scroll here; the
 // tree still renders through `CompressibleObjectTree` and the terminal list.
 //
@@ -23,6 +24,7 @@ const compressed_model = @import("./compressedObjectTreeModel.zig");
 const compressible_tree = @import("./compressibleObjectTree.zig");
 const abstract_tree = @import("./abstractTree.zig");
 const tree = @import("./tree.zig");
+const IDisposable = @import("../../../common/lifecycle.zig").IDisposable;
 
 /// Element passed to `IAsyncDataSource.getChildren`: the tree input for the
 /// root, or a plain element for a node.
@@ -45,6 +47,23 @@ pub fn Pending(comptime T: type) type {
     };
 }
 
+/// Event-driven equivalent of a Promise. start delivers at most one
+/// completion on the owning dispatcher, after returning its cancellation
+/// handle. dispose detaches the callback before the node is destroyed.
+pub fn EventPending(comptime T: type) type {
+    return struct {
+        context: *anyopaque,
+        start: *const fn (*anyopaque, Completion(T)) anyerror!IDisposable,
+    };
+}
+
+pub fn Completion(comptime T: type) type {
+    return struct {
+        context: *anyopaque,
+        complete: *const fn (*anyopaque, Result(T)) void,
+    };
+}
+
 pub fn Result(comptime T: type) type {
     return union(enum) {
         items: []const T,
@@ -57,6 +76,7 @@ pub fn Children(comptime T: type) type {
     return union(enum) {
         items: []const T,
         pending: Pending(T),
+        event_pending: EventPending(T),
     };
 }
 
@@ -115,6 +135,8 @@ fn AsyncNode(comptime T: type) type {
         /// Set while the node's request is in the pending list.
         pending: bool = false,
         request: ?Pending(T) = null,
+        event_request: ?IDisposable = null,
+        event_owner: ?*anyopaque = null,
         slow: bool = false,
         /// Default collapse state for a newly created wrapper. Preserve the
         /// existing tree state after the node has been rendered once.
@@ -209,6 +231,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         root: *NodeType,
         input: ?TInput = null,
         pending: std.array_list.Managed(*NodeType),
+        on_change: ?struct { context: *anyopaque, callback: *const fn (*anyopaque) void } = null,
 
         pub fn init(
             allocator: std.mem.Allocator,
@@ -327,6 +350,10 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             while (index < self.pending.items.len) {
                 const node = self.pending.items[index];
                 const request = node.request orelse {
+                    if (node.event_request != null) {
+                        index += 1;
+                        continue;
+                    }
                     _ = self.pending.swapRemove(index);
                     node.pending = false;
                     continue;
@@ -553,11 +580,40 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                     try self.setNodeChildren(node, items, recursive);
                 },
                 .pending => |request| {
+                    try self.pending.append(node);
                     node.request = request;
                     node.pending = true;
+                },
+                .event_pending => |request| {
                     try self.pending.append(node);
+                    node.pending = true;
+                    node.event_owner = self;
+                    errdefer {
+                        node.pending = false;
+                        node.event_owner = null;
+                        _ = self.pending.pop();
+                    }
+                    node.event_request = try request.start(request.context, .{ .context = node, .complete = completeEvent });
                 },
             }
+        }
+
+        fn completeEvent(context: *anyopaque, result: Result(T)) void {
+            const node: *NodeType = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(node.event_owner orelse return));
+            // The provider owns its completed request. Never dispose a
+            // handle after delivery, and remove the node before reentering
+            // refresh (which may request expanded children).
+            node.event_request = null;
+            node.event_owner = null;
+            node.pending = false;
+            for (self.pending.items, 0..) |candidate, index| {
+                if (candidate != node) continue;
+                _ = self.pending.swapRemove(index);
+                break;
+            }
+            self.applyResult(node, result);
+            if (self.on_change) |listener| listener.callback(listener.context);
         }
 
         fn setNodeChildren(self: *Self, node: *NodeType, items: []const T, recursive: bool) anyerror!void {
@@ -746,6 +802,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         }
 
         fn destroyChildren(self: *Self, node: *NodeType) void {
+            self.cancelNodePending(node);
             for (node.children.items) |child| self.destroyNodeTree(child);
             node.children.clearRetainingCapacity();
             node.stale = true;
@@ -769,6 +826,9 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         fn cancelNodePending(self: *Self, node: *NodeType) void {
             if (!node.pending) return;
             if (node.request) |request| request.cancel(request.context);
+            if (node.event_request) |request| request.dispose();
+            node.event_request = null;
+            node.event_owner = null;
             node.request = null;
             node.pending = false;
             var index: usize = 0;
@@ -784,6 +844,9 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             _ = include_subtrees;
             for (self.pending.items) |node| {
                 if (node.request) |request| request.cancel(request.context);
+                if (node.event_request) |request| request.dispose();
+                node.event_request = null;
+                node.event_owner = null;
                 node.request = null;
                 node.pending = false;
             }
