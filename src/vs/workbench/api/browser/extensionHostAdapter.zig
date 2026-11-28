@@ -3221,6 +3221,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         fn verifyPythonTests(host: *Extensions, wb: *terminal_window_type) !void {
+            try verifyPythonTestRun(host, wb);
+            try verifyPythonEnvironmentViews(host, wb);
+        }
+
+        fn verifyPythonTestRun(host: *Extensions, wb: *terminal_window_type) !void {
             const io = std.testing.io;
             const service = &wb.testing_service;
             const discovery_deadline = time_compat.milliTimestamp(io) + 45_000;
@@ -3267,10 +3272,23 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(io, 10);
             }
             const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            if (service.results.stateById(pass_id.?) != .passed or service.results.stateById(fail_id.?) != .failed) {
+                std.log.warn("Python run state: {d} runs, expected IDs {s} / {s}", .{ service.results.runs.count(), pass_id.?, fail_id.? });
+                for (service.results.runs.values()) |run| {
+                    std.log.warn("Python run {s}: completed {any}, {d} tasks, {d} items", .{ run.id, run.completed_at, run.tasks.items.len, run.items.count() });
+                    for (run.items.values()) |item| std.log.warn("Python result {s}: {s}", .{ item.id, @tagName(item.computed) });
+                    for (run.tasks.items) |task| std.log.warn("Python run output: {s}", .{task.output.items});
+                }
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "python") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (content.len > 0) std.log.warn("Python output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 24_000..] });
+                }
+            }
             try std.testing.expectEqual(State.passed, service.results.stateById(pass_id.?));
             try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
             try verifyTestResultsPanel(wb, fail_id.?);
-            try verifyPythonEnvironmentViews(host, wb);
         }
 
         fn verifyPythonEnvironmentViews(host: *Extensions, wb: *terminal_window_type) !void {
@@ -3304,6 +3322,98 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         test "Gallery workflow: Python discovers and executes real unittest tests" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifyGalleryWorkflow("ms-python.python", "test_probe.py", "import unittest\n\nclass Probe(unittest.TestCase):\n    def test_pass(self):\n        self.assertEqual(1, 1)\n    def test_fail(self):\n        self.assertEqual(1, 2)\n", null, "{\"python.defaultInterpreterPath\":\"python\",\"python.testing.unittestEnabled\":true,\"python.testing.pytestEnabled\":false,\"python.useEnvironmentsExtension\":true}", .{ .enabled_extensions = &.{ "ms-python.python", "ms-python.vscode-python-envs" } }, &.{}, verifyPythonTests);
+        }
+
+        fn preparePythonPytestWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "python", "-m", "venv", ".venv" });
+            const python = try std.fs.path.join(a, &.{ workspace, ".venv", if (@import("builtin").os.tag == .windows) "Scripts" else "bin", if (@import("builtin").os.tag == .windows) "python.exe" else "python" });
+            defer a.free(python);
+            // Explicit transitive pins keep the fixture independent of latest
+            // PyPI package updates. The environment belongs to the fixture.
+            try runGalleryTool(a, io, workspace, &.{ python, "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "pytest==9.0.1", "iniconfig==2.1.0", "packaging==25.0", "pluggy==1.6.0", "pygments==2.19.2", "colorama==0.4.6", "exceptiongroup==1.3.0", "tomli==2.3.0" });
+        }
+
+        fn verifyPythonPytest(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try verifyPythonEnvironmentViews(host, wb);
+            const Result = struct {
+                done: bool = false,
+                success: bool = false,
+                fn reply(context: *anyopaque, response: rpc.Reply) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.done = true;
+                    self.success = response != .err;
+                    if (response == .err) std.log.warn("Python interpreter selection failed: {s}: {s}", .{ response.err.name, response.err.message });
+                }
+            };
+            var selection: Result = .{};
+            // The user-facing command is contributed by the real extension;
+            // await its promise so subsequent test/run commands cannot race
+            // interpreter selection.
+            const command_deadline = time_compat.milliTimestamp(io) + 60_000;
+            while (wb.commands.get("python.setInterpreter") == null and time_compat.milliTimestamp(io) < command_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            _ = wb.commands.get("python.setInterpreter") orelse return error.MissingInterpreterCommand;
+            const selection_request = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "python.setInterpreter" } }}, null, .{ .context = &selection, .callback = Result.reply });
+            defer if (!selection.done) host.host.rpc.cancel(selection_request);
+            const picker = wb.quick_access.inputService().pickerRef();
+            const deadline = time_compat.milliTimestamp(io) + 45_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const available = for (picker.items.items) |item| {
+                    if (item == .item and (std.ascii.findIgnoreCase(item.item.label, ".venv") != null or std.ascii.findIgnoreCase(item.item.description, ".venv") != null or std.ascii.findIgnoreCase(item.item.detail, ".venv") != null)) break true;
+                } else false;
+                if (picker.visible and available and !picker.busy) break;
+                if (selection.done and !picker.visible) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (!picker.visible) {
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "python") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (content.len > 0) std.log.warn("Python output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 16_000..] });
+                }
+                return error.MissingInterpreterPicker;
+            }
+            const selected = for (picker.items.items, 0..) |item, index| {
+                if (item == .item and (std.ascii.findIgnoreCase(item.item.label, ".venv") != null or std.ascii.findIgnoreCase(item.item.description, ".venv") != null or std.ascii.findIgnoreCase(item.item.detail, ".venv") != null)) break index;
+            } else {
+                for (picker.items.items) |item| if (item == .item) std.log.warn("Interpreter: {s} — {s} — {s}", .{ item.item.label, item.item.description, item.item.detail });
+                return error.MissingVirtualEnvironment;
+            };
+            picker.setActiveIndex(selected);
+            picker.accept();
+            const selection_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (!selection.done and time_compat.milliTimestamp(io) < selection_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(selection.done and selection.success);
+            // The extension's registered Run Python File command must launch
+            // the selected interpreter through the native terminal API.
+            try wb.commands.execute("python.execInTerminal");
+            const output_path = try std.fs.path.join(a, &.{ wb.workspaceFolderPath().?, "gallery-python-run.txt" });
+            defer a.free(output_path);
+            const run_deadline = time_compat.milliTimestamp(io) + 45_000;
+            while (time_compat.milliTimestamp(io) < run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try driveGalleryTerminal(wb);
+                if (std.Io.Dir.cwd().access(io, output_path, .{})) |_| break else |_| {}
+                time_compat.sleepMillis(io, 10);
+            }
+            const prefix = try std.Io.Dir.cwd().readFileAlloc(io, output_path, a, .limited(4096));
+            defer a.free(prefix);
+            try std.testing.expect(std.mem.endsWith(u8, prefix, ".venv"));
+            try verifyPythonTestRun(host, wb);
+        }
+
+        test "Gallery workflow: Python selects a real venv, runs a file and executes pytest" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("ms-python.python", "test_probe.py", "import pathlib\nimport sys\n\ndef test_pass():\n    assert 1 == 1\n\ndef test_fail():\n    assert 1 == 2\n\nif __name__ == '__main__':\n    pathlib.Path(__file__).with_name('gallery-python-run.txt').write_text(sys.prefix)\n", null, "{\"python.defaultInterpreterPath\":\"${workspaceFolder}/.venv\",\"python.testing.unittestEnabled\":false,\"python.testing.pytestEnabled\":true,\"python.useEnvironmentsExtension\":true}", .{ .enabled_extensions = &.{ "ms-python.python", "ms-python.vscode-python-envs" } }, &.{}, verifyPythonPytest, &.{}, preparePythonPytestWorkspace);
         }
 
         test "Gallery workflow: Gleam language server publishes a real type diagnostic" {

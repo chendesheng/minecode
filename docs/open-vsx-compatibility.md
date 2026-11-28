@@ -347,8 +347,8 @@ through the workbench harness, not mock extensions or language servers.
 
 | Package | Version | Scenario passed |
 | --- | --- | --- |
-| Python | 2026.10.0 | Actual Python extension with its Python Environments companion enabled discovers a disposable unittest class through its test controller. The user-facing Testing Explorer Run All action runs the real Python unittest process and reports one pass and one failure. Interpreter selection and pytest remain unverified. Pylance is unavailable; the installed optional debugpy package reports an unauthorized debug-specific proposal when activated. |
-| Python Environments | 1.44.0 | Enabled together with Python 2026.10.0 in the real unittest workspace. Both contributed providers register; the environment-manager focus command opens the Python activity and Python Projects and Environment Managers receive nonempty trees from the genuine extension. Creation, switching, package management and terminal activation remain unverified. |
+| Python | 2026.10.0 | Actual Python extension with its Python Environments companion enabled discovers a disposable unittest class through its test controller. The user-facing Testing Explorer Run All action runs the real Python unittest process and reports one pass and one failure. A second real workspace uses Python 3.14.7 and pytest 9.0.1 in a fixture-owned venv. The actual interpreter picker selects .venv, Run Python File writes the chosen interpreter prefix through the native terminal, and Testing Explorer executes the two actual pytest cases and displays the failure message in Test Results. Pylance is unavailable; the installed optional debugpy package reports an unauthorized debug-specific proposal when activated. |
+| Python Environments | 1.44.0 | Enabled together with Python 2026.10.0 in the real unittest workspace. Both contributed providers register; the environment-manager focus command opens the Python activity and Python Projects and Environment Managers receive nonempty trees from the genuine extension. The second Python fixture selects its actual .venv through Python’s interpreter picker and executes a file and pytest in that environment. Environment creation through the extension, package-management commands and verified shell activation remain unverified. |
 | MagicPython | 1.1.1 | Installed user grammar overrides the built-in definition; decorated Python scope tokenization and Python file association. |
 | Python Snippets | 3.3.18 | Actual `swap` completion, snippet insertion, mirrored placeholder editing and cancellation. |
 | Prettier | 12.4.0 | Real pinned Node extension host activates and formats an unformatted non-ASCII JavaScript document through the editor formatter. |
@@ -451,27 +451,27 @@ workflow above. Exact versions and assets are in the lock.
 | Extension | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | `meta.pyrefly` | Pending | Install + scenario passed; full pending | Pending |
-| `ms-python.python` | Pending | Install passed; workflow pending | Pending |
-| `ms-python.vscode-python-envs` | Pending | Install passed; workflow pending | Pending |
+| `ms-python.python` | Pending | Install + scenario passed; full pending | Pending |
+| `ms-python.vscode-python-envs` | Pending | Install + scenario passed; full pending | Pending |
 | `magicstack.MagicPython` | Pending | Install + scenario passed; full pending | Pending |
 | `EricSia.pythonsnippets3` | Pending | Install + scenario passed; full pending | Pending |
-| `redhat.java` | Pending | Install passed; workflow pending | Pending |
-| `vscjava.vscode-java-dependency` | Pending | Install passed; workflow pending | Pending |
-| `vscjava.vscode-maven` | Pending | Install passed; workflow pending | Pending |
-| `vscjava.vscode-java-test` | Pending | Install passed; workflow pending | Pending |
-| `vscjava.vscode-gradle` | Pending | Install passed; workflow pending | Pending |
-| `vscjava.vscode-java-pack` | Pending | Install passed; workflow pending | Pending |
-| `devsense.composer-php-vscode` | Pending | Install passed; workflow pending | Pending |
-| `devsense.phptools-vscode` | Pending | Install passed; workflow pending | Pending |
-| `Shopify.ruby-lsp` | Pending | Install passed; workflow pending | Pending |
+| `redhat.java` | Pending | Install + scenario passed; full pending | Pending |
+| `vscjava.vscode-java-dependency` | Pending | Install + scenario passed; full pending | Pending |
+| `vscjava.vscode-maven` | Pending | Install + scenario passed; full pending | Pending |
+| `vscjava.vscode-java-test` | Pending | Install + scenario passed; full pending | Pending |
+| `vscjava.vscode-gradle` | Pending | Install + scenario passed; full pending | Pending |
+| `vscjava.vscode-java-pack` | Pending | Install + scenario passed; full pending | Pending |
+| `devsense.composer-php-vscode` | Pending | Install + scenario passed; full pending | Pending |
+| `devsense.phptools-vscode` | Pending | Install + scenario passed; full pending | Pending |
+| `Shopify.ruby-lsp` | Pending | Install + scenario passed; full pending | Pending |
 | `golang.Go` | Pending | Install + scenario passed; full pending | Pending |
 | `llvm-vs-code-extensions.vscode-clangd` | Pending | Install + scenario passed; full pending | Pending |
-| `Vue.volar` | Pending | Install passed; workflow pending | Pending |
+| `Vue.volar` | Pending | Install + scenario passed; full pending | Pending |
 | `esbenp.prettier-vscode` | Pending | Install + scenario passed; full pending | Pending |
 | `redhat.vscode-yaml` | Pending | Install + scenario passed; full pending | Pending |
 | `rust-lang.rust-analyzer` | Pending | Install + scenario passed; full pending | Pending |
-| `muhammad-sammy.csharp` | Pending | Install passed; workflow pending | Pending |
-| `haskell.haskell` | Pending | Install passed; workflow pending | Pending |
+| `muhammad-sammy.csharp` | Pending | Install + scenario passed; full pending | Pending |
+| `haskell.haskell` | Pending | Install + scenario passed; full pending | Pending |
 | `swiftlang.swift-vscode` | Pending | Install + scenario passed; full pending | Pending |
 | `Elmtooling.elm-ls-vscode` | Pending | Install + scenario passed; full pending | Pending |
 | `gleam.gleam` | Pending | Install + scenario passed; full pending | Pending |
