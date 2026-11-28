@@ -320,7 +320,7 @@ parts.push('pub fn methodFor(nid: u8, name: []const u8) ?Method {');
 parts.push('\treturn switch (nid) {');
 for (let i = 0; i < identifiers.length; i++) {
 	const entry = identifiers[i];
-	parts.push(`\t\t${i + 1} => find(${entry.key}.methods, name),`);
+	parts.push(`\t\t${i + 1} => find(&${entry.key}.methods, name),`);
 }
 parts.push('\t\telse => null,');
 parts.push('\t};');
