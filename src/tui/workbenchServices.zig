@@ -173,6 +173,18 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         fn workspaceFolderPath(context: *anyopaque) ?[]const u8 {
             return get(context).workspaceFolderPath();
         }
+        fn ensureTerminalService(context: *anyopaque) !*@import("../vs/workbench/contrib/terminal/browser/terminalService.zig").TerminalService {
+            return get(context).ensureTerminalService();
+        }
+        fn showTerminal(context: *anyopaque, id: usize, preserve_focus: bool) !void {
+            try get(context).showExtensionTerminal(id, preserve_focus);
+        }
+        fn hideTerminal(context: *anyopaque, id: usize) void {
+            get(context).hideExtensionTerminal(id);
+        }
+        fn disposeTerminal(context: *anyopaque, id: usize) !void {
+            try get(context).disposeExtensionTerminal(id);
+        }
         fn focusedTerminal(context: *anyopaque) ?*TerminalInstance {
             return get(context).focusedTerminal();
         }
@@ -236,6 +248,10 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .configuration_data = Adapter.configurationData,
         .workspace = host.workspace,
         .workspace_folder_path = Adapter.workspaceFolderPath,
+        .ensure_terminal_service = Adapter.ensureTerminalService,
+        .show_terminal = Adapter.showTerminal,
+        .hide_terminal = Adapter.hideTerminal,
+        .dispose_terminal = Adapter.disposeTerminal,
         .focused_terminal = Adapter.focusedTerminal,
         .has_editor_focus = Adapter.hasEditorFocus,
         .close_path = Adapter.closePath,
