@@ -366,10 +366,25 @@ contracts, full development-product policy parity, and the shared
 `INPUT`, `TREE`, `TERM`, `TASK`, `TEST`, `RUN`, `GIT` and `EDITOR`
 ports remain open; none is marked qualified here.
 
-Local environment: Zig 0.17.0, Node 24.22.2, Python 3.14.7, Gleam 1.19.2, Elm 0.19.2 (npm elm@0.19.2-0), macOS ARM64.
+Local environment: Zig 0.17.0, Node 24.22.2, Python 3.14.7, Gleam 1.19.2,
+Elm 0.19.2 (npm elm@0.19.2-0), macOS ARM64.
 The full three-OS toolchain and legitimate licensed-workflow provisioning is
 not yet established. The lock records license information, not license
 activation.
+
+Local validation after the changes:
+
+- Default pinned static build: passed.
+- Default native `zig build test --summary all`: 4,036 passed, 52 skipped,
+  no failures (including UI and standalone TextMate tests).
+- Default extension-host E2E: 31 passed, two existing optional Zig/ZLS
+  scenarios skipped; no failures.
+- Unfiltered `zig build test-gallery-extensions`: 25 installation tests and
+  seven implemented workflow tests passed, using the installed system
+  Oniguruma while the pinned static submodule was being initialized.
+- Workbench boundaries, Zig formatting, and Git whitespace checks passed.
+  Native Linux/Windows runs have not been observed; no package is claimed
+  fully qualified.
 
 ### Qualification matrix (partial)
 
