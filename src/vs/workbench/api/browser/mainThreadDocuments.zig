@@ -1,8 +1,8 @@
 // Port of `src/vs/workbench/api/browser/mainThreadDocuments.ts`.
 // Native model resolution completes on the window dispatcher. Opened
 // documents are held by the upstream-style bounded reference collection,
-// independently of any visible editor. Encoding changes and creation of
-// untitled documents remain separate portions of the actor.
+// independently of any visible editor. Untitled report documents use the
+// shared unnamed model service; associated paths, encoding and save-as remain gaps.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
@@ -15,7 +15,6 @@ const time = @import("../../../base/common/timeCompat.zig");
 pub const Host = struct {
     context: *anyopaque,
     synchronize: *const fn (*anyopaque, resolver.IResolvedTextEditorModel) anyerror!void,
-    create: *const fn (context: *anyopaque, options: std.json.Value, arena: Allocator) anyerror!std.json.Value,
     save: *const fn (context: *anyopaque, uri: std.json.Value) anyerror!rpc.HandlerReply,
 };
 
@@ -26,6 +25,7 @@ pub const MainThreadDocuments = struct {
     host: Host,
     references: BoundModelReferenceCollection,
     pending: std.ArrayList(*OpenRequest) = .empty,
+    untitled: @import("../../services/untitled/common/untitledTextEditorService.zig").UntitledTextEditorService = .{},
 
     pub fn init(allocator: Allocator, resolver_service: resolver.ITextModelService, window: *dispatch.Queue, host: Host) MainThreadDocuments {
         return .{ .allocator = allocator, .resolver_service = resolver_service, .window = window, .host = host, .references = .{ .allocator = allocator, .window = window } };
@@ -47,7 +47,7 @@ pub const MainThreadDocuments = struct {
         }
         if (std.mem.eql(u8, method, "$tryCreateDocument")) {
             const options = valueArg(args, 0) orelse std.json.Value.null;
-            return .{ .json = try self.host.create(self.host.context, options, arena) };
+            return .{ .json = try self.createUntitled(options, arena) };
         }
         if (std.mem.eql(u8, method, "$trySaveDocument")) {
             const uri = valueArg(args, 0) orelse return error.InvalidArguments;
@@ -57,6 +57,19 @@ pub const MainThreadDocuments = struct {
             return .{ .err = .{ .name = "Unsupported", .message = method } };
         }
         return .empty;
+    }
+
+    fn createUntitled(self: *MainThreadDocuments, options: std.json.Value, arena: Allocator) !std.json.Value {
+        const content = if (options == .object) options.object.get("content") orelse .null else .null;
+        const language = if (options == .object) options.object.get("language") orelse .null else .null;
+        var reference = try self.untitled.create(self.allocator, self.resolver_service, if (content == .string) content.string else "", if (language == .string) language.string else null);
+        errdefer reference.dispose();
+        const model = reference.object.textEditorModel;
+        if (!model.shouldSynchronizeModel()) return error.ModelTooLargeForExtensionHost;
+        try self.host.synchronize(self.host.context, reference.object);
+        const canonical = try std_uri.jsonComponents(arena, model.uri());
+        try self.references.add(model.uri(), reference, model.getValueLength(null, false));
+        return canonical;
     }
 
     fn open(self: *MainThreadDocuments, uri: std.json.Value) !rpc.HandlerReply {

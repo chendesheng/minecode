@@ -418,6 +418,14 @@ The terminal supports RGB/RGBA/hex backgrounds and whole-line/range drawing;
 other decoration render options and multiple simultaneous mirrored editors
 remain gaps.
 
+The main-thread document actor creates unique `untitled:/Untitled-N` models
+through the untitled service and shared text-model resolver, with initial
+contents and language IDs retained for the document lifetime. The editor
+service opens the already-created resource, so extension reports such as Go's
+configured tools report no longer require a fake disk file. The native
+resource editor is currently read-only; editable untitled panes, save-as,
+associated file locations and encoding changes remain separate gaps.
+
 The registered configuration defaults include the upstream editor model
 indentation and file-formatting properties used by language-server clients.
 These are language-overridable schema defaults, not the detected options of

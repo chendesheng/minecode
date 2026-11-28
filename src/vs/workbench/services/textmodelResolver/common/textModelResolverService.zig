@@ -744,7 +744,9 @@ pub const TextModelResolverService = struct {
                 const service: *TextModelResolverService = @ptrCast(@alignCast(context));
                 var model_ref = try service.createResolvedModelReference(resource, path, text, readonly);
                 errdefer model_ref.dispose();
-                if (language) |id| try TextModelResolverService.documentOf(model_ref).setLanguage(id);
+                const document = TextModelResolverService.documentOf(model_ref);
+                if (language) |id| try document.setLanguage(id);
+                if (std.mem.eql(u8, resource.scheme, "untitled") and text.len != 0) document.setFileDirty(true);
                 return model_ref;
             }
             fn synthetic(context: *anyopaque, value: []const u8, language: ?[]const u8) !resolver.ModelReference {
