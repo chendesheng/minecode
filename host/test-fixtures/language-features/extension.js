@@ -161,6 +161,7 @@ function activate(context) {
     participateInSave = true;
     return true;
   }));
+  context.subscriptions.push(vscode.commands.registerCommand('fixture.saveAll', () => vscode.workspace.saveAll(false)));
   context.subscriptions.push(vscode.commands.registerCommand('fixture.saveDocument', uri => {
     const resource = vscode.Uri.parse(uri).toString();
     const document = vscode.workspace.textDocuments.find(value => value.uri.toString() === resource);
