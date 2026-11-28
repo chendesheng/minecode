@@ -380,8 +380,14 @@ extension activation/RPC interop test. The integrated terminal's Windows
 ConPTY backend delivers readiness and exit through the window dispatcher;
 its native runtime tests still require Windows verification. The local
 MainThreadTerminalService owns extension terminal API subscriptions to shared
-TerminalService and TerminalInstance events; custom pseudoterminals,
-contributed profiles and shell-execution API events remain unported.
+TerminalService and TerminalInstance events. Extension-owned pseudoterminals
+use TerminalProcessExtHostProxy rather than a native process; contributed
+panel profiles activate their provider and launch through TerminalService.
+The task service owns provider fetching, task identity, execution and lifecycle
+subscriptions, including the process-ready sentinel and exit-code events for
+CustomExecution. Workspace task configuration, problem matchers, dependency
+graphs, shell-execution API events and editor-area profile placement remain
+unported.
 
 The bundle must come from the **pinned VS Code 1.147.0** tree (commit
 `e31c2e5`): the Zig workbench's generated RPC actor table only matches that
