@@ -945,7 +945,10 @@ transparent); the image row/column indices stay relative to the whole image, so
 a partly scrolled image addresses the visible part. An `img` without a usable
 image paints its `alt` text in place, mirroring a browser's broken-image
 fallback. Geometry is cell-based: the host converts the image's pixel size with
-the terminal cell size before calling `setImage`.
+the terminal cell size before calling `setImage`. `cd ui && zig build
+example-image` (or the `image` scene in `zig build examples`) shows a block
+image, an atomic inline image and the alt-text fallback; it probes the
+terminal for kitty graphics after entering raw mode.
 
 The capability probe sends a 1x1 graphics query, the 0.50 feature query
 (`e=T,U=1`) and DA1. Unicode placeholders are enabled when the feature reply

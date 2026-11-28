@@ -24,6 +24,7 @@ const wrap = @import("wrap.zig");
 const borders = @import("borders.zig");
 const table = @import("table.zig");
 const markdown = @import("markdown.zig");
+const image = @import("image.zig");
 const tree = @import("tree.zig");
 const styling = @import("styling.zig");
 const css = @import("css.zig");
@@ -58,6 +59,7 @@ const entries = [_]Entry{
     .{ .title = "borders", .open = borders.bordersExample },
     .{ .title = "table", .open = table.tableExample },
     .{ .title = "markdown", .open = markdown.markdownExample },
+    .{ .title = "image", .open = image.imageExample },
     .{ .title = "tree", .open = tree.treeExample },
     .{ .title = "styling", .open = styling.stylingExample },
     .{ .title = "css", .open = css.cssExample },
@@ -86,6 +88,7 @@ pub fn main(init: std.process.Init) !void {
     var app = Gallery{
         .allocator = allocator,
         .surface = &surface,
+        .placeholder_hint = common.terminalPlaceholderHint(init.environ_map),
     };
     defer app.deinit();
 
@@ -104,21 +107,67 @@ const Gallery = struct {
     item_indices: [entries.len]?usize = @splat(null),
     router: common.MouseRouter = .{},
     quit: bool = false,
+    /// Kitty image capability probed once after entering raw mode. Scenes
+    /// that publish `img` elements receive it in `prepareScene`.
+    placeholder_hint: bool = false,
+    image_capability: ui.image.Capability = .none,
+    image_cell: common.CellPixels = .{},
+    /// A scene replaced by a selection change. It is shut down and destroyed
+    /// on the next frame, when the output stream is available to flush the
+    /// image deletion its shutdown hook queued.
+    previous: ?common.Example = null,
 
     fn deinit(self: *Gallery) void {
+        if (self.previous) |previous| {
+            if (previous.deinit) |destroy| destroy(previous.context);
+        }
+        self.previous = null;
         if (self.scene) |scene| {
             if (scene.deinit) |destroy| destroy(scene.context);
         }
     }
 
     fn openSelected(self: *Gallery) !void {
-        if (self.scene) |scene| {
-            if (scene.deinit) |destroy| destroy(scene.context);
+        if (self.previous) |previous| {
+            if (previous.deinit) |destroy| destroy(previous.context);
         }
+        if (self.scene) |scene| self.previous = scene;
         self.scene = null;
         self.scene = try entries[self.selected].open(self.allocator);
+        try self.prepareScene();
         self.ensureVisible();
         try self.rebuild();
+    }
+
+    /// Applies the host's probed image capability and cell pixel size to the
+    /// selected scene's own image runtime so its build can publish payloads.
+    fn prepareScene(self: *Gallery) !void {
+        if (self.scene) |*scene| {
+            scene.placeholder_hint = self.placeholder_hint;
+            const images = scene.images orelse return;
+            images.setProtocol(self.image_capability);
+            images.setCellSize(self.image_cell.width_px, self.image_cell.height_px);
+        }
+    }
+
+    /// Flushes a replaced scene's queued image deletion (and frees it) while
+    /// the output stream is available.
+    fn flushPrevious(self: *Gallery, out: *std.Io.Writer) !void {
+        const previous = self.previous orelse return;
+        self.previous = null;
+        if (previous.shutdown) |shutdown| shutdown(previous.context);
+        if (previous.images) |images| try images.flush(out);
+        if (previous.deinit) |destroy| destroy(previous.context);
+    }
+
+    /// Queues the current scene's image deletion and flushes it before the
+    /// alternate screen is left.
+    fn finishScene(self: *Gallery, out: *std.Io.Writer) void {
+        const scene = self.scene orelse return;
+        if (scene.images == null) return;
+        if (scene.shutdown) |shutdown| shutdown(scene.context);
+        if (scene.images) |images| images.flush(out) catch return;
+        out.flush() catch {};
     }
 
     fn visibleRows(self: *const Gallery) usize {
@@ -405,6 +454,10 @@ const Gallery = struct {
     }
 
     fn presentFrame(self: *Gallery, out: *std.Io.Writer) !void {
+        try self.flushPrevious(out);
+        if (self.scene) |scene| {
+            if (scene.images) |images| try images.flush(out);
+        }
         var overlay: ?ui.Overlay = null;
         if (self.scene) |scene| {
             if (scene.overlay) |value| {
@@ -428,6 +481,24 @@ const Gallery = struct {
         const orig_termios = common.enableRawMode(io);
         defer {
             if (orig_termios) |orig| common.disableRawMode(orig) catch {};
+        }
+        defer self.finishScene(out);
+
+        // Probe once inside the alternate screen so image scenes can publish
+        // their payloads, then apply the answer to the current scene.
+        self.image_capability = common.probeImageCapability(
+            self.allocator,
+            io,
+            out,
+            self.placeholder_hint,
+        );
+        self.image_cell = common.cellPixelSize();
+        if (self.scene) |scene| {
+            if (scene.images) |images| {
+                images.setProtocol(self.image_capability);
+                images.setCellSize(self.image_cell.width_px, self.image_cell.height_px);
+                try self.rebuild();
+            }
         }
 
         try self.presentFrame(out);
