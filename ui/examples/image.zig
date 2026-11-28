@@ -1,16 +1,18 @@
 //! Terminal images as a replaced `img` element.
 //!
-//! The scene generates a 64x32 RGBA image in memory and publishes it with
-//! `Node.setImage` (the explicit host-payload path): the ui painter writes
-//! kitty Unicode-placeholder cells, whose foreground carries the image id, and
-//! the terminal substitutes the picture. The Markdown preview uses the browser
-//! path instead: `Node.setSrc(uri, io)` resolves, loads and decodes the source
-//! in the ui image store. One `img` is placed as a block, one is inline in a text line (to
-//! show the atomic inline baseline), and one has no image data so it paints
-//! its `alt` text — the browser's broken-image fallback. Terminals without
-//! kitty graphics support show the alt text for all three.
+//! The block image is downloaded from the internet by the ui image store:
+//! `Node.setSrc(url, io)` runs the fetch and decode as a `ui.WindowIo` fiber
+//! while the element paints its `alt` text, then the terminal substitutes the
+//! picture. One `img` is inline in a text line to show the atomic inline
+//! baseline, and one has no image data so it paints its `alt` text — the
+//! browser's broken-image fallback. The inline image uses the explicit
+//! `Node.setImage` path with generated pixels. Terminals without kitty graphics
+//! support show the alt text for all of them.
 //!
-//! Run with `cd ui && zig build example-image`.
+//! Run with `cd ui && zig build example-image [-Durl=<https://...>]`. The
+//! default URL is `https://httpbin.org/image/png`; a failing download keeps the
+//! alt text so the rest of the demo still works offline. The executable also
+//! accepts `--url <url>` when run directly.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -24,20 +26,25 @@ const dim = common.rgb(140, 140, 160);
 const accent = common.rgb(120, 200, 255);
 const alt_color = common.rgb(230, 200, 120);
 
+const default_url = "https://httpbin.org/image/png";
 const demo_width: usize = 64;
 const demo_height: usize = 32;
-/// Two image ids so the block and inline placements of the same pixels do not
-/// share a placeholder grid; each is transmitted once per build.
-const block_image_id: u32 = 1;
-const inline_image_id: u32 = 2;
+const inline_image_id: u32 = 1;
 const demo_placement_id: u32 = 1;
-const max_block_cols: usize = 32;
 const inline_cols: usize = 6;
+/// The downloaded image fills a 16x8 grid: 128x128 terminal pixels with the
+/// default 8x16 cell size, so a square source is not distorted.
+const web_cols: usize = 16;
+const web_rows: usize = 8;
 
 const Scene = struct {
     allocator: std.mem.Allocator,
     runtime: ui.image.Runtime,
     pixels: []u8,
+    url: []u8,
+    /// Host Io supplied through `Example.provide_io`; the runner passes its
+    /// window-owned Io, the gallery its blocking Io.
+    io: ?std.Io = null,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -45,15 +52,23 @@ pub fn main(init: std.process.Init) !void {
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
-    var example = try imageExample(allocator);
+    const requested_url = try parseUrl(allocator, init.minimal.args);
+    defer if (requested_url) |url| allocator.free(url);
+    var example = try imageExampleWithUrl(allocator, requested_url orelse default_url);
     example.placeholder_hint = common.terminalPlaceholderHint(init.environ_map);
     defer if (example.deinit) |deinit| deinit(example.context);
     try common.runStatic(allocator, init.io, example);
 }
 
 pub fn imageExample(allocator: std.mem.Allocator) !common.Example {
+    return imageExampleWithUrl(allocator, default_url);
+}
+
+pub fn imageExampleWithUrl(allocator: std.mem.Allocator, url: []const u8) !common.Example {
     const scene = try allocator.create(Scene);
     errdefer allocator.destroy(scene);
+    const owned_url = try allocator.dupe(u8, url);
+    errdefer allocator.free(owned_url);
     const pixels = try allocator.alloc(u8, demo_width * demo_height * 4);
     errdefer allocator.free(pixels);
     fillPixels(pixels, demo_width, demo_height);
@@ -62,6 +77,7 @@ pub fn imageExample(allocator: std.mem.Allocator) !common.Example {
         .allocator = allocator,
         .runtime = ui.image.Runtime.init(allocator),
         .pixels = pixels,
+        .url = owned_url,
     };
     return .{
         .title = "image",
@@ -70,7 +86,28 @@ pub fn imageExample(allocator: std.mem.Allocator) !common.Example {
         .deinit = sceneDeinit,
         .shutdown = sceneShutdown,
         .images = &scene.runtime,
+        .provide_io = provideIo,
     };
+}
+
+fn parseUrl(allocator: std.mem.Allocator, args: std.process.Args) !?[]u8 {
+    var iterator = try std.process.Args.Iterator.initAllocator(args, allocator);
+    defer iterator.deinit();
+    while (iterator.next()) |arg| {
+        if (std.mem.eql(u8, arg, "--url")) {
+            const value = iterator.next() orelse return error.MissingUrlValue;
+            return try allocator.dupe(u8, value);
+        }
+        if (std.mem.startsWith(u8, arg, "--url=")) {
+            return try allocator.dupe(u8, arg["--url=".len..]);
+        }
+    }
+    return null;
+}
+
+fn provideIo(context: ?*anyopaque, io: std.Io) void {
+    const scene: *Scene = @ptrCast(@alignCast(context orelse return));
+    scene.io = io;
 }
 
 fn sceneDeinit(context: ?*anyopaque) void {
@@ -78,19 +115,20 @@ fn sceneDeinit(context: ?*anyopaque) void {
     const allocator = scene.allocator;
     scene.runtime.deinit();
     allocator.free(scene.pixels);
+    allocator.free(scene.url);
     allocator.destroy(scene);
 }
 
 /// Queued while the host still owns the output stream; the runner flushes it
-/// before leaving the alternate screen.
+/// before leaving the alternate screen. The downloaded image's terminal data is
+/// owned by the document's image store.
 fn sceneShutdown(context: ?*anyopaque) void {
     const scene: *Scene = @ptrCast(@alignCast(context orelse return));
-    scene.runtime.deleteImage(block_image_id) catch {};
     scene.runtime.deleteImage(inline_image_id) catch {};
 }
 
-/// The number of cell rows the intrinsic 64x32 image needs at `cols` columns,
-/// using the terminal's cell pixel size and keeping the intrinsic ratio.
+/// The number of cell rows the intrinsic 64x32 demo image needs at `cols`
+/// columns, using the terminal's cell pixel size and keeping the ratio.
 fn imageRows(scene: *const Scene, cols: usize) usize {
     const cell_width = @max(scene.runtime.cell_width_px, 1);
     const cell_height = @max(scene.runtime.cell_height_px, 1);
@@ -109,19 +147,11 @@ fn build(
 ) !void {
     const scene: *Scene = @ptrCast(@alignCast(context orelse return));
     const enabled = scene.runtime.enabled();
-    const block_cols = @max(@min(size.width -| 5, max_block_cols), 1);
-    const block_rows = imageRows(scene, block_cols);
     const inline_rows = imageRows(scene, inline_cols);
 
     if (enabled) {
-        // A real host transmits once and reuses the id; the scene is rebuilt
-        // on resize and after the capability probe, so retransmitting keeps
-        // the demo correct without caching state between builds.
-        try scene.runtime.transmitRgba(block_image_id, demo_width, demo_height, scene.pixels);
-        // A rebuild after a resize can change the grid; replace the previous
-        // placement instead of stacking a second one.
-        try scene.runtime.removePlacement(block_image_id, demo_placement_id);
-        try scene.runtime.placeVirtual(block_image_id, demo_placement_id, block_cols, block_rows);
+        // The inline image is host-provided content (`setImage`), so the scene
+        // transmits and places it itself.
         try scene.runtime.transmitRgba(inline_image_id, demo_width, demo_height, scene.pixels);
         try scene.runtime.removePlacement(inline_image_id, demo_placement_id);
         try scene.runtime.placeVirtual(inline_image_id, demo_placement_id, inline_cols, inline_rows);
@@ -144,7 +174,7 @@ fn build(
         .height = .{ .cells = 1 },
         .overflow = .hidden,
     }, .{ .color = foreground, .bold = true });
-    _ = try common.addLabel(doc, root, "replaced img element · kitty Unicode placeholders", .{
+    _ = try common.addLabel(doc, root, "replaced img element · downloaded by the ui image store", .{
         .position = .absolute,
         .left = .{ .cells = 8 },
         .top = .{ .cells = 1 },
@@ -153,60 +183,57 @@ fn build(
         .overflow = .hidden,
     }, .{ .color = dim });
 
-    // Block image inside a bordered frame. The frame keeps the layout visible
-    // on terminals without image support, where the element paints its alt
-    // text instead.
+    // Block image inside a bordered frame. `setSrc` resolves and loads the URL
+    // through the document's image store; the explicit grid keeps the layout
+    // stable while the download runs and the alt text paints in the meantime.
     const frame_top: usize = 3;
     const frame = try common.addBox(doc, root, .{
         .position = .absolute,
         .left = .{ .cells = 2 },
         .top = .{ .cells = @floatFromInt(frame_top) },
-        // `width`/`height` size the content box; the border adds one cell on
-        // each side around the image.
-        .width = .{ .cells = @floatFromInt(block_cols) },
-        .height = .{ .cells = @floatFromInt(block_rows) },
+        .width = .{ .cells = @floatFromInt(web_cols) },
+        .height = .{ .cells = @floatFromInt(web_rows) },
         .border = ui.EdgeDecl.all(1),
         .border_color = frame_color,
         .background = panel,
         .overflow = .hidden,
     });
     const picture = try doc.createElement(.img);
-    try picture.setAttribute("src", "demo-gradient.png");
-    try picture.setAttribute("alt", "demo image (no kitty graphics)");
+    try picture.setAttribute("alt", "internet image (loading or unavailable)");
     picture.setStyle(.{
         .position = .absolute,
-        // CSS blockifies an absolutely positioned element. Offsets 0 anchor
-        // the replaced box to the frame's padding box, filling its content
-        // area inside the border.
+        // CSS blockifies an absolutely positioned element. The explicit size
+        // matches the frame's content box.
         .display = .block,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
-        .width = .{ .cells = @floatFromInt(block_cols) },
-        .height = .{ .cells = @floatFromInt(block_rows) },
+        .width = .{ .cells = @floatFromInt(web_cols) },
+        .height = .{ .cells = @floatFromInt(web_rows) },
     });
     if (enabled) {
-        picture.setImage(.{
-            .image_id = block_image_id,
-            .width = block_cols,
-            .height = block_rows,
-        });
+        if (scene.io) |io| picture.setSrc(scene.url, io) catch {};
     }
     _ = try frame.appendChild(picture);
 
-    const cell = common.CellPixels{
-        .width_px = scene.runtime.cell_width_px,
-        .height_px = scene.runtime.cell_height_px,
-    };
-    const caption = try std.fmt.allocPrint(
-        scene.allocator,
-        "intrinsic {d}x{d} px -> {d}x{d} cells (cell {d}x{d} px)",
-        .{ demo_width, demo_height, block_cols, block_rows, cell.width_px, cell.height_px },
-    );
+    const store = doc.images;
+    const state = store.statusForSrc(scene.url);
+    const caption = if (!enabled)
+        try std.fmt.allocPrint(scene.allocator, "{s} · no kitty graphics, alt text shown", .{scene.url})
+    else if (store.entryForSrc(scene.url)) |loaded|
+        try std.fmt.allocPrint(scene.allocator, "{s} · downloaded {d}x{d} px by Node.setSrc", .{
+            scene.url,
+            loaded.width_px,
+            loaded.height_px,
+        })
+    else if (state == .failed)
+        try std.fmt.allocPrint(scene.allocator, "{s} · download failed, alt text shown", .{scene.url})
+    else
+        try std.fmt.allocPrint(scene.allocator, "downloading {s} ...", .{scene.url});
     defer scene.allocator.free(caption);
     _ = try common.addLabel(doc, root, caption, .{
         .position = .absolute,
         .left = .{ .cells = 2 },
-        .top = .{ .cells = @floatFromInt(frame_top + block_rows + 2) },
+        .top = .{ .cells = @floatFromInt(frame_top + web_rows + 2) },
         .width = .{ .cells = @floatFromInt(@max(size.width -| 4, 1)) },
         .height = .{ .cells = 1 },
         .overflow = .hidden,
@@ -214,7 +241,7 @@ fn build(
 
     // Inline image: an atomic item in the inline flow, so the line grows to the
     // image's rows and the surrounding text sits on its baseline row.
-    const inline_top = frame_top + block_rows + 4;
+    const inline_top = frame_top + web_rows + 4;
     if (inline_top + inline_rows + 1 < size.height) {
         const inline_line = try common.addBox(doc, root, .{
             .position = .absolute,
@@ -263,23 +290,21 @@ fn build(
     }
 
     const status = if (enabled)
-        "kitty graphics: enabled · placeholders carry the image id in the foreground · q quits"
+        "kitty graphics: enabled · block image via Node.setSrc · q quits"
     else
         "kitty graphics: unavailable · every img shows its alt text · q quits";
-    const status_top = size.height -| 2;
     _ = try common.addLabel(doc, root, status, .{
         .position = .absolute,
         .left = .{ .cells = 2 },
-        .top = .{ .cells = @floatFromInt(status_top) },
+        .top = .{ .cells = @floatFromInt(size.height -| 2) },
         .width = .{ .cells = @floatFromInt(@max(size.width -| 4, 1)) },
         .height = .{ .cells = 1 },
         .overflow = .hidden,
     }, .{ .color = accent });
 }
 
-/// A 64x32 RGBA demo image: a diagonal gradient with a light frame and a
-/// highlight along the diagonal, so scaling, orientation and the placement grid
-/// are easy to see in the terminal.
+/// A 64x32 RGBA demo image for the explicit inline `setImage` path: a diagonal
+/// gradient with a light frame, so scaling and orientation are easy to see.
 fn fillPixels(pixels: []u8, width: usize, height: usize) void {
     std.debug.assert(pixels.len == width * height * 4);
     var y: usize = 0;

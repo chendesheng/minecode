@@ -142,7 +142,8 @@ zig build example-wrap    # normal/nowrap/pre text flow, alignment and overflow
 zig build example-borders  # margin, padding and border boxes, nested absolute child
 zig build example-table    # bordered table with aligned columns
 zig build example-markdown # rendered markdown with a scrollbar: headings, lists, code and a table
-zig build example-image    # terminal image: a block img, an inline img and the alt-text fallback
+zig build example-image    # terminal image: a block img downloaded from the web, an inline img and alt fallback
+zig build example-image -Durl=https://example.com/pic.png # pick the downloaded image
 zig build example-tree     # box-drawing file tree
 zig build example-styling  # text attributes, truecolor, background swatches
 zig build example-css      # class records, ordered merging and inheritance
@@ -176,10 +177,14 @@ The subtitle and long todo text wrap, and the list window scrolls in row cells.
 `example-context-menu` demonstrates a native popup: click the `...` button or
 press `m`, navigate with the arrows, open `View & Sort` with Right/Enter, and
 dismiss with Escape or a click outside.
-`example-image` demonstrates the DOM `img` element: a block image and an
-atomic inline image, plus an `img` with no usable image that paints its `alt`
-text. It probes the terminal for kitty graphics and Unicode placeholders after
-entering raw mode; kitty, Ghostty and Rex render the pixels, and any other
+`example-image` demonstrates the DOM `img` element. The block image is
+downloaded from the internet by the ui image store (`Node.setSrc` with the
+runner's window-owned `ui.WindowIo`); the caption reports the decoded size, and
+a failed download keeps the alt text. An atomic inline image shows the explicit
+`Node.setImage` path, and a third `img` with no data paints its `alt` text. The
+default URL is `https://httpbin.org/image/png`; `-Durl=https://…` selects
+another. It probes the terminal for kitty graphics and Unicode placeholders
+after entering raw mode; kitty, Ghostty and Rex render the pixels, and any other
 terminal shows the alt-text fallback. The scene is also in the gallery.
 
 `zig build examples` opens the fullscreen gallery instead of running all

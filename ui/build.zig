@@ -59,6 +59,12 @@ pub fn build(b: *std.Build) void {
     // Compile the benchmark as part of `test` so it cannot rot; do not run it.
     test_step.dependOn(&bench_exe.step);
 
+    const example_url = b.option(
+        []const u8,
+        "url",
+        "Image URL loaded by example-image (default: the scene's built-in URL)",
+    ) orelse "";
+
     const examples = [_]struct {
         step: []const u8,
         path: []const u8,
@@ -103,6 +109,11 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("ui", ui);
 
         const run = b.addRunArtifact(exe);
+        // `-Durl=<url>` selects the internet image for `example-image`.
+        if (example_url.len > 0 and std.mem.eql(u8, example.step, "example-image")) {
+            run.addArg("--url");
+            run.addArg(example_url);
+        }
         const step = b.step(example.step, example.description);
         step.dependOn(&run.step);
 
