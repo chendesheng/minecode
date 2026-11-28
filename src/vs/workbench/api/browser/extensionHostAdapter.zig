@@ -362,6 +362,7 @@ pub const Extensions = struct {
             .execute = executeHostCommand,
         }, services.common.commands, self.descriptions, try services.context_keys(services.common.context));
         errdefer self.commands_actor.?.deinit();
+        try self.commands_actor.?.attachDeclarations(services.window);
         self.configuration_actor = MainThreadConfiguration.init(
             allocator,
             .{ .context = self, .data = configurationDataHost },
@@ -597,7 +598,9 @@ pub const Extensions = struct {
             owner.extension_ptrs = self.pointers;
             self.pointers = &.{};
             owner.runtime_version += 1;
-            if (owner.commands_actor) |*actor| actor.extensions = owner.descriptions;
+            if (owner.commands_actor) |*actor| actor.syncDeclarations(owner.descriptions) catch |err| {
+                std.log.warn("Extension command declarations unavailable: {s}", .{@errorName(err)});
+            };
             owner.accounts.extensions = owner.descriptions;
             owner.accounts.action.extensions = owner.descriptions;
             owner.task_service.extensions = owner.descriptions;
@@ -3352,7 +3355,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // await its promise so subsequent test/run commands cannot race
             // interpreter selection.
             const command_deadline = time_compat.milliTimestamp(io) + 60_000;
-            while (wb.commands.get("python.setInterpreter") == null and time_compat.milliTimestamp(io) < command_deadline) {
+            while (!host.commands_actor.?.registrations.contains("python.setInterpreter") and time_compat.milliTimestamp(io) < command_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
@@ -3959,6 +3962,47 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifySwiftPackageTasks);
         }
 
+        test "Extensions: manifest commands activate lazily and preserve cross-extension arguments" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "caller");
+            try tmp.dir.createDirPath(io, "target");
+            try tmp.dir.writeFile(io, .{ .sub_path = "caller/package.json", .data = "{\"name\":\"lazy-caller\",\"publisher\":\"fixture\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"contributes\":{\"commands\":[{\"command\":\"fixture.lazy.call\",\"title\":\"Lazy Caller\"}]}}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "caller/main.js", .data = "exports.activate = context => { const vscode = require('vscode'); context.subscriptions.push(vscode.commands.registerCommand('fixture.lazy.call', async () => { const value = await vscode.commands.executeCommand('fixture.lazy.target', { value: 'original' }); await vscode.commands.executeCommand('setContext', 'fixture.lazy.result', value); })); };" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "target/package.json", .data = "{\"name\":\"lazy-target\",\"publisher\":\"fixture\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"contributes\":{\"commands\":[{\"command\":\"fixture.lazy.target\",\"title\":\"Lazy Target\"}]}}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "target/main.js", .data = "exports.activate = context => context.subscriptions.push(require('vscode').commands.registerCommand('fixture.lazy.target', arg => arg.value + '-ok'));" });
+            const caller = try tmp.dir.realPathFileAlloc(io, "caller", a);
+            defer a.free(caller);
+            const target = try tmp.dir.realPathFileAlloc(io, "target", a);
+            defer a.free(target);
+            const profile = try tmp.dir.realPathFileAlloc(io, ".", a);
+            defer a.free(profile);
+            const window = try TestWindow.init(a, io, &.{}, 90, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const host = try Extensions.init(a, io, wb.extensionHostServices(), &.{ .{ .path = caller }, .{ .path = target } }, profile, "host/dist");
+            defer host.deinit();
+            try std.testing.expect(!host.commands_actor.?.registrations.contains("fixture.lazy.call"));
+            try std.testing.expect(!host.commands_actor.?.registrations.contains("fixture.lazy.target"));
+            try std.testing.expectEqualStrings("Lazy Caller", wb.commands.getRegistration("fixture.lazy.call").?.descriptor.title);
+            try std.testing.expect(wb.commands.getRegistration("fixture.lazy.call").?.isInPalette());
+            try wb.commands.execute("fixture.lazy.call");
+            const keys = try host.services.context_keys(host.services.common.context);
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const value = keys.getValue("fixture.lazy.result");
+                if (value == .string and std.mem.eql(u8, value.string, "original-ok")) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(host.commands_actor.?.registrations.contains("fixture.lazy.call"));
+            try std.testing.expect(host.commands_actor.?.registrations.contains("fixture.lazy.target"));
+            try std.testing.expectEqualStrings("original-ok", keys.getValue("fixture.lazy.result").string);
+        }
+
         test "Extensions: acknowledged live delta activates added extension and protects active removal" {
             if (!build_options.e2e) return error.SkipZigTest;
             const allocator = std.testing.allocator;
@@ -4003,7 +4047,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(Extensions.DeltaResult.pending, try host.applyDescriptionDelta(&.{.{ .path = new_path }}, completion));
             // Acknowledgement precedes the added extension's activation.
             const delta_deadline = time_compat.milliTimestamp(io) + 10_000;
-            while ((!result.done or workbench.commands.get("fixture.delta.hello") == null) and time_compat.milliTimestamp(io) < delta_deadline) {
+            while ((!result.done or !host.commands_actor.?.registrations.contains("fixture.delta.hello")) and time_compat.milliTimestamp(io) < delta_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
@@ -7305,7 +7349,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer host.deinit();
             const command = "merge-conflict.accept.all-incoming";
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
-            while (workbench.commands.get(command) == null and time_compat.milliTimestamp(std.testing.io) < deadline) {
+            while (!host.commands_actor.?.registrations.contains(command) and time_compat.milliTimestamp(std.testing.io) < deadline) {
                 _ = host.pump();
                 time_compat.sleepMillis(std.testing.io, 10);
             }
