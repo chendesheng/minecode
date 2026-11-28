@@ -2450,7 +2450,11 @@ fn runTaskInTerminal(context: *anyopaque, arena: Allocator, task: std.json.Value
     const task_types = @import("../../contrib/tasks/common/tasks.zig");
     const terminal = try self.services.ensure_terminal_service(self.services.common.context);
     const shell = if (terminal.profiles.defaultProfile()) |profile| profile.path else if (@import("builtin").os.tag == .windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
-    const launch = try system.launchConfig(arena, task, shell);
+    const execution = task_types.field(task, "execution");
+    const launch: @import("../../contrib/terminal/browser/terminalService.zig").LaunchConfig = if (task_types.string(execution, "customExecution") != null) .{
+        .name = task_types.string(task, "name"),
+        .extension_pty = if (self.terminal_actor) |*actor| actor.extensionPtyHost() else return error.ExtensionHostUnavailable,
+    } else try system.launchConfig(arena, task, shell);
     const instance = try terminal.createExtensionTerminal(launch);
     const presentation = task_types.field(task, "presentationOptions");
     const reveal = task_types.field(presentation, "reveal");
@@ -6785,7 +6789,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 if (comptime @import("builtin").os.tag != .windows) if (service.active()) |instance| {
                     _ = try instance.feedOutput();
                     instance.flushInput();
-                    if (instance.process.waitForExit(0)) {
+                    if (instance.waitForExit(0)) {
                         instance.onProcessExit();
                         try wb.disposeExitedTerminal(instance);
                     }
@@ -6795,6 +6799,19 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(result.done);
             try std.testing.expect(result.success);
             try std.testing.expectEqual(@as(usize, 0), ext.task_service.active.count());
+            // CustomExecution supplies an actual extension-owned PTY; no
+            // native shell or simulated process event is substituted.
+            result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.custom" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const custom_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!result.done and time_compat.milliTimestamp(io) < custom_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            try std.testing.expect(result.success);
+            try std.testing.expectEqual(@as(usize, 0), ext.task_service.active.count());
+            try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
         }
 
         test "Extensions: terminal API observes native shell output, environment, PID and exit" {
@@ -6838,7 +6855,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 if (comptime @import("builtin").os.tag != .windows) if (service.active()) |instance| {
                     _ = try instance.feedOutput();
                     instance.flushInput();
-                    if (instance.process.waitForExit(0)) {
+                    if (instance.waitForExit(0)) {
                         instance.onProcessExit();
                         try wb.disposeExitedTerminal(instance);
                     }
@@ -6848,6 +6865,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(result.done);
             try std.testing.expect(result.success);
             try std.testing.expect(saw_panel);
+            try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
+            try std.testing.expectEqual(@as(usize, 0), ext.terminal_actor.?.terminals.count());
+            result = .{};
+            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.terminal.custom" } }}, null, .{ .context = &result, .callback = Result.reply });
+            const custom_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!result.done and time_compat.milliTimestamp(io) < custom_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(result.done);
+            try std.testing.expect(result.success);
             try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
             try std.testing.expectEqual(@as(usize, 0), ext.terminal_actor.?.terminals.count());
         }

@@ -11,6 +11,40 @@ exports.activate = async function (context) {
         },
         resolveTask() {}
     }));
+    context.subscriptions.push(vscode.commands.registerCommand('fixture.task.custom', async () => {
+        let opened = false;
+        let unexpectedProcess = false;
+        const emitter = new vscode.EventEmitter();
+        const closed = new vscode.EventEmitter();
+        const task = new vscode.Task({ type: 'fixture-custom', name: 'custom' }, vscode.TaskScope.Workspace, 'Custom task', 'fixture',
+            new vscode.CustomExecution(async () => ({
+                onDidWrite: emitter.event,
+                onDidClose: closed.event,
+                open(dimensions) {
+                    opened = dimensions?.columns > 0 && dimensions?.rows > 0;
+                    emitter.fire('actual custom task\r\n');
+                    setTimeout(() => closed.fire(0), 30);
+                },
+                close() {}
+            })));
+        const subscriptions = [];
+        try {
+            const ended = new Promise(resolve => {
+                subscriptions.push(vscode.tasks.onDidStartTaskProcess(event => {
+                    if (event.execution.task.name === task.name) unexpectedProcess = true;
+                }));
+                subscriptions.push(vscode.tasks.onDidEndTask(event => {
+                    if (event.execution.task.name === task.name) resolve(opened && !unexpectedProcess);
+                }));
+            });
+            await vscode.tasks.executeTask(task);
+            return await ended;
+        } finally {
+            subscriptions.forEach(disposable => disposable.dispose());
+            emitter.dispose();
+            closed.dispose();
+        }
+    }));
     context.subscriptions.push(vscode.commands.registerCommand('fixture.task.execute', async () => {
         const found = await vscode.tasks.fetchTasks({ type: 'fixture' });
         if (!found.some(task => task.name === 'Fixture task')) return false;

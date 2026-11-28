@@ -65,14 +65,14 @@ pub const AbstractTaskService = struct {
                 .id = self.id,
                 .task = self.task,
                 .terminal_id = self.terminal.id,
-                .process_id = if (kind == .process_started) @intCast(self.terminal.process.pid) else null,
+                .process_id = if (kind == .process_started) self.terminal.processId() else null,
                 .exit_code = code,
             }) catch {};
         }
 
         fn finish(self: *ActiveTask, code: ?i32) void {
             _ = self.owner.active.remove(self.id);
-            self.fire(.process_ended, code);
+            if (self.terminal.process != null) self.fire(.process_ended, code);
             self.fire(.end, code);
             self.destroy();
         }
@@ -208,6 +208,9 @@ pub const AbstractTaskService = struct {
         try self.active.ensureUnusedCapacity(self.allocator, 1);
         const active = try self.allocator.create(ActiveTask);
         errdefer self.allocator.destroy(active);
+        const custom = task_types.string(task_types.field(task, "execution"), "customExecution") != null;
+        if (custom) self.on_did_state_change.fire(.{ .kind = .custom_accepted, .id = id, .task = task, .terminal_id = 0 }) catch {};
+        errdefer if (custom) self.on_did_state_change.fire(.{ .kind = .end, .id = id, .task = task, .terminal_id = 0 }) catch {};
         const terminal = (try self.host.run_terminal(self.host.context, a, task)) orelse {
             // The portable picker test supplies a recording launch boundary.
             self.allocator.destroy(active);
@@ -220,7 +223,7 @@ pub const AbstractTaskService = struct {
         if (terminal.onDidDispose) |*event| active.dispose_listener = try event.listenDisposable(active, ActiveTask.disposed);
         self.active.putAssumeCapacityNoClobber(id, active);
         active.fire(.start, null);
-        active.fire(.process_started, null);
+        if (terminal.process != null) active.fire(.process_started, null);
     }
 
     fn terminateTask(context: *anyopaque, id: []const u8) !void {
@@ -347,7 +350,7 @@ pub const AbstractTaskService = struct {
             for (results) |task| {
                 const name = string(task, "name") orelse continue;
                 const execution = task.object.get("execution") orelse continue;
-                if (execution != .object or (!execution.object.contains("command") and !execution.object.contains("commandLine") and !execution.object.contains("process"))) continue;
+                if (execution != .object or (!execution.object.contains("command") and !execution.object.contains("commandLine") and !execution.object.contains("process") and !execution.object.contains("customExecution"))) continue;
                 const id = try std.fmt.allocPrint(arena, "{d}", .{tasks.items.len});
                 try items.append(arena, .{ .item = .{ .id = id, .label = name, .description = string(task, "detail") orelse "" } });
                 try tasks.append(arena, task);

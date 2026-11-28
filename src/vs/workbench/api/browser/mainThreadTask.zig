@@ -85,13 +85,17 @@ pub const MainThreadTask = struct {
         const a = arena.allocator();
         const dto = try execution(a, event.task, event.id);
         const identifier = proxy(protocol.ExtHostContext.ExtHostTask);
+        const custom = event.task == .object and event.task.object.get("execution") != null and event.task.object.get("execution").? == .object and event.task.object.get("execution").?.object.contains("customExecution");
         switch (event.kind) {
+            .custom_accepted => {
+                _ = try self.host.call(identifier, "$onWillStartTask", &.{ .{ .json = .{ .string = event.id } }, .{ .json = .{ .string = event.id } } }, null, manager.noop_callback);
+            },
             .start => {
                 const definition = event.task.object.get("definition") orelse .null;
-                _ = try self.host.call(identifier, "$onDidStartTask", &.{ .{ .json = dto }, .{ .json = .{ .integer = @intCast(event.terminal_id) } }, .{ .json = definition } }, null, manager.noop_callback);
+                _ = try self.host.call(identifier, "$onDidStartTask", &.{ .{ .json = dto }, .{ .json = .{ .integer = @intCast(event.terminal_id) } }, .{ .json = definition }, if (custom) .{ .json = .{ .string = event.id } } else .undefined }, null, manager.noop_callback);
             },
             .end => {
-                _ = try self.host.call(identifier, "$OnDidEndTask", &.{.{ .json = dto }}, null, manager.noop_callback);
+                _ = try self.host.call(identifier, "$OnDidEndTask", &.{ .{ .json = dto }, if (custom) .{ .json = .{ .string = event.id } } else .undefined }, null, manager.noop_callback);
             },
             .process_started, .process_ended => {
                 var process: std.json.ObjectMap = .empty;

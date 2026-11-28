@@ -46,6 +46,7 @@ pub const Options = struct {
 /// with TerminalService, rather than launching a separate process from RPC.
 pub const LaunchConfig = struct {
     ext_host_id: ?[]const u8 = null,
+    extension_pty: ?@import("terminalProcessExtHostProxy.zig").Host = null,
     name: ?[]const u8 = null,
     shell: ?[]const u8 = null,
     args: ?[]const []const u8 = null,
@@ -309,11 +310,12 @@ pub const TerminalService = struct {
         const scratch = arena.allocator();
 
         const custom_shell = if (extension) |config| config.shell else null;
-        const shell = if (custom_shell) |value| try resolveExecutable(scratch, self.io, value) else if (profile) |value| value.path else shellFromEnvironment() orelse (if (terminal.is_windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh");
-        const default_args = if (custom_shell != null) profiles_mod.defaultArgs(shell) else if (profile) |value| value.args else &.{};
+        const custom_pty = if (extension) |config| config.extension_pty else null;
+        const shell = if (custom_pty != null) "" else if (custom_shell) |value| try resolveExecutable(scratch, self.io, value) else if (profile) |value| value.path else shellFromEnvironment() orelse (if (terminal.is_windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh");
+        const default_args = if (custom_pty != null) &.{} else if (custom_shell != null) profiles_mod.defaultArgs(shell) else if (profile) |value| value.args else &.{};
         const args = if (extension) |config| config.args orelse default_args else default_args;
         const process_name = profiles_common.shellName(shell);
-        const profile_name = if (profile) |value| value.profile_name else process_name;
+        const profile_name = if (custom_pty != null) (if (extension) |config| config.name orelse "Extension terminal" else "Extension terminal") else if (profile) |value| value.profile_name else process_name;
         const split_cwd = if (parent) |instance| switch (configuration_mod.Config.load(self.options.configuration).split_cwd) {
             .workspaceRoot => self.options.workspace_root,
             .initial => instance.initial_cwd,
@@ -331,6 +333,7 @@ pub const TerminalService = struct {
             .args = args,
             .raw_args = if (extension) |config| config.raw_args else null,
             .window = self.options.window,
+            .extension_pty = custom_pty,
             .exit_handler = self.options.exit_handler,
             .cwd = cwd,
             .env = env.items,

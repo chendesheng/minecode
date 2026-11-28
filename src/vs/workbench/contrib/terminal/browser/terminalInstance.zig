@@ -34,6 +34,7 @@ pub const Options = struct {
     args: []const []const u8 = &.{},
     raw_args: ?[]const u8 = null,
     window: ?*dispatch.Queue = null,
+    extension_pty: ?extension_proxy_mod.Host = null,
     exit_handler: ?ExitHandler = null,
     cwd: ?[]const u8 = null,
     env: []const pty.EnvVar = &.{},
@@ -60,6 +61,8 @@ pub const ExitHandler = struct { context: *anyopaque, callback: *const fn (*anyo
 
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const CompletionShell = enum { bash, zsh, fish, pwsh };
+const extension_proxy_mod = @import("terminalProcessExtHostProxy.zig");
+const ExtensionProcess = extension_proxy_mod.TerminalProcessExtHostProxy;
 
 pub const TerminalInstance = struct {
     allocator: Allocator,
@@ -70,7 +73,8 @@ pub const TerminalInstance = struct {
     split_weight: f64 = 1,
     tab_selected: bool = false,
     view_focused: bool = false,
-    process: pty.PtyProcess,
+    process: ?pty.PtyProcess = null,
+    extension_process: ?ExtensionProcess = null,
     emulator: TerminalEmulator,
     process_state: ProcessState = .running,
     exit: ?pty.Exit = null,
@@ -111,7 +115,7 @@ pub const TerminalInstance = struct {
         const self = try allocator.create(TerminalInstance);
         errdefer allocator.destroy(self);
 
-        var process = try pty.PtyProcess.spawn(allocator, .{
+        var process: ?pty.PtyProcess = if (options.extension_pty == null) try pty.PtyProcess.spawn(allocator, .{
             .executable = options.shell,
             .args = options.args,
             .raw_args = options.raw_args,
@@ -120,13 +124,14 @@ pub const TerminalInstance = struct {
             .inherit_env = options.inherit_env,
             .cols = options.cols,
             .rows = options.rows,
-        });
-        errdefer process.deinit();
+        }) else null;
+        errdefer if (process) |*native| native.deinit();
 
         self.* = .{
             .allocator = allocator,
             .id = id,
             .process = process,
+            .extension_process = if (options.extension_pty) |host| .{ .id = id, .host = host } else null,
             .onExit = .init(allocator),
             .onDidDispose = .init(allocator),
             .onData = .init(allocator),
@@ -192,19 +197,20 @@ pub const TerminalInstance = struct {
         });
         if (options.initial_text) |initial| self.emulator.feed(initial);
         if (comptime builtin.os.tag == .windows) {
-            if (options.window) |window| {
+            if (options.window) |window| if (self.process) |*native| {
                 self.ready_task = .{ .queue = window, .context = self, .run = dispatchNativeReady, .progress = true };
-                self.process.attachReady(self, nativeReady);
-            }
+                native.attachReady(self, nativeReady);
+            };
         }
         return self;
     }
 
     pub fn deinit(self: *TerminalInstance) void {
         if (comptime builtin.os.tag == .windows) {
-            self.process.detachReady();
+            if (self.process) |*native| native.detachReady();
             self.ready_task.schedule(null);
         }
+        if (self.extension_process) |*process_proxy| process_proxy.shutdown();
         if (self.onDidDispose) |*event| {
             event.fire(self) catch {};
             event.deinit();
@@ -217,7 +223,7 @@ pub const TerminalInstance = struct {
         if (self.launch_storage) |*storage| storage.deinit();
         self.onExit.deinit();
         self.emulator.deinit();
-        self.process.deinit();
+        if (self.process) |*native| native.deinit();
         self.labels.deinit(self.allocator);
         self.freeStrings();
         self.allocator.destroy(self);
@@ -231,7 +237,7 @@ pub const TerminalInstance = struct {
     fn dispatchNativeReady(context: *anyopaque, _: i64, _: bool) bool {
         const self: *TerminalInstance = @ptrCast(@alignCast(context));
         const changed = self.feedOutput() catch false;
-        if (self.process.waitForExit(0) and self.exit == null) {
+        if (self.waitForExit(0) and self.exit == null) {
             const handler = self.exit_handler;
             const id = self.id;
             self.onProcessExit();
@@ -252,14 +258,67 @@ pub const TerminalInstance = struct {
     }
 
     pub fn fd(self: *const TerminalInstance) ?std.posix.fd_t {
-        return self.process.fd();
+        return if (self.process) |*native| native.fd() else null;
+    }
+
+    pub fn nativeExitFd(self: *const TerminalInstance) ?std.posix.fd_t {
+        if (comptime builtin.os.tag == .windows) return null;
+        return if (self.process) |native| native.exit_fd else null;
+    }
+
+    pub fn waitForExit(self: *const TerminalInstance, timeout_ms: i32) bool {
+        return if (self.process) |*native| native.waitForExit(timeout_ms) else false;
+    }
+
+    pub fn processId(self: *const TerminalInstance) ?u32 {
+        if (self.process) |native| return @intCast(native.pid);
+        if (self.extension_process) |proxy| return proxy.pid;
+        return null;
+    }
+
+    pub fn startExtensionProcess(self: *TerminalInstance) !void {
+        if (self.extension_process) |*proxy| try proxy.start(self.cols, self.rows);
+    }
+
+    pub fn acceptExtensionReady(self: *TerminalInstance, pid: i64, cwd: []const u8) void {
+        if (self.extension_process) |*proxy| {
+            proxy.ready(pid);
+            if (cwd.len > 0) hostPwd(self, cwd);
+        }
+    }
+
+    pub fn acceptExtensionCwd(self: *TerminalInstance, cwd: []const u8, initial: bool) void {
+        if (self.extension_process == null or cwd.len == 0) return;
+        if (initial) {
+            const owned = self.allocator.dupe(u8, cwd) catch return;
+            if (self.initial_cwd) |old| self.allocator.free(old);
+            self.initial_cwd = owned;
+            self.refreshLabel();
+        } else hostPwd(self, cwd);
+    }
+
+    pub fn acceptExtensionData(self: *TerminalInstance, bytes: []const u8) void {
+        if (self.extension_process == null or self.exit != null) return;
+        self.emulator.feed(bytes);
+        if (self.onData) |*event| event.fire(bytes) catch {};
+    }
+
+    pub fn acceptExtensionExit(self: *TerminalInstance, code: ?i32) void {
+        const proxy = if (self.extension_process) |*value| value else return;
+        if (self.exit != null) return;
+        proxy.exited();
+        const handler = self.exit_handler;
+        const id = self.id;
+        self.finishExit(.{ .code = code });
+        if (handler) |callback| callback.callback(callback.context, id);
     }
 
     pub fn feedOutput(self: *TerminalInstance) !bool {
+        const native = if (self.process) |*value| value else return false;
         var buffer: [65536]u8 = undefined;
         var got = false;
         while (true) {
-            const n = try self.process.read(&buffer);
+            const n = try native.read(&buffer);
             if (n == 0) break;
             self.emulator.feed(buffer[0..n]);
             if (self.onData) |*event| event.fire(buffer[0..n]) catch {};
@@ -272,12 +331,17 @@ pub const TerminalInstance = struct {
     /// onExit while the instance and its emulator are still accessible.
     pub fn onProcessExit(self: *TerminalInstance) void {
         if (self.exit != null) return;
-        const result = self.process.reap();
+        const native = if (self.process) |*value| value else return;
+        const result = native.reap();
         _ = self.feedOutput() catch false;
+        native.closeMaster();
+        self.finishExit(result);
+    }
+
+    fn finishExit(self: *TerminalInstance, result: pty.Exit) void {
         self.exit = result;
         self.process_state = .killed_by_process;
         self.exit_reason = .process;
-        self.process.closeMaster();
         self.onExit.fire(result) catch |err| std.log.err("Terminal exit listener failed: {s}", .{@errorName(err)});
     }
 
@@ -297,13 +361,18 @@ pub const TerminalInstance = struct {
     }
 
     fn writeProcessInput(self: *TerminalInstance, bytes: []const u8) void {
-        self.process.write(bytes) catch {
+        self.writeProcess(bytes) catch {
             self.title_error = true;
         };
     }
 
     /// TerminalInstance.sendText: translate LF/CRLF into terminal Enter
     /// bytes and append Enter only if requested and not already present.
+    fn writeProcess(self: *TerminalInstance, bytes: []const u8) !void {
+        if (self.process) |*native| return native.write(bytes);
+        if (self.extension_process) |*proxy| return proxy.input(bytes);
+    }
+
     pub fn sendText(self: *TerminalInstance, text: []const u8, should_execute: bool) !void {
         var normalized: std.ArrayList(u8) = .empty;
         defer normalized.deinit(self.allocator);
@@ -313,24 +382,24 @@ pub const TerminalInstance = struct {
             try normalized.append(self.allocator, if (text[i] == '\n') '\r' else text[i]);
         }
         if (should_execute and (normalized.items.len == 0 or normalized.items[normalized.items.len - 1] != '\r')) try normalized.append(self.allocator, '\r');
-        try self.process.write(normalized.items);
+        try self.writeProcess(normalized.items);
         if (normalized.items.len > 0) if (self.onDidInputData) |*event| event.fire({}) catch {};
         self.scrollToBottom();
     }
 
     pub fn flushInput(self: *TerminalInstance) void {
-        self.process.flush() catch {};
+        if (self.process) |*native| native.flush() catch {};
     }
 
     pub fn hasPendingWrite(self: *const TerminalInstance) bool {
-        return self.process.hasPendingWrite();
+        return if (self.process) |*native| native.hasPendingWrite() else false;
     }
 
     pub fn resize(self: *TerminalInstance, cols: u16, rows: u16) !void {
         self.cols = @max(cols, 1);
         self.rows = @max(rows, 1);
         try self.emulator.resize(self.cols, self.rows);
-        try self.process.resize(self.cols, self.rows);
+        if (self.process) |*native| try native.resize(self.cols, self.rows);
         if (self.onDidChangeDimensions) |*event| event.fire({}) catch {};
     }
 
@@ -379,7 +448,7 @@ pub const TerminalInstance = struct {
     }
 
     pub fn isRunning(self: *const TerminalInstance) bool {
-        return self.exit == null and self.process.isRunning();
+        return self.exit == null and (if (self.process) |*native| native.isRunning() else if (self.extension_process) |proxy| !proxy.closed else false);
     }
 
     fn hostWrite(context: *anyopaque, data: []const u8) void {

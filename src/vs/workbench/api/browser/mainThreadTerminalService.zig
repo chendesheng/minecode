@@ -10,6 +10,7 @@ const service_mod = @import("../../contrib/terminal/browser/terminalService.zig"
 const TerminalInstance = service_mod.TerminalInstance;
 const TerminalService = service_mod.TerminalService;
 const environment = @import("../../contrib/terminal/common/environmentVariableService.zig");
+const extension_proxy = @import("../../contrib/terminal/browser/terminalProcessExtHostProxy.zig");
 const Subscription = @import("../../../base/common/event.zig").SignalSubscription;
 const std_uri = @import("../../../base/common/stdUri.zig");
 const Allocator = std.mem.Allocator;
@@ -59,7 +60,49 @@ pub const MainThreadTerminalService = struct {
         if (self.service.active()) |instance| try activeChanged(instance, self);
     }
 
+    pub fn extensionPtyHost(self: *MainThreadTerminalService) extension_proxy.Host {
+        return .{ .context = self, .request = customPtyRequest };
+    }
+
+    fn customPtyRequest(context: *anyopaque, id: usize, request: extension_proxy.Request) !void {
+        const self: *MainThreadTerminalService = @ptrCast(@alignCast(context));
+        const terminal_id: rpc.Arg = .{ .json = .{ .integer = @intCast(id) } };
+        switch (request) {
+            .start => |dimensions| {
+                var arena = std.heap.ArenaAllocator.init(self.allocator);
+                defer arena.deinit();
+                const a = arena.allocator();
+                var dto: std.json.ObjectMap = .empty;
+                try dto.put(a, "columns", .{ .integer = dimensions.cols });
+                try dto.put(a, "rows", .{ .integer = dimensions.rows });
+                try self.host.notify(self.host.context, "$startExtensionTerminal", &.{ terminal_id, .{ .json = .{ .object = dto } } });
+            },
+            .input => |data| try self.host.notify(self.host.context, "$acceptProcessInput", &.{ terminal_id, .{ .json = .{ .string = data } } }),
+            .shutdown => |immediate| try self.host.notify(self.host.context, "$acceptProcessShutdown", &.{ terminal_id, .{ .json = .{ .bool = immediate } } }),
+        }
+    }
+
     pub fn deinit(self: *MainThreadTerminalService) void {
+        // An extension process cannot outlive its Node host. Dispose it
+        // before releasing the callback context; native terminals survive.
+        while (true) {
+            var custom: ?*TerminalInstance = null;
+            var instances = self.terminals.valueIterator();
+            while (instances.next()) |entry| {
+                if (entry.*.instance.extension_process != null) {
+                    custom = entry.*.instance;
+                    break;
+                }
+            }
+            const instance = custom orelse break;
+            const id = instance.id;
+            self.host.dispose(self.host.context, id) catch {};
+            if (self.terminals.get(id)) |tracked| {
+                // A failing native view disposal must not leave a callback
+                // to the freed extension host.
+                tracked.instance.extension_process = null;
+            }
+        }
         if (self.create_listener) |listener| listener.dispose();
         if (self.active_listener) |listener| listener.dispose();
         var iterator = self.terminals.valueIterator();
@@ -93,6 +136,7 @@ pub const MainThreadTerminalService = struct {
         // A send failure cannot release a listener while the instance still
         // owns it: keep the tracked registration until detach/teardown.
         tracked.opened() catch |err| std.log.warn("Terminal open notification failed: {s}", .{@errorName(err)});
+        instance.startExtensionProcess() catch |err| std.log.warn("Extension terminal launch failed: {s}", .{@errorName(err)});
     }
 
     pub fn invoke(self: *MainThreadTerminalService, method: []const u8, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
@@ -119,7 +163,6 @@ pub const MainThreadTerminalService = struct {
             if (self.ext_ids.contains(id)) return error.TerminalAlreadyExists;
             if (!pty.is_supported) return .{ .err = .{ .name = "Unsupported", .message = "Native PTY process support is unavailable on this platform" } };
             const config = arg(args, 1);
-            if (boolean(field(config, "isExtensionCustomPtyTerminal")) orelse false) return .{ .err = .{ .name = "Unsupported", .message = "Extension pseudoterminals are not yet supported" } };
             const location = field(config, "location");
             if (integer(location) == 2 or field(location, "viewColumn") != .null) return .{ .err = .{ .name = "Unsupported", .message = "Extension terminal editor placement is not yet supported" } };
             const command_args = field(config, "shellArgs");
@@ -142,6 +185,7 @@ pub const MainThreadTerminalService = struct {
             const parent = if (field(location, "parentTerminal") != .null) self.resolve(field(location, "parentTerminal")) else if (boolean(field(location, "splitActiveTerminal")) orelse false) self.service.active() else null;
             _ = try self.service.createExtensionTerminal(.{
                 .ext_host_id = id,
+                .extension_pty = if (boolean(field(config, "isExtensionCustomPtyTerminal")) orelse false) self.extensionPtyHost() else null,
                 .name = string(field(config, "name")),
                 .shell = string(field(config, "shellPath")),
                 .args = shell_args,
@@ -153,6 +197,27 @@ pub const MainThreadTerminalService = struct {
                 .initial_text = string(field(config, "initialText")),
                 .split_parent = if (parent) |value| value.id else null,
             });
+            self.host.changed(self.host.context);
+            return .empty;
+        }
+        if (eq(method, "$sendProcessData") or eq(method, "$sendProcessReady") or eq(method, "$sendProcessExit") or eq(method, "$sendProcessProperty")) {
+            const instance = self.resolve(arg(args, 0)) orelse return .empty;
+            if (instance.extension_process == null) return .empty;
+            if (eq(method, "$sendProcessData")) {
+                instance.acceptExtensionData(string(arg(args, 1)) orelse return error.InvalidArguments);
+            } else if (eq(method, "$sendProcessReady")) {
+                const pid = integer(arg(args, 1)) orelse return error.InvalidArguments;
+                instance.acceptExtensionReady(pid, string(arg(args, 2)) orelse "");
+                if (self.terminals.get(instance.id)) |tracked| try tracked.notify("$acceptTerminalProcessId", &.{if (pid >= 0) .{ .json = .{ .integer = pid } } else .undefined});
+            } else if (eq(method, "$sendProcessExit")) {
+                const code = if (integer(arg(args, 1))) |value| std.math.cast(i32, value) else null;
+                instance.acceptExtensionExit(code);
+            } else {
+                const property = arg(args, 1);
+                const kind = string(field(property, "type")) orelse return error.InvalidArguments;
+                if (eq(kind, "title")) try instance.rename(string(field(property, "value")) orelse return error.InvalidArguments);
+                if (eq(kind, "cwd") or eq(kind, "initialCwd")) instance.acceptExtensionCwd(string(field(property, "value")) orelse "", eq(kind, "initialCwd"));
+            }
             self.host.changed(self.host.context);
             return .empty;
         }
@@ -257,7 +322,7 @@ pub const MainThreadTerminalService = struct {
             try config.put(a, "env", .{ .object = env });
             try config.put(a, "hideFromUser", .{ .bool = instance.hidden_from_user });
             try self.notify("$acceptTerminalOpened", &.{ if (instance.ext_host_id) |id| .{ .json = .{ .string = id } } else .undefined, .{ .json = .{ .string = instance.displayTitle() } }, .{ .json = .{ .object = config } } });
-            if (pty.is_supported) try self.notify("$acceptTerminalProcessId", &.{.{ .json = .{ .integer = @intCast(instance.process.pid) } }});
+            if (instance.processId()) |pid| try self.notify("$acceptTerminalProcessId", &.{.{ .json = .{ .integer = pid } }});
             if (instance.shell_type) |shell| try self.notify("$acceptTerminalShellType", &.{.{ .json = .{ .string = @tagName(shell) } }});
             try dimensions(self);
         }

@@ -117,7 +117,7 @@ pub const TerminalHostLoop = struct {
                     const events: i16 = if (instance.hasPendingWrite()) posix.POLL.IN | posix.POLL.OUT else posix.POLL.IN;
                     try self.watch(fd, events, .{ .terminal_output = instance.id });
                 }
-                try self.watch(instance.process.exit_fd, posix.POLL.IN, .{ .terminal_exit = instance.id });
+                if (instance.nativeExitFd()) |exit_fd| try self.watch(exit_fd, posix.POLL.IN, .{ .terminal_exit = instance.id });
             }
         }
         const descriptors = self.watched.items(.descriptor);

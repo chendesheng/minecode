@@ -9,7 +9,7 @@ pub const ITaskProvider = struct {
 };
 
 pub const TaskEvent = struct {
-    kind: enum { start, process_started, process_ended, end },
+    kind: enum { custom_accepted, start, process_started, process_ended, end },
     id: []const u8,
     task: std.json.Value,
     terminal_id: usize,
