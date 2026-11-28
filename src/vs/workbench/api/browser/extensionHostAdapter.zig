@@ -3411,6 +3411,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyComposerTasks, &.{}, prepareComposerWorkspace);
         }
 
+        test "Gallery workflow: PHP Tools publishes a real PHP syntax diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("devsense.phptools-vscode", "index.php", "<?php\nfunction probe( { }\n", "Syntax error: unexpected token", "{\"php.version\":\"8.4\",\"php.problems.scope\":\"opened\"}", .{}, &.{
+                .{ .path = "composer.json", .contents = "{\"name\":\"minecode/php-probe\",\"require\":{\"php\":\"^8.4\"}}" },
+            }, null, &.{}, prepareComposerWorkspace);
+        }
+
         fn verifyMavenProject(host: *Extensions, wb: *terminal_window_type) !void {
             const io = std.testing.io;
             const a = std.testing.allocator;
