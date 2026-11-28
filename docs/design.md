@@ -429,7 +429,10 @@ receive no grant; the persisted restricted-mode manager and trust prompt UI
 remain unported. The workspace `saveAll` request resolves through
 `IEditorService`, deduplicates modified documents across editor groups and
 awaits their ordinary save participants and disk writes before replying. Untitled
-Save As remains unsupported rather than reporting a successful save.
+Save As remains unsupported rather than reporting a successful save. Cursor
+selection mirroring uses the editor's public model-selection event, as in
+`MainThreadTextEditor`, and publishes the change before a subsequent
+extension command reads `activeTextEditor.selection`.
 
 The bundle must come from the **pinned VS Code 1.147.0** tree (commit
 `e31c2e5`): the Zig workbench's generated RPC actor table only matches that

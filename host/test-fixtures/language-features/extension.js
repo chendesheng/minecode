@@ -162,6 +162,10 @@ function activate(context) {
     return true;
   }));
   context.subscriptions.push(vscode.commands.registerCommand('fixture.saveAll', () => vscode.workspace.saveAll(false)));
+  context.subscriptions.push(vscode.commands.registerCommand('fixture.activeSelection', () => {
+    const editor = vscode.window.activeTextEditor;
+    return editor ? { uri: editor.document.uri.toString(), line: editor.selection.active.line, character: editor.selection.active.character } : undefined;
+  }));
   context.subscriptions.push(vscode.commands.registerCommand('fixture.saveDocument', uri => {
     const resource = vscode.Uri.parse(uri).toString();
     const document = vscode.workspace.textDocuments.find(value => value.uri.toString() === resource);
