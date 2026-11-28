@@ -864,6 +864,13 @@ comptime {
     _ = @import("./vs/platform/request/test/node/requestService.test.zig");
 }
 comptime {
+    _ = @import("./vs/workbench/contrib/testing/common/testId.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testTypes.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/mainThreadTestCollection.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testProfileService.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testResult.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testResultService.zig");
+    _ = @import("./vs/workbench/contrib/testing/common/testServiceImpl.zig");
     _ = @import("./vs/workbench/contrib/tasks/common/tasks.zig");
     _ = @import("./vs/workbench/contrib/tasks/browser/terminalTaskSystem.zig");
     _ = @import("./vs/workbench/contrib/tasks/test/browser/abstractTaskService.test.zig");
