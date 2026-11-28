@@ -385,6 +385,12 @@ pub const WindowIo = struct {
         return self.current != null;
     }
 
+    /// Whether `io` is the window-owned fiber scheduler. Image loads use it to
+    /// keep blocking I/O off the window thread and resume on it.
+    pub fn isWindowIo(serial: Io) bool {
+        return serial.vtable == &vtable;
+    }
+
     /// Returns the detached I/O backend for work that must run off-window.
     /// Non-WindowIo callers (standalone services/tests) retain their supplied Io.
     pub fn backingIo(serial: Io) Io {

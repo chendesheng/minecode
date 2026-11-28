@@ -8,10 +8,19 @@
 //!
 //! Nodes and their strings are owned by a document arena. The POC builds a
 //! fresh tree per surface; a later retained tree will add a freelist.
+//!
+//! `img` is the only replaced element. `Node.setImage` publishes already
+//! resolved content; `Node.setSrc(uri, io)` is the browser path: the document's
+//! image store (`ui/src/image/loader.zig`) resolves, reads, fetches and decodes
+//! the source off the window thread and the element paints kitty placeholder
+//! cells once it is ready. Without content the element paints its `alt`
+//! attribute, the way a browser falls back to alt text.
 
 const std = @import("std");
 const css = @import("../style/css.zig");
 const event = @import("event.zig");
+const image_loader = @import("../image/loader.zig");
+const kitty = @import("../terminal/image.zig");
 const style_mod = @import("../style/style.zig");
 
 pub const Style = style_mod.Style;
@@ -27,7 +36,28 @@ pub const FocusEvent = event.FocusEvent;
 pub const Listener = event.Listener;
 pub const FocusDirection = event.FocusDirection;
 
-pub const Tag = enum { div, span, generic, footer };
+pub const Tag = enum { div, span, generic, footer, img };
+
+/// Resolved content of an `img` element: the terminal counterpart of a loaded
+/// `HTMLImageElement`. `image_id` is the kitty image id that placement cells
+/// carry in their foreground color; `width`/`height` are the intrinsic content
+/// size in terminal cells (the caller converts the image's pixel size with the
+/// terminal cell size).
+///
+/// An image is only replaced when `image_id` and both dimensions are non-zero.
+/// Otherwise the element falls back to its `alt` text, the way a browser shows
+/// the alt text of an image that failed to load. The DOM does not fetch or
+/// decode images; the host resolves a source, uploads it with
+/// `ui.image.Runtime`, and publishes it here with `Node.setImage`.
+pub const Image = struct {
+    image_id: u32,
+    width: usize,
+    height: usize,
+
+    pub fn valid(self: Image) bool {
+        return self.image_id != 0 and self.width != 0 and self.height != 0;
+    }
+};
 
 pub const Text = struct {
     data: []const u8,
@@ -48,6 +78,12 @@ pub const Element = struct {
     /// Authored inline declaration. Class declarations resolve first, then
     /// this declaration wins.
     style: Style = .{},
+    /// Replaced content of an `img` element; null renders the `alt` text.
+    /// Set it with `Node.setImage`.
+    image: ?Image = null,
+    /// Normalized source of an image loaded with `Node.setSrc`; the document's
+    /// image store resolves it to content. Arena-owned.
+    image_key: ?[]const u8 = null,
     /// Paint-only overrides applied while this element is in the hover chain
     /// (the pointer target or one of its ancestors). `null` opts the element
     /// out of hover. Kept separate from `Style` so layout boxes never copy it
@@ -115,12 +151,21 @@ pub const Document = struct {
     /// free; the retained editor view recycles nodes explicitly so long
     /// sessions do not grow without bound between document resets.
     free_nodes: std.ArrayListUnmanaged(*Node) = .empty,
+    /// Decoded document images and their terminal uploads. Created with the
+    /// document, survives `clear()` like the stylesheet, and is fed by
+    /// `Node.setSrc`.
+    images: *image_loader.Store,
 
     pub const Options = struct {
         cols: usize,
         rows: usize,
         tab_size: usize = 4,
         measure_width: *const fn (u21) u2 = defaultMeasureWidth,
+        /// Kitty runtime used to upload `src` images. Without it (or with a
+        /// disabled runtime) the elements paint their `alt` text.
+        image_runtime: ?*kitty.Runtime = null,
+        /// Base path for relative `src` values (the Markdown document's folder).
+        image_base_path: []const u8 = "",
     };
 
     pub fn setObserver(self: *Document, observer: ?MutationObserver) void {
@@ -179,6 +224,8 @@ pub const Document = struct {
     }
 
     pub fn init(allocator: std.mem.Allocator, options: Options) !Document {
+        const images = try image_loader.Store.init(allocator, options.image_runtime, options.image_base_path);
+        errdefer images.deinit();
         return .{
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
@@ -186,13 +233,28 @@ pub const Document = struct {
             .rows = @max(options.rows, 1),
             .tab_size = @max(options.tab_size, 1),
             .measure_width = options.measure_width,
+            .images = images,
         };
     }
 
     pub fn deinit(self: *Document) void {
+        self.images.deinit();
         self.class_styles.deinit(self.allocator);
         self.free_nodes.deinit(self.allocator);
         self.arena.deinit();
+    }
+
+    /// Attaches or replaces the kitty runtime used for `src` images. The store
+    /// drops previously uploaded images because a different runtime owns a
+    /// different id space.
+    pub fn setImageRuntime(self: *Document, runtime: ?*kitty.Runtime) void {
+        self.images.setRuntime(runtime);
+    }
+
+    /// Sets the base path for relative `src` values. Cached sources are
+    /// dropped because their resolved keys change.
+    pub fn setImageBasePath(self: *Document, base_path: []const u8) !void {
+        try self.images.setBasePath(base_path);
     }
 
     /// Drops every node, listener and focus pointer while keeping the viewport
@@ -617,6 +679,59 @@ pub const Node = struct {
         self.document.notifyMutation(self, .style);
     }
 
+    /// Loads an `img` element's source the way a browser does: the document's
+    /// image store resolves `src` against the base path, reads or fetches it
+    /// with `io`, decodes it, and the element paints it once ready. `io` is the
+    /// window-owned `ui.WindowIo` for asynchronous loads; a plain `std.Io`
+    /// performs the load inline. Unsupported or failed sources keep the `alt`
+    /// text.
+    pub fn setSrc(self: *Node, src: []const u8, io: std.Io) !void {
+        const element = switch (self.kind) {
+            .element => |*value| value,
+            .text => return error.NotElement,
+        };
+        if (element.tag != .img) return error.NotImage;
+        const document = self.document;
+        const key = document.images.keyFor(src) catch null;
+        if (key) |resolved| {
+            element.image_key = try document.arena.allocator().dupe(u8, resolved);
+            _ = document.images.request(src, io);
+        } else {
+            element.image_key = null;
+        }
+        try self.setAttribute("src", src);
+        document.notifyMutation(self, .style);
+    }
+
+    /// Publishes or clears an `img` element's replaced content. `null` and an
+    /// invalid image fall back to the `alt` text. Other tags keep the payload
+    /// but never render it. The mutation rebuilds the derived boxes, because
+    /// replaced content changes the element's intrinsic size.
+    pub fn setImage(self: *Node, image: ?Image) void {
+        switch (self.kind) {
+            .element => |*element| element.image = image,
+            .text => {},
+        }
+        self.document.notifyMutation(self, .style);
+    }
+
+    /// The element's usable replaced image, or null for a text node, for an
+    /// `img` without a payload, and for a payload that cannot be painted.
+    pub fn imageContent(self: *const Node) ?Image {
+        const element = switch (self.kind) {
+            .element => |*value| value,
+            .text => return null,
+        };
+        const image = element.image orelse return null;
+        if (!image.valid()) return null;
+        return image;
+    }
+
+    /// The `alt` text an `img` paints when it has no usable image.
+    pub fn altText(self: *const Node) []const u8 {
+        return self.getAttribute("alt") orelse "";
+    }
+
     /// The paint style that applies to this text node. Elements return null;
     /// their paint flow is merged from `element.style` by the painter.
     pub fn paintStyle(self: *const Node) ?*const style_mod.PaintStyle {
@@ -911,11 +1026,12 @@ fn hasClassId(element: *const Element, id: u16) bool {
     return false;
 }
 
-/// HTML-ish initial display for the small tag set.
+/// HTML-ish initial display for the small tag set. `img` is inline in HTML;
+/// its replaced content participates in the inline flow as one atomic item.
 pub fn defaultDisplay(tag: Tag) style_mod.Display {
     return switch (tag) {
         .div, .generic, .footer => .block,
-        .span => .inline_,
+        .span, .img => .inline_,
     };
 }
 

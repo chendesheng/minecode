@@ -1,4 +1,5 @@
 const std = @import("std");
+const Io = std.Io;
 const ui = @import("ui");
 
 pub const Size = struct {
@@ -18,6 +19,82 @@ pub fn terminalSize() Size {
         .width = if (size.col == 0) 80 else size.col,
         .height = if (size.row == 0) 24 else size.row,
     };
+}
+
+/// Cell pixel size from `TIOCGWINSZ`; 8x16 when the terminal does not report
+/// pixels. Terminal images place whole cell grids, so the size decides how
+/// many rows an image occupies.
+pub const CellPixels = struct {
+    width_px: usize = 8,
+    height_px: usize = 16,
+};
+
+pub fn cellPixelSize() CellPixels {
+    var size: std.posix.winsize = std.mem.zeroes(std.posix.winsize);
+    _ = std.posix.system.ioctl(
+        std.posix.STDOUT_FILENO,
+        std.posix.T.IOCGWINSZ,
+        @intFromPtr(&size),
+    );
+    return .{
+        .width_px = if (size.xpixel == 0) 8 else size.xpixel,
+        .height_px = if (size.ypixel == 0) 16 else size.ypixel,
+    };
+}
+
+/// Terminals that implement Unicode placeholders but predate the kitty 0.50
+/// feature query, so `ui.image.probe` cannot confirm them from its reply.
+/// Mirrors the workbench's `terminalPlaceholderHint` in `src/tui/app.zig`.
+pub fn terminalPlaceholderHint(environ: *const std.process.Environ.Map) bool {
+    if (environ.get("KITTY_WINDOW_ID") != null) return true;
+    if (environ.get("TERM_PROGRAM")) |program| {
+        if (std.ascii.eqlIgnoreCase(program, "ghostty")) return true;
+        if (std.ascii.eqlIgnoreCase(program, "rex")) return true;
+    }
+    if (environ.get("TERM")) |term| {
+        if (std.ascii.eqlIgnoreCase(term, "xterm-ghostty")) return true;
+        if (std.ascii.eqlIgnoreCase(term, "xterm-rex")) return true;
+    }
+    return false;
+}
+
+const ImageProbeHost = struct {
+    fn poll(_: *anyopaque, timeout_ms: i32) anyerror!bool {
+        var fds = [_]std.posix.pollfd{.{
+            .fd = std.posix.STDIN_FILENO,
+            .events = std.posix.POLL.IN,
+            .revents = 0,
+        }};
+        const ready = std.posix.poll(&fds, timeout_ms) catch return false;
+        return ready > 0;
+    }
+
+    fn read(_: *anyopaque, allocator: std.mem.Allocator, buffer: *std.ArrayList(u8)) anyerror!void {
+        var bytes: [1024]u8 = undefined;
+        const n = std.posix.read(std.posix.STDIN_FILENO, &bytes) catch return;
+        if (n > 0) try buffer.appendSlice(allocator, bytes[0..n]);
+    }
+};
+
+/// Asks the terminal for kitty graphics + Unicode placeholder support. Call
+/// it after `enableRawMode` and before the first frame so the reply is not
+/// line-buffered; the query is written to `out`. Bytes typed during the probe
+/// are discarded with the reply (the workbench feeds its leftover back to the
+/// input decoder instead).
+pub fn probeImageCapability(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    out: *std.Io.Writer,
+    placeholder_hint: bool,
+) ui.image.Capability {
+    var context: u8 = 0;
+    const result = ui.image.probe(allocator, io, out, .{
+        .context = &context,
+        .poll = ImageProbeHost.poll,
+        .read = ImageProbeHost.read,
+    }, placeholder_hint) catch return .none;
+    defer result.deinit(allocator);
+    return result.capability;
 }
 
 /// A fullscreen surface: the terminal's current size, or the 80x24 fallback.
@@ -57,6 +134,23 @@ pub const Example = struct {
     /// Optional native overlay painted after the scene and answered before the
     /// document gets the event.
     overlay: ?Overlay = null,
+    /// The scene's kitty image runtime, when it publishes `img` elements. The
+    /// host probes the terminal after entering raw mode, applies the capability
+    /// and cell pixel size, and rebuilds the scene so its first build sees
+    /// `Runtime.enabled()`; it also flushes the runtime's queued image commands
+    /// before every frame.
+    images: ?*ui.image.Runtime = null,
+    /// Terminals that implement Unicode placeholders but do not answer the
+    /// kitty 0.50 feature query; see `terminalPlaceholderHint`.
+    placeholder_hint: bool = false,
+    /// Called once after the event loop ends and before the alternate screen is
+    /// left, so an image scene can queue `Runtime.deleteImage` and have the
+    /// host flush it with the runtime.
+    shutdown: ?*const fn (context: ?*anyopaque) void = null,
+    /// Supplies the host `Io` before the first build. Scenes use it for
+    /// `Node.setSrc`: the runner passes its window-owned `ui.WindowIo` so
+    /// network loads run asynchronously; the gallery passes its blocking Io.
+    provide_io: ?*const fn (context: ?*anyopaque, io: Io) void = null,
 };
 
 /// Hit-tests a pointer event, dispatches it to the document and synthesizes a
@@ -148,12 +242,46 @@ pub fn drainResizeWatcher(fd: std.posix.fd_t) void {
     }
 }
 
+/// A per-runner self-pipe. `ui.WindowIo` calls `notify` from a worker thread
+/// when a fiber becomes runnable; the event loop drains the pipe and dispatches
+/// the ready fiber, the same wake path the workbench uses.
+pub const WakePipe = struct {
+    read_fd: std.posix.fd_t,
+    write_fd: std.posix.fd_t,
+
+    pub fn init() !WakePipe {
+        const fds = try std.Io.Threaded.pipe2(.{ .NONBLOCK = true, .CLOEXEC = true });
+        return .{ .read_fd = fds[0], .write_fd = fds[1] };
+    }
+
+    pub fn deinit(self: *WakePipe, io: Io) void {
+        (std.Io.File{ .handle = self.read_fd, .flags = .{ .nonblocking = true } }).close(io);
+        (std.Io.File{ .handle = self.write_fd, .flags = .{ .nonblocking = true } }).close(io);
+    }
+
+    pub fn notify(context: *anyopaque) void {
+        const self: *WakePipe = @ptrCast(@alignCast(context));
+        _ = std.posix.system.write(self.write_fd, "x", 1);
+    }
+
+    pub fn drain(self: *WakePipe) void {
+        var buffer: [64]u8 = undefined;
+        while (true) {
+            const n = std.posix.read(self.read_fd, &buffer) catch return;
+            if (n == 0) return;
+        }
+    }
+};
+
 /// Creates a fullscreen surface, builds `example` under a full-size root and
 /// runs the static presenter (wait for `q`). The scene is rebuilt when the
 /// terminal resizes.
 pub fn runStatic(allocator: std.mem.Allocator, io: std.Io, example: Example) !void {
-    var runner = try Runner.init(allocator, example);
+    var runner = try Runner.init(allocator, io, example);
     defer runner.deinit();
+    runner.attachWindowIo();
+    runner.attachImages();
+    runner.provideIo();
     // Build after the runner reached its final address: nodes keep a
     // `*Document` back-pointer, so building inside `init` would leave them
     // pointing at the returned stack copy.
@@ -164,8 +292,11 @@ pub fn runStatic(allocator: std.mem.Allocator, io: std.Io, example: Example) !vo
 /// Same setup, but runs the interactive loop (keys, mouse, hover). The scene is
 /// rebuilt when the terminal resizes, with the pointer gesture state reset.
 pub fn runInteractive(allocator: std.mem.Allocator, io: std.Io, example: Example) !void {
-    var runner = try Runner.init(allocator, example);
+    var runner = try Runner.init(allocator, io, example);
     defer runner.deinit();
+    runner.attachWindowIo();
+    runner.attachImages();
+    runner.provideIo();
     // See `runStatic`: build only once the runner is at its final address.
     try runner.rebuildScene();
     try runner.runInteractive(io);
@@ -173,30 +304,96 @@ pub fn runInteractive(allocator: std.mem.Allocator, io: std.Io, example: Example
 
 const Runner = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
     example: Example,
     surface: ui.Surface,
+    window_io: ui.WindowIo,
+    wake: WakePipe,
 
-    fn init(allocator: std.mem.Allocator, example: Example) !Runner {
+    fn init(allocator: std.mem.Allocator, io: Io, example: Example) !Runner {
+        var window_io = try ui.WindowIo.init(allocator, io);
+        errdefer window_io.deinit();
+        var wake = try WakePipe.init();
+        errdefer wake.deinit(io);
         var surface = try fullscreenSurface(allocator);
         errdefer surface.deinit();
         return .{
             .allocator = allocator,
+            .io = io,
             .example = example,
             .surface = surface,
+            .window_io = window_io,
+            .wake = wake,
         };
     }
 
     fn deinit(self: *Runner) void {
+        // The surface store cancels in-flight image loads, which needs the
+        // window scheduler alive.
         self.surface.deinit();
+        self.window_io.setWake(null);
+        self.window_io.deinit();
+        self.wake.deinit(self.io);
+    }
+
+    fn attachWindowIo(self: *Runner) void {
+        self.window_io.setWake(.{ .context = &self.wake, .notify = WakePipe.notify });
+    }
+
+    fn provideIo(self: *Runner) void {
+        if (self.example.provide_io) |provide| provide(self.example.context, self.window_io.io());
+    }
+
+    /// Points the surface image store at the scene's runtime so `Node.setSrc`
+    /// can upload. Called before the first build; the probe enables the
+    /// protocol later on the same runtime.
+    fn attachImages(self: *Runner) void {
+        if (self.example.images) |images| self.surface.setImageRuntime(images);
+    }
+
+    /// Runs every window-thread fiber that is ready after a wake. A completed
+    /// image load invalidates the box tree; the caller rebuilds and repaints.
+    fn dispatchWindow(self: *Runner) void {
+        while (self.window_io.dispatch()) {}
     }
 
     /// Renders the scene and, when the example has one, its native overlay.
+    /// Queued image commands are written before the frame body so the terminal
+    /// knows the placements when the placeholder cells arrive.
     fn present(self: *Runner, out: *std.Io.Writer) !void {
+        if (self.example.images) |images| try images.flush(out);
         const overlay = if (self.example.overlay) |value|
             ui.Overlay{ .context = value.context, .paint = value.paint }
         else
             null;
         try self.surface.renderWithOverlay(out, .{}, overlay);
+    }
+
+    /// Probes the terminal and publishes the answer to the scene's own image
+    /// runtime, then rebuilds the scene so its first build can transmit and
+    /// place images. No-op for scenes without an image runtime.
+    fn prepareImages(self: *Runner, io: std.Io, out: *std.Io.Writer) !void {
+        const images = self.example.images orelse return;
+        const capability = probeImageCapability(
+            self.allocator,
+            io,
+            out,
+            self.example.placeholder_hint,
+        );
+        const cell = cellPixelSize();
+        images.setProtocol(capability);
+        images.setCellSize(cell.width_px, cell.height_px);
+        try self.rebuildScene();
+    }
+
+    /// Queues the scene's image deletion (when it has a shutdown hook) and
+    /// flushes it while the output stream and alternate screen are still live.
+    /// No-op for scenes without an image runtime.
+    fn finishImages(self: *Runner, out: *std.Io.Writer) void {
+        const images = self.example.images orelse return;
+        if (self.example.shutdown) |shutdown| shutdown(self.example.context);
+        images.flush(out) catch return;
+        out.flush() catch {};
     }
 
     fn rebuildScene(self: *Runner) !void {
@@ -254,6 +451,11 @@ const Runner = struct {
         defer {
             if (orig_termios) |orig| disableRawMode(orig) catch {};
         }
+        defer self.finishImages(out);
+
+        // Probe once the reply path is unbuffered, then rebuild the scene with
+        // the answer so an image scene can publish its payloads.
+        try self.prepareImages(io, out);
 
         try self.present(out);
         try out.flush();
@@ -262,6 +464,7 @@ const Runner = struct {
         var fds = [_]std.posix.pollfd{
             .{ .fd = std.posix.STDIN_FILENO, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = resize_fd, .events = std.posix.POLL.IN, .revents = 0 },
+            .{ .fd = self.wake.read_fd, .events = std.posix.POLL.IN, .revents = 0 },
         };
         while (true) {
             _ = std.posix.poll(&fds, -1) catch continue;
@@ -274,6 +477,16 @@ const Runner = struct {
                     try self.present(out);
                     try out.flush();
                 }
+            }
+
+            if ((fds[2].revents & std.posix.POLL.IN) != 0) {
+                self.wake.drain();
+                self.dispatchWindow();
+                // A completed image load invalidated the box tree and may have
+                // changed the scene's status text; rebuild and repaint.
+                try self.rebuildScene();
+                try self.present(out);
+                try out.flush();
             }
 
             if (!stdin_ready) continue;
@@ -316,6 +529,9 @@ const Runner = struct {
         defer {
             if (orig_termios) |orig| disableRawMode(orig) catch {};
         }
+        defer self.finishImages(out);
+
+        try self.prepareImages(io, out);
 
         try self.present(out);
         try out.flush();
@@ -325,6 +541,7 @@ const Runner = struct {
         var fds = [_]std.posix.pollfd{
             .{ .fd = std.posix.STDIN_FILENO, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = resize_fd, .events = std.posix.POLL.IN, .revents = 0 },
+            .{ .fd = self.wake.read_fd, .events = std.posix.POLL.IN, .revents = 0 },
         };
         while (true) {
             _ = std.posix.poll(&fds, -1) catch continue;
@@ -338,6 +555,14 @@ const Runner = struct {
                     try self.present(out);
                     try out.flush();
                 }
+            }
+
+            if ((fds[2].revents & std.posix.POLL.IN) != 0) {
+                self.wake.drain();
+                self.dispatchWindow();
+                try self.rebuildScene();
+                try self.present(out);
+                try out.flush();
             }
 
             if (!stdin_ready) continue;

@@ -8,12 +8,18 @@ const dom = @import("dom/dom.zig");
 const box = @import("layout/box.zig");
 const frame_mod = @import("render/frame.zig");
 const layout = @import("layout/layout.zig");
+const image_mod = @import("terminal/image.zig");
 const paint = @import("render/paint.zig");
 const pointer_mod = @import("terminal/pointer.zig");
 const style = @import("style/style.zig");
 
 pub const ColorDepth = cell.ColorDepth;
 pub const Pointer = style.Pointer;
+
+fn invalidateLoadedImages(context: *anyopaque) void {
+    const tree: *box.BoxTree = @ptrCast(@alignCast(context));
+    tree.markFullRebuild();
+}
 
 pub const Options = struct {
     cols: usize,
@@ -29,6 +35,12 @@ pub const Options = struct {
     /// default because the pointer is terminal-global output, not part of the
     /// grid; hosts that already track the mouse (the TUI) opt in.
     pointer_shapes: bool = false,
+    /// Kitty runtime used to upload images loaded with `Node.setSrc`. The host
+    /// keeps flushing it before frames, as it does for other terminal images.
+    image_runtime: ?*image_mod.Runtime = null,
+    /// Base path for relative `src` values. The Markdown preview sets the
+    /// source document's folder here.
+    image_base_path: []const u8 = "",
 };
 
 pub const RenderOptions = struct {
@@ -69,6 +81,8 @@ pub const Surface = struct {
             .rows = options.rows,
             .tab_size = options.tab_size,
             .measure_width = options.measure_width,
+            .image_runtime = options.image_runtime,
+            .image_base_path = options.image_base_path,
         });
         errdefer doc.deinit();
 
@@ -80,6 +94,7 @@ pub const Surface = struct {
         box_tree.cell_borders = options.cell_borders;
         doc.setObserver(box_tree.observer());
         errdefer doc.setObserver(null);
+        doc.images.setLayoutInvalidator(.{ .context = box_tree, .notify = invalidateLoadedImages });
 
         return .{
             .allocator = allocator,
@@ -92,10 +107,25 @@ pub const Surface = struct {
     }
 
     pub fn deinit(self: *Surface) void {
+        self.doc.images.setLayoutInvalidator(null);
         self.doc.setObserver(null);
         self.box_tree.destroy();
         self.frame.deinit();
         self.doc.deinit();
+    }
+
+    /// Attaches or replaces the kitty runtime used by `Node.setSrc` images.
+    /// Previously loaded sources are re-uploaded on their next paint.
+    pub fn setImageRuntime(self: *Surface, runtime: ?*image_mod.Runtime) void {
+        if (self.doc.images.runtime == runtime) return;
+        self.doc.setImageRuntime(runtime);
+        self.box_tree.markFullRebuild();
+    }
+
+    /// Sets the base path used to resolve relative image sources.
+    pub fn setImageBasePath(self: *Surface, base_path: []const u8) !void {
+        try self.doc.setImageBasePath(base_path);
+        self.box_tree.markFullRebuild();
     }
 
     pub fn document(self: *Surface) *dom.Document {
@@ -179,7 +209,7 @@ pub const Surface = struct {
         try self.ensureLayout();
         self.resolveHover();
         self.frame.begin();
-        paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
+        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
         self.frame.swap();
     }
 
@@ -188,7 +218,7 @@ pub const Surface = struct {
         std.debug.assert(target.cols == self.doc.cols and target.rows == self.doc.rows);
         try self.ensureLayout();
         self.resolveHover();
-        paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, target, self.border_capabilities);
+        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, target, self.border_capabilities);
     }
 
     /// Lays out the current tree, paints it, diffs it against the previous
@@ -216,7 +246,7 @@ pub const Surface = struct {
         try self.ensureLayout();
         self.resolveHover();
         self.frame.begin();
-        paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
+        try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
         if (overlay) |value| value.paint(value.context, &self.frame.next);
 
         const encoded = try ansi.encode(

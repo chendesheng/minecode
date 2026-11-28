@@ -18,6 +18,7 @@
 //! not answer the graphics query keep the caller's text fallback.
 
 const std = @import("std");
+const http_cache = @import("../net/http_cache.zig");
 const cell = @import("../render/cell.zig");
 const cell_border = @import("../render/cell_border.zig");
 const style = @import("../style/style.zig");
@@ -33,6 +34,41 @@ pub const max_image_id: u32 = 0xFFFFFF;
 /// The diacritic table has 297 entries; a placement grid larger than that cannot
 /// be addressed and callers cap their rendered size to this value.
 pub const max_grid_index: usize = 296;
+
+/// The cell grid an image occupies after being fitted into available columns.
+pub const FittedCells = struct { width: usize, height: usize };
+
+/// The placement rule for an image shown in a cell grid: the natural size
+/// rounded up to cells, capped at the available width, with the aspect ratio
+/// preserved and the placeholder grid limit applied. Consumers that reserve
+/// rows for an `img` element use this so their grid matches the element's.
+pub fn fitCells(
+    width_px: usize,
+    height_px: usize,
+    cell_width_px: usize,
+    cell_height_px: usize,
+    available_cols: usize,
+) FittedCells {
+    const cell_width = @max(cell_width_px, 1);
+    const cell_height = @max(cell_height_px, 1);
+    const max_cells = max_grid_index + 1;
+    const image_width = @max(width_px, 1);
+    const image_height = @max(height_px, 1);
+    const available = @max(available_cols, 1);
+
+    const natural_cols = @max((image_width + cell_width - 1) / cell_width, 1);
+    var cols = @min(@min(available, natural_cols), max_cells);
+    cols = @max(cols, 1);
+
+    const scaled_width_px: f64 = @floatFromInt(cols * cell_width);
+    const natural_width_px: f64 = @floatFromInt(image_width);
+    const natural_height_px: f64 = @floatFromInt(image_height);
+    const cell_height_float: f64 = @floatFromInt(cell_height);
+    const rows_float = (natural_height_px * scaled_width_px / natural_width_px) / cell_height_float;
+    var rows: usize = @intFromFloat(@max(1, @ceil(rows_float)));
+    rows = @min(@max(rows, 1), max_cells);
+    return .{ .width = cols, .height = rows };
+}
 
 pub const placeholder_codepoint: u21 = 0x10EEEE;
 
@@ -289,12 +325,16 @@ pub const Runtime = struct {
     cell_height_px: usize = 16,
     next_id: u32 = 1,
     pending: std.ArrayList(u8) = .empty,
+    /// HTTP responses for remote image sources, shared by every image store
+    /// using this runtime and created lazily when the first remote source loads.
+    http_cache: ?*http_cache.Cache = null,
 
     pub fn init(allocator: std.mem.Allocator) Runtime {
         return .{ .allocator = allocator };
     }
 
     pub fn deinit(self: *Runtime) void {
+        if (self.http_cache) |cache| cache.deinit();
         self.pending.deinit(self.allocator);
         self.* = undefined;
     }

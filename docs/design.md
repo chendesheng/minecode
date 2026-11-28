@@ -1787,13 +1787,27 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   blocks.
 - Local raster images render as image blocks through the same kitty
   Unicode-placeholder path as the image preview: PNG is sent unchanged and
-  JPEG/GIF/BMP/TIFF are decoded by `zigimg`. Image reads/decodes and remote
-  http(s) fetches run on the async Io; a missing, failed, `data:` or SVG image
-  keeps its alt text, as does any image when the terminal has no placeholder
-  support. Remote images use the ported request service (30 s deadline, 32 MiB
-  body cap) and are fetched only while the preview is visible. Because a cell
-  grid has no replaced inline element, an image occupies its own rows at the
-  content left edge; text before and after continues on the surrounding rows.
+  JPEG/GIF/BMP/TIFF are decoded by `zigimg`. The decode and load pipeline now
+  lives in the standalone `ui` package (`ui/src/image/decode.zig` and
+  `ui/src/image/loader.zig`), so the preview follows the browser split: the
+  preview only sets `img` sources and reserves rows. `ui` resolves the source
+  (file, `data:` or `http(s)`), reads/fetches and decodes it on the window
+  `ui.WindowIo` (blocking I/O goes to the worker, the completion resumes on the
+  window thread), caches it per document and uploads it lazily at paint. Remote
+  responses additionally pass through a runtime-shared HTTP response cache in
+  `ui/src/net/http_cache.zig`, whose freshness/validation/store policy is ported
+  from WebKit's `CacheValidation`/`NetworkCache` (private in-memory LRU, no disk
+  tier); the host fetch now returns status and headers so the workbench request
+  service can stay the transport. A
+  missing, failed or undecodable image (for example SVG, WebP, AVIF, ICO) keeps
+  its alt text, as does any image when the terminal has no placeholder support.
+  Remote images use the ported request service as the host fetch (30 s
+  deadline, proxy settings, 32 MiB body cap) and are fetched only for sources a
+  visible row needs. Because the preview body is a text-row projection for
+  scroll sync (not the ui box layout), an image occupies its own rows at the
+  content left edge and the ui `img` element is positioned over that grid;
+  text before and after continues on the surrounding rows. Completed loads
+  rebuild the row projection so the reserved grid follows the decoded size.
 - Terminal substitutions: the preview is a fixed 50/50 side pane rather than a
   webview; there is no HTML/CSS/script execution, external link opening,
   security selector, preview lock, in-place preview (`markdown.showPreview`),
@@ -2410,8 +2424,14 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   copying, a buffered body cap, redirect limits, Basic auth and TLS through
   Zig's system CA bundle. Proxy fields are available on the service
   (`configure`) but are not wired to `http.proxy` settings yet. Remote Markdown
-  images are the first consumer; requests run on the workbench async Io. The
-  Node retry/backoff policy, proxy agent, Kerberos, request timeout enforcement
+  images are the first consumer; requests run on the workbench async Io. GET
+  requests also go through the WebKit-derived HTTP response cache in
+  `ui/src/net/http_cache.zig`: a fresh response is served with `Age`, a stale
+  one is revalidated with `If-None-Match`/`If-Modified-Since`, a `304` reuses
+  the stored body, `disable_cache` forces validation and unsafe methods
+  invalidate the URL. The cache is a private in-memory LRU per service (no disk
+  tier, partitioning, redirect-chain status or range storage). The Node
+  retry/backoff policy, proxy agent, Kerberos, request timeout enforcement
   (the Markdown job enforces its own 30 s deadline) and streaming response
   bodies are documented terminal omissions.
 

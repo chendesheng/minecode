@@ -4,8 +4,16 @@
 // `http`/`https` modules and returns a `Promise<IRequestContext>`. The terminal
 // implementation uses `std.http.Client` with the `Io` it is given; callers that
 // need the request off the TUI thread wrap `request` in `Io.async` (see
-// `vs/workbench/contrib/markdown/browser/markdownPreview.zig`). Response bodies are buffered because the port has
-// no stream/back-pressure abstraction yet.
+// `vs/workbench/contrib/markdown/browser/markdownPreview.zig`). Response bodies
+// are buffered because the port has no stream/back-pressure abstraction yet.
+//
+// GET requests go through the `ui` HTTP response cache (the WebKit-derived
+// policy in `ui/src/net/http_cache.zig`): a fresh response is served with
+// `Age`, a stale one is revalidated with `If-None-Match`/`If-Modified-Since`,
+// and a 304 reuses the stored body. The cache is per service instance, is
+// internally synchronized and does not hold its lock during the network call.
+// `disable_cache` sends `Cache-Control: no-cache` (validate, then store).
+// Unsafe methods invalidate the requested URL after a successful response.
 //
 // Deliberate omissions (documented in README): the Node proxy agent, shell-env
 // proxy discovery, Kerberos, certificate lookup and streaming bodies. TLS uses
@@ -15,6 +23,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const http = std.http;
+const ui = @import("ui");
 const request_types = @import("../../../base/parts/request/common/request.zig");
 const IHeaders = request_types.IHeaders;
 const IRequestContext = request_types.IRequestContext;
@@ -48,16 +57,28 @@ pub const RequestService = struct {
     /// `std.http.Client` stores externally-owned proxy pointers.
     proxy_storage: ?*http.Client.Proxy = null,
     proxy_host: ?[]u8 = null,
+    /// Lazily-created GET response cache shared by this service's callers.
+    http_cache: ?*ui.HttpCache = null,
+    /// Test seam mirroring upstream's mocked `http` layer. When set, `perform`
+    /// calls it instead of `std.http`; it receives the cache's conditional
+    /// headers in `request.headers` and must return owned headers and body.
+    transport: ?*const fn (context: *anyopaque, allocator: Allocator, options: IRequestOptions, request: ui.HttpRequest) anyerror!ui.HttpResponse = null,
+    transport_context: ?*anyopaque = null,
 
     pub fn init(allocator: Allocator, io: Io) RequestService {
-        return .{
+        var service = RequestService{
             .allocator = allocator,
             .io = io,
             .client = .{ .allocator = allocator, .io = io },
         };
+        // Created eagerly so concurrent callers never race the lazy init; a
+        // failed allocation simply disables response caching for this service.
+        service.http_cache = ui.HttpCache.init(allocator, 64 * 1024 * 1024, io) catch null;
+        return service;
     }
 
     pub fn deinit(self: *RequestService) void {
+        if (self.http_cache) |cache| cache.deinit();
         self.client.deinit();
         if (self.proxy_storage) |value| self.allocator.destroy(value);
         if (self.proxy_host) |value| self.allocator.free(value);
@@ -125,10 +146,6 @@ pub const RequestService = struct {
     /// responsive, and for enforcing `options.timeout` (the async job deadline
     /// cancels the future; `std.http` has no timeout knob).
     pub fn request(self: *RequestService, options: IRequestOptions) !IRequestContext {
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const arena_alloc = arena.allocator();
-
         const url = std.mem.trim(u8, options.url, " \t\r\n");
         if (url.len == 0) return error.InvalidUrl;
         const uri = std.Uri.parse(url) catch return error.InvalidUrl;
@@ -137,13 +154,111 @@ pub const RequestService = struct {
         }
 
         const method = try parseMethod(options);
+        if (method == .GET) return self.cachedGet(url, options);
+
+        var response = try self.perform(self.allocator, self.io, options, url, null);
+        defer response.deinit(self.allocator);
+        if (method != .HEAD and response.status >= 200 and response.status < 400) {
+            // RFC 9111 section 4.4: a successful unsafe request invalidates the
+            // stored response for that URL.
+            if (self.http_cache) |cache| cache.invalidate(url);
+        }
+        return self.contextFromResponse(&response);
+    }
+
+    fn cachedGet(self: *RequestService, url: []const u8, options: IRequestOptions) !IRequestContext {
+        const cache = self.httpCache() orelse {
+            var response = try self.perform(self.allocator, self.io, options, url, null);
+            defer response.deinit(self.allocator);
+            return self.contextFromResponse(&response);
+        };
+
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const request_headers = try cacheRequestHeaders(arena.allocator(), options);
+        var call = CacheCall{ .service = self, .options = options };
+        const now_ms = std.Io.Timestamp.now(self.io, .real).toMilliseconds();
+        var response = try cache.fetch(
+            self.allocator,
+            self.io,
+            .{ .context = &call, .fetch = cachePerform },
+            url,
+            request_headers,
+            now_ms,
+        );
+        defer response.deinit(self.allocator);
+        return self.contextFromResponse(&response);
+    }
+
+    fn httpCache(self: *RequestService) ?*ui.HttpCache {
+        return self.http_cache;
+    }
+
+    /// Builds the request headers the cache sees: the caller's non-transport
+    /// headers (for `Vary` and request directives) plus `no-cache` when the
+    /// caller disables caching.
+    fn cacheRequestHeaders(allocator: Allocator, options: IRequestOptions) ![]const ui.HttpHeader {
+        var headers: std.ArrayListUnmanaged(ui.HttpHeader) = .empty;
+        if (options.headers) |values| {
+            for (values.items.items) |header| {
+                if (isUnsafeHeader(header.name)) continue;
+                try headers.append(allocator, .{ .name = header.name, .value = header.value });
+            }
+        }
+        if (options.disable_cache) {
+            try headers.append(allocator, .{ .name = "Cache-Control", .value = "no-cache" });
+        }
+        return headers.items;
+    }
+
+    /// Executes one HTTP exchange. `override` carries the cache's conditional
+    /// request headers; when null the caller's headers are used directly.
+    fn perform(
+        self: *RequestService,
+        allocator: Allocator,
+        io: Io,
+        options: IRequestOptions,
+        url: []const u8,
+        override: ?[]const ui.HttpHeader,
+    ) !ui.HttpResponse {
+        _ = io;
+        if (self.transport) |transport| {
+            var headers: std.ArrayListUnmanaged(ui.HttpHeader) = .empty;
+            defer headers.deinit(allocator);
+            if (override) |values| {
+                for (values) |header| {
+                    try headers.append(allocator, .{ .name = header.name, .value = header.value });
+                }
+            } else if (options.headers) |values| {
+                for (values.items.items) |header| {
+                    if (isUnsafeHeader(header.name)) continue;
+                    try headers.append(allocator, .{ .name = header.name, .value = header.value });
+                }
+            }
+            const context = self.transport_context orelse return error.InvalidHeader;
+            return transport(context, allocator, options, .{ .url = url, .headers = headers.items });
+        }
+        const uri = std.Uri.parse(url) catch return error.InvalidUrl;
+        const method = try parseMethod(options);
         const redirect_behavior: http.Client.Request.RedirectBehavior = if (options.follow_redirects) |count|
             if (count == 0) .unhandled else .init(count)
         else if (options.data == null) .init(3) else .unhandled;
 
-        var extra = std.array_list.Managed(http.Header).init(arena_alloc);
-        var privileged = std.array_list.Managed(http.Header).init(arena_alloc);
-        if (options.headers) |headers| {
+        var extra = std.array_list.Managed(http.Header).init(allocator);
+        defer extra.deinit();
+        var privileged = std.array_list.Managed(http.Header).init(allocator);
+        defer privileged.deinit();
+        if (override) |headers| {
+            for (headers) |header| {
+                if (isUnsafeHeader(header.name)) continue;
+                const entry = http.Header{ .name = header.name, .value = header.value };
+                if (isSensitiveHeader(header.name)) {
+                    try privileged.append(entry);
+                } else {
+                    try extra.append(entry);
+                }
+            }
+        } else if (options.headers) |headers| {
             for (headers.items.items) |header| {
                 if (isUnsafeHeader(header.name)) continue;
                 const entry = http.Header{ .name = header.name, .value = header.value };
@@ -154,19 +269,24 @@ pub const RequestService = struct {
                 }
             }
         }
+        if (override == null and options.disable_cache) {
+            try extra.append(.{ .name = "cache-control", .value = "no-cache" });
+        }
+        var authorization: ?[]u8 = null;
+        defer if (authorization) |value| allocator.free(value);
         if (options.user != null or options.password != null) {
             const user = options.user orelse "";
             const password = options.password orelse "";
-            const raw = try std.fmt.allocPrint(arena_alloc, "{s}:{s}", .{ user, password });
-            const encoded = try arena_alloc.alloc(u8, std.base64.standard.Encoder.calcSize(raw.len));
+            const raw = try std.fmt.allocPrint(allocator, "{s}:{s}", .{ user, password });
+            defer allocator.free(raw);
+            const encoded = try allocator.alloc(u8, std.base64.standard.Encoder.calcSize(raw.len));
+            defer allocator.free(encoded);
             _ = std.base64.standard.Encoder.encode(encoded, raw);
-            try privileged.append(.{ .name = "authorization", .value = try std.fmt.allocPrint(arena_alloc, "Basic {s}", .{encoded}) });
+            authorization = try std.fmt.allocPrint(allocator, "Basic {s}", .{encoded});
+            try privileged.append(.{ .name = "authorization", .value = authorization.? });
         }
         if (options.proxy_authorization orelse self.proxy_authorization) |value| {
             try privileged.append(.{ .name = "proxy-authorization", .value = value });
-        }
-        if (options.disable_cache) {
-            try extra.append(.{ .name = "cache-control", .value = "no-cache" });
         }
 
         var req = self.client.request(method, uri, .{
@@ -190,7 +310,7 @@ pub const RequestService = struct {
         var redirect_buffer: [16 * 1024]u8 = undefined;
         var response = try req.receiveHead(&redirect_buffer);
 
-        var headers = IHeaders.init(self.allocator);
+        var headers = ui.http_cache.HeaderList.init(allocator);
         errdefer headers.deinit();
         var iterator = response.head.iterateHeaders();
         while (iterator.next()) |header| {
@@ -199,22 +319,41 @@ pub const RequestService = struct {
 
         const body_bytes = if (response.request.method.responseHasBody()) blk: {
             const reader = response.reader(&.{});
-            const bytes = reader.allocRemaining(self.allocator, .limited(max_body_bytes)) catch |err| switch (err) {
+            const bytes = reader.allocRemaining(allocator, .limited(max_body_bytes)) catch |err| switch (err) {
                 error.StreamTooLong => return error.BodyTooLarge,
                 error.OutOfMemory => return error.OutOfMemory,
                 error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
             };
             break :blk bytes;
-        } else try self.allocator.alloc(u8, 0);
+        } else try allocator.alloc(u8, 0);
 
-        return IRequestContext.init(
-            self.allocator,
-            headers,
-            @intCast(@backingInt(response.head.status)),
-            VSBuffer{ .bytes = body_bytes },
-        );
+        return .{
+            .status = @intCast(@backingInt(response.head.status)),
+            .headers = headers,
+            .body = body_bytes,
+        };
+    }
+
+    fn contextFromResponse(self: *RequestService, response: *const ui.HttpResponse) !IRequestContext {
+        var headers = IHeaders.init(self.allocator);
+        errdefer headers.deinit();
+        for (response.headers.items.items) |header| {
+            headers.append(header.name, header.value) catch |err| return err;
+        }
+        const body = try self.allocator.dupe(u8, response.body);
+        return IRequestContext.init(self.allocator, headers, response.status, VSBuffer{ .bytes = body });
     }
 };
+
+const CacheCall = struct {
+    service: *RequestService,
+    options: IRequestOptions,
+};
+
+fn cachePerform(context: *anyopaque, allocator: Allocator, io: Io, request: ui.HttpRequest) anyerror!ui.HttpResponse {
+    const call: *CacheCall = @ptrCast(@alignCast(context));
+    return call.service.perform(allocator, io, call.options, request.url, request.headers);
+}
 
 fn parseMethod(options: IRequestOptions) !http.Method {
     if (options.type) |raw| {

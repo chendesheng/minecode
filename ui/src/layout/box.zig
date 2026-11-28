@@ -13,6 +13,11 @@
 //! - anonymous flex-item boxes for bare text in a flex container,
 //! - one text box per text node.
 //!
+//! `img` is the one replaced element: its principal box carries the resolved
+//! image and lays out atomically with the image's intrinsic size. Without an
+//! image it instead holds one ownerless text box for the element's `alt`
+//! attribute, mirroring a browser's alt-text fallback for a broken image.
+//!
 //! `display: none` generates nothing; `display: contents` generates no box of
 //! its own and its children join the parent's formatting context while still
 //! inheriting its computed style and paint declarations.
@@ -25,6 +30,7 @@
 const std = @import("std");
 const css = @import("../style/css.zig");
 const dom = @import("../dom/dom.zig");
+const image_loader = @import("../image/loader.zig");
 const style_mod = @import("../style/style.zig");
 
 pub const Kind = enum {
@@ -87,6 +93,15 @@ pub const LayoutBox = struct {
     paint: style_mod.PaintStyle = .{},
     /// Shared paint style from the editor's class cache.
     paint_ref: ?*const style_mod.PaintStyle = null,
+    /// Replaced content copied from an `img` element's `Image` payload. A box
+    /// with replaced content lays out as one atomic item with the image's
+    /// intrinsic cell size and has no children; without it, an `img` box holds
+    /// one synthesized text box for its `alt` attribute.
+    image: ?dom.Image = null,
+    /// The loaded source behind `image` when it came from `Node.setSrc`
+    /// instead of `Node.setImage`. The painter uploads it and declares the
+    /// terminal placement for the box's rendered grid.
+    image_entry: ?*image_loader.Entry = null,
     /// Text content for a `.text` box.
     text: ?[]const u8 = null,
     /// Painted line fragments for a `.text` box. Populated by the layout pass
@@ -303,8 +318,7 @@ pub const BoxTree = struct {
                     else => {},
                 }
                 const created = try createElementBox(self, parent_box, node, element, computed, parent_box.paint_delta);
-                var run: std.ArrayList(*LayoutBox) = .empty;
-                try collectChildren(self, created, node, &run, computed, parent_box.paint_delta, true);
+                try populateBox(self, created, node, element, computed, parent_box.paint_delta);
                 break :blk created;
             },
         };
@@ -348,12 +362,18 @@ pub const BoxTree = struct {
             box.style = computed;
             box.text_style = style_mod.TextStyle.fromComputed(computed);
             box.pointer = computed.pointer;
+            if (elementImage(node, node.asElement())) |resolved| {
+                box.image = resolved.image;
+                box.image_entry = resolved.entry;
+            } else {
+                box.image = null;
+                box.image_entry = null;
+            }
             if (self.cell_borders) {
                 box.cell_border = style_mod.borderWidths(computed);
                 box.style.border = .{};
             }
-            var run: std.ArrayList(*LayoutBox) = .empty;
-            try collectChildren(self, box, node, &run, computed, box.paint_delta, true);
+            try populateBox(self, box, node, node.asElement(), computed, box.paint_delta);
         }
         box.max_content_epoch = 0;
         invalidateIntrinsicAncestors(box.parent);
@@ -427,8 +447,7 @@ pub const BoxTree = struct {
                 else => {
                     const element_box = try createElementBox(&next, root, dom_root, element, computed, .{});
                     try root.children.append(allocator, element_box);
-                    var run: std.ArrayList(*LayoutBox) = .empty;
-                    try collectChildren(&next, element_box, dom_root, &run, computed, .{}, true);
+                    try populateBox(&next, element_box, dom_root, element, computed, .{});
                 },
             }
         }
@@ -604,8 +623,8 @@ fn createElementBox(
     computed: style_mod.ComputedStyle,
     paint_delta: style_mod.PaintStyle,
 ) !*LayoutBox {
-    _ = element;
     const allocator = tree.arena.allocator();
+    const resolved = elementImage(node, element);
     const box = try allocator.create(LayoutBox);
     box.* = .{
         .kind = .element,
@@ -615,6 +634,8 @@ fn createElementBox(
         .text_style = style_mod.TextStyle.fromComputed(computed),
         .pointer = computed.pointer,
         .parent = parent,
+        .image = if (resolved) |value| value.image else null,
+        .image_entry = if (resolved) |value| value.entry else null,
     };
     if (tree.cell_borders) {
         // Keep the requested border for paint, but take it out of the box model
@@ -624,6 +645,30 @@ fn createElementBox(
     }
     try tree.node_boxes.put(allocator, node, box);
     return box;
+}
+
+const ResolvedImage = struct {
+    image: dom.Image,
+    entry: ?*image_loader.Entry = null,
+};
+
+/// The replaced content an element renders, if any. Only `img` is replaced.
+/// Explicit `setImage` payloads win; otherwise the document's image store
+/// resolves the element's `src` key, and the runtime's cell size turns the
+/// decoded pixel size into the intrinsic cell grid.
+fn elementImage(node: *dom.Node, element: *const dom.Element) ?ResolvedImage {
+    if (element.tag != .img) return null;
+    if (element.image) |image| {
+        if (!image.valid()) return null;
+        return .{ .image = image };
+    }
+    const key = element.image_key orelse return null;
+    const loaded = node.document.images.entryForKey(key) orelse return null;
+    const cells = node.document.images.intrinsicCells(loaded) orelse return null;
+    return .{
+        .image = .{ .image_id = loaded.image_id, .width = cells.width, .height = cells.height },
+        .entry = loaded,
+    };
 }
 
 fn createTextBox(
@@ -666,7 +711,7 @@ fn collectChildren(
     inherited: style_mod.ComputedStyle,
     paint_delta: style_mod.PaintStyle,
     flush_at_end: bool,
-) !void {
+) std.mem.Allocator.Error!void {
     const allocator = tree.arena.allocator();
     const flex = parentIsFlex(parent);
 
@@ -692,21 +737,18 @@ fn collectChildren(
                             try flushRun(tree, parent, run, inherited);
                             const box = try createElementBox(tree, parent, node, element, computed, paint_delta);
                             try parent.children.append(allocator, box);
-                            var sub_run: std.ArrayList(*LayoutBox) = .empty;
-                            try collectChildren(tree, box, node, &sub_run, computed, paint_delta, true);
+                            try populateBox(tree, box, node, element, computed, paint_delta);
                         } else {
                             const box = try createElementBox(tree, parent, node, element, computed, paint_delta);
                             try run.append(allocator, box);
-                            var sub_run: std.ArrayList(*LayoutBox) = .empty;
-                            try collectChildren(tree, box, node, &sub_run, computed, paint_delta, true);
+                            try populateBox(tree, box, node, element, computed, paint_delta);
                         }
                     },
                     .block, .flex => {
                         try flushRun(tree, parent, run, inherited);
                         const box = try createElementBox(tree, parent, node, element, computed, paint_delta);
                         try parent.children.append(allocator, box);
-                        var sub_run: std.ArrayList(*LayoutBox) = .empty;
-                        try collectChildren(tree, box, node, &sub_run, computed, paint_delta, true);
+                        try populateBox(tree, box, node, element, computed, paint_delta);
                     },
                 }
             },
@@ -718,6 +760,53 @@ fn collectChildren(
     // CSS `order` reorders flex items for layout, painting and hit testing.
     // The sort is stable, so equal orders keep document order.
     if (flex) std.mem.sort(*LayoutBox, parent.children.items, {}, flexOrderLessThan);
+}
+
+/// Creates the box children of one principal element box. An `img` is a void
+/// replaced element: with a usable image it paints its content and has no box
+/// children, and without one it holds a single synthesized text box for its
+/// `alt` attribute (a browser renders the alt text of a broken image). Every
+/// other element derives boxes from its DOM children.
+fn populateBox(
+    tree: *BoxTree,
+    box: *LayoutBox,
+    node: *dom.Node,
+    element: *dom.Element,
+    computed: style_mod.ComputedStyle,
+    paint_delta: style_mod.PaintStyle,
+) std.mem.Allocator.Error!void {
+    if (element.tag == .img) {
+        if (box.image != null) return;
+        const alt = element.attributes.get("alt") orelse "";
+        if (alt.len > 0) try appendAltTextBox(tree, box, alt, computed, paint_delta);
+        return;
+    }
+    var sub_run: std.ArrayList(*LayoutBox) = .empty;
+    try collectChildren(tree, box, node, &sub_run, computed, paint_delta, true);
+}
+
+/// The alt-text fallback has no DOM node of its own (browsers do not expose alt
+/// text in the tree), so the box is ownerless. Painting, measuring and line
+/// breaking treat it as ordinary text inherited from the `img` element; hits
+/// retarget to the element box, exactly as a hit on a text node does.
+fn appendAltTextBox(
+    tree: *BoxTree,
+    parent: *LayoutBox,
+    text: []const u8,
+    inherited: style_mod.ComputedStyle,
+    paint_delta: style_mod.PaintStyle,
+) std.mem.Allocator.Error!void {
+    const allocator = tree.arena.allocator();
+    const box = try allocator.create(LayoutBox);
+    box.* = .{
+        .kind = .text,
+        .paint_delta = paint_delta,
+        .text_style = style_mod.TextStyle.fromComputed(inherited),
+        .pointer = inherited.pointer,
+        .text = text,
+        .parent = parent,
+    };
+    try parent.children.append(allocator, box);
 }
 
 fn flexOrderLessThan(_: void, a: *LayoutBox, b: *LayoutBox) bool {

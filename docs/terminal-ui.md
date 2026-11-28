@@ -938,6 +938,60 @@ or `CSI 2J` can invalidate and re-upload the image; zooming only changes the
 virtual placement. Image ids are 24-bit because the foreground color carries
 them, and placements are capped to the diacritic table's 297 rows/columns.
 
+The document layer exposes the replaced-element contract WebKit models with
+`RenderReplaced`/`RenderImage`: `Document.createElement(.img)` plus either
+`Node.setSrc(uri, io)` (the browser path) or `Node.setImage` (an
+already-resolved payload) gives the box its content, and the `alt` attribute
+supplies the fallback text. Layout gives the box its intrinsic size for
+`width`/`height: auto` (scaling the other axis by the intrinsic ratio when one
+axis is definite), treats an inline `img` as one atomic item whose baseline is
+its bottom edge, and caps the placement at the 297-entry diacritic table. Paint
+writes the placeholder cells with the element's resolved background (the pane
+background when the image is transparent); the image row/column indices stay
+relative to the whole image, so a partly scrolled image addresses the visible
+part. An `img` without a usable image paints its `alt` text in place,
+mirroring a browser's broken-image fallback. Geometry is cell-based: the
+intrinsic pixel size converts with the terminal cell size.
+
+`Node.setSrc(uri, io)` is the browser's `<img src>` pipeline in the library.
+The document's image store (`ui/src/image/loader.zig`) resolves the source
+against the document base path, handles file paths, `file://`, `data:` URLs and
+`http(s)` (the host may replace the remote fetch with the ported request
+service for proxy and deadline policy), decodes with `ui/src/image/decode.zig`
+(the pinned `zigimg` package, shared with the media preview) and caches the
+result per document. Loads run on the passed window-owned `ui.WindowIo` as
+fibers: blocking I/O suspends to the worker and the completion resumes on the
+window thread, where it updates the cache and invalidates the layout; a plain
+`std.Io` performs the load inline. Paint uploads lazily and declares the
+virtual placement for the rendered grid, so rebuilding a view tree or scrolling
+does not refetch.
+
+Remote responses also pass through the runtime-shared HTTP response cache in
+`ui/src/net/http_cache.zig`. Its policy is a Zig port of WebKit's
+`CacheValidation` and the relevant `NetworkCache` decisions: `Cache-Control`
+parsing (`no-cache`, `no-store`, `must-revalidate`, `immutable`, `public`,
+`max-age`, `max-stale`, `min-fresh`, `stale-while-revalidate`), current age,
+freshness lifetime (including the `Last-Modified` heuristic), `Vary` variants
+(Cookie values are salted-hashed, never stored), status-code cacheability, the
+store decision (requiring a validator, a positive lifetime or a stale window)
+and the reuse/validate decision. A fresh response is served with `Age`; a stale
+one is revalidated with `If-None-Match`/`If-Modified-Since`, and a `304` updates
+the stored headers using WebKit's post-revalidation ignore list. Storage is a
+private in-memory LRU (64 MiB, 256 entries per runtime), not a browser disk
+cache: disk storage, partitioning, redirect-chain cache status, 206/range
+storage and async `stale-while-revalidate` are omitted; a stale response inside
+a `stale-while-revalidate` window is validated synchronously instead. The host
+fetch returns status, headers and body, so the workbench's ported request
+service remains the transport (proxy and 30 s deadline) while `ui` owns caching.
+
+`cd ui && zig build example-image` (or the `image` scene in
+`zig build examples`) downloads a block image from the internet through
+`Node.setSrc` and the runner's window Io (choose the source with
+`-Durl=https://…`, default `https://httpbin.org/image/png`), shows an atomic
+inline image through the explicit `setImage` path and the alt-text fallback, and
+probes the terminal for kitty graphics after entering raw mode. A failed
+download keeps the alt text.
+
 The capability probe sends a 1x1 graphics query, the 0.50 feature query
 (`e=T,U=1`) and DA1. Unicode placeholders are enabled when the feature reply
 contains `U=1`; terminals known to implement them but too old for that query
@@ -949,8 +1003,20 @@ sixel or iTerm2 path: unsupported terminals keep the caller's text fallback
 (Markdown alt text or an image-pane message). Input decoding swallows
 `ESC _ G ... ST` replies while keeping a bare `ESC _` (Alt+Shift+-) as a key.
 
+The Markdown preview consumes this contract: each displayable image in the
+visible row window becomes an absolutely positioned `img` node whose explicit
+size is the `cols x rows` grid the preview document reserved, with `src` set
+through the surface image store. The preview no longer reads files, fetches
+URLs, decodes images or writes placeholder cells; it only resolves row sizes
+from the store and rebuilds the rows when a load completes. The document layout
+still reserves the image's own rows because the preview body is a text-row
+projection for scroll sync rather than a ui box tree, and publishes the ui
+replaced `img` element over that grid; an image whose file is missing,
+unsupported or not yet loaded keeps its alt text.
+
 The pane/view split mirrors the Markdown contribution: `mediaPreview/common`
-validates the path pattern and LFS pointers, `mediaPreview/common/mediaImage.zig`
+validates the path pattern and LFS pointers, the `ui` image decoder
+(`ui/src/image/decode.zig`, re-exported by `mediaPreview/common/mediaImage.zig`)
 decodes with the pinned `zigimg` package (PNG passes through; JPEG/GIF/BMP/TIFF
 are converted to RGBA and encoded as PNG for the terminal), `imageViewer.zig`
 and `imagePreviewEditor.zig` hold fit/zoom/scroll/load state, and

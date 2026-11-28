@@ -35,8 +35,8 @@ An explicit `false` clears an inherited paint attribute. `background` is never
 inherited.
 
 Initial values are the previous `Style` defaults. `display` defaults per tag:
-`div`/`generic` are block, `span` is inline. `border_style` keeps the terminal
-initial value `single` (a deviation from CSS `none`).
+`div`/`generic` are block, `span` and `img` are inline. `border_style` keeps the
+terminal initial value `single` (a deviation from CSS `none`).
 
 Cascade order for one element:
 
