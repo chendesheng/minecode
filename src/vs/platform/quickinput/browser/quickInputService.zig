@@ -79,6 +79,8 @@ pub const QuickInputService = struct {
         self.picker.on_active = onPickerActive;
         self.picker.on_selection_context = self;
         self.picker.on_selection = onPickerSelection;
+        self.picker.on_button_context = self;
+        self.picker.on_button = onPickerButton;
         return self;
     }
 
@@ -174,6 +176,7 @@ pub const QuickInputService = struct {
         var refresh_items = false;
         if (update.placeholder) |text| self.picker.placeholder = text;
         if (update.title) |text| self.picker.title = text;
+        if (update.buttons) |buttons| self.picker.buttons = buttons;
         if (update.prompt) |text| self.picker.prompt = text;
         if (update.validation_message) |text| self.picker.validation_message = text;
         if (update.enabled) |enabled| self.picker.enabled = enabled;
@@ -252,6 +255,7 @@ pub const QuickInputService = struct {
         self.sort_by_label = false;
         if (options.session) |session| {
             self.picker.title = session.title;
+            self.picker.buttons = session.buttons;
             self.picker.prompt = session.prompt;
             self.picker.validation_message = session.validation_message;
             self.picker.enabled = session.enabled;
@@ -285,7 +289,9 @@ pub const QuickInputService = struct {
         self.picker.setPlaceholder(options.placeholder);
 
         try self.refresh();
-        if (options.active_id) |id| self.selectItem(id);
+        if (options.active_id) |id| {
+            if (id.len == 0) self.picker.setActiveIndex(null) else self.selectItem(id);
+        }
         self.picker.show();
         self.presenter.show(self.presenter.context, &self.picker) catch |err| {
             self.cleanup = null;
@@ -330,8 +336,13 @@ pub const QuickInputService = struct {
 
     fn onPickerChanged(context: *anyopaque) void {
         const self: *QuickInputService = @ptrCast(@alignCast(context));
-        if (!self.allow_free_input) self.refresh() catch |err| self.report(err);
         if (self.updating_session) return;
+        if (!self.allow_free_input) {
+            self.updating_session = true;
+            self.refresh() catch |err| self.report(err);
+            self.updating_session = false;
+            self.picker.notifyActive();
+        }
         if (self.session_callbacks) |callbacks| if (callbacks.on_value) |callback| callback(callbacks.context, self.picker.value.items);
     }
 
@@ -347,6 +358,11 @@ pub const QuickInputService = struct {
         if (self.session_callbacks) |callbacks| if (callbacks.on_selection) |callback| {
             if (self.picker.can_select_many) callback(callbacks.context, self.picker.checked_ids.items) else if (self.picker.selectedItem()) |item| callback(callbacks.context, &.{item.id}) else callback(callbacks.context, &.{});
         };
+    }
+
+    fn onPickerButton(context: *anyopaque, id: ?[]const u8, button: quick_input.Button) void {
+        const self: *QuickInputService = @ptrCast(@alignCast(context));
+        if (self.session_callbacks) |callbacks| if (callbacks.on_button) |callback| callback(callbacks.context, id, button);
     }
 
     fn onPickerAccepted(context: *anyopaque) void {
