@@ -173,8 +173,18 @@ jobs:
         uses: tryswift/setup-swift@6710b774d5e71e10b872db082a038c62ce563ba1 # v1.1.0
         with:
           swift-version: '6.3.2'
+      - name: Provision pinned Rust toolchain for the gallery workflow
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
+        id: gallery_rust_toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rust-src
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'RUSTUP_TOOLCHAIN=1.99.1' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          rustup run 1.99.1 rustc --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test locked Open VSX packages and implemented workflows
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
         run: zig build test-gallery-extensions --summary all

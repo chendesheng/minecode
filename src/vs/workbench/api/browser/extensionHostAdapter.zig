@@ -3158,6 +3158,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, null);
         }
 
+        test "Gallery workflow: Rust Analyzer reports a real Cargo type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryDiagnostic("rust-lang.rust-analyzer", "src/lib.rs", "pub fn answer() -> i32 { \"bad\" }\n", "expected i32", "{}", .{}, &.{
+                .{ .path = "Cargo.toml", .contents = "[package]\nname = \"gallery_probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n" },
+            }, null);
+        }
+
         fn verifySwiftPackageTasks(host: *Extensions, workbench: *terminal_window_type) !void {
             const io = std.testing.io;
             const deadline = time_compat.milliTimestamp(io) + 30_000;
