@@ -12,11 +12,32 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ghostty = @import("ghostty-vt");
+const line_data_addon = @import("xterm/lineDataEventAddon.zig");
 
 pub const RenderState = ghostty.RenderState;
 pub const Style = ghostty.Style;
 pub const Terminal = ghostty.Terminal;
-pub const Stream = ghostty.TerminalStream;
+const TerminalStream = ghostty.TerminalStream;
+// Observe the parsed VT action without a second parser or output scan. The
+// wrapped terminal remains the owner of buffer state and all VT effects.
+const LineHandler = struct {
+    inner: TerminalStream.Handler,
+    owner: *TerminalEmulator,
+
+    pub fn vt(self: *LineHandler, comptime action: ghostty.StreamAction.Tag, value: ghostty.StreamAction.Value(action)) void {
+        if (action == .linefeed or action == .index or action == .next_line or (action == .cursor_pos and self.owner.line_data_cursor_moves)) {
+            self.owner.emitLineData();
+        }
+        self.inner.vt(action, value);
+    }
+    pub fn vtPrintAscii(self: *LineHandler, bytes: []const u8) void {
+        self.inner.vtPrintAscii(bytes);
+    }
+    pub fn deinit(self: *LineHandler) void {
+        self.inner.deinit();
+    }
+};
+pub const Stream = ghostty.Stream(LineHandler);
 pub const Input = ghostty.input;
 
 /// RGB terminal colors. The default 256-color palette is ghostty's; the first
@@ -57,6 +78,7 @@ pub const Host = struct {
     pwd_changed: *const fn (*anyopaque, []const u8) void = noPwd,
     reset: *const fn (*anyopaque) void = noReset,
     render_hold: *const fn (*anyopaque, bool) void = noHold,
+    line_data: ?*const fn (*anyopaque, []const u8) void = null,
 
     fn noWrite(_: *anyopaque, _: []const u8) void {}
     fn noBell(_: *anyopaque) void {}
@@ -86,6 +108,8 @@ pub const TerminalEmulator = struct {
     render_hold: bool = false,
     /// Set by the bell effect; the panel can show a bell marker.
     bell_pending: bool = false,
+    line_data_enabled: bool = false,
+    line_data_cursor_moves: bool = @import("builtin").os.tag == .windows,
 
     /// Initializes in place. The stream handler points at `self.terminal`, so
     /// the emulator must never be moved after this call.
@@ -98,6 +122,8 @@ pub const TerminalEmulator = struct {
         self.host = options.host;
         self.render_hold = false;
         self.bell_pending = false;
+        self.line_data_enabled = false;
+        self.line_data_cursor_moves = @import("builtin").os.tag == .windows;
         self.render_state = .empty;
 
         self.terminal = try Terminal.init(io, allocator, .{
@@ -110,7 +136,7 @@ pub const TerminalEmulator = struct {
         applyColors(&self.terminal, options.colors);
 
         var handler = self.terminal.vtHandler();
-        var effects = Stream.Handler.Effects.readonly;
+        var effects = TerminalStream.Handler.Effects.readonly;
         effects.write_pty = writePtyEffect;
         effects.bell = bellEffect;
         effects.title_changed = titleEffect;
@@ -122,7 +148,7 @@ pub const TerminalEmulator = struct {
         effects.size = sizeEffect;
         handler.effects = effects;
 
-        self.stream = Stream.init(.{ .allocator = allocator, .handler = handler });
+        self.stream = Stream.init(.{ .allocator = allocator, .handler = .{ .inner = handler, .owner = self } });
     }
 
     pub fn deinit(self: *TerminalEmulator) void {
@@ -135,6 +161,17 @@ pub const TerminalEmulator = struct {
     pub fn feed(self: *TerminalEmulator, bytes: []const u8) void {
         if (bytes.len == 0) return;
         self.stream.nextSlice(bytes);
+    }
+
+    /// Adapter for xterm's LineDataEventAddon: emit the completed logical
+    /// buffer line before LF scrolls it away, unwrapping continuation rows.
+    /// Only task/line listeners opt in; ordinary terminal output is unchanged.
+    pub fn emitLineData(self: *TerminalEmulator) void {
+        if (!self.line_data_enabled) return;
+        const listener = self.host.line_data orelse return;
+        const line = line_data_addon.currentLine(&self.terminal, self.allocator) catch return;
+        defer self.allocator.free(line);
+        listener(self.host.context, line);
     }
 
     pub fn update(self: *TerminalEmulator) !void {
@@ -240,42 +277,42 @@ fn applyColors(terminal: *Terminal, colors: Colors) void {
     }
 }
 
-fn fromHandler(handler: *Stream.Handler) *TerminalEmulator {
-    const stream: *Stream = @fieldParentPtr("handler", handler);
-    return @alignCast(@fieldParentPtr("stream", stream));
+fn fromHandler(handler: *TerminalStream.Handler) *TerminalEmulator {
+    const wrapper: *LineHandler = @fieldParentPtr("inner", handler);
+    return wrapper.owner;
 }
 
-fn writePtyEffect(handler: *Stream.Handler, data: []const u8) void {
+fn writePtyEffect(handler: *TerminalStream.Handler, data: []const u8) void {
     const self = fromHandler(handler);
     self.host.write_pty(self.host.context, data);
 }
 
-fn bellEffect(handler: *Stream.Handler) void {
+fn bellEffect(handler: *TerminalStream.Handler) void {
     const self = fromHandler(handler);
     self.bell_pending = true;
     self.host.bell(self.host.context);
 }
 
-fn titleEffect(handler: *Stream.Handler) void {
+fn titleEffect(handler: *TerminalStream.Handler) void {
     const self = fromHandler(handler);
     if (self.terminal.getTitle()) |title| {
         self.host.title_changed(self.host.context, title);
     }
 }
 
-fn pwdEffect(handler: *Stream.Handler) void {
+fn pwdEffect(handler: *TerminalStream.Handler) void {
     const self = fromHandler(handler);
     if (self.terminal.getPwd()) |pwd| {
         self.host.pwd_changed(self.host.context, pwd);
     }
 }
 
-fn resetEffect(handler: *Stream.Handler) void {
+fn resetEffect(handler: *TerminalStream.Handler) void {
     const self = fromHandler(handler);
     self.host.reset(self.host.context);
 }
 
-fn renderHoldEffect(handler: *Stream.Handler, held: bool) void {
+fn renderHoldEffect(handler: *TerminalStream.Handler, held: bool) void {
     const self = fromHandler(handler);
     self.render_hold = held;
     if (held) {
@@ -285,15 +322,15 @@ fn renderHoldEffect(handler: *Stream.Handler, held: bool) void {
     self.host.render_hold(self.host.context, held);
 }
 
-fn deviceAttributesEffect(_: *Stream.Handler) ghostty.device_attributes.Attributes {
+fn deviceAttributesEffect(_: *TerminalStream.Handler) ghostty.device_attributes.Attributes {
     return .{};
 }
 
-fn colorSchemeEffect(_: *Stream.Handler) ?ghostty.device_status.ColorScheme {
+fn colorSchemeEffect(_: *TerminalStream.Handler) ?ghostty.device_status.ColorScheme {
     return .dark;
 }
 
-fn sizeEffect(handler: *Stream.Handler) ?ghostty.size_report.Size {
+fn sizeEffect(handler: *TerminalStream.Handler) ?ghostty.size_report.Size {
     const self = fromHandler(handler);
     return .{
         .rows = self.rows,
