@@ -3740,7 +3740,7 @@ pub const TerminalWorkbench = struct {
             // `GoToDefinition` opens its URI through ICodeEditorService upstream.
             // A provider-backed document (for example generated metadata) must
             // resolve through the same editor opening service as other resources.
-            try self.code_editor_api.openCodeEditor(.{ .resource = parsed, .selection = range, .pinned = true });
+            try self.code_editor_api.openCodeEditor(.{ .resource = parsed, .selection = range, .selection_utf16 = link.target_selection_range_utf16, .pinned = true });
             return;
         }
 
@@ -3751,14 +3751,13 @@ pub const TerminalWorkbench = struct {
         defer scratch.deinit();
         const current_uri = try std_uri.resourceKey(scratch.allocator(), active.editor.model.uri());
         if (std.mem.eql(u8, current_uri, link.uri) or self.samePath(active.editor.path, path)) {
-            try active.editor.setSelection(range);
+            if (link.target_selection_range_utf16) |selection| try editor_service_mod.EditorOpening.revealUtf16Range(active.editor, selection) else try active.editor.setSelection(range);
             self.focusEditor();
         } else {
-            self.openPath(path) catch |err| {
+            self.openPathWithOptions(path, .{ .force_text = true, .selection_model = if (link.target_selection_range_utf16 == null) range else null, .selection_range_utf16 = link.target_selection_range_utf16 }) catch |err| {
                 if (self.activeTab()) |tab| tab.editor.setMessage("Cannot open location: {s}", .{@errorName(err)});
                 return;
             };
-            if (self.activeTab()) |opened| opened.editor.setSelection(range) catch {};
         }
     }
 

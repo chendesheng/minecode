@@ -209,12 +209,27 @@ function activate(context) {
       return [{ targetUri: document.uri, targetRange: range, targetSelectionRange: range }];
     }
   }));
+  let extraReference;
   context.subscriptions.push(vscode.languages.registerReferenceProvider({ language: 'json' }, {
     provideReferences(document) {
-      return [
+      const locations = [
         new vscode.Location(document.uri, new vscode.Range(0, 0, 0, 1)),
         new vscode.Location(document.uri, new vscode.Range(1, 0, 1, 1)),
       ];
+      if (extraReference) locations.push(new vscode.Location(extraReference, new vscode.Range(0, 3, 0, 4)));
+      return locations;
+    }
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand('fixture.executeReferences', async (source, target) => {
+    const uri = vscode.Uri.parse(source);
+    const position = new vscode.Position(0, 0);
+    extraReference = vscode.Uri.parse(target);
+    try {
+      const references = await vscode.commands.executeCommand('vscode.executeReferenceProvider', uri, position);
+      await vscode.commands.executeCommand('editor.action.showReferences', uri, position, references);
+      return references.map(reference => ({ uri: reference.uri.toString(), start: reference.range.start.character }));
+    } finally {
+      extraReference = undefined;
     }
   }));
   const inlayChanges = new vscode.EventEmitter();

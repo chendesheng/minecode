@@ -511,6 +511,13 @@ Definition links to provider-backed non-file URIs use `ICodeEditorService`
 and the shared text-model resolver, preserving the URI query and target
 selection rather than rejecting generated/virtual source locations. The
 real Node Quick Diff fixture also verifies navigation to the virtual model.
+The upstream model-and-position location commands aggregate and deduplicate
+providers through the same Go-to-Symbol owner, resolve unopened documents and
+retain the destination's original UTF-16 ranges for public API results and
+navigation. `goToLocations`/`peekLocations`/`showReferences` use the shared
+terminal reference picker, so a contributed CodeLens can open its real
+references instead of dropping the command. The fixture verifies cross-file
+selection after a non-BMP character on the destination line.
 Diagnostics feed the marker service, which paints severity-colored squiggly
 range underlines, overview-ruler marks, the `Problems` panel view and the workspace
 error/warning/info status counts. Hovering a squiggle (or `gh` with the caret in

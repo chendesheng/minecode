@@ -86,3 +86,17 @@ test "references: empty model" {
     try std.testing.expectEqual(@as(?*const references_model.OneReference, null), model.firstReference());
     try std.testing.expectEqual(@as(?*const references_model.OneReference, null), model.nearestReference("file:///a", Position.init(1, 1)));
 }
+
+// A foreign resource can have two distinct UTF-16 locations whose temporary
+// byte-range projection was clamped by the originating model.
+test "references: preserve distinct foreign UTF-16 locations" {
+    var first = link("file:///a", Range.init(1, 2, 1, 2));
+    var second = first;
+    first.range_utf16 = Range.init(1, 3, 1, 4);
+    second.range_utf16 = Range.init(1, 5, 1, 6);
+    var model = try ReferencesModel.init(std.testing.allocator, &.{ second, first, first }, "References");
+    defer model.deinit();
+    try std.testing.expectEqual(@as(usize, 2), model.references.len);
+    try std.testing.expectEqual(@as(usize, 3), model.references[0].link.range_utf16.?.startColumn);
+    try std.testing.expectEqual(@as(usize, 5), model.references[1].link.range_utf16.?.startColumn);
+}
