@@ -454,6 +454,18 @@ pub const Extensions = struct {
             .host = .{ .context = self, .notify = terminalNotify, .show = terminalShow, .hide = terminalHide, .dispose = terminalDispose, .changed = requestTerminalFrame },
         };
         errdefer self.terminal_actor.?.deinit();
+        const profiles = &self.terminal_actor.?.service.profile_service;
+        profiles.attach(.{ .context = self, .activate = activateTaskType, .create = createContributedTerminalProfile });
+        const task_types = @import("../../contrib/tasks/common/tasks.zig");
+        for (self.descriptions) |description| {
+            const contributions = task_types.field(task_types.field(task_types.field(description.manifest, "contributes"), "terminal"), "profiles");
+            if (contributions != .array) continue;
+            for (contributions.array.items) |profile| {
+                const id = task_types.string(profile, "id") orelse continue;
+                const title = task_types.string(profile, "title") orelse continue;
+                try profiles.declare(description.identifier, id, title);
+            }
+        }
         self.registerActors();
         self.initLanguageActors() catch |err| {
             std.log.warn("language feature actors unavailable: {s}", .{@errorName(err)});
@@ -2442,6 +2454,15 @@ fn applyFoldCommand(editor: *Editor, command: []const u8, args: []const std.json
 fn activateTaskType(context: *anyopaque, arena: Allocator, event: []const u8) !void {
     const self: *Extensions = @ptrCast(@alignCast(context));
     _ = try self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }, null, 5000);
+}
+
+fn createContributedTerminalProfile(context: *anyopaque, arena: Allocator, id: []const u8) !void {
+    const self: *Extensions = @ptrCast(@alignCast(context));
+    var options: std.json.ObjectMap = .empty;
+    try options.put(arena, "location", .{ .integer = 1 });
+    const args: []const rpc.Arg = &.{ .{ .json = .{ .string = id } }, .{ .json = .{ .object = options } } };
+    _ = try self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTerminalService), "$createContributedProfileTerminal", args, null, 10_000);
+    if (self.terminal_actor) |*actor| if (actor.service.active()) |instance| try Extensions.terminalShow(context, instance.id, false);
 }
 
 fn runTaskInTerminal(context: *anyopaque, arena: Allocator, task: std.json.Value) !?*@import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance {
@@ -6878,6 +6899,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(result.success);
             try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
             try std.testing.expectEqual(@as(usize, 0), ext.terminal_actor.?.terminals.count());
+            const profiles = &service.profile_service;
+            try std.testing.expectEqual(@as(usize, 1), profiles.profiles.items.len);
+            try wb.terminal_action_services.runMenuAction("contributed-profile:minecode.terminal-api-fixture:fixture.profile");
+            const profile_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (service.instanceCount() == 0 and time_compat.milliTimestamp(io) < profile_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            const profile_instance = service.active() orelse return error.MissingContributedProfileTerminal;
+            try std.testing.expectEqualStrings("Fixture contributed profile", profile_instance.displayTitle());
+            try wb.disposeExtensionTerminal(profile_instance.id);
         }
 
         test "Extensions: terminal collections restore into a replacement Node host" {
