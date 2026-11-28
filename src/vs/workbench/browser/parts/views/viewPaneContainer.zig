@@ -99,7 +99,7 @@ pub const ViewPaneContainer = struct {
     allocator: Allocator,
     io: std.Io,
     model: *model_mod.ViewContainerModel,
-    panes: []const Pane,
+    panes: std.array_list.Managed(Pane),
     headers: std.array_list.Managed(view_pane.Header),
     sections: std.array_list.Managed(Section),
     active_id: ?[]const u8 = null,
@@ -107,7 +107,7 @@ pub const ViewPaneContainer = struct {
     fixed_header_rect: ui.Rect = .{},
     fixed_header_focused: bool = false,
     visible: bool = false,
-    visibility: []PaneVisibility,
+    visibility: std.array_list.Managed(PaneVisibility),
     model_listeners: [5]?SignalSubscription = @splat(null),
     on_title_area_update: Emitter(void),
     container_menu_action: ?views.TitleAction = null,
@@ -137,29 +137,29 @@ pub const ViewPaneContainer = struct {
     ) !*ViewPaneContainer {
         const self = try allocator.create(ViewPaneContainer);
         errdefer allocator.destroy(self);
-        const visibility = try allocator.alloc(PaneVisibility, panes.len);
-        errdefer allocator.free(visibility);
-        @memset(visibility, .{});
         self.* = .{
             .allocator = allocator,
             .io = io,
             .model = model,
-            .panes = panes,
-            .visibility = visibility,
+            .panes = .init(allocator),
+            .visibility = .init(allocator),
             .on_title_area_update = .init(allocator),
             .headers = std.array_list.Managed(view_pane.Header).init(allocator),
             .sections = std.array_list.Managed(Section).init(allocator),
         };
         errdefer {
+            self.panes.deinit();
+            self.visibility.deinit();
             for (self.headers.items) |*header| header.deinit();
             self.headers.deinit();
             self.sections.deinit();
             self.on_title_area_update.deinit();
             for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         }
-        for (panes) |pane| {
-            try self.headers.append(view_pane.Header.init(allocator, pane.title));
-        }
+        try self.panes.appendSlice(panes);
+        try self.visibility.resize(panes.len);
+        @memset(self.visibility.items, .{});
+        for (panes) |pane| try self.headers.append(view_pane.Header.init(allocator, pane.title));
         self.active_id = model.activeView();
         self.model_listeners[0] = try model.on_did_add_visible_view_descriptors.listenSignal(self, onModelVisibilityChanged);
         self.model_listeners[1] = try model.on_did_remove_visible_view_descriptors.listenSignal(self, onModelVisibilityChanged);
@@ -175,13 +175,67 @@ pub const ViewPaneContainer = struct {
         self.setVisible(false);
         for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         self.on_title_area_update.deinit();
-        self.allocator.free(self.visibility);
+        self.visibility.deinit();
+        self.panes.deinit();
         for (self.headers.items) |*header| header.deinit();
         self.headers.deinit();
         self.sections.deinit();
         self.sashes.deinit(self.allocator);
         self.body_rows.deinit(self.allocator);
         self.* = undefined;
+    }
+
+    /// Upstream ViewPaneContainer.addPanes/removePanes: runtime extension
+    /// contributions mount through the same header and visibility pipeline.
+    /// The descriptor must already be registered with the container model.
+    pub fn addPane(self: *ViewPaneContainer, pane: Pane) !void {
+        if (self.paneIndex(pane.id) != null) return error.AlreadyRegistered;
+        try self.panes.ensureUnusedCapacity(1);
+        try self.visibility.ensureUnusedCapacity(1);
+        try self.headers.ensureUnusedCapacity(1);
+        self.panes.appendAssumeCapacity(pane);
+        self.visibility.appendAssumeCapacity(.{});
+        self.headers.appendAssumeCapacity(view_pane.Header.init(self.allocator, pane.title));
+        // If the model's visibility event preceded the factory mount, deliver
+        // the pane's initial state now rather than waiting for layout.
+        if (self.focused_body != null and idEquals(self.focused_body, pane.id)) {
+            if (pane.set_focused) |callback| callback(pane.context, true);
+        }
+        self.updateBodyVisibility();
+        self.updateTitleArea();
+    }
+
+    /// The caller deregisters the descriptor before releasing the pane owner.
+    /// Drop all retained interaction references synchronously.
+    pub fn removePane(self: *ViewPaneContainer, id: []const u8) void {
+        const index = self.paneIndex(id) orelse return;
+        const pane = self.panes.items[index];
+        const previous = self.visibility.items[index];
+        if (previous.body) if (pane.set_body_visible) |callback| callback(pane.context, false);
+        if (previous.view) if (pane.set_visible) |callback| callback(pane.context, false);
+        if (idEquals(self.focused_body, id)) {
+            if (pane.set_focused) |callback| callback(pane.context, false);
+            self.focused_body = null;
+        }
+        if (idEquals(self.active_id, id)) self.active_id = null;
+        if (idEquals(self.focused_header, id)) self.focused_header = null;
+        if (idEquals(self.hovered_pane, id)) self.hovered_pane = null;
+        self.focused_action = null;
+        self.header_press = null;
+        self.dragging_header = false;
+        self.drop_target = null;
+        self.drop_activity = null;
+        self.sash_hovered = null;
+        self.sash_dragging = null;
+        self.last_sash_click = null;
+        self.sections.clearRetainingCapacity();
+        self.sashes.clearRetainingCapacity();
+        self.body_rows.clearRetainingCapacity();
+        _ = self.panes.orderedRemove(index);
+        _ = self.visibility.orderedRemove(index);
+        var header = self.headers.orderedRemove(index);
+        header.deinit();
+        self.onModelVisibilityChanged() catch {};
     }
 
     /// ViewPane.onDidChangeBodyVisibility: an expanded view is visible only
@@ -223,11 +277,11 @@ pub const ViewPaneContainer = struct {
             if (view.in_container and view.available and view.visible) count += 1;
         }
         const merged = count == 1 and self.merge_view_with_container_when_single_view;
-        for (self.panes, 0..) |pane, index| {
+        for (self.panes.items, 0..) |pane, index| {
             const view_visible = self.visible and self.model.isVisible(pane.id);
             const body_visible = view_visible and (merged or !self.model.isCollapsed(pane.id));
-            const previous = self.visibility[index];
-            self.visibility[index] = .{ .view = view_visible, .body = body_visible };
+            const previous = self.visibility.items[index];
+            self.visibility.items[index] = .{ .view = view_visible, .body = body_visible };
             if (previous.view != view_visible) if (pane.set_visible) |callback| callback(pane.context, view_visible);
             if (previous.body != body_visible) if (pane.set_body_visible) |callback| callback(pane.context, body_visible);
         }
@@ -235,7 +289,7 @@ pub const ViewPaneContainer = struct {
 
     pub fn isBodyVisible(self: *const ViewPaneContainer, id: []const u8) bool {
         const index = self.paneIndex(id) orelse return false;
-        return self.visibility[index].body;
+        return self.visibility.items[index].body;
     }
 
     pub fn setFixedHeader(self: *ViewPaneContainer, header: Pane) void {
@@ -267,12 +321,12 @@ pub const ViewPaneContainer = struct {
         if (next == null and self.focused_body == null) return;
         if (next) |id| if (idEquals(self.focused_body, id)) return;
         if (self.focused_body) |id| if (self.paneIndex(id)) |index| {
-            const pane = self.panes[index];
+            const pane = self.panes.items[index];
             if (pane.set_focused) |callback| callback(pane.context, false);
         };
         self.focused_body = next;
         if (next) |id| if (self.paneIndex(id)) |index| {
-            const pane = self.panes[index];
+            const pane = self.panes.items[index];
             if (pane.set_focused) |callback| callback(pane.context, true);
         };
     }
@@ -476,7 +530,7 @@ pub const ViewPaneContainer = struct {
         if (self.fixed_header) |header| if (self.fixed_header_rect.h > 0) try header.render_body(header.context, grid, self.fixed_header_rect, focused and self.fixed_header_focused);
         for (self.sections.items) |section| {
             const index = self.paneIndex(section.id) orelse continue;
-            const pane = self.panes[index];
+            const pane = self.panes.items[index];
             const pane_focused = focused and !self.fixed_header_focused and idEquals(self.active_id, section.id);
             const header_focused = focused and idEquals(self.focused_header, section.id);
             if (section.header_rect.h > 0) {
@@ -536,7 +590,7 @@ pub const ViewPaneContainer = struct {
     }
 
     fn paneIndex(self: *const ViewPaneContainer, id: []const u8) ?usize {
-        for (self.panes, 0..) |pane, index| {
+        for (self.panes.items, 0..) |pane, index| {
             if (std.mem.eql(u8, pane.id, id)) return index;
         }
         return null;
@@ -631,7 +685,7 @@ pub const ViewPaneContainer = struct {
         };
         const id = self.active_id orelse return false;
         const index = self.paneIndex(id) orelse return false;
-        const pane = self.panes[index];
+        const pane = self.panes.items[index];
         for (self.sections.items, 0..) |section, section_index| {
             if (!std.mem.eql(u8, section.id, id) or section.header_rect.h == 0) continue;
             if (!event.mods.alt and !event.mods.ctrl) {
@@ -822,7 +876,7 @@ pub const ViewPaneContainer = struct {
         };
         const index = self.paneIndex(id) orelse return false;
         if ((event.kind == .down or event.kind == .click) and event.button == .left) self.setActive(id);
-        const pane = self.panes[index];
+        const pane = self.panes.items[index];
         const rect = self.bodyRect(id) orelse return false;
         return pane.handle_mouse(pane.context, event, rect);
     }
@@ -859,7 +913,7 @@ pub const ViewPaneContainer = struct {
     /// merged with the container.
     pub fn appendSecondaryActions(self: *const ViewPaneContainer, id: []const u8, menu: *Menu, service: *MenuService, context: IContext) !void {
         const index = self.paneIndex(id) orelse return;
-        const pane = self.panes[index];
+        const pane = self.panes.items[index];
         if (pane.append_secondary_actions) |append| try append(pane.context, menu, service, context);
     }
 
@@ -868,7 +922,7 @@ pub const ViewPaneContainer = struct {
         defer self.allocator.free(visible);
         if (visible.len != 1 or !self.merge_view_with_container_when_single_view) return null;
         const index = self.paneIndex(visible[0].id) orelse return null;
-        const pane = self.panes[index];
+        const pane = self.panes.items[index];
         const actions = pane.title_actions(pane.context);
         // A container menu includes the merged pane secondary actions. Its
         // own overflow button replaces the pane overflow, not primary actions.
