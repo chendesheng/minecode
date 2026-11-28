@@ -1,8 +1,9 @@
 // Port of the process/shell launch portion of
 // src/vs/workbench/contrib/tasks/browser/terminalTaskSystem.ts.
 // Local processes use the same TerminalService launch configuration as native
-// extension terminals. Variable resolution, dependency graphs, problem matchers,
-// reuse policy and extension custom execution remain separate task-system work.
+// extension terminals. Variable resolution and the problem collector are
+// owned by the task configuration/service; dependency graphs and reuse
+// policy remain separate task-system work.
 const std = @import("std");
 const terminal_service = @import("../../terminal/browser/terminalService.zig");
 const terminal = @import("../../../../platform/terminal/common/terminal.zig");
