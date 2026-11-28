@@ -307,7 +307,7 @@ const GallerySource = struct {
             errdefer if (target) |platform| allocator.free(platform);
             const uuid = if (entry.extensionId) |value| try allocator.dupe(u8, value) else null;
             errdefer if (uuid) |value| allocator.free(value);
-            const bytes = try gallery.getAsset(allocator, io, selected.asset("Microsoft.VisualStudio.Services.VSIXPackage").?);
+            const bytes = try gallery.downloadPackage(allocator, io, selected.asset("Microsoft.VisualStudio.Services.VSIXPackage").?);
             return .{ .bytes = bytes, .version = version, .target_platform = target, .uuid = uuid };
         }
         return null;
@@ -323,17 +323,27 @@ const GallerySource = struct {
 };
 
 pub fn installFromGallery(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, service_url: []const u8, url: []const u8, identifier: []const u8, version: []const u8, prerelease: bool, pinned: bool, target_platform: ?[]const u8, uuid: ?[]const u8, verify_signature: bool, require_verified: bool) !void {
-    const bytes = try gallery.getAsset(allocator, io, url);
+    const bytes = try gallery.downloadPackage(allocator, io, url);
     defer allocator.free(bytes);
     var source: GallerySource = .{ .service_url = service_url, .require_verified = require_verified, .verify_signature = verify_signature };
-    try installWithOptions(allocator, io, location, system_location, bytes, identifier, version, .{ .context = &source, .resolve = GallerySource.resolve, .verify = GallerySource.verify }, prerelease, pinned, target_platform, uuid, true, require_verified);
+    // Keep gallery publication and verification identical for a pinned
+    // package source (for example the downloaded-package qualification).
+    try installGalleryPackageWithSource(allocator, io, location, system_location, bytes, identifier, version, .{ .context = &source, .resolve = GallerySource.resolve, .verify = GallerySource.verify }, prerelease, pinned, target_platform, uuid, require_verified);
+}
+
+/// The gallery transaction accepts a resolved package and a dependency
+/// source. Both the root and every resolved dependency are verified before
+/// publication using the source's verification callback.
+pub fn installGalleryPackageWithSource(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, bytes: []const u8, identifier: []const u8, version: []const u8, source: PackageSource, prerelease: bool, pinned: bool, target_platform: ?[]const u8, uuid: ?[]const u8, require_verified: bool) !void {
+    if (source.verify == null) return error.MissingGalleryVerifier;
+    try installWithOptions(allocator, io, location, system_location, bytes, identifier, version, source, prerelease, pinned, target_platform, uuid, true, require_verified);
 }
 
 /// Local installation through the workbench file-selection command. The
 /// selected VSIX itself chooses the exact version; the gallery is optional
 /// for resolving its dependency and pack manifests.
 pub fn installVSIXFile(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, service_url: []const u8, path: []const u8) !void {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024 * 1024 * 1024));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(gallery.max_vsix_bytes));
     defer allocator.free(bytes);
     var source: GallerySource = .{ .service_url = service_url };
     try installWithOptions(allocator, io, location, system_location, bytes, null, null, if (service_url.len > 0) .{ .context = &source, .resolve = GallerySource.resolve, .verify = GallerySource.verify } else null, false, true, null, null, false, false);

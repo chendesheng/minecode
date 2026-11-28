@@ -21,7 +21,7 @@ const IRequestContext = request_types.IRequestContext;
 const IRequestOptions = request_types.IRequestOptions;
 const VSBuffer = @import("../../../base/common/buffer.zig").VSBuffer;
 
-/// Hard cap for a buffered response body. Remote Markdown images are additionally
+/// Default cap for a buffered response body. Remote Markdown images are additionally
 /// capped by the media-preview decoder.
 pub const max_body_bytes: usize = 64 * 1024 * 1024;
 
@@ -199,7 +199,7 @@ pub const RequestService = struct {
 
         const body_bytes = if (response.request.method.responseHasBody()) blk: {
             const reader = response.reader(&.{});
-            const bytes = reader.allocRemaining(self.allocator, .limited(max_body_bytes)) catch |err| switch (err) {
+            const bytes = reader.allocRemaining(self.allocator, .limited(options.response_body_limit orelse max_body_bytes)) catch |err| switch (err) {
                 error.StreamTooLong => return error.BodyTooLarge,
                 error.OutOfMemory => return error.OutOfMemory,
                 error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
