@@ -361,6 +361,7 @@ through the workbench harness, not mock extensions or language servers.
 | Rust Analyzer | 0.3.3130 (locked platform VSIX) | Actual bundled native Rust Analyzer server with Rust/Cargo 1.99.1 publishes an i32/string mismatch and registers completion in a new Cargo library. |
 | Vue | 3.3.14 | Actual Vue extension with the pinned TypeScript language-features runtime reports a malformed single-file component template and registers completion. TypeScript plugin semantics, cross-file navigation and refactoring remain unverified; webview RPCs from its welcome UI are outside this scenario. |
 | Red Hat Java | 1.58.0 (platform VSIX) | Real bundled JDK 25.0.4.1 and JDT language server in standard mode recognize an unmanaged Java project, report a String/int type mismatch and register completion. The custom class-file editor, build integrations and companion extension workflows remain unverified. |
+| C# | 2.160.9-g01198ecc1f | Actual bundled Roslyn server, runtime-acquisition companion and .NET SDK 10.0.100 load a restored SDK project, report a string/int mismatch and register completion. The gallery harness includes normal built-in C# file associations; the workbench exposes upstream editor/file formatting defaults needed by Roslyn's configuration request. |
 | Haskell | 2.8.3 | Actual [HLS 2.14.0.0](https://github.com/haskell/haskell-language-server/releases/tag/2.14.0.0) with GHC 9.12.2 and a direct cradle reports an Int/String mismatch and registers completion. The language-haskell syntax pack is installed normally. |
 | Swift | 2.18.1 (locked stable fallback) | Actual [Swift 6.3.2 and SourceKit-LSP](https://forums.swift.org/t/announcing-swift-6-3-2/86698) publish a type mismatch, register completion and complete the extension's own `swift package describe`, `show-dependencies` and `resolve` CustomExecution tasks. Its required LLDB-DAP dependency 0.4.1 is installed and activated; interactive debugging remains excluded. |
 
@@ -413,7 +414,7 @@ registered action. The output/results panel, editor decorations, coverage and
 workspace persistence are not yet implemented.
 
 Local environment: Zig 0.17.0, Node 24.22.2, Python 3.14.7, Gleam 1.19.2,
-Elm 0.19.2 (npm elm@0.19.2-0), Clangd 21.1.0 (verified release archive), Go 1.25.5, gopls 0.20.0, Swift 6.3.2, Rust/Cargo 1.99.1, GHC 9.12.2 and HLS 2.14.0.0, macOS ARM64.
+Elm 0.19.2 (npm elm@0.19.2-0), Clangd 21.1.0 (verified release archive), Go 1.25.5, gopls 0.20.0, Swift 6.3.2, Rust/Cargo 1.99.1, GHC 9.12.2 and HLS 2.14.0.0, .NET SDK 10.0.100, macOS ARM64.
 The full three-OS toolchain and legitimate licensed-workflow provisioning is
 not yet established. The lock records license information, not license
 activation.

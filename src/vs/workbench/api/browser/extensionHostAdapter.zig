@@ -3010,12 +3010,23 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         const GalleryFixtureFile = struct { path: []const u8, contents: []const u8 };
+        const GalleryWorkspaceSetup = *const fn (Allocator, Io, []const u8) anyerror!void;
 
-        fn verifyGalleryWorkflow(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void) !void {
-            return verifyGalleryWorkflowWithPaths(id, file_name, code, expected_diagnostic, settings, policy, extra_files, additional_check, &.{});
+        fn runGalleryTool(a: Allocator, io: Io, workspace: []const u8, argv: []const []const u8) !void {
+            const result = try std.process.run(a, io, .{ .argv = argv, .cwd = .{ .path = workspace }, .stdout_limit = .limited(1024 * 1024), .stderr_limit = .limited(1024 * 1024), .timeout = .{ .duration = .{ .raw = .fromSeconds(180), .clock = .awake } } });
+            defer a.free(result.stdout);
+            defer a.free(result.stderr);
+            if (!result.term.success()) {
+                std.log.warn("Gallery tool {s} failed: {s}\n{s}", .{ argv[0], result.stdout, result.stderr });
+                return error.GalleryToolFailed;
+            }
         }
 
-        fn verifyGalleryWorkflowWithPaths(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void, other_extensions: []const Extensions.ExtensionPath) !void {
+        fn verifyGalleryWorkflow(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void) !void {
+            return verifyGalleryWorkflowWithPaths(id, file_name, code, expected_diagnostic, settings, policy, extra_files, additional_check, &.{}, null);
+        }
+
+        fn verifyGalleryWorkflowWithPaths(id: []const u8, file_name: []const u8, code: []const u8, expected_diagnostic: ?[]const u8, settings: []const u8, policy: manager.ProposalPolicy, extra_files: []const GalleryFixtureFile, additional_check: ?*const fn (*Extensions, *terminal_window_type) anyerror!void, other_extensions: []const Extensions.ExtensionPath, setup: ?GalleryWorkspaceSetup) !void {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -3050,10 +3061,16 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try tmp.dir.writeFile(io, .{ .sub_path = relative, .data = code });
             const file = try tmp.dir.realPathFileAlloc(io, relative, allocator);
             defer allocator.free(file);
+            if (setup) |prepare| try prepare(allocator, io, workspace);
             try tmp.dir.writeFile(io, .{ .sub_path = "profile/settings.json", .data = settings });
             const settings_path = try tmp.dir.realPathFileAlloc(io, "profile/settings.json", allocator);
             defer allocator.free(settings_path);
-            var catalog = try declarative_registry.scanDescriptions(allocator, io, inventory.all);
+            // The normal workbench also scans its installed built-in catalog
+            // (for example the C# language association is not in the Roslyn
+            // package). Executable host paths remain explicitly selected.
+            var declarative_inventory = try gallery_scanner.scanAllExtensions(allocator, io, "zig-out/share/minecode/extensions", location);
+            defer declarative_inventory.deinit(allocator);
+            var catalog = try declarative_registry.scanDescriptions(allocator, io, declarative_inventory.all);
             defer catalog.deinit();
             const tokenizer = @import("../../../editor/common/model/tokens/textMateTokenizer.zig");
             tokenizer.setGrammarCatalog(catalog.grammars);
@@ -3100,14 +3117,18 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     time_compat.sleepMillis(io, 10);
                 }
                 if (!signal.found) {
-                    std.log.warn("Gallery {s}: completion provider registered = {}", .{ id, workbench.language_features.?.completion_provider.has(model) });
+                    std.log.warn("Gallery {s}: language = {s}, completion provider registered = {}", .{ id, model.getLanguageId(), workbench.language_features.?.completion_provider.has(model) });
                     const actual = try markers.read(allocator, .{ .resource = resource });
                     defer allocator.free(actual);
                     for (actual) |marker| std.log.warn("Gallery {s} diagnostic: {s}", .{ id, marker.message });
                     for (host.services.output_service.channels.items) |channel| {
                         if (std.ascii.findIgnoreCase(channel.descriptor.id, id) == null) continue;
                         channel.model.update(.Append, null) catch continue;
-                        if (channel.model.content.len > 0) std.log.warn("Gallery {s} output ({s}): {s}", .{ id, channel.descriptor.id, channel.model.content[0..@min(channel.model.content.len, 16384)] });
+                        if (channel.model.content.len > 0) {
+                            const content = channel.model.content;
+                            std.log.warn("Gallery {s} output ({s}): {s}", .{ id, channel.descriptor.id, content[0..@min(content.len, 16384)] });
+                            if (content.len > 16384) std.log.warn("Gallery {s} output tail ({s}): {s}", .{ id, channel.descriptor.id, content[@max(16384, content.len -| 32768)..] });
+                        }
                     }
                 }
                 try std.testing.expect(signal.found);
@@ -3282,7 +3303,19 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer std.testing.allocator.free(typescript.path);
             try verifyGalleryWorkflowWithPaths("Vue.volar", "App.vue", "<template><div><span></div></template>\n<script setup lang=\"ts\">const answer = 42;</script>\n", "Element is missing end tag", "{}", .{}, &.{
                 .{ .path = "tsconfig.json", .contents = "{\"compilerOptions\":{\"strict\":true,\"jsx\":\"preserve\"},\"include\":[\"**/*.vue\"]}" },
-            }, null, &.{typescript});
+            }, null, &.{typescript}, null);
+        }
+
+        fn prepareCSharpWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "--ignore-failed-sources" });
+        }
+
+        test "Gallery workflow: C# extension publishes a real Roslyn type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "Probe.cs", "public class Probe { public static int Answer() => \"bad\"; }\n", "Cannot implicitly convert type 'string' to 'int'", "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
+                .{ .path = "Probe.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n" },
+                .{ .path = "global.json", .contents = "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}" },
+            }, null, &.{}, prepareCSharpWorkspace);
         }
 
         test "Gallery workflow: Java extension publishes a real JDT type diagnostic" {
