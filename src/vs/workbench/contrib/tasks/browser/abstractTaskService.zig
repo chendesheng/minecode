@@ -40,6 +40,7 @@ pub const AbstractTaskService = struct {
     on_did_state_change: Emitter(contracts.TaskEvent),
     active: std.StringHashMapUnmanaged(*ActiveTask) = .empty,
     next_handle: usize = 0,
+    execution_context: contracts.ExecutionContext = .{},
     pending: ?std.Io.Future(anyerror!void) = null,
     completion: Window.Task = .{},
 
@@ -136,6 +137,7 @@ pub const AbstractTaskService = struct {
 
     pub fn deinit(self: *@This()) void {
         self.cancelPending();
+        self.execution_context.deinit();
         if (self.quick_input.isVisible() and self.quick_input.handler_context == @as(*anyopaque, self)) self.quick_input.hide();
         if (self.commands.get(run_command)) |command| {
             if (command.context == @as(*anyopaque, @ptrCast(self))) self.commands.unregister(run_command);
@@ -151,7 +153,12 @@ pub const AbstractTaskService = struct {
     }
 
     pub fn interface(self: *@This()) contracts.ITaskService {
-        return .{ .context = self, .register_task_provider = registerTaskProvider, .create_task_id = createTaskId, .on_did_state_change = &self.on_did_state_change, .fetch_tasks = fetchTasks, .get_task = getTask, .run_task = runTask, .terminate = terminateTask };
+        return .{ .context = self, .register_supported_executions = registerSupportedExecutions, .register_task_provider = registerTaskProvider, .create_task_id = createTaskId, .on_did_state_change = &self.on_did_state_change, .fetch_tasks = fetchTasks, .get_task = getTask, .run_task = runTask, .terminate = terminateTask };
+    }
+
+    fn registerSupportedExecutions(context: *anyopaque, custom: ?bool, shell: ?bool, process: ?bool) void {
+        const self: *@This() = @ptrCast(@alignCast(context));
+        self.execution_context.register(custom, shell, process);
     }
 
     fn fetchTasks(context: *anyopaque, arena: Allocator, filter: Value) ![]const Value {

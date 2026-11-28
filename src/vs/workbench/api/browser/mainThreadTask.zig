@@ -183,9 +183,17 @@ pub const MainThreadTask = struct {
                 if (args.len < 2 or args[1] != .json or args[1].json != .string) return error.InvalidArguments;
                 try self.registerTaskProvider(handle, args[1].json.string);
             } else self.unregisterTaskProvider(handle);
-        } else if (!std.mem.eql(u8, method, "$registerTaskSystem") and !std.mem.eql(u8, method, "$registerSupportedExecutions")) {
+        } else if (std.mem.eql(u8, method, "$registerSupportedExecutions")) {
+            self.service.registerSupportedExecutions(optionalBool(args, 0), optionalBool(args, 1), optionalBool(args, 2));
+        } else if (!std.mem.eql(u8, method, "$registerTaskSystem")) {
             return .{ .err = .{ .name = "Unsupported", .message = method } };
         }
         return .empty;
     }
 };
+
+fn optionalBool(args: []const rpc.Arg, index: usize) ?bool {
+    if (index >= args.len) return null;
+    const value = args[index].jsonValue() orelse return null;
+    return if (value == .bool) value.bool else null;
+}

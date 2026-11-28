@@ -405,6 +405,7 @@ pub const Extensions = struct {
             .terminate_terminal = terminalDispose,
         });
         errdefer self.task_service.deinit();
+        try self.task_service.execution_context.bind((try services.context_keys(services.common.context)).interface());
         self.task_actor = .{ .allocator = allocator, .host = self.host, .window = services.window, .service = self.task_service.interface() };
         errdefer self.task_actor.deinit();
         try self.task_actor.attach();
