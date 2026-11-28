@@ -1752,7 +1752,12 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   preview only sets `img` sources and reserves rows. `ui` resolves the source
   (file, `data:` or `http(s)`), reads/fetches and decodes it on the window
   `ui.WindowIo` (blocking I/O goes to the worker, the completion resumes on the
-  window thread), caches it per document and uploads it lazily at paint. A
+  window thread), caches it per document and uploads it lazily at paint. Remote
+  responses additionally pass through a runtime-shared HTTP response cache in
+  `ui/src/net/http_cache.zig`, whose freshness/validation/store policy is ported
+  from WebKit's `CacheValidation`/`NetworkCache` (private in-memory LRU, no disk
+  tier); the host fetch now returns status and headers so the workbench request
+  service can stay the transport. A
   missing, failed or undecodable image (for example SVG, WebP, AVIF, ICO) keeps
   its alt text, as does any image when the terminal has no placeholder support.
   Remote images use the ported request service as the host fetch (30 s

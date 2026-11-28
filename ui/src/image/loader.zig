@@ -16,12 +16,16 @@
 //! `std.http` with no proxy or deadline, and a host can install `remote_fetch`
 //! (for example the workbench's ported `RequestService`, with its proxy
 //! settings and 30 s deadline) to keep platform policy at the platform
-//! boundary. File paths and `data:` URLs are handled here.
+//! boundary. Remote responses go through the runtime's HTTP cache
+//! (`net/http_cache.zig`): fresh responses are served with their `Age`, stale
+//! ones are revalidated with `If-None-Match`/`If-Modified-Since`, and a 304
+//! updates the stored headers. File paths and `data:` URLs are handled here.
 
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const decode = @import("decode.zig");
+const http_cache = @import("../net/http_cache.zig");
 const kitty = @import("../terminal/image.zig");
 const WindowIo = @import("../runtime/window_io.zig").WindowIo;
 
@@ -30,12 +34,12 @@ pub const Wake = struct {
     notify: *const fn (*anyopaque) void,
 };
 
-/// A host fetch for remote images. It runs on a worker thread (or inline when
-/// `std.Io` has no worker) and must return owned bytes.
-pub const Fetch = struct {
-    context: *anyopaque,
-    fetch: *const fn (context: *anyopaque, allocator: Allocator, url: []const u8) anyerror![]u8,
-};
+/// A remote transport for image sources, including status and headers so the
+/// HTTP cache can apply WebKit's store/reuse policy. It runs on a worker thread
+/// (or inline for a plain `std.Io`) and returns owned headers and body.
+pub const Fetch = http_cache.Fetch;
+pub const FetchRequest = http_cache.Request;
+pub const FetchResponse = http_cache.Response;
 
 pub const Status = enum { unknown, loading, ready, failed };
 
@@ -424,40 +428,82 @@ pub const Store = struct {
     fn readBytes(self: *Store, allocator: Allocator, key: []const u8, io: Io) ![]u8 {
         if (std.mem.startsWith(u8, key, "data:")) return decodeDataUrl(allocator, key);
         if (isRemote(key)) {
-            if (self.remote_fetch) |fetch| {
-                return WindowIo.workerCall(io, callFetch, .{ fetch, allocator, key });
+            const transport = self.remote_fetch orelse Fetch{ .context = self, .fetch = httpFetch };
+            const now_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
+            if (self.httpCache(io)) |cache| {
+                var response = try cache.fetch(allocator, io, transport, key, &.{}, now_ms);
+                defer response.deinit(allocator);
+                if (!(response.status >= 200 and response.status < 300)) return error.HttpStatus;
+                if (response.body.len == 0) return error.Empty;
+                if (response.body.len > decode.max_file_bytes) return error.ImageTooLarge;
+                return allocator.dupe(u8, response.body);
             }
-            // The fetch runs on the worker, so it must use the backing Io;
-            // `std.http` schedules its own async work and a WindowIo may only
-            // be used from the window thread.
-            return WindowIo.workerCall(io, httpFetch, .{ allocator, WindowIo.backingIo(io), key });
+            // No runtime, so no shared cache: still keep the blocking transport
+            // on the worker.
+            var response = try WindowIo.workerCall(io, callFetch, .{
+                transport,
+                allocator,
+                WindowIo.backingIo(io),
+                FetchRequest{ .url = key, .headers = &.{} },
+            });
+            defer response.deinit(allocator);
+            if (!(response.status >= 200 and response.status < 300)) return error.HttpStatus;
+            if (response.body.len == 0) return error.Empty;
+            if (response.body.len > decode.max_file_bytes) return error.ImageTooLarge;
+            return allocator.dupe(u8, response.body);
         }
         const file = try Io.Dir.cwd().readFileAlloc(io, key, allocator, .limited(decode.max_file_bytes));
         return file;
     }
 
-    fn callFetch(fetch: Fetch, allocator: Allocator, url: []const u8) anyerror![]u8 {
-        return fetch.fetch(fetch.context, allocator, url);
+    /// The HTTP cache is owned by the runtime so every store on that runtime
+    /// shares responses (all Markdown previews in a window, for example).
+    fn httpCache(self: *Store, io: Io) ?*http_cache.Cache {
+        const runtime = self.runtime orelse return null;
+        if (runtime.http_cache == null) {
+            runtime.http_cache = http_cache.Cache.init(runtime.allocator, http_cache.default_max_bytes, io) catch return null;
+        }
+        return runtime.http_cache;
     }
 
-    fn httpFetch(allocator: Allocator, io: Io, url: []const u8) anyerror![]u8 {
+    fn callFetch(fetch: Fetch, allocator: Allocator, io: Io, fetch_request: FetchRequest) anyerror!FetchResponse {
+        return fetch.fetch(fetch.context, allocator, io, fetch_request);
+    }
+
+    fn httpFetch(_: *anyopaque, allocator: Allocator, io: Io, fetch_request: FetchRequest) anyerror!FetchResponse {
         var client: std.http.Client = .{ .allocator = allocator, .io = io };
         defer client.deinit();
-        const uri = try std.Uri.parse(url);
+        const uri = try std.Uri.parse(fetch_request.url);
+        var extra: std.ArrayListUnmanaged(std.http.Header) = .empty;
+        defer extra.deinit(allocator);
+        for (fetch_request.headers) |header| {
+            try extra.append(allocator, .{ .name = header.name, .value = header.value });
+        }
         var req = try client.request(.GET, uri, .{
             .redirect_behavior = .init(3),
+            .extra_headers = extra.items,
             .headers = .{ .accept_encoding = .omit },
         });
         defer req.deinit();
         try req.sendBodiless();
         var redirect_buffer: [16 * 1024]u8 = undefined;
         var response = try req.receiveHead(&redirect_buffer);
-        if (response.head.status.class() != .success) return error.HttpStatus;
-        const reader = response.reader(&.{});
-        return reader.allocRemaining(allocator, .limited(decode.max_file_bytes)) catch |err| switch (err) {
-            error.StreamTooLong => error.ImageTooLarge,
-            error.OutOfMemory => error.OutOfMemory,
-            error.ReadFailed => response.bodyErr() orelse error.ReadFailed,
+        var headers = http_cache.HeaderList.init(allocator);
+        errdefer headers.deinit();
+        var iterator = response.head.iterateHeaders();
+        while (iterator.next()) |header| try headers.append(header.name, header.value);
+        const body = if (response.request.method.responseHasBody()) blk: {
+            const reader = response.reader(&.{});
+            break :blk reader.allocRemaining(allocator, .limited(decode.max_file_bytes)) catch |err| switch (err) {
+                error.StreamTooLong => return error.ImageTooLarge,
+                error.OutOfMemory => return error.OutOfMemory,
+                error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
+            };
+        } else try allocator.alloc(u8, 0);
+        return .{
+            .status = @intCast(@backingInt(response.head.status)),
+            .headers = headers,
+            .body = body,
         };
     }
 

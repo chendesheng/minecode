@@ -13,6 +13,7 @@ comptime {
     _ = @import("grapheme.zig");
     _ = @import("harness.zig");
     _ = @import("image.zig");
+    _ = @import("http_cache.zig");
     _ = @import("image_loader.zig");
     _ = @import("input.zig");
     _ = @import("inputbox.zig");
