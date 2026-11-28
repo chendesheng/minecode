@@ -356,6 +356,7 @@ through the workbench harness, not mock extensions or language servers.
 | Elm | 2.10.0 | Actual Elm 0.19.2 project (elm/core 1.0.5 and elm/json 1.1.3) reports an Int/String type mismatch and registers completion. Test controller/profile RPCs are still unsupported. |
 | Clangd | 0.6.0 | Actual [clangd 21.1.0](https://github.com/clangd/clangd/releases/tag/21.1.0) publishes an undeclared-identifier diagnostic and registers completion. All three contributed tree providers register; the real memory usage command makes its Explorer view available and the view focus action loads actual server memory data. |
 | Go | 0.58.0 | Actual Go 1.25.5 and [gopls 0.20.0](https://github.com/golang/tools/releases/tag/gopls/v0.20.0) report a string-to-int type mismatch and register completion in a fresh Go module. This scenario predates the native terminal actor; test-controller RPCs are still unsupported. |
+| Rust Analyzer | 0.3.3130 (locked platform VSIX) | Actual bundled native Rust Analyzer server with Rust/Cargo 1.99.1 publishes an i32/string mismatch and registers completion in a new Cargo library. |
 | Swift | 2.18.1 (locked stable fallback) | Actual [Swift 6.3.2 and SourceKit-LSP](https://forums.swift.org/t/announcing-swift-6-3-2/86698) publish a type mismatch, register completion and complete the extension's own `swift package describe`, `show-dependencies` and `resolve` CustomExecution tasks. Its required LLDB-DAP dependency 0.4.1 is installed and activated; interactive debugging remains excluded. |
 
 The real Node-host tests also identify unsupported bootstrap calls, including
@@ -398,7 +399,7 @@ package requires the pinned upstream native `node-pty` Node module as well as
 the workbench task contracts; both are present without altering its VSIX.
 
 Local environment: Zig 0.17.0, Node 24.22.2, Python 3.14.7, Gleam 1.19.2,
-Elm 0.19.2 (npm elm@0.19.2-0), Clangd 21.1.0 (verified release archive), Go 1.25.5, gopls 0.20.0, Swift 6.3.2, macOS ARM64.
+Elm 0.19.2 (npm elm@0.19.2-0), Clangd 21.1.0 (verified release archive), Go 1.25.5, gopls 0.20.0, Swift 6.3.2, Rust/Cargo 1.99.1, macOS ARM64.
 The full three-OS toolchain and legitimate licensed-workflow provisioning is
 not yet established. The lock records license information, not license
 activation.
@@ -444,7 +445,7 @@ workflow above. Exact versions and assets are in the lock.
 | `Vue.volar` | Pending | Install passed; workflow pending | Pending |
 | `esbenp.prettier-vscode` | Pending | Install + scenario passed; full pending | Pending |
 | `redhat.vscode-yaml` | Pending | Install + scenario passed; full pending | Pending |
-| `rust-lang.rust-analyzer` | Pending | Install passed; workflow pending | Pending |
+| `rust-lang.rust-analyzer` | Pending | Install + scenario passed; full pending | Pending |
 | `muhammad-sammy.csharp` | Pending | Install passed; workflow pending | Pending |
 | `haskell.haskell` | Pending | Install passed; workflow pending | Pending |
 | `swiftlang.swift-vscode` | Pending | Install + scenario passed; full pending | Pending |
