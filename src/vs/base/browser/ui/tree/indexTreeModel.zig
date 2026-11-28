@@ -208,7 +208,9 @@ pub fn IndexTreeModel(comptime T: type) type {
                 if (removed_by_id.fetchRemove(id)) |entry| {
                     const node = entry.value;
                     used.put(node, {}) catch {};
-                    node.element = element.element;
+                    // Like upstream smart splice, a matched identity retains
+                    // its original element. The owner map is keyed by that
+                    // element, not the diff ID.
                     node.collapsible = element.collapsible or element.children.len > 0;
                     if (depth > 0) try self.mergeChildrenSmart(node, element.children, provider, depth - 1, options);
                     try next.append(node);
@@ -246,7 +248,6 @@ pub fn IndexTreeModel(comptime T: type) type {
                 const id = provider.get_id(provider.context, element.element);
                 if (by_id.fetchRemove(id)) |entry| {
                     const child_node = entry.value;
-                    child_node.element = element.element;
                     child_node.collapsible = element.collapsible or element.children.len > 0;
                     if (depth > 0) try self.mergeChildrenSmart(child_node, element.children, provider, depth - 1, options);
                     try next.append(child_node);

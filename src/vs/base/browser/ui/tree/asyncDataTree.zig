@@ -137,6 +137,7 @@ fn AsyncNode(comptime T: type) type {
         request: ?Pending(T) = null,
         event_request: ?IDisposable = null,
         event_owner: ?*anyopaque = null,
+        refresh_recursive: bool = false,
         slow: bool = false,
         /// Default collapse state for a newly created wrapper. Preserve the
         /// existing tree state after the node has been rendered once.
@@ -362,7 +363,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                     node.request = null;
                     node.pending = false;
                     _ = self.pending.swapRemove(index);
-                    self.applyResult(node, result);
+                    self.applyResult(node, result, node.refresh_recursive);
                     changed = true;
                 } else {
                     index += 1;
@@ -371,14 +372,14 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             return changed;
         }
 
-        fn applyResult(self: *Self, node: *NodeType, result: Result(T)) void {
+        fn applyResult(self: *Self, node: *NodeType, result: Result(T), recursive: bool) void {
             switch (result) {
                 .items => |items| {
-                    self.setNodeChildren(node, items, false) catch {};
+                    self.setNodeChildren(node, items, recursive) catch |err| std.log.warn("Async tree child update failed: {s}", .{@errorName(err)});
                 },
                 .owned => |items| {
                     defer self.allocator.free(items);
-                    self.setNodeChildren(node, items, false) catch {};
+                    self.setNodeChildren(node, items, recursive) catch |err| std.log.warn("Async tree child update failed: {s}", .{@errorName(err)});
                 },
                 .err => {
                     node.stale = false;
@@ -452,6 +453,16 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 }
             } else {
                 self.tree.setSelectionElement(null);
+            }
+        }
+
+        /// Reveal a loaded element without changing its selection.
+        pub fn revealElement(self: *Self, element: T) void {
+            for (0..self.count()) |index| {
+                if (self.renderedItem(index) == element) {
+                    self.tree.view.widget.view.revealAt(index, 0);
+                    return;
+                }
             }
         }
 
@@ -572,6 +583,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             else
                 .{ .item = node.element.? };
             const children = self.data_source.get_children(self.data_source.context, source_element);
+            node.refresh_recursive = recursive;
             switch (children) {
                 .items => |items| {
                     node.pending = false;
@@ -612,7 +624,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 _ = self.pending.swapRemove(index);
                 break;
             }
-            self.applyResult(node, result);
+            self.applyResult(node, result, node.refresh_recursive);
             if (self.on_change) |listener| listener.callback(listener.context);
         }
 
@@ -625,7 +637,8 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             }
 
             var next = std.array_list.Managed(*NodeType).init(self.allocator);
-            errdefer next.deinit();
+            var next_owned = true;
+            errdefer if (next_owned) next.deinit();
             var refresh = std.array_list.Managed(*NodeType).init(self.allocator);
             defer refresh.deinit();
 
@@ -673,6 +686,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             node.children.clearRetainingCapacity();
             node.children.deinit();
             node.children = next;
+            next_owned = false;
             node.stale = false;
             node.loaded = true;
             node.pending = false;
