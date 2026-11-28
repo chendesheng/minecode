@@ -3298,6 +3298,95 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, null);
         }
 
+        fn prepareComposerWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
+            const source = std.c.getenv("MINECODE_GALLERY_COMPOSER_PHAR") orelse return error.MissingComposerPhar;
+            const bytes = try std.Io.Dir.cwd().readFileAlloc(io, std.mem.span(source), a, .limited(8 * 1024 * 1024));
+            defer a.free(bytes);
+            const expected = "04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec";
+            var digest: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+            const hash = std.fmt.bytesToHex(digest, .lower);
+            try std.testing.expectEqualStrings(expected, &hash);
+            var dir = try std.Io.Dir.cwd().openDir(io, workspace, .{});
+            defer dir.close(io);
+            try dir.writeFile(io, .{ .sub_path = "composer.phar", .data = bytes });
+        }
+
+        fn driveGalleryTerminal(wb: *terminal_window_type) !void {
+            if (comptime @import("builtin").os.tag != .windows) if (wb.terminal_service) |service| {
+                if (service.active()) |instance| {
+                    _ = try instance.feedOutput();
+                    instance.flushInput();
+                    if (instance.waitForExit(0)) {
+                        instance.onProcessExit();
+                        try wb.disposeExitedTerminal(instance);
+                    }
+                }
+            };
+        }
+
+        fn waitForGalleryFile(host: *Extensions, wb: *terminal_window_type, path: []const u8) !void {
+            const io = std.testing.io;
+            const deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try driveGalleryTerminal(wb);
+                if (std.Io.Dir.cwd().access(io, path, .{})) |_| {
+                    if (host.task_service.active.count() == 0) return;
+                } else |_| {}
+                time_compat.sleepMillis(io, 10);
+            }
+            for (host.services.output_service.channels.items) |channel| {
+                if (std.ascii.findIgnoreCase(channel.descriptor.id, "composer") == null) continue;
+                channel.model.update(.Append, null) catch continue;
+                if (channel.model.content.len > 0) std.log.warn("Composer output ({s}): {s}", .{ channel.descriptor.id, channel.model.content[0..@min(channel.model.content.len, 16384)] });
+            }
+            return error.GalleryTaskDidNotProduceFile;
+        }
+
+        fn verifyComposerTasks(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const a = std.testing.allocator;
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            const root = wb.workspaceFolderPath().?;
+            const autoload = try std.fs.path.join(scratch, &.{ root, "vendor", "autoload.php" });
+            const lock = try std.fs.path.join(scratch, &.{ root, "composer.lock" });
+            const script_output = try std.fs.path.join(scratch, &.{ root, "gallery-script.txt" });
+            const activation_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (time_compat.milliTimestamp(io) < activation_deadline and wb.commands.get("composer.install") == null) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(wb.commands.get("composer.install") != null);
+            try wb.commands.execute("composer.install");
+            try waitForGalleryFile(host, wb, autoload);
+            const lock_data = try std.Io.Dir.cwd().readFileAlloc(io, lock, scratch, .limited(1024 * 1024));
+            try std.testing.expect(std.mem.indexOf(u8, lock_data, "minecode/local-probe") != null);
+            try wb.commands.execute("composer.run-script");
+            const picker = wb.quick_access.inputService().pickerRef();
+            const pick_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (time_compat.milliTimestamp(io) < pick_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (picker.visible and picker.activeItem() != null) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(picker.visible);
+            try std.testing.expectEqualStrings("gallery-probe", picker.activeItem().?.label);
+            picker.accept();
+            try waitForGalleryFile(host, wb, script_output);
+            const output = try std.Io.Dir.cwd().readFileAlloc(io, script_output, scratch, .limited(4096));
+            try std.testing.expectEqualStrings("ok", output);
+        }
+
+        test "Gallery workflow: Composer installs a local dependency and runs a script" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflowWithPaths("devsense.composer-php-vscode", "composer.json", "{\"name\":\"minecode/gallery-probe\",\"version\":\"1.0.0\",\"repositories\":[{\"type\":\"path\",\"url\":\"packages/local\",\"options\":{\"symlink\":false}},{\"packagist.org\":false}],\"require\":{\"minecode/local-probe\":\"1.0.0\"},\"scripts\":{\"gallery-probe\":\"@php -r \\\"file_put_contents('gallery-script.txt', 'ok');\\\"\"}}", null, "{}", .{}, &.{
+                .{ .path = "packages/local/composer.json", .contents = "{\"name\":\"minecode/local-probe\",\"version\":\"1.0.0\"}" },
+            }, verifyComposerTasks, &.{}, prepareComposerWorkspace);
+        }
+
         test "Gallery workflow: Vue extension diagnoses malformed single-file components" {
             if (!build_options.e2e) return error.SkipZigTest;
             const typescript = try testLanguageExtension(std.testing.allocator, std.testing.io, "typescript-language-features");
