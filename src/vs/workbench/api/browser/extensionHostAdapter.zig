@@ -38,7 +38,6 @@ const diff_input_mod = @import("../../common/editor/diffEditorInput.zig");
 const MultiDiffEditorInput = @import("../../contrib/multiDiffEditor/browser/multiDiffEditorInput.zig").MultiDiffEditorInput;
 const Task = @import("../../../base/common/windowDispatch.zig").Task;
 const ModelLanguageChangedEvent = @import("../../../editor/common/textModelEvents.zig").ModelLanguageChangedEvent;
-const ViewEventHandler = @import("../../../editor/common/viewEventHandler.zig").ViewEventHandler;
 const GroupDirection = @import("../../services/editor/common/editorGroupsService.zig").GroupDirection;
 const statusbar = @import("../../services/statusbar/browser/statusbar.zig");
 const statusbar_part = @import("../../browser/parts/statusbar/statusbarPart.zig");
@@ -89,6 +88,7 @@ const ActiveDocument = struct {
     dispose_listener: usize,
     editor_dispose_listener: usize,
     editor_model_listener: usize,
+    selection_listener: usize,
     language_listener: usize,
     editor: *Editor,
     uri: []u8,
@@ -160,10 +160,7 @@ pub const Extensions = struct {
     models_task: Task = .{},
     rpc_task: Task = .{},
     models: documents_and_editors.ModelCollection,
-    active_selection_handler: ViewEventHandler,
-    selection_task: Task = .{},
     visible_ranges_task: Task = .{},
-    pending_selection_source: SelectionSource = .keyboard,
     /// The active editor whose scroll events are mirrored to the host.
     scroll_listener_editor: ?*Editor = null,
     inline_completions: @import("inlineCompletionSession.zig").Session = undefined,
@@ -311,7 +308,6 @@ pub const Extensions = struct {
             .on_did_change_extensions_status = StatusEmitter.init(allocator),
             .last_selections = std.array_list.Managed(Selection).init(allocator),
             .models = documents_and_editors.ModelCollection.init(allocator, .{ .context = self, .notify = notifyModelMirror }),
-            .active_selection_handler = ViewEventHandler.init(self, .{ .onCursorStateChanged = onActiveSelection }),
         };
 
         self.workspace_save_all = .{ .allocator = allocator, .window = services.window, .editors = self.editor_service.interface() };
@@ -321,7 +317,6 @@ pub const Extensions = struct {
         errdefer self.rpc_task.schedule(null);
         self.models_task = .{ .queue = services.window, .context = self, .run = updateModels, .progress = true };
         self.tabs_task = .{ .queue = services.window, .context = self, .run = updateTabs, .progress = true };
-        self.selection_task = .{ .queue = services.window, .context = self, .run = updateSelection, .progress = true };
         self.visible_ranges_task = .{ .queue = services.window, .context = self, .run = updateVisibleRanges, .progress = true };
         const host_script = try std.fs.path.join(allocator, &.{ runtime_dir, "extensionHost.mjs" });
         defer allocator.free(host_script);
@@ -1785,7 +1780,6 @@ pub const Extensions = struct {
         self.move_group_listener = null;
         self.tabs_task.schedule(null);
         self.models_task.schedule(null);
-        self.selection_task.schedule(null);
         self.visible_ranges_task.schedule(null);
     }
     fn onActiveEditorChanged(_: ?*EditorInput, self: *Extensions) !void {
@@ -1846,16 +1840,11 @@ pub const Extensions = struct {
         self.syncTabs() catch {};
         return true;
     }
-    fn onActiveSelection(context: *anyopaque, _: *const view_events.ViewCursorStateChangedEvent) bool {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        self.pending_selection_source = self.selection_source;
-        self.selection_task.post();
-        return false;
-    }
-    fn updateSelection(context: *anyopaque, _: i64, _: bool) bool {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        self.syncSelectionFrom(self.pending_selection_source) catch {};
-        return true;
+    fn onActiveSelection(_: @import("../../../editor/common/cursorEvents.zig").ICursorSelectionChangedEvent, self: *Extensions) !void {
+        // MainThreadTextEditor subscribes to the editor's public model
+        // selection event, not the render/view event. Publish before any
+        // immediately following extension command reads activeTextEditor.
+        try self.syncSelectionFrom(self.selection_source);
     }
     fn updateVisibleRanges(context: *anyopaque, _: i64, _: bool) bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
@@ -2003,11 +1992,12 @@ pub const Extensions = struct {
         errdefer editor.on_will_dispose.unlisten(editor_dispose_listener);
         const editor_model_listener = try editor.on_will_change_model.listen(self, onActiveEditorWillChangeModel);
         errdefer editor.on_will_change_model.unlisten(editor_model_listener);
+        const selection_listener = try editor.on_did_change_cursor_selection.listen(self, onActiveSelection);
+        errdefer editor.on_did_change_cursor_selection.unlisten(selection_listener);
         const language_listener = try editor.model.listenDidChangeLanguage(self, onActiveLanguageChanged);
         errdefer editor.model.removeDidChangeLanguageListener(language_listener);
         try notifyModelMirror(self, .documents_and_editors, "$acceptDocumentsAndEditorsDelta", &.{.{ .json = delta }});
-        editor.addViewEventHandler(&self.active_selection_handler);
-        self.active = .{ .tab = tab, .dispose_listener = dispose_listener, .editor_dispose_listener = editor_dispose_listener, .editor_model_listener = editor_model_listener, .language_listener = language_listener, .editor = editor, .uri = uri, .language_id = language };
+        self.active = .{ .tab = tab, .dispose_listener = dispose_listener, .editor_dispose_listener = editor_dispose_listener, .editor_model_listener = editor_model_listener, .selection_listener = selection_listener, .language_listener = language_listener, .editor = editor, .uri = uri, .language_id = language };
         self.setScrollListener(editor);
         self.captureSelections(editor);
         self.activation_tracker.activateLanguage(self.host, editor.languageId());
@@ -2091,12 +2081,11 @@ pub const Extensions = struct {
     fn removeActiveDocument(self: *Extensions) !void {
         const active = self.active orelse return;
         self.active = null;
-        self.selection_task.schedule(null);
         self.visible_ranges_task.schedule(null);
         active.tab.unlistenWillDispose(active.dispose_listener);
         active.editor.on_will_dispose.unlisten(active.editor_dispose_listener);
         active.editor.on_will_change_model.unlisten(active.editor_model_listener);
-        active.editor.removeViewEventHandler(&self.active_selection_handler);
+        active.editor.on_did_change_cursor_selection.unlisten(active.selection_listener);
         active.editor.model.removeDidChangeLanguageListener(active.language_listener);
         self.setScrollListener(null);
 
@@ -2920,6 +2909,53 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         const gallery_service = @import("../../../platform/extensionManagement/common/extensionGalleryService.zig");
         const gallery_scanner = @import("../../../platform/extensionManagement/common/extensionsScannerService.zig");
         const declarative_registry = @import("../../services/extensions/common/extensionsRegistry.zig");
+
+        const ExtensionCommandProbe = struct {
+            allocator: Allocator,
+            done: bool = false,
+            failed: bool = false,
+            result: std.json.Value = .null,
+
+            fn ready(context: *anyopaque, reply: rpc.Reply) void {
+                const self: *@This() = @ptrCast(@alignCast(context));
+                self.done = true;
+                switch (reply) {
+                    .json => |value| self.result = rpc.cloneJsonValue(self.allocator, value) catch {
+                        self.failed = true;
+                        return;
+                    },
+                    .err => |err| {
+                        std.log.warn("Extension command failed: {s}: {s}", .{ err.name, err.message });
+                        self.failed = true;
+                    },
+                    else => {},
+                }
+            }
+
+            fn start(self: *@This(), host: *Extensions, wb: *terminal_window_type, command: []const u8) !u32 {
+                const io = std.testing.io;
+                const deadline = time_compat.milliTimestamp(io) + 60_000;
+                while (!host.commands_actor.?.registrations.contains(command) and time_compat.milliTimestamp(io) < deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+                try std.testing.expect(host.commands_actor.?.registrations.contains(command));
+                self.done = false;
+                self.failed = false;
+                self.result = .null;
+                return host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = self, .callback = ready });
+            }
+
+            fn wait(self: *@This(), wb: *terminal_window_type, timeout: i64) !void {
+                const io = std.testing.io;
+                const deadline = time_compat.milliTimestamp(io) + timeout;
+                while (!self.done and time_compat.milliTimestamp(io) < deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+                try std.testing.expect(self.done and !self.failed);
+            }
+        };
 
         fn installGalleryFixture(allocator: Allocator, io: Io, location: []const u8, id: []const u8) !void {
             var lock = try gallery_qualification.loadLock(allocator);
@@ -4229,6 +4265,99 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.references_view.pending_search == null);
         }
 
+        test "Extensions: public reference commands and workspace saveAll reach shared editor services" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const io = std.testing.io;
+            const a = std.testing.allocator;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "source.json", .data = "{\n}\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "target.json", .data = "é😀x\n" });
+            const source_path = try tmp.dir.realPathFileAlloc(io, "source.json", a);
+            defer a.free(source_path);
+            const target_path = try tmp.dir.realPathFileAlloc(io, "target.json", a);
+            defer a.free(target_path);
+            const profile = try tmp.dir.realPathFileAlloc(io, ".", a);
+            defer a.free(profile);
+            const window = try TestWindow.init(a, io, &.{ source_path, target_path }, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.enableLanguageFeatures();
+            try wb.openPath(source_path);
+            const source = wb.activeTab().?.editor;
+            try wb.openPath(target_path);
+            const target = wb.activeTab().?.editor;
+            try wb.openPath(source_path);
+            const host = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, profile, "host/dist");
+            defer host.deinit();
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            const source_uri = try std_uri.encodedResource(scratch, source.model.uri());
+            const target_uri = try std_uri.encodedResource(scratch, target.model.uri());
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!host.commands_actor.?.registrations.contains("fixture.executeReferences") and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(host.commands_actor.?.registrations.contains("fixture.executeReferences"));
+            var references: ExtensionCommandProbe = .{ .allocator = scratch };
+            const request = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.executeReferences" } }, .{ .json = .{ .string = source_uri } }, .{ .json = .{ .string = target_uri } } }, null, .{ .context = &references, .callback = ExtensionCommandProbe.ready });
+            defer if (!references.done) host.host.rpc.cancel(request);
+            try references.wait(wb, 5000);
+            try std.testing.expect(references.result == .array and references.result.array.items.len == 3);
+            const external_reference = references.result.array.items[2].object;
+            try std.testing.expectEqualStrings(target_uri, external_reference.get("uri").?.string);
+            try std.testing.expectEqual(@as(i64, 3), external_reference.get("start").?.integer);
+            const model = wb.symbol_navigation.pending_references orelse return error.ReferencePickerMissing;
+            const index = for (model.references, 0..) |reference, index| {
+                if (std.mem.endsWith(u8, reference.uri(), "/target.json")) break index;
+            } else return error.ReferenceTargetMissing;
+            const id = try std.fmt.allocPrint(scratch, "ref:{d}", .{index});
+            const picker = wb.quick_access.inputService().pickerRef();
+            for (picker.items.items, 0..) |item, item_index| if (item == .item and std.mem.eql(u8, item.item.id, id)) {
+                picker.setActiveIndex(item_index);
+                picker.accept();
+                break;
+            };
+            try std.testing.expectEqual(target, wb.activeTab().?.editor);
+            const selection = (try target.getModelSelections());
+            defer a.free(selection);
+            try std.testing.expectEqual(@as(usize, 7), selection[0].startColumn);
+            try std.testing.expectEqual(@as(usize, 8), selection[0].endColumn);
+            // Both dirty editors go through the real onWillSave participant.
+            var command: ExtensionCommandProbe = .{ .allocator = scratch };
+            const enable = try command.start(host, wb, "fixture.enableSaveParticipant");
+            defer if (!command.done) host.host.rpc.cancel(enable);
+            try command.wait(wb, 5000);
+            try target.setCursorPosition(Position.init(1, target.model.getLineMaxColumn(1)));
+            try target.insertText("!");
+            try wb.openPath(source_path);
+            try source.setCursorPosition(Position.init(1, 1));
+            try source.insertText(" ");
+            try std.testing.expect(source.isDirty() and target.isDirty());
+            const save = try command.start(host, wb, "fixture.saveAll");
+            defer if (!command.done) host.host.rpc.cancel(save);
+            try command.wait(wb, 10_000);
+            try std.testing.expect(command.result == .bool and command.result.bool);
+            try std.testing.expect(!source.isDirty() and !target.isDirty());
+            const source_bytes = try tmp.dir.readFileAlloc(io, "source.json", scratch, .limited(1024));
+            const target_bytes = try tmp.dir.readFileAlloc(io, "target.json", scratch, .limited(1024));
+            try std.testing.expectEqualStrings("  {\n}\n", source_bytes);
+            try std.testing.expectEqualStrings(" é😀x!\n", target_bytes);
+            for ([_]usize{ 2, 1 }) |line| {
+                try source.setCursorPosition(Position.init(line, 1));
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const selection_request = try command.start(host, wb, "fixture.activeSelection");
+                defer if (!command.done) host.host.rpc.cancel(selection_request);
+                try command.wait(wb, 5000);
+                try std.testing.expect(command.result == .object);
+                try std.testing.expectEqualStrings(source_uri, command.result.object.get("uri").?.string);
+                try std.testing.expectEqual(@as(usize, line), host.last_selections.items[0].endLineNumber);
+                try std.testing.expectEqual(@as(i64, @intCast(line - 1)), command.result.object.get("line").?.integer);
+            }
+        }
+
         test "Extensions: language feature registration reaches the workbench registries" {
             // The fixture registers definition/declaration/implementation/type
             // definition/reference providers so the bridge actions run without tsserver.
@@ -5483,16 +5612,16 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(extension_host.active.?.tab == second);
             try std.testing.expect(extension_host.tabs_task.at == null);
             try second.editor.setCursorPosition(Position.init(2, 1));
-            try std.testing.expect(extension_host.selection_task.at != null);
+            try std.testing.expectEqual(@as(usize, 2), extension_host.last_selections.items[0].endLineNumber);
             second.editor.emitCurrentViewState();
             try std.testing.expect(extension_host.visible_ranges_task.at != null);
             second.editor.model.setLanguage("plaintext");
             try std.testing.expectEqualStrings("plaintext", extension_host.active.?.language_id);
             for (0..256) |_| {
-                if (extension_host.tabs_task.at == null and extension_host.selection_task.at == null and extension_host.visible_ranges_task.at == null) break;
+                if (extension_host.tabs_task.at == null and extension_host.visible_ranges_task.at == null) break;
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
             }
-            try std.testing.expect(extension_host.tabs_task.at == null and extension_host.selection_task.at == null and extension_host.visible_ranges_task.at == null);
+            try std.testing.expect(extension_host.tabs_task.at == null and extension_host.visible_ranges_task.at == null);
             try std.testing.expectEqual(@as(usize, 2), extension_host.last_selections.items[0].endLineNumber);
             _ = try workbench.closeActive();
             try std.testing.expect(extension_host.active.?.tab == tab);
