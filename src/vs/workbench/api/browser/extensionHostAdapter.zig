@@ -370,7 +370,6 @@ pub const Extensions = struct {
         self.documents_actor = .init(allocator, services.text_model_service, services.window, .{
             .context = self,
             .synchronize = documentsSynchronizeHost,
-            .create = documentsCreateHost,
             .save = documentsSaveHost,
         });
         errdefer self.documents_actor.?.deinit();
@@ -1471,12 +1470,6 @@ pub const Extensions = struct {
         try self.models.addTrackedDocument(document);
     }
 
-    fn documentsCreateHost(context: *anyopaque, options: std.json.Value, arena: Allocator) anyerror!std.json.Value {
-        _ = options;
-        _ = context;
-        return manager.fileUri(arena, "/tmp/untitled");
-    }
-
     fn synchronizeSaveModel(context: *anyopaque, model: *TextModel) !bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
         try self.syncDocumentModels();
@@ -1559,7 +1552,17 @@ pub const Extensions = struct {
     fn textEditorShowDocumentHost(context: *anyopaque, uri: std.json.Value, options: std.json.Value) anyerror!?[]const u8 {
         const self: *Extensions = @ptrCast(@alignCast(context));
         const path = uriPath(uri) orelse return null;
-        self.services.common.open_path(self.services.common.context, path) catch {};
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const resource = try std.Uri.parse(try std_uri.encodedResourceFromJson(arena.allocator(), uri));
+        if (std.mem.eql(u8, resource.scheme, "file")) {
+            try self.services.common.open_path(self.services.common.context, path);
+        } else {
+            const reference = try self.services.text_model_service.acquireModelReference(resource);
+            const input = try TextResourceEditorInput.initFromReference(self.allocator, reference, std.fs.path.basename(path));
+            defer input.destroy();
+            try self.editor_service.interface().openTextResource(input, .active);
+        }
         if (self.editor_service.activeEditorPane()) |tab| applyShowDocumentSelection(tab.editor, options);
         self.syncActiveDocument() catch {};
         self.syncSelection() catch {};
