@@ -2829,8 +2829,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("const obj = { a: 1, b: \"é\" };\n", formatted.items);
         }
 
-        test "Gallery workflow: YAML extension publishes a real syntax diagnostic" {
-            if (!build_options.e2e) return error.SkipZigTest;
+        fn verifyGalleryDiagnostic(id: []const u8, file_name: []const u8, code: []const u8, settings: []const u8, policy: manager.ProposalPolicy) !void {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
@@ -2845,14 +2844,19 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer allocator.free(profile);
             const workspace = try tmp.dir.realPathFileAlloc(io, "workspace", allocator);
             defer allocator.free(workspace);
-            try installGalleryFixture(allocator, io, location, "redhat.vscode-yaml");
+            try installGalleryFixture(allocator, io, location, id);
             var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
             defer inventory.deinit(allocator);
-            const extension = inventory.find("redhat.vscode-yaml") orelse return error.MissingInstalledExtension;
-            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/example.yaml", .data = "name: [one, two\n" });
-            const file = try tmp.dir.realPathFileAlloc(io, "workspace/example.yaml", allocator);
+            const extension = inventory.find(id) orelse return error.MissingInstalledExtension;
+            const relative = try std.fs.path.join(allocator, &.{ "workspace", file_name });
+            defer allocator.free(relative);
+            try tmp.dir.writeFile(io, .{ .sub_path = relative, .data = code });
+            const file = try tmp.dir.realPathFileAlloc(io, relative, allocator);
             defer allocator.free(file);
-            const window = try TestWindow.init(allocator, io, &.{}, 100, 30);
+            try tmp.dir.writeFile(io, .{ .sub_path = "profile/settings.json", .data = settings });
+            const settings_path = try tmp.dir.realPathFileAlloc(io, "profile/settings.json", allocator);
+            defer allocator.free(settings_path);
+            const window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 30, .{ .initial_user_settings_paths = &.{settings_path} }, null);
             defer window.deinit();
             const workbench = window.workbench;
             try workbench.setWorkspaceFolders(&.{workspace});
@@ -2881,7 +2885,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var signal: DiagnosticEvent = .{ .allocator = allocator, .service = markers, .resource = resource };
             const listener = try markers.on_marker_changed.listen(&signal, DiagnosticEvent.changed);
             defer markers.on_marker_changed.unlisten(listener);
-            const host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = extension.location }}, profile, "host/dist");
+            const host = try Extensions.initWithProposalPolicy(allocator, io, workbench.extensionHostServices(), &.{.{ .path = extension.location }}, profile, "host/dist", policy);
             defer host.deinit();
             const deadline = time_compat.milliTimestamp(io) + 30_000;
             while (!signal.found and time_compat.milliTimestamp(io) < deadline) {
@@ -2890,6 +2894,19 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(signal.found);
             try std.testing.expect(workbench.language_features.?.completion_provider.has(model));
+        }
+
+        test "Gallery workflow: YAML extension publishes a real syntax diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryDiagnostic("redhat.vscode-yaml", "example.yaml", "name: [one, two\n", "{}", .{});
+        }
+
+        test "Gallery workflow: Pyrefly bundled server publishes a real Python type diagnostic" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            // The actual package requests an experimental hover API.
+            // Explicitly grant the declared known proposal for this fixture,
+            // but this test qualifies type diagnostics, not verbose hovers.
+            try verifyGalleryDiagnostic("meta.pyrefly", "example.py", "def f() -> int:\n    return 'bad'\n", "{\"pyrefly.pyreflyExecutable\":\"bundled\",\"python.pyrefly.typeCheckingMode\":\"strict\",\"python.pyrefly.displayTypeErrors\":\"force-on\"}", .{ .enabled_extensions = &.{"meta.pyrefly"} });
         }
 
         test "Extensions: acknowledged live delta activates added extension and protects active removal" {
