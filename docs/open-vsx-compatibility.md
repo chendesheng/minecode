@@ -367,6 +367,7 @@ through the workbench harness, not mock extensions or language servers.
 | Gradle | 3.18.0 | Actual extension activates and registers all four tree providers for a checksum-locked Gradle 8.14.3 wrapper project. The visible activity has a populated tree, the Tasks picker fetches the real provider tasks and executes the selected custom task, producing the expected output file. Daemon actions, arguments and cancellation remain unverified. |
 | Red Hat Java | 1.58.0 (platform VSIX) | Real bundled JDK 25.0.4.1 and JDT language server in standard mode recognize an unmanaged Java project, report a String/int type mismatch and register completion. The custom class-file editor, build integrations and companion extension workflows remain unverified. |
 | Java Dependency | 0.27.7 | The genuine Java Projects provider activates alongside JDT; its registered focus command opens a populated project tree in the unmanaged Java fixture. Build-tool-specific projects and contextual actions remain unverified. |
+| Java Test | 0.47.0 | The genuine JUnit 4.13.2 fixture is compiled using Maven, discovered through the Java Test controller and run from Testing Explorer using the installed Java Debug companion and non-debug DAP lifecycle. Its two real test methods report one pass and one failure. Debug UI and coverage are not included. |
 | Java Pack | 0.31.2 | Installs and enables all six genuine pack dependencies; JDT reports a String/int mismatch and registers completion, and the Java Projects companion populates its tree. Each remaining companion workflow is tracked separately. |
 | C# | 2.160.9-g01198ecc1f | Actual bundled Roslyn server, runtime-acquisition companion and .NET SDK 10.0.100 load a restored SDK project, report a string/int mismatch and register completion. The gallery harness includes normal built-in C# file associations; the workbench exposes upstream editor/file formatting defaults needed by Roslyn's configuration request. |
 | Haskell | 2.8.3 | Actual [HLS 2.14.0.0](https://github.com/haskell/haskell-language-server/releases/tag/2.14.0.0) with GHC 9.12.2 and a direct cradle reports an Int/String mismatch and registers completion. The language-haskell syntax pack is installed normally. |
@@ -374,8 +375,7 @@ through the workbench harness, not mock extensions or language servers.
 
 The real Node-host tests also identify unsupported bootstrap calls, including
 `MainThreadSearch.$registerTextSearchProvider`,
-`MainThreadDebugService.$registerDebugTypes` and telemetry
-notifications. Unexpected errors now reach the workbench log with their serialized message and stack. These are not silently treated as implemented requests. The
+telemetry notifications, and other still-unsupported contributions. Unexpected errors now reach the workbench log with their serialized message and stack. These are not silently treated as implemented requests. The
 new proposal policy validates the pinned proposal inventory and explicit
 product/launch grants for initial and delta descriptions. Proposal runtime
 contracts, full development-product policy parity, and the shared
