@@ -77,9 +77,23 @@ pub const TokenizationRegistry = struct {
         if (self._tokenizationSupports.fetchRemove(languageId)) |entry| {
             var support = entry.value;
             support.dispose();
+            // A caller may pass the registry's owned key. Keep it valid
+            // while the synchronous change listeners observe the removal.
+            self.handleChange(&[_][]const u8{entry.key});
             self.allocator.free(entry.key);
+        } else self.handleChange(&[_][]const u8{languageId});
+    }
+
+    /// Remove the cached supports owned by a feature before its registry
+    /// is disposed. Other registered tokenization providers remain intact.
+    pub fn unregisterMatching(self: *TokenizationRegistry, predicate: *const fn (ITokenizationSupport) bool) void {
+        while (true) {
+            var iterator = self._tokenizationSupports.iterator();
+            const language = while (iterator.next()) |entry| {
+                if (predicate(entry.value_ptr.*)) break entry.key_ptr.*;
+            } else break;
+            self.unregister(language);
         }
-        self.handleChange(&[_][]const u8{languageId});
     }
 
     pub fn get(self: *TokenizationRegistry, languageId: []const u8) ?ITokenizationSupport {

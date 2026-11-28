@@ -61,6 +61,10 @@ pub fn setGrammarCatalog(grammars: []const scopes.Grammar) void {
     // The caller binds a new catalog only after the old models and workers
     // are disposed. A registry caches grammars by scope, so retaining it
     // would also retain the previous profile's grammar implementations.
+    // The editor's process-wide language registry also caches the
+    // TextMateSupport wrappers. They borrow the grammar and must be
+    // unregistered before the old registry releases its compiled objects.
+    @import("../../tokenizationRegistry.zig").TokenizationRegistry.instance.unregisterMatching(isTextMate);
     if (registry) |active| active.dispose();
     registry = null;
     initialized = false;
@@ -721,14 +725,14 @@ test "textmate tokenizer: a new installed catalog replaces cached scope definiti
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "first.json", .data = "{\"scopeName\":\"source.catalog-fixture\",\"patterns\":[{\"match\":\"probe\",\"name\":\"meta.first.fixture\"}]}" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "second.json", .data = "{\"scopeName\":\"source.catalog-fixture\",\"patterns\":[{\"match\":\"probe\",\"name\":\"meta.second.fixture\"}]}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "first.json", .data = "{\"scopeName\":\"source.catalog-fixture\",\"patterns\":[{\"match\":\"probe\",\"name\":\"comment.line.catalog-first\"}]}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "second.json", .data = "{\"scopeName\":\"source.catalog-fixture\",\"patterns\":[{\"match\":\"probe\",\"name\":\"string.quoted.catalog-second\"}]}" });
     const first = try tmp.dir.realPathFileAlloc(io, "first.json", a);
     defer a.free(first);
     const second = try tmp.dir.realPathFileAlloc(io, "second.json", a);
     defer a.free(second);
     defer setGrammarCatalog(&.{});
-    for ([_][]const u8{ first, second }, [_][]const u8{ "meta.first.fixture", "meta.second.fixture" }) |path, expected| {
+    for ([_][]const u8{ first, second }, [_][]const u8{ "comment.line.catalog-first", "string.quoted.catalog-second" }) |path, expected| {
         const catalog = [_]scopes.Grammar{.{ .root = "", .language = "catalog-fixture", .scope = "source.catalog-fixture", .path = path, .location = path, .inject_to = &.{} }};
         setGrammarCatalog(&catalog);
         const support = (try create(a, io, "catalog-fixture")) orelse return error.NoSupport;
@@ -740,6 +744,15 @@ test "textmate tokenizer: a new installed catalog replaces cached scope definiti
             if (std.mem.eql(u8, scope, expected)) found = true;
         };
         try std.testing.expect(found);
+        {
+            const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
+            var model = try TestModel.init(a, "probe", "catalog-fixture");
+            defer model.deinit();
+            model.model.forceTokenization(1);
+            var tokens = try model.model.tokenization().getLineTokens(1);
+            defer tokens.deinit();
+            try std.testing.expectEqual(if (std.mem.startsWith(u8, expected, "comment")) StandardTokenType.Comment else StandardTokenType.String, tokens.getStandardTokenType(0));
+        }
         var worker = try WorkerRegistry.init(a);
         defer worker.deinit();
         const grammar = (try worker.loadGrammarForLanguage(io, "catalog-fixture", 1)) orelse return error.NoSupport;
