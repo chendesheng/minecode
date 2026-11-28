@@ -1080,7 +1080,7 @@ pub const Extensions = struct {
             const column = parameters[1].object.get("column") orelse return error.InvalidArguments;
             if (line != .integer or column != .integer or line.integer < 1 or column.integer < 1) return error.InvalidArguments;
             const provider = if (self.language_features_actor) |*actor| actor else return error.LanguageFeaturesUnavailable;
-            return provider.executeModelPositionCommand(command, resource, Position.init(@intCast(line.integer), @intCast(column.integer)), self.models.documentForResource(key), self.services.text_model_service, self.services.common.commands);
+            return provider.executeModelPositionCommand(command, resource, Position.init(@intCast(line.integer), @intCast(column.integer)), self.models.documentForResource(key), self.services.text_model_service, self.services.common.commands, self.services.window);
         };
         if (self.commands_actor) |*actor| return actor.invoke(method, args, arena);
         return .empty;
@@ -2692,6 +2692,34 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
             self.services.activate_index(self.services.common.context, 0) catch {};
             self.requestRender();
         }
+        return null;
+    }
+    if (std.mem.eql(u8, command, "editor.action.showReferences") or std.mem.eql(u8, command, "editor.action.peekLocations") or std.mem.eql(u8, command, "editor.action.goToLocations")) {
+        if (args.len < 3 or args[1] != .object or args[2] != .array) return error.InvalidArguments;
+        const resource = try std_uri.resourceKeyFromComponents(arena, try std_uri.componentsFromJson(args[0], arena));
+        const line = integerField(args[1].object, "lineNumber") orelse return error.InvalidArguments;
+        const column = integerField(args[1].object, "column") orelse return error.InvalidArguments;
+        if (line == 0 or column == 0) return error.InvalidArguments;
+        const LocationLink = @import("../../../editor/common/languages.zig").LocationLink;
+        const locations = try arena.alloc(LocationLink, args[2].array.items.len);
+        for (args[2].array.items, locations) |value, *target| {
+            if (value != .object) return error.InvalidArguments;
+            const uri = value.object.get("uri") orelse return error.InvalidArguments;
+            const range = rangeFromJson(value.object.get("range") orelse return error.InvalidArguments) orelse return error.InvalidArguments;
+            const selection = if (value.object.get("targetSelectionRange")) |dto| rangeFromJson(dto) orelse range else range;
+            target.* = .{ .uri = try std_uri.resourceKeyFromComponents(arena, try std_uri.componentsFromJson(uri, arena)), .range = range, .target_selection_range = selection, .range_utf16 = range, .target_selection_range_utf16 = selection };
+        }
+        const request: go_to_commands.GenericLocationsArgs = .{
+            .resource = resource,
+            .position = Position.init(line, column),
+            .locations = locations,
+            .multiple = if (args.len > 3 and args[3] == .string) if (std.mem.eql(u8, args[3].string, "goto")) .goto else if (std.mem.eql(u8, args[3].string, "gotoAndPeek")) .goto_and_peek else .peek else .peek,
+            .no_results_message = if (args.len > 4 and args[4] == .string) args[4].string else null,
+            .open_in_peek = args.len > 5 and args[5] == .bool and args[5].bool,
+        };
+        const registered = self.services.common.commands.get(command) orelse return error.CommandNotFound;
+        try registered.executeWithArgument(@import("../../../platform/commands/common/commands.zig").CommandArgument.from(go_to_commands.GenericLocationsArgs, &request));
+        self.requestRender();
         return null;
     }
     if (runLspCommand(self.services, command)) {

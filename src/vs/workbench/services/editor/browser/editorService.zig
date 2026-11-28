@@ -1476,6 +1476,7 @@ pub const EditorOpening = struct {
             try tab.ensureControllers();
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
             if (options.selection_model) |selection| try tab.editor.setSelection(selection);
+            if (options.selection_range_utf16) |selection| try revealUtf16Range(tab.editor, selection);
             if (!opened.is_new and !options.preserve_focus) tab.focusEditor();
         }
         try self.history.add(path);
@@ -1489,6 +1490,16 @@ pub const EditorOpening = struct {
         defer line.deinit();
         const column = @import("../../../api/common/positionConverter.zig").columnForUtf16Offset(line.items, position.column);
         try editor.setCursorPosition(.init(line_number, column));
+    }
+
+    pub fn revealUtf16Range(editor: *Editor, range: @import("../../../../editor/common/core/range.zig").Range) !void {
+        const Range = @import("../../../../editor/common/core/range.zig").Range;
+        const converter = @import("../../../api/common/positionConverter.zig");
+        const first = std.math.clamp(range.startLineNumber, 1, editor.model.getLineCount());
+        const last = std.math.clamp(range.endLineNumber, 1, editor.model.getLineCount());
+        const first_text = try editor.model.borrowLineContent(first);
+        const last_text = try editor.model.borrowLineContent(last);
+        try editor.setSelection(Range.init(first, converter.columnForUtf16Offset(first_text, range.startColumn), last, converter.columnForUtf16Offset(last_text, range.endColumn)));
     }
 
     pub fn openPathWithOptions(self: *EditorOpening, path: []const u8, options: OpenOptions) !void {
@@ -1682,7 +1693,7 @@ pub const EditorOpening = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const path = try resource_uri.path(request.resource, arena.allocator());
-        try self.requestOpenResourceUriWithOptions(request.resource, std.fs.path.basename(path), .{ .pinned = request.pinned, .force_text = true, .selection_model = request.selection, .on_text_editor_opened = request.on_opened });
+        try self.requestOpenResourceUriWithOptions(request.resource, std.fs.path.basename(path), .{ .pinned = request.pinned, .force_text = true, .selection_model = if (request.selection_utf16 == null) request.selection else null, .selection_range_utf16 = request.selection_utf16, .on_text_editor_opened = request.on_opened });
     }
 
     fn requestOpenResourceUriWithOptions(self: *EditorOpening, resource: std.Uri, label: []const u8, options: OpenOptions) !void {
@@ -1729,6 +1740,7 @@ pub const EditorOpening = struct {
         if (self.part.activeView()) |pane| if (pane.activeTab()) |tab| {
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
             if (options.selection_model) |selection| try tab.editor.setSelection(selection);
+            if (options.selection_range_utf16) |selection| try revealUtf16Range(tab.editor, selection);
             if (options.on_text_editor_opened) |callback| callback(tab.editor);
         };
     }

@@ -649,6 +649,9 @@ pub const Location = struct {
     /// surface yet.
     uri: []const u8,
     range: Range,
+    /// Extension-host coordinates are retained for public API results. The
+    /// destination may not have a loaded model when the provider responds.
+    range_utf16: ?Range = null,
 };
 
 pub const LocationLink = struct {
@@ -656,6 +659,9 @@ pub const LocationLink = struct {
     uri: []const u8,
     range: Range,
     target_selection_range: Range,
+    range_utf16: ?Range = null,
+    target_selection_range_utf16: ?Range = null,
+    is_location_link: bool = true,
 };
 
 pub const DefinitionProvider = struct {

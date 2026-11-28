@@ -236,6 +236,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, @import("../editor/contrib/codelens/browser/codelens.zig").execute_provider_action);
     try commands.registerAction(instantiation, @import("../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").execute_provider_action);
     for (@import("../editor/contrib/hover/browser/getHover.zig").execute_provider_actions) |action| try commands.registerAction(instantiation, action);
+    for (@import("../editor/contrib/gotoSymbol/browser/goToSymbol.zig").execute_provider_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, @import("../editor/contrib/codeAction/browser/codeAction.zig").execute_provider_action);
     for (@import("../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").navigation_actions) |action| try commands.registerEditorAction(instantiation, action);
 }
@@ -244,6 +245,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
 /// registered their own commands, preserving the terminal palette order.
 pub fn registerEditorNavigationActions(commands: *CommandRegistry, instantiation: *InstantiationService, navigation: *@import("../editor/contrib/gotoSymbol/browser/goToCommands.zig").SymbolNavigationActionHost, quick_access: *@import("contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig").GotoSymbolQuickAccessProvider) !void {
     for (navigation.actionDescriptors()) |action| try commands.registerEditorAction(instantiation, action);
+    for (navigation.genericActions()) |action| try commands.registerAction(instantiation, action);
     try commands.registerEditorAction(instantiation, quick_access.actionDescriptor());
     try commands.registerEditorAction(instantiation, hover_actions.show_or_focus_hover_action);
     try commands.registerEditorAction(instantiation, hover_actions.hide_hover_action);

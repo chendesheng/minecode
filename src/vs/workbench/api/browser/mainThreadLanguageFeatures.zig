@@ -203,21 +203,27 @@ const hover_model = @import("../../../editor/contrib/hover/browser/getHover.zig"
 const occurrence_model = @import("../../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig");
 const resolver = @import("../../../editor/common/services/resolverService.zig");
 
-pub const ModelPositionCommand = enum {
+const location_model = @import("../../../editor/contrib/gotoSymbol/browser/goToSymbol.zig");
+const Window = @import("../../../base/common/windowDispatch.zig");
+
+pub const ModelPositionCommand = union(enum) {
     document_highlights,
     hover,
     hover_recursive,
+    location: location_model.ProviderCommand,
 
     pub fn id(self: ModelPositionCommand) []const u8 {
         return switch (self) {
             .document_highlights => "_executeDocumentHighlights",
             .hover => "_executeHoverProvider",
             .hover_recursive => "_executeHoverProvider_recursive",
+            .location => |command| command.id(),
         };
     }
 
     pub fn fromId(command: []const u8) ?ModelPositionCommand {
-        for (std.enums.values(ModelPositionCommand)) |value| if (std.mem.eql(u8, command, value.id())) return value;
+        for ([_]ModelPositionCommand{ .document_highlights, .hover, .hover_recursive }) |value| if (std.mem.eql(u8, command, value.id())) return value;
+        if (location_model.ProviderCommand.fromId(command)) |value| return .{ .location = value };
         return null;
     }
 };
@@ -239,6 +245,11 @@ const ModelPositionCommandRequest = struct {
     reference: ?resolver.ModelReference = null,
     resolving: ?resolver.ModelReferenceRequest = null,
     pending: ?*occurrence_model.OccurrenceRequest = null,
+    window: *Window.Queue,
+    location_future: ?std.Io.Future(anyerror![]languages.LocationLink) = null,
+    location_source: ?cancellation.CancellationTokenSource = null,
+    location_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
+    location_done: Window.Task = .{},
     channel: ?*rpc.RpcProtocol = null,
     request_id: u32 = 0,
     starting: bool = false,
@@ -288,6 +299,7 @@ const ModelPositionCommandRequest = struct {
                 };
                 command.executeWithArgument(@import("../../../platform/commands/common/commands.zig").CommandArgument.from(occurrence_model.ExecuteDocumentHighlightsArgs, &args)) catch |err| self.fail(err);
             },
+            .location => |provider_command| self.startLocations(provider_command, model, position) catch |err| self.fail(err),
             .hover, .hover_recursive => {
                 const args: hover_model.ExecuteHoverProviderArgs = .{
                     .allocator = self.owner.allocator,
@@ -302,6 +314,66 @@ const ModelPositionCommandRequest = struct {
         }
         self.starting = false;
         if (self.finished) self.dispose();
+    }
+
+    fn cancelLocations(_: usize, self: *ModelPositionCommandRequest) !void {
+        if (self.location_source) |*source| source.cancel();
+    }
+
+    fn startLocations(self: *ModelPositionCommandRequest, command: location_model.ProviderCommand, model: *TextModel, position: Position) !void {
+        self.location_source = try .init(self.owner.allocator);
+        self.location_listener = try command.registryChanged(self.owner.features).listenDisposable(self, cancelLocations);
+        self.location_future = try self.window.io.concurrent(collectLocations, .{ self, model, position });
+    }
+
+    fn collectLocations(self: *ModelPositionCommandRequest, model: *TextModel, position: Position) anyerror![]languages.LocationLink {
+        defer self.location_done.post();
+        var result: []languages.LocationLink = &.{};
+        const arguments: location_model.ExecuteLocationProviderArgs = .{
+            .allocator = self.arena.allocator(),
+            .features = self.owner.features,
+            .model = model,
+            .position = position,
+            .token = try self.location_source.?.token(),
+            .result = &result,
+        };
+        const command = self.commands.get(self.command.id()) orelse return error.CommandNotFound;
+        try command.executeWithArgument(@import("../../../platform/commands/common/commands.zig").CommandArgument.from(location_model.ExecuteLocationProviderArgs, &arguments));
+        try arguments.token.throwIfCancellationRequested();
+        return result;
+    }
+
+    fn locationCompleted(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *ModelPositionCommandRequest = @ptrCast(@alignCast(context));
+        var future = self.location_future orelse return false;
+        self.location_future = null;
+        const links = future.await(self.window.io) catch |err| {
+            self.fail(err);
+            return false;
+        };
+        const result = self.locationResult(links) catch |err| {
+            self.fail(err);
+            return false;
+        };
+        self.reply(.{ .json = result });
+        return true;
+    }
+
+    fn locationResult(self: *ModelPositionCommandRequest, links: []const languages.LocationLink) !std.json.Value {
+        const a = self.arena.allocator();
+        const model = self.currentModel();
+        var locations = std.json.Array.init(a);
+        for (links) |link| {
+            var dto: std.json.ObjectMap = .empty;
+            try dto.put(a, "uri", try std_uri.jsonComponents(a, try std.Uri.parse(link.uri)));
+            try dto.put(a, "range", if (link.range_utf16) |range| try locationRangeJson(a, range) else try rangeJson(a, model, link.range));
+            if (!self.command.location.referencesOnly() and link.is_location_link) {
+                try dto.put(a, "targetSelectionRange", if (link.target_selection_range_utf16) |range| try locationRangeJson(a, range) else try rangeJson(a, model, link.target_selection_range));
+                if (link.origin_selection_range) |range| try dto.put(a, "originSelectionRange", try rangeJson(a, model, range));
+            }
+            try locations.append(.{ .object = dto });
+        }
+        return .{ .array = locations };
     }
 
     fn hoverResult(context: *anyopaque, result: hover_model.HoverProviderResult) void {
@@ -373,6 +445,11 @@ const ModelPositionCommandRequest = struct {
         if (self.resolving) |request| request.cancel();
         if (self.pending) |request| request.cancel();
         if (self.pending_hover) |request| request.dispose();
+        if (self.location_listener) |listener| listener.dispose();
+        if (self.location_source) |*source| source.cancel();
+        if (self.location_future) |*future| _ = future.cancel(self.window.io) catch &.{};
+        if (self.location_source) |*source| source.deinit();
+        self.location_done.schedule(null);
         self.arena.deinit();
         if (self.reference) |*reference| reference.dispose();
         if (self.document) |document| document.release();
@@ -661,14 +738,15 @@ pub const MainThreadLanguageFeatures = struct {
         return .{ .deferred = .{ .context = request, .start = CodeActionCommandRequest.start } };
     }
 
-    pub fn executeModelPositionCommand(self: *MainThreadLanguageFeatures, command: ModelPositionCommand, resource: std.Uri, position: Position, document: ?*EditorDocument, resolver_service: resolver.ITextModelService, commands: *CommandRegistry) !rpc.HandlerReply {
+    pub fn executeModelPositionCommand(self: *MainThreadLanguageFeatures, command: ModelPositionCommand, resource: std.Uri, position: Position, document: ?*EditorDocument, resolver_service: resolver.ITextModelService, commands: *CommandRegistry, window: *Window.Queue) !rpc.HandlerReply {
         const request = try self.allocator.create(ModelPositionCommandRequest);
         errdefer self.allocator.destroy(request);
         const resource_string = try std_uri.encodedResource(self.allocator, resource);
         errdefer self.allocator.free(resource_string);
         if (document) |loaded| loaded.retain();
         errdefer if (document) |loaded| loaded.release();
-        request.* = .{ .owner = self, .commands = commands, .command = command, .arena = .init(self.allocator), .hover_items = undefined, .resolver_service = resolver_service, .resource_string = resource_string, .input_position = position, .document = document };
+        request.* = .{ .owner = self, .commands = commands, .command = command, .arena = .init(self.allocator), .hover_items = undefined, .resolver_service = resolver_service, .resource_string = resource_string, .input_position = position, .document = document, .window = window };
+        request.location_done = .{ .queue = window, .context = request, .run = ModelPositionCommandRequest.locationCompleted };
         errdefer request.arena.deinit();
         request.hover_items = .init(request.arena.allocator());
         try self.model_position_commands.append(self.allocator, request);
@@ -1480,6 +1558,9 @@ pub const MainThreadLanguageFeatures = struct {
                 .uri = try resourceKeyFromComponentsJson(allocator, uri_value),
                 .range = range,
                 .target_selection_range = if (object.get("targetSelectionRange")) |value| rangeFromJson(model, value) orelse range else range,
+                .range_utf16 = rawRangeFromJson(range_value),
+                .target_selection_range_utf16 = if (object.get("targetSelectionRange")) |value| rawRangeFromJson(value) else rawRangeFromJson(range_value),
+                .is_location_link = object.contains("targetSelectionRange") or object.contains("originSelectionRange"),
             });
         }
         return result.toOwnedSlice();
@@ -1510,6 +1591,7 @@ pub const MainThreadLanguageFeatures = struct {
             try result.append(.{
                 .uri = try resourceKeyFromComponentsJson(allocator, uri_value),
                 .range = range,
+                .range_utf16 = rawRangeFromJson(range_value),
             });
         }
         return result.toOwnedSlice();
@@ -2180,6 +2262,21 @@ fn rangeJson(arena: Allocator, model: *TextModel, range: Range) !std.json.Value 
     try object.put(arena, "endLineNumber", .{ .integer = @intCast(range.endLineNumber) });
     try object.put(arena, "endColumn", .{ .integer = @intCast(utf16ColumnForModel(model, range.endLineNumber, range.endColumn)) });
     return .{ .object = object };
+}
+
+fn locationRangeJson(arena: Allocator, range: Range) !std.json.Value {
+    var object: std.json.ObjectMap = .empty;
+    try object.put(arena, "startLineNumber", .{ .integer = @intCast(range.startLineNumber) });
+    try object.put(arena, "startColumn", .{ .integer = @intCast(range.startColumn) });
+    try object.put(arena, "endLineNumber", .{ .integer = @intCast(range.endLineNumber) });
+    try object.put(arena, "endColumn", .{ .integer = @intCast(range.endColumn) });
+    return .{ .object = object };
+}
+
+fn rawRangeFromJson(value: std.json.Value) ?Range {
+    if (value != .object) return null;
+    const object = value.object;
+    return Range.init(intField(object, "startLineNumber") orelse return null, intField(object, "startColumn") orelse return null, intField(object, "endLineNumber") orelse return null, intField(object, "endColumn") orelse return null);
 }
 
 pub fn rangeFromJson(model: *TextModel, value: std.json.Value) ?Range {
