@@ -11,4 +11,38 @@ exports.activate = async function (context) {
         },
         resolveTask() {}
     }));
+    context.subscriptions.push(vscode.commands.registerCommand('fixture.task.execute', async () => {
+        const found = await vscode.tasks.fetchTasks({ type: 'fixture' });
+        if (!found.some(task => task.name === 'Fixture task')) return false;
+        const windows = process.platform === 'win32';
+        const shell = windows ? (process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe') : '/bin/sh';
+        const args = windows ? ['/d', '/c', 'echo fixture-task & exit /b 7'] : ['-c', 'printf "fixture-task\\n"; exit 7'];
+        const task = new vscode.Task({ type: 'fixture-run' }, vscode.TaskScope.Workspace, 'Actual native task', 'fixture',
+            new vscode.ProcessExecution(shell, args));
+        const events = [];
+        const subscriptions = [];
+        try {
+            const ended = new Promise(resolve => {
+                subscriptions.push(vscode.tasks.onDidStartTask(event => {
+                    if (event.execution.task.name === task.name) events.push('start');
+                }));
+                subscriptions.push(vscode.tasks.onDidStartTaskProcess(event => {
+                    if (event.execution.task.name === task.name && event.processId > 0) events.push('process-start');
+                }));
+                subscriptions.push(vscode.tasks.onDidEndTaskProcess(event => {
+                    if (event.execution.task.name === task.name && event.exitCode === 7) events.push('process-end');
+                }));
+                subscriptions.push(vscode.tasks.onDidEndTask(event => {
+                    if (event.execution.task.name === task.name) {
+                        events.push('end');
+                        resolve(events.join(',') === 'start,process-start,process-end,end');
+                    }
+                }));
+            });
+            await vscode.tasks.executeTask(task);
+            return await ended;
+        } finally {
+            subscriptions.forEach(disposable => disposable.dispose());
+        }
+    }));
 };

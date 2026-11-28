@@ -45,7 +45,7 @@ pub const Options = struct {
 /// Extension-owned shell launch config. Process/environment resolution stays
 /// with TerminalService, rather than launching a separate process from RPC.
 pub const LaunchConfig = struct {
-    ext_host_id: []const u8,
+    ext_host_id: ?[]const u8 = null,
     name: ?[]const u8 = null,
     shell: ?[]const u8 = null,
     args: ?[]const []const u8 = null,
