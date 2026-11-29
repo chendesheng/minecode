@@ -278,7 +278,10 @@ jobs:
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_python_toolchain.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' && steps.gallery_composer_toolchain.outcome == 'success' && steps.gallery_ruby_toolchain.outcome == 'success' && steps.gallery_maven_toolchain.outcome == 'success' && steps.gallery_gradle_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
-        run: zig build test-gallery-extensions --summary all
+        # The Zig maker reuses the environment from an earlier build when
+        # its cached configuration is reused. All the freshly provisioned
+        # toolchains (PATH, Composer PHAR, etc.) must reach the real tests.
+        run: zig build test-gallery-extensions --cache-poison=poisoned --summary all
       - name: Preserve extension-host logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
