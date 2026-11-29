@@ -126,7 +126,7 @@ fn AsyncNode(comptime T: type) type {
         element: ?T = null,
         parent: ?*Self = null,
         depth: usize = 0,
-        children: std.array_list.Managed(*Self),
+        children: std.ArrayList(*Self) = .empty,
         /// `IAsyncDataTreeNode.hasChildren`: the data source's cheap answer,
         /// not whether the children are loaded yet.
         has_children: bool = false,
@@ -217,6 +217,9 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             render: RenderRow,
         };
 
+        const children_bucket_count = 11;
+        const max_pooled_children = 256;
+
         allocator: std.mem.Allocator,
         user: []const u8,
         data_source: DataSource,
@@ -233,6 +236,9 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         input: ?TInput = null,
         pending: std.array_list.Managed(*NodeType),
         on_change: ?struct { context: *anyopaque, callback: *const fn (*anyopaque) void } = null,
+        node_pool: std.heap.MemoryPool(NodeType) = .empty,
+        children_pool: [children_bucket_count]std.ArrayList([]*NodeType) = @splat(.empty),
+        render_arena: std.heap.ArenaAllocator,
 
         pub fn init(
             allocator: std.mem.Allocator,
@@ -244,10 +250,10 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             const self = try allocator.create(Self);
             errdefer allocator.destroy(self);
 
-            const root = try allocator.create(NodeType);
-            errdefer allocator.destroy(root);
+            var node_pool: std.heap.MemoryPool(NodeType) = .empty;
+            errdefer node_pool.deinit(allocator);
+            const root = try node_pool.create(allocator);
             root.* = .{
-                .children = std.array_list.Managed(*NodeType).init(allocator),
                 .has_children = true,
                 .stale = false,
                 .collapsed = false,
@@ -278,19 +284,67 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 .nodes = std.AutoHashMap(T, *NodeType).init(allocator),
                 .root = root,
                 .pending = std.array_list.Managed(*NodeType).init(allocator),
+                .node_pool = node_pool,
+                .render_arena = std.heap.ArenaAllocator.init(allocator),
             };
             return self;
         }
 
         pub fn deinit(self: *Self) void {
             self.cancelAllRefreshPromises(true);
-            self.destroyChildren(self.root);
-            self.root.children.deinit();
+            self.freeLiveChildren(self.root);
+            for (&self.children_pool) |*bucket| {
+                for (bucket.items) |buf| self.allocator.free(buf);
+                bucket.deinit(self.allocator);
+            }
+            self.render_arena.deinit();
             self.nodes.deinit();
             self.pending.deinit();
             self.tree.deinit();
-            self.allocator.destroy(self.root);
+            self.node_pool.deinit(self.allocator);
             self.allocator.destroy(self);
+        }
+
+        fn freeLiveChildren(self: *Self, node: *NodeType) void {
+            for (node.children.items) |child| self.freeLiveChildren(child);
+            node.children.deinit(self.allocator);
+        }
+
+        fn bucketIndex(len: usize) usize {
+            if (len == 0) return 0;
+            return @min(std.math.log2_int(usize, len), children_bucket_count - 1);
+        }
+
+        fn allocChildren(self: *Self, count_needed: usize) !std.ArrayList(*NodeType) {
+            if (count_needed == 0) return .empty;
+            const b = bucketIndex(count_needed);
+            if (self.children_pool[b].items.len > 0) {
+                const last = self.children_pool[b].items[self.children_pool[b].items.len - 1];
+                if (last.len >= count_needed) {
+                    _ = self.children_pool[b].pop();
+                    return .initBuffer(last);
+                }
+            }
+            if (b + 1 < children_bucket_count and self.children_pool[b + 1].items.len > 0) {
+                return .initBuffer(self.children_pool[b + 1].pop().?);
+            }
+            return .initBuffer(try self.allocator.alloc(*NodeType, count_needed));
+        }
+
+        fn recycleChildren(self: *Self, children: *std.ArrayList(*NodeType)) void {
+            if (children.capacity == 0) return;
+            const buf = children.allocatedSlice();
+            children.* = .empty;
+            if (buf.len <= 1024) {
+                const b = bucketIndex(buf.len);
+                if (self.children_pool[b].items.len < max_pooled_children) {
+                    self.children_pool[b].append(self.allocator, buf) catch {
+                        self.allocator.free(buf);
+                    };
+                    return;
+                }
+            }
+            self.allocator.free(buf);
         }
 
         pub fn setCompressionDelegate(self: *Self, delegate: ?CompressionDelegate(T)) void {
@@ -525,17 +579,29 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         }
 
         pub fn expandTo(self: *Self, element: T) void {
-            var chain = std.array_list.Managed(*NodeType).init(self.allocator);
-            defer chain.deinit();
+            var stack_buf: [64]*NodeType = undefined;
+            var stack_len: usize = 0;
+            var heap_chain: std.ArrayList(*NodeType) = .empty;
+            defer heap_chain.deinit(self.allocator);
+
             var current = self.nodes.get(element) orelse return;
             while (current.parent) |parent| {
-                chain.append(current) catch return;
+                if (heap_chain.items.len == 0 and stack_len < stack_buf.len) {
+                    stack_buf[stack_len] = current;
+                    stack_len += 1;
+                } else {
+                    if (heap_chain.items.len == 0) {
+                        heap_chain.appendSlice(self.allocator, stack_buf[0..stack_len]) catch return;
+                    }
+                    heap_chain.append(self.allocator, current) catch return;
+                }
                 current = parent;
             }
-            var index = chain.items.len;
+            const chain = if (heap_chain.items.len > 0) heap_chain.items else stack_buf[0..stack_len];
+            var index = chain.len;
             while (index > 0) {
                 index -= 1;
-                const node = chain.items[index];
+                const node = chain[index];
                 if (node.element) |value| _ = self.expand(value, false);
             }
         }
@@ -628,23 +694,45 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             if (self.on_change) |listener| listener.callback(listener.context);
         }
 
+        fn appendRefresh(
+            self: *Self,
+            stack_buf: *[32]*NodeType,
+            stack_len: *usize,
+            heap: *std.ArrayList(*NodeType),
+            child: *NodeType,
+        ) !void {
+            if (heap.items.len == 0 and stack_len.* < stack_buf.len) {
+                stack_buf[stack_len.*] = child;
+                stack_len.* += 1;
+            } else {
+                if (heap.items.len == 0) {
+                    try heap.appendSlice(self.allocator, stack_buf[0..stack_len.*]);
+                }
+                try heap.append(self.allocator, child);
+            }
+        }
+
         fn setNodeChildren(self: *Self, node: *NodeType, items: []const T, recursive: bool) anyerror!void {
             self.cancelNodePending(node);
-            var candidates = std.AutoHashMap(T, *NodeType).init(self.allocator);
-            defer candidates.deinit();
-            for (node.children.items) |child| {
-                if (child.element) |value| candidates.put(value, child) catch {};
-            }
 
-            var next = std.array_list.Managed(*NodeType).init(self.allocator);
-            var next_owned = true;
-            errdefer if (next_owned) next.deinit();
-            var refresh = std.array_list.Managed(*NodeType).init(self.allocator);
-            defer refresh.deinit();
+            var refresh_stack: [32]*NodeType = undefined;
+            var refresh_stack_len: usize = 0;
+            var refresh_heap: std.ArrayList(*NodeType) = .empty;
+            defer refresh_heap.deinit(self.allocator);
 
-            for (items) |element| {
-                if (candidates.fetchRemove(element)) |found| {
-                    const child = found.value;
+            const same_in_place = blk: {
+                if (node.children.items.len != items.len) break :blk false;
+                for (node.children.items, items) |child, element| {
+                    if (child.element != element) break :blk false;
+                }
+                break :blk true;
+            };
+
+            if (items.len == 0) {
+                for (node.children.items) |child| self.destroyNodeTree(child);
+                node.children.clearRetainingCapacity();
+            } else if (same_in_place) {
+                for (node.children.items, items) |child, element| {
                     child.parent = node;
                     child.depth = node.depth + 1;
                     child.has_children = self.data_source.has_children(self.data_source.context, element);
@@ -653,40 +741,68 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                         child.stale = true;
                         child.loaded = false;
                     } else if (recursive and child.has_children and !child.stale) {
-                        try refresh.append(child);
+                        try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
                     }
-                    try next.append(child);
-                } else {
-                    const child = try self.allocator.create(NodeType);
-                    errdefer self.allocator.destroy(child);
-                    child.* = .{
-                        .element = element,
-                        .parent = node,
-                        .depth = node.depth + 1,
-                        .children = std.array_list.Managed(*NodeType).init(self.allocator),
-                        .has_children = self.data_source.has_children(self.data_source.context, element),
-                        .stale = true,
-                        .default_collapsed = self.defaultCollapsed(element),
-                        .collapsed = true,
-                        .loaded = false,
-                    };
-                    if (child.has_children and !child.default_collapsed) {
-                        try refresh.append(child);
-                    }
-                    try next.append(child);
                 }
+            } else if (node.children.items.len == 0) {
+                if (node.children.capacity < items.len) {
+                    self.recycleChildren(&node.children);
+                    node.children = try self.allocChildren(items.len);
+                }
+                for (items) |element| {
+                    const child = try self.createAsyncNode(node, element);
+                    if (child.has_children and !child.default_collapsed) {
+                        try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
+                    }
+                    node.children.appendAssumeCapacity(child);
+                    try self.nodes.put(element, child);
+                }
+            } else {
+                var candidates = std.AutoHashMap(T, *NodeType).init(self.allocator);
+                defer candidates.deinit();
+                try candidates.ensureTotalCapacity(@intCast(node.children.items.len));
+                for (node.children.items) |child| {
+                    if (child.element) |value| candidates.putAssumeCapacity(value, child);
+                }
+
+                var next = try self.allocChildren(items.len);
+                var next_owned = true;
+                errdefer if (next_owned) self.recycleChildren(&next);
+
+                for (items) |element| {
+                    if (candidates.fetchRemove(element)) |found| {
+                        const child = found.value;
+                        child.parent = node;
+                        child.depth = node.depth + 1;
+                        child.has_children = self.data_source.has_children(self.data_source.context, element);
+                        if (recursive and self.nodeCollapsed(child)) {
+                            self.destroyChildren(child);
+                            child.stale = true;
+                            child.loaded = false;
+                        } else if (recursive and child.has_children and !child.stale) {
+                            try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
+                        }
+                        next.appendAssumeCapacity(child);
+                    } else {
+                        const child = try self.createAsyncNode(node, element);
+                        if (child.has_children and !child.default_collapsed) {
+                            try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
+                        }
+                        next.appendAssumeCapacity(child);
+                    }
+                }
+
+                var iterator = candidates.valueIterator();
+                while (iterator.next()) |child| self.destroyNodeTree(child.*);
+
+                for (next.items) |child| {
+                    if (child.element) |value| try self.nodes.put(value, child);
+                }
+                self.recycleChildren(&node.children);
+                node.children = next;
+                next_owned = false;
             }
 
-            var iterator = candidates.valueIterator();
-            while (iterator.next()) |child| self.destroyNodeTree(child.*);
-
-            for (next.items) |child| {
-                if (child.element) |value| try self.nodes.put(value, child);
-            }
-            node.children.clearRetainingCapacity();
-            node.children.deinit();
-            node.children = next;
-            next_owned = false;
             node.stale = false;
             node.loaded = true;
             node.pending = false;
@@ -696,19 +812,36 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 _ = self.tree.setCollapsed(node, false, false) catch false;
             }
 
-            if (node != self.root and node.children.items.len == 1 and refresh.items.len == 0) {
+            const refresh_count = if (refresh_heap.items.len > 0) refresh_heap.items.len else refresh_stack_len;
+            if (node != self.root and node.children.items.len == 1 and refresh_count == 0) {
                 const only = node.children.items[0];
                 if (self.shouldAutoExpandSingleChild(only)) {
                     only.force_expanded = true;
-                    try refresh.append(only);
+                    try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, only);
                 }
             }
 
             try self.renderNode(node);
 
-            for (refresh.items) |child| {
+            const refresh_items = if (refresh_heap.items.len > 0) refresh_heap.items else refresh_stack[0..refresh_stack_len];
+            for (refresh_items) |child| {
                 try self.refreshNode(child, recursive);
             }
+        }
+
+        fn createAsyncNode(self: *Self, parent: *NodeType, element: T) !*NodeType {
+            const child = try self.node_pool.create(self.allocator);
+            child.* = .{
+                .element = element,
+                .parent = parent,
+                .depth = parent.depth + 1,
+                .has_children = self.data_source.has_children(self.data_source.context, element),
+                .stale = true,
+                .default_collapsed = self.defaultCollapsed(element),
+                .collapsed = true,
+                .loaded = false,
+            };
+            return child;
         }
 
         fn shouldAutoExpandSingleChild(self: *const Self, node: *NodeType) bool {
@@ -751,16 +884,21 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             // `setChildren`, so the list view cannot preserve selection by
             // pointer across the refresh. Restore the selected async wrapper.
             const selected = self.selectionNode();
-            var arena = std.heap.ArenaAllocator.init(self.allocator);
-            defer arena.deinit();
-            var elements = std.array_list.Managed(CompressedElement).init(arena.allocator());
-            for (node.children.items) |child| {
-                try elements.append(try self.asTreeElement(arena.allocator(), child));
-            }
+            _ = self.render_arena.reset(.retain_capacity);
+            const arena_alloc = self.render_arena.allocator();
+            const elements: []CompressedElement = if (node.children.items.len == 0)
+                &.{}
+            else blk: {
+                const buf = try arena_alloc.alloc(CompressedElement, node.children.items.len);
+                for (node.children.items, 0..) |child, i| {
+                    buf[i] = try self.asTreeElement(arena_alloc, child);
+                }
+                break :blk buf;
+            };
             if (node == self.root) {
-                try self.tree.setChildren(null, elements.items);
+                try self.tree.setChildren(null, elements);
             } else {
-                try self.tree.setChildren(node, elements.items);
+                try self.tree.setChildren(node, elements);
             }
             if (selected) |value| {
                 if (self.tree.has(value) and value.element != null) self.tree.setSelectionElement(value);
@@ -768,12 +906,13 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         }
 
         fn asTreeElement(self: *Self, allocator: std.mem.Allocator, node: *NodeType) !CompressedElement {
-            var children = std.array_list.Managed(CompressedElement).init(allocator);
-            if (!node.stale and node.has_children) {
-                for (node.children.items) |child| {
-                    try children.append(try self.asTreeElement(allocator, child));
+            const children: []CompressedElement = if (!node.stale and node.has_children and node.children.items.len > 0) blk: {
+                const buf = try allocator.alloc(CompressedElement, node.children.items.len);
+                for (node.children.items, 0..) |child, i| {
+                    buf[i] = try self.asTreeElement(allocator, child);
                 }
-            }
+                break :blk buf;
+            } else &.{};
 
             const collapsed: ?bool = if (node.stale)
                 true
@@ -787,7 +926,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             node.initialized = true;
             return .{
                 .element = node,
-                .children = try children.toOwnedSlice(),
+                .children = children,
                 .collapsible = node.has_children,
                 .collapsed = collapsed,
                 .incompressible = node.element != null and self.isIncompressible(node.element.?),
@@ -833,8 +972,8 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                     if (candidate == node) _ = self.nodes.remove(value);
                 }
             }
-            node.children.deinit();
-            self.allocator.destroy(node);
+            self.recycleChildren(&node.children);
+            self.node_pool.destroy(node);
         }
 
         fn cancelNodePending(self: *Self, node: *NodeType) void {

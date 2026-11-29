@@ -161,7 +161,6 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         renderer: Renderer,
         options: Options = .{},
         rendered: std.array_list.Managed(*Node),
-        element_scratch: std.array_list.Managed(list.Element),
         selection_context: ?*anyopaque = null,
         on_activate: ?*const fn (context: ?*anyopaque, element: T) void = null,
 
@@ -208,7 +207,6 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .rendered = std.array_list.Managed(*Node).init(allocator),
                 .sticky_nodes = std.array_list.Managed(StickyNode).init(allocator),
                 .sticky_constrained = std.array_list.Managed(StickyNode).init(allocator),
-                .element_scratch = std.array_list.Managed(list.Element).init(allocator),
             };
             self.widget.view.delegate.context = @ptrCast(self);
             self.widget.view.renderer.context = @ptrCast(self);
@@ -221,7 +219,6 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.sticky_constrained.deinit();
             self.sticky_nodes.deinit();
             self.rendered.deinit();
-            self.element_scratch.deinit();
             self.widget.deinit();
             self.allocator.destroy(self);
         }
@@ -475,7 +472,12 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             const source_node_partially_visible =
                 sticky_viewport_bottom + height < source_node_top + source_range.end;
 
-            const range = self.getNodeRange(next_node) orelse return null;
+            const render_count = next_node.render_node_count;
+            if (render_count == 0) return null;
+            const range = NodeRange{
+                .start_index = index,
+                .end_index = index + render_count - 1,
+            };
             return self.createStickyScrollNode(
                 next_node,
                 range,
@@ -852,32 +854,32 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 state.focus = state.selection;
             }
             const root = try self.model.getNode(null);
-            var stack = std.ArrayList(*Node).empty;
-            defer stack.deinit(self.allocator);
-            try stack.appendSlice(self.allocator, root.children.items);
-            while (stack.pop()) |node| {
-                if (node.collapsible) if (node.element) |element| {
-                    try state.expanded.put(a, try a.dupe(u8, identity.get_id(identity.context, element)), !node.collapsed);
-                };
-                try stack.appendSlice(self.allocator, node.children.items);
+            for (root.children.items) |child| {
+                try collectViewStateNode(child, identity, a, &state);
             }
             return state;
+        }
+
+        fn collectViewStateNode(
+            node: *Node,
+            identity: @import("tree.zig").IdentityProvider(T),
+            a: std.mem.Allocator,
+            state: *AbstractTreeViewState,
+        ) !void {
+            if (node.collapsible) if (node.element) |element| {
+                try state.expanded.put(a, try a.dupe(u8, identity.get_id(identity.context, element)), !node.collapsed);
+            };
+            for (node.children.items) |child| {
+                try collectViewStateNode(child, identity, a, state);
+            }
         }
 
         /// Restore a state after replacing the tree input. The identity map
         /// refers to elements rather than stale list indexes/node addresses.
         pub fn restoreViewState(self: *AbstractTreeForModel(T, Model), identity: @import("tree.zig").IdentityProvider(T), state: *const AbstractTreeViewState) !void {
             const root = try self.model.getNode(null);
-            var stack = std.ArrayList(*Node).empty;
-            defer stack.deinit(self.allocator);
-            try stack.appendSlice(self.allocator, root.children.items);
-            while (stack.pop()) |node| {
-                if (node.collapsible) if (node.element) |element| {
-                    if (state.expanded.get(identity.get_id(identity.context, element))) |expanded| {
-                        if (node.collapsed == expanded) _ = try self.model.setCollapsedElement(element, !expanded, false);
-                    }
-                };
-                try stack.appendSlice(self.allocator, node.children.items);
+            for (root.children.items) |child| {
+                try self.restoreViewStateNode(child, identity, state);
             }
             try self.refresh();
             const wanted = state.selection orelse state.focus;
@@ -886,6 +888,22 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             } else null else null;
             self.setSelectionNodeNoReveal(selected);
             self.widget.view.setScrollTop(state.scroll_top);
+        }
+
+        fn restoreViewStateNode(
+            self: *AbstractTreeForModel(T, Model),
+            node: *Node,
+            identity: @import("tree.zig").IdentityProvider(T),
+            state: *const AbstractTreeViewState,
+        ) !void {
+            if (node.collapsible) if (node.element) |element| {
+                if (state.expanded.get(identity.get_id(identity.context, element))) |expanded| {
+                    if (node.collapsed == expanded) _ = try self.model.setCollapsedElement(element, !expanded, false);
+                }
+            };
+            for (node.children.items) |child| {
+                try self.restoreViewStateNode(child, identity, state);
+            }
         }
 
         /// Rows hidden by the sticky widget above `node`, applied when
@@ -908,15 +926,15 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.rendered.clearRetainingCapacity();
             try self.model.collectRendered(&self.rendered);
 
-            self.element_scratch.clearRetainingCapacity();
-            try self.element_scratch.ensureTotalCapacity(self.rendered.items.len);
-            for (self.rendered.items) |node| self.element_scratch.appendAssumeCapacity(@ptrCast(node));
+            // `*Node` and `list.Element` (`*const anyopaque`) share pointer size
+            // and alignment, so pass the rendered slice directly without copying.
+            const elements: []const list.Element = @as([*]const list.Element, @ptrCast(self.rendered.items.ptr))[0..self.rendered.items.len];
 
             const old_count = self.widget.count();
-            if (old_count == self.element_scratch.items.len) {
-                try self.widget.replaceAll(self.element_scratch.items);
+            if (old_count == elements.len) {
+                try self.widget.replaceAll(elements);
             } else {
-                try self.widget.splice(0, old_count, self.element_scratch.items);
+                try self.widget.splice(0, old_count, elements);
             }
 
             const new_count = self.widget.count();
