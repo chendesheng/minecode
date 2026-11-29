@@ -789,9 +789,9 @@ test "text_layout: a single pre line has bounded allocations" {
         &long_buffer,
         "hello world, this pre line is much longer but must not allocate more",
     );
-    // Exactly the run buffer (text + widths + items) plus the segment list and
-    // the one line: no prefix, break or per-codepoint allocation is made.
-    try std.testing.expectEqual(@as(usize, 5), short);
+    // The single-leaf ASCII fast path allocates only the text copy, segment
+    // slice and single line: no widths, items, prefix, or break allocations.
+    try std.testing.expectEqual(@as(usize, 3), short);
     // The count does not grow with the run length: buffers are sized up front
     // and the single line is placed without per-line break or prefix lists.
     try std.testing.expectEqual(short, long);

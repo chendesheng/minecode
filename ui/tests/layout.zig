@@ -2375,3 +2375,57 @@ test "layout: an image without content lays out its alt text" {
     try std.testing.expectEqual(@as(f64, 4), img.asElement().rect.w);
     try std.testing.expectEqual(@as(f64, 1), img.asElement().rect.h);
 }
+
+test "layout: flex item translation preserves nested text fragments and percent-height child" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .cells = 40 },
+        .height = .{ .cells = 10 },
+        .display = .flex,
+        .justify_content = .flex_end,
+        .align_items = .center,
+        .gap = .{ .column = 2 },
+    });
+    doc.setRoot(root);
+
+    // Item 1: wrapped text translated to right/center by flex Pass 3.
+    const item1 = try doc.createElement(.div);
+    item1.setStyle(.{ .width = .{ .cells = 10 } });
+    const text_node = try doc.createText("hello world");
+    _ = try item1.appendChild(text_node);
+    _ = try root.appendChild(item1);
+
+    // Item 2: auto height with a percent-height descendant (must re-layout
+    // against definite stretched cross size rather than translating blindly).
+    const item2 = try doc.createElement(.div);
+    item2.setStyle(.{ .width = .{ .cells = 10 }, .align_self = .stretch });
+    const pct = try doc.createElement(.div);
+    pct.setStyle(.{ .height = .{ .percent = 50 }, .width = .{ .cells = 10 } });
+    _ = try item2.appendChild(pct);
+    _ = try root.appendChild(item2);
+
+    var tree = try BoxTree.init(allocator);
+    defer tree.deinit();
+    try tree.rebuild(&doc);
+    try layoutTree(&tree, &doc);
+
+    // Total main = 10 + 2 + 10 = 22 -> flex_end starts at x = 40 - 22 = 18.
+    try std.testing.expectEqual(@as(f64, 18), item1.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 4), item1.asElement().rect.y); // (10 - 2) / 2
+    const text_box = tree.find(text_node).?;
+    try std.testing.expectEqual(@as(usize, 2), text_box.text_fragments.len);
+    try std.testing.expectEqual(@as(f64, 18), text_box.text_fragments[0].x);
+    try std.testing.expectEqual(@as(f64, 4), text_box.text_fragments[0].y);
+    try std.testing.expectEqual(@as(f64, 18), text_box.text_fragments[1].x);
+    try std.testing.expectEqual(@as(f64, 5), text_box.text_fragments[1].y);
+
+    // Item 2 stretches to height 10, so its 50% child must resolve to height 5.
+    try std.testing.expectEqual(@as(f64, 30), item2.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 10), item2.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 5), pct.asElement().rect.h);
+}

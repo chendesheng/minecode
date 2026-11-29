@@ -42,6 +42,7 @@ pub fn build(b: *std.Build) void {
         .name = "ui-bench",
         .root_module = b.createModule(.{
             .root_source_file = b.path("bench/run.zig"),
+            .link_libc = true,
             .target = target,
             .optimize = optimize,
         }),

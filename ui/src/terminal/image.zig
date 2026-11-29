@@ -124,16 +124,43 @@ pub const feature_query = "\x1b_Ga=q,i=32,e=T,U=1\x1b\\";
 const da1 = "\x1b[c";
 pub const probe_timeout_ms: i64 = 250;
 
+const EncodedCodepoint = struct {
+    bytes: [4]u8,
+    len: u3,
+};
+
+fn encodeComptime(comptime cp: u21) EncodedCodepoint {
+    var bytes: [4]u8 = .{ 0, 0, 0, 0 };
+    const len = std.unicode.utf8Encode(cp, &bytes) catch unreachable;
+    return .{ .bytes = bytes, .len = len };
+}
+
+const placeholder_utf8: EncodedCodepoint = encodeComptime(placeholder_codepoint);
+
+/// Pre-encoded UTF-8 bytes for all 297 row/column diacritics so painting
+/// placeholder grids never invokes runtime `utf8Encode`.
+const diacritic_utf8: [rowcolumn_diacritics.len]EncodedCodepoint = blk: {
+    @setEvalBranchQuota(10_000);
+    var table: [rowcolumn_diacritics.len]EncodedCodepoint = undefined;
+    for (rowcolumn_diacritics, 0..) |cp, index| {
+        table[index] = encodeComptime(cp);
+    }
+    break :blk table;
+};
+
 /// Writes the placeholder grapheme for one image cell. Indices outside the
 /// diacritic table are clamped; callers cap placement grids at
 /// `max_grid_index + 1` cells.
 pub fn placeholderText(buffer: *[12]u8, image_row: usize, image_col: usize) []const u8 {
-    const row = rowcolumn_diacritics[@min(image_row, max_grid_index)];
-    const col = rowcolumn_diacritics[@min(image_col, max_grid_index)];
+    const row = diacritic_utf8[@min(image_row, max_grid_index)];
+    const col = diacritic_utf8[@min(image_col, max_grid_index)];
     var length: usize = 0;
-    length += std.unicode.utf8Encode(placeholder_codepoint, buffer[length..]) catch 0;
-    length += std.unicode.utf8Encode(row, buffer[length..]) catch 0;
-    length += std.unicode.utf8Encode(col, buffer[length..]) catch 0;
+    @memcpy(buffer[length .. length + placeholder_utf8.len], placeholder_utf8.bytes[0..placeholder_utf8.len]);
+    length += placeholder_utf8.len;
+    @memcpy(buffer[length .. length + row.len], row.bytes[0..row.len]);
+    length += row.len;
+    @memcpy(buffer[length .. length + col.len], col.bytes[0..col.len]);
+    length += col.len;
     return buffer[0..length];
 }
 
@@ -171,7 +198,7 @@ pub fn putPlaceholderWithBackground(
         .g = @intCast((image_id >> 8) & 0xFF),
         .b = @intCast(image_id & 0xFF),
     };
-    try grid.putGrapheme(col, row, text, 1, .{ .fg = cell.packColor(color), .bg = background });
+    try grid.putGraphemeKnownFirst(col, row, placeholder_codepoint, text, 1, .{ .fg = cell.packColor(color), .bg = background });
 }
 
 /// Host I/O for the capability probe; the shape matches
@@ -387,6 +414,12 @@ pub const Runtime = struct {
 
     fn transmit(self: *Runtime, image_id: u32, description: []const u8, bytes: []const u8) !void {
         const max_raw = 3072; // 4096 base64 characters
+        const chunk_count = (bytes.len + max_raw - 1) / max_raw;
+        const encoded_total = std.base64.standard.Encoder.calcSize(bytes.len);
+        // Reserve full transmission size upfront so `pending` does not grow
+        // repeatedly across chunks.
+        try self.pending.ensureUnusedCapacity(self.allocator, encoded_total + chunk_count * 48 + description.len + 32);
+
         var offset: usize = 0;
         var first = true;
         while (offset < bytes.len) {

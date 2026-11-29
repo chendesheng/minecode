@@ -74,6 +74,9 @@ pub const Surface = struct {
     /// cleared or rebuilt tree can re-resolve its hover target on the next
     /// paint without the host re-sending the pointer position.
     hover_cell: ?[2]usize = null,
+    /// Retained ANSI scratch buffer reused across `renderWithOverlay` calls so
+    /// steady-state frames do not allocate/free an output slice every render.
+    ansi_buf: std.ArrayList(u8) = .empty,
 
     pub fn init(allocator: std.mem.Allocator, options: Options) !Surface {
         var doc = try dom.Document.init(allocator, .{
@@ -107,6 +110,7 @@ pub const Surface = struct {
     }
 
     pub fn deinit(self: *Surface) void {
+        self.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
         self.doc.setObserver(null);
         self.box_tree.destroy();
@@ -249,8 +253,9 @@ pub const Surface = struct {
         try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.frame.next, self.border_capabilities);
         if (overlay) |value| value.paint(value.context, &self.frame.next);
 
-        const encoded = try ansi.encode(
+        try ansi.encodeInto(
             self.allocator,
+            &self.ansi_buf,
             if (self.frame.have_prev) &self.frame.prev else null,
             &self.frame.next,
             .{
@@ -258,8 +263,7 @@ pub const Surface = struct {
                 .synchronized = options.synchronized,
             },
         );
-        defer self.allocator.free(encoded);
-        if (encoded.len != 0) try writer.writeAll(encoded);
+        if (self.ansi_buf.items.len != 0) try writer.writeAll(self.ansi_buf.items);
 
         self.frame.swap();
     }

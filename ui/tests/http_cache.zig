@@ -298,3 +298,54 @@ test "image loader: remote sources share the runtime HTTP cache" {
     try std.testing.expect(second.document().images.entryForSrc(url) != null);
     try std.testing.expectEqual(@as(usize, 1), fake.calls);
 }
+
+test "http cache: HeaderList packing, aliasing, compaction and O(1) LRU order" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    // Exercise HeaderList growth, in-place overwrite, self-aliasing and compaction.
+    var headers = HeaderList.init(allocator);
+    defer headers.deinit();
+    try headers.append("X-First", "alpha");
+    try headers.append("X-Second", "beta-value-longer");
+    // Self-aliasing: set X-First to a slice borrowed from X-Second while growing.
+    try headers.set("X-First", headers.get("x-second").?);
+    try std.testing.expectEqualStrings("beta-value-longer", headers.get("x-first").?);
+    // Repeated overwrites trigger compaction without leaks.
+    for (0..40) |i| {
+        var val_buf: [32]u8 = undefined;
+        const val = try std.fmt.bufPrint(&val_buf, "iteration-value-{d}", .{i});
+        try headers.set("X-Second", val);
+    }
+    try std.testing.expectEqualStrings("iteration-value-39", headers.get("x-second").?);
+
+    // Verify LRU touch promotes an older entry ahead of a newer one before eviction.
+    var fake = Fake{ .body = "0123456789", .cache_control = &.{"max-age=60"} };
+    var cache = try Cache.init(allocator, 1024 * 1024, io);
+    defer cache.deinit();
+    cache.max_entries = 2;
+
+    var r1 = try cache.fetch(allocator, io, fake.impl(), "https://example.test/1", &.{}, 0);
+    r1.deinit(allocator);
+    var r2 = try cache.fetch(allocator, io, fake.impl(), "https://example.test/2", &.{}, 0);
+    r2.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), fake.calls);
+
+    // Touch /1 so /2 becomes the LRU victim.
+    var r1_hit = try cache.fetch(allocator, io, fake.impl(), "https://example.test/1", &.{}, 1_000);
+    r1_hit.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), fake.calls);
+
+    // Inserting /3 evicts /2, leaving /1 cached.
+    var r3 = try cache.fetch(allocator, io, fake.impl(), "https://example.test/3", &.{}, 1_000);
+    r3.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 3), fake.calls);
+
+    var r1_still = try cache.fetch(allocator, io, fake.impl(), "https://example.test/1", &.{}, 2_000);
+    r1_still.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 3), fake.calls);
+
+    var r2_miss = try cache.fetch(allocator, io, fake.impl(), "https://example.test/2", &.{}, 2_000);
+    r2_miss.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 4), fake.calls);
+}

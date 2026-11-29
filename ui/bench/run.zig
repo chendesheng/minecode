@@ -26,6 +26,15 @@ const scenarios = [_]harness.Scenario{
     @import("scenarios/borders.zig").scenario,
     @import("scenarios/ansi.zig").scenario,
     @import("scenarios/interaction.zig").scenario,
+    @import("scenarios/mouse.zig").scenario,
+    @import("scenarios/drag_drop.zig").scenario,
+    @import("scenarios/scroll_view.zig").scenario,
+    @import("scenarios/inputbox.zig").scenario,
+    @import("scenarios/image.zig").scenario,
+    @import("scenarios/http_cache.zig").scenario,
+    @import("scenarios/input.zig").scenario,
+    @import("scenarios/composite.zig").scenario,
+    @import("scenarios/overlays.zig").scenario,
     calibration.scenario,
 };
 

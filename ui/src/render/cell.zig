@@ -106,14 +106,10 @@ pub const RoundedCellFrame = struct {
     pub fn paint(self: RoundedCellFrame, grid: *CellGrid, caps: cell_border.Capabilities, color: cell_border.ColorValue) void {
         const edge = cell_border.Segment;
         const stroke: cell_border.Stroke = .{ .width = 32, .placement = .inside, .color = color };
-        for (self.left..self.right) |x| {
-            grid.addBorder(x, self.top, edge.top, stroke);
-            grid.addBorder(x, self.bottom - 1, edge.bottom, stroke);
-        }
-        for (self.top..self.bottom) |y| {
-            grid.addBorder(self.left, y, edge.left, stroke);
-            grid.addBorder(self.right - 1, y, edge.right, stroke);
-        }
+        grid.addBorderHorizontalSpan(self.top, self.left, self.right, edge.top, stroke);
+        grid.addBorderHorizontalSpan(self.bottom - 1, self.left, self.right, edge.bottom, stroke);
+        grid.addBorderVerticalSpan(self.left, self.top, self.bottom, edge.left, stroke);
+        grid.addBorderVerticalSpan(self.right - 1, self.top, self.bottom, edge.right, stroke);
         const joint = cell_border.Joint;
         const xs = [4]usize{ self.left, self.right - 1, self.left, self.right - 1 };
         const ys = [4]usize{ self.top, self.top, self.bottom - 1, self.bottom - 1 };
@@ -150,6 +146,13 @@ pub const CellGrid = struct {
     owns_borders: bool,
     graphemes: *grapheme.Table,
     owns_graphemes: bool,
+    /// True once any cell in this grid has a non-zero grapheme id since the
+    /// last `clear()`. Lets `clear`, `fillRect`, `putAsciiSpan`, `blitRows`
+    /// and `ansi.scanRow` skip the grapheme plane when unused.
+    has_graphemes: bool = false,
+    /// True once any cell in this grid has a non-zero border id since the last
+    /// `clear()`.
+    has_borders: bool = false,
 
     pub fn init(allocator: std.mem.Allocator, cols: usize, rows: usize) !CellGrid {
         const table = try allocator.create(cell_border.Table);
@@ -233,6 +236,9 @@ pub const CellGrid = struct {
             .owns_borders = false,
             .graphemes = graphemes,
             .owns_graphemes = false,
+            // Force initial zeroing of freshly allocated planes in `clear()`.
+            .has_graphemes = true,
+            .has_borders = true,
         };
         grid.clear();
         return grid;
@@ -254,11 +260,17 @@ pub const CellGrid = struct {
 
     pub fn clear(self: *CellGrid) void {
         @memset(self.cluster, 0);
-        @memset(self.grapheme, 0);
+        if (self.has_graphemes) {
+            @memset(self.grapheme, 0);
+            self.has_graphemes = false;
+        }
         @memset(self.fg, 0);
         @memset(self.bg, 0);
         @memset(self.attrs, 0);
-        @memset(self.border, 0);
+        if (self.has_borders) {
+            @memset(self.border, 0);
+            self.has_borders = false;
+        }
     }
 
     pub fn index(self: *const CellGrid, col: usize, row: usize) usize {
@@ -284,6 +296,7 @@ pub const CellGrid = struct {
     /// is the primitive used by compositing and tests.
     pub fn setBorderId(self: *CellGrid, col: usize, row: usize, id: u16) void {
         if (col >= self.cols or row >= self.rows) return;
+        if (id != 0) self.has_borders = true;
         self.border[self.index(col, row)] = id;
     }
 
@@ -300,7 +313,84 @@ pub const CellGrid = struct {
         if (col >= self.cols or row >= self.rows) return;
         const i = self.index(col, row);
         const current = if (self.border[i] == 0) cell_border.Set.empty() else self.borders.get(self.border[i]).*;
-        self.border[i] = self.borders.intern(current.with(mask, stroke));
+        const updated = current.with(mask, stroke);
+        const id = self.borders.internPtr(&updated);
+        if (id != 0) self.has_borders = true;
+        self.border[i] = id;
+    }
+
+    /// Applies one border edge across `[first_col, last_col)` on `row`,
+    /// caching the last `(prev_id -> next_id)` intern transition so uniform
+    /// edges pay one table lookup per span instead of one per cell.
+    pub fn addBorderHorizontalSpan(
+        self: *CellGrid,
+        row: usize,
+        first_col: usize,
+        last_col: usize,
+        mask: u12,
+        stroke: cell_border.Stroke,
+    ) void {
+        if (row >= self.rows or first_col >= last_col) return;
+        const end_col = @min(last_col, self.cols);
+        if (first_col >= end_col) return;
+        const empty_set = cell_border.Set.empty().with(mask, stroke);
+        const empty_id = self.borders.internPtr(&empty_set);
+        if (empty_id != 0) self.has_borders = true;
+
+        var last_in: u16 = 0;
+        var last_out: u16 = empty_id;
+        const row_base = row * self.cols;
+        for (self.border[row_base + first_col .. row_base + end_col]) |*slot| {
+            const cur = slot.*;
+            if (cur == last_in) {
+                slot.* = last_out;
+            } else {
+                const base = if (cur == 0) cell_border.Set.empty() else self.borders.get(cur).*;
+                const updated = base.with(mask, stroke);
+                const next = self.borders.internPtr(&updated);
+                if (next != 0) self.has_borders = true;
+                last_in = cur;
+                last_out = next;
+                slot.* = next;
+            }
+        }
+    }
+
+    /// Applies one border edge down `[first_row, last_row)` on `col`, caching
+    /// the last `(prev_id -> next_id)` transition across consecutive cells.
+    pub fn addBorderVerticalSpan(
+        self: *CellGrid,
+        col: usize,
+        first_row: usize,
+        last_row: usize,
+        mask: u12,
+        stroke: cell_border.Stroke,
+    ) void {
+        if (col >= self.cols or first_row >= last_row) return;
+        const end_row = @min(last_row, self.rows);
+        if (first_row >= end_row) return;
+        const empty_set = cell_border.Set.empty().with(mask, stroke);
+        const empty_id = self.borders.internPtr(&empty_set);
+        if (empty_id != 0) self.has_borders = true;
+
+        var last_in: u16 = 0;
+        var last_out: u16 = empty_id;
+        var row = first_row;
+        while (row < end_row) : (row += 1) {
+            const idx = row * self.cols + col;
+            const cur = self.border[idx];
+            if (cur == last_in) {
+                self.border[idx] = last_out;
+            } else {
+                const base = if (cur == 0) cell_border.Set.empty() else self.borders.get(cur).*;
+                const updated = base.with(mask, stroke);
+                const next = self.borders.internPtr(&updated);
+                if (next != 0) self.has_borders = true;
+                last_in = cur;
+                last_out = next;
+                self.border[idx] = next;
+            }
+        }
     }
 
     pub fn roundBorder(
@@ -314,7 +404,9 @@ pub const CellGrid = struct {
         var set = self.borderSetAt(col, row).*;
         set.joints |= joints;
         set.round_style = round_style;
-        self.border[self.index(col, row)] = self.borders.intern(set);
+        const id = self.borders.internPtr(&set);
+        if (id != 0) self.has_borders = true;
+        self.border[self.index(col, row)] = id;
     }
 
     pub fn paintRoundedFrame(self: *CellGrid, rect: style.Rect, paint: PaintStyle) void {
@@ -388,25 +480,17 @@ pub const CellGrid = struct {
         paint: PaintStyle,
         keep_background: bool,
     ) void {
-        const fg = paint.fg;
+        if (text.len == 0) return;
+        const end = start + text.len;
         const attrs = (paint.attrs & Attr.style_mask) |
             (@as(u16, 1) << Attr.width_shift);
-        if (keep_background) {
-            for (text, start..) |byte, i| {
-                self.cluster[i] = byte;
-                self.grapheme[i] = 0;
-                self.fg[i] = fg;
-                self.attrs[i] = attrs;
-            }
-        } else {
-            const bg = paint.bg;
-            for (text, start..) |byte, i| {
-                self.cluster[i] = byte;
-                self.grapheme[i] = 0;
-                self.fg[i] = fg;
-                self.bg[i] = bg;
-                self.attrs[i] = attrs;
-            }
+        // Constant planes use `@memset` (SIMD stores); `cluster` widens cleanly.
+        if (self.has_graphemes) @memset(self.grapheme[start..end], 0);
+        @memset(self.fg[start..end], paint.fg);
+        if (!keep_background) @memset(self.bg[start..end], paint.bg);
+        @memset(self.attrs[start..end], attrs);
+        for (text, start..) |byte, i| {
+            self.cluster[i] = byte;
         }
     }
 
@@ -425,7 +509,7 @@ pub const CellGrid = struct {
         const attrs = (paint.attrs & Attr.style_mask) |
             (@as(u16, @intCast(wordWidth(width))) << Attr.width_shift);
         @memset(self.cluster[start .. start + len], cp);
-        @memset(self.grapheme[start .. start + len], 0);
+        if (self.has_graphemes) @memset(self.grapheme[start .. start + len], 0);
         @memset(self.fg[start .. start + len], paint.fg);
         if (!keep_background) @memset(self.bg[start .. start + len], paint.bg);
         @memset(self.attrs[start .. start + len], attrs);
@@ -486,9 +570,41 @@ pub const CellGrid = struct {
         else
             '?';
         const id = try self.graphemes.intern(text);
+        if (id != 0) self.has_graphemes = true;
         self.put(col, row, first, cells, paint);
         self.grapheme[self.index(col, row)] = id;
         if (cells == 2) self.put(col + 1, row, 0, 0, paint);
+    }
+
+    /// Writes a multi-codepoint grapheme whose leading codepoint is already
+    /// known (e.g., kitty image placeholder `U+10EEEE`), avoiding redundant
+    /// UTF-8 decoding per cell.
+    pub fn putGraphemeKnownFirst(
+        self: *CellGrid,
+        col: usize,
+        row: usize,
+        first: u21,
+        text: []const u8,
+        width: usize,
+        paint: PaintStyle,
+    ) !void {
+        if (col >= self.cols or row >= self.rows) return;
+        if (width == 0) return;
+        if (text.len == 0) {
+            self.putSpace(col, row, paint);
+            return;
+        }
+        if (width >= 2 and col + 1 >= self.cols) {
+            self.putSpace(col, row, paint);
+            return;
+        }
+        const cells = @min(width, 2);
+        const id = try self.graphemes.intern(text);
+        if (id != 0) self.has_graphemes = true;
+        const idx = self.index(col, row);
+        self.putCellAt(idx, first, cells, paint);
+        self.grapheme[idx] = id;
+        if (cells == 2) self.putCellAt(idx + 1, 0, 0, paint);
     }
 
     /// Returns the interned grapheme bytes at a cell, or an empty slice for a
@@ -530,7 +646,7 @@ pub const CellGrid = struct {
             // The border plane is deliberately untouched: a fill keeps the
             // cell border drawn under the background.
             @memset(self.cluster[start..end], ' ');
-            @memset(self.grapheme[start..end], 0);
+            if (self.has_graphemes) @memset(self.grapheme[start..end], 0);
             @memset(self.fg[start..end], paint.fg);
             @memset(self.bg[start..end], paint.bg);
             @memset(self.attrs[start..end], attrs);
@@ -546,30 +662,52 @@ pub const CellGrid = struct {
         var row = @min(self.rows, snap(rect.y));
         const bottom = @min(self.rows, snap(rect.bottom()));
         if (left >= right) return;
+        const opaque_blend = alpha >= 1;
+        const packed_color = packColor(color);
+        const top_r = @as(f32, @floatFromInt(color.r)) * alpha;
+        const top_g = @as(f32, @floatFromInt(color.g)) * alpha;
+        const top_b = @as(f32, @floatFromInt(color.b)) * alpha;
+        const inv = 1.0 - alpha;
         while (row < bottom) : (row += 1) {
             // A terminal writes both cells of a wide glyph together.
             const start = if (left > 0 and self.widthAt(left - 1, row) == 2) left - 1 else left;
             const end = if (right < self.cols and self.widthAt(right - 1, row) == 2) right + 1 else right;
-            for (start..end) |col| {
-                const i = self.index(col, row);
-                self.fg[i] = blendColor(color, alpha, if (self.fg[i] == 0) defaults.fg else self.fg[i]);
-                self.bg[i] = blendColor(color, alpha, if (self.bg[i] == 0) defaults.bg else self.bg[i]);
+            const row_base = row * self.cols;
+            if (opaque_blend) {
+                @memset(self.fg[row_base + start .. row_base + end], packed_color);
+                @memset(self.bg[row_base + start .. row_base + end], packed_color);
+            } else {
+                var last_fg_in: u32 = 0xFFFF_FFFF;
+                var last_fg_out: u32 = 0;
+                var last_bg_in: u32 = 0xFFFF_FFFF;
+                var last_bg_out: u32 = 0;
+                for (start..end) |col| {
+                    const i = row_base + col;
+                    const base_fg = if (self.fg[i] == 0) defaults.fg else self.fg[i];
+                    if (base_fg != last_fg_in) {
+                        last_fg_in = base_fg;
+                        last_fg_out = blendColorPrecomputed(top_r, top_g, top_b, inv, base_fg);
+                    }
+                    self.fg[i] = last_fg_out;
+
+                    const base_bg = if (self.bg[i] == 0) defaults.bg else self.bg[i];
+                    if (base_bg != last_bg_in) {
+                        last_bg_in = base_bg;
+                        last_bg_out = blendColorPrecomputed(top_r, top_g, top_b, inv, base_bg);
+                    }
+                    self.bg[i] = last_bg_out;
+                }
             }
         }
     }
 
-    fn blendColor(color: style.Color, alpha: f32, base: u32) u32 {
-        if (alpha >= 1) return packColor(color);
+    fn blendColorPrecomputed(top_r: f32, top_g: f32, top_b: f32, inv: f32, base: u32) u32 {
         const background = unpackColor(base);
         return packColor(.{
-            .r = blendChannel(color.r, alpha, background.r),
-            .g = blendChannel(color.g, alpha, background.g),
-            .b = blendChannel(color.b, alpha, background.b),
+            .r = @intFromFloat(@round(top_r + @as(f32, @floatFromInt(background.r)) * inv)),
+            .g = @intFromFloat(@round(top_g + @as(f32, @floatFromInt(background.g)) * inv)),
+            .b = @intFromFloat(@round(top_b + @as(f32, @floatFromInt(background.b)) * inv)),
         });
-    }
-
-    fn blendChannel(top: u8, alpha: f32, bottom: u8) u8 {
-        return @intFromFloat(@round(@as(f32, @floatFromInt(top)) * alpha + @as(f32, @floatFromInt(bottom)) * (1 - alpha)));
     }
 
     /// Captures the already-painted cells of a tab or another one-line view.
@@ -592,7 +730,9 @@ pub const CellGrid = struct {
             } else if (col == 0 or self.widthAt(x - 1, row) != 2) {
                 image.putSpace(col, 0, paint);
             }
-            image.border[col] = image.borders.remap(self.borders, self.border[i]);
+            const remapped_border = image.borders.remap(self.borders, self.border[i]);
+            if (remapped_border != 0) image.has_borders = true;
+            image.border[col] = remapped_border;
         }
         return image;
     }
@@ -662,6 +802,10 @@ pub const CellGrid = struct {
         if (dest_col >= self.cols or dest_row >= self.rows or source_row >= source.rows) return;
         const copy_width = @min(width, @min(source.cols, self.cols - dest_col));
         const copy_height = @min(height, @min(source.rows - source_row, self.rows - dest_row));
+        const dest_had_borders = self.has_borders;
+        const dest_had_graphemes = self.has_graphemes;
+        if (source.has_borders) self.has_borders = true;
+        if (source.has_graphemes) self.has_graphemes = true;
         var row: usize = 0;
         while (row < copy_height) : (row += 1) {
             const source_start = (source_row + row) * source.cols;
@@ -670,20 +814,26 @@ pub const CellGrid = struct {
             @memcpy(self.fg[dest_start .. dest_start + copy_width], source.fg[source_start .. source_start + copy_width]);
             @memcpy(self.bg[dest_start .. dest_start + copy_width], source.bg[source_start .. source_start + copy_width]);
             @memcpy(self.attrs[dest_start .. dest_start + copy_width], source.attrs[source_start .. source_start + copy_width]);
-            if (self.borders == source.borders) {
+            if (!source.has_borders) {
+                if (dest_had_borders) @memset(self.border[dest_start .. dest_start + copy_width], 0);
+            } else if (self.borders == source.borders) {
                 @memcpy(self.border[dest_start .. dest_start + copy_width], source.border[source_start .. source_start + copy_width]);
             } else {
                 var col: usize = 0;
                 while (col < copy_width) : (col += 1) {
-                    self.border[dest_start + col] = self.borders.remap(source.borders, source.border[source_start + col]);
+                    const bid = source.border[source_start + col];
+                    self.border[dest_start + col] = if (bid == 0) 0 else self.borders.remap(source.borders, bid);
                 }
             }
-            if (self.graphemes == source.graphemes) {
+            if (!source.has_graphemes) {
+                if (dest_had_graphemes) @memset(self.grapheme[dest_start .. dest_start + copy_width], 0);
+            } else if (self.graphemes == source.graphemes) {
                 @memcpy(self.grapheme[dest_start .. dest_start + copy_width], source.grapheme[source_start .. source_start + copy_width]);
             } else {
                 var col: usize = 0;
                 while (col < copy_width) : (col += 1) {
-                    self.grapheme[dest_start + col] = try self.graphemes.remap(source.graphemes, source.grapheme[source_start + col]);
+                    const gid = source.grapheme[source_start + col];
+                    self.grapheme[dest_start + col] = if (gid == 0) 0 else try self.graphemes.remap(source.graphemes, gid);
                 }
             }
         }
@@ -714,9 +864,9 @@ pub const CellGrid = struct {
     fn sameBorder(a: *const CellGrid, a_index: usize, b: *const CellGrid, b_index: usize) bool {
         const a_id = a.border[a_index];
         const b_id = b.border[b_index];
-        if (a_id == b_id and a.borders == b.borders) return true;
-        if (a_id == 0 or b_id == 0) return a_id == b_id;
-        return a.borders.get(a_id).eql(b.borders.get(b_id).*);
+        if (a_id == b_id and (a_id == 0 or a.borders == b.borders)) return true;
+        if (a_id == 0 or b_id == 0) return false;
+        return a.borders.get(a_id).eqlPtr(b.borders.get(b_id));
     }
 
     /// Extracts a row as UTF-8, for tests and debugging.

@@ -872,3 +872,26 @@ test "InputBox: document focus syncs the flag and a cleared document is safe" {
     try std.testing.expect(doc.focus(rebuilt));
     try std.testing.expect(input.focused);
 }
+
+test "InputBox: clean UTF-8 fast path matches control-character sanitization" {
+    const allocator = std.testing.allocator;
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    input.focused = true;
+
+    try input.setValue("hello 世界");
+    try std.testing.expectEqualStrings("hello 世界", input.getValue());
+    // Setting identical clean text leaves cursor untouched.
+    input.select(.{ .start = 2, .end = 2 });
+    try input.setValue("hello 世界");
+    try std.testing.expectEqual(@as(usize, 2), input.cursor);
+
+    // Control characters and DEL are still stripped on both setValue and insertAtCursor.
+    try input.setValue("a\nb\tc\r\x7fd");
+    try std.testing.expectEqualStrings("abcd", input.getValue());
+    try input.insertAtCursor("!\x00?");
+    try std.testing.expectEqualStrings("abcd!?", input.getValue());
+    // Clean multi-byte insertion uses the fast path.
+    try input.insertAtCursor("—ok");
+    try std.testing.expectEqualStrings("abcd!?—ok", input.getValue());
+}

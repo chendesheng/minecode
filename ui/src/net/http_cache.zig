@@ -45,26 +45,87 @@ pub const OwnedHeader = struct {
 pub const HeaderList = struct {
     allocator: Allocator,
     items: std.ArrayListUnmanaged(OwnedHeader) = .empty,
+    /// Packed backing storage for all owned header names and values so cloning
+    /// and freeing a list needs at most two allocations instead of two per header.
+    storage: std.ArrayListUnmanaged(u8) = .empty,
+    dead_bytes: u32 = 0,
 
     pub fn init(allocator: Allocator) HeaderList {
         return .{ .allocator = allocator };
     }
 
     pub fn deinit(self: *HeaderList) void {
-        for (self.items.items) |header| {
-            self.allocator.free(header.name);
-            self.allocator.free(header.value);
-        }
         self.items.deinit(self.allocator);
+        self.storage.deinit(self.allocator);
         self.* = undefined;
     }
 
+    fn rebase(self: *HeaderList, old_ptr: [*]u8, new_ptr: [*]u8) void {
+        if (old_ptr == new_ptr or self.items.items.len == 0) return;
+        const old_base = @intFromPtr(old_ptr);
+        for (self.items.items) |*header| {
+            const name_off = @intFromPtr(header.name.ptr) - old_base;
+            const val_off = @intFromPtr(header.value.ptr) - old_base;
+            header.name = new_ptr[name_off .. name_off + header.name.len];
+            header.value = new_ptr[val_off .. val_off + header.value.len];
+        }
+    }
+
+    fn storageOffsetOf(self: *const HeaderList, slice: []const u8) ?usize {
+        if (self.storage.items.len == 0) return null;
+        const base = @intFromPtr(self.storage.items.ptr);
+        const addr = @intFromPtr(slice.ptr);
+        if (addr >= base and addr <= base + self.storage.items.len) {
+            return addr - base;
+        }
+        return null;
+    }
+
+    fn maybeCompact(self: *HeaderList) void {
+        if (self.dead_bytes < 256 or self.dead_bytes * 2 < self.storage.items.len) return;
+        const needed = self.size();
+        var next_storage: std.ArrayListUnmanaged(u8) = .empty;
+        next_storage.ensureTotalCapacityPrecise(self.allocator, needed) catch return;
+        for (self.items.items) |*header| {
+            const name_start = next_storage.items.len;
+            next_storage.appendSliceAssumeCapacity(header.name);
+            const val_start = next_storage.items.len;
+            next_storage.appendSliceAssumeCapacity(header.value);
+            header.name = next_storage.items[name_start .. name_start + header.name.len];
+            header.value = next_storage.items[val_start .. val_start + header.value.len];
+        }
+        self.storage.deinit(self.allocator);
+        self.storage = next_storage;
+        self.dead_bytes = 0;
+    }
+
     pub fn append(self: *HeaderList, name: []const u8, value: []const u8) !void {
-        const owned_name = try self.allocator.dupe(u8, name);
-        errdefer self.allocator.free(owned_name);
-        const owned_value = try self.allocator.dupe(u8, value);
-        errdefer self.allocator.free(owned_value);
-        try self.items.append(self.allocator, .{ .name = owned_name, .value = owned_value });
+        if (self.items.capacity == 0) {
+            try self.items.ensureTotalCapacityPrecise(self.allocator, 4);
+        } else {
+            try self.items.ensureUnusedCapacity(self.allocator, 1);
+        }
+        const name_alias = self.storageOffsetOf(name);
+        const value_alias = self.storageOffsetOf(value);
+        const old_ptr = self.storage.items.ptr;
+        const old_len = self.storage.items.len;
+        const needed = name.len + value.len;
+        if (self.storage.capacity == 0) {
+            try self.storage.ensureTotalCapacityPrecise(self.allocator, @max(needed, 128));
+        } else {
+            try self.storage.ensureUnusedCapacity(self.allocator, needed);
+        }
+        const new_ptr = self.storage.items.ptr;
+        if (new_ptr != old_ptr) self.rebase(old_ptr, new_ptr);
+
+        const src_name = if (name_alias) |off| self.storage.items[off .. off + name.len] else name;
+        const src_value = if (value_alias) |off| self.storage.items[off .. off + value.len] else value;
+        self.storage.appendSliceAssumeCapacity(src_name);
+        self.storage.appendSliceAssumeCapacity(src_value);
+        self.items.appendAssumeCapacity(.{
+            .name = self.storage.items[old_len .. old_len + name.len],
+            .value = self.storage.items[old_len + name.len .. old_len + name.len + value.len],
+        });
     }
 
     pub fn get(self: *const HeaderList, name: []const u8) ?[]const u8 {
@@ -89,17 +150,32 @@ pub const HeaderList = struct {
                     index += 1;
                 } else {
                     const removed = self.items.orderedRemove(index);
-                    self.allocator.free(removed.name);
-                    self.allocator.free(removed.value);
+                    self.dead_bytes +|= @intCast(@min(removed.name.len + removed.value.len, std.math.maxInt(u32)));
                 }
             } else {
                 index += 1;
             }
         }
         if (first) |position| {
-            const replacement = try self.allocator.dupe(u8, value);
-            self.allocator.free(self.items.items[position].value);
-            self.items.items[position].value = replacement;
+            const existing = self.items.items[position].value;
+            if (value.len <= existing.len) {
+                if (value.len > 0) std.mem.copyForwards(u8, existing[0..value.len], value);
+                self.dead_bytes +|= @intCast(@min(existing.len - value.len, std.math.maxInt(u32)));
+                self.items.items[position].value = existing[0..value.len];
+                self.maybeCompact();
+                return;
+            }
+            const value_alias = self.storageOffsetOf(value);
+            const old_ptr = self.storage.items.ptr;
+            const old_len = self.storage.items.len;
+            try self.storage.ensureUnusedCapacity(self.allocator, value.len);
+            const new_ptr = self.storage.items.ptr;
+            if (new_ptr != old_ptr) self.rebase(old_ptr, new_ptr);
+            const src_value = if (value_alias) |off| self.storage.items[off .. off + value.len] else value;
+            self.storage.appendSliceAssumeCapacity(src_value);
+            self.dead_bytes +|= @intCast(@min(self.items.items[position].value.len, std.math.maxInt(u32)));
+            self.items.items[position].value = self.storage.items[old_len .. old_len + value.len];
+            self.maybeCompact();
             return;
         }
         try self.append(name, value);
@@ -110,18 +186,95 @@ pub const HeaderList = struct {
         while (index < self.items.items.len) {
             if (std.ascii.eqlIgnoreCase(self.items.items[index].name, name)) {
                 const removed = self.items.orderedRemove(index);
-                self.allocator.free(removed.name);
-                self.allocator.free(removed.value);
+                self.dead_bytes +|= @intCast(@min(removed.name.len + removed.value.len, std.math.maxInt(u32)));
             } else {
                 index += 1;
             }
         }
+        self.maybeCompact();
     }
 
     pub fn clone(self: *const HeaderList, allocator: Allocator) !HeaderList {
         var result = HeaderList.init(allocator);
         errdefer result.deinit();
-        for (self.items.items) |header| try result.append(header.name, header.value);
+        const count = self.items.items.len;
+        if (count == 0) return result;
+        const total_bytes = self.size();
+        try result.items.ensureTotalCapacityPrecise(allocator, count);
+        try result.storage.ensureTotalCapacityPrecise(allocator, total_bytes);
+        for (self.items.items) |header| {
+            const name_start = result.storage.items.len;
+            result.storage.appendSliceAssumeCapacity(header.name);
+            const val_start = result.storage.items.len;
+            result.storage.appendSliceAssumeCapacity(header.value);
+            result.items.appendAssumeCapacity(.{
+                .name = result.storage.items[name_start .. name_start + header.name.len],
+                .value = result.storage.items[val_start .. val_start + header.value.len],
+            });
+        }
+        return result;
+    }
+
+    /// Clones headers with exact capacity while updating or appending `age` in
+    /// a single pass (two allocations total).
+    fn cloneWithAge(self: *const HeaderList, allocator: Allocator, age_value: []const u8) !HeaderList {
+        var result = HeaderList.init(allocator);
+        errdefer result.deinit();
+        var item_count: usize = 0;
+        var total_bytes: usize = 0;
+        var saw_age = false;
+        for (self.items.items) |header| {
+            if (std.ascii.eqlIgnoreCase(header.name, "age")) {
+                if (!saw_age) {
+                    saw_age = true;
+                    item_count += 1;
+                    total_bytes += header.name.len + age_value.len;
+                }
+            } else {
+                item_count += 1;
+                total_bytes += header.name.len + header.value.len;
+            }
+        }
+        if (!saw_age) {
+            item_count += 1;
+            total_bytes += "age".len + age_value.len;
+        }
+        try result.items.ensureTotalCapacityPrecise(allocator, item_count);
+        try result.storage.ensureTotalCapacityPrecise(allocator, total_bytes);
+        var wrote_age = false;
+        for (self.items.items) |header| {
+            if (std.ascii.eqlIgnoreCase(header.name, "age")) {
+                if (wrote_age) continue;
+                wrote_age = true;
+                const name_start = result.storage.items.len;
+                result.storage.appendSliceAssumeCapacity(header.name);
+                const val_start = result.storage.items.len;
+                result.storage.appendSliceAssumeCapacity(age_value);
+                result.items.appendAssumeCapacity(.{
+                    .name = result.storage.items[name_start .. name_start + header.name.len],
+                    .value = result.storage.items[val_start .. val_start + age_value.len],
+                });
+            } else {
+                const name_start = result.storage.items.len;
+                result.storage.appendSliceAssumeCapacity(header.name);
+                const val_start = result.storage.items.len;
+                result.storage.appendSliceAssumeCapacity(header.value);
+                result.items.appendAssumeCapacity(.{
+                    .name = result.storage.items[name_start .. name_start + header.name.len],
+                    .value = result.storage.items[val_start .. val_start + header.value.len],
+                });
+            }
+        }
+        if (!wrote_age) {
+            const name_start = result.storage.items.len;
+            result.storage.appendSliceAssumeCapacity("age");
+            const val_start = result.storage.items.len;
+            result.storage.appendSliceAssumeCapacity(age_value);
+            result.items.appendAssumeCapacity(.{
+                .name = result.storage.items[name_start .. name_start + "age".len],
+                .value = result.storage.items[val_start .. val_start + age_value.len],
+            });
+        }
         return result;
     }
 
@@ -295,20 +448,22 @@ fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
     return false;
 }
 
-/// WebKit `computeCurrentAge`: apparent age from `Date`, corrected by `Age`, plus
-/// the time the response has been resident in the cache.
-pub fn currentAgeMs(headers: *const HeaderList, response_ms: i64, now_ms: i64) i64 {
+fn computeInitialAgeMs(headers: *const HeaderList, response_ms: i64) i64 {
     const date_ms = headers.get("date") orelse "";
     const apparent_age = if (parseHttpDate(date_ms)) |date| @max(0, response_ms - date) else 0;
     const age_value = if (headers.get("age")) |value| (parseSeconds(value) orelse 0) else 0;
-    const corrected_initial_age = @max(apparent_age, age_value);
+    return @max(apparent_age, age_value);
+}
+
+/// WebKit `computeCurrentAge`: apparent age from `Date`, corrected by `Age`, plus
+/// the time the response has been resident in the cache.
+pub fn currentAgeMs(headers: *const HeaderList, response_ms: i64, now_ms: i64) i64 {
+    const corrected_initial_age = computeInitialAgeMs(headers, response_ms);
     const resident_time = @max(0, now_ms - response_ms);
     return corrected_initial_age + resident_time;
 }
 
-/// WebKit `computeFreshnessLifetimeForHTTPFamily`.
-pub fn freshnessLifetimeMs(headers: *const HeaderList, status: u16, response_ms: i64) i64 {
-    const directives = parseResponseDirectives(headers);
+fn freshnessLifetimeMsFromDirectives(headers: *const HeaderList, directives: Directives, status: u16, response_ms: i64) i64 {
     if (directives.max_age_ms) |max_age| return max_age;
 
     const date_ms = if (headers.get("date")) |value| parseHttpDate(value) else null;
@@ -325,6 +480,12 @@ pub fn freshnessLifetimeMs(headers: *const HeaderList, status: u16, response_ms:
             break :blk @max(0, @divTrunc((effective_date - modified), 10));
         } else 0,
     };
+}
+
+/// WebKit `computeFreshnessLifetimeForHTTPFamily`.
+pub fn freshnessLifetimeMs(headers: *const HeaderList, status: u16, response_ms: i64) i64 {
+    const directives = parseResponseDirectives(headers);
+    return freshnessLifetimeMsFromDirectives(headers, directives, status, response_ms);
 }
 
 pub fn hasValidators(headers: *const HeaderList) bool {
@@ -354,13 +515,50 @@ pub fn storeDecision(
     if (body_len > max_entry_bytes) return .no_too_large;
     if (varyHasStar(response_headers)) return .no_vary_star;
 
-    const lifetime = freshnessLifetimeMs(response_headers, status, now_ms);
+    const lifetime = freshnessLifetimeMsFromDirectives(response_headers, response_directives, status, now_ms);
     const allowed_stale = response_directives.stale_while_revalidate_ms orelse 0;
     const has_fresh_lifetime = !response_directives.no_cache and lifetime > 0;
     if (!hasValidators(response_headers) and !has_fresh_lifetime and allowed_stale <= 0) {
         return .no_unlikely_reuse;
     }
     return .yes;
+}
+
+fn reuseDecisionResolved(
+    request_directives: Directives,
+    response_no_cache: bool,
+    response_must_revalidate: bool,
+    has_validators: bool,
+    age: i64,
+    lifetime: i64,
+) ReuseDecision {
+    if (request_directives.no_store) return .miss;
+    if (request_directives.no_cache) {
+        return if (has_validators) .validate else .miss;
+    }
+    if (response_no_cache) {
+        return if (has_validators) .validate else .miss;
+    }
+    if (request_directives.max_age_ms) |max_age| {
+        if (max_age == 0) return if (has_validators) .validate else .miss;
+    }
+
+    if (age <= lifetime) {
+        if (request_directives.max_age_ms) |max_age| {
+            if (age > max_age) return if (has_validators) .validate else .miss;
+        }
+        if (request_directives.min_fresh_ms) |min_fresh| {
+            if (age + min_fresh > lifetime) return if (has_validators) .validate else .miss;
+        }
+        return .use;
+    }
+
+    if (!response_must_revalidate) {
+        const max_staleness = request_directives.max_stale_ms orelse 0;
+        if (request_directives.max_stale_ms != null and age - lifetime <= max_staleness) return .use;
+    }
+
+    return if (has_validators) .validate else .miss;
 }
 
 /// WebKit `responseNeedsRevalidation` for the request/server directives that
@@ -375,37 +573,18 @@ pub fn reuseDecision(
     now_ms: i64,
 ) ReuseDecision {
     const request_directives = parseRequestDirectives(request_headers);
-    if (request_directives.no_store) return .miss;
-    if (request_directives.no_cache) {
-        return if (hasValidators(response_headers)) .validate else .miss;
-    }
     const response_directives = parseResponseDirectives(response_headers);
-    if (response_directives.no_cache) {
-        return if (hasValidators(response_headers)) .validate else .miss;
-    }
-    if (request_directives.max_age_ms) |max_age| {
-        if (max_age == 0) return if (hasValidators(response_headers)) .validate else .miss;
-    }
-
+    const validators = hasValidators(response_headers);
     const age = currentAgeMs(response_headers, response_ms, now_ms);
-    const lifetime = freshnessLifetimeMs(response_headers, status, response_ms);
-
-    if (age <= lifetime) {
-        if (request_directives.max_age_ms) |max_age| {
-            if (age > max_age) return if (hasValidators(response_headers)) .validate else .miss;
-        }
-        if (request_directives.min_fresh_ms) |min_fresh| {
-            if (age + min_fresh > lifetime) return if (hasValidators(response_headers)) .validate else .miss;
-        }
-        return .use;
-    }
-
-    if (!response_directives.must_revalidate) {
-        const max_staleness = request_directives.max_stale_ms orelse 0;
-        if (request_directives.max_stale_ms != null and age - lifetime <= max_staleness) return .use;
-    }
-
-    return if (hasValidators(response_headers)) .validate else .miss;
+    const lifetime = freshnessLifetimeMsFromDirectives(response_headers, response_directives, status, response_ms);
+    return reuseDecisionResolved(
+        request_directives,
+        response_directives.no_cache,
+        response_directives.must_revalidate,
+        validators,
+        age,
+        lifetime,
+    );
 }
 
 /// Headers a 304 must not overwrite in the stored response. Ported from WebKit
@@ -468,29 +647,6 @@ fn varyHasStar(headers: *const HeaderList) bool {
     return false;
 }
 
-fn varyNames(allocator: Allocator, headers: *const HeaderList) !?std.ArrayListUnmanaged([]u8) {
-    var names: std.ArrayListUnmanaged([]u8) = .empty;
-    errdefer {
-        for (names.items) |name| allocator.free(name);
-        names.deinit(allocator);
-    }
-    for (headers.items.items) |header| {
-        if (!std.ascii.eqlIgnoreCase(header.name, "vary")) continue;
-        var iterator = std.mem.splitScalar(u8, header.value, ',');
-        while (iterator.next()) |part| {
-            const name = std.mem.trim(u8, part, " \t");
-            if (name.len == 0) continue;
-            if (std.mem.eql(u8, name, "*")) {
-                for (names.items) |allocated| allocator.free(allocated);
-                names.deinit(allocator);
-                return null;
-            }
-            try names.append(allocator, try std.ascii.allocLowerString(allocator, name));
-        }
-    }
-    return names;
-}
-
 /// Hashes the Cookie header for a `Vary: Cookie` key so the cache never stores
 /// cookie values (WebKit uses a salted digest for the same reason).
 fn cookieDigest(self: *const Cache, allocator: Allocator, value: []const u8) ![]u8 {
@@ -523,26 +679,66 @@ fn collectVary(
     response_headers: *const HeaderList,
     request_headers: []const Header,
 ) !?HeaderList {
-    var names = (try varyNames(allocator, response_headers)) orelse return null;
-    defer {
-        for (names.items) |name| allocator.free(name);
-        names.deinit(allocator);
-    }
     var result = HeaderList.init(allocator);
     errdefer result.deinit();
-    for (names.items) |name| {
-        const value = try requestValue(allocator, cache, request_headers, name);
-        defer allocator.free(value);
-        try result.append(name, value);
+    var lower_stack: [128]u8 = undefined;
+    for (response_headers.items.items) |header| {
+        if (!std.ascii.eqlIgnoreCase(header.name, "vary")) continue;
+        var iterator = std.mem.splitScalar(u8, header.value, ',');
+        while (iterator.next()) |part| {
+            const name = std.mem.trim(u8, part, " \t");
+            if (name.len == 0) continue;
+            if (std.mem.eql(u8, name, "*")) {
+                result.deinit();
+                return null;
+            }
+            var heap_name: ?[]u8 = null;
+            defer if (heap_name) |allocated| allocator.free(allocated);
+            const lower_name: []const u8 = if (name.len <= lower_stack.len) blk: {
+                for (name, 0..) |ch, idx| lower_stack[idx] = std.ascii.toLower(ch);
+                break :blk lower_stack[0..name.len];
+            } else blk: {
+                const allocated = try std.ascii.allocLowerString(allocator, name);
+                heap_name = allocated;
+                break :blk allocated;
+            };
+            const value = try requestValue(allocator, cache, request_headers, lower_name);
+            defer allocator.free(value);
+            try result.append(lower_name, value);
+        }
     }
     return result;
 }
 
-fn verifyVary(cache: *const Cache, entry_vary: *const HeaderList, request_headers: []const Header, scratch: Allocator) bool {
+fn verifyVary(cache: *const Cache, entry_vary: *const HeaderList, request_headers: []const Header) bool {
     for (entry_vary.items.items) |header| {
-        const value = requestValue(scratch, cache, request_headers, header.name) catch return false;
-        defer scratch.free(value);
-        if (!std.mem.eql(u8, value, header.value)) return false;
+        if (std.ascii.eqlIgnoreCase(header.name, "cookie")) {
+            var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+            hasher.update(&cache.salt);
+            var wrote_any = false;
+            for (request_headers) |req| {
+                if (!std.ascii.eqlIgnoreCase(req.name, header.name)) continue;
+                if (wrote_any) hasher.update(", ");
+                hasher.update(req.value);
+                if (req.value.len > 0) wrote_any = true;
+            }
+            var digest: [32]u8 = undefined;
+            hasher.final(&digest);
+            const hex = std.fmt.bytesToHex(digest, .lower);
+            if (!std.mem.eql(u8, &hex, header.value)) return false;
+            continue;
+        }
+        var pos: usize = 0;
+        for (request_headers) |req| {
+            if (!std.ascii.eqlIgnoreCase(req.name, header.name)) continue;
+            if (pos > 0) {
+                if (pos + 2 > header.value.len or !std.mem.eql(u8, header.value[pos .. pos + 2], ", ")) return false;
+                pos += 2;
+            }
+            if (pos + req.value.len > header.value.len or !std.mem.eql(u8, header.value[pos .. pos + req.value.len], req.value)) return false;
+            pos += req.value.len;
+        }
+        if (pos != header.value.len) return false;
     }
     return true;
 }
@@ -554,11 +750,31 @@ const Entry = struct {
     body: []u8,
     response_ms: i64,
     vary: HeaderList,
+    initial_age_ms: i64 = 0,
+    freshness_lifetime_ms: i64 = 0,
+    cached_size: usize = 0,
+    response_no_cache: bool = false,
+    response_must_revalidate: bool = false,
+    has_validators: bool = false,
+    lru_prev: ?*Entry = null,
+    lru_next: ?*Entry = null,
 
-    fn size(self: *const Entry) usize {
-        var total = self.url.len + self.body.len + self.headers.size() + self.vary.size();
-        for (self.vary.items.items) |header| total += header.name.len + header.value.len;
-        return total;
+    fn computeSize(self: *const Entry) usize {
+        return self.url.len + self.body.len + self.headers.size() + self.vary.size();
+    }
+
+    fn refreshMetadata(self: *Entry) void {
+        const directives = parseResponseDirectives(&self.headers);
+        self.response_no_cache = directives.no_cache;
+        self.response_must_revalidate = directives.must_revalidate;
+        self.initial_age_ms = computeInitialAgeMs(&self.headers, self.response_ms);
+        self.freshness_lifetime_ms = freshnessLifetimeMsFromDirectives(&self.headers, directives, self.status, self.response_ms);
+        self.has_validators = hasValidators(&self.headers);
+        self.cached_size = self.computeSize();
+    }
+
+    fn currentAgeMsAt(self: *const Entry, now_ms: i64) i64 {
+        return self.initial_age_ms + @max(@as(i64, 0), now_ms - self.response_ms);
     }
 };
 
@@ -573,8 +789,11 @@ pub const Cache = struct {
     max_entries: usize,
     bytes: usize = 0,
     buckets: std.StringHashMapUnmanaged(*Bucket) = .empty,
-    /// Least-recently-used first.
-    order: std.ArrayListUnmanaged(*Entry) = .empty,
+    /// Intrusive LRU list: `lru_head` is least-recently-used (eviction end),
+    /// `lru_tail` is most-recently-used.
+    lru_head: ?*Entry = null,
+    lru_tail: ?*Entry = null,
+    entry_count: usize = 0,
     salt: [32]u8 = @splat(0),
     lock_state: std.atomic.Mutex = .unlocked,
 
@@ -593,7 +812,6 @@ pub const Cache = struct {
     pub fn deinit(self: *Cache) void {
         self.clear();
         self.buckets.deinit(self.allocator);
-        self.order.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -606,8 +824,8 @@ pub const Cache = struct {
     }
 
     pub fn clear(self: *Cache) void {
-        while (self.order.items.len > 0) {
-            self.removeEntry(self.order.items[self.order.items.len - 1]);
+        while (self.lru_tail) |entry| {
+            self.removeEntry(entry);
         }
         self.bytes = 0;
     }
@@ -630,9 +848,8 @@ pub const Cache = struct {
             return callFetch(impl, caller, io, .{ .url = url, .headers = request_headers });
         }
 
-        var scratch = std.heap.ArenaAllocator.init(caller);
-        defer scratch.deinit();
-        const scratch_alloc = scratch.allocator();
+        var scratch: ?std.heap.ArenaAllocator = null;
+        defer if (scratch) |*arena| arena.deinit();
 
         var conditionals: std.ArrayListUnmanaged(Header) = .empty;
         var decision: ReuseDecision = .miss;
@@ -640,11 +857,21 @@ pub const Cache = struct {
         {
             self.lock();
             defer self.unlock();
-            if (self.findEntry(key, request_headers, now_ms, scratch_alloc)) |entry| {
-                decision = reuseDecision(entry.status, &entry.headers, request_headers, entry.response_ms, now_ms);
+            if (self.findEntry(key, request_headers)) |entry| {
+                const age = entry.currentAgeMsAt(now_ms);
+                decision = reuseDecisionResolved(
+                    request_directives,
+                    entry.response_no_cache,
+                    entry.response_must_revalidate,
+                    entry.has_validators,
+                    age,
+                    entry.freshness_lifetime_ms,
+                );
                 switch (decision) {
-                    .use => cached_response = try self.copyResponse(caller, entry, now_ms),
+                    .use => cached_response = try self.copyResponse(caller, entry, age),
                     .validate => {
+                        scratch = std.heap.ArenaAllocator.init(caller);
+                        const scratch_alloc = scratch.?.allocator();
                         try conditionals.appendSlice(scratch_alloc, request_headers);
                         const had_etag = hasHeader(request_headers, "if-none-match");
                         const had_modified = hasHeader(request_headers, "if-modified-since");
@@ -681,11 +908,11 @@ pub const Cache = struct {
                 {
                     self.lock();
                     defer self.unlock();
-                    if (self.findEntry(key, request_headers, now_ms, scratch_alloc)) |current| {
+                    if (self.findEntry(key, request_headers)) |current| {
                         updateHeadersAfterRevalidation(&current.headers, &response.headers);
                         current.response_ms = now_ms;
                         self.accountEntry(current);
-                        result = try self.copyResponse(caller, current, now_ms);
+                        result = try self.copyResponse(caller, current, current.currentAgeMsAt(now_ms));
                     }
                 }
                 response.deinit(caller);
@@ -729,11 +956,10 @@ pub const Cache = struct {
         }
     }
 
-    fn findEntry(self: *Cache, key: []const u8, request_headers: []const Header, now_ms: i64, scratch: Allocator) ?*Entry {
-        _ = now_ms;
+    fn findEntry(self: *Cache, key: []const u8, request_headers: []const Header) ?*Entry {
         const bucket = self.buckets.get(key) orelse return null;
         for (bucket.entries.items) |entry| {
-            if (!verifyVary(self, &entry.vary, request_headers, scratch)) continue;
+            if (entry.vary.items.items.len > 0 and !verifyVary(self, &entry.vary, request_headers)) continue;
             self.touch(entry);
             return entry;
         }
@@ -770,6 +996,9 @@ pub const Cache = struct {
         entry.vary = vary;
         errdefer entry.vary.deinit();
         vary_owned = false;
+        entry.lru_prev = null;
+        entry.lru_next = null;
+        entry.refreshMetadata();
 
         var bucket = self.buckets.get(key);
         if (bucket == null) {
@@ -787,48 +1016,67 @@ pub const Cache = struct {
             bucket = created;
         }
         try bucket.?.entries.append(self.allocator, entry);
-        errdefer _ = bucket.?.entries.pop();
-        try self.order.append(self.allocator, entry);
-        self.bytes += entry.size();
+        self.lruAppend(entry);
+        self.bytes += entry.cached_size;
         self.evict();
     }
 
-    fn copyResponse(self: *Cache, allocator: Allocator, entry: *Entry, now_ms: i64) !Response {
+    fn copyResponse(self: *Cache, allocator: Allocator, entry: *Entry, age_ms: i64) !Response {
         _ = self;
-        var headers = try entry.headers.clone(allocator);
-        errdefer headers.deinit();
-        const age_seconds = @divTrunc(currentAgeMs(&entry.headers, entry.response_ms, now_ms), 1000);
+        const age_seconds = @divTrunc(age_ms, 1000);
         var age_buffer: [32]u8 = undefined;
         const age = try std.fmt.bufPrint(&age_buffer, "{d}", .{age_seconds});
-        headers.set("age", age) catch {};
+        var headers = try entry.headers.cloneWithAge(allocator, age);
+        errdefer headers.deinit();
         const body = try allocator.dupe(u8, entry.body);
         return .{ .status = entry.status, .headers = headers, .body = body };
     }
 
     fn accountEntry(self: *Cache, entry: *Entry) void {
-        const previous = entry.size();
-        _ = previous;
-        // Header updates after a 304 change the accounting slightly; recompute
-        // the total lazily instead of tracking a per-entry previous size.
-        var total: usize = 0;
-        for (self.order.items) |item| total += item.size();
-        self.bytes = total;
+        const previous = entry.cached_size;
+        entry.refreshMetadata();
+        self.bytes = (self.bytes -| previous) + entry.cached_size;
         self.evict();
     }
 
-    fn touch(self: *Cache, entry: *Entry) void {
-        for (self.order.items, 0..) |item, index| {
-            if (item == entry) {
-                _ = self.order.orderedRemove(index);
-                self.order.append(self.allocator, entry) catch {};
-                return;
-            }
+    fn lruAppend(self: *Cache, entry: *Entry) void {
+        entry.lru_prev = self.lru_tail;
+        entry.lru_next = null;
+        if (self.lru_tail) |tail| {
+            tail.lru_next = entry;
+        } else {
+            self.lru_head = entry;
         }
+        self.lru_tail = entry;
+        self.entry_count += 1;
+    }
+
+    fn lruUnlink(self: *Cache, entry: *Entry) void {
+        if (entry.lru_prev) |prev| {
+            prev.lru_next = entry.lru_next;
+        } else {
+            self.lru_head = entry.lru_next;
+        }
+        if (entry.lru_next) |next| {
+            next.lru_prev = entry.lru_prev;
+        } else {
+            self.lru_tail = entry.lru_prev;
+        }
+        entry.lru_prev = null;
+        entry.lru_next = null;
+        self.entry_count -= 1;
+    }
+
+    fn touch(self: *Cache, entry: *Entry) void {
+        if (self.lru_tail == entry) return;
+        self.lruUnlink(entry);
+        self.lruAppend(entry);
     }
 
     fn evict(self: *Cache) void {
-        while (self.order.items.len > 0 and (self.bytes > self.max_bytes or self.order.items.len > self.max_entries)) {
-            self.removeEntry(self.order.items[0]);
+        while (self.lru_head) |oldest| {
+            if (self.bytes <= self.max_bytes and self.entry_count <= self.max_entries) break;
+            self.removeEntry(oldest);
         }
     }
 
@@ -847,13 +1095,8 @@ pub const Cache = struct {
                 self.allocator.destroy(bucket);
             }
         }
-        for (self.order.items, 0..) |item, index| {
-            if (item == entry) {
-                _ = self.order.orderedRemove(index);
-                break;
-            }
-        }
-        self.bytes -|= entry.size();
+        self.lruUnlink(entry);
+        self.bytes -|= entry.cached_size;
         self.allocator.free(entry.url);
         entry.headers.deinit();
         self.allocator.free(entry.body);

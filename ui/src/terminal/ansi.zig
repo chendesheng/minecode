@@ -14,6 +14,7 @@
 const std = @import("std");
 const cell = @import("../render/cell.zig");
 const cell_border = @import("../render/cell_border.zig");
+const grapheme = @import("../render/grapheme.zig");
 
 const CellGrid = cell.CellGrid;
 const ColorDepth = cell.ColorDepth;
@@ -32,6 +33,25 @@ pub fn encode(
 ) ![]u8 {
     var body: std.ArrayList(u8) = .empty;
     errdefer body.deinit(allocator);
+    try encodeInto(allocator, &body, prev, next, options);
+    if (body.items.len == 0) {
+        body.deinit(allocator);
+        return allocator.alloc(u8, 0);
+    }
+    return body.toOwnedSlice(allocator);
+}
+
+/// Encodes the frame diff directly into a caller-owned reusable buffer
+/// (cleared retaining capacity first), so steady-state `Surface.render`
+/// allocates zero bytes per frame.
+pub fn encodeInto(
+    allocator: std.mem.Allocator,
+    body: *std.ArrayList(u8),
+    prev: ?*const CellGrid,
+    next: *const CellGrid,
+    options: Options,
+) !void {
+    body.clearRetainingCapacity();
 
     // The synchronized start marker is appended lazily with the first changed
     // row: an unchanged frame must allocate nothing at all.
@@ -45,42 +65,84 @@ pub fn encode(
         if (!scan.changed) continue;
 
         if (!started) {
-            if (options.synchronized) try body.appendSlice(allocator, "\x1b[?2026h");
             // One cursor/erase prefix per changed row plus glyph/style
             // headroom, instead of growing from zero.
             const estimate = 64 + next.rows * 24 + next.cols * 8;
             try body.ensureTotalCapacity(allocator, @min(estimate, 64 * 1024));
+            if (options.synchronized) try body.appendSlice(allocator, "\x1b[?2026h");
             started = true;
         }
 
         // Reset first: erase-to-end uses the terminal's current background
         // with background-color erase. A stale marker background from a
         // previous row/frame must not paint the cells beyond the grid.
-        try appendPrint(&body, allocator, "\x1b[0m\x1b[{d};1H\x1b[K", .{row + 1});
+        try appendRowPrefix(body, allocator, row + 1);
 
         if (!scan.content) continue;
-        try encodeRow(allocator, next, row, &body, options.color_depth);
-        try encodeRoundedJoints(allocator, next, row, &body);
+        try encodeRow(allocator, next, row, body, options.color_depth);
+        if (next.has_borders) try encodeRoundedJoints(allocator, next, row, body);
         wrote_content = true;
     }
 
-    if (body.items.len == 0) {
-        body.deinit(allocator);
-        return allocator.alloc(u8, 0);
-    }
+    if (body.items.len == 0) return;
 
     // One trailing reset for the whole frame instead of one per row: every
     // emitted row already begins with SGR 0, so the next row's erase never
     // depends on the previous row's final rendition state.
     if (wrote_content) try body.appendSlice(allocator, "\x1b[0m");
     if (options.synchronized) try body.appendSlice(allocator, "\x1b[?2026l");
-    return body.toOwnedSlice(allocator);
 }
 
 const RowScan = struct {
     changed: bool,
     content: bool,
 };
+
+fn rowPlanesEqual(before: *const CellGrid, next: *const CellGrid, start: usize, end: usize) bool {
+    if (!std.mem.eql(u32, before.cluster[start..end], next.cluster[start..end])) return false;
+    if (!std.mem.eql(u32, before.fg[start..end], next.fg[start..end])) return false;
+    if (!std.mem.eql(u32, before.bg[start..end], next.bg[start..end])) return false;
+    if (!std.mem.eql(u16, before.attrs[start..end], next.attrs[start..end])) return false;
+
+    if (before.has_graphemes or next.has_graphemes) {
+        if (before.graphemes == next.graphemes) {
+            if (!std.mem.eql(u32, before.grapheme[start..end], next.grapheme[start..end])) return false;
+        } else {
+            for (before.grapheme[start..end], next.grapheme[start..end]) |a_id, b_id| {
+                if (!grapheme.Table.eql(before.graphemes, next.graphemes, a_id, b_id)) return false;
+            }
+        }
+    }
+    if (before.has_borders or next.has_borders) {
+        if (before.borders == next.borders) {
+            if (!std.mem.eql(u16, before.border[start..end], next.border[start..end])) return false;
+        } else {
+            for (before.border[start..end], next.border[start..end]) |a_id, b_id| {
+                if (a_id == 0 and b_id == 0) continue;
+                if (a_id == 0 or b_id == 0) return false;
+                if (!before.borders.get(a_id).eqlPtr(next.borders.get(b_id))) return false;
+            }
+        }
+    }
+    return true;
+}
+
+fn rowSliceHasContent(next: *const CellGrid, start: usize, end: usize) bool {
+    for (next.cluster[start..end]) |c| {
+        if (c != 0) return true;
+    }
+    if (next.has_graphemes) {
+        for (next.grapheme[start..end]) |g| {
+            if (g != 0) return true;
+        }
+    }
+    if (next.has_borders) {
+        for (next.border[start..end]) |b| {
+            if (b != 0) return true;
+        }
+    }
+    return false;
+}
 
 /// One pass over a row that answers both questions the encoder asks: does it
 /// differ from `prev`, and does `next` have any content to draw. Without a
@@ -90,34 +152,14 @@ fn scanRow(prev: ?*const CellGrid, next: *const CellGrid, row: usize) RowScan {
     const start = row * next.cols;
     const end = start + next.cols;
     const before = prev orelse {
-        var content = false;
-        var i = start;
-        while (i < end) : (i += 1) {
-            if (next.cluster[i] != 0 or next.grapheme[i] != 0 or next.border[i] != 0) {
-                content = true;
-                break;
-            }
-        }
+        const content = rowSliceHasContent(next, start, end);
         return .{ .changed = content, .content = content };
     };
 
-    // Unchanged rows are the common idle-frame case: only compare cells and
-    // stop at the first difference. The content scan is needed only after a
-    // row is known to be dirty (the same split the old rowChanged/rowHasContent
-    // pair had, without a second function call).
-    var i = start;
-    while (i < end) : (i += 1) {
-        if (!CellGrid.sameCell(before, i, next, i)) break;
+    if (rowPlanesEqual(before, next, start, end)) {
+        return .{ .changed = false, .content = false };
     }
-    if (i == end) return .{ .changed = false, .content = false };
-
-    i = start;
-    while (i < end) : (i += 1) {
-        if (next.cluster[i] != 0 or next.grapheme[i] != 0 or next.border[i] != 0) {
-            return .{ .changed = true, .content = true };
-        }
-    }
-    return .{ .changed = true, .content = false };
+    return .{ .changed = true, .content = rowSliceHasContent(next, start, end) };
 }
 
 fn encodeRoundedJoints(allocator: std.mem.Allocator, grid: *const CellGrid, row: usize, out: *std.ArrayList(u8)) !void {
@@ -145,7 +187,11 @@ fn encodeRow(
     var col = grid.cols;
     while (col > 0) {
         col -= 1;
-        if (grid.cluster[start + col] != 0 or grid.grapheme[start + col] != 0 or grid.border[start + col] != 0) {
+        const idx = start + col;
+        if (grid.cluster[idx] != 0 or
+            (grid.has_graphemes and grid.grapheme[idx] != 0) or
+            (grid.has_borders and grid.border[idx] != 0))
+        {
             last = col;
             has_last = true;
             break;
@@ -153,43 +199,74 @@ fn encodeRow(
     }
     if (!has_last) return;
 
+    const check_graphemes = grid.has_graphemes;
+    const check_borders = grid.has_borders;
+
     var current = PaintStyle{};
     var any_style = false;
     var current_pen: u16 = 0;
     col = 0;
-    while (col <= last) : (col += 1) {
+    while (col <= last) {
         const index = start + col;
         const cluster = grid.cluster[index];
-        const grapheme_id = grid.grapheme[index];
-        const width = grid.widthAt(col, row);
+        const grapheme_id = if (check_graphemes) grid.grapheme[index] else 0;
+        const width = (grid.attrs[index] & cell.Attr.width_mask) >> cell.Attr.width_shift;
 
         if (cluster == 0 and grapheme_id == 0) {
             // Continuation of the wide glyph on the previous column: the glyph
             // already advanced the cursor over this cell. A border that differs
             // on the continuation cell cannot be applied without reprinting the
             // glyph, so it is dropped here.
-            if (width == 0 and col > 0 and grid.widthAt(col - 1, row) == 2) continue;
+            if (width == 0 and col > 0 and grid.widthAt(col - 1, row) == 2) {
+                col += 1;
+                continue;
+            }
             // An empty gap inside the painted run, or a border-only cell. The
             // space carries the border pen onto the cell.
             try emitStyle(allocator, out, &current, &any_style, grid, index, depth, &current_pen);
-            try emitBorderPen(allocator, out, grid, index, &current_pen);
+            if (check_borders or current_pen != 0) try emitBorderPen(allocator, out, grid, index, &current_pen);
             try out.append(allocator, ' ');
+            col += 1;
             continue;
         }
 
         try emitStyle(allocator, out, &current, &any_style, grid, index, depth, &current_pen);
-        try emitBorderPen(allocator, out, grid, index, &current_pen);
+        if (check_borders or current_pen != 0) try emitBorderPen(allocator, out, grid, index, &current_pen);
         if (grapheme_id != 0) {
             try out.appendSlice(allocator, grid.graphemes.get(grapheme_id));
+            col += 1;
         } else if (cluster >= 0x20 and cluster <= 0x7e) {
-            try out.append(allocator, @intCast(cluster));
+            // Batch contiguous printable ASCII cells with identical style and
+            // border pen to avoid per-cell style/border checks and appends.
+            var run_end = col + 1;
+            const run_fg = current.fg;
+            const run_bg = current.bg;
+            const run_attrs = current.attrs;
+            const run_pen = current_pen;
+            while (run_end <= last) : (run_end += 1) {
+                const ri = start + run_end;
+                const rc = grid.cluster[ri];
+                if (rc < 0x20 or rc > 0x7e) break;
+                if (check_graphemes and grid.grapheme[ri] != 0) break;
+                if (grid.fg[ri] != run_fg or grid.bg[ri] != run_bg or
+                    (grid.attrs[ri] & cell.Attr.style_mask) != run_attrs) break;
+                if (check_borders and grid.border[ri] != run_pen) break;
+            }
+            const run_len = run_end - col;
+            try out.ensureUnusedCapacity(allocator, run_len);
+            for (grid.cluster[start + col .. start + run_end]) |c| {
+                out.appendAssumeCapacity(@intCast(c));
+            }
+            col = run_end;
         } else {
             var buf: [4]u8 = undefined;
             const len = std.unicode.utf8Encode(@intCast(cluster), &buf) catch {
                 try out.append(allocator, '?');
+                col += 1;
                 continue;
             };
             try out.appendSlice(allocator, buf[0..len]);
+            col += 1;
         }
     }
 
@@ -277,6 +354,32 @@ fn emitStyle(
     any_style.* = true;
 }
 
+fn appendRowPrefix(out: *std.ArrayList(u8), allocator: std.mem.Allocator, row_1based: usize) !void {
+    var buf: [32]u8 = undefined;
+    @memcpy(buf[0..6], "\x1b[0m\x1b[");
+    var len: usize = 6;
+    len += writeDecimalUsize(buf[len..], row_1based);
+    @memcpy(buf[len .. len + 6], ";1H\x1b[K");
+    len += 6;
+    try out.appendSlice(allocator, buf[0..len]);
+}
+
+fn writeDecimalUsize(buf: []u8, value: usize) usize {
+    var v = value;
+    var tmp: [20]u8 = undefined;
+    var count: usize = 0;
+    while (true) {
+        tmp[count] = @intCast('0' + (v % 10));
+        count += 1;
+        v /= 10;
+        if (v == 0) break;
+    }
+    for (0..count) |i| {
+        buf[i] = tmp[count - 1 - i];
+    }
+    return count;
+}
+
 fn appendPrint(
     out: *std.ArrayList(u8),
     allocator: std.mem.Allocator,
@@ -298,33 +401,43 @@ fn writeColor(
     const rgb = cell.unpackColor(value);
     switch (depth) {
         .rgb => {
-            // RGB channels have at most three decimal digits. Avoid invoking
-            // the general-purpose formatter and its Writer for every SGR.
             var buf: [19]u8 = undefined;
             @memcpy(buf[0..7], if (foreground) "\x1b[38;2;" else "\x1b[48;2;");
             var len: usize = 7;
-            for ([_]u8{ rgb.r, rgb.g, rgb.b }, 0..) |channel, i| {
-                len += writeDecimalByte(buf[len..], channel);
-                buf[len] = if (i == 2) 'm' else ';';
-                len += 1;
-            }
+            len += writeDecimalByte(buf[len..], rgb.r);
+            buf[len] = ';';
+            len += 1;
+            len += writeDecimalByte(buf[len..], rgb.g);
+            buf[len] = ';';
+            len += 1;
+            len += writeDecimalByte(buf[len..], rgb.b);
+            buf[len] = 'm';
+            len += 1;
             try out.appendSlice(allocator, buf[0..len]);
         },
         .ansi256 => {
-            try appendPrint(
-                out,
-                allocator,
-                "\x1b[{d};5;{d}m",
-                .{ if (foreground) @as(u8, 38) else 48, rgbTo256(rgb) },
-            );
+            var buf: [12]u8 = undefined;
+            @memcpy(buf[0..7], if (foreground) "\x1b[38;5;" else "\x1b[48;5;");
+            var len: usize = 7;
+            len += writeDecimalByte(buf[len..], rgbTo256(rgb));
+            buf[len] = 'm';
+            len += 1;
+            try out.appendSlice(allocator, buf[0..len]);
         },
         .ansi => {
             const index = rgbToAnsi(rgb);
             const code: u8 = if (foreground)
-                (if (index < 8) 30 + @as(u8, @intCast(index)) else 90 + @as(u8, @intCast(index)) - 8)
+                (if (index < 8) 30 + index else 90 + index - 8)
             else
-                (if (index < 8) 40 + @as(u8, @intCast(index)) else 100 + @as(u8, @intCast(index)) - 8);
-            try appendPrint(out, allocator, "\x1b[{d}m", .{code});
+                (if (index < 8) 40 + index else 100 + index - 8);
+            var buf: [6]u8 = undefined;
+            buf[0] = 0x1b;
+            buf[1] = '[';
+            var len: usize = 2;
+            len += writeDecimalByte(buf[len..], code);
+            buf[len] = 'm';
+            len += 1;
+            try out.appendSlice(allocator, buf[0..len]);
         },
     }
 }
@@ -350,25 +463,45 @@ const ansi_palette = [_][3]u8{
     .{ 0x5c, 0x5c, 0xff }, .{ 0xff, 0x00, 0xff }, .{ 0x00, 0xff, 0xff }, .{ 0xff, 0xff, 0xff },
 };
 
-fn rgbTo256(rgb: @import("../style/style.zig").Color) u8 {
-    if (rgb.r == rgb.g and rgb.g == rgb.b) {
-        if (rgb.r < 8) return 0;
-        if (rgb.r > 248) return 15;
-        return @intCast(@as(u32, @intFromFloat(@round((@as(f64, @floatFromInt(rgb.r - 8)) / 247.0) * 23.0))) + 232);
+/// Precomputed 6-level color cube and 24-level grayscale tables matching the
+/// exact `@round` float quantization with zero runtime floating-point math.
+const cube_index_table: [256]u8 = blk: {
+    var table: [256]u8 = undefined;
+    for (0..256) |v| {
+        table[v] = @intFromFloat(@round(@as(f64, @floatFromInt(v)) / 255.0 * 5.0));
     }
-    const r6: u8 = @intFromFloat(@round(@as(f64, @floatFromInt(rgb.r)) / 255.0 * 5.0));
-    const g6: u8 = @intFromFloat(@round(@as(f64, @floatFromInt(rgb.g)) / 255.0 * 5.0));
-    const b6: u8 = @intFromFloat(@round(@as(f64, @floatFromInt(rgb.b)) / 255.0 * 5.0));
-    return 16 + 36 * r6 + 6 * g6 + b6;
+    break :blk table;
+};
+
+const gray_index_table: [256]u8 = blk: {
+    var table: [256]u8 = undefined;
+    for (0..256) |v| {
+        if (v < 8) {
+            table[v] = 0;
+        } else if (v > 248) {
+            table[v] = 15;
+        } else {
+            table[v] = @intCast(@as(u32, @intFromFloat(@round((@as(f64, @floatFromInt(v - 8)) / 247.0) * 23.0))) + 232);
+        }
+    }
+    break :blk table;
+};
+
+pub fn rgbTo256(rgb: @import("../style/style.zig").Color) u8 {
+    if (rgb.r == rgb.g and rgb.g == rgb.b) return gray_index_table[rgb.r];
+    return 16 + 36 * cube_index_table[rgb.r] + 6 * cube_index_table[rgb.g] + cube_index_table[rgb.b];
 }
 
-fn rgbToAnsi(rgb: @import("../style/style.zig").Color) u8 {
+pub fn rgbToAnsi(rgb: @import("../style/style.zig").Color) u8 {
     var best: u8 = 0;
-    var best_distance: f64 = std.math.inf(f64);
-    for (ansi_palette, 0..) |entry, index| {
-        const dr = @as(f64, @floatFromInt(rgb.r)) - @as(f64, @floatFromInt(entry[0]));
-        const dg = @as(f64, @floatFromInt(rgb.g)) - @as(f64, @floatFromInt(entry[1]));
-        const db = @as(f64, @floatFromInt(rgb.b)) - @as(f64, @floatFromInt(entry[2]));
+    var best_distance: i32 = std.math.maxInt(i32);
+    const r: i32 = rgb.r;
+    const g: i32 = rgb.g;
+    const b: i32 = rgb.b;
+    inline for (ansi_palette, 0..) |entry, index| {
+        const dr = r - @as(i32, entry[0]);
+        const dg = g - @as(i32, entry[1]);
+        const db = b - @as(i32, entry[2]);
         const distance = dr * dr + dg * dg + db * db;
         if (distance < best_distance) {
             best_distance = distance;

@@ -156,6 +156,10 @@ pub const Set = struct {
     }
 
     pub fn eql(a: Set, b: Set) bool {
+        return eqlPtr(&a, &b);
+    }
+
+    pub fn eqlPtr(a: *const Set, b: *const Set) bool {
         if (a.count != b.count or a.joints != b.joints) return false;
         if (a.joints != 0 and !std.meta.eql(a.round_style, b.round_style)) return false;
         for (a.groups[0..a.count], b.groups[0..b.count]) |left, right| {
@@ -212,13 +216,18 @@ pub const Set = struct {
     }
 
     fn canonical(self: Set) Set {
+        if (self.count <= 1) return self;
         var out = self;
-        std.mem.sort(Group, out.groups[0..out.count], {}, lessThanMask);
+        var i: usize = 1;
+        while (i < out.count) : (i += 1) {
+            const key = out.groups[i];
+            var j = i;
+            while (j > 0 and out.groups[j - 1].mask > key.mask) : (j -= 1) {
+                out.groups[j] = out.groups[j - 1];
+            }
+            out.groups[j] = key;
+        }
         return out;
-    }
-
-    fn lessThanMask(_: void, a: Group, b: Group) bool {
-        return a.mask < b.mask;
     }
 };
 
@@ -258,7 +267,7 @@ fn hashRoundStyle(hash_in: u32, round_style: RoundStyle) u32 {
 /// `groups[0..count]`, and `round_style` only when the set has joints. The
 /// undefined tail of `groups` is never read, so a set with garbage there still
 /// matches its canonical copy.
-fn hashSet(set: Set) u32 {
+fn hashSet(set: *const Set) u32 {
     var hash: u32 = 0x811c9dc5;
     hash = mix(hash, set.count);
     hash = mix(hash, set.joints);
@@ -299,6 +308,10 @@ pub const Table = struct {
     }
 
     pub fn intern(self: *Table, set: Set) u16 {
+        return self.internPtr(&set);
+    }
+
+    pub fn internPtr(self: *Table, set: *const Set) u16 {
         if (set.isEmpty()) return 0;
         const hash = hashSet(set);
         var slot: usize = @as(usize, hash & (cache_size - 1));
@@ -306,13 +319,13 @@ pub const Table = struct {
         while (probes < cache_size) : (probes += 1) {
             const id = self.ids[slot];
             if (id == 0) break;
-            // A matching hash is only a filter; `Set.eql` confirms the entry
+            // A matching hash is only a filter; `Set.eqlPtr` confirms the entry
             // and keeps hash collisions from aliasing distinct sets.
-            if (self.hashes[slot] == hash and self.entries[id - 1].eql(set)) return id;
+            if (self.hashes[slot] == hash and self.entries[id - 1].eqlPtr(set)) return id;
             slot = (slot + 1) & (cache_size - 1);
         }
         if (probes >= cache_size or self.count >= max_sets) return 0;
-        self.entries[self.count] = set;
+        self.entries[self.count] = set.*;
         self.count += 1;
         self.ids[slot] = self.count;
         self.hashes[slot] = hash;
@@ -322,7 +335,7 @@ pub const Table = struct {
     pub fn remap(self: *Table, source: *const Table, id: u16) u16 {
         if (id == 0) return 0;
         if (self == source) return id;
-        return self.intern(source.get(id).*);
+        return self.internPtr(source.get(id));
     }
 };
 

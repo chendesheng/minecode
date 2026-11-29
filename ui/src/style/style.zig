@@ -382,31 +382,46 @@ pub const Style = struct {
         return result;
     }
 
+    /// Applies non-null fields from this declaration directly onto `result`,
+    /// merging box declarations side by side without intermediate `Style` copies.
+    pub fn applyTo(self: *const Style, result: *ComputedStyle) void {
+        if (self.margin) |decl| {
+            if (decl.top) |v| result.margin.top = v;
+            if (decl.right) |v| result.margin.right = v;
+            if (decl.bottom) |v| result.margin.bottom = v;
+            if (decl.left) |v| result.margin.left = v;
+        }
+        if (self.padding) |decl| {
+            if (decl.top) |v| result.padding.top = v;
+            if (decl.right) |v| result.padding.right = v;
+            if (decl.bottom) |v| result.padding.bottom = v;
+            if (decl.left) |v| result.padding.left = v;
+        }
+        if (self.border) |decl| {
+            if (decl.top) |v| result.border.top = v;
+            if (decl.right) |v| result.border.right = v;
+            if (decl.bottom) |v| result.border.bottom = v;
+            if (decl.left) |v| result.border.left = v;
+        }
+        if (self.gap) |decl| {
+            if (decl.row) |v| result.gap.row = v;
+            if (decl.column) |v| result.gap.column = v;
+        }
+
+        const info = @typeInfo(ComputedStyle).@"struct";
+        inline for (info.field_names) |name| {
+            if (comptime isBoxField(name)) continue;
+            if (@field(self, name)) |value| {
+                @field(result, name) = value;
+            }
+        }
+    }
+
     /// Resolve this declaration against the parent computed style. Inherited
     /// fields fall back to the parent, everything else to the initial value.
     pub fn resolve(self: Style, parent: ComputedStyle, default_display: Display) ComputedStyle {
-        const initial = ComputedStyle.initial(default_display);
-        var result = initial;
-
-        result.margin = resolveMargin(self.margin, initial.margin);
-        result.padding = resolveEdges(self.padding, initial.padding);
-        result.border = resolveEdges(self.border, initial.border);
-        result.gap = resolveGap(self.gap, initial.gap);
-
-        const info = @typeInfo(ComputedStyle).@"struct";
-        inline for (info.field_names, info.field_types) |name, ComputedType| {
-            if (comptime isBoxField(name)) continue;
-            const DeclType = @FieldType(Style, name);
-            if (comptime DeclType == ComputedType) {
-                // Paint/optional declarations stay declarations in the
-                // computed style; the painter inherits them down the tree.
-                @field(result, name) = @field(self, name);
-            } else if (@field(self, name)) |value| {
-                @field(result, name) = value;
-            } else if (comptime isInherited(name)) {
-                @field(result, name) = @field(parent, name);
-            }
-        }
+        var result = ComputedStyle.initialFromParent(&parent, default_display);
+        self.applyTo(&result);
         return result;
     }
 };
@@ -474,6 +489,19 @@ pub const ComputedStyle = struct {
         result.display = display;
         return result;
     }
+
+    /// Initial computed style seeded with the parent's inherited properties.
+    pub fn initialFromParent(parent: *const ComputedStyle, display: Display) ComputedStyle {
+        var result = ComputedStyle{};
+        result.display = display;
+        result.text_align = parent.text_align;
+        result.visibility = parent.visibility;
+        result.white_space = parent.white_space;
+        result.word_break = parent.word_break;
+        result.overflow_wrap = parent.overflow_wrap;
+        result.pointer = parent.pointer;
+        return result;
+    }
 };
 
 fn isBoxField(comptime name: []const u8) bool {
@@ -481,43 +509,6 @@ fn isBoxField(comptime name: []const u8) bool {
         std.mem.eql(u8, name, "padding") or
         std.mem.eql(u8, name, "border") or
         std.mem.eql(u8, name, "gap");
-}
-
-fn isInherited(comptime name: []const u8) bool {
-    return std.mem.eql(u8, name, "text_align") or
-        std.mem.eql(u8, name, "visibility") or
-        std.mem.eql(u8, name, "white_space") or
-        std.mem.eql(u8, name, "word_break") or
-        std.mem.eql(u8, name, "overflow_wrap") or
-        std.mem.eql(u8, name, "pointer");
-}
-
-fn resolveEdges(declaration: ?EdgeDecl, fallback: Edges) Edges {
-    const decl = declaration orelse return fallback;
-    return .{
-        .top = decl.top orelse fallback.top,
-        .right = decl.right orelse fallback.right,
-        .bottom = decl.bottom orelse fallback.bottom,
-        .left = decl.left orelse fallback.left,
-    };
-}
-
-fn resolveMargin(declaration: ?MarginDecl, fallback: Margin) Margin {
-    const decl = declaration orelse return fallback;
-    return .{
-        .top = decl.top orelse fallback.top,
-        .right = decl.right orelse fallback.right,
-        .bottom = decl.bottom orelse fallback.bottom,
-        .left = decl.left orelse fallback.left,
-    };
-}
-
-fn resolveGap(declaration: ?GapDecl, fallback: Gap) Gap {
-    const decl = declaration orelse return fallback;
-    return .{
-        .row = decl.row orelse fallback.row,
-        .column = decl.column orelse fallback.column,
-    };
 }
 
 fn isPartialStruct(comptime T: type) bool {
@@ -643,6 +634,10 @@ pub fn paintInherit(base: PaintStyle, computed: ComputedStyle) PaintStyle {
 }
 
 pub fn borderWidths(style: ComputedStyle) Edges {
+    return borderWidthsPtr(&style);
+}
+
+pub fn borderWidthsPtr(style: *const ComputedStyle) Edges {
     if (style.border_style == .none) return .{};
     return style.border.nonNegative();
 }

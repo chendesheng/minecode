@@ -229,9 +229,20 @@ const Decoded = struct {
     len: usize,
 };
 
+comptime {
+    for (0x20..0x7f) |code| {
+        const cls = static_tables.latin1[code] & CLASS;
+        if (cls == CM or cls == ZWJ) {
+            @compileError("Printable ASCII byte unexpectedly classified as CM or ZWJ");
+        }
+    }
+}
+
 fn decodeAt(text: []const u8, at: usize) Decoded {
     if (at >= text.len) return .{ .cp = 0, .len = 0 };
-    const length = std.unicode.utf8ByteSequenceLength(text[at]) catch return .{ .cp = 0xfffd, .len = 1 };
+    const byte = text[at];
+    if (byte < 0x80) return .{ .cp = byte, .len = 1 };
+    const length = std.unicode.utf8ByteSequenceLength(byte) catch return .{ .cp = 0xfffd, .len = 1 };
     if (at + length > text.len) return .{ .cp = 0xfffd, .len = 1 };
     const cp = std.unicode.utf8Decode(text[at .. at + length]) catch return .{ .cp = 0xfffd, .len = 1 };
     return .{ .cp = cp, .len = length };
@@ -312,10 +323,30 @@ pub fn forEach(
     if (text.len == 0) return;
     var state = State{};
     var at: usize = 0;
+    // Carry a peeked non-ASCII codepoint from the combining-mark lookahead
+    // into the next outer iteration so every codepoint is decoded once.
+    var has_peek = false;
+    var peek_cp: u21 = 0;
+    var peek_len: usize = 0;
+    var peek_kind: u8 = 0;
     while (at < text.len) {
         const start = at;
-        const decoded = decodeAt(text, at);
-        var item = tables.kindOf(decoded.cp);
+        var decoded: Decoded = undefined;
+        var item: u8 = undefined;
+        if (has_peek) {
+            decoded = .{ .cp = peek_cp, .len = peek_len };
+            item = peek_kind;
+            has_peek = false;
+        } else {
+            const byte = text[at];
+            if (byte < 0x80) {
+                decoded = .{ .cp = byte, .len = 1 };
+                item = tables.latin1[byte];
+            } else {
+                decoded = decodeAt(text, at);
+                item = tables.kindOf(decoded.cp);
+            }
+        }
         var cls = item & CLASS;
         var zwj = cls == ZWJ;
         if (cls == CM or cls == ZWJ) {
@@ -323,13 +354,24 @@ pub fn forEach(
             cls = AL;
         }
         at += decoded.len;
-        while (at < text.len) {
-            const mark = decodeAt(text, at);
-            const mark_kind = tables.kindOf(mark.cp);
-            const mark_cls = mark_kind & CLASS;
-            if (cls <= ZW or (mark_cls != CM and mark_cls != ZWJ)) break;
-            zwj = mark_cls == ZWJ;
-            at += mark.len;
+        if (cls > ZW) {
+            while (at < text.len) {
+                // No printable ASCII byte (0x20..0x7e) has class CM or ZWJ (verified at comptime).
+                const next_byte = text[at];
+                if (next_byte >= 0x20 and next_byte < 0x7f) break;
+                const mark = decodeAt(text, at);
+                const mark_kind = tables.kindOf(mark.cp);
+                const mark_cls = mark_kind & CLASS;
+                if (mark_cls != CM and mark_cls != ZWJ) {
+                    has_peek = true;
+                    peek_cp = mark.cp;
+                    peek_len = mark.len;
+                    peek_kind = mark_kind;
+                    break;
+                }
+                zwj = mark_cls == ZWJ;
+                at += mark.len;
+            }
         }
         if (start > 0) {
             const previous_class = state.prev & CLASS;
