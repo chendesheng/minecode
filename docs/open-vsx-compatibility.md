@@ -351,11 +351,11 @@ Mock/focused upstream tests are necessary for lifecycle edge cases but are not
 substitutes for downloaded-package qualification.
 
 - Keep ordinary `zig build test` and `zig build test-e2e` deterministic and
-  complete. Add the gallery qualification to the existing shared three-OS CI
-  matrix with the same assertions and toolchains on every OS; provision only
-  platform-specific installation paths/binaries differently. Pin reproducible
-  versions and verify downloads, without baking locks into normal user gallery
-  selection or letting a moving ranking change CI.
+  complete in the shared three-OS CI matrix. Run the slower real-package
+  qualification separately on demand, using the same assertions and pinned
+  toolchains on each OS; provision the platform-specific tools locally.
+  Pin reproducible versions and verify downloads, without baking locks into
+  normal user gallery selection or letting a moving ranking change CI.
 - Exercise separate fresh installs and companion sets (Python, Java, PHP,
   Vue + TS); verify enable/disable/restart and provider precedence. Cover
   paths with spaces and non-ASCII text, cancellation, host shutdown, owner
@@ -402,11 +402,11 @@ Refresh the lock only intentionally after reviewing the dependency and
 version changes. The test target installs real packages through the same
 gallery transaction with a pinned source, checks SHA-256 and the actual
 registry signature, scans the profile and dependency closure, and removes it
-as a fresh profile transaction. It never changes user profiles. The native
-CI matrix runs the same target on all three operating systems; no CI run of
-the new target has yet been observed. The compiler cache for Elm is isolated
-under the disposable build cache; the native matrix installs pinned Gleam and
-Elm versions for the same project fixtures.
+as a fresh profile transaction. It never changes user profiles. Real-package
+qualification is no longer run automatically in CI because of its runtime and
+external toolchain dependencies. Run it explicitly when qualifying extensions;
+install the required compilers and language servers beforehand. The compiler
+cache for Elm is isolated under the disposable build cache.
 
 **Observed macOS ARM64 baseline:** 25/25 installation tests passed, including
 native VSIXs and companion/pack dependencies, after fixing the generic 64 MiB

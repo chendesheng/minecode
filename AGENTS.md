@@ -486,6 +486,10 @@ Portable editor actions use `src/vs/editor/browser/editorExtensions.zig`:
 
 ### Extension qualification
 
+- Real Open VSX package and external language-server qualification is opt-in
+  through `zig build test-gallery-extensions`, not part of regular CI. Keep
+  the complete deterministic native and extension-host interoperability suites
+  in CI on all three platforms.
 - Test the genuine installed extension and its real language server on a
   representative project, not merely installation, activation or provider
   registration. When the server offers code actions, exercise Quick Fix,

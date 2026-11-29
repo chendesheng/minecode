@@ -7,9 +7,11 @@ The native TUI installs and scans 87 desktop extension manifests. Its built-in c
 The [Open VSX compatibility plan](open-vsx-compatibility.md) tracks 25
 additional gallery extensions, the shared port backlog and per-extension
 qualification workflows across Linux, macOS and Windows.
-`zig build test-gallery-extensions` runs the locked real-package baseline
-and the implemented workbench/Node-host scenarios; it is distinct from
-the deterministic ordinary tests. The status matrix links the exact package
+`zig build test-gallery-extensions` is an opt-in qualification target that
+runs the locked real-package baseline and the implemented workbench/Node-host
+scenarios. Regular CI runs the deterministic native and extension-host tests,
+without external gallery downloads or language-server toolchain provisioning.
+The status matrix links the exact package
 lock and identifies remaining gaps rather than treating installation as
 workflow qualification.
 
