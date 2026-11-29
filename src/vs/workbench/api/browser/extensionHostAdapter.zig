@@ -5214,6 +5214,99 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifySwiftPackageTasks);
         }
 
+        fn verifyAgentConsoleMobile(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            wb.layoutAll();
+            const position = try gallerySymbolPosition(editor.model, 104, "asInt");
+            expectGalleryHover(wb, position, "asInt") catch |err| {
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "swiftlang.swift-vscode") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const output = channel.model.content;
+                    if (output.len > 0) std.log.warn("Swift output: {s}", .{output[output.len -| 8192..]});
+                }
+                return err;
+            };
+            // Request completion at the existing member prefix without
+            // modifying the user's source file.
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const CompletionProbe = struct {
+                complete: bool = false,
+                found: bool = false,
+                fn ready(context: *anyopaque, _: *anyopaque, result: anyerror!@import("../../../editor/common/languages/completion.zig").CompletionList) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.complete = true;
+                    if (result) |list| {
+                        for (list.items) |item| {
+                            if (std.mem.startsWith(u8, item.label, "asInt")) self.found = true;
+                        }
+                    } else |_| {}
+                }
+            };
+            var probe: CompletionProbe = .{};
+            const providers = try wb.language_features.?.completion_provider.ordered(arena.allocator(), editor.model, false);
+            var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
+            for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
+                pending = try request(provider.context, arena.allocator(), editor.model, Position.init(position.lineNumber, position.column + 2), .{}, .None);
+                if (pending != null) break;
+            };
+            const request = pending orelse return error.SwiftCompletionMissing;
+            defer request.cancel(request.context);
+            request.on_complete(request.context, &probe, CompletionProbe.ready);
+            const completion_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (!probe.complete and time_compat.milliTimestamp(io) < completion_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(probe.complete and probe.found);
+            const deadline = time_compat.milliTimestamp(io) + 90_000;
+            var navigated = false;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                try editor.setCursorPosition(position);
+                try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+                try waitNavigation(wb);
+                const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
+                defer a.free(key);
+                if (std.mem.endsWith(u8, key, "/Sources/Utilities/JSON.swift")) {
+                    navigated = true;
+                    break;
+                }
+                try wb.openPath(editor.path);
+                if (wb.quick_access.isOpen()) wb.quick_access.inputService().hide();
+                const retry = time_compat.milliTimestamp(io) + 1000;
+                while (time_compat.milliTimestamp(io) < retry) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+            }
+            try std.testing.expect(navigated);
+            // External Xcode BSP servers may not provide runnable test targets.
+            // Observe discovery separately from the required language checks.
+            const workspace = std.mem.span(std.c.getenv("MINECODE_AGENTCONSOLEMOBILE_WORKSPACE").?);
+            try wb.openPath(try std.fs.path.join(arena.allocator(), &.{ workspace, "Tests/JSONValueTests.swift" }));
+            const service = &wb.testing_service;
+            var opened = false;
+            const discovery_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (time_compat.milliTimestamp(io) < discovery_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!opened and service.controllers.count() > 0) {
+                    opened = try wb.showActivityById("workbench.view.extension.test");
+                    if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            std.log.warn("Swift Xcode test discovery: {d} controllers, {d} items, {d} profiles", .{ service.controllers.count(), service.collection.items.count(), service.profiles.profiles.items.len });
+        }
+
+        test "Swift local workspace: AgentConsoleMobile completion and cross-file navigation" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const path = std.c.getenv("MINECODE_AGENTCONSOLEMOBILE_WORKSPACE") orelse return error.SkipZigTest;
+            try verifyGalleryWorkflowInWorkspace("swiftlang.swift-vscode", "Sources/Models/AgentPreference.swift", "", null, "{}", .{}, &.{}, verifyAgentConsoleMobile, &.{}, null, std.mem.span(path));
+        }
+
         test "Extensions: manifest commands activate lazily and preserve cross-extension arguments" {
             if (!build_options.e2e) return error.SkipZigTest;
             const a = std.testing.allocator;
