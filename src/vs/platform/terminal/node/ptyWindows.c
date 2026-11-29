@@ -239,8 +239,6 @@ void *minecode_conpty_spawn(const wchar_t *executable, wchar_t *command_line,
     if (!CreatePipe(&pseudo_input, &pty->input, NULL, 0)) goto failure;
     if (!CreatePipe(&pty->output, &pseudo_output, NULL, 0)) goto failure;
     if (FAILED(CreatePseudoConsole(dimensions(cols, rows), pseudo_input, pseudo_output, 0, &pty->console))) goto failure;
-    CloseHandle(pseudo_input); pseudo_input = NULL;
-    CloseHandle(pseudo_output); pseudo_output = NULL;
 
     SIZE_T attr_size = 0;
     InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
@@ -253,11 +251,20 @@ void *minecode_conpty_spawn(const wchar_t *executable, wchar_t *command_line,
     if (!env) goto failure;
     STARTUPINFOEXW startup = {0};
     startup.StartupInfo.cb = sizeof(startup);
+    // Match node-pty: let ConPTY supply the client's standard handles even
+    // when the parent is running with redirected stdin/stdout (e.g. CI).
+    // Otherwise the shell can read EOF from the test runner and exit before
+    // the terminal input queue has a chance to deliver a command.
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.lpAttributeList = attributes;
     PROCESS_INFORMATION info = {0};
     if (!CreateProcessW(executable, command_line, NULL, NULL, FALSE,
                         EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
                         env, cwd, &startup.StartupInfo, &info)) goto failure;
+    // The documented ConPTY lifecycle releases these ends after attaching
+    // the child, not before the child has been created.
+    CloseHandle(pseudo_input); pseudo_input = NULL;
+    CloseHandle(pseudo_output); pseudo_output = NULL;
     pty->process = info.hProcess;
     *pid = info.dwProcessId;
     CloseHandle(info.hThread);
