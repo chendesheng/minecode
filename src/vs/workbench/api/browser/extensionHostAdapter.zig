@@ -3823,6 +3823,95 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const canceled = service.results.runs.values()[service.results.runs.count() - 1];
             try std.testing.expect(canceled.completed_at != null);
             try std.testing.expect(service.results.stateById(selected) != .passed);
+            // Select the real extension's non-default CPU profile using
+            // the Testing view's Run Using Profile action.
+            try selectGalleryTest(wb, pass_id.?);
+            const before_profile = service.results.runs.count();
+            try wb.commands.execute("testing.runUsing");
+            const picker = wb.quick_access.inputService().pickerRef();
+            const profile_index = for (picker.items.items, 0..) |item, index| {
+                if (item == .item and std.mem.eql(u8, item.item.label, "Go (Profile)")) break index;
+            } else return error.GoProfileMissing;
+            picker.setActiveIndex(profile_index);
+            picker.accept();
+            const profile_deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (time_compat.milliTimestamp(io) < profile_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() > before_profile and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(service.results.runs.count() > before_profile);
+            const profile_run = service.results.runs.values()[service.results.runs.count() - 1];
+            try std.testing.expect(profile_run.completed_at != null);
+            try std.testing.expectEqual(State.passed, profile_run.items.get(pass_id.?).?.computed);
+            const context = try host.services.context_keys(host.services.common.context);
+            const profile_view_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (time_compat.milliTimestamp(io) < profile_view_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const has_profiles = context.getValue("go.hasProfiles");
+                if (has_profiles == .boolean and has_profiles.boolean) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            const has_profiles = context.getValue("go.hasProfiles");
+            try std.testing.expect(has_profiles == .boolean and has_profiles.boolean);
+            const profiles = host.views_extension_point.?.getTreeView("go.test.profile") orelse return error.GoProfileViewMissing;
+            try wb.commands.execute("go.test.profile.focus");
+            const view_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (time_compat.milliTimestamp(io) < view_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (profiles.body_visible and profiles.tree.count() > 0 and !profiles.tree.hasPending()) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(profiles.body_visible and profiles.tree.count() > 0);
+            // Go's own Run Test CodeLens uses the extension's legacy runner,
+            // separate from the TestController profile just exercised.
+            try wb.openPath(try std.fs.path.join(scratch, &.{ workspace, "probe_test.go" }));
+            const editor = wb.activeTab().?.editor;
+            // Reopening the retained test model can expose an earlier empty
+            // CodeLens result. A fixture edit drives the actual model event.
+            try editor.setCursorPosition(Position.init(editor.model.getLineCount(), 1));
+            try editor.insertText("// Refresh test lenses\n");
+            try editor.setCursorPosition(try gallerySymbolPosition(editor.model, 3, "TestPassing"));
+            const Lens = @import("../../../editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
+            const lens = editor.getContribution(Lens) orelse return error.GoCodeLensMissing;
+            const lens_deadline = time_compat.milliTimestamp(io) + 40_000;
+            var lens_selected = false;
+            while (time_compat.milliTimestamp(io) < lens_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!picker.visible and lens.enabled and lens.model != null) try wb.commands.execute("codelens.showLensesInCurrentLine");
+                if (picker.visible) for (picker.items.items, 0..) |item, index| {
+                    if (item == .item and std.ascii.findIgnoreCase(item.item.label, "run test") != null) {
+                        picker.setActiveIndex(index);
+                        picker.accept();
+                        lens_selected = true;
+                        break;
+                    }
+                };
+                if (lens_selected) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (!lens_selected) {
+                std.log.warn("Go CodeLens: enabled={}, registry={}, picker={}", .{ lens.enabled, wb.language_features.?.code_lens_provider.has(editor.model), picker.visible });
+                if (lens.model) |loaded| for (loaded.lenses.items) |entry| {
+                    std.log.warn("Go lens at line {d}: {s}", .{ entry.symbol.range.startLineNumber, if (entry.symbol.command) |command| command.title else "unresolved" });
+                };
+                for (picker.items.items) |item| if (item == .item) std.log.warn("Go lens picker: {s}", .{item.item.label});
+            }
+            try std.testing.expect(lens_selected);
+            const lens_run_deadline = time_compat.milliTimestamp(io) + 60_000;
+            var lens_passed = false;
+            while (time_compat.milliTimestamp(io) < lens_run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "golang.go") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (std.mem.indexOf(u8, content, "Running tool:") != null and std.mem.indexOf(u8, content, "TestPassing") != null and (std.mem.indexOf(u8, content, "PASS") != null or std.mem.indexOf(u8, content, "ok  ") != null)) lens_passed = true;
+                }
+                if (lens_passed) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(lens_passed);
         }
 
         fn selectGalleryTest(wb: *terminal_window_type, id: []const u8) !void {
@@ -3839,7 +3928,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Gallery workflow: Go extension discovers and runs real tests and benchmarks" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryWorkflow("golang.Go", "probe_test.go", "package probe\nimport \"testing\"\nfunc TestPassing(t *testing.T) { if Double(21) != 42 { t.Fatal(\"incorrect answer\") } }\nfunc TestFailing(t *testing.T) { t.Fatal(\"intentional gallery failure\") }\nfunc BenchmarkDouble(b *testing.B) { for i := 0; i < b.N; i++ { _ = Double(i) } }\n", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.testExplorer.enable\":true,\"go.testExplorer.alwaysRunBenchmarks\":true}", .{}, &.{
+            try verifyGalleryWorkflow("golang.Go", "probe_test.go", "package probe\nimport \"testing\"\nfunc TestPassing(t *testing.T) { if Double(21) != 42 { t.Fatal(\"incorrect answer\") } }\nfunc TestFailing(t *testing.T) { t.Fatal(\"intentional gallery failure\") }\nfunc BenchmarkDouble(b *testing.B) { for i := 0; i < b.N; i++ { _ = Double(i) } }\n", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.testExplorer.enable\":true,\"go.testExplorer.alwaysRunBenchmarks\":true,\"go.enableCodeLens\":{\"runtest\":true}}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
                 .{ .path = "probe.go", .contents = "package probe\nfunc Double(n int) int { return n * 2 }\n" },
             }, verifyGoTests);
