@@ -828,6 +828,10 @@ zig build bench -Doptimize=ReleaseFast \
   -Dbench-args="--runs 5 --iterations 20 --markdown --report /tmp/ui-bench-report.md"
 # From the repository root: filtered stress tests + timing/allocation report.
 scripts/ui-stress-report.sh /tmp/ui-stress-report
+# Compare with the committed CI baseline; exits non-zero on a regression.
+scripts/bench-regression.sh
+# Record a candidate baseline (the committed file is recorded by CI).
+scripts/bench-baseline.sh /tmp/ui-baseline.jsonl
 ```
 
 The scenario shape follows TermDOM's `bench/` suite (scenarios, medians, an
@@ -838,6 +842,45 @@ reported; the runner prints the first iteration separately from the
 min/p50/p90/p99/max distribution. The `UI stress + report` CI job runs this
 report script and publishes the assembled markdown as a job-summary and
 artifact.
+
+### Committed benchmark baseline and CI regression gate
+
+`bench/baseline.jsonl` is a committed baseline recorded on the `ubuntu-24.04`
+CI runner with `--allocated --runs 7 --iterations 20`. The `UI benchmark
+regression` CI job runs `scripts/bench-regression.sh`, which compares the
+current medians with that file and fails when a measurement regresses:
+
+- median timing above the baseline by more than 50 %, after a 10 µs absolute
+  floor (tiny scenarios are dominated by scheduling noise);
+- requested bytes above the baseline by more than 5 % (the counting allocator
+  is deterministic; a baseline of 0 bytes fails on any new allocation);
+- a baseline measurement that is missing from the run (a removed or renamed
+  benchmark must update the baseline). Measurements that are new in the run
+  are listed but not gated until the baseline is refreshed.
+
+The timing limits are intentionally generous: GitHub runner noise and hardware
+changes must not fail unrelated pull requests, while algorithmic regressions
+and accidental whole-document work are still caught. The job publishes its
+markdown report and JSON measurements as artifacts and in the job summary.
+
+The committed file is recorded by CI, never by a developer machine, because the
+timings only compare with the same runner class:
+
+- Run the **Benchmark baseline** workflow from the Actions UI. It records the
+  file, verifies it with a second run, and uploads the `ui-bench-baseline`
+  artifact. Download it and commit `ui/bench/baseline.jsonl`.
+- Alternatively, push to the reserved `benchmark-baseline` branch. That
+  workflow run records, verifies and commits the file back to the branch;
+  regular CI ignores the branch so recording does not start the full matrix.
+  The branch is only a scratch recording branch; copy the file into the real
+  change and delete the branch.
+
+Refresh the baseline only for an intentional change (a new benchmark label, an
+allocation change whose cost was reviewed, a Zig or runner upgrade), and say
+why in the commit. Record the command, build mode, host and Zig version in the
+file's header. `bench-open` is not part of this gate: its default fixture
+(`src/tui/app.zig`) changes with unrelated work and its output is diagnostic
+text rather than a stable per-label measurement.
 
 Scenarios cover startup/first paint, DOM/box derivation of 5k spans, class
 toggle rebuilds, retained one-row scroll, retained editor line edits, wrapped
@@ -850,10 +893,15 @@ cannot look fast.
 - `--only` selects scenarios; `--markdown`/`--json` choose the output.
 - `--allocated` swaps in a counting allocator and reports bytes requested per
   step, independent of the timing samples.
-- `--write-baseline FILE` and `--baseline FILE` store/compare JSONL medians.
+- `--write-baseline FILE` stores the medians as JSONL with a metadata header;
+  `--baseline FILE` compares against that file.
+- `--check` fails the run on a regression. `--max-regression PCT`,
+  `--max-alloc-regression PCT` and `--regression-floor-us US` override the
+  defaults (50 %, 5 % and 10 µs). A check requires `--allocated` and a baseline
+  recorded with it.
 - `--report FILE` writes the same benchmark table as a self-contained markdown
-  report, including build/host metadata and the no-warmup policy. CI uses this
-  for the `UI stress + report` job's summary and artifact.
+  report, including build/host metadata, the check result and violations. CI
+  uses this for the `UI stress + report` and `UI benchmark regression` jobs.
 - `--profile NAME --seconds N` keeps one scenario running for an external
   profiler. It prints the PID; use `sample <pid> N` on macOS or
   `perf record -g` on Linux.
