@@ -898,7 +898,9 @@ cannot look fast.
 - `--check` fails the run on a regression. `--max-regression PCT`,
   `--max-alloc-regression PCT` and `--regression-floor-us US` override the
   defaults (50 %, 5 % and 10 µs). A check requires `--allocated` and a baseline
-  recorded with it.
+  recorded with it. The committed baseline is host-specific: a check refuses a
+  baseline recorded on another host (record a local baseline with the script
+  below if you want to compare on a developer machine).
 - `--report FILE` writes the same benchmark table as a self-contained markdown
   report, including build/host metadata, the check result and violations. CI
   uses this for the `UI stress + report` and `UI benchmark regression` jobs.

@@ -505,10 +505,11 @@ fn validateCheckBaseline(parsed: *const baseline.Parsed, config: Config) !void {
     var host_buffer: [64]u8 = undefined;
     const host = currentHost(&host_buffer);
     if (meta.host.len > 0 and !std.mem.eql(u8, meta.host, host)) {
-        std.debug.print("benchmark baseline host is {s}; this host is {s}; timings are only comparable on the CI runner\n", .{
+        std.debug.print("benchmark baseline host is {s}; this host is {s}. The committed baseline is recorded on the CI runner; record a local baseline with scripts/bench-baseline.sh to compare on this machine\n", .{
             meta.host,
             host,
         });
+        return error.BaselineHostMismatch;
     }
     if (meta.zig.len > 0 and !std.mem.eql(u8, meta.zig, builtin.zig_version_string)) {
         std.debug.print("benchmark baseline used Zig {s}; this run uses {s}\n", .{
