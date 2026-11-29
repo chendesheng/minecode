@@ -20,6 +20,7 @@ pub fn build(b: *std.Build) void {
     });
     test_module.addImport("ui", ui);
     test_module.addAnonymousImport("bench_harness", .{ .root_source_file = b.path("bench/harness.zig") });
+    test_module.addAnonymousImport("bench_baseline", .{ .root_source_file = b.path("bench/baseline.zig") });
     const tests = b.addTest(.{ .root_module = test_module });
     const run_tests = b.addRunArtifact(tests);
 

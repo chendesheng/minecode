@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches-ignore: [ci/windows-debug]
+    # `benchmark-baseline` is the recording branch for the committed UI
+    # benchmark baseline; the Benchmark baseline workflow owns that branch.
+    branches-ignore: [ci/windows-debug, benchmark-baseline]
   pull_request:
 
 concurrency:
@@ -303,6 +305,33 @@ jobs:
           name: ui-stress-report
           path: ${{ runner.temp }}/ui-stress-report/
           if-no-files-found: error
+          retention-days: 14
+
+  benchmark-regression:
+    name: UI benchmark regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Check the UI benchmarks against the committed baseline
+        run: scripts/bench-regression.sh ui/bench/baseline.jsonl "$RUNNER_TEMP/bench-regression"
+      - name: Publish report to job summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/bench-regression/report.md" ]; then
+            cat "$RUNNER_TEMP/bench-regression/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-regression
+          path: ${{ runner.temp }}/bench-regression/
+          if-no-files-found: warn
           retention-days: 14
 
   cassette-conformance:

@@ -218,8 +218,16 @@ keeps its immutable text while edits invalidate the tree’s reference.
   timings, an allocation mode and baseline deltas; there is no JIT warmup, so no
   iteration is discarded. The `UI stress + report` CI job runs the filtered
   stress tests plus timing/allocation benchmarks and publishes the assembled
-  markdown report as an artifact and in the job summary. See
-  [`ui/README.md`](../ui/README.md).
+  markdown report as an artifact and in the job summary. The `UI benchmark
+  regression` job compares the same release benchmark with the committed
+  `ui/bench/baseline.jsonl` on `ubuntu-24.04` and fails on a median timing
+  regression above 50 % (10 µs absolute floor) or a requested-bytes regression
+  above 5 %; a new label is reported, a removed or renamed label fails. The
+  baseline is recorded by the `Benchmark baseline` workflow (a dispatch uploads
+  an artifact, a push to the reserved `benchmark-baseline` branch commits it
+  back) and never on a developer machine, because the medians are
+  runner-specific. `bench-open` stays diagnostic: its default fixture changes
+  with unrelated work. See [`ui/README.md`](../ui/README.md).
 - An end-to-end profile of the default Debug build and ReleaseFast, including
   historical VSCodeVim interaction latency and CPU hotspots, is in
   [performance-profile-2026-11-20.md](performance-profile-2026-11-20.md).
