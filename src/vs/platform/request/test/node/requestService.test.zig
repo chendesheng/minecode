@@ -44,6 +44,7 @@ const FakeTransport = struct {
     calls: usize = 0,
     statuses: []const u16 = &.{200},
     cache_control: []const []const u8 = &.{"max-age=60"},
+    age: ?[]const u8 = null,
     etag: ?[]const u8 = null,
     body: []const u8 = "body",
     saw_if_none_match: bool = false,
@@ -68,6 +69,7 @@ const FakeTransport = struct {
         var headers = ui.http_cache.HeaderList.init(allocator);
         errdefer headers.deinit();
         try headers.append("Cache-Control", self.cache_control[index]);
+        if (self.age) |value| try headers.append("Age", value);
         if (self.etag) |value| try headers.append("ETag", value);
         const body = try allocator.dupe(u8, self.body);
         return .{ .status = self.statuses[index], .headers = headers, .body = body };
@@ -101,6 +103,9 @@ test "request service: a stale GET revalidates and reuses the stored body" {
     var fake = FakeTransport{
         .statuses = &.{ 200, 304 },
         .cache_control = &.{ "max-age=0", "max-age=60" },
+        // WebKit's reuse rule allows age == lifetime. Make the first
+        // response measurably stale even when both requests share a clock tick.
+        .age = "1",
         .etag = "\"v1\"",
         .body = "cached body",
     };
