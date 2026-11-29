@@ -234,6 +234,9 @@ keeps its immutable text while edits invalidate the tree’s reference.
 - An end-to-end profile of the default Debug build and ReleaseFast, including
   historical VSCodeVim interaction latency and CPU hotspots, is in
   [performance-profile-2026-11-20.md](performance-profile-2026-11-20.md).
+- The native Helix/Vim [modal engine allocation profile](modal-engine-performance.md)
+  measures command handling through the editor interface. The command-local
+  borrowed text reader avoids whole-document snapshots in common LF motions.
 
 ## Upstream pins and checkout
 

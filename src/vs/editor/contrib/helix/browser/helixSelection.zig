@@ -310,3 +310,64 @@ test "mapRange preserves direction and sticky ends" {
     const insert_at_zero = [_]Change{.{ .start = 0, .end = 0, .inserted_len = 1 }};
     try std.testing.expectEqual(Range{ .anchor = 2, .head = 1 }, mapRange(&insert_at_zero, Range{ .anchor = 1, .head = 0 }));
 }
+
+// Read-only model-backed equivalents of the slice operations above. LF is a
+// grapheme break, so only the affected line needs grapheme segmentation.
+// CRLF models use the existing normalized flat-text semantics in TextReader.
+const TextReader = @import("../../modal/common/textReader.zig").TextReader;
+
+pub fn readerPrevBoundary(text: *TextReader, offset: usize) !usize {
+    if (offset == 0) return 0;
+    const bound = @min(offset, text.len);
+    if (bound == 0) return 0;
+    const line = try text.lineAt(bound - 1);
+    const local = bound - line.start;
+    if (local > line.bytes.len) return bound - 1; // LF
+    return line.start + prevGraphemeBoundary(line.bytes, local);
+}
+
+pub fn readerNextBoundary(text: *TextReader, offset: usize) !usize {
+    if (offset >= text.len) return text.len;
+    const line = try text.lineAt(offset);
+    const local = offset - line.start;
+    if (local == line.bytes.len) return offset + 1; // LF
+    return line.start + nextGraphemeBoundary(line.bytes, local);
+}
+
+fn readerIsBoundary(text: *TextReader, offset: usize) !bool {
+    if (offset == 0 or offset >= text.len) return true;
+    const line = try text.lineAt(offset);
+    return isGraphemeBoundary(line.bytes, offset - line.start);
+}
+
+fn readerAligned(text: *TextReader, offset: usize, next: bool) !usize {
+    if (try readerIsBoundary(text, offset)) return @min(offset, text.len);
+    return if (next) readerNextBoundary(text, offset) else readerPrevBoundary(text, offset);
+}
+
+pub fn readerCursor(text: *TextReader, range: Range) !usize {
+    return if (range.head > range.anchor) readerPrevBoundary(text, range.head) else range.head;
+}
+
+pub fn ensureReaderInvariants(text: *TextReader, range: Range) !Range {
+    const anchor = @min(range.anchor, text.len);
+    var head = @min(range.head, text.len);
+    if (anchor == head) head = try readerNextBoundary(text, head);
+    if (anchor == head) return Range.point(try readerAligned(text, anchor, false));
+    return .{
+        .anchor = try readerAligned(text, anchor, anchor > head),
+        .head = try readerAligned(text, head, anchor < head),
+    };
+}
+
+pub fn readerPutCursor(text: *TextReader, range: Range, target: usize, extend: bool) !Range {
+    const char_idx = @min(target, text.len);
+    if (!extend) return Range.point(char_idx);
+    var anchor = range.anchor;
+    if (range.head >= range.anchor and char_idx < range.anchor) {
+        anchor = try readerNextBoundary(text, range.anchor);
+    } else if (range.head < range.anchor and char_idx >= range.anchor) {
+        anchor = try readerPrevBoundary(text, range.anchor);
+    }
+    return .{ .anchor = anchor, .head = if (anchor <= char_idx) try readerNextBoundary(text, char_idx) else char_idx };
+}

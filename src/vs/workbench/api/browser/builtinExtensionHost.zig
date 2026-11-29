@@ -198,6 +198,7 @@ pub fn editorInterface(editor: *Editor) ITextEditor {
         .path = editor.path,
         .language_id = editor.languageId(),
         .keyboard_input = .{ .context = editor, .dispatch = editorDispatchKey },
+        .get_selection_fn = editorGetSelection,
         .get_selections_fn = editorGetSelections,
         .set_selections_fn = editorSetSelections,
         .cursor_position_fn = editorCursorPosition,
@@ -259,11 +260,12 @@ fn tabCancelEditorSuggestions(context: *anyopaque) void {
     suggest.cancel();
 }
 
+fn editorGetSelection(context: *anyopaque) Selection {
+    return editorFrom(context).getSelection();
+}
+
 fn editorGetSelections(context: *anyopaque, allocator: Allocator) anyerror![]Selection {
-    const editor = editorFrom(context);
-    const selections = try editor.getSelections();
-    defer editor.allocator.free(selections);
-    return allocator.dupe(Selection, selections);
+    return editorFrom(context).getSelectionsWithAllocator(allocator);
 }
 
 fn editorSetSelections(context: *anyopaque, selections: []const Selection) anyerror!void {
