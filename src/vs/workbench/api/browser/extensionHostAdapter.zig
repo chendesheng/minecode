@@ -3531,6 +3531,29 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, null);
         }
 
+        fn verifyElmLocalWorkspace(host: *Extensions, wb: *terminal_window_type) !void {
+            const editor = wb.activeTab().?.editor;
+            const position = try gallerySymbolPosition(editor.model, 58, "formatTime");
+            wb.layoutAll();
+            expectGalleryHover(wb, position, "Posix") catch |err| {
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "elmtooling.elm-ls-vscode") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const output = channel.model.content;
+                    if (output.len > 0) std.log.warn("Elm output: {s}", .{output[output.len -| 8192..]});
+                }
+                return err;
+            };
+            try expectGalleryCompletion(wb, Position.init(position.lineNumber, position.column + 6), "formatTime");
+            try expectGalleryDefinition(wb, position, "/src/Utils.elm");
+        }
+
+        test "Elm local workspace: completion and cross-module navigation" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const path = std.c.getenv("MINECODE_ELM_WORKSPACE") orelse return error.SkipZigTest;
+            try verifyGalleryWorkflowInWorkspace("Elmtooling.elm-ls-vscode", "src/DropFile.elm", "", null, "{\"elmLS.skipInstallPackageConfirmation\":true}", .{}, &.{}, verifyElmLocalWorkspace, &.{}, null, std.mem.span(path));
+        }
+
         fn verifyClangdViews(host: *Extensions, workbench: *terminal_window_type) !void {
             const point = &host.views_extension_point.?;
             const views = [_][]const u8{ "clangd.typeHierarchyView", "clangd.memoryUsage", "clangd.ast" };
