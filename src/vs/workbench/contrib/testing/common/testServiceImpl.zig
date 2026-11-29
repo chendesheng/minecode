@@ -12,6 +12,7 @@ const LiveTestResult = @import("testResult.zig").LiveTestResult;
 const Window = @import("../../../../base/common/windowDispatch.zig").Queue;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const Allocator = std.mem.Allocator;
+const cancellation = @import("../../../../base/common/cancellation.zig");
 const Value = types.Value;
 
 pub const TestService = struct {
@@ -24,6 +25,9 @@ pub const TestService = struct {
     host: ?Host = null,
     run_requests: std.Io.Group = .init,
     run_window: ?*Window = null,
+    // Like upstream uiRunningTests, keep a cancellation source for each
+    // in-flight resolved controller call, in addition to the run tracker.
+    ui_running_tests: std.StringHashMapUnmanaged(*cancellation.CancellationTokenSource) = .empty,
     refresh_requests: std.Io.Group = .init,
     refresh_window: ?*Window = null,
     refreshing_count: usize = 0,
@@ -31,7 +35,7 @@ pub const TestService = struct {
 
     pub const Host = struct {
         context: *anyopaque,
-        run: *const fn (*anyopaque, Allocator, Value) anyerror!Value,
+        run: *const fn (*anyopaque, Allocator, Value, cancellation.CancellationToken) anyerror!Value,
         notify: *const fn (*anyopaque, []const u8, []const Value) anyerror!void,
         refresh: *const fn (*anyopaque, Allocator, []const u8) anyerror!void,
     };
@@ -57,6 +61,7 @@ pub const TestService = struct {
     pub fn deinit(self: *TestService) void {
         self.cancelScheduledRuns();
         self.cancelRefreshTests();
+        self.ui_running_tests.deinit(self.allocator);
         self.on_did_change_refreshing.deinit();
         for (self.controllers.values()) |*controller| controller.arena.deinit();
         self.controllers.deinit(self.allocator);
@@ -139,7 +144,7 @@ pub const TestService = struct {
                 self.owner.allocator.destroy(self);
             }
             _ = self.owner.runResolvedTests(self.arena.allocator(), self.value) catch |err| {
-                if (err != error.Canceled) std.log.scoped(.testing).warn("Test run failed: {s}", .{@errorName(err)});
+                if (err != error.Canceled and err != error.CancellationError) std.log.scoped(.testing).warn("Test run failed: {s}", .{@errorName(err)});
             };
         }
     };
@@ -150,6 +155,11 @@ pub const TestService = struct {
         if (targets != .array) return error.InvalidTestRun;
         const result = try self.results.createResolvedRun(request);
         defer self.results.complete(result) catch {};
+        var source = try cancellation.CancellationTokenSource.init(self.allocator);
+        defer source.deinit();
+        try self.ui_running_tests.put(self.allocator, result.id, &source);
+        defer _ = self.ui_running_tests.remove(result.id);
+        const token = try source.token();
         var requests = std.json.Array.init(arena);
         const excludes = types.field(request, "exclude");
         for (targets.array.items) |target| {
@@ -163,7 +173,7 @@ pub const TestService = struct {
             try entry.put(arena, "excludeExtIds", if (excludes == .array) excludes else .{ .array = std.json.Array.init(arena) });
             try requests.append(.{ .object = entry });
         }
-        const response = try host.run(host.context, arena, .{ .array = requests });
+        const response = try host.run(host.context, arena, .{ .array = requests }, token);
         if (response == .array) for (response.array.items) |entry| {
             if (types.string(entry, "error")) |message| std.log.scoped(.testing).warn("Test run error: {s}", .{message});
         };
@@ -221,5 +231,8 @@ pub const TestService = struct {
     pub fn cancel(self: *TestService, id: []const u8) !void {
         const host = self.host orelse return error.ExtensionHostUnavailable;
         try host.notify(host.context, "$cancelExtensionTestRun", &.{.{ .string = id }});
+        // The run handler receives the original RPC cancellation token, not
+        // just the tracker-created TestRun token. Both are canceled upstream.
+        if (self.ui_running_tests.get(id)) |source| source.cancel();
     }
 };

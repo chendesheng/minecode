@@ -1787,6 +1787,7 @@ pub const TerminalWorkbench = struct {
         );
         errdefer self.quick_access.deinit();
         self.quick_input_api = self.quick_access.interface();
+        self.testing_contribution.view.quick_input_service = self.quick_input_api;
         _ = try self.services.set(@import("../vs/platform/quickinput/common/quickInput.zig").quick_input_service_id, &self.quick_input_api);
 
         self.editor_status = try EditorStatus.init(

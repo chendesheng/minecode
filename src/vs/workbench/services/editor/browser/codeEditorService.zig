@@ -5,6 +5,9 @@ const std = @import("std");
 const service = @import("../../../../editor/browser/services/codeEditorService.zig");
 const IDiffEditor = @import("../../../../editor/browser/editorBrowser.zig").IDiffEditor;
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const Registry = @import("../../../../editor/browser/services/abstractCodeEditorService.zig").DecorationTypeRegistry;
+const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
+const Range = @import("../../../../editor/common/core/range.zig").Range;
 const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
 const GroupView = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupView);
@@ -14,19 +17,41 @@ pub const CodeEditorService = struct {
     allocator: std.mem.Allocator,
     editors: std.ArrayList(*Editor) = .empty,
     diff_editors: std.ArrayList(IDiffEditor) = .empty,
+    decorations: Registry,
     opening: ?struct { context: *anyopaque, open: *const fn (*anyopaque, service.OpenCodeEditorOptions) anyerror!void } = null,
 
     pub fn init(allocator: std.mem.Allocator, part: *EditorPart) CodeEditorService {
-        return .{ .allocator = allocator, .part = part };
+        return .{ .allocator = allocator, .part = part, .decorations = .init(allocator) };
     }
 
     pub fn deinit(self: *CodeEditorService) void {
+        self.decorations.deinit();
         self.diff_editors.deinit(self.allocator);
         self.editors.deinit(self.allocator);
     }
 
     pub fn interface(self: *CodeEditorService) service.ICodeEditorService {
-        return .{ .context = self, .focused = focusedEditor, .active = activeEditor, .focused_diff = focusedDiffEditor, .add_diff_editor = addDiffEditor, .remove_diff_editor = removeDiffEditor, .list_diff_editors = listDiffEditors, .add_code_editor = addCodeEditor, .remove_code_editor = removeCodeEditor, .list_code_editors = listCodeEditors, .open_code_editor = openCodeEditor };
+        return .{ .context = self, .focused = focusedEditor, .active = activeEditor, .focused_diff = focusedDiffEditor, .add_diff_editor = addDiffEditor, .remove_diff_editor = removeDiffEditor, .list_diff_editors = listDiffEditors, .add_code_editor = addCodeEditor, .remove_code_editor = removeCodeEditor, .list_code_editors = listCodeEditors, .open_code_editor = openCodeEditor, .register_decoration_type = registerDecorationType, .remove_decoration_type = removeDecorationType, .set_decorations_by_type = setDecorationsByType, .clear_editor_decorations = clearEditorDecorations };
+    }
+
+    fn registerDecorationType(context: *anyopaque, key: []const u8, options: std.json.Value) !void {
+        const self: *CodeEditorService = @ptrCast(@alignCast(context));
+        try self.decorations.registerDecorationType(key, options);
+    }
+
+    fn removeDecorationType(context: *anyopaque, key: []const u8) !void {
+        const self: *CodeEditorService = @ptrCast(@alignCast(context));
+        try self.decorations.removeDecorationType(key);
+    }
+
+    fn setDecorationsByType(context: *anyopaque, model: *TextModel, key: []const u8, ranges: []const Range) !void {
+        const self: *CodeEditorService = @ptrCast(@alignCast(context));
+        try self.decorations.setDecorationsByType(model, key, ranges);
+    }
+
+    fn clearEditorDecorations(context: *anyopaque) void {
+        const self: *CodeEditorService = @ptrCast(@alignCast(context));
+        self.decorations.clearEditor();
     }
 
     fn openCodeEditor(context: *anyopaque, options: service.OpenCodeEditorOptions) !void {

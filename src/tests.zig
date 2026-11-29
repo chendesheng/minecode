@@ -1,4 +1,7 @@
 comptime {
+    _ = @import("./vs/editor/test/browser/services/decorationRenderOptions.test.zig");
+}
+comptime {
     _ = @import("./vs/platform/terminal/common/terminal.zig");
     _ = @import("./vs/platform/terminal/common/environmentVariableCollection.zig");
     _ = @import("./vs/platform/terminal/common/terminalEnvironment.zig");
@@ -607,6 +610,7 @@ comptime {
     _ = @import("./vs/workbench/services/textfile/test/browser/textFileEditorModelManager.test.zig");
     _ = @import("./vs/workbench/services/textfile/common/textFileEditorModel.zig");
     _ = @import("./vs/workbench/services/untitled/common/untitledTextEditorInput.zig");
+    _ = @import("./vs/workbench/services/untitled/test/browser/untitledTextEditor.test.zig");
     _ = @import("./vs/workbench/services/themes/common/textMateScopeMatcher.zig");
     _ = @import("./vs/workbench/services/themes/browser/workbenchThemeService.zig");
     _ = @import("./vs/workbench/services/themes/common/hostColorSchemeService.zig");

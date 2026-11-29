@@ -46,6 +46,8 @@ pub const LineDecoration = struct {
     /// Visible cells for a regular decoration. Null for whole-line
     /// decorations (and when the range has no visible cells).
     cell_range: ?CellRange = null,
+    // Terminal equivalent of the generated decoration-type background rule.
+    background: ?@import("../../../../base/common/color.zig").Color = null,
 };
 
 const LineDecorations = std.array_list.Managed(LineDecoration);
@@ -195,6 +197,7 @@ pub const DecorationsOverlay = struct {
                 output[line - visible_start].append(.{
                     .class_name = class_name,
                     .whole_line = true,
+                    .background = decoration.options.terminal_background,
                 }) catch return;
             }
         }
@@ -215,6 +218,7 @@ pub const DecorationsOverlay = struct {
         var prev_show_if_collapsed = false;
         var prev_should_fill_line_on_line_break = false;
         var prev_range: ?Range = null;
+        var prev_background: ?@import("../../../../base/common/color.zig").Color = null;
 
         for (decorations) |decoration| {
             if (decoration.options.isWholeLine orelse false) continue;
@@ -238,15 +242,16 @@ pub const DecorationsOverlay = struct {
                 continue;
             }
             if (prev_class != null) {
-                renderNormalDecoration(context, prev_range.?, prev_class.?, prev_should_fill_line_on_line_break, prev_show_if_collapsed, visible_start, output);
+                renderNormalDecoration(context, prev_range.?, prev_class.?, prev_background, prev_should_fill_line_on_line_break, prev_show_if_collapsed, visible_start, output);
             }
             prev_class = class_name;
+            prev_background = decoration.options.terminal_background;
             prev_show_if_collapsed = show_if_collapsed;
             prev_should_fill_line_on_line_break = decoration.options.shouldFillLineOnLineBreak orelse false;
             prev_range = range;
         }
         if (prev_class != null) {
-            renderNormalDecoration(context, prev_range.?, prev_class.?, prev_should_fill_line_on_line_break, prev_show_if_collapsed, visible_start, output);
+            renderNormalDecoration(context, prev_range.?, prev_class.?, prev_background, prev_should_fill_line_on_line_break, prev_show_if_collapsed, visible_start, output);
         }
     }
 
@@ -254,6 +259,7 @@ pub const DecorationsOverlay = struct {
         context: *const RenderingContext,
         range: Range,
         class_name: []const u8,
+        background: ?@import("../../../../base/common/color.zig").Color,
         should_fill_line_on_line_break: bool,
         show_if_collapsed: bool,
         visible_start: usize,
@@ -279,6 +285,7 @@ pub const DecorationsOverlay = struct {
                 output[line_index].append(.{
                     .class_name = class_name,
                     .whole_line = false,
+                    .background = background,
                     .cell_range = if (end > start) CellRange{ .start = start, .end = end } else null,
                 }) catch return;
             }
