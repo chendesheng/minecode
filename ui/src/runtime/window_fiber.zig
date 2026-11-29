@@ -46,10 +46,14 @@ pub fn leaveRoot(owns_conversion: bool) void {
     }
 }
 
-// Keep the register-clobbering context switch behind an ABI call boundary.
-// Inlining it into arbitrary optimized Zig code can allow caller values to
-// remain in registers (notably AArch64 LR) that belong to the other fiber.
-pub noinline fn switchTo(from: *Context, to: *Context) void {
+// Instantiate the context switch at the switch site. Its asm clobbers the
+// callee-saved registers (and AArch64 LR), so the compiler spills the current
+// fiber's live values to that fiber's stack and reloads them when it resumes.
+// A noinline wrapper hides those clobbers from the caller: under optimization
+// the caller's x19-x28 are then left in the resumed context, which is how the
+// unkernel demo resumed an Explorer load fiber with a code address for its
+// current task and faulted.
+pub inline fn switchTo(from: *Context, to: *Context) void {
     if (windows) {
         SwitchToFiber(to.*);
     } else {
