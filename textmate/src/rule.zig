@@ -569,6 +569,17 @@ pub const CompiledRule = struct {
             .capture_indices = match.capture_indices,
         };
     }
+
+    pub fn findNextMatchSyncInto(
+        self: *CompiledRule,
+        string: *const OnigString,
+        start_position: usize,
+        options: u32,
+        out_captures: *onigLib.CaptureBuffer,
+    ) !?RuleId {
+        const index = (try self.scanner.findNextMatchSyncInto(string, start_position, options, out_captures)) orelse return null;
+        return self.rules[index];
+    }
 };
 
 pub const FindNextMatchResult = struct {

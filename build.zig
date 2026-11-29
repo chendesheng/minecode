@@ -1157,4 +1157,20 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     if (onig_static) vscode_textmate_tests.root_module.addImport("oniguruma", onig);
     const run_vscode_textmate_tests = b.addRunArtifact(vscode_textmate_tests);
     test_step.dependOn(&run_vscode_textmate_tests.step);
+
+    const textmate_bench_exe = b.addExecutable(.{
+        .name = "textmate_bench",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("textmate/benchmark/benchmark.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    textmate_bench_exe.root_module.addImport("vscode_textmate", vscode_textmate_dep.module("vscode_textmate"));
+    if (onig_static) textmate_bench_exe.root_module.addImport("oniguruma", onig);
+    const run_textmate_bench = b.addRunArtifact(textmate_bench_exe);
+    run_textmate_bench.addPassthruArgs();
+    const textmate_bench_step = b.step("bench-textmate", "Run the vscode-textmate tokenization benchmarks");
+    textmate_bench_step.dependOn(&run_textmate_bench.step);
+    test_step.dependOn(&textmate_bench_exe.step);
 }

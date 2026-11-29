@@ -17,8 +17,20 @@ pub const SyncRegistry = struct {
     injections_arena: std.heap.ArenaAllocator,
     theme: *theme.Theme,
     onig: onigLib.IOnigLib,
+    emit_fonts: bool = true,
+    offset_encoding: onigLib.OffsetEncoding = .utf8,
 
     pub fn init(allocator: Allocator, initial_theme: *theme.Theme, onig: onigLib.IOnigLib) SyncRegistry {
+        return initWithOptions(allocator, initial_theme, onig, true, .utf8);
+    }
+
+    pub fn initWithOptions(
+        allocator: Allocator,
+        initial_theme: *theme.Theme,
+        onig: onigLib.IOnigLib,
+        emit_fonts: bool,
+        offset_encoding: onigLib.OffsetEncoding,
+    ) SyncRegistry {
         return .{
             .allocator = allocator,
             .grammars = std.StringHashMap(*grammar.Grammar).init(allocator),
@@ -27,6 +39,8 @@ pub const SyncRegistry = struct {
             .injections_arena = .init(allocator),
             .theme = initial_theme,
             .onig = onig,
+            .emit_fonts = emit_fonts,
+            .offset_encoding = offset_encoding,
         };
     }
 
@@ -139,6 +153,8 @@ pub const SyncRegistry = struct {
             .repository = self.repositoryInterface(),
             .theme_provider = self.themeProviderInterface(),
             .onig = self.onig,
+            .emit_fonts = self.emit_fonts,
+            .offset_encoding = self.offset_encoding,
         });
         errdefer result.deinit();
         try self.grammars.put(result.root_scope_name, result);

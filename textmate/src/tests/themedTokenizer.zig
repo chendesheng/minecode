@@ -3,7 +3,6 @@
 const std = @import("std");
 const main = @import("../main.zig");
 const encoded = @import("../encodedTokenAttributes.zig");
-const onigLib = @import("../onigLib.zig");
 const theme = @import("../theme.zig");
 const Allocator = std.mem.Allocator;
 
@@ -28,15 +27,13 @@ pub fn tokenizeWithTheme(
     var rule_stack: ?*main.StateStack = null;
     for (lines.items) |line| {
         const result = try grammar.tokenizeLine2(std.testing.io, line, rule_stack, 0);
-        const line_string = try onigLib.OnigString.init(std.testing.allocator, line);
-        defer line_string.deinit();
 
         var j: usize = 0;
         const token_count = result.tokens.len / 2;
         while (j < token_count) : (j += 1) {
-            const start_index = result.tokens[2 * j];
-            const next_start_index = if (j + 1 < token_count) result.tokens[2 * j + 2] else line_string.utf16_len;
-            const content = line_string.sliceUtf16(start_index, next_start_index);
+            const start_index = @min(@as(usize, result.tokens[2 * j]), line.len);
+            const next_start_index = if (j + 1 < token_count) @min(@as(usize, result.tokens[2 * j + 2]), line.len) else line.len;
+            const content = if (next_start_index > start_index) line[start_index..next_start_index] else line[start_index..start_index];
             if (content.len == 0) continue;
             const metadata = result.tokens[2 * j + 1];
             const foreground = encoded.getForeground(metadata);

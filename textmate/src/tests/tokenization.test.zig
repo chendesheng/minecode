@@ -141,18 +141,17 @@ fn assertTokenizationSuite(test_location: []const u8) !void {
                 return err;
             };
 
-            const line_string = try onigLib.OnigString.init(allocator, line);
-            defer line_string.deinit();
-
             var actual_count: usize = 0;
             var expected_index: usize = 0;
             for (result.tokens) |token| {
-                const value = line_string.sliceUtf16(token.start_index, token.end_index);
-                if (line_string.utf16_len > 0 and value.len == 0) continue;
+                const start = @min(token.start_index, line.len);
+                const end = @min(token.end_index, line.len);
+                const value = if (end > start) line[start..end] else line[start..start];
+                if (line.len > 0 and value.len == 0) continue;
 
                 while (expected_index < expected.len) {
                     const possible = expected[expected_index].object;
-                    if (line_string.utf16_len > 0 and possible.get("value").?.string.len == 0) {
+                    if (line.len > 0 and possible.get("value").?.string.len == 0) {
                         expected_index += 1;
                         continue;
                     }
@@ -187,7 +186,7 @@ fn assertTokenizationSuite(test_location: []const u8) !void {
 
             while (expected_index < expected.len) {
                 const possible = expected[expected_index].object;
-                if (line_string.utf16_len > 0 and possible.get("value").?.string.len == 0) {
+                if (line.len > 0 and possible.get("value").?.string.len == 0) {
                     expected_index += 1;
                     continue;
                 }

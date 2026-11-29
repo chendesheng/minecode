@@ -174,7 +174,8 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
             defer text.deinit();
 
             self.super.resetScratch();
-            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, lineToTokenize.second);
+            const prev_end_state = self.getStore()._tokenizationStateStore.getEndState(lineToTokenize.first);
+            const r = try safeTokenizeIncremental(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, lineToTokenize.second, prev_end_state);
             try builder.add(lineToTokenize.first, r.tokens);
             _ = try self.getStore().setEndState(lineToTokenize.first, r.endState);
         }
@@ -194,9 +195,11 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         try text.appendSlice(character);
         try text.appendSlice(lineContent.items[position.column - 1 ..]);
 
-        const allocator = self.super.stateAllocator();
         self.super.resetScratch();
-        const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, lineStartState);
+        const scratch = self.super.scratchAllocator();
+        // The speculative end state is discarded immediately; keep it in the
+        // scratch arena so auto-closing queries never grow the document arena.
+        const r = try safeTokenize(self.textModel().clockIo(), scratch, scratch, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, lineStartState);
 
         var tokens = ArrayList(TokenPacked).init(self.textModel().getAllocator());
         errdefer tokens.deinit();
@@ -444,11 +447,21 @@ pub const TokenizationStateStore = struct {
 /// arena and copied by the caller before the next reset; the end state is
 /// cloned into the long-lived state arena so it survives the reset.
 fn safeTokenize(io: std.Io, scratch: Allocator, state_allocator: Allocator, languageIdCodec: *LanguageIdCodec, languageId: []const u8, tokenizationSupport: ITokenizationSupport, text: []const u8, hasEOL: bool, state: IState) !EncodedTokenizationResult {
-    var r: ?EncodedTokenizationResult = tokenizationSupport.tokenizeEncodedWithStateAllocator(io, scratch, state_allocator, text, hasEOL, state) catch null;
+    return safeTokenizeIncremental(io, scratch, state_allocator, languageIdCodec, languageId, tokenizationSupport, text, hasEOL, state, null);
+}
+
+fn safeTokenizeIncremental(io: std.Io, scratch: Allocator, state_allocator: Allocator, languageIdCodec: *LanguageIdCodec, languageId: []const u8, tokenizationSupport: ITokenizationSupport, text: []const u8, hasEOL: bool, state: IState, prev_end_state: ?IState) !EncodedTokenizationResult {
+    var r: ?EncodedTokenizationResult = tokenizationSupport.tokenizeEncodedIncremental(io, scratch, state_allocator, text, hasEOL, state, prev_end_state) catch null;
     if (r == null) {
         r = try nullTokenizeEncoded(scratch, @fromBackingInt(@intCast(try languageIdCodec.encodeLanguageId(languageId))), state);
     }
     LineTokens.convertToEndOffset(r.?.tokens, text.len);
+    if (prev_end_state) |existing| {
+        if (existing.equals(r.?.endState)) {
+            r.?.endState = existing;
+            return r.?;
+        }
+    }
     r.?.endState = try r.?.endState.clone(state_allocator);
     return r.?;
 }

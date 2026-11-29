@@ -45,6 +45,23 @@ pub fn build(b: *std.Build) void {
     run_inspect.addPassthruArgs();
     const inspect_step = b.step("inspect", "Inspect TextMate tokenization rule stacks");
     inspect_step.dependOn(&run_inspect.step);
+
+    const bench_module = b.createModule(.{
+        .root_source_file = b.path("benchmark/benchmark.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    bench_module.addImport("vscode_textmate", module);
+    const bench_exe = b.addExecutable(.{
+        .name = "textmate-bench",
+        .root_module = bench_module,
+    });
+    const run_bench = b.addRunArtifact(bench_exe);
+    run_bench.addPassthruArgs();
+    const bench_step = b.step("bench", "Run the vscode-textmate tokenization benchmarks");
+    bench_step.dependOn(&run_bench.step);
+    // Compile the benchmark during `test` so it cannot rot.
+    test_step.dependOn(&bench_exe.step);
 }
 
 /// Translates the oniguruma C header into a Zig module. Zig 0.17 removed

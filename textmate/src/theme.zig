@@ -135,39 +135,48 @@ pub const StyleAttributes = struct {
 pub const ScopeStack = struct {
     parent: ?*const ScopeStack,
     scope_name: ScopeName,
+    depth: u32 = 1,
     /// Set for nodes owned by a grammar's persistent arena. Tokenization
     /// copies live stacks out of its per-line arena until it reaches such a
     /// node.
     persistent: bool = false,
+    /// True when `scope_name` was synthesized into a per-line scratch arena
+    /// (capturing rule) and must be duplicated when persisted.
+    ephemeral_name: bool = false,
 
     pub fn push(self: *const ScopeStack, allocator: Allocator, scope_name: ScopeName) !*ScopeStack {
         const result = try allocator.create(ScopeStack);
-        result.* = .{ .parent = self, .scope_name = scope_name };
+        result.* = .{ .parent = self, .scope_name = scope_name, .depth = self.depth + 1 };
         return result;
     }
 
     pub fn from(allocator: Allocator, segments: []const ScopeName) !?*ScopeStack {
         var result: ?*ScopeStack = null;
+        var depth: u32 = 0;
         for (segments) |segment| {
+            depth += 1;
             const node = try allocator.create(ScopeStack);
-            node.* = .{ .parent = result, .scope_name = segment };
+            node.* = .{ .parent = result, .scope_name = segment, .depth = depth };
             result = node;
         }
         return result;
     }
 
-    pub fn getSegments(self: *const ScopeStack, allocator: Allocator) ![]const ScopeName {
-        var count: usize = 0;
+    pub fn fillSegments(self: *const ScopeStack, out: []ScopeName) []const ScopeName {
+        std.debug.assert(out.len >= self.depth);
+        const count: usize = self.depth;
         var item: ?*const ScopeStack = self;
-        while (item) |node| : (item = node.parent) count += 1;
-        const result = try allocator.alloc(ScopeName, count);
-        item = self;
         var index = count;
         while (item) |node| : (item = node.parent) {
             index -= 1;
-            result[index] = node.scope_name;
+            out[index] = node.scope_name;
         }
-        return result;
+        return out[0..count];
+    }
+
+    pub fn getSegments(self: *const ScopeStack, allocator: Allocator) ![]const ScopeName {
+        const result = try allocator.alloc(ScopeName, self.depth);
+        return self.fillSegments(result);
     }
 
     pub fn toString(self: *const ScopeStack, allocator: Allocator) ![]u8 {

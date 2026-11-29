@@ -101,6 +101,8 @@ pub const GrammarOptions = struct {
     repository: dependencies.IGrammarRepository,
     theme_provider: IThemeProvider,
     onig: onigLib.IOnigLib,
+    emit_fonts: bool = true,
+    offset_encoding: onigLib.OffsetEncoding = .utf8,
 };
 
 pub const Grammar = struct {
@@ -121,7 +123,14 @@ pub const Grammar = struct {
     token_type_matchers: []TokenTypeMatcher,
     balanced_bracket_selectors: ?*BalancedBracketSelectors,
     onig: onigLib.IOnigLib,
+    emit_fonts: bool = true,
+    offset_encoding: onigLib.OffsetEncoding = .utf8,
     matcher_sets: std.ArrayList(*MatcherSetType) = .empty,
+    line_buf: std.ArrayList(u8) = .empty,
+    tokens_buf: std.ArrayList(IToken) = .empty,
+    binary_tokens_buf: std.ArrayList(u32) = .empty,
+    fonts_buf: std.ArrayList(FontInfo) = .empty,
+    next_onig_string_id: u64 = 1,
 
     pub fn create(allocator: Allocator, options: GrammarOptions) !*Grammar {
         const self = try allocator.create(Grammar);
@@ -141,6 +150,8 @@ pub const Grammar = struct {
             .token_type_matchers = &.{},
             .balanced_bracket_selectors = null,
             .onig = options.onig,
+            .emit_fonts = options.emit_fonts,
+            .offset_encoding = options.offset_encoding,
         };
         errdefer self.arena.deinit();
         errdefer self.token_arena.deinit();
@@ -190,6 +201,10 @@ pub const Grammar = struct {
             if (maybe_rule) |value| value.dispose();
         }
         for (self.matcher_sets.items) |set| set.deinit();
+        self.line_buf.deinit(self.allocator);
+        self.tokens_buf.deinit(self.allocator);
+        self.binary_tokens_buf.deinit(self.allocator);
+        self.fonts_buf.deinit(self.allocator);
         self.rule_id2desc.deinit(self.arena.allocator());
         self.included_grammars.deinit();
         self.line_arena.deinit();
@@ -207,8 +222,16 @@ pub const Grammar = struct {
         return self.onig.createOnigScanner(sources);
     }
 
+    pub fn nextOnigStringId(self: *Grammar) u64 {
+        const id = self.next_onig_string_id;
+        self.next_onig_string_id = if (id == std.math.maxInt(u64)) 1 else id + 1;
+        return id;
+    }
+
     pub fn createOnigString(self: *Grammar, content: []const u8) !*onigLib.OnigString {
-        return self.onig.createOnigString(content);
+        const str = try self.onig.createOnigString(content);
+        str.id = self.nextOnigStringId();
+        return str;
     }
 
     pub fn ruleRegistry(self: *Grammar) rule.RuleRegistry {
@@ -381,10 +404,50 @@ pub const Grammar = struct {
         time_limit: i64,
         state_allocator: Allocator,
     ) !ITokenizeLineResult {
-        const result = try self.tokenizeInternal(io, line_text, prev_state, false, time_limit, state_allocator);
+        return self.tokenizeLineIncremental(io, line_text, prev_state, null, time_limit, state_allocator);
+    }
+
+    /// Incremental live-editing entry point. When `prev_end_state` is supplied
+    /// (the line's previous persistent end state before an edit) and the new
+    /// end state matches it exactly, the existing state is returned directly
+    /// with zero allocations in `state_allocator`.
+    pub fn tokenizeLineIncremental(
+        self: *Grammar,
+        io: std.Io,
+        line_text: []const u8,
+        prev_state: ?*StateStackImpl,
+        prev_end_state: ?*StateStackImpl,
+        time_limit: i64,
+        state_allocator: Allocator,
+    ) !ITokenizeLineResult {
+        var token_handler: TokenHandler = undefined;
+        const result = try self.tokenizeInternal(io, line_text, false, prev_state, prev_end_state, false, time_limit, state_allocator, &token_handler);
         return .{
-            .tokens = result.token_handler.getTokenResult(result.rule_stack, result.line_length),
-            .fonts = result.token_handler.getFontResult(),
+            .tokens = token_handler.getTokenResult(result.rule_stack, result.line_length),
+            .fonts = token_handler.getFontResult(),
+            .rule_stack = result.rule_stack,
+            .stopped_early = result.stopped_early,
+        };
+    }
+
+    /// Zero-copy variant for callers whose target slice already includes the
+    /// trailing `'\n'` required by TextMate grammars. References `line_with_eol`
+    /// directly by pointer without copying the target line.
+    pub fn tokenizeLineWithEol(
+        self: *Grammar,
+        io: std.Io,
+        line_with_eol: []const u8,
+        prev_state: ?*StateStackImpl,
+        prev_end_state: ?*StateStackImpl,
+        time_limit: i64,
+        state_allocator: Allocator,
+    ) !ITokenizeLineResult {
+        std.debug.assert(line_with_eol.len > 0 and line_with_eol[line_with_eol.len - 1] == '\n');
+        var token_handler: TokenHandler = undefined;
+        const result = try self.tokenizeInternal(io, line_with_eol, true, prev_state, prev_end_state, false, time_limit, state_allocator, &token_handler);
+        return .{
+            .tokens = token_handler.getTokenResult(result.rule_stack, result.line_length),
+            .fonts = token_handler.getFontResult(),
             .rule_stack = result.rule_stack,
             .stopped_early = result.stopped_early,
         };
@@ -397,10 +460,56 @@ pub const Grammar = struct {
         prev_state: ?*StateStackImpl,
         time_limit: i64,
     ) !ITokenizeLineResult2 {
-        const result = try self.tokenizeInternal(io, line_text, prev_state, true, time_limit, self.arena.allocator());
+        return self.tokenizeLine2Incremental(io, line_text, prev_state, null, time_limit, self.arena.allocator());
+    }
+
+    pub fn tokenizeLine2WithStateAllocator(
+        self: *Grammar,
+        io: std.Io,
+        line_text: []const u8,
+        prev_state: ?*StateStackImpl,
+        time_limit: i64,
+        state_allocator: Allocator,
+    ) !ITokenizeLineResult2 {
+        return self.tokenizeLine2Incremental(io, line_text, prev_state, null, time_limit, state_allocator);
+    }
+
+    pub fn tokenizeLine2Incremental(
+        self: *Grammar,
+        io: std.Io,
+        line_text: []const u8,
+        prev_state: ?*StateStackImpl,
+        prev_end_state: ?*StateStackImpl,
+        time_limit: i64,
+        state_allocator: Allocator,
+    ) !ITokenizeLineResult2 {
+        var token_handler: TokenHandler = undefined;
+        const result = try self.tokenizeInternal(io, line_text, false, prev_state, prev_end_state, true, time_limit, state_allocator, &token_handler);
         return .{
-            .tokens = result.token_handler.getBinaryTokenResult(result.rule_stack, result.line_length),
-            .fonts = result.token_handler.getFontResult(),
+            .tokens = token_handler.getBinaryTokenResult(result.rule_stack, result.line_length),
+            .fonts = token_handler.getFontResult(),
+            .rule_stack = result.rule_stack,
+            .stopped_early = result.stopped_early,
+        };
+    }
+
+    /// Zero-copy binary-token variant for callers whose target slice already
+    /// ends with `'\n'`.
+    pub fn tokenizeLine2WithEol(
+        self: *Grammar,
+        io: std.Io,
+        line_with_eol: []const u8,
+        prev_state: ?*StateStackImpl,
+        prev_end_state: ?*StateStackImpl,
+        time_limit: i64,
+        state_allocator: Allocator,
+    ) !ITokenizeLineResult2 {
+        std.debug.assert(line_with_eol.len > 0 and line_with_eol[line_with_eol.len - 1] == '\n');
+        var token_handler: TokenHandler = undefined;
+        const result = try self.tokenizeInternal(io, line_with_eol, true, prev_state, prev_end_state, true, time_limit, state_allocator, &token_handler);
+        return .{
+            .tokens = token_handler.getBinaryTokenResult(result.rule_stack, result.line_length),
+            .fonts = token_handler.getFontResult(),
             .rule_stack = result.rule_stack,
             .stopped_early = result.stopped_early,
         };
@@ -408,7 +517,6 @@ pub const Grammar = struct {
 
     const InternalResult = struct {
         line_length: usize,
-        token_handler: *TokenHandler,
         rule_stack: *StateStackImpl,
         stopped_early: bool,
     };
@@ -417,12 +525,15 @@ pub const Grammar = struct {
         self: *Grammar,
         io: std.Io,
         line_text: []const u8,
+        line_has_eol: bool,
         prev_state: ?*StateStackImpl,
+        prev_end_state: ?*StateStackImpl,
         emit_binary: bool,
         time_limit: i64,
         state_allocator: Allocator,
+        token_handler: *TokenHandler,
     ) !InternalResult {
-        _ = self.token_arena.reset(.retain_capacity);
+        if (!emit_binary) _ = self.token_arena.reset(.retain_capacity);
         _ = self.line_arena.reset(.retain_capacity);
         const scratch = self.token_arena.allocator();
         const line_alloc = self.line_arena.allocator();
@@ -447,12 +558,17 @@ pub const Grammar = struct {
                 default_style.foreground_id,
                 default_style.background_id,
             );
-            const font_attribute = try line_alloc.create(FontAttribute);
-            font_attribute.* = .{
-                .font_family = default_style.font_family,
-                .font_size = default_style.font_size,
-                .line_height = default_style.line_height,
-            };
+            const font_attribute: ?*FontAttribute = if (self.emit_fonts and
+                (default_style.font_family.len != 0 or default_style.font_size != 0 or default_style.line_height != 0))
+            blk: {
+                const attr = try line_alloc.create(FontAttribute);
+                attr.* = .{
+                    .font_family = if (default_style.font_family.len != 0) default_style.font_family else null,
+                    .font_size = if (default_style.font_size != 0) default_style.font_size else null,
+                    .line_height = if (default_style.line_height != 0) default_style.line_height else null,
+                };
+                break :blk attr;
+            } else null;
             const root_rule = self.getRule(self.root_id);
             const root_scope_name = (try root_rule.getName(line_alloc, null, null)) orelse null;
             const scope_list = if (root_scope_name) |name|
@@ -464,16 +580,48 @@ pub const Grammar = struct {
             stack.?.reset();
         }
 
-        const line_with_newline = try std.fmt.allocPrint(scratch, "{s}\n", .{line_text});
-        const onig_line_text = try self.createOnigString(line_with_newline);
-        defer onig_line_text.deinit();
+        const line_without_eol = if (line_has_eol) line_text[0 .. line_text.len - 1] else line_text;
+        const line_with_newline: []const u8 = if (line_has_eol)
+            line_text
+        else blk: {
+            self.line_buf.clearRetainingCapacity();
+            try self.line_buf.ensureTotalCapacity(self.allocator, line_text.len + 1);
+            self.line_buf.appendSliceAssumeCapacity(line_text);
+            self.line_buf.appendAssumeCapacity('\n');
+            break :blk self.line_buf.items;
+        };
+
+        var borrowed_onig_string: onigLib.OnigString = undefined;
+        var owned_onig_string: ?*onigLib.OnigString = null;
+        defer if (owned_onig_string) |s| s.deinit();
+        const onig_line_text: *onigLib.OnigString = if (self.onig.isDefaultLib()) blk: {
+            borrowed_onig_string = switch (self.offset_encoding) {
+                .utf8 => onigLib.OnigString.initBorrowedUtf8(line_with_newline, self.nextOnigStringId()),
+                .utf16 => init_blk: {
+                    var s = try onigLib.OnigString.initBorrowed(line_alloc, line_with_newline);
+                    s.id = self.nextOnigStringId();
+                    break :init_blk s;
+                },
+            };
+            break :blk &borrowed_onig_string;
+        } else blk: {
+            owned_onig_string = try self.createOnigString(line_with_newline);
+            break :blk owned_onig_string.?;
+        };
         const line_length = onig_line_text.utf16_len;
 
-        const token_handler = try scratch.create(TokenHandler);
+        self.tokens_buf.clearRetainingCapacity();
+        self.binary_tokens_buf.clearRetainingCapacity();
+        self.fonts_buf.clearRetainingCapacity();
         token_handler.* = TokenHandler.init(
+            self.allocator,
             scratch,
+            &self.tokens_buf,
+            &self.binary_tokens_buf,
+            &self.fonts_buf,
             emit_binary,
-            line_text,
+            self.emit_fonts,
+            line_without_eol,
             self.token_type_matchers,
             self.balanced_bracket_selectors,
         );
@@ -490,13 +638,29 @@ pub const Grammar = struct {
             time_limit,
         );
 
-        var copy_context = CopyContext.init(line_alloc);
-        defer copy_context.deinit();
-        const persistent_stack = (try copyStateStack(&copy_context, state_allocator, outcome.stack)).?;
+        const hint_end: ?*StateStackImpl = if (prev_end_state) |existing|
+            (if (existing.persistent) existing else null)
+        else
+            null;
+        const hint_prev: ?*StateStackImpl = if (prev_state) |prev|
+            (if (prev.persistent and prev != StateStackImpl.NULL) prev else null)
+        else
+            null;
+
+        const persistent_stack = if (outcome.stack.persistent)
+            outcome.stack
+        else if (hint_end != null and outcome.stack.exactEquals(hint_end.?))
+            hint_end.?
+        else if (hint_prev != null and hint_prev != hint_end and outcome.stack.exactEquals(hint_prev.?))
+            hint_prev.?
+        else blk: {
+            var copy_context = CopyContext.init(line_alloc);
+            defer copy_context.deinit();
+            break :blk (try copyStateStack(&copy_context, state_allocator, outcome.stack, hint_end orelse hint_prev)).?;
+        };
 
         return .{
             .line_length = line_length,
-            .token_handler = token_handler,
             .rule_stack = persistent_stack,
             .stopped_early = outcome.stopped_early,
         };
@@ -556,9 +720,18 @@ pub const FontAttribute = struct {
     font_family: ?[]const u8,
     font_size: ?f64,
     line_height: ?f64,
+    persistent: bool = false,
 
     pub fn from(font_family: ?[]const u8, font_size: ?f64, line_height: ?f64) FontAttribute {
         return .{ .font_family = font_family, .font_size = font_size, .line_height = line_height };
+    }
+
+    pub fn equals(a: ?*const FontAttribute, b: ?*const FontAttribute) bool {
+        if (a == b) return true;
+        if (a == null or b == null) return false;
+        return optionalStringEqual(a.?.font_family, b.?.font_family) and
+            optionalNumberEqual(a.?.font_size, b.?.font_size) and
+            optionalNumberEqual(a.?.line_height, b.?.line_height);
     }
 
     pub fn with(
@@ -566,37 +739,65 @@ pub const FontAttribute = struct {
         allocator: Allocator,
         style: ?theme.StyleAttributes,
     ) !*FontAttribute {
-        const attributes = style orelse return @constCast(self);
+        return (try apply(self, allocator, style)).?;
+    }
+
+    pub fn apply(
+        existing: ?*const FontAttribute,
+        allocator: Allocator,
+        style: ?theme.StyleAttributes,
+    ) !?*FontAttribute {
+        const attributes = style orelse return @constCast(existing);
+        if (attributes.font_family.len == 0 and attributes.font_size == 0 and attributes.line_height == 0) {
+            return @constCast(existing);
+        }
         const result = try allocator.create(FontAttribute);
         result.* = .{
-            .font_family = if (attributes.font_family.len != 0) attributes.font_family else self.font_family,
-            .font_size = if (attributes.font_size != 0) attributes.font_size else self.font_size,
-            .line_height = if (attributes.line_height != 0) attributes.line_height else self.line_height,
+            .font_family = if (attributes.font_family.len != 0) attributes.font_family else if (existing) |e| e.font_family else null,
+            .font_size = if (attributes.font_size != 0) attributes.font_size else if (existing) |e| e.font_size else null,
+            .line_height = if (attributes.line_height != 0) attributes.line_height else if (existing) |e| e.line_height else null,
         };
         return result;
     }
 };
 
+fn styleAttributesEqual(a: ?theme.StyleAttributes, b: ?theme.StyleAttributes) bool {
+    if (a == null and b == null) return true;
+    if (a == null or b == null) return false;
+    const x = a.?;
+    const y = b.?;
+    return x.font_style == y.font_style and
+        x.foreground_id == y.foreground_id and
+        x.background_id == y.background_id and
+        std.mem.eql(u8, x.font_family, y.font_family) and
+        x.font_size == y.font_size and
+        x.line_height == y.line_height;
+}
+
 pub const AttributedScopeStack = struct {
     parent: ?*AttributedScopeStack,
-    scope_path: *theme.ScopeStack,
+    scope_path: theme.ScopeStack,
     token_attributes: u32,
     font_attributes: ?*FontAttribute,
     style_attributes: ?theme.StyleAttributes,
-    scope_names: []const []const u8,
     persistent: bool = false,
 
     pub fn createRoot(
         allocator: Allocator,
         scope_name: ScopeName,
         token_attributes: u32,
-        font_attribute: *FontAttribute,
+        font_attribute: ?*FontAttribute,
     ) !*AttributedScopeStack {
-        const path = try allocator.create(theme.ScopeStack);
-        path.* = .{ .parent = null, .scope_name = scope_name };
-        const names = try allocator.alloc([]const u8, 1);
-        names[0] = scope_name;
-        return createNode(allocator, null, path, token_attributes, font_attribute, null, names);
+        const result = try allocator.create(AttributedScopeStack);
+        result.* = .{
+            .parent = null,
+            .scope_path = .{ .parent = null, .scope_name = scope_name, .depth = 1 },
+            .token_attributes = token_attributes,
+            .font_attributes = font_attribute,
+            .style_attributes = null,
+            .persistent = false,
+        };
+        return result;
     }
 
     pub fn createRootAndLookUpScopeName(
@@ -604,38 +805,22 @@ pub const AttributedScopeStack = struct {
         grammar: *Grammar,
         scope_name: ScopeName,
         token_attributes: u32,
-        font_attribute: *FontAttribute,
+        font_attribute: ?*FontAttribute,
     ) !*AttributedScopeStack {
         const raw_metadata = try grammar.getMetadataForScope(scope_name);
-        const path = try allocator.create(theme.ScopeStack);
-        path.* = .{ .parent = null, .scope_name = scope_name };
-        const root_style = try grammar.theme_provider.themeMatch(path);
-        const resolved_attributes = mergeAttributes(token_attributes, raw_metadata, root_style);
-        const resolved_font = try font_attribute.with(allocator, root_style);
-        const names = try allocator.alloc([]const u8, 1);
-        names[0] = scope_name;
-        return createNode(allocator, null, path, resolved_attributes, resolved_font, root_style, names);
-    }
-
-    fn createNode(
-        allocator: Allocator,
-        parent: ?*AttributedScopeStack,
-        scope_path: *theme.ScopeStack,
-        token_attributes: u32,
-        font_attributes: ?*FontAttribute,
-        style_attributes: ?theme.StyleAttributes,
-        scope_names: []const []const u8,
-    ) !*AttributedScopeStack {
         const result = try allocator.create(AttributedScopeStack);
-        result.* = .{
-            .parent = parent,
-            .scope_path = scope_path,
-            .token_attributes = token_attributes,
-            .font_attributes = font_attributes,
-            .style_attributes = style_attributes,
-            .scope_names = scope_names,
-            .persistent = false,
-        };
+        result.scope_path = .{ .parent = null, .scope_name = scope_name, .depth = 1 };
+        const root_style = try grammar.theme_provider.themeMatch(&result.scope_path);
+        const resolved_attributes = mergeAttributes(token_attributes, raw_metadata, root_style);
+        const resolved_font = if (grammar.emit_fonts)
+            try FontAttribute.apply(font_attribute, allocator, root_style)
+        else
+            null;
+        result.parent = null;
+        result.token_attributes = resolved_attributes;
+        result.font_attributes = resolved_font;
+        result.style_attributes = root_style;
+        result.persistent = false;
         return result;
     }
 
@@ -645,24 +830,36 @@ pub const AttributedScopeStack = struct {
         content_name_scopes_list: []const AttributedScopeStackFrame,
     ) !?*AttributedScopeStack {
         var current = names_scope_list;
-        var current_path: ?*theme.ScopeStack = if (names_scope_list) |list| list.scope_path else null;
+        var current_path: ?*const theme.ScopeStack = if (names_scope_list) |list| &list.scope_path else null;
         for (content_name_scopes_list) |frame| {
-            for (frame.scope_names) |scope_name| {
+            if (frame.scope_names.len == 0) continue;
+            for (frame.scope_names[0 .. frame.scope_names.len - 1]) |scope_name| {
                 const node = try allocator.create(theme.ScopeStack);
-                node.* = .{ .parent = current_path, .scope_name = scope_name, .persistent = true };
+                node.* = .{
+                    .parent = current_path,
+                    .scope_name = scope_name,
+                    .depth = if (current_path) |p| p.depth + 1 else 1,
+                    .persistent = true,
+                };
                 current_path = node;
             }
-            const names = try appendScopeName(allocator, if (current) |list| list.scope_names else &.{}, frame.scope_names);
-            current = try createNode(
-                allocator,
-                current,
-                current_path.?,
-                frame.encoded_token_attributes,
-                null,
-                null,
-                names,
-            );
-            current.?.persistent = true;
+            const last_name = frame.scope_names[frame.scope_names.len - 1];
+            const result = try allocator.create(AttributedScopeStack);
+            result.* = .{
+                .parent = current,
+                .scope_path = .{
+                    .parent = current_path,
+                    .scope_name = last_name,
+                    .depth = if (current_path) |p| p.depth + 1 else 1,
+                    .persistent = true,
+                },
+                .token_attributes = frame.encoded_token_attributes,
+                .font_attributes = null,
+                .style_attributes = null,
+                .persistent = true,
+            };
+            current = result;
+            current_path = &result.scope_path;
         }
         return current;
     }
@@ -671,8 +868,12 @@ pub const AttributedScopeStack = struct {
         return self.scope_path.scope_name;
     }
 
-    pub fn getScopeNames(self: *const AttributedScopeStack) []const []const u8 {
-        return self.scope_names;
+    pub fn getScopeNamesAlloc(self: *const AttributedScopeStack, allocator: Allocator) ![]const []const u8 {
+        return self.scope_path.getSegments(allocator);
+    }
+
+    pub fn fillScopeNames(self: *const AttributedScopeStack, out: [][]const u8) []const []const u8 {
+        return self.scope_path.fillSegments(out);
     }
 
     pub fn equals(a: ?*const AttributedScopeStack, b: ?*const AttributedScopeStack) bool {
@@ -692,21 +893,64 @@ pub const AttributedScopeStack = struct {
         }
     }
 
+    pub fn exactEquals(a: ?*const AttributedScopeStack, b: ?*const AttributedScopeStack) bool {
+        var left = a;
+        var right = b;
+        while (true) {
+            if (left == right) return true;
+            if (left == null or right == null) return false;
+            if (left.?.token_attributes != right.?.token_attributes or
+                left.?.scope_path.depth != right.?.scope_path.depth or
+                !std.mem.eql(u8, left.?.scope_path.scope_name, right.?.scope_path.scope_name) or
+                !FontAttribute.equals(left.?.font_attributes, right.?.font_attributes) or
+                !styleAttributesEqual(left.?.style_attributes, right.?.style_attributes))
+            {
+                return false;
+            }
+            // Also verify any intermediate ScopeStack nodes (created by fromExtension).
+            const left_parent_path: ?*const theme.ScopeStack = if (left.?.parent) |p| &p.scope_path else null;
+            const right_parent_path: ?*const theme.ScopeStack = if (right.?.parent) |p| &p.scope_path else null;
+            if (left.?.scope_path.parent != left_parent_path or right.?.scope_path.parent != right_parent_path) {
+                var lp = left.?.scope_path.parent;
+                var rp = right.?.scope_path.parent;
+                while (lp != left_parent_path or rp != right_parent_path) {
+                    if (lp == rp) break;
+                    if (lp == left_parent_path or rp == right_parent_path or lp == null or rp == null) return false;
+                    if (!std.mem.eql(u8, lp.?.scope_name, rp.?.scope_name)) return false;
+                    lp = lp.?.parent;
+                    rp = rp.?.parent;
+                }
+            }
+            left = left.?.parent;
+            right = right.?.parent;
+        }
+    }
+
     pub fn pushAttributed(
         self: *AttributedScopeStack,
         allocator: Allocator,
         grammar: *Grammar,
         scope_path: ?ScopePath,
     ) !*AttributedScopeStack {
+        return self.pushAttributedFlags(allocator, grammar, scope_path, false);
+    }
+
+    pub fn pushAttributedFlags(
+        self: *AttributedScopeStack,
+        allocator: Allocator,
+        grammar: *Grammar,
+        scope_path: ?ScopePath,
+        ephemeral_name: bool,
+    ) !*AttributedScopeStack {
         const path = scope_path orelse return self;
         if (std.mem.indexOfScalar(u8, path, ' ') == null) {
-            return self.pushOne(allocator, grammar, path);
+            return self.pushOne(allocator, grammar, path, ephemeral_name);
         }
 
         var result = self;
         var iterator = std.mem.splitScalar(u8, path, ' ');
         while (iterator.next()) |scope_name| {
-            result = try result.pushOne(allocator, grammar, scope_name);
+            result = try result.pushOne(allocator, grammar, scope_name, ephemeral_name);
         }
         return result;
     }
@@ -716,18 +960,29 @@ pub const AttributedScopeStack = struct {
         allocator: Allocator,
         grammar: *Grammar,
         scope_name: ScopeName,
+        ephemeral_name: bool,
     ) !*AttributedScopeStack {
         const raw_metadata = try grammar.getMetadataForScope(scope_name);
-        const new_path = try allocator.create(theme.ScopeStack);
-        new_path.* = .{ .parent = self.scope_path, .scope_name = scope_name };
-        const scope_theme_match = try grammar.theme_provider.themeMatch(new_path);
+        const result = try allocator.create(AttributedScopeStack);
+        result.scope_path = .{
+            .parent = &self.scope_path,
+            .scope_name = scope_name,
+            .depth = self.scope_path.depth + 1,
+            .persistent = false,
+            .ephemeral_name = ephemeral_name,
+        };
+        const scope_theme_match = try grammar.theme_provider.themeMatch(&result.scope_path);
         const metadata = mergeAttributes(self.token_attributes, raw_metadata, scope_theme_match);
-        const font_attributes = if (self.font_attributes) |font|
-            try font.with(allocator, scope_theme_match)
+        const font_attributes = if (grammar.emit_fonts)
+            try FontAttribute.apply(self.font_attributes, allocator, scope_theme_match)
         else
             null;
-        const names = try appendScopeName(allocator, self.scope_names, &.{scope_name});
-        return createNode(allocator, self, new_path, metadata, font_attributes, scope_theme_match, names);
+        result.parent = self;
+        result.token_attributes = metadata;
+        result.font_attributes = font_attributes;
+        result.style_attributes = scope_theme_match;
+        result.persistent = false;
+        return result;
     }
 
     pub fn getExtensionIfDefined(
@@ -735,35 +990,42 @@ pub const AttributedScopeStack = struct {
         allocator: Allocator,
         base: ?*const AttributedScopeStack,
     ) !?[]AttributedScopeStackFrame {
-        var frames: std.ArrayList(AttributedScopeStackFrame) = .empty;
-        errdefer frames.deinit(allocator);
+        var count: usize = 0;
         var current: ?*const AttributedScopeStack = self;
         while (current != null and current != base) : (current = current.?.parent) {
-            const scope_names = try current.?.scope_path.getExtensionIfDefined(
-                allocator,
-                if (current.?.parent) |parent| parent.scope_path else null,
-            ) orelse return null;
-            try frames.append(allocator, .{
-                .encoded_token_attributes = current.?.token_attributes,
-                .scope_names = scope_names,
-            });
+            count += 1;
         }
         if (current != base) return null;
-        std.mem.reverse(AttributedScopeStackFrame, frames.items);
-        return try frames.toOwnedSlice(allocator);
+        if (count == 0) return &.{};
+
+        const frames = try allocator.alloc(AttributedScopeStackFrame, count);
+        var filled: usize = 0;
+        errdefer {
+            for (frames[count - filled ..]) |frame| allocator.free(frame.scope_names);
+            allocator.free(frames);
+        }
+
+        current = self;
+        var idx: usize = count;
+        while (current != null and current != base) : (current = current.?.parent) {
+            idx -= 1;
+            const scope_names = try current.?.scope_path.getExtensionIfDefined(
+                allocator,
+                if (current.?.parent) |parent| &parent.scope_path else null,
+            ) orelse {
+                for (frames[idx + 1 ..]) |frame| allocator.free(frame.scope_names);
+                allocator.free(frames);
+                return null;
+            };
+            frames[idx] = .{
+                .encoded_token_attributes = current.?.token_attributes,
+                .scope_names = scope_names,
+            };
+            filled += 1;
+        }
+        return frames;
     }
 };
-
-fn appendScopeName(
-    allocator: Allocator,
-    existing: []const []const u8,
-    added: []const []const u8,
-) ![]const []const u8 {
-    const result = try allocator.alloc([]const u8, existing.len + added.len);
-    @memcpy(result[0..existing.len], existing);
-    @memcpy(result[existing.len..], added);
-    return result;
-}
 
 fn mergeAttributes(
     existing_attributes: u32,
@@ -791,41 +1053,17 @@ fn mergeAttributes(
 
 const CopyContext = struct {
     attributed: std.AutoHashMap(*AttributedScopeStack, *AttributedScopeStack),
-    scopes: std.AutoHashMap(*const theme.ScopeStack, *theme.ScopeStack),
 
     fn init(allocator: Allocator) CopyContext {
         return .{
             .attributed = std.AutoHashMap(*AttributedScopeStack, *AttributedScopeStack).init(allocator),
-            .scopes = std.AutoHashMap(*const theme.ScopeStack, *theme.ScopeStack).init(allocator),
         };
     }
 
     fn deinit(self: *CopyContext) void {
         self.attributed.deinit();
-        self.scopes.deinit();
     }
 };
-
-fn copyScopeStack(
-    context: *CopyContext,
-    allocator: Allocator,
-    source: *const theme.ScopeStack,
-) !*theme.ScopeStack {
-    if (source.persistent) return @constCast(source);
-    if (context.scopes.get(source)) |existing| return existing;
-    const parent: ?*const theme.ScopeStack = if (source.parent) |parent_node|
-        try copyScopeStack(context, allocator, parent_node)
-    else
-        null;
-    const result = try allocator.create(theme.ScopeStack);
-    result.* = .{
-        .parent = parent,
-        .scope_name = try allocator.dupe(u8, source.scope_name),
-        .persistent = true,
-    };
-    try context.scopes.put(source, result);
-    return result;
-}
 
 fn copyAttributedStack(
     context: *CopyContext,
@@ -837,23 +1075,37 @@ fn copyAttributedStack(
     if (context.attributed.get(stack)) |existing| return existing;
 
     const parent = try copyAttributedStack(context, allocator, stack.parent);
-    const path = try copyScopeStack(context, allocator, stack.scope_path);
-    const names = try allocator.alloc([]const u8, stack.scope_names.len);
-    for (stack.scope_names, 0..) |name, index| names[index] = try allocator.dupe(u8, name);
-    const font = if (stack.font_attributes) |font_attributes| blk: {
+    const parent_path: ?*const theme.ScopeStack = if (parent) |p| &p.scope_path else null;
+    const scope_name = if (stack.scope_path.ephemeral_name)
+        try allocator.dupe(u8, stack.scope_path.scope_name)
+    else
+        stack.scope_path.scope_name;
+    const font: ?*FontAttribute = if (stack.font_attributes) |font_attributes| blk: {
+        if (font_attributes.persistent) break :blk font_attributes;
+        if (stack.parent) |src_parent| {
+            if (src_parent.font_attributes == font_attributes) {
+                break :blk parent.?.font_attributes;
+            }
+        }
         const copied = try allocator.create(FontAttribute);
         copied.* = font_attributes.*;
+        copied.persistent = true;
         break :blk copied;
     } else null;
 
     const result = try allocator.create(AttributedScopeStack);
     result.* = .{
         .parent = parent,
-        .scope_path = path,
+        .scope_path = .{
+            .parent = parent_path,
+            .scope_name = scope_name,
+            .depth = stack.scope_path.depth,
+            .persistent = true,
+            .ephemeral_name = false,
+        },
         .token_attributes = stack.token_attributes,
         .font_attributes = font,
         .style_attributes = stack.style_attributes,
-        .scope_names = names,
         .persistent = true,
     };
     try context.attributed.put(stack, result);
@@ -864,11 +1116,22 @@ fn copyStateStack(
     context: *CopyContext,
     allocator: Allocator,
     source: ?*StateStackImpl,
+    hint_arg: ?*StateStackImpl,
 ) !?*StateStackImpl {
     const stack = source orelse return null;
     if (stack.persistent) return stack;
 
-    const parent = try copyStateStack(context, allocator, stack.parent);
+    var hint = hint_arg;
+    while (hint != null and hint.?.depth > stack.depth) {
+        hint = hint.?.parent;
+    }
+    if (hint) |existing| {
+        if (existing.persistent and existing.depth == stack.depth and stack.exactEquals(existing)) {
+            return existing;
+        }
+    }
+
+    const parent = try copyStateStack(context, allocator, stack.parent, if (hint) |h| h.parent else null);
     const name_scopes = try copyAttributedStack(context, allocator, stack.name_scopes_list);
     const content_scopes = if (stack.content_name_scopes_list == stack.name_scopes_list)
         name_scopes
@@ -949,6 +1212,31 @@ pub const StateStackImpl = struct {
         if (self == other) return true;
         if (!structuralEquals(self, other)) return false;
         return AttributedScopeStack.equals(self.content_name_scopes_list, other.content_name_scopes_list);
+    }
+
+    /// Deep cross-line equivalence check including `begin_rule_captured_eol`,
+    /// `name_scopes_list`, `content_name_scopes_list`, fonts, and styles.
+    /// When true, `other` can be reused verbatim as the persistent end state.
+    pub fn exactEquals(self: *const StateStackImpl, other: *const StateStackImpl) bool {
+        var a: ?*const StateStackImpl = self;
+        var b: ?*const StateStackImpl = other;
+        while (true) {
+            if (a == b) return true;
+            if (a == null or b == null) return false;
+            if (a.?.depth != b.?.depth or
+                a.?.rule_id != b.?.rule_id or
+                a.?.begin_rule_captured_eol != b.?.begin_rule_captured_eol or
+                !optionalStringEqual(a.?.end_rule, b.?.end_rule))
+            {
+                return false;
+            }
+            if (!AttributedScopeStack.exactEquals(a.?.name_scopes_list, b.?.name_scopes_list)) return false;
+            if (a.?.content_name_scopes_list != a.?.name_scopes_list or b.?.content_name_scopes_list != b.?.name_scopes_list) {
+                if (!AttributedScopeStack.exactEquals(a.?.content_name_scopes_list, b.?.content_name_scopes_list)) return false;
+            }
+            a = a.?.parent;
+            b = b.?.parent;
+        }
     }
 
     fn structuralEquals(a_start: ?*const StateStackImpl, b_start: ?*const StateStackImpl) bool {
@@ -1191,31 +1479,49 @@ fn optionalNumberEqual(a: ?f64, b: ?f64) bool {
 }
 
 pub const LineTokens = struct {
-    allocator: Allocator,
+    buf_allocator: Allocator,
+    scratch: Allocator,
     emit_binary_tokens: bool,
     line_text: []const u8,
-    tokens: std.ArrayList(IToken) = .empty,
-    binary_tokens: std.ArrayList(u32) = .empty,
+    tokens: *std.ArrayList(IToken),
+    binary_tokens: *std.ArrayList(u32),
     last_token_end_index: usize = 0,
+    last_scopes_node: ?*const AttributedScopeStack = null,
+    last_scopes_slice: []const []const u8 = &.{},
     token_type_overrides: []TokenTypeMatcher,
     balanced_bracket_selectors: ?*BalancedBracketSelectors,
     merge_consecutive_tokens_with_equal_metadata: bool,
 
     pub fn init(
-        allocator: Allocator,
+        buf_allocator: Allocator,
+        scratch: Allocator,
+        tokens: *std.ArrayList(IToken),
+        binary_tokens: *std.ArrayList(u32),
         emit_binary_tokens: bool,
         line_text: []const u8,
         token_type_overrides: []TokenTypeMatcher,
         balanced_bracket_selectors: ?*BalancedBracketSelectors,
     ) LineTokens {
         return .{
-            .allocator = allocator,
+            .buf_allocator = buf_allocator,
+            .scratch = scratch,
+            .tokens = tokens,
+            .binary_tokens = binary_tokens,
             .emit_binary_tokens = emit_binary_tokens,
             .line_text = line_text,
             .token_type_overrides = token_type_overrides,
             .balanced_bracket_selectors = balanced_bracket_selectors,
             .merge_consecutive_tokens_with_equal_metadata = !utils.containsRTL(line_text),
         };
+    }
+
+    fn scopesFor(self: *LineTokens, scopes_list: ?*const AttributedScopeStack) ![]const []const u8 {
+        const list = scopes_list orelse return &.{};
+        if (self.last_scopes_node == list) return self.last_scopes_slice;
+        const slice = try list.getScopeNamesAlloc(self.scratch);
+        self.last_scopes_node = list;
+        self.last_scopes_slice = slice;
+        return slice;
     }
 
     pub fn produceFromScopes(self: *LineTokens, scopes_list: ?*AttributedScopeStack, end_index: usize) !void {
@@ -1233,7 +1539,13 @@ pub const LineTokens = struct {
                     !self.balanced_bracket_selectors.?.matchesAlways() and
                     !self.balanced_bracket_selectors.?.matchesNever()))
             {
-                const scopes = if (scopes_list) |list| list.getScopeNames() else &.{};
+                var inline_scopes: [32][]const u8 = undefined;
+                const scopes: []const []const u8 = if (scopes_list) |list| blk: {
+                    if (list.scope_path.depth <= inline_scopes.len) {
+                        break :blk list.fillScopeNames(&inline_scopes);
+                    }
+                    break :blk try list.getScopeNamesAlloc(self.scratch);
+                } else &.{};
                 for (self.token_type_overrides) |override| {
                     if (override.matcher.evaluate(nameMatcher, scopes)) {
                         metadata = encoded.set(metadata, 0, override.token_type, null, theme.FontStyle.not_set, 0, 0);
@@ -1255,14 +1567,14 @@ pub const LineTokens = struct {
                 return;
             }
 
-            try self.binary_tokens.append(self.allocator, @intCast(self.last_token_end_index));
-            try self.binary_tokens.append(self.allocator, metadata);
+            try self.binary_tokens.append(self.buf_allocator, @intCast(self.last_token_end_index));
+            try self.binary_tokens.append(self.buf_allocator, metadata);
             self.last_token_end_index = end_index;
             return;
         }
 
-        const scopes = if (scopes_list) |list| list.getScopeNames() else &.{};
-        try self.tokens.append(self.allocator, .{
+        const scopes = try self.scopesFor(scopes_list);
+        try self.tokens.append(self.buf_allocator, .{
             .start_index = self.last_token_end_index,
             .end_index = end_index,
             .scopes = scopes,
@@ -1298,11 +1610,11 @@ pub const LineTokens = struct {
 
 pub const LineFonts = struct {
     allocator: Allocator,
-    fonts: std.ArrayList(FontInfo) = .empty,
+    fonts: *std.ArrayList(FontInfo),
     last_index: usize = 0,
 
-    pub fn init(allocator: Allocator) LineFonts {
-        return .{ .allocator = allocator };
+    pub fn init(allocator: Allocator, fonts: *std.ArrayList(FontInfo)) LineFonts {
+        return .{ .allocator = allocator, .fonts = fonts };
     }
 
     pub fn produceFromScopes(self: *LineFonts, scopes_list: ?*AttributedScopeStack, end_index: usize) !void {
@@ -1354,23 +1666,32 @@ pub const LineFonts = struct {
 pub const TokenHandler = struct {
     line_tokens: LineTokens,
     line_fonts: LineFonts,
+    emit_fonts: bool,
 
     pub fn init(
-        allocator: Allocator,
+        buf_allocator: Allocator,
+        scratch: Allocator,
+        tokens: *std.ArrayList(IToken),
+        binary_tokens: *std.ArrayList(u32),
+        fonts: *std.ArrayList(FontInfo),
         emit_binary_tokens: bool,
+        emit_fonts: bool,
         line_text: []const u8,
         token_type_overrides: []TokenTypeMatcher,
         balanced_bracket_selectors: ?*BalancedBracketSelectors,
     ) TokenHandler {
         return .{
-            .line_tokens = LineTokens.init(allocator, emit_binary_tokens, line_text, token_type_overrides, balanced_bracket_selectors),
-            .line_fonts = LineFonts.init(allocator),
+            .line_tokens = LineTokens.init(buf_allocator, scratch, tokens, binary_tokens, emit_binary_tokens, line_text, token_type_overrides, balanced_bracket_selectors),
+            .line_fonts = LineFonts.init(buf_allocator, fonts),
+            .emit_fonts = emit_fonts,
         };
     }
 
     pub fn handle(self: *TokenHandler, scopes: ?*AttributedScopeStack, end_index: usize) void {
         self.line_tokens.produceFromScopes(scopes, end_index) catch @panic("out of memory");
-        self.line_fonts.produceFromScopes(scopes, end_index) catch @panic("out of memory");
+        if (self.emit_fonts) {
+            self.line_fonts.produceFromScopes(scopes, end_index) catch @panic("out of memory");
+        }
     }
 
     pub fn getTokenResult(self: *TokenHandler, stack: *StateStackImpl, line_length: usize) []IToken {
