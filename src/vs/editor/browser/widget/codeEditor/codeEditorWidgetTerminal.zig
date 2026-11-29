@@ -5555,7 +5555,17 @@ pub const Editor = struct {
     /// Model selections, allocated with the editor allocator. The caller owns
     /// the returned slice.
     pub fn getSelections(self: *Editor) ![]Selection {
-        return self.cursorsRef().getSelections(self.allocator);
+        return self.getSelectionsWithAllocator(self.allocator);
+    }
+
+    /// Allocate the selection snapshot directly in the caller's allocator.
+    pub fn getSelectionsWithAllocator(self: *Editor, allocator: Allocator) ![]Selection {
+        return self.cursorsRef().getSelections(allocator);
+    }
+
+    /// Model selection of the primary cursor, as in CodeEditorWidget.getSelection.
+    pub fn getSelection(self: *Editor) Selection {
+        return self.cursorsRef().getPrimaryCursor().modelState.selection;
     }
 
     /// The selections in view coordinates, matching the selections upstream

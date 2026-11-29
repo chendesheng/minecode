@@ -1236,3 +1236,49 @@ test "Helix: j collapses the selection before moving" {
     try std.testing.expect(!collapsed.isEmpty());
     try std.testing.expectEqual(Position.init(2, 4), h.cursor());
 }
+
+test "Helix: modal regression: borrowed grapheme and word text agrees with flat text across lines and pieces" {
+    const SelectionOps = @import("../../browser/helixSelection.zig");
+    const TextReader = @import("../../../modal/common/textReader.zig").TextReader;
+    for ([_][]const u8{ "a\u{0301}β\n\n👩\u{200d}💻 z\n", "a\u{0301}β\r\n\r\n👩\u{200d}💻 z\r\n", "" }) |fixture| {
+        const h = try Harness.init(std.testing.allocator, fixture);
+        defer h.deinit();
+        // Insert text in the first line, splitting the original model piece.
+        try h.sendChar('i');
+        try h.sendText("é");
+        try h.send(.escape);
+        var flat = try h.editor.model.getValue(.LF, false);
+        defer flat.deinit();
+        var reader = try TextReader.init(h.editor.model);
+        defer reader.deinit();
+        try std.testing.expectEqual(flat.items.len, reader.len);
+        for (flat.items, 0..) |byte, offset| {
+            try std.testing.expectEqual(byte, try reader.byteAt(offset));
+        }
+        for (0..flat.items.len + 1) |offset| {
+            try std.testing.expectEqual(SelectionOps.prevGraphemeBoundary(flat.items, offset), try SelectionOps.readerPrevBoundary(&reader, offset));
+            try std.testing.expectEqual(SelectionOps.nextGraphemeBoundary(flat.items, offset), try SelectionOps.readerNextBoundary(&reader, offset));
+            for (0..flat.items.len + 1) |head| {
+                const range = SelectionOps.Range{ .anchor = offset, .head = head };
+                try std.testing.expectEqual(SelectionOps.ensureInvariants(flat.items, range), try SelectionOps.ensureReaderInvariants(&reader, range));
+                try std.testing.expectEqual(range.cursor(flat.items), try SelectionOps.readerCursor(&reader, range));
+                try std.testing.expectEqual(SelectionOps.putCursor(flat.items, range, offset, true), try SelectionOps.readerPutCursor(&reader, range, offset, true));
+            }
+        }
+    }
+}
+
+test "Helix: modal regression: horizontal motion crosses LF with multiple selections and combining text" {
+    const h = try Harness.init(std.testing.allocator, "a\u{0301}\nb\ncd");
+    defer h.deinit();
+    try h.editor.setSelections(&.{
+        Selection.init(1, 1, 1, 1),
+        Selection.init(3, 1, 3, 1),
+    });
+    try h.sendChar('l');
+    const moved = try h.selections();
+    defer h.allocator.free(moved);
+    try std.testing.expectEqual(@as(usize, 2), moved.len);
+    try std.testing.expectEqual(Selection.init(1, 4, 2, 1), moved[0]);
+    try std.testing.expectEqual(Selection.init(3, 2, 3, 3), moved[1]);
+}

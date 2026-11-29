@@ -1054,3 +1054,43 @@ test "benchmark: native Git diff editor open, scroll, input and refresh" {
         }
     }
 }
+
+// Use the actual editor interfaces and native engines, but exclude setup,
+// verification and rendering from the timed allocation window.
+test "benchmark: modal engine allocations" {
+    if (!enabled()) return error.SkipZigTest;
+    const helix = @import("../vs/editor/contrib/helix/test/browser/helixTestHarness.zig");
+    const vim = @import("../vs/editor/contrib/vim/test/browser/vimTestHarness.zig");
+    try benchmarkModalEngine(helix.Harness, "helix");
+    try benchmarkModalEngine(vim.Harness, "vim");
+}
+
+fn benchmarkModalEngine(comptime Harness: type, comptime name: []const u8) !void {
+    var backing: std.heap.DebugAllocator(.{ .stack_trace_frames = 0 }) = .{};
+    defer _ = backing.deinit();
+    var counter = AllocationCounter{ .child = backing.allocator() };
+    const a = counter.allocator();
+    const line = "alpha beta gamma delta epsilon zeta eta theta\n";
+    for ([_]usize{ 20, 2000 }) |lines| {
+        const text = try a.alloc(u8, lines * line.len);
+        defer a.free(text);
+        for (0..lines) |i| @memcpy(text[i * line.len ..][0..line.len], line);
+        const h = try Harness.init(a, text);
+        defer h.deinit();
+        for ("hlwbjk") |key| try h.sendChar(key);
+        const scenarios = [_]struct { label: []const u8, keys: []const u8 }{
+            .{ .label = "horizontal", .keys = "lh" },
+            .{ .label = "vertical", .keys = "jk" },
+            .{ .label = "word", .keys = "wb" },
+        };
+        std.debug.print("[modal] {s} {d} lines (100 commands per scenario)\n", .{ name, lines });
+        for (scenarios) |scenario| {
+            const before = counter.snapshot();
+            for (0..50) |_| {
+                for (scenario.keys) |key| try h.sendChar(key);
+            }
+            counter.report(scenario.label, before);
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 0), counter.snapshot().live);
+}

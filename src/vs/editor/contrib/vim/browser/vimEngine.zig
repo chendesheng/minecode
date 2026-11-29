@@ -11,6 +11,7 @@ const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
 const Selection = @import("../../../common/core/selection.zig").Selection;
 const bracket_text_objects = @import("../../../common/model/bracketPairsTextModelPart/bracketTextObjects.zig");
+const TextReader = @import("../../modal/common/textReader.zig").TextReader;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const extension_api = @import("../../../../workbench/api/common/extensionApi.zig");
 const ui = @import("ui");
@@ -548,13 +549,10 @@ pub const VimEngine = struct {
                     return true;
                 },
                 'o' => {
-                    const selections = try self.editor.getSelections(self.allocator);
-                    defer self.allocator.free(selections);
-                    if (selections.len > 0) {
-                        const anchor = selections[0].getSelectionStart();
-                        const position = selections[0].getPosition();
-                        try self.editor.setSelections(&[_]Selection{Selection.init(position.lineNumber, position.column, anchor.lineNumber, anchor.column)});
-                    }
+                    const selection = self.editor.getSelection();
+                    const anchor = selection.getSelectionStart();
+                    const position = selection.getPosition();
+                    try self.editor.setSelections(&[_]Selection{Selection.init(position.lineNumber, position.column, anchor.lineNumber, anchor.column)});
                     return true;
                 },
                 '%' => {
@@ -981,33 +979,33 @@ pub const VimEngine = struct {
     /// would consume; on a blank it changes the blank run. `ce` is not the
     /// same motion: on a one-character word it would cross into the next word.
     fn changeWordTarget(self: *VimEngine, count: usize, big: bool) !?Range {
-        var value = try self.editor.model.getValue(.LF, false);
+        var value = try TextReader.init(self.editor.model);
         defer value.deinit();
         const classifier: *const fn (u8) u8 = if (big) wordClassBig else wordClass;
         const start = self.editor.model.getOffsetAt(self.editor.cursorPosition());
-        if (start >= value.items.len) return null;
+        if (start >= value.len) return null;
         var end = start;
         var range_end_offset = start;
-        if (classifier(value.items[start]) == 0) {
-            while (end < value.items.len and value.items[end] != '\n' and classifier(value.items[end]) == 0) end += 1;
+        if (classifier((try value.byteAt(start))) == 0) {
+            while (end < value.len and (try value.byteAt(end)) != '\n' and classifier((try value.byteAt(end))) == 0) end += 1;
             // `end` is the first non-blank after the blank run.
             range_end_offset = end;
         } else {
-            const cls = classifier(value.items[start]);
-            while (end + 1 < value.items.len and classifier(value.items[end + 1]) == cls) end += 1;
+            const cls = classifier((try value.byteAt(start)));
+            while (end + 1 < value.len and classifier((try value.byteAt(end + 1))) == cls) end += 1;
             var remaining = @max(count, 1) - 1;
             while (remaining > 0) : (remaining -= 1) {
                 var next = end + 1;
-                while (next < value.items.len and classifier(value.items[next]) == 0) next += 1;
-                if (next >= value.items.len) break;
-                const next_cls = classifier(value.items[next]);
+                while (next < value.len and classifier((try value.byteAt(next))) == 0) next += 1;
+                if (next >= value.len) break;
+                const next_cls = classifier((try value.byteAt(next)));
                 end = next;
-                while (end + 1 < value.items.len and classifier(value.items[end + 1]) == next_cls) end += 1;
+                while (end + 1 < value.len and classifier((try value.byteAt(end + 1))) == next_cls) end += 1;
             }
             // `end` is the last character of the changed words.
             range_end_offset = end + 1;
         }
-        const range_end = self.editor.model.getPositionAt(@min(range_end_offset, value.items.len));
+        const range_end = self.editor.model.getPositionAt(@min(range_end_offset, value.len));
         return Range.fromPositions(self.editor.model.getPositionAt(start), range_end);
     }
 
@@ -1544,9 +1542,7 @@ pub const VimEngine = struct {
                 self.insert_group = false;
             }
             self.mode = .normal;
-            const selections = try self.editor.getSelections(self.allocator);
-            defer self.allocator.free(selections);
-            const first = if (selections.len > 0) selections[0].getPosition() else self.editor.cursorPosition();
+            const first = self.editor.getSelection().getPosition();
             try self.editor.setSelections(&[_]Selection{Selection.init(first.lineNumber, first.column, first.lineNumber, first.column)});
             try self.moveLeft(1, false);
             return;
@@ -2029,10 +2025,7 @@ pub const VimEngine = struct {
     }
 
     fn rememberVisual(self: *VimEngine) !void {
-        const selections = try self.editor.getSelections(self.allocator);
-        defer self.allocator.free(selections);
-        if (selections.len == 0) return;
-        const selection = selections[0];
+        const selection = self.editor.getSelection();
         self.last_visual = .{
             .range = Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn),
             .linewise = self.mode == .visual_line,
@@ -2057,10 +2050,7 @@ pub const VimEngine = struct {
     }
 
     fn applyVisualOperator(self: *VimEngine, operator: Operator) !bool {
-        const selections = try self.editor.getSelections(self.allocator);
-        defer self.allocator.free(selections);
-        if (selections.len == 0) return true;
-        const selection = selections[0];
+        const selection = self.editor.getSelection();
         const linewise = self.mode == .visual_line;
         var end_line = selection.endLineNumber;
         if (linewise and end_line > selection.startLineNumber and selection.endColumn == 1) end_line -= 1;
@@ -2438,10 +2428,7 @@ pub const VimEngine = struct {
     }
 
     fn toggleVisualCase(self: *VimEngine) !bool {
-        const selections = try self.editor.getSelections(self.allocator);
-        defer self.allocator.free(selections);
-        if (selections.len == 0) return true;
-        const selection = selections[0];
+        const selection = self.editor.getSelection();
         const linewise = self.mode == .visual_line;
         var end_line = selection.endLineNumber;
         if (linewise and end_line > selection.startLineNumber and selection.endColumn == 1) end_line -= 1;
@@ -2609,9 +2596,7 @@ pub const VimEngine = struct {
         var column = position.column;
         var remaining = count;
         while (remaining > 0) : (remaining -= 1) {
-            const line = try self.editor.model.getLineContent(position.lineNumber);
-            defer line.deinit();
-            if (column > line.items.len) break;
+            if (column >= self.lineMaxColumn(position.lineNumber)) break;
             const next = try self.nextColumn(position.lineNumber, column);
             if (next == column) break;
             column = next;
@@ -2620,10 +2605,7 @@ pub const VimEngine = struct {
     }
 
     fn extendSelection(self: *VimEngine, target: Position) !void {
-        const selections = try self.editor.getSelections(self.allocator);
-        defer self.allocator.free(selections);
-        if (selections.len == 0) return;
-        const anchor = selections[0].getSelectionStart();
+        const anchor = self.editor.getSelection().getSelectionStart();
         const end = if (self.mode == .visual) try self.afterPosition(target) else target;
         try self.editor.setSelections(&[_]Selection{Selection.init(anchor.lineNumber, anchor.column, end.lineNumber, end.column)});
     }
@@ -2646,36 +2628,39 @@ pub const VimEngine = struct {
     const WordDirection = enum { start, back, end };
 
     fn wordPosition(self: *VimEngine, start: Position, count: usize, big: bool, direction: WordDirection) !Position {
-        var value = try self.editor.model.getValue(.LF, false);
+        var value = try TextReader.init(self.editor.model);
         defer value.deinit();
         const classifier: *const fn (u8) u8 = if (big) wordClassBig else wordClass;
         var offset = self.editor.model.getOffsetAt(start);
+        if (value.len == 0) return start;
+        offset = @min(offset, value.len);
         var remaining = @max(count, 1);
         while (remaining > 0) : (remaining -= 1) {
             switch (direction) {
                 .start => {
-                    if (offset >= value.items.len) break;
-                    if (classifier(value.items[offset]) != 0) {
-                        const cls = classifier(value.items[offset]);
-                        while (offset < value.items.len and classifier(value.items[offset]) == cls) offset += 1;
+                    if (offset >= value.len) break;
+                    if (classifier((try value.byteAt(offset))) != 0) {
+                        const cls = classifier((try value.byteAt(offset)));
+                        while (offset < value.len and classifier((try value.byteAt(offset))) == cls) offset += 1;
                     }
-                    while (offset < value.items.len and classifier(value.items[offset]) == 0) offset += 1;
+                    while (offset < value.len and classifier((try value.byteAt(offset))) == 0) offset += 1;
                 },
                 .back => {
                     if (offset > 0) offset -= 1;
-                    while (offset > 0 and classifier(value.items[offset]) == 0) offset -= 1;
-                    const cls = classifier(value.items[offset]);
-                    while (offset > 0 and classifier(value.items[offset - 1]) == cls) offset -= 1;
+                    while (offset > 0 and classifier((try value.byteAt(offset))) == 0) offset -= 1;
+                    const cls = classifier((try value.byteAt(offset)));
+                    while (offset > 0 and classifier((try value.byteAt(offset - 1))) == cls) offset -= 1;
                 },
                 .end => {
-                    if (offset < value.items.len) offset += 1;
-                    while (offset < value.items.len and classifier(value.items[offset]) == 0) offset += 1;
-                    const cls = classifier(value.items[offset]);
-                    while (offset + 1 < value.items.len and classifier(value.items[offset + 1]) == cls) offset += 1;
+                    if (offset < value.len) offset += 1;
+                    while (offset < value.len and classifier((try value.byteAt(offset))) == 0) offset += 1;
+                    if (offset >= value.len) break;
+                    const cls = classifier((try value.byteAt(offset)));
+                    while (offset + 1 < value.len and classifier((try value.byteAt(offset + 1))) == cls) offset += 1;
                 },
             }
         }
-        return self.editor.model.getPositionAt(@min(offset, value.items.len));
+        return self.editor.model.getPositionAt(@min(offset, value.len));
     }
 
     fn leftPosition(self: *VimEngine, position: Position, count: usize) !Position {
@@ -2698,9 +2683,7 @@ pub const VimEngine = struct {
         var column = position.column;
         var remaining = count;
         while (remaining > 0) : (remaining -= 1) {
-            const line = try self.editor.model.getLineContent(line_number);
-            defer line.deinit();
-            if (column <= line.items.len) {
+            if (column < self.lineMaxColumn(line_number)) {
                 column = try self.nextColumn(line_number, column);
             } else if (line_number < self.editor.model.getLineCount()) {
                 line_number += 1;
@@ -2715,23 +2698,21 @@ pub const VimEngine = struct {
     }
 
     fn prevColumn(self: *VimEngine, line_number: usize, column: usize) !usize {
-        const line = try self.editor.model.getLineContent(line_number);
-        defer line.deinit();
+        const line = try self.editor.model.borrowLineContent(line_number);
         var last: usize = 1;
         var index: usize = 0;
-        while (index < line.items.len and index + 1 < column) {
+        while (index < line.len and index + 1 < column) {
             last = index + 1;
-            index += std.unicode.utf8ByteSequenceLength(line.items[index]) catch 1;
+            index += std.unicode.utf8ByteSequenceLength(line[index]) catch 1;
         }
         return last;
     }
 
     fn nextColumn(self: *VimEngine, line_number: usize, column: usize) !usize {
-        const line = try self.editor.model.getLineContent(line_number);
-        defer line.deinit();
-        if (column > line.items.len) return column;
-        const len = std.unicode.utf8ByteSequenceLength(line.items[column - 1]) catch 1;
-        return @min(column + len, line.items.len + 1);
+        const line = try self.editor.model.borrowLineContent(line_number);
+        if (column > line.len) return column;
+        const len = std.unicode.utf8ByteSequenceLength(line[column - 1]) catch 1;
+        return @min(column + len, line.len + 1);
     }
 
     fn lineMaxColumn(self: *VimEngine, line_number: usize) usize {
@@ -2739,15 +2720,14 @@ pub const VimEngine = struct {
     }
 
     fn lineEndPosition(self: *VimEngine, line_number: usize, normal: bool) Position {
-        const line = self.editor.model.getLineContent(line_number) catch return Position.init(line_number, 1);
-        defer line.deinit();
-        if (line.items.len == 0) return Position.init(line_number, 1);
-        if (!normal) return Position.init(line_number, line.items.len + 1);
+        const line = self.editor.model.borrowLineContent(line_number) catch return Position.init(line_number, 1);
+        if (line.len == 0) return Position.init(line_number, 1);
+        if (!normal) return Position.init(line_number, line.len + 1);
         var last: usize = 1;
         var index: usize = 0;
-        while (index < line.items.len) {
+        while (index < line.len) {
             last = index + 1;
-            index += std.unicode.utf8ByteSequenceLength(line.items[index]) catch 1;
+            index += std.unicode.utf8ByteSequenceLength(line[index]) catch 1;
         }
         return Position.init(line_number, last);
     }

@@ -42,6 +42,7 @@ pub const ITextEditor = struct {
         cancel_suggestions: ?*const fn (context: *anyopaque) void = null,
     },
 
+    get_selection_fn: *const fn (context: *anyopaque) Selection,
     get_selections_fn: *const fn (context: *anyopaque, allocator: Allocator) anyerror![]Selection,
     set_selections_fn: *const fn (context: *anyopaque, selections: []const Selection) anyerror!void,
     cursor_position_fn: *const fn (context: *anyopaque) Position,
@@ -77,6 +78,9 @@ pub const ITextEditor = struct {
     /// search matches with the editor's find-match colors.
     set_search_highlights_fn: ?*const fn (context: *anyopaque, matches: []const Range, current: ?Range) void = null,
 
+    pub fn getSelection(self: ITextEditor) Selection {
+        return self.get_selection_fn(self.context);
+    }
     pub fn getSelections(self: ITextEditor, allocator: Allocator) ![]Selection {
         return self.get_selections_fn(self.context, allocator);
     }

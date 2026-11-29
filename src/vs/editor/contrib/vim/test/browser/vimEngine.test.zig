@@ -985,3 +985,21 @@ test "Vim: gJ joining a trailing empty line clamps to its last character" {
     try h.expectValue("alpha\nbeta\ngamma");
     try std.testing.expectEqual(Position.init(3, 5), h.cursor());
 }
+
+test "Vim: modal regression: word motions cross blank lines and edited pieces" {
+    const h = try Harness.init(std.testing.allocator, "alpha\n\n  beta gamma");
+    defer h.deinit();
+    try h.editor.setCursorPosition(Position.init(3, 3));
+    try h.sendChar('i');
+    try h.sendText("é");
+    try h.send(.escape);
+    try h.editor.setCursorPosition(Position.init(1, 1));
+    try h.sendChar('w');
+    try std.testing.expectEqual(Position.init(3, 3), h.editor.modelCursorPosition());
+    try h.sendChar('w');
+    try std.testing.expectEqual(Position.init(3, 10), h.editor.modelCursorPosition());
+    try h.sendChar('b');
+    try std.testing.expectEqual(Position.init(3, 3), h.editor.modelCursorPosition());
+    try h.sendChar('b');
+    try std.testing.expectEqual(Position.init(1, 1), h.editor.modelCursorPosition());
+}
