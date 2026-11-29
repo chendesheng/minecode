@@ -5736,7 +5736,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 defer if (!command.done) host.host.rpc.cancel(selection_request);
                 try command.wait(wb, 5000);
                 try std.testing.expect(command.result == .object);
-                try std.testing.expectEqualStrings(source_uri, command.result.object.get("uri").?.string);
+                const expected_source_key = try std_uri.resourceKey(scratch, source.model.uri());
+                const actual_source_key = try std_uri.resourceKey(scratch, try std.Uri.parse(command.result.object.get("uri").?.string));
+                try std.testing.expectEqualStrings(expected_source_key, actual_source_key);
                 try std.testing.expectEqual(@as(usize, line), host.last_selections.items[0].endLineNumber);
                 try std.testing.expectEqual(@as(i64, @intCast(line - 1)), command.result.object.get("line").?.integer);
             }
