@@ -286,6 +286,41 @@ test "SCM history view pane: load more appends the next page" {
     try testing.expectEqual(@as(?usize, 4), provider.last_skip);
 }
 
+test "SCM history view pane: pagination keeps the scrolled viewport independent of selection" {
+    const allocator = testing.allocator;
+    var host = TestHost{};
+    var provider: TestHistoryProvider = undefined;
+    try provider.init(allocator, 6);
+    defer provider.deinit();
+    const view = try createView(allocator, &host, &provider);
+    defer {
+        view.deinit();
+        allocator.destroy(view);
+    }
+    try view.loadMore();
+    view.setConfig(.{ .page_size = 2, .page_on_scroll = true });
+    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 2 };
+    var grid = try ui.CellGrid.init(allocator, 40, 2);
+    defer grid.deinit();
+    try view.render(&grid, rect, false);
+
+    // Wheel scrolling leaves the selection at the first commit. Reaching the
+    // end appends a page without revealing that offscreen selection.
+    try testing.expect(try view.handleMouse(&.{ .kind = .wheel, .x = 5, .y = 0, .delta_y = 3 }, rect));
+    try testing.expectEqual(@as(usize, 6), view.rows.items.len);
+    try testing.expectEqual(@as(usize, 0), view.selection);
+    try testing.expectEqual(@as(usize, 3), view.scroll);
+    try view.render(&grid, rect, false);
+    const top_row = try grid.rowText(allocator, 0);
+    defer allocator.free(top_row);
+    try testing.expect(std.mem.indexOf(u8, top_row, "subject 3") != null);
+    try testing.expectEqual(ui.cell.packColor(.{ .r = 105, .g = 108, .b = 122 }), grid.bg[grid.index(39, 1)]);
+
+    // An explicit refresh still starts at the top, as upstream does.
+    try view.refreshAction();
+    try testing.expectEqual(@as(usize, 0), view.scroll);
+}
+
 test "SCM history view pane: WindowIo pagination publishes on completion and cancels on reload" {
     const allocator = testing.allocator;
     const io = testing.io;
@@ -305,7 +340,13 @@ test "SCM history view pane: WindowIo pagination publishes on completion and can
         allocator.destroy(view);
     }
     view.host.window = &window;
-    try view.loadMore();
+    view.setConfig(.{ .page_size = 2, .page_on_scroll = true });
+    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 2 };
+    var grid = try ui.CellGrid.init(allocator, 40, 2);
+    defer grid.deinit();
+    try view.render(&grid, rect, false);
+    try testing.expect(try view.handleMouse(&.{ .kind = .wheel, .x = 5, .y = 0, .delta_y = 1 }, rect));
+    try testing.expectEqual(@as(usize, 1), view.scroll);
     try view.loadMore(); // a second scroll must not start another request
     try testing.expectEqual(@as(usize, 2), provider.fetch_count);
     try testing.expectEqual(@as(usize, 3), view.rows.items.len);
@@ -315,6 +356,8 @@ test "SCM history view pane: WindowIo pagination publishes on completion and can
         if (view.rows.items.len == 3) try io.sleep(.fromMilliseconds(1), .awake);
     }
     try testing.expectEqual(@as(usize, 5), view.rows.items.len);
+    try testing.expectEqual(@as(usize, 1), view.scroll);
+    try testing.expectEqual(@as(usize, 0), view.selection);
     try view.loadMore();
     view.setProvider(null);
     _ = window.dispatch(time.milliTimestamp(std.testing.io));
@@ -361,10 +404,16 @@ test "SCM history view pane: one click on Load More loads the next page" {
     try testing.expect(subject_at > 0);
     try testing.expectEqual(@as(u8, ' '), first_row[subject_at - 1]);
 
-    // The Load More row is the third row; a single click activates it.
-    var click = ui.MouseEvent{ .kind = .down, .x = 2, .y = 2, .button = .left };
-    try testing.expect(try view.handleMouse(&click, rect));
+    // Shrink the viewport, then scroll past the selection to Load More.
+    const small_rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 2 };
+    try view.render(&grid, small_rect, true);
+    try testing.expect(try view.handleMouse(&.{ .kind = .wheel, .x = 2, .y = 0, .delta_y = 1 }, small_rect));
+    try testing.expectEqual(@as(usize, 1), view.scroll);
+    // A single click activates Load More without revealing the selection.
+    var click = ui.MouseEvent{ .kind = .down, .x = 2, .y = 1, .button = .left };
+    try testing.expect(try view.handleMouse(&click, small_rect));
     try testing.expectEqual(@as(usize, 5), view.rows.items.len);
+    try testing.expectEqual(@as(usize, 1), view.scroll);
     try testing.expectEqual(@as(usize, 2), provider.last_limit);
     try testing.expectEqual(@as(?usize, 2), provider.last_skip);
 }

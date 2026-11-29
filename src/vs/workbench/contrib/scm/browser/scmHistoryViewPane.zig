@@ -383,6 +383,8 @@ pub const SCMHistoryViewPane = struct {
 
     pub fn refresh(self: *SCMHistoryViewPane, kind: RefreshKind) !void {
         if (kind == .more) return self.fetchNextPage();
+        // Explicit refresh restarts at the top, unlike a load-more update.
+        if (kind == .reload) self.scroll = 0;
         self.cancelPageJob();
         self.history_items = .empty;
         self.history_exhausted = false;
@@ -834,7 +836,9 @@ pub const SCMHistoryViewPane = struct {
             return;
         }
         if (self.selection >= self.rows.items.len) self.selection = self.rows.items.len - 1;
-        self.ensureSelectionVisible();
+        // Upstream tree.updateChildren updates scroll dimensions without
+        // revealing the selection. Wheel scrolling can leave it offscreen.
+        self.clampScroll();
     }
 
     fn ensureSelectionVisible(self: *SCMHistoryViewPane) void {
@@ -1077,7 +1081,6 @@ pub const SCMHistoryViewPane = struct {
         // first click must page in history instead of only moving the cursor.
         if (std.meta.activeTag(self.rows.items[row_index]) == .load_more) {
             try self.loadMoreFromRow();
-            self.ensureSelectionVisible();
             return true;
         }
         if (self.selection_active and row_index == self.selection) {

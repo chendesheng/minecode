@@ -52,6 +52,47 @@ test "scroll view clamps, translates and tracks a thumb" {
     try testing.expectEqual(@as(f64, 6), thumb_top);
 }
 
+test "scroll view preserves offsets and recomputes thumbs across extent changes" {
+    const testing = std.testing;
+    var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 20 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+
+    var view: ScrollView = undefined;
+    try view.init(&doc, root, .{
+        .width = 11,
+        .height = 11,
+        .content_width = 20,
+        .content_height = 20,
+        .horizontal_scrollbar = true,
+    });
+    try testing.expect(view.scrollTo(10));
+    try testing.expect(view.scrollToX(10));
+
+    view.setContentSize(30, 30);
+    try testing.expectEqual(@as(usize, 10), view.scrollTop());
+    try testing.expectEqual(@as(usize, 10), view.scrollLeft());
+    try testing.expectEqual(@as(f64, -10), view.content.style().translate_y);
+    try testing.expectEqual(@as(f64, -10), view.content.style().translate_x);
+    try testing.expectEqual(@as(f64, 3), view.thumb.?.style().top.?.cells);
+    try testing.expectEqual(@as(f64, 3), view.horizontal_thumb.?.style().left.?.cells);
+
+    view.setViewportRect(0, 0, 16, 16);
+    try testing.expectEqual(@as(usize, 10), view.scrollTop());
+    try testing.expectEqual(@as(usize, 10), view.scrollLeft());
+    try testing.expectEqual(@as(f64, 5), view.thumb.?.style().top.?.cells);
+    try testing.expectEqual(@as(f64, 5), view.horizontal_thumb.?.style().left.?.cells);
+
+    view.setContentSize(20, 20);
+    try testing.expectEqual(@as(usize, 5), view.scrollTop());
+    try testing.expectEqual(@as(usize, 5), view.scrollLeft());
+    try testing.expectEqual(@as(f64, -5), view.content.style().translate_y);
+    try testing.expectEqual(@as(f64, -5), view.content.style().translate_x);
+    try testing.expectEqual(@as(f64, 4), view.thumb.?.style().top.?.cells);
+    try testing.expectEqual(@as(f64, 4), view.horizontal_thumb.?.style().left.?.cells);
+}
+
 test "scroll view without overflow has no scrollbar" {
     const testing = std.testing;
     var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 12 });
