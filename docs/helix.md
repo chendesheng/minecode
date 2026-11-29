@@ -269,8 +269,9 @@ add/delete/replace, multiple cursors, and scrolling (`Ctrl-d`/`Ctrl-u`,
 Three additional workbench cases cover vertical splits and buffer switching
 (`C-w v`, `g n`). They use the same buffer-array schema with
 `kind: "workbench"` and replay through the terminal workbench with the Helix
-extension active as part of the full `zig build test` suite and the focused
-`zig build test-window-cassettes` lane.
+extension active. Besides text/cursor, they assert split orientation, spatial
+group order, tab order and the active tab/group. They run in the full
+`zig build test` suite and the focused `zig build test-window-cassettes` lane.
 
 The Helix lane is green (210/210) and is gated in CI by the
 `cassette-conformance` job; the Vim lane is also green (346/346) and gated by

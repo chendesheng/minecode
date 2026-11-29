@@ -3062,9 +3062,9 @@ pub const HelixEngine = struct {
         } else if (std.mem.eql(u8, command, "bd")) {
             _ = try self.commands.execute("workbench.action.closeActiveEditor");
         } else if (std.mem.eql(u8, command, "sp")) {
-            _ = try self.commands.execute("workbench.action.splitEditor");
+            _ = try self.commands.execute("workbench.action.splitEditorDown");
         } else if (std.mem.eql(u8, command, "vsp")) {
-            _ = try self.commands.execute("workbench.action.splitEditorOrthogonal");
+            _ = try self.commands.execute("workbench.action.splitEditorRight");
         } else if (std.mem.eql(u8, command, "noh")) {
             self.last_search.clearRetainingCapacity();
             self.last_search_match = null;
@@ -3535,8 +3535,8 @@ pub const HelixEngine = struct {
             .char => |char| {
                 switch (char) {
                     'w', 'W' => _ = try self.commands.execute("workbench.action.navigateEditorGroups"),
-                    'v' => _ = try self.commands.execute("workbench.action.splitEditorOrthogonal"),
-                    's' => _ = try self.commands.execute("workbench.action.splitEditor"),
+                    'v' => _ = try self.commands.execute("workbench.action.splitEditorRight"),
+                    's' => _ = try self.commands.execute("workbench.action.splitEditorDown"),
                     'h' => _ = try self.commands.execute("workbench.action.navigateLeft"),
                     'l' => _ = try self.commands.execute("workbench.action.navigateRight"),
                     'j' => _ = try self.commands.execute("workbench.action.navigateDown"),

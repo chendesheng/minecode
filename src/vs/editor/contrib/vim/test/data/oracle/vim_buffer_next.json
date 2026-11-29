@@ -53,8 +53,19 @@
           "text": "beta"
         }
       ],
-      "windows": 1,
-      "active_window": 0
+      "layout": {
+        "split": "none",
+        "groups": [
+          {
+            "tabs": [
+              "a.txt",
+              "b.txt"
+            ],
+            "active_tab": 0
+          }
+        ],
+        "active_group": 0
+      }
     }
   ],
   "kind": "workbench"

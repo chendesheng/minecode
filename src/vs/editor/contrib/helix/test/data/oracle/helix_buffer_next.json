@@ -37,7 +37,6 @@
   "states": [
     {
       "active": 0,
-      "active_window": 0,
       "buffers": [
         {
           "cursor": [
@@ -52,7 +51,19 @@
           "text": "beta"
         }
       ],
-      "windows": 1
+      "layout": {
+        "active_group": 0,
+        "groups": [
+          {
+            "active_tab": 0,
+            "tabs": [
+              "a.txt",
+              "b.txt"
+            ]
+          }
+        ],
+        "split": "none"
+      }
     }
   ],
   "width": 80

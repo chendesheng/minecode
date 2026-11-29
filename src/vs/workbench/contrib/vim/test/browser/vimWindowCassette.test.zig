@@ -73,11 +73,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
 
             const snapshot = case.states[case.states.len - 1];
+            const layout = snapshot.layout orelse return error.MissingLayout;
             const expected = snapshot.buffers[snapshot.active];
             const expected_name = expected.name orelse return error.MissingBufferName;
             const expected_cursor = expected.cursor orelse return error.MissingCursor;
-            const expected_windows = snapshot.windows orelse return error.MissingWindows;
-            const expected_active_window = snapshot.active_window orelse return error.MissingWindows;
+
+            workbench.layoutAll();
+            try checkLayout(workbench, layout);
 
             const active_tab = workbench.activeTab() orelse return error.NoActiveTab;
             const active_name = active_tab.input.getName();
@@ -88,7 +90,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 !std.mem.eql(u8, actual_text.items, expected.text) or
                 cursor.lineNumber != expected_cursor[0] or
                 cursor.column != expected_cursor[1] or
-                workbench.groupCount() != expected_windows)
+                workbench.groupCount() != layout.groups.len)
             {
                 std.debug.print(
                     "Vim window mismatch: {s} active={s} cursor={d}:{d} groups={d}\n  expected active={s} cursor={d}:{d} groups={d}\n",
@@ -101,7 +103,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         expected_name,
                         expected_cursor[0],
                         expected_cursor[1],
-                        expected_windows,
+                        layout.groups.len,
                     },
                 );
                 return error.CassetteMismatch;
@@ -112,7 +114,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             for (workbench.part.group_views.items, 0..) |pane, index| {
                 if (pane == active_pane) active_index = index;
             }
-            if (active_index.? != expected_active_window) return error.CassetteMismatch;
+            if (active_index.? != layout.active_group) return error.CassetteMismatch;
 
             for (snapshot.buffers) |buffer| {
                 const name = buffer.name orelse return error.MissingBufferName;
@@ -128,6 +130,69 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
                 if (!found) return error.CassetteMismatch;
             }
+        }
+
+        const GroupInfo = struct {
+            pane: *@import("../../../../../workbench/browser/parts/editor/editorGroupView.zig").EditorGroupView(*@import("../../../../../workbench/browser/parts/editor/editorPane.zig").Tab),
+            x: i32,
+            y: i32,
+        };
+
+        fn checkLayout(workbench: *terminal_window_type, layout: oracle.Layout) !void {
+            var groups = std.array_list.Managed(GroupInfo).init(std.testing.allocator);
+            defer groups.deinit();
+            for (workbench.part.group_views.items) |pane| {
+                try groups.append(.{
+                    .pane = pane,
+                    .x = @intCast(ui.cell.snap(pane.rect.x)),
+                    .y = @intCast(ui.cell.snap(pane.rect.y)),
+                });
+            }
+            std.mem.sort(GroupInfo, groups.items, {}, struct {
+                fn lessThan(_: void, lhs: GroupInfo, rhs: GroupInfo) bool {
+                    if (lhs.y != rhs.y) return lhs.y < rhs.y;
+                    return lhs.x < rhs.x;
+                }
+            }.lessThan);
+            if (groups.items.len != layout.groups.len) return error.CassetteMismatch;
+
+            const split: oracle.Split = if (groups.items.len == 1)
+                .none
+            else blk: {
+                var distinct_x = false;
+                var distinct_y = false;
+                for (groups.items[1..]) |group| {
+                    distinct_x = distinct_x or group.x != groups.items[0].x;
+                    distinct_y = distinct_y or group.y != groups.items[0].y;
+                }
+                if (distinct_x and !distinct_y) break :blk .vertical;
+                if (distinct_y and !distinct_x) break :blk .horizontal;
+                break :blk .mixed;
+            };
+            if (split != layout.split) return error.CassetteMismatch;
+
+            for (layout.groups, 0..) |expected_group, group_index| {
+                const pane = groups.items[group_index].pane;
+                if (pane.tabs.items.len != expected_group.tabs.len) return error.CassetteMismatch;
+                for (pane.tabs.items, 0..) |tab, tab_index| {
+                    if (!std.mem.eql(u8, tab.input.getName(), expected_group.tabs[tab_index])) {
+                        return error.CassetteMismatch;
+                    }
+                }
+                const active = pane.activeTab() orelse return error.NoActiveTab;
+                var active_tab_index: ?usize = null;
+                for (pane.tabs.items, 0..) |tab, tab_index| {
+                    if (tab == active) active_tab_index = tab_index;
+                }
+                if (active_tab_index.? != expected_group.active_tab) return error.CassetteMismatch;
+            }
+
+            const active_pane = workbench.activePane() orelse return error.NoActiveTab;
+            var active_group: ?usize = null;
+            for (groups.items, 0..) |group, group_index| {
+                if (group.pane == active_pane) active_group = group_index;
+            }
+            if (active_group.? != layout.active_group) return error.CassetteMismatch;
         }
     };
 }

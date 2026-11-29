@@ -169,8 +169,9 @@ from `winsaveview()` after a redraw), and the replay asserts them. Three
 additional workbench cases cover vertical splits and buffer switching
 (`:vsp`, `C-w` navigation, `:bn`); they use the same buffer-array schema with
 `kind: "workbench"` and replay through the terminal workbench with the Vim
-extension active as part of the full `zig build test` suite and the focused
-`zig build test-window-cassettes` lane.
+extension active. Besides text/cursor, they assert split orientation, spatial
+group order, tab order and the active tab/group. They run in the full
+`zig build test` suite and the focused `zig build test-window-cassettes` lane.
 Visual
 selections are not a recorded final mode, and register contents are checked
 through their resulting text rather than as raw register state. To

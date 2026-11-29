@@ -732,7 +732,10 @@ test "Helix: view, window and space modes dispatch commands" {
     defer window.deinit();
     try window.sendCtrl('w');
     try window.sendChar('v');
-    try std.testing.expectEqualStrings("workbench.action.splitEditorOrthogonal", window.commands.last.?);
+    try std.testing.expectEqualStrings("workbench.action.splitEditorRight", window.commands.last.?);
+    try window.sendCtrl('w');
+    try window.sendChar('s');
+    try std.testing.expectEqualStrings("workbench.action.splitEditorDown", window.commands.last.?);
 
     const space = try Harness.init(std.testing.allocator, "abc");
     defer space.deinit();

@@ -1861,9 +1861,9 @@ pub const VimEngine = struct {
         } else if (std.mem.eql(u8, command, "bd")) {
             _ = try self.commands.execute("workbench.action.closeActiveEditor");
         } else if (std.mem.eql(u8, command, "sp")) {
-            _ = try self.commands.execute("workbench.action.splitEditor");
+            _ = try self.commands.execute("workbench.action.splitEditorDown");
         } else if (std.mem.eql(u8, command, "vsp")) {
-            _ = try self.commands.execute("workbench.action.splitEditorOrthogonal");
+            _ = try self.commands.execute("workbench.action.splitEditorRight");
         } else if (isNohlsearchCommand(command)) {
             // `:noh` is only the shortest abbreviation of `:nohlsearch`; Vim
             // keeps the pattern and clears the painted highlight until the
@@ -2019,8 +2019,8 @@ pub const VimEngine = struct {
             'j' => _ = try self.commands.execute("workbench.action.navigateDown"),
             'k' => _ = try self.commands.execute("workbench.action.navigateUp"),
             'w' => _ = try self.commands.execute("workbench.action.navigateEditorGroups"),
-            's' => _ = try self.commands.execute("workbench.action.splitEditor"),
-            'v' => _ = try self.commands.execute("workbench.action.splitEditorOrthogonal"),
+            's' => _ = try self.commands.execute("workbench.action.splitEditorDown"),
+            'v' => _ = try self.commands.execute("workbench.action.splitEditorRight"),
             'c' => _ = try self.commands.execute("workbench.action.closeActiveEditor"),
             'q' => _ = try self.commands.execute("workbench.action.closeActiveEditor"),
             else => return false,

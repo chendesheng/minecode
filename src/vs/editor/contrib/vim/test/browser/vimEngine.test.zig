@@ -203,6 +203,21 @@ test "Vim: gt asks the window service to switch tabs" {
     try std.testing.expectEqual(@as(isize, 1), h.window.tab_delta);
 }
 
+test "Vim: split commands keep their requested direction" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+
+    try h.sendChar(':');
+    try h.sendText("vsp");
+    try h.send(.enter);
+    try std.testing.expectEqualStrings("workbench.action.splitEditorRight", h.commands.last.?);
+
+    try h.sendChar(':');
+    try h.sendText("sp");
+    try h.send(.enter);
+    try std.testing.expectEqualStrings("workbench.action.splitEditorDown", h.commands.last.?);
+}
+
 test "Vim: cw and cc are one undo step including insert" {
     const cw = try Harness.init(std.testing.allocator, "abc def");
     defer cw.deinit();
