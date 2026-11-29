@@ -1348,8 +1348,10 @@ in [terminal-ui.md](terminal-ui.md).
   `Enter` opens a parent↔commit diff and clicking the `Load More…` row pages
   older commits in. Pagination keeps loaded commits and requests only the next
   page (`skip` and `limit`), using the existing WindowIo executor for a detached
-  Git read; completion publishes on the window. Initial history pages use the
-  same executor; ref resolution and cursor reveal remain synchronous. `scm.graph.pageSize` (50),
+  Git read; completion publishes on the window. Growing the list preserves
+  the current scroll offset independently of the selected commit, clamping it
+  only when the viewport or content bounds require it. Initial history pages
+  use the same executor; ref resolution and cursor reveal remain synchronous. `scm.graph.pageSize` (50),
   `scm.graph.pageOnScroll` (true), `scm.graph.badges` (`filter`),
   `scm.graph.showIncomingChanges`/`showOutgoingChanges` (true),
   `scm.defaultViewMode` (`list`), `scm.compactFolders` (true) and
