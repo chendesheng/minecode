@@ -149,6 +149,11 @@ fn action(comptime id: []const u8, comptime title: []const u8, precondition: *co
         }
     }.run };
 }
+fn runUsingProfile(_: *anyopaque, accessor: Accessor) !void {
+    const service = try accessor.get(views_api.views_service_id);
+    const view = service.getViewWithId(explorer.TestingExplorerView) orelse return;
+    try view.runAction("testing.runUsing");
+}
 fn show(_: *anyopaque, accessor: Accessor) !void {
     _ = try (try accessor.get(views_api.views_service_id)).openView(explorer.TestingExplorerView, true);
 }
@@ -162,6 +167,7 @@ pub const view_actions = [_]Action2{
     .{ .command = .{ .id = container_id, .title = "Show Testing", .category = "View", .precondition = &has_provider }, .f1 = true, .context = @constCast(&{}), .run_fn = show },
     action("testing.runAll", "Run All Tests", &has_provider),
     action("testing.runSelected", "Run Selected Tests", &has_provider),
+    .{ .command = .{ .id = "testing.runUsing", .title = "Execute Using Profile...", .category = "Test", .precondition = &has_provider }, .f1 = false, .context = @constCast(&{}), .run_fn = runUsingProfile },
     action("testing.reRunFailedFromLastRun", "Rerun Failed Tests from Last Run", &has_results),
     action("testing.reRunFailTests", "Rerun Failed Tests", &has_results),
     action("testing.refreshTests", "Refresh Tests", &has_provider),

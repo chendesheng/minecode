@@ -15,6 +15,9 @@ const Subscription = @import("../../../../base/common/event.zig").SignalSubscrip
 const Window = @import("../../../../base/common/windowDispatch.zig").Queue;
 const Allocator = std.mem.Allocator;
 const Value = types.Value;
+const quick_input = @import("../../../../platform/quickinput/common/quickInput.zig");
+const TestProfileService = @import("../common/testProfileService.zig").TestProfileService;
+const Profile = TestProfileService.Profile;
 
 pub const Host = struct {
     context: *anyopaque,
@@ -32,6 +35,9 @@ pub const TestingExplorerView = struct {
     projection: projection.TreeProjection,
     collection_listener: ?Subscription = null,
     result_listener: ?Subscription = null,
+    profile_listener: ?Subscription = null,
+    quick_input_service: ?quick_input.IQuickInputService = null,
+    profile_picker: ?*ProfilePicker = null,
     show_output: ?struct { context: *anyopaque, run: *const fn (*anyopaque) anyerror!void } = null,
 
     pub fn create(a: Allocator, service: *TestService, window: *Window, host: Host) !*TestingExplorerView {
@@ -48,11 +54,15 @@ pub const TestingExplorerView = struct {
         errdefer self.collection_listener.?.dispose();
         self.result_listener = try service.results.on_did_change.listenSignal(self, resultsChanged);
         errdefer self.result_listener.?.dispose();
+        self.profile_listener = try service.profiles.on_did_change.listenSignal(self, resultsChanged);
+        errdefer self.profile_listener.?.dispose();
         try self.projection.apply(self.tree, &service.collection);
         return self;
     }
 
     pub fn deinit(self: *TestingExplorerView) void {
+        if (self.profile_picker) |picker| picker.owner = null;
+        if (self.profile_listener) |listener| listener.dispose();
         if (self.collection_listener) |listener| listener.dispose();
         if (self.result_listener) |listener| listener.dispose();
         self.tree.deinit();
@@ -153,6 +163,16 @@ pub const TestingExplorerView = struct {
             .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .glyph = 0xea85 },
             .{ .id = "testing.collapseAll", .label = "Collapse All", .glyph = 0xeac5 },
         };
+        for (self.service.profiles.profiles.items) |profile| {
+            if (profile.group == .run and !profile.is_default) return &.{
+                .{ .id = "testing.runAll", .label = "Run All Tests", .glyph = '▶' },
+                .{ .id = "testing.runUsing", .label = "Execute Using Profile...", .glyph = 0xeae8 },
+                .{ .id = "testing.refreshTests", .label = "Refresh Tests", .glyph = '↻' },
+                .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .glyph = '■' },
+                .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .glyph = 0xea85 },
+                .{ .id = "testing.collapseAll", .label = "Collapse All", .glyph = 0xeac5 },
+            };
+        }
         return &.{
             .{ .id = "testing.runAll", .label = "Run All Tests", .glyph = '▶' },
             .{ .id = "testing.refreshTests", .label = "Refresh Tests", .glyph = '↻' },
@@ -172,6 +192,7 @@ pub const TestingExplorerView = struct {
             if (self.show_output) |callback| try callback.run(callback.context);
             return;
         }
+        if (std.mem.eql(u8, id, "testing.runUsing")) return self.chooseProfile();
         if (std.mem.eql(u8, id, "testing.runAll")) return self.startRun(.all, null);
         if (std.mem.eql(u8, id, "testing.runSelected") or std.mem.eql(u8, id, "testing.run")) {
             if (self.tree.view.selectedElement()) |element| try self.startRun(.selected, element.id);
@@ -193,6 +214,84 @@ pub const TestingExplorerView = struct {
             }
         }
         self.host.changed(self.host.context);
+    }
+
+    const ProfilePicker = struct {
+        owner: ?*TestingExplorerView,
+        allocator: Allocator,
+        arena: std.heap.ArenaAllocator,
+        test_id_value: []const u8,
+
+        fn dispose(self: *ProfilePicker) void {
+            self.arena.deinit();
+            self.allocator.destroy(self);
+        }
+
+        fn selected(context: *anyopaque, item: ?*const quick_input.Item) !void {
+            const self: *ProfilePicker = @ptrCast(@alignCast(context));
+            defer self.dispose();
+            const owner = self.owner orelse return;
+            owner.profile_picker = null;
+            const choice = item orelse return;
+            const profile_id = try std.fmt.parseInt(i64, choice.id, 10);
+            const profile = owner.service.profiles.get(test_id.root(self.test_id_value), profile_id) orelse return;
+            if (!owner.canUseProfile(profile, self.test_id_value)) return;
+            var arena = std.heap.ArenaAllocator.init(owner.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            var ids = std.json.Array.init(a);
+            try ids.append(.{ .string = self.test_id_value });
+            var targets = std.json.Array.init(a);
+            try appendTarget(a, &targets, profile, ids);
+            try owner.scheduleTargets(a, profile.group, targets);
+        }
+    };
+
+    fn canUseProfile(self: *TestingExplorerView, profile: *const Profile, id: []const u8) bool {
+        if (profile.group != .run) return false;
+        const item = self.service.collection.getItem(id) orelse return false;
+        return TestProfileService.canUseProfileWithTest(profile, id, item.item());
+    }
+
+    // Port of RunUsingProfileAction / vscode.pickTestProfile. Non-debug
+    // run profiles are exposed through the native Testing title action.
+    fn chooseProfile(self: *TestingExplorerView) !void {
+        const input = self.quick_input_service orelse return;
+        if (self.profile_picker != null) return;
+        const element = self.tree.view.selectedElement() orelse return;
+        const session = try self.allocator.create(ProfilePicker);
+        session.* = .{ .owner = self, .allocator = self.allocator, .arena = .init(self.allocator), .test_id_value = undefined };
+        var adopted = false;
+        defer if (!adopted) session.dispose();
+        const a = session.arena.allocator();
+        session.test_id_value = try a.dupe(u8, element.id);
+        var items: std.ArrayList(quick_input.QuickPickItem) = .empty;
+        for (self.service.profiles.profiles.items) |*profile| {
+            if (!self.canUseProfile(profile, element.id)) continue;
+            try items.append(a, .{ .item = .{ .id = try std.fmt.allocPrint(a, "{d}", .{profile.id}), .label = try a.dupe(u8, profile.label) } });
+        }
+        if (items.items.len == 0) return;
+        self.profile_picker = session;
+        errdefer self.profile_picker = null;
+        try input.pick(items.items, .{ .placeholder = "Select a test profile" }, ProfilePicker.selected, session);
+        adopted = true;
+    }
+
+    fn appendTarget(a: Allocator, targets: *std.json.Array, profile: *const Profile, ids: std.json.Array) !void {
+        var target: std.json.ObjectMap = .empty;
+        try target.put(a, "controllerId", .{ .string = try a.dupe(u8, profile.controller_id) });
+        try target.put(a, "profileId", .{ .integer = profile.id });
+        try target.put(a, "testIds", .{ .array = ids });
+        try targets.append(.{ .object = target });
+    }
+
+    fn scheduleTargets(self: *TestingExplorerView, a: Allocator, group: types.TestRunProfileBitset, targets: std.json.Array) !void {
+        if (targets.items.len == 0) return;
+        var value: std.json.ObjectMap = .empty;
+        try value.put(a, "group", .{ .integer = @backingInt(group) });
+        try value.put(a, "targets", .{ .array = targets });
+        try value.put(a, "exclude", .{ .array = std.json.Array.init(a) });
+        try self.service.scheduleRun(self.window, .{ .object = value });
     }
 
     const RunKind = enum { all, selected, failed };
@@ -224,18 +323,9 @@ pub const TestingExplorerView = struct {
                 },
             }
             if (ids.items.len == 0) continue;
-            var target: std.json.ObjectMap = .empty;
-            try target.put(a, "controllerId", .{ .string = try a.dupe(u8, controller) });
-            try target.put(a, "profileId", .{ .integer = profile.id });
-            try target.put(a, "testIds", .{ .array = ids });
-            try targets.append(.{ .object = target });
+            try appendTarget(a, &targets, profile, ids);
         }
-        if (targets.items.len == 0) return;
-        var value: std.json.ObjectMap = .empty;
-        try value.put(a, "group", .{ .integer = @backingInt(types.TestRunProfileBitset.run) });
-        try value.put(a, "targets", .{ .array = targets });
-        try value.put(a, "exclude", .{ .array = std.json.Array.init(a) });
-        try self.service.scheduleRun(self.window, .{ .object = value });
+        try self.scheduleTargets(a, .run, targets);
     }
 
     fn renderRow(context: *anyopaque, row: *const Row, node: *const projection.Tree.Model.Node) void {

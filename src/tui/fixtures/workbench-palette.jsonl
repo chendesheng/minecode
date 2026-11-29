@@ -2,6 +2,7 @@
 ["workbench.view.extension.test","Show Testing","View","",true,false,true,false,false]
 ["testing.runAll","Run All Tests","Test","",true,false,true,false,false]
 ["testing.runSelected","Run Selected Tests","Test","",true,false,true,false,false]
+["testing.runUsing","Execute Using Profile...","Test","",false,false,true,false,false]
 ["testing.reRunFailedFromLastRun","Rerun Failed Tests from Last Run","Test","",true,false,true,false,false]
 ["testing.reRunFailTests","Rerun Failed Tests","Test","",true,false,true,false,false]
 ["testing.refreshTests","Refresh Tests","Test","",true,false,true,false,false]
