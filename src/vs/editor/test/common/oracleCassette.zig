@@ -265,23 +265,23 @@ test "oracle cassette parses recorded selections" {
 
     const loaded = try parseCase(arena.allocator(), "insert_i.json",
         \\{
-        \\  "schema": 1,
+        \\  "schema": 2,
         \\  "engine": "helix",
         \\  "reference": "helix",
         \\  "reference_version": "test",
         \\  "case": "insert_i",
-        \\  "seed": { "text": "abc\n", "cursor": [1, 1] },
+        \\  "seed": { "buffers": [{ "text": "abc\n", "cursor": [1, 1] }] },
         \\  "keys": ["i", "X", "<Esc>"],
         \\  "states": [{
-        \\    "text": "Xabc\n",
+        \\    "buffers": [{ "text": "Xabc\n",
         \\    "cursor": [1, 2],
         \\    "mode": "normal",
         \\    "selection_count": 1,
-        \\    "selections": [{ "anchor": [1, 3], "head": [1, 2] }]
+        \\    "selections": [{ "anchor": [1, 3], "head": [1, 2] }] }]
         \\  }]
         \\}
     );
-    const state = loaded.case.states[0];
+    const state = loaded.case.states[0].buffers[0];
     const selections = state.selections orelse return error.MissingSelections;
     try std.testing.expectEqual(@as(usize, 1), selections.len);
     try std.testing.expectEqual(@as(usize, 1), selections[0].anchor[0]);
