@@ -13,6 +13,7 @@ const builtin = @import("builtin");
 const ui = @import("ui");
 const harness = @import("harness.zig");
 const baseline = @import("baseline.zig");
+const calibration = @import("scenarios/calibration.zig");
 
 const scenarios = [_]harness.Scenario{
     @import("scenarios/startup.zig").scenario,
@@ -25,6 +26,7 @@ const scenarios = [_]harness.Scenario{
     @import("scenarios/borders.zig").scenario,
     @import("scenarios/ansi.zig").scenario,
     @import("scenarios/interaction.zig").scenario,
+    calibration.scenario,
 };
 
 const Config = struct {
@@ -165,11 +167,12 @@ pub fn main(init: std.process.Init) !void {
                 });
             }
         }
+        const scale = try calibrationScale(readings.items, parsed_baseline.?.entries.items);
         check_report = try baseline.compare(
             gpa,
             parsed_baseline.?.entries.items,
             readings.items,
-            checkLimits(config),
+            checkLimits(config, scale),
         );
     }
 
@@ -208,17 +211,19 @@ pub fn main(init: std.process.Init) !void {
     if (check_report) |*report| {
         for (report.violations.items) |violation| printViolation(violation);
         if (!report.passed()) {
-            std.debug.print("benchmark check: FAIL ({d} label(s) compared, {d} violation(s)); baseline {s}\n", .{
+            std.debug.print("benchmark check: FAIL ({d} label(s) compared, {d} violation(s), calibration {d:.2}x); baseline {s}\n", .{
                 report.compared,
                 report.violations.items.len,
+                report.timing_scale,
                 config.baseline.?,
             });
             try out.flush();
             return error.BenchmarkRegression;
         }
-        std.debug.print("benchmark check: PASS ({d} label(s) compared, {d} new)\n", .{
+        std.debug.print("benchmark check: PASS ({d} label(s) compared, {d} new, calibration {d:.2}x)\n", .{
             report.compared,
             report.new_labels.items.len,
+            report.timing_scale,
         });
     }
     try out.flush();
@@ -263,9 +268,10 @@ fn writeReport(
         },
     );
     if (check_report) |report| {
-        const limits = checkLimits(config);
+        const limits = checkLimits(config, report.timing_scale);
         try body.writer.print(
-            "- check: **{s}** (timing +{d:.1}%, allocation +{d:.1}%, timing floor {d} µs)\n" ++
+            "- check: **{s}** (timing +{d:.1}% after calibration, allocation +{d:.1}%, timing floor {d} µs)\n" ++
+                "- calibration: {d:.2}x (current / recorded); recorded timings are multiplied by this factor\n" ++
                 "- compared labels: {d}, new labels: {d}, violations: {d}\n\n" ++
                 "Every iteration is reported; there is no JIT warmup or discarded sample. " ++
                 "The first column is the first iteration, which carries one-time page faults and allocator growth. " ++
@@ -275,6 +281,7 @@ fn writeReport(
                 limits.max_timing_percent,
                 limits.max_alloc_percent,
                 @divTrunc(limits.timing_floor_ns, 1000),
+                report.timing_scale,
                 report.compared,
                 report.new_labels.items.len,
                 report.violations.items.len,
@@ -475,9 +482,9 @@ fn processId() u32 {
 }
 
 /// Rejects a baseline whose recording environment cannot be compared with this
-/// run. Host and Zig mismatches are warnings because they only make the
-/// numbers noisier, but a different build mode or a missing allocation mode
-/// would compare unrelated units.
+/// run. A different host, build mode or allocation mode would compare unrelated
+/// units; Zig version and sample-count differences only make the numbers
+/// noisier and are reported as warnings.
 fn validateCheckBaseline(parsed: *const baseline.Parsed, config: Config) !void {
     const meta = parsed.meta orelse {
         std.debug.print("benchmark baseline has no metadata header; regenerate it with scripts/bench-baseline.sh\n", .{});
@@ -486,6 +493,10 @@ fn validateCheckBaseline(parsed: *const baseline.Parsed, config: Config) !void {
     if (parsed.entries.items.len == 0) {
         std.debug.print("benchmark baseline has no measurements\n", .{});
         return error.EmptyBaseline;
+    }
+    if (baseline.findEntry(parsed.entries.items, calibration.measurement_label) == null) {
+        std.debug.print("benchmark baseline has no calibration measurement; regenerate it with scripts/bench-baseline.sh\n", .{});
+        return error.CalibrationMissing;
     }
     if (!meta.allocated) {
         std.debug.print("benchmark baseline was recorded without --allocated; regenerate it with scripts/bench-baseline.sh\n", .{});
@@ -527,12 +538,36 @@ fn validateCheckBaseline(parsed: *const baseline.Parsed, config: Config) !void {
     }
 }
 
-fn checkLimits(config: Config) baseline.Limits {
+fn checkLimits(config: Config, timing_scale: f64) baseline.Limits {
     return .{
         .max_timing_percent = config.max_regression_percent,
         .max_alloc_percent = config.max_alloc_regression_percent,
         .timing_floor_ns = config.regression_floor_ns,
+        .timing_scale = timing_scale,
     };
+}
+
+/// Measures how much slower or faster this runner is than the recording
+/// machine with the calibration scenario. The ratio multiplies every recorded
+/// timing baseline; allocation counts are independent of it.
+fn calibrationScale(readings: []const baseline.Reading, entries: []const baseline.Entry) !f64 {
+    const current = findReading(readings, calibration.measurement_label) orelse {
+        std.debug.print("benchmark check requires the calibration scenario; run the complete benchmark suite\n", .{});
+        return error.CalibrationMissing;
+    };
+    const recorded = baseline.findEntry(entries, calibration.measurement_label) orelse {
+        std.debug.print("benchmark baseline has no calibration measurement; regenerate it with scripts/bench-baseline.sh\n", .{});
+        return error.CalibrationMissing;
+    };
+    if (current.median_ns <= 0 or recorded.median_ns <= 0) return 1.0;
+    return @as(f64, @floatFromInt(current.median_ns)) / @as(f64, @floatFromInt(recorded.median_ns));
+}
+
+fn findReading(readings: []const baseline.Reading, label: []const u8) ?baseline.Reading {
+    for (readings) |reading| {
+        if (std.mem.eql(u8, reading.label, label)) return reading;
+    }
+    return null;
 }
 
 fn currentHost(buffer: []u8) []const u8 {

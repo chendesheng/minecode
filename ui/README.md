@@ -859,10 +859,18 @@ current medians with that file and fails when a measurement regresses:
   benchmark must update the baseline). Measurements that are new in the run
   are listed but not gated until the baseline is refreshed.
 
-The timing limits are intentionally generous: GitHub runner noise and hardware
-changes must not fail unrelated pull requests, while algorithmic regressions
-and accidental whole-document work are still caught. The job publishes its
-markdown report and JSON measurements as artifacts and in the job summary.
+GitHub's `ubuntu-24.04` fleet is heterogeneous: the same workload can be about
+twice as slow on a different runner. The suite therefore includes a
+`calibration: fixed integer workload` scenario that does not touch the `ui`
+library. Before applying the timing limit, the check multiplies every recorded
+median by `current_calibration / recorded_calibration`, so a slower or faster
+machine does not look like a code regression. Allocation counts are never
+scaled. The job publishes the calibration factor, markdown report and JSON
+measurements as artifacts and in the job summary.
+
+The timing limits are intentionally generous: runner noise must not fail
+unrelated pull requests, while algorithmic regressions and accidental
+whole-document work are still caught.
 
 The committed file is recorded by CI, never by a developer machine, because the
 timings only compare with the same runner class:
@@ -886,9 +894,10 @@ text rather than a stable per-label measurement.
 Scenarios cover startup/first paint, DOM/box derivation of 5k spans, class
 toggle rebuilds, retained one-row scroll, retained editor line edits, wrapped
 paragraphs (including CJK/emoji), nested flex cards, cell-border frames, ANSI
-encode/diff at each colour depth, and focus/hover/hit-test interaction. Each
-scenario does a cheap correctness check after every step, so a broken fast path
-cannot look fast.
+encode/diff at each colour depth, focus/hover/hit-test interaction, and the
+calibration workload used to normalise timings across runners. Each scenario
+does a cheap correctness check after every step, so a broken fast path cannot
+look fast.
 
 - `--runs N` repeats each scenario; `--iterations N` is the step count per run.
 - `--only` selects scenarios; `--markdown`/`--json` choose the output.
@@ -899,9 +908,10 @@ cannot look fast.
 - `--check` fails the run on a regression. `--max-regression PCT`,
   `--max-alloc-regression PCT` and `--regression-floor-us US` override the
   defaults (50 %, 5 % and 10 µs). A check requires `--allocated` and a baseline
-  recorded with it. The committed baseline is host-specific: a check refuses a
-  baseline recorded on another host (record a local baseline with the script
-  below if you want to compare on a developer machine).
+  recorded with it, including the calibration scenario. The committed baseline
+  is host-specific: a check refuses a baseline recorded on another host (record
+  a local baseline with the script below if you want to compare on a developer
+  machine).
 - `--report FILE` writes the same benchmark table as a self-contained markdown
   report, including build/host metadata, the check result and violations. CI
   uses this for the `UI stress + report` and `UI benchmark regression` jobs.

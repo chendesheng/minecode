@@ -226,8 +226,11 @@ keeps its immutable text while edits invalidate the tree’s reference.
   baseline is recorded by the `Benchmark baseline` workflow (a dispatch uploads
   an artifact, a push to the reserved `benchmark-baseline` branch commits it
   back) and never on a developer machine, because the medians are
-  runner-specific. `bench-open` stays diagnostic: its default fixture changes
-  with unrelated work. See [`ui/README.md`](../ui/README.md).
+  runner-specific. A calibration scenario that does not touch the library
+  scales the recorded medians by the current/recorded ratio, so a slower
+  GitHub runner does not fail the gate; allocation counts are not scaled.
+  `bench-open` stays diagnostic: its default fixture changes with unrelated
+  work. See [`ui/README.md`](../ui/README.md).
 - An end-to-end profile of the default Debug build and ReleaseFast, including
   historical VSCodeVim interaction latency and CPU hotspots, is in
   [performance-profile-2026-11-20.md](performance-profile-2026-11-20.md).
