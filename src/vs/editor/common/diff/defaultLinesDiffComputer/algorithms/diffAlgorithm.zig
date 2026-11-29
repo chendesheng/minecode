@@ -142,9 +142,23 @@ pub const SequenceDiff = struct {
     }
 
     pub fn invert(allocator: Allocator, sequence_diffs: []const SequenceDiff, doc1_length: usize) ![]SequenceDiff {
-        var result = ArrayList(SequenceDiff).init(allocator);
-        errdefer result.deinit();
+        const result = try allocator.alloc(SequenceDiff, sequence_diffs.len + 1);
+        invertIntoSlice(result, sequence_diffs, doc1_length);
+        return result;
+    }
 
+    pub fn invertInto(
+        allocator: Allocator,
+        out: *std.ArrayList(SequenceDiff),
+        sequence_diffs: []const SequenceDiff,
+        doc1_length: usize,
+    ) !void {
+        out.clearRetainingCapacity();
+        try out.resize(allocator, sequence_diffs.len + 1);
+        invertIntoSlice(out.items, sequence_diffs, doc1_length);
+    }
+
+    fn invertIntoSlice(result: []SequenceDiff, sequence_diffs: []const SequenceDiff, doc1_length: usize) void {
         var i: usize = 0;
         while (i <= sequence_diffs.len) : (i += 1) {
             const a: ?SequenceDiff = if (i > 0) sequence_diffs[i - 1] else null;
@@ -162,9 +176,8 @@ pub const SequenceDiff = struct {
                 );
             };
 
-            try result.append(SequenceDiff.fromOffsetPairs(start, end));
+            result[i] = SequenceDiff.fromOffsetPairs(start, end);
         }
-        return result.toOwnedSlice();
     }
 
     pub fn fromOffsetPairs(start: OffsetPair, end_exclusive: OffsetPair) SequenceDiff {
@@ -288,6 +301,10 @@ pub const InfiniteTimeout = struct {
 
     pub fn getInstance() ITimeout {
         return instance.timeout();
+    }
+
+    pub fn isInfinite(t: ITimeout) bool {
+        return t.is_valid == &isValidAny;
     }
 };
 

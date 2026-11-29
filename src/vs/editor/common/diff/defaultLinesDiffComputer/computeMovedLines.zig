@@ -1,3 +1,9 @@
+// Port of `src/vs/editor/common/diff/defaultLinesDiffComputer/computeMovedLines.ts`.
+//
+// Zig allocation adaptation: uses `[3]u64` hash keys with a flat linked-list
+// node pool instead of formatted string keys + per-key ArrayLists, reuses
+// ping-pong mapping lists, LineRangeSet scratch buffers, and Myers/sequence
+// scratch buffers across iterations, and filters/joins moves in place.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -26,27 +32,38 @@ pub fn computeMovedLines(
     hashed_modified_lines: []const u64,
     timeout: ITimeout,
 ) ![]LineRangeMapping {
-    const simple = try computeMovesFromSimpleDeletionsToSimpleInsertions(allocator, changes, original_lines, modified_lines, timeout);
-    defer allocator.free(simple.moves);
-    defer allocator.free(simple.excluded_changes);
+    var moves: std.ArrayList(LineRangeMapping) = .empty;
+    errdefer moves.deinit(allocator);
 
-    var moves = ArrayList(LineRangeMapping).init(allocator);
-    defer moves.deinit();
-    try moves.appendSlice(simple.moves);
+    const excluded_changes = try computeMovesFromSimpleDeletionsToSimpleInsertions(
+        allocator,
+        changes,
+        original_lines,
+        modified_lines,
+        timeout,
+        &moves,
+    );
+    defer allocator.free(excluded_changes);
 
     if (!timeout.isValid()) {
+        moves.deinit(allocator);
         return allocator.alloc(LineRangeMapping, 0);
     }
 
-    var filtered_changes = ArrayList(DetailedLineRangeMapping).init(allocator);
-    defer filtered_changes.deinit();
+    var filtered_count: usize = 0;
+    for (excluded_changes) |excluded| {
+        if (!excluded) filtered_count += 1;
+    }
+
+    var filtered_changes = try std.ArrayList(DetailedLineRangeMapping).initCapacity(allocator, filtered_count);
+    defer filtered_changes.deinit(allocator);
     for (changes, 0..) |change, i| {
-        if (!simple.excluded_changes[i]) {
-            try filtered_changes.append(change);
+        if (!excluded_changes[i]) {
+            filtered_changes.appendAssumeCapacity(change);
         }
     }
 
-    const unchanged_moves = try computeUnchangedMoves(
+    const timed_out = try computeUnchangedMoves(
         allocator,
         filtered_changes.items,
         hashed_original_lines,
@@ -54,17 +71,15 @@ pub fn computeMovedLines(
         original_lines,
         modified_lines,
         timeout,
+        &moves,
     );
-    defer allocator.free(unchanged_moves);
-    try moves.appendSlice(unchanged_moves);
+    _ = timed_out;
 
-    const joined = try joinCloseConsecutiveMoves(allocator, moves.items);
-    defer allocator.free(joined);
+    joinCloseConsecutiveMovesInPlace(&moves);
 
-    // Ignore too short moves
-    var filtered_moves = ArrayList(LineRangeMapping).init(allocator);
-    defer filtered_moves.deinit();
-    for (joined) |current| {
+    // Ignore too short moves (in place)
+    var write: usize = 0;
+    for (moves.items) |current| {
         const original_offset_range = current.original.toOffsetRange();
         const lines = original_lines[original_offset_range.start..original_offset_range.endExclusive];
         var original_text_len: usize = 0;
@@ -80,21 +95,20 @@ pub fn computeMovedLines(
             }
         }
         if (original_text_len >= 15 and long_line_count >= 2) {
-            try filtered_moves.append(current);
+            moves.items[write] = current;
+            write += 1;
         }
     }
+    moves.items.len = write;
 
-    return removeMovesInSameDiff(allocator, changes, filtered_moves.items);
+    removeMovesInSameDiffInPlace(changes, &moves);
+    return moves.toOwnedSlice(allocator);
 }
-
-const SimpleMoves = struct {
-    moves: []LineRangeMapping,
-    excluded_changes: []bool,
-};
 
 const DeletionFragment = struct {
     fragment: LineRangeFragment,
     source_index: usize,
+    used: bool = false,
 };
 
 fn computeMovesFromSimpleDeletionsToSimpleInsertions(
@@ -103,39 +117,48 @@ fn computeMovesFromSimpleDeletionsToSimpleInsertions(
     original_lines: []const []const u8,
     modified_lines: []const []const u8,
     timeout: ITimeout,
-) !SimpleMoves {
-    var deletions = ArrayList(DeletionFragment).init(allocator);
-    defer deletions.deinit();
-
-    var insertions = ArrayList(DeletionFragment).init(allocator);
-    defer insertions.deinit();
-
-    var moves = ArrayList(LineRangeMapping).init(allocator);
-    errdefer moves.deinit();
-
+    moves: *std.ArrayList(LineRangeMapping),
+) ![]bool {
     const excluded_changes = try allocator.alloc(bool, changes.len);
     errdefer allocator.free(excluded_changes);
     @memset(excluded_changes, false);
 
+    var del_count: usize = 0;
+    var ins_count: usize = 0;
+    for (changes) |change| {
+        if (change.modified.isEmpty() and change.original.length() >= 3) del_count += 1;
+        if (change.original.isEmpty() and change.modified.length() >= 3) ins_count += 1;
+    }
+    if (del_count == 0 or ins_count == 0) {
+        return excluded_changes;
+    }
+
+    var deletions = try std.ArrayList(DeletionFragment).initCapacity(allocator, del_count);
+    defer deletions.deinit(allocator);
+
+    var insertions = try std.ArrayList(DeletionFragment).initCapacity(allocator, ins_count);
+    defer insertions.deinit(allocator);
+
     for (changes, 0..) |change, i| {
         if (change.modified.isEmpty() and change.original.length() >= 3) {
-            try deletions.append(.{
+            deletions.appendAssumeCapacity(.{
                 .fragment = LineRangeFragment.init(change.original, original_lines, change),
                 .source_index = i,
             });
         }
         if (change.original.isEmpty() and change.modified.length() >= 3) {
-            try insertions.append(.{
+            insertions.appendAssumeCapacity(.{
                 .fragment = LineRangeFragment.init(change.modified, modified_lines, change),
                 .source_index = i,
             });
         }
     }
 
-    for (deletions.items) |deletion| {
+    for (deletions.items) |*deletion| {
         var highest_similarity: f64 = -1;
         var best: ?usize = null;
-        for (insertions.items, 0..) |insertion, i| {
+        for (insertions.items, 0..) |*insertion, i| {
+            if (insertion.used) continue;
             const similarity = deletion.fragment.computeSimilarity(&insertion.fragment);
             if (similarity > highest_similarity) {
                 highest_similarity = similarity;
@@ -145,30 +168,59 @@ fn computeMovesFromSimpleDeletionsToSimpleInsertions(
 
         if (highest_similarity > 0.90) {
             if (best) |best_index| {
-                const insertion = insertions.orderedRemove(best_index);
-                try moves.append(LineRangeMapping.init(deletion.fragment.range, insertion.fragment.range));
+                insertions.items[best_index].used = true;
+                const insertion = &insertions.items[best_index];
+                try moves.append(allocator, LineRangeMapping.init(deletion.fragment.range, insertion.fragment.range));
                 excluded_changes[deletion.source_index] = true;
                 excluded_changes[insertion.source_index] = true;
             }
         }
 
         if (!timeout.isValid()) {
-            return SimpleMoves{
-                .moves = try moves.toOwnedSlice(),
-                .excluded_changes = excluded_changes,
-            };
+            return excluded_changes;
         }
     }
 
-    return SimpleMoves{
-        .moves = try moves.toOwnedSlice(),
-        .excluded_changes = excluded_changes,
-    };
+    return excluded_changes;
 }
 
 const PossibleMapping = struct {
     modified_line_range: LineRange,
     original_line_range: LineRange,
+};
+
+const HashTriplet = [3]u64;
+const no_node: u32 = std.math.maxInt(u32);
+
+const RangeNode = struct {
+    range: LineRange,
+    next: u32,
+};
+
+const RangeBucket = struct {
+    head: u32,
+    tail: u32,
+};
+
+const SimilarScratch = struct {
+    seq1: LinesSliceCharSequence,
+    seq2: LinesSliceCharSequence,
+    myers: MyersDiffAlgorithm.Scratch = .{},
+    diffs: std.ArrayList(SequenceDiff) = .empty,
+
+    fn init(allocator: Allocator) SimilarScratch {
+        return .{
+            .seq1 = LinesSliceCharSequence.initEmpty(allocator),
+            .seq2 = LinesSliceCharSequence.initEmpty(allocator),
+        };
+    }
+
+    fn deinit(self: *SimilarScratch, allocator: Allocator) void {
+        self.seq1.deinit();
+        self.seq2.deinit();
+        self.myers.deinit(allocator);
+        self.diffs.deinit(allocator);
+    }
 };
 
 fn computeUnchangedMoves(
@@ -179,53 +231,50 @@ fn computeUnchangedMoves(
     original_lines: []const []const u8,
     modified_lines: []const []const u8,
     timeout: ITimeout,
-) ![]LineRangeMapping {
-    var moves = ArrayList(LineRangeMapping).init(allocator);
-    errdefer moves.deinit();
-
-    var original3_line_hashes = std.StringHashMap(ArrayList(LineRange)).init(allocator);
-    defer {
-        var key_iterator = original3_line_hashes.keyIterator();
-        while (key_iterator.next()) |key| {
-            allocator.free(key.*);
+    out_moves: *std.ArrayList(LineRangeMapping),
+) !bool {
+    var total_orig_windows: usize = 0;
+    for (changes) |change| {
+        if (change.original.length() >= 3) {
+            total_orig_windows += change.original.length() - 2;
         }
-        var value_iterator = original3_line_hashes.valueIterator();
-        while (value_iterator.next()) |list| {
-            list.deinit();
-        }
-        original3_line_hashes.deinit();
     }
+    if (total_orig_windows == 0) {
+        return false;
+    }
+
+    var original3_line_hashes: std.AutoHashMapUnmanaged(HashTriplet, RangeBucket) = .empty;
+    defer original3_line_hashes.deinit(allocator);
+    try original3_line_hashes.ensureTotalCapacity(allocator, @intCast(total_orig_windows));
+
+    var range_nodes = try std.ArrayList(RangeNode).initCapacity(allocator, total_orig_windows);
+    defer range_nodes.deinit(allocator);
 
     for (changes) |change| {
         var i = change.original.startLineNumber;
         while (i + 2 < change.original.endLineNumberExclusive) : (i += 1) {
-            const key = try std.fmt.allocPrint(allocator, "{d}:{d}:{d}", .{
+            const key = HashTriplet{
                 hashed_original_lines[i - 1],
                 hashed_original_lines[i],
                 hashed_original_lines[i + 1],
+            };
+            const node_idx: u32 = @intCast(range_nodes.items.len);
+            range_nodes.appendAssumeCapacity(.{
+                .range = LineRange.init(i, i + 3),
+                .next = no_node,
             });
-            const line_range = LineRange.init(i, i + 3);
-            if (original3_line_hashes.getPtr(key)) |list| {
-                defer allocator.free(key);
-                try list.append(line_range);
+            const gop = original3_line_hashes.getOrPutAssumeCapacity(key);
+            if (gop.found_existing) {
+                range_nodes.items[gop.value_ptr.tail].next = node_idx;
+                gop.value_ptr.tail = node_idx;
             } else {
-                var list = ArrayList(LineRange).init(allocator);
-                list.append(line_range) catch |e| {
-                    list.deinit();
-                    allocator.free(key);
-                    return e;
-                };
-                original3_line_hashes.put(key, list) catch |e| {
-                    list.deinit();
-                    allocator.free(key);
-                    return e;
-                };
+                gop.value_ptr.* = .{ .head = node_idx, .tail = node_idx };
             }
         }
     }
 
-    var possible_mappings = ArrayList(PossibleMapping).init(allocator);
-    defer possible_mappings.deinit();
+    var possible_mappings: std.ArrayList(PossibleMapping) = .empty;
+    defer possible_mappings.deinit(allocator);
 
     std.mem.sort(DetailedLineRangeMapping, changes, {}, struct {
         fn lessThan(_: void, a: DetailedLineRangeMapping, b: DetailedLineRangeMapping) bool {
@@ -233,25 +282,32 @@ fn computeUnchangedMoves(
         }
     }.lessThan);
 
+    var last_mappings: std.ArrayList(usize) = .empty;
+    defer last_mappings.deinit(allocator);
+    var next_mappings: std.ArrayList(usize) = .empty;
+    defer next_mappings.deinit(allocator);
+
     for (changes) |change| {
-        var last_mappings = ArrayList(usize).init(allocator);
-        defer last_mappings.deinit();
+        last_mappings.clearRetainingCapacity();
 
         var i = change.modified.startLineNumber;
         while (i + 2 < change.modified.endLineNumberExclusive) : (i += 1) {
-            const key = try std.fmt.allocPrint(allocator, "{d}:{d}:{d}", .{
+            const key = HashTriplet{
                 hashed_modified_lines[i - 1],
                 hashed_modified_lines[i],
                 hashed_modified_lines[i + 1],
-            });
-            defer allocator.free(key);
+            };
 
             const current_modified_range = LineRange.init(i, i + 3);
-            var next_mappings = ArrayList(usize).init(allocator);
-            errdefer next_mappings.deinit();
+            next_mappings.clearRetainingCapacity();
 
-            if (original3_line_hashes.get(key)) |ranges| {
-                for (ranges.items) |range| {
+            if (original3_line_hashes.get(key)) |bucket| {
+                var node_idx = bucket.head;
+                while (node_idx != no_node) {
+                    const node = range_nodes.items[node_idx];
+                    const range = node.range;
+                    node_idx = node.next;
+
                     var extended = false;
                     for (last_mappings.items) |last_index| {
                         const last_mapping = &possible_mappings.items[last_index];
@@ -261,7 +317,7 @@ fn computeUnchangedMoves(
                         {
                             last_mapping.original_line_range = LineRange.init(last_mapping.original_line_range.startLineNumber, range.endLineNumberExclusive);
                             last_mapping.modified_line_range = LineRange.init(last_mapping.modified_line_range.startLineNumber, current_modified_range.endLineNumberExclusive);
-                            try next_mappings.append(last_index);
+                            try next_mappings.append(allocator, last_index);
                             extended = true;
                             break;
                         }
@@ -271,21 +327,24 @@ fn computeUnchangedMoves(
                     }
 
                     const mapping_index = possible_mappings.items.len;
-                    try possible_mappings.append(.{
+                    try possible_mappings.append(allocator, .{
                         .modified_line_range = current_modified_range,
                         .original_line_range = range,
                     });
-                    try next_mappings.append(mapping_index);
+                    try next_mappings.append(allocator, mapping_index);
                 }
             }
 
-            last_mappings.deinit();
-            last_mappings = next_mappings;
+            std.mem.swap(std.ArrayList(usize), &last_mappings, &next_mappings);
         }
 
         if (!timeout.isValid()) {
-            return allocator.alloc(LineRangeMapping, 0);
+            return true;
         }
+    }
+
+    if (possible_mappings.items.len == 0) {
+        return false;
     }
 
     std.mem.sort(PossibleMapping, possible_mappings.items, {}, struct {
@@ -299,41 +358,60 @@ fn computeUnchangedMoves(
     var original_set = LineRangeSet.empty(allocator);
     defer original_set.deinit();
 
+    var mod_sections = ArrayList(LineRange).init(allocator);
+    defer mod_sections.deinit();
+    var orig_sections = ArrayList(LineRange).init(allocator);
+    defer orig_sections.deinit();
+    var intersected_sections = ArrayList(LineRange).init(allocator);
+    defer intersected_sections.deinit();
+
+    const start_move_idx = out_moves.items.len;
+
     for (possible_mappings.items) |mapping| {
         const diff_orig_to_mod: isize = @as(isize, @intCast(mapping.modified_line_range.startLineNumber)) -
             @as(isize, @intCast(mapping.original_line_range.startLineNumber));
 
-        var modified_sections = try modified_set.subtractFrom(mapping.modified_line_range);
-        defer modified_sections.deinit();
-        var original_subtracted = try original_set.subtractFrom(mapping.original_line_range);
-        defer original_subtracted.deinit();
-        var original_translated_sections = try original_subtracted.getWithDeltaSigned(diff_orig_to_mod);
-        defer original_translated_sections.deinit();
+        try modified_set.subtractFromInto(mapping.modified_line_range, &mod_sections);
+        if (mod_sections.items.len == 0) continue;
 
-        var modified_intersected_sections = try modified_sections.getIntersection(original_translated_sections);
-        defer modified_intersected_sections.deinit();
+        try original_set.subtractFromInto(mapping.original_line_range, &orig_sections);
+        if (orig_sections.items.len == 0) continue;
 
-        for (modified_intersected_sections.ranges()) |s| {
+        for (orig_sections.items) |*r| {
+            r.* = r.deltaSigned(diff_orig_to_mod);
+        }
+
+        try intersectNormalizedRanges(mod_sections.items, orig_sections.items, &intersected_sections);
+
+        for (intersected_sections.items) |s| {
             if (s.length() < 3) {
                 continue;
             }
             const modified_line_range = s;
             const original_line_range = s.deltaSigned(-diff_orig_to_mod);
 
-            try moves.append(LineRangeMapping.init(original_line_range, modified_line_range));
+            try out_moves.append(allocator, LineRangeMapping.init(original_line_range, modified_line_range));
 
             try modified_set.addRange(modified_line_range);
             try original_set.addRange(original_line_range);
         }
     }
 
-    std.mem.sort(LineRangeMapping, moves.items, {}, struct {
+    const added_moves = out_moves.items[start_move_idx..];
+    if (added_moves.len == 0) {
+        return false;
+    }
+
+    std.mem.sort(LineRangeMapping, added_moves, {}, struct {
         fn lessThan(_: void, a: LineRangeMapping, b: LineRangeMapping) bool {
             return a.original.startLineNumber < b.original.startLineNumber;
         }
     }.lessThan);
 
-    for (moves.items, 0..) |move, move_index| {
+    var similar_scratch = SimilarScratch.init(allocator);
+    defer similar_scratch.deinit(allocator);
+
+    for (added_moves, 0..) |move, move_index| {
         const first_touching_change_orig_index = findLastIdxMonotonous(
             DetailedLineRangeMapping,
             changes,
@@ -411,7 +489,7 @@ fn computeUnchangedMoves(
             if (modified_set.contains(mod_line) or original_set.contains(orig_line)) {
                 break;
             }
-            if (!try areLinesSimilar(allocator, original_lines[orig_line - 1], modified_lines[mod_line - 1], timeout)) {
+            if (!try areLinesSimilar(allocator, &similar_scratch, original_lines[orig_line - 1], modified_lines[mod_line - 1], timeout)) {
                 break;
             }
         }
@@ -431,7 +509,7 @@ fn computeUnchangedMoves(
             if (modified_set.contains(mod_line) or original_set.contains(orig_line)) {
                 break;
             }
-            if (!try areLinesSimilar(allocator, original_lines[orig_line - 1], modified_lines[mod_line - 1], timeout)) {
+            if (!try areLinesSimilar(allocator, &similar_scratch, original_lines[orig_line - 1], modified_lines[mod_line - 1], timeout)) {
                 break;
             }
         }
@@ -442,18 +520,43 @@ fn computeUnchangedMoves(
         }
 
         if (extend_to_top > 0 or extend_to_bottom > 0) {
-            moves.items[move_index] = LineRangeMapping.init(
+            added_moves[move_index] = LineRangeMapping.init(
                 LineRange.init(move.original.startLineNumber - extend_to_top, move.original.endLineNumberExclusive + extend_to_bottom),
                 LineRange.init(move.modified.startLineNumber - extend_to_top, move.modified.endLineNumberExclusive + extend_to_bottom),
             );
         }
     }
 
-    return moves.toOwnedSlice();
+    return false;
+}
+
+fn intersectNormalizedRanges(
+    a: []const LineRange,
+    b: []const LineRange,
+    out: *ArrayList(LineRange),
+) !void {
+    out.clearRetainingCapacity();
+    var i_1: usize = 0;
+    var i_2: usize = 0;
+    while (i_1 < a.len and i_2 < b.len) {
+        const r1 = a[i_1];
+        const r2 = b[i_2];
+        if (r1.intersect(r2)) |inter| {
+            if (!inter.isEmpty()) {
+                try out.append(inter);
+            }
+        }
+        if (r1.endLineNumberExclusive < r2.endLineNumberExclusive) {
+            i_1 += 1;
+        } else {
+            i_2 += 1;
+        }
+    }
 }
 
 fn areLinesSimilar(
     allocator: Allocator,
+    scratch: *SimilarScratch,
     line1: []const u8,
     line2: []const u8,
     timeout: ITimeout,
@@ -465,24 +568,31 @@ fn areLinesSimilar(
         return false;
     }
 
-    var sequence1 = try LinesSliceCharSequence.init(allocator, &[_][]const u8{line1}, Range.init(1, 1, 1, line1.len), false);
-    defer sequence1.deinit();
-    var sequence2 = try LinesSliceCharSequence.init(allocator, &[_][]const u8{line2}, Range.init(1, 1, 1, line2.len), false);
-    defer sequence2.deinit();
+    const lines1 = [_][]const u8{line1};
+    const lines2 = [_][]const u8{line2};
+    try scratch.seq1.reset(&lines1, Range.init(1, 1, 1, line1.len), false);
+    try scratch.seq2.reset(&lines2, Range.init(1, 1, 1, line2.len), false);
 
     const algorithm = MyersDiffAlgorithm{};
-    var result = try algorithm.compute(allocator, sequence1.sequence(), sequence2.sequence(), timeout);
-    defer result.deinit(allocator);
+    _ = try algorithm.computeInto(allocator, &scratch.myers, scratch.seq1.sequence(), scratch.seq2.sequence(), timeout, &scratch.diffs);
 
+    // Count non-space chars in the inverted (equal) ranges of `line1` directly
+    // without allocating an inverted slice.
     var common_non_space_char_count: usize = 0;
-    const inverted = try SequenceDiff.invert(allocator, result.diffs, line1.len);
-    defer allocator.free(inverted);
-    for (inverted) |seq| {
-        var idx = seq.seq1Range.start;
-        while (idx < seq.seq1Range.endExclusive) : (idx += 1) {
+    var prev_end: usize = 0;
+    for (scratch.diffs.items) |seq| {
+        var idx = prev_end;
+        while (idx < seq.seq1Range.start) : (idx += 1) {
             if (!isSpace(@intCast(line1[idx]))) {
                 common_non_space_char_count += 1;
             }
+        }
+        prev_end = seq.seq1Range.endExclusive;
+    }
+    var tail_idx = prev_end;
+    while (tail_idx < line1.len) : (tail_idx += 1) {
+        if (!isSpace(@intCast(line1[tail_idx]))) {
+            common_non_space_char_count += 1;
         }
     }
 
@@ -504,48 +614,42 @@ fn areLinesSimilar(
     return ratio > 0.6 and longer_line_length > 10;
 }
 
-fn joinCloseConsecutiveMoves(allocator: Allocator, moves: []LineRangeMapping) ![]LineRangeMapping {
-    if (moves.len == 0) {
-        return allocator.alloc(LineRangeMapping, 0);
+fn joinCloseConsecutiveMovesInPlace(moves: *std.ArrayList(LineRangeMapping)) void {
+    if (moves.items.len <= 1) {
+        return;
     }
 
-    std.mem.sort(LineRangeMapping, moves, {}, struct {
+    std.mem.sort(LineRangeMapping, moves.items, {}, struct {
         fn lessThan(_: void, a: LineRangeMapping, b: LineRangeMapping) bool {
             return a.original.startLineNumber < b.original.startLineNumber;
         }
     }.lessThan);
 
-    var result = ArrayList(LineRangeMapping).init(allocator);
-    errdefer result.deinit();
-    try result.append(moves[0]);
-
-    for (moves[1..]) |current| {
-        const last = result.items[result.items.len - 1];
+    var write: usize = 1;
+    for (moves.items[1..]) |current| {
+        const last = moves.items[write - 1];
 
         const original_dist: isize = @as(isize, @intCast(current.original.startLineNumber)) - @as(isize, @intCast(last.original.endLineNumberExclusive));
         const modified_dist: isize = @as(isize, @intCast(current.modified.startLineNumber)) - @as(isize, @intCast(last.modified.endLineNumberExclusive));
         const current_move_after_last = original_dist >= 0 and modified_dist >= 0;
 
         if (current_move_after_last and original_dist + modified_dist <= 2) {
-            result.items[result.items.len - 1] = last.join(current);
+            moves.items[write - 1] = last.join(current);
             continue;
         }
 
-        try result.append(current);
+        moves.items[write] = current;
+        write += 1;
     }
-
-    return result.toOwnedSlice();
+    moves.items.len = write;
 }
 
-fn removeMovesInSameDiff(
-    allocator: Allocator,
+fn removeMovesInSameDiffInPlace(
     changes: []DetailedLineRangeMapping,
-    moves: []const LineRangeMapping,
-) ![]LineRangeMapping {
-    var result = ArrayList(LineRangeMapping).init(allocator);
-    errdefer result.deinit();
-
-    for (moves) |move| {
+    moves: *std.ArrayList(LineRangeMapping),
+) void {
+    var write: usize = 0;
+    for (moves.items) |move| {
         const diff_before_end_of_move_original = findLastIdxMonotonous(
             DetailedLineRangeMapping,
             changes,
@@ -573,11 +677,11 @@ fn removeMovesInSameDiff(
 
         const different_diffs = !std.meta.eql(diff_before_end_of_move_original, diff_before_end_of_move_modified);
         if (different_diffs) {
-            try result.append(move);
+            moves.items[write] = move;
+            write += 1;
         }
     }
-
-    return result.toOwnedSlice();
+    moves.items.len = write;
 }
 
 test "computeMovedLines: detects a moved block" {
@@ -618,4 +722,59 @@ test "computeMovedLines: ignores short moves" {
     defer allocator.free(moves);
 
     try std.testing.expectEqual(@as(usize, 0), moves.len);
+}
+
+test "computeMovedLines: detects unchanged 3-line hash moves and extends similar boundary lines" {
+    const allocator = std.testing.allocator;
+
+    const original_lines = [_][]const u8{
+        "fn handleRequest(ctx, payload_v1) {",
+        "    const step1 = parseHeader(ctx);",
+        "    const step2 = validateBody(step1);",
+        "    const step3 = dispatch(step2);",
+        "    return finish(step3);",
+        "}",
+        "const unrelatedA = 1;",
+        "const unrelatedB = 2;",
+    };
+    const modified_lines = [_][]const u8{
+        "const unrelatedA = 1;",
+        "const unrelatedB = 2;",
+        "// moved below",
+        "fn handleRequest(ctx, payload_v2) {",
+        "    const step1 = parseHeader(ctx);",
+        "    const step2 = validateBody(step1);",
+        "    const step3 = dispatch(step2);",
+        "    return finish(step3);",
+        "}",
+    };
+
+    const orig_hashes = [_]u64{ 10, 1, 2, 3, 4, 5, 6, 7 };
+    const mod_hashes = [_]u64{ 6, 7, 20, 11, 1, 2, 3, 4, 5 };
+
+    // Non-simple deletion/insertion changes so computeUnchangedMoves runs.
+    var changes = [_]DetailedLineRangeMapping{
+        DetailedLineRangeMapping.init(LineRange.init(1, 7), LineRange.init(1, 1), null),
+        DetailedLineRangeMapping.init(LineRange.init(9, 9), LineRange.init(3, 10), null),
+    };
+    // Mark first change as non-empty modified (or make similarity <= 0.90) by
+    // testing computeUnchangedMoves via a modified block containing the move.
+    changes[0] = DetailedLineRangeMapping.init(LineRange.init(1, 7), LineRange.init(1, 1), null);
+    changes[1] = DetailedLineRangeMapping.init(LineRange.init(8, 9), LineRange.init(2, 10), null);
+
+    const moves = try computeMovedLines(
+        allocator,
+        &changes,
+        &original_lines,
+        &modified_lines,
+        &orig_hashes,
+        &mod_hashes,
+        InfiniteTimeout.getInstance(),
+    );
+    defer allocator.free(moves);
+
+    try std.testing.expectEqual(@as(usize, 1), moves.len);
+    // Extended upward to include the similar `fn handleRequest(...)` header line!
+    try std.testing.expectEqual(LineRange.init(1, 7), moves[0].original);
+    try std.testing.expectEqual(LineRange.init(4, 10), moves[0].modified);
 }

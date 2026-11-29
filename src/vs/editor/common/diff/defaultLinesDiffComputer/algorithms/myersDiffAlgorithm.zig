@@ -1,62 +1,116 @@
 // Port of `src/vs/editor/common/diff/defaultLinesDiffComputer/algorithms/myersDiffAlgorithm.ts`.
-// Upstream's FastInt32Array/FastArrayNegativeIndices are native growable
-// arrays. X offsets use usize to match the Zig sequence interface.
+// Upstream's FastInt32Array/FastArrayNegativeIndices are combined into a paired
+// compact `u32` diagonal array (matching upstream's 32-bit Int32Array bounds)
+// grown once per edit-distance step `d`, and SnakePath nodes are stored in an
+// index-linked flat buffer inside a reusable `Scratch` struct.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const OffsetRange = @import("../../../core/ranges/offsetRange.zig").OffsetRange;
 const diff = @import("diffAlgorithm.zig");
 
-const SnakePath = struct {
-    prev: ?*SnakePath,
-    x: usize,
-    y: usize,
-    length: usize,
+const no_path: u32 = std.math.maxInt(u32);
+
+const SnakePathNode = struct {
+    prev: u32,
+    x: u32,
+    y: u32,
+    length: u32,
 };
 
-/// Upstream FastInt32Array and FastArrayNegativeIndices use two contiguous
-/// arrays, one for each sign. A negative index -1 maps to slot 0. Preserve
-/// the growing diagonal band rather than allocating space for every line.
-fn FastArrayNegativeIndices(comptime T: type, comptime default: T) type {
-    return struct {
-        const Self = @This();
-        positive: std.ArrayList(T) = .empty,
-        negative: std.ArrayList(T) = .empty,
+const Diagonal = struct {
+    x: u32 = 0,
+    path: u32 = no_path,
+};
 
-        fn deinit(self: *Self, allocator: Allocator) void {
-            self.positive.deinit(allocator);
-            self.negative.deinit(allocator);
+/// Paired diagonal storage for `V[k]` and `paths[k]` using two contiguous
+/// arrays (non-negative and negative indices). Negative index `-1` maps to
+/// slot `0`. Preserves the growing diagonal band rather than allocating space
+/// for every element up front.
+const FastDiagonalArray = struct {
+    const Self = @This();
+    positive: std.ArrayList(Diagonal) = .empty,
+    negative: std.ArrayList(Diagonal) = .empty,
+
+    fn deinit(self: *Self, allocator: Allocator) void {
+        self.positive.deinit(allocator);
+        self.negative.deinit(allocator);
+    }
+
+    fn reset(self: *Self) void {
+        self.positive.clearRetainingCapacity();
+        self.negative.clearRetainingCapacity();
+    }
+
+    fn ensureRange(self: *Self, allocator: Allocator, min_neg_count: usize, min_pos_count: usize) !void {
+        if (min_pos_count > self.positive.items.len) {
+            const old_len = self.positive.items.len;
+            const new_len = @max(16, @max(old_len * 2, min_pos_count));
+            try self.positive.resize(allocator, new_len);
+            @memset(self.positive.items[old_len..], .{});
         }
-
-        fn get(self: *const Self, idx: isize) T {
-            const arr = if (idx < 0) &self.negative else &self.positive;
-            const index: usize = @intCast(if (idx < 0) -(idx + 1) else idx);
-            return if (index < arr.items.len) arr.items[index] else default;
+        if (min_neg_count > self.negative.items.len) {
+            const old_len = self.negative.items.len;
+            const new_len = @max(16, @max(old_len * 2, min_neg_count));
+            try self.negative.resize(allocator, new_len);
+            @memset(self.negative.items[old_len..], .{});
         }
+    }
 
-        fn set(self: *Self, allocator: Allocator, idx: isize, value: T) !void {
-            const arr = if (idx < 0) &self.negative else &self.positive;
-            const index: usize = @intCast(if (idx < 0) -(idx + 1) else idx);
-            if (index >= arr.items.len) {
-                const old_len = arr.items.len;
-                const new_len = @max(10, @max(old_len * 2, index + 1));
-                try arr.resize(allocator, new_len);
-                @memset(arr.items[old_len..], default);
-            }
-            arr.items[index] = value;
+    inline fn getUnchecked(self: *const Self, idx: isize) Diagonal {
+        if (idx < 0) {
+            return self.negative.items[@intCast(-(idx + 1))];
         }
-    };
-}
+        return self.positive.items[@intCast(idx)];
+    }
 
-const FastIntArray = FastArrayNegativeIndices(usize, 0);
-const FastPathArray = FastArrayNegativeIndices(?*SnakePath, null);
+    inline fn setUnchecked(self: *Self, idx: isize, value: Diagonal) void {
+        if (idx < 0) {
+            self.negative.items[@intCast(-(idx + 1))] = value;
+        } else {
+            self.positive.items[@intCast(idx)] = value;
+        }
+    }
+
+    fn get(self: *const Self, idx: isize) Diagonal {
+        const arr = if (idx < 0) &self.negative else &self.positive;
+        const index: usize = @intCast(if (idx < 0) -(idx + 1) else idx);
+        return if (index < arr.items.len) arr.items[index] else .{};
+    }
+
+    fn set(self: *Self, allocator: Allocator, idx: isize, value: Diagonal) !void {
+        const arr = if (idx < 0) &self.negative else &self.positive;
+        const index: usize = @intCast(if (idx < 0) -(idx + 1) else idx);
+        if (index >= arr.items.len) {
+            const old_len = arr.items.len;
+            const new_len = @max(16, @max(old_len * 2, index + 1));
+            try arr.resize(allocator, new_len);
+            @memset(arr.items[old_len..], .{});
+        }
+        arr.items[index] = value;
+    }
+};
 
 /// An O(ND) diff algorithm that has a quadratic space worst-case complexity.
 pub const MyersDiffAlgorithm = struct {
     const Self = @This();
 
+    pub const Scratch = struct {
+        diagonals: FastDiagonalArray = .{},
+        nodes: std.ArrayList(SnakePathNode) = .empty,
+
+        pub fn deinit(self: *Scratch, allocator: Allocator) void {
+            self.diagonals.deinit(allocator);
+            self.nodes.deinit(allocator);
+        }
+
+        fn reset(self: *Scratch) void {
+            self.diagonals.reset();
+            self.nodes.clearRetainingCapacity();
+        }
+    };
+
     pub fn compute(
-        _: Self,
+        self: Self,
         allocator: Allocator,
         seq1: diff.ISequence,
         seq2: diff.ISequence,
@@ -67,48 +121,122 @@ pub const MyersDiffAlgorithm = struct {
             return diff.DiffAlgorithmResult.trivial(allocator, seq1, seq2);
         }
 
-        const seq_x = seq1; // Text on the x axis
-        const seq_y = seq2; // Text on the y axis
+        const len_x = seq1.length();
+        const len_y = seq2.length();
+        const initial_x = getXAfterSnake(seq1, seq2, len_x, len_y, 0, 0);
+        if (initial_x == len_x and len_x == len_y) {
+            return diff.DiffAlgorithmResult.init(&.{}, false);
+        }
+
+        var scratch: Scratch = .{};
+        defer scratch.deinit(allocator);
+
+        var out: std.ArrayList(diff.SequenceDiff) = .empty;
+        errdefer out.deinit(allocator);
+
+        const hit_timeout = try self.computeWithInitialSnake(allocator, &scratch, seq1, seq2, initial_x, timeout, &out);
+        return diff.DiffAlgorithmResult.init(try out.toOwnedSlice(allocator), hit_timeout);
+    }
+
+    /// Computes the diff into `out` reusing `scratch` buffers. Returns `true`
+    /// if the timeout was hit.
+    pub fn computeInto(
+        self: Self,
+        allocator: Allocator,
+        scratch: *Scratch,
+        seq1: diff.ISequence,
+        seq2: diff.ISequence,
+        timeout: ?diff.ITimeout,
+        out: *std.ArrayList(diff.SequenceDiff),
+    ) !bool {
+        out.clearRetainingCapacity();
+        const len_x = seq1.length();
+        const len_y = seq2.length();
+        if (len_x == 0 or len_y == 0) {
+            try out.append(allocator, diff.SequenceDiff.init(
+                OffsetRange.ofLength(len_x),
+                OffsetRange.ofLength(len_y),
+            ));
+            return false;
+        }
+
+        const initial_x = getXAfterSnake(seq1, seq2, len_x, len_y, 0, 0);
+        if (initial_x == len_x and len_x == len_y) {
+            return false;
+        }
+
+        return self.computeWithInitialSnake(allocator, scratch, seq1, seq2, initial_x, timeout, out);
+    }
+
+    fn computeWithInitialSnake(
+        _: Self,
+        allocator: Allocator,
+        scratch: *Scratch,
+        seq_x: diff.ISequence,
+        seq_y: diff.ISequence,
+        initial_x: usize,
+        timeout: ?diff.ITimeout,
+        out: *std.ArrayList(diff.SequenceDiff),
+    ) !bool {
         const len_x = seq_x.length();
         const len_y = seq_y.length();
 
-        var v: FastIntArray = .{};
-        defer v.deinit(allocator);
+        if (initial_x == len_x or initial_x == len_y) {
+            try out.append(allocator, diff.SequenceDiff.init(
+                OffsetRange.init(initial_x, len_x),
+                OffsetRange.init(initial_x, len_y),
+            ));
+            return false;
+        }
 
-        var paths: FastPathArray = .{};
-        defer paths.deinit(allocator);
+        scratch.reset();
+        const active_timeout: ?diff.ITimeout = if (timeout) |t|
+            (if (diff.InfiniteTimeout.isInfinite(t)) null else t)
+        else
+            null;
 
-        var path_arena = std.heap.ArenaAllocator.init(allocator);
-        defer path_arena.deinit();
-        const path_allocator = path_arena.allocator();
-
-        const initial_x = getXAfterSnake(seq_x, seq_y, len_x, len_y, 0, 0);
-        try v.set(allocator, 0, initial_x);
-        try paths.set(allocator, 0, if (initial_x == 0) null else try newPath(path_allocator, null, 0, 0, initial_x));
+        try scratch.diagonals.ensureRange(allocator, 1, 1);
+        const initial_path: u32 = if (initial_x == 0)
+            no_path
+        else
+            try appendNode(allocator, &scratch.nodes, no_path, 0, 0, @intCast(initial_x));
+        scratch.diagonals.setUnchecked(0, .{ .x = @intCast(initial_x), .path = initial_path });
 
         var d: usize = 0;
         var k: isize = 0;
+        const len_x_i: isize = @intCast(len_x);
+        const len_y_i: isize = @intCast(len_y);
 
         loop: while (true) {
             d += 1;
-            if (timeout) |t| {
+            if (active_timeout) |t| {
                 if (!t.isValid()) {
-                    return diff.DiffAlgorithmResult.trivialTimedOut(allocator, seq_x, seq_y);
+                    try out.append(allocator, diff.SequenceDiff.init(
+                        OffsetRange.ofLength(len_x),
+                        OffsetRange.ofLength(len_y),
+                    ));
+                    return true;
                 }
             }
 
-            const lower_bound: isize = -@as(isize, @intCast(@min(d, len_y + (d % 2))));
-            const upper_bound: isize = @intCast(@min(d, len_x + (d % 2)));
+            const neg_extent = @min(d, len_y + (d % 2));
+            const pos_extent = @min(d, len_x + (d % 2));
+            const lower_bound: isize = -@as(isize, @intCast(neg_extent));
+            const upper_bound: isize = @intCast(pos_extent);
+
+            // Grow diagonal storage once per `d` iteration so the inner loop
+            // indexes directly without bounds checks or error handling.
+            try scratch.diagonals.ensureRange(allocator, neg_extent + 1, pos_extent + 1);
 
             k = lower_bound;
             while (k <= upper_bound) : (k += 2) {
-                const max_x_of_d_line_top: isize = if (k == upper_bound) -1 else @intCast(v.get(k + 1));
-                const max_x_of_d_line_left: isize = if (k == lower_bound) -1 else @as(isize, @intCast(v.get(k - 1))) + 1;
+                const max_x_of_d_line_top: isize = if (k == upper_bound) -1 else @intCast(scratch.diagonals.getUnchecked(k + 1).x);
+                const max_x_of_d_line_left: isize = if (k == lower_bound) -1 else @as(isize, @intCast(scratch.diagonals.getUnchecked(k - 1).x)) + 1;
 
-                const x: isize = @min(@max(max_x_of_d_line_top, max_x_of_d_line_left), @as(isize, @intCast(len_x)));
+                const x: isize = @min(@max(max_x_of_d_line_top, max_x_of_d_line_left), len_x_i);
                 const y: isize = x - k;
 
-                if (x > @as(isize, @intCast(len_x)) or y > @as(isize, @intCast(len_y))) {
+                if (x > len_x_i or y > len_y_i) {
                     // This diagonal is irrelevant for the result.
                     continue;
                 }
@@ -117,50 +245,51 @@ pub const MyersDiffAlgorithm = struct {
                 // is `undefined`, so the snake loop never advances and the
                 // result is `x`. Keep that behavior instead of trapping in the
                 // `usize` conversion; such a diagonal has no matching prefix.
+                const ux: usize = @intCast(x);
                 const new_max_x = if (y < 0)
-                    @as(usize, @intCast(x))
+                    ux
                 else
-                    getXAfterSnake(seq_x, seq_y, len_x, len_y, @intCast(x), @intCast(y));
-                try v.set(allocator, k, new_max_x);
+                    getXAfterSnake(seq_x, seq_y, len_x, len_y, ux, @intCast(y));
 
-                const last_path: ?*SnakePath = if (x == max_x_of_d_line_top)
-                    paths.get(k + 1)
+                const last_path: u32 = if (x == max_x_of_d_line_top)
+                    scratch.diagonals.getUnchecked(k + 1).path
                 else
-                    paths.get(k - 1);
-                try paths.set(allocator, k, if (new_max_x != @as(usize, @intCast(x))) try newPath(path_allocator, last_path, @intCast(x), @intCast(y), new_max_x - @as(usize, @intCast(x))) else last_path);
+                    scratch.diagonals.getUnchecked(k - 1).path;
+                const new_path: u32 = if (new_max_x != ux)
+                    try appendNode(allocator, &scratch.nodes, last_path, @intCast(ux), @intCast(y), @intCast(new_max_x - ux))
+                else
+                    last_path;
+                scratch.diagonals.setUnchecked(k, .{ .x = @intCast(new_max_x), .path = new_path });
 
-                if (new_max_x == len_x and @as(isize, @intCast(new_max_x)) - k == @as(isize, @intCast(len_y))) {
+                if (new_max_x == len_x and @as(isize, @intCast(new_max_x)) - k == len_y_i) {
                     break :loop;
                 }
             }
         }
 
-        var path = paths.get(k);
-        var result = ArrayList(diff.SequenceDiff).init(allocator);
-        errdefer result.deinit();
-
+        var path = scratch.diagonals.getUnchecked(k).path;
         var last_aligning_pos_s1: usize = len_x;
         var last_aligning_pos_s2: usize = len_y;
 
         while (true) {
-            const end_x = if (path) |p| p.x + p.length else 0;
-            const end_y = if (path) |p| p.y + p.length else 0;
+            const end_x: usize = if (path != no_path) @as(usize, scratch.nodes.items[path].x) + scratch.nodes.items[path].length else 0;
+            const end_y: usize = if (path != no_path) @as(usize, scratch.nodes.items[path].y) + scratch.nodes.items[path].length else 0;
 
             if (end_x != last_aligning_pos_s1 or end_y != last_aligning_pos_s2) {
-                try result.append(diff.SequenceDiff.init(
+                try out.append(allocator, diff.SequenceDiff.init(
                     OffsetRange.init(end_x, last_aligning_pos_s1),
                     OffsetRange.init(end_y, last_aligning_pos_s2),
                 ));
             }
-            const current = path orelse break;
+            if (path == no_path) break;
+            const current = scratch.nodes.items[path];
             last_aligning_pos_s1 = current.x;
             last_aligning_pos_s2 = current.y;
-
             path = current.prev;
         }
 
-        std.mem.reverse(diff.SequenceDiff, result.items);
-        return diff.DiffAlgorithmResult.init(try result.toOwnedSlice(), false);
+        std.mem.reverse(diff.SequenceDiff, out.items);
+        return false;
     }
 
     fn getXAfterSnake(seq_x: diff.ISequence, seq_y: diff.ISequence, len_x: usize, len_y: usize, start_x: usize, start_y: usize) usize {
@@ -173,28 +302,29 @@ pub const MyersDiffAlgorithm = struct {
         return x;
     }
 
-    fn newPath(allocator: Allocator, prev: ?*SnakePath, x: usize, y: usize, length: usize) !*SnakePath {
-        const path = try allocator.create(SnakePath);
-        path.* = .{ .prev = prev, .x = x, .y = y, .length = length };
-        return path;
+    inline fn appendNode(allocator: Allocator, nodes: *std.ArrayList(SnakePathNode), prev: u32, x: u32, y: u32, length: u32) !u32 {
+        const idx: u32 = @intCast(nodes.items.len);
+        try nodes.append(allocator, .{ .prev = prev, .x = x, .y = y, .length = length });
+        return idx;
     }
 };
 
 test "MyersDiffAlgorithm: dense diagonal arrays preserve signed indices and growth" {
     const allocator = std.testing.allocator;
-    var v: FastIntArray = .{};
+    var v: FastDiagonalArray = .{};
     defer v.deinit(allocator);
-    try v.set(allocator, 0, 7);
-    try v.set(allocator, -1, 9);
-    try v.set(allocator, 40, 11);
-    try v.set(allocator, -42, 13);
-    try std.testing.expectEqual(@as(usize, 7), v.get(0));
-    try std.testing.expectEqual(@as(usize, 9), v.get(-1));
-    try std.testing.expectEqual(@as(usize, 11), v.get(40));
-    try std.testing.expectEqual(@as(usize, 13), v.get(-42));
-    try std.testing.expectEqual(@as(usize, 0), v.get(39));
-    try std.testing.expectEqual(@as(usize, 0), v.get(-41));
-    try std.testing.expectEqual(@as(usize, 0), v.get(-1000));
+    try v.set(allocator, 0, .{ .x = 7, .path = 1 });
+    try v.set(allocator, -1, .{ .x = 9, .path = 2 });
+    try v.set(allocator, 40, .{ .x = 11, .path = 3 });
+    try v.set(allocator, -42, .{ .x = 13, .path = 4 });
+    try std.testing.expectEqual(@as(u32, 7), v.get(0).x);
+    try std.testing.expectEqual(@as(u32, 9), v.get(-1).x);
+    try std.testing.expectEqual(@as(u32, 11), v.get(40).x);
+    try std.testing.expectEqual(@as(u32, 13), v.get(-42).x);
+    try std.testing.expectEqual(@as(u32, 0), v.get(39).x);
+    try std.testing.expectEqual(@as(u32, 0), v.get(-41).x);
+    try std.testing.expectEqual(@as(u32, 0), v.get(-1000).x);
+    try std.testing.expectEqual(no_path, v.get(-1000).path);
 }
 
 test "MyersDiffAlgorithm: many separated edits retain exact ranges after diagonal growth" {
@@ -284,6 +414,28 @@ test "MyersDiffAlgorithm: unequal lengths keep ranges in bounds" {
             }
         }
     }
+}
+
+test "MyersDiffAlgorithm: scratch reuse across diffs" {
+    const allocator = std.testing.allocator;
+    var scratch: MyersDiffAlgorithm.Scratch = .{};
+    defer scratch.deinit(allocator);
+    var out: std.ArrayList(diff.SequenceDiff) = .empty;
+    defer out.deinit(allocator);
+
+    var seq1 = TestSequence.init(&.{ 1, 2, 3, 4 });
+    var seq2 = TestSequence.init(&.{ 1, 3, 4, 5 });
+    const hit1 = try MyersDiffAlgorithm.computeInto(.{}, allocator, &scratch, seq1.sequence(), seq2.sequence(), null, &out);
+    try std.testing.expect(!hit1);
+    try std.testing.expectEqual(@as(usize, 2), out.items.len);
+
+    var seq3 = TestSequence.init(&.{ 1, 2, 3 });
+    var seq4 = TestSequence.init(&.{ 1, 2, 3, 4, 5 });
+    const hit2 = try MyersDiffAlgorithm.computeInto(.{}, allocator, &scratch, seq3.sequence(), seq4.sequence(), null, &out);
+    try std.testing.expect(!hit2);
+    try std.testing.expectEqual(@as(usize, 1), out.items.len);
+    try std.testing.expectEqual(OffsetRange.init(3, 3), out.items[0].seq1Range);
+    try std.testing.expectEqual(OffsetRange.init(3, 5), out.items[0].seq2Range);
 }
 
 const TestSequence = struct {

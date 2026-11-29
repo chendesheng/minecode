@@ -1135,6 +1135,68 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const model_bench_step = b.step("bench-model", "Run the TextModel interface benchmarks");
     model_bench_step.dependOn(&run_model_bench.step);
 
+    const diff_bench_module = b.createModule(.{
+        .root_source_file = b.path("src/diff_bench_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    diff_bench_module.addImport("oniguruma", onig);
+    diff_bench_module.addImport("vscode_textmate", vscode_textmate);
+    diff_bench_module.addImport("ui", ui);
+    diff_bench_module.addImport("vscode-syntax", vscode_syntax);
+    if (!onig_static) {
+        addOnigLibraryPath(b, diff_bench_module, onig_paths);
+        diff_bench_module.linkSystemLibrary("onig", .{});
+    }
+    const diff_bench_options = b.addOptions();
+    diff_bench_options.addOption(bool, "bench", true);
+    diff_bench_module.addOptions("build_options", diff_bench_options);
+    const diff_bench_tests = b.addTest(.{
+        .name = "diff_bench",
+        .root_module = diff_bench_module,
+        .filters = &.{b.option([]const u8, "diff-bench-filter", "Filter editor/common/diff benchmarks") orelse "benchmark: Diff"},
+    });
+    const run_diff_bench = std.Build.Step.Run.create(b, "run diff benchmarks");
+    run_diff_bench.addArtifactArg(diff_bench_tests);
+    run_diff_bench.stdio = .inherit;
+    const diff_bench_step = b.step("bench-diff", "Run the editor/common/diff allocation and performance benchmarks");
+    diff_bench_step.dependOn(&run_diff_bench.step);
+
+    const diff_tests = b.addTest(.{
+        .name = "diff_tests",
+        .root_module = tests.root_module,
+        .filters = &.{
+            "SequenceDiff:",
+            "DynamicProgrammingDiffing:",
+            "MyersDiffAlgorithm:",
+            "computeMovedLines:",
+            "DefaultLinesDiffComputer:",
+            "optimizeSequenceDiffs:",
+            "removeShortMatches:",
+            "extendDiffsToEntireWordIfAppropriate:",
+            "removeVeryShortMatchingLinesBetweenDiffs:",
+            "LineSequence:",
+            "LinesSliceCharSequence:",
+            "Array2D",
+            "isSpace",
+            "LineRangeFragment:",
+            "RangeMapping:",
+            "verifyLinesDiff:",
+            "DiffComputer",
+            "LegacyLinesDiffComputer",
+            "nullDocumentDiff",
+            "LineDiffProvider:",
+            "DiffAlgorithmName",
+            "getBuiltin computes a diff",
+            "resolves the default computer",
+            "falls back to the built-in computer",
+            "propagates errors for built-in algorithms",
+        },
+    });
+    const run_diff_tests = b.addRunArtifact(diff_tests);
+    const diff_test_step = b.step("test-diff", "Run editor/common/diff unit tests");
+    diff_test_step.dependOn(&run_diff_tests.step);
+
     const tree_bench_module = b.createModule(.{
         .root_source_file = b.path("src/tree_bench_tests.zig"),
         .target = target,

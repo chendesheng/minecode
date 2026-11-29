@@ -325,6 +325,45 @@ const Diagonals = struct {
     reverseOffset: isize,
 };
 
+const HistorySlice = struct {
+    start: usize,
+    len: usize,
+};
+
+const HistoryPool = struct {
+    data: std.ArrayList(i32) = .empty,
+    slices: std.ArrayList(HistorySlice) = .empty,
+
+    fn deinit(self: *HistoryPool, allocator: Allocator) void {
+        self.data.deinit(allocator);
+        self.slices.deinit(allocator);
+    }
+
+    fn clearRetainingCapacity(self: *HistoryPool) void {
+        self.data.clearRetainingCapacity();
+        self.slices.clearRetainingCapacity();
+    }
+
+    fn count(self: *const HistoryPool) usize {
+        return self.slices.items.len;
+    }
+
+    fn get(self: *const HistoryPool, idx: usize) []i32 {
+        const s = self.slices.items[idx];
+        return self.data.items[s.start .. s.start + s.len];
+    }
+
+    fn appendSlice(self: *HistoryPool, allocator: Allocator, base: i32, src: []const i32) !void {
+        const start = self.data.items.len;
+        const length = src.len + 2;
+        try self.data.ensureUnusedCapacity(allocator, length);
+        self.data.appendAssumeCapacity(base);
+        self.data.appendSliceAssumeCapacity(src);
+        self.data.appendAssumeCapacity(0);
+        try self.slices.append(allocator, .{ .start = start, .len = length });
+    }
+};
+
 /// An implementation of the difference algorithm described in
 /// "An O(ND) Difference Algorithm and its variations" by Eugene W. Myers.
 pub const LcsDiff = struct {
@@ -339,8 +378,8 @@ pub const LcsDiff = struct {
     modifiedElementsOrHash: []const i32,
     /// Hashes computed by `init` for string sequences (owned).
     ownedHashes: [2]?[]i32 = .{ null, null },
-    forwardHistory: std.array_list.Managed([]i32),
-    reverseHistory: std.array_list.Managed([]i32),
+    forwardHistory: HistoryPool = .{},
+    reverseHistory: HistoryPool = .{},
 
     /// Constructs the diff finder.
     pub fn init(
@@ -359,8 +398,6 @@ pub const LcsDiff = struct {
             .originalElementsOrHash = &.{},
             .modifiedStringElements = &.{},
             .modifiedElementsOrHash = &.{},
-            .forwardHistory = std.array_list.Managed([]i32).init(allocator),
-            .reverseHistory = std.array_list.Managed([]i32).init(allocator),
         };
         errdefer self.deinit();
 
@@ -388,14 +425,8 @@ pub const LcsDiff = struct {
             }
         }
         self.ownedHashes = .{ null, null };
-        for (self.forwardHistory.items) |history| {
-            self.allocator.free(history);
-        }
-        for (self.reverseHistory.items) |history| {
-            self.allocator.free(history);
-        }
-        self.forwardHistory.deinit();
-        self.reverseHistory.deinit();
+        self.forwardHistory.deinit(self.allocator);
+        self.reverseHistory.deinit(self.allocator);
     }
 
     fn elementsAreEqual(self: *const LcsDiff, original_index: isize, new_index: isize) bool {
@@ -457,6 +488,26 @@ pub const LcsDiff = struct {
             true;
     }
 
+    /// Reusable scratch state for callers running multiple `LcsDiff` computations
+    /// (for example character-level diffs across many line hunks).
+    pub const Scratch = struct {
+        forwardHistory: HistoryPool = .{},
+        reverseHistory: HistoryPool = .{},
+        arena: std.heap.ArenaAllocator,
+        changes: std.ArrayList(DiffChange) = .empty,
+
+        pub fn init(allocator: Allocator) Scratch {
+            return .{ .arena = std.heap.ArenaAllocator.init(allocator) };
+        }
+
+        pub fn deinit(self: *Scratch, allocator: Allocator) void {
+            self.forwardHistory.deinit(allocator);
+            self.reverseHistory.deinit(allocator);
+            self.arena.deinit();
+            self.changes.deinit(allocator);
+        }
+    };
+
     /// Computes the differences between the original and modified input
     /// sequences. The returned changes are owned by the caller.
     pub fn computeDiff(self: *LcsDiff, pretty: bool) !IDiffResult {
@@ -474,6 +525,34 @@ pub const LcsDiff = struct {
 
         const changes = try self.allocator.dupe(DiffChange, result.changes.items);
         return .{ .quitEarly = result.quitEarly, .changes = changes };
+    }
+
+    /// Computes the diff reusing `scratch`'s history pools, arena, and output
+    /// buffer. Returned `IDiffResult.changes` borrows from `scratch.changes`
+    /// and must NOT be freed by the caller.
+    pub fn computeDiffBorrowed(self: *LcsDiff, scratch: *Scratch, pretty: bool) !IDiffResult {
+        _ = scratch.arena.reset(.retain_capacity);
+        // Move pooled history buffers into `self` for the duration of the call,
+        // then swap them back so their capacity is retained for the next call.
+        std.mem.swap(HistoryPool, &self.forwardHistory, &scratch.forwardHistory);
+        std.mem.swap(HistoryPool, &self.reverseHistory, &scratch.reverseHistory);
+        defer {
+            std.mem.swap(HistoryPool, &self.forwardHistory, &scratch.forwardHistory);
+            std.mem.swap(HistoryPool, &self.reverseHistory, &scratch.reverseHistory);
+        }
+
+        const result = try self.computeDiffRange(
+            scratch.arena.allocator(),
+            0,
+            @as(isize, @intCast(self.originalElementsOrHash.len)) - 1,
+            0,
+            @as(isize, @intCast(self.modifiedElementsOrHash.len)) - 1,
+            pretty,
+        );
+
+        scratch.changes.clearRetainingCapacity();
+        try scratch.changes.appendSlice(self.allocator, result.changes.items);
+        return .{ .quitEarly = result.quitEarly, .changes = scratch.changes.items };
     }
 
     const DiffResult = struct {
@@ -650,7 +729,7 @@ pub const LcsDiff = struct {
         var diagonal_max = diagonals.forwardEnd;
         var diagonal_relative = (mid_original.* - mid_modified.*) - diagonal_forward_offset;
         var last_original_index: isize = MIN_SAFE_SMALL_INTEGER;
-        var history_index: isize = @as(isize, @intCast(self.forwardHistory.items.len)) - 1;
+        var history_index: isize = @as(isize, @intCast(self.forwardHistory.count())) - 1;
 
         while (true) {
             // Get the diagonal index from the relative diagonal number
@@ -680,7 +759,7 @@ pub const LcsDiff = struct {
             }
 
             if (history_index >= 0) {
-                forward_points = self.forwardHistory.items[@intCast(history_index)];
+                forward_points = self.forwardHistory.get(@intCast(history_index));
                 diagonal_forward_base = forward_points[0]; // We stored this in the first spot
                 diagonal_min = 1;
                 // The history buffer carries a trailing sentinel, hence `- 2`.
@@ -726,9 +805,9 @@ pub const LcsDiff = struct {
             diagonal_relative = (mid_original.* - mid_modified.*) - diagonal_reverse_offset;
             last_original_index = MAX_SAFE_SMALL_INTEGER;
             history_index = if (delta_is_even)
-                @as(isize, @intCast(self.reverseHistory.items.len)) - 1
+                @as(isize, @intCast(self.reverseHistory.count())) - 1
             else
-                @as(isize, @intCast(self.reverseHistory.items.len)) - 2;
+                @as(isize, @intCast(self.reverseHistory.count())) - 2;
 
             while (true) {
                 // Get the diagonal index from the relative diagonal number
@@ -757,7 +836,7 @@ pub const LcsDiff = struct {
                 }
 
                 if (history_index >= 0) {
-                    reverse_points = self.reverseHistory.items[@intCast(history_index)];
+                    reverse_points = self.reverseHistory.get(@intCast(history_index));
                     diagonal_reverse_base = reverse_points[0]; // We stored this in the first spot
                     diagonal_min = 1;
                     // The history buffer carries a trailing sentinel, hence `- 2`.
@@ -811,13 +890,7 @@ pub const LcsDiff = struct {
         mid_original.* = 0;
         mid_modified.* = 0;
 
-        // Clear out the history
-        for (self.forwardHistory.items) |history| {
-            self.allocator.free(history);
-        }
-        for (self.reverseHistory.items) |history| {
-            self.allocator.free(history);
-        }
+        // Clear out the history (retaining flat pool capacity)
         self.forwardHistory.clearRetainingCapacity();
         self.reverseHistory.clearRetainingCapacity();
 
@@ -1104,22 +1177,20 @@ pub const LcsDiff = struct {
                 // sentinel so that out-of-range reads in `walkTrace` stay
                 // inside the allocation.
                 {
-                    const length: usize = @intCast(diagonal_forward_end - diagonal_forward_start + 3);
-                    const temp = try self.allocator.alloc(i32, length);
-                    @memset(temp, 0);
-                    temp[0] = @intCast(diagonal_forward_base - diagonal_forward_start + 1);
                     const count: usize = @intCast(diagonal_forward_end - diagonal_forward_start + 1);
-                    @memcpy(temp[1 .. 1 + count], forward_points[@intCast(diagonal_forward_start)..][0..count]);
-                    try self.forwardHistory.append(temp);
+                    try self.forwardHistory.appendSlice(
+                        self.allocator,
+                        @intCast(diagonal_forward_base - diagonal_forward_start + 1),
+                        forward_points[@intCast(diagonal_forward_start)..][0..count],
+                    );
                 }
                 {
-                    const length: usize = @intCast(diagonal_reverse_end - diagonal_reverse_start + 3);
-                    const temp = try self.allocator.alloc(i32, length);
-                    @memset(temp, 0);
-                    temp[0] = @intCast(diagonal_reverse_base - diagonal_reverse_start + 1);
                     const count: usize = @intCast(diagonal_reverse_end - diagonal_reverse_start + 1);
-                    @memcpy(temp[1 .. 1 + count], reverse_points[@intCast(diagonal_reverse_start)..][0..count]);
-                    try self.reverseHistory.append(temp);
+                    try self.reverseHistory.appendSlice(
+                        self.allocator,
+                        @intCast(diagonal_reverse_base - diagonal_reverse_start + 1),
+                        reverse_points[@intCast(diagonal_reverse_start)..][0..count],
+                    );
                 }
             }
         }
