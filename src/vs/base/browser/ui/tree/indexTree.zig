@@ -93,10 +93,13 @@ pub fn IndexTree(comptime T: type) type {
         pub fn refresh(self: *IndexTree(T)) !void {
             self.rendered.clearRetainingCapacity();
             try self.model.collectRendered(&self.rendered);
-            var elements = try self.allocator.alloc(list.Element, self.rendered.items.len);
-            defer self.allocator.free(elements);
-            for (self.rendered.items, 0..) |node, i| elements[i] = @ptrCast(node);
-            try self.widget.splice(0, self.widget.count(), elements);
+            const elements: []const list.Element = @as([*]const list.Element, @ptrCast(self.rendered.items.ptr))[0..self.rendered.items.len];
+            const old_count = self.widget.count();
+            if (old_count == elements.len) {
+                try self.widget.replaceAll(elements);
+            } else {
+                try self.widget.splice(0, old_count, elements);
+            }
             if (self.widget.count() > 0) self.widget.view.setSelection(0);
         }
 
@@ -108,32 +111,6 @@ pub fn IndexTree(comptime T: type) type {
             const index = self.widget.selection() orelse return null;
             if (index >= self.rendered.items.len) return null;
             return self.rendered.items[index];
-        }
-
-        fn locationOf(self: *IndexTree(T), node: *IndexNode) ![]usize {
-            var depth: usize = 0;
-            var current: ?*IndexNode = node;
-            while (current) |value| : (current = value.parent) {
-                if (value.parent != null) depth += 1;
-            }
-            const location = try self.allocator.alloc(usize, depth);
-            var index = depth;
-            current = node;
-            while (current) |value| {
-                if (value.parent) |parent| {
-                    var child_index: usize = 0;
-                    for (parent.children.items, 0..) |child, i| {
-                        if (child == value) {
-                            child_index = i;
-                            break;
-                        }
-                    }
-                    index -= 1;
-                    location[index] = child_index;
-                }
-                current = value.parent;
-            }
-            return location;
         }
 
         pub fn setFocus(self: *IndexTree(T), focus: bool) void {
@@ -150,9 +127,7 @@ pub fn IndexTree(comptime T: type) type {
             switch (event.key) {
                 .left => {
                     if (node.collapsible and !node.collapsed) {
-                        const location = self.locationOf(node) catch return false;
-                        defer self.allocator.free(location);
-                        _ = self.model.setCollapsed(location, true, false) catch return false;
+                        _ = self.model.setCollapsedNode(node, true, false) catch return false;
                         self.refresh() catch return false;
                     } else if (node.parent) |parent| {
                         if (parent.parent != null) self.setSelectionNode(parent);
@@ -161,9 +136,7 @@ pub fn IndexTree(comptime T: type) type {
                 },
                 .right => {
                     if (node.collapsible and node.collapsed) {
-                        const location = self.locationOf(node) catch return false;
-                        defer self.allocator.free(location);
-                        _ = self.model.setCollapsed(location, false, false) catch return false;
+                        _ = self.model.setCollapsedNode(node, false, false) catch return false;
                         self.refresh() catch return false;
                     } else if (node.children.items.len > 0) {
                         self.setSelectionNode(node.children.items[0]);

@@ -1135,6 +1135,51 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const model_bench_step = b.step("bench-model", "Run the TextModel interface benchmarks");
     model_bench_step.dependOn(&run_model_bench.step);
 
+    const tree_bench_module = b.createModule(.{
+        .root_source_file = b.path("src/tree_bench_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    tree_bench_module.addImport("ui", ui);
+    const tree_bench_options = b.addOptions();
+    tree_bench_options.addOption(bool, "bench", true);
+    tree_bench_module.addOptions("build_options", tree_bench_options);
+    const tree_bench_tests = b.addTest(.{
+        .name = "tree_bench",
+        .root_module = tree_bench_module,
+        .filters = &.{b.option([]const u8, "tree-bench-filter", "Filter base/ui/tree benchmarks") orelse "benchmark: Tree"},
+    });
+    const run_tree_bench = std.Build.Step.Run.create(b, "run tree benchmarks");
+    run_tree_bench.addArtifactArg(tree_bench_tests);
+    run_tree_bench.stdio = .inherit;
+    const tree_bench_step = b.step("bench-tree", "Run the base/ui/tree allocation and performance benchmarks");
+    tree_bench_step.dependOn(&run_tree_bench.step);
+
+    const tree_tests = b.addTest(.{
+        .name = "tree_tests",
+        .root_module = tests.root_module,
+        .filters = &.{
+            "IndexTreeModel:",
+            "IndexTree:",
+            "ObjectTreeModel:",
+            "ObjectTree:",
+            "CompressedObjectTreeModel:",
+            "CompressibleObjectTree:",
+            "AbstractTree:",
+            "DataTree:",
+            "AsyncDataTree:",
+            "Explorer",
+            "TreeView",
+            "Outline",
+            "BulkEdit",
+            "MultiDiffEditor",
+            "Breadcrumbs",
+        },
+    });
+    const run_tree_tests = b.addRunArtifact(tree_tests);
+    const tree_test_step = b.step("test-tree", "Run base/ui/tree and tree-consumer tests");
+    tree_test_step.dependOn(&run_tree_tests.step);
+
     const ui_bench_exe = b.addExecutable(.{
         .name = "ui_bench",
         .root_module = b.createModule(.{

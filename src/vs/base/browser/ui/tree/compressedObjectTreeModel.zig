@@ -3,10 +3,16 @@
 // Terminal adaptation: compression works on owned slices instead of JS
 // iterables. The port keeps an uncompressed raw tree (with the `incompressible`
 // flag) as the authoritative source and follows upstream's branch update:
-// decompress the affected compressed group, splice the changed element, then
-// recompress and replace either that group's children or the group inside its
-// parent. A full rebuild is reserved for compression/filter configuration
-// changes and for periodically reclaiming stale compressed branches.
+// update the raw subtree, then recompress only the affected compressed group
+// and splice either that group's children or the single group slot inside its
+// parent.
+//
+// Allocation optimizations: raw nodes and single-element compressed slices use
+// `MemoryPool`s, multi-element slices and raw child arrays are recycled by size
+// class, and the compressed `ObjectTreeModel` is updated directly from the raw
+// tree via a comptime adapter (`RawCompressedAdapter`) without building
+// intermediate decompressed/compressed/model-element trees or retaining stale
+// branches.
 
 const std = @import("std");
 const object_tree = @import("./objectTreeModel.zig");
@@ -37,35 +43,43 @@ fn compressAt(comptime T: type, allocator: std.mem.Allocator, start: CompressedT
     const Node = CompressedTreeNode(T);
     const Out = CompressedTreeElement(Node);
 
-    var elements = std.array_list.Managed(T).init(allocator);
-    errdefer elements.deinit();
-    try elements.append(start.element);
-
-    var current = start;
-    while (true) {
-        if (current.children.len != 1) break;
-        if (current.children[0].incompressible) break;
-        current = current.children[0];
-        try elements.append(current.element);
+    var chain_len: usize = 1;
+    var tail = start;
+    while (tail.children.len == 1 and !tail.children[0].incompressible) {
+        tail = tail.children[0];
+        chain_len += 1;
     }
 
-    const owned_elements = try elements.toOwnedSlice();
+    const owned_elements = try allocator.alloc(T, chain_len);
     errdefer allocator.free(owned_elements);
+    var cur = start;
+    owned_elements[0] = cur.element;
+    for (1..chain_len) |i| {
+        cur = cur.children[0];
+        owned_elements[i] = cur.element;
+    }
 
-    var children = std.array_list.Managed(Out).init(allocator);
-    errdefer {
-        for (children.items) |child| freeCompressed(T, allocator, child);
-        children.deinit();
-    }
-    for (current.children) |child| {
-        try children.append(try compressAt(T, allocator, child));
-    }
+    const owned_children: []Out = if (tail.children.len == 0)
+        &.{}
+    else blk: {
+        const buf = try allocator.alloc(Out, tail.children.len);
+        var built: usize = 0;
+        errdefer {
+            for (buf[0..built]) |child| freeCompressed(T, allocator, child);
+            allocator.free(buf);
+        }
+        for (tail.children, 0..) |child, i| {
+            buf[i] = try compressAt(T, allocator, child);
+            built = i + 1;
+        }
+        break :blk buf;
+    };
 
     return .{
         .element = .{ .elements = owned_elements, .incompressible = start.incompressible },
-        .children = try children.toOwnedSlice(),
-        .collapsible = current.collapsible,
-        .collapsed = current.collapsed,
+        .children = owned_children,
+        .collapsible = tail.collapsible,
+        .collapsed = tail.collapsed,
     };
 }
 
@@ -77,18 +91,25 @@ pub fn noCompress(comptime T: type, allocator: std.mem.Allocator, element: Compr
     errdefer allocator.free(owned_elements);
     owned_elements[0] = element.element;
 
-    var children = std.array_list.Managed(Out).init(allocator);
-    errdefer {
-        for (children.items) |child| freeCompressed(T, allocator, child);
-        children.deinit();
-    }
-    for (element.children) |child| {
-        try children.append(try noCompress(T, allocator, child));
-    }
+    const owned_children: []Out = if (element.children.len == 0)
+        &.{}
+    else blk: {
+        const buf = try allocator.alloc(Out, element.children.len);
+        var built: usize = 0;
+        errdefer {
+            for (buf[0..built]) |child| freeCompressed(T, allocator, child);
+            allocator.free(buf);
+        }
+        for (element.children, 0..) |child, i| {
+            buf[i] = try noCompress(T, allocator, child);
+            built = i + 1;
+        }
+        break :blk buf;
+    };
 
     return .{
         .element = .{ .elements = owned_elements, .incompressible = element.incompressible },
-        .children = try children.toOwnedSlice(),
+        .children = owned_children,
         .collapsible = element.collapsible,
         .collapsed = element.collapsed,
     };
@@ -107,23 +128,31 @@ fn decompressAt(
     const Out = CompressedTreeElement(T);
     if (index >= element.element.elements.len) return error.InvalidCompressedNode;
 
-    var children = std.array_list.Managed(Out).init(allocator);
-    errdefer {
-        for (children.items) |child| freeDecompressed(T, allocator, child);
-        children.deinit();
-    }
-    if (index < element.element.elements.len - 1) {
-        try children.append(try decompressAt(T, allocator, element, index + 1));
-    } else {
-        for (element.children) |child| {
-            try children.append(try decompressAt(T, allocator, child, 0));
+    const owned_children: []Out = if (index < element.element.elements.len - 1) blk: {
+        const buf = try allocator.alloc(Out, 1);
+        errdefer allocator.free(buf);
+        buf[0] = try decompressAt(T, allocator, element, index + 1);
+        break :blk buf;
+    } else if (element.children.len == 0)
+        &.{}
+    else blk: {
+        const buf = try allocator.alloc(Out, element.children.len);
+        var built: usize = 0;
+        errdefer {
+            for (buf[0..built]) |child| freeDecompressed(T, allocator, child);
+            allocator.free(buf);
         }
-    }
+        for (element.children, 0..) |child, i| {
+            buf[i] = try decompressAt(T, allocator, child, 0);
+            built = i + 1;
+        }
+        break :blk buf;
+    };
 
     const incompressible = index == 0 and element.element.incompressible;
     return .{
         .element = element.element.elements[index],
-        .children = try children.toOwnedSlice(),
+        .children = owned_children,
         .collapsible = element.collapsible,
         .collapsed = element.collapsed,
         .incompressible = incompressible,
@@ -155,8 +184,6 @@ pub fn CompressedObjectTreeModel(comptime T: type) type {
         }
     };
     const Model = object_tree.ObjectTreeModelWithHash(CompressedNode, NodeContext);
-    const Compressed = CompressedTreeElement(CompressedNode);
-    const ModelElement = object_tree.ObjectTreeElement(CompressedNode);
 
     // Uncompressed source node. Unlike `ObjectTreeElement`, it keeps
     // `incompressible`, which compression needs across rebuilds, and its
@@ -165,48 +192,46 @@ pub fn CompressedObjectTreeModel(comptime T: type) type {
     const RawNode = struct {
         element: T,
         parent: ?*@This(),
-        children: std.array_list.Managed(*@This()),
+        children: std.ArrayList(*@This()) = .empty,
         collapsible: ?bool = null,
         collapsed: ?bool = null,
         incompressible: bool = false,
     };
 
     return struct {
+        const Self = @This();
+
         pub const Node = Model.Node;
         pub const ModelNode = Model.Node;
         pub const Element = CompressedTreeElement(T);
+
+        const raw_children_bucket_count = 11;
+        const max_pooled_raw_children = 256;
+        const multi_element_buckets = 8; // exact lengths 2..9
+        const max_pooled_elements = 128;
 
         allocator: std.mem.Allocator,
         user: []const u8,
         enabled: bool,
         model: Model,
-        root_children: std.array_list.Managed(*RawNode),
+        root_children: std.ArrayList(*RawNode) = .empty,
         raw_nodes: std.AutoHashMap(T, *RawNode),
         nodes: std.AutoHashMap(T, CompressedNode),
-        retained: std.array_list.Managed(Compressed),
         filter: ?tree.TreeFilter(T) = null,
-
-        const DiffContext = struct {
-            arena: *std.heap.ArenaAllocator,
-
-            fn getId(context: *anyopaque, compressed: CompressedNode) []const u8 {
-                const self: *DiffContext = @ptrCast(@alignCast(context));
-                var hasher = std.hash.Wyhash.init(0);
-                for (compressed.elements) |element| std.hash.autoHash(&hasher, element);
-                return std.fmt.allocPrint(self.arena.allocator(), "{x}", .{hasher.final()}) catch "";
-            }
-        };
+        raw_pool: std.heap.MemoryPool(RawNode) = .empty,
+        raw_children_pool: [raw_children_bucket_count]std.ArrayList([]*RawNode) = @splat(.empty),
+        raw_scratch: std.ArrayList(*RawNode) = .empty,
+        single_element_pool: std.heap.MemoryPool(T) = .empty,
+        elements_pool: [multi_element_buckets]std.ArrayList([]T) = @splat(.empty),
 
         const NodeMapCallbacks = struct {
-            model: *CompressedObjectTreeModel(T),
-            inserted: *std.AutoHashMap(T, void),
+            model: *Self,
 
             fn create(context: *anyopaque, node: *Model.Node) void {
                 const self: *NodeMapCallbacks = @ptrCast(@alignCast(context));
                 const compressed = node.element orelse return;
                 for (compressed.elements) |element| {
                     self.model.nodes.put(element, compressed) catch {};
-                    self.inserted.put(element, {}) catch {};
                 }
             }
 
@@ -214,47 +239,246 @@ pub fn CompressedObjectTreeModel(comptime T: type) type {
                 const self: *NodeMapCallbacks = @ptrCast(@alignCast(context));
                 const compressed = node.element orelse return;
                 for (compressed.elements) |element| {
-                    if (self.inserted.contains(element)) continue;
-                    _ = self.model.nodes.remove(element);
+                    if (self.model.nodes.get(element)) |current| {
+                        if (current.elements.ptr == compressed.elements.ptr and
+                            current.elements.len == compressed.elements.len)
+                        {
+                            _ = self.model.nodes.remove(element);
+                        }
+                    }
                 }
+                self.model.recycleElements(compressed.elements);
             }
         };
 
-        pub fn init(allocator: std.mem.Allocator, user: []const u8, compression_enabled: bool) !CompressedObjectTreeModel(T) {
+        /// Comptime adapter that reads compressed groups directly from `RawNode`
+        /// chains for `IndexTreeModel.spliceNodeFrom`, avoiding intermediate
+        /// compressed/decompressed/model-element trees and string ID formatting.
+        const RawCompressedAdapter = struct {
+            owner: *Self,
+            enabled: bool,
+
+            fn groupTail(self: RawCompressedAdapter, start: *RawNode) *RawNode {
+                var cur = start;
+                if (self.enabled) {
+                    while (cur.children.items.len == 1 and !cur.children.items[0].incompressible) {
+                        cur = cur.children.items[0];
+                    }
+                }
+                return cur;
+            }
+
+            pub fn getChildren(self: RawCompressedAdapter, raw: *RawNode) []const *RawNode {
+                return self.groupTail(raw).children.items;
+            }
+
+            pub fn isCollapsible(self: RawCompressedAdapter, raw: *RawNode, child_count: usize) bool {
+                const tail = self.groupTail(raw);
+                return (tail.collapsible orelse false) or child_count > 0;
+            }
+
+            pub fn isCollapsed(self: RawCompressedAdapter, raw: *RawNode) ?bool {
+                return self.groupTail(raw).collapsed;
+            }
+
+            pub fn matchesNode(self: RawCompressedAdapter, node: *Model.Node, raw: *RawNode) bool {
+                const existing = node.element orelse return false;
+                if (existing.incompressible != raw.incompressible) return false;
+                var cur = raw;
+                var idx: usize = 0;
+                while (true) {
+                    if (idx >= existing.elements.len or existing.elements[idx] != cur.element) return false;
+                    idx += 1;
+                    if (!self.enabled or cur.children.items.len != 1 or cur.children.items[0].incompressible) break;
+                    cur = cur.children.items[0];
+                }
+                return idx == existing.elements.len;
+            }
+
+            pub fn nodeHash(_: RawCompressedAdapter, node: *Model.Node) u64 {
+                const existing = node.element orelse return 0;
+                var hasher = std.hash.Wyhash.init(0);
+                for (existing.elements) |element| std.hash.autoHash(&hasher, element);
+                return hasher.final();
+            }
+
+            pub fn itemHash(self: RawCompressedAdapter, raw: *RawNode) u64 {
+                var hasher = std.hash.Wyhash.init(0);
+                var cur = raw;
+                while (true) {
+                    std.hash.autoHash(&hasher, cur.element);
+                    if (!self.enabled or cur.children.items.len != 1 or cur.children.items[0].incompressible) break;
+                    cur = cur.children.items[0];
+                }
+                return hasher.final();
+            }
+
+            pub fn createElement(self: RawCompressedAdapter, raw: *RawNode) !?CompressedNode {
+                var chain_len: usize = 1;
+                if (self.enabled) {
+                    var tail = raw;
+                    while (tail.children.items.len == 1 and !tail.children.items[0].incompressible) {
+                        tail = tail.children.items[0];
+                        chain_len += 1;
+                    }
+                }
+                const elements = try self.owner.allocElements(chain_len);
+                var cur = raw;
+                elements[0] = cur.element;
+                for (1..chain_len) |i| {
+                    cur = cur.children.items[0];
+                    elements[i] = cur.element;
+                }
+                return CompressedNode{
+                    .elements = elements,
+                    .incompressible = raw.incompressible,
+                };
+            }
+        };
+
+        /// Non-smart variant used for full rebuilds (`setCompressionEnabled`).
+        const RawCompressedDirectAdapter = struct {
+            inner: RawCompressedAdapter,
+
+            pub fn getChildren(self: RawCompressedDirectAdapter, raw: *RawNode) []const *RawNode {
+                return self.inner.getChildren(raw);
+            }
+
+            pub fn isCollapsible(self: RawCompressedDirectAdapter, raw: *RawNode, child_count: usize) bool {
+                return self.inner.isCollapsible(raw, child_count);
+            }
+
+            pub fn isCollapsed(self: RawCompressedDirectAdapter, raw: *RawNode) ?bool {
+                return self.inner.isCollapsed(raw);
+            }
+
+            pub fn createElement(self: RawCompressedDirectAdapter, raw: *RawNode) !?CompressedNode {
+                return self.inner.createElement(raw);
+            }
+        };
+
+        pub fn init(allocator: std.mem.Allocator, user: []const u8, compression_enabled: bool) !Self {
             return .{
                 .allocator = allocator,
                 .user = user,
                 .enabled = compression_enabled,
                 .model = try Model.init(allocator, user, false),
-                .root_children = std.array_list.Managed(*RawNode).init(allocator),
                 .raw_nodes = std.AutoHashMap(T, *RawNode).init(allocator),
                 .nodes = std.AutoHashMap(T, CompressedNode).init(allocator),
-                .retained = std.array_list.Managed(Compressed).init(allocator),
             };
         }
 
-        pub fn deinit(self: *CompressedObjectTreeModel(T)) void {
-            for (self.root_children.items) |child| self.destroyRawSubtree(child);
-            self.root_children.deinit();
-            self.freeRetained();
-            self.retained.deinit();
+        pub fn deinit(self: *Self) void {
+            self.freeLiveModelElements(self.model.model.root);
+            for (&self.elements_pool) |*bucket| {
+                for (bucket.items) |buf| self.allocator.free(buf);
+                bucket.deinit(self.allocator);
+            }
+            self.single_element_pool.deinit(self.allocator);
+
+            for (self.root_children.items) |child| self.freeLiveRawChildren(child);
+            self.root_children.deinit(self.allocator);
+            for (&self.raw_children_pool) |*bucket| {
+                for (bucket.items) |buf| self.allocator.free(buf);
+                bucket.deinit(self.allocator);
+            }
+            self.raw_scratch.deinit(self.allocator);
+            self.raw_pool.deinit(self.allocator);
+
             self.raw_nodes.deinit();
             self.nodes.deinit();
             self.model.deinit();
         }
 
-        fn freeRetained(self: *CompressedObjectTreeModel(T)) void {
-            for (self.retained.items) |element| freeCompressed(T, self.allocator, element);
-            self.retained.clearRetainingCapacity();
+        fn freeLiveModelElements(self: *Self, node: *Model.Node) void {
+            for (node.children.items) |child| self.freeLiveModelElements(child);
+            if (node.element) |compressed| {
+                if (compressed.elements.len > 1) {
+                    self.allocator.free(compressed.elements);
+                }
+            }
         }
 
-        pub fn size(self: *const CompressedObjectTreeModel(T)) usize {
+        fn freeLiveRawChildren(self: *Self, node: *RawNode) void {
+            for (node.children.items) |child| self.freeLiveRawChildren(child);
+            node.children.deinit(self.allocator);
+        }
+
+        fn allocElements(self: *Self, len: usize) ![]T {
+            if (len == 1) {
+                const ptr = try self.single_element_pool.create(self.allocator);
+                return @as(*[1]T, ptr)[0..1];
+            }
+            if (len >= 2 and len < 2 + multi_element_buckets) {
+                const b = len - 2;
+                if (self.elements_pool[b].pop()) |buf| return buf;
+            }
+            return try self.allocator.alloc(T, len);
+        }
+
+        fn recycleElements(self: *Self, slice: []const T) void {
+            if (slice.len == 0) return;
+            if (slice.len == 1) {
+                self.single_element_pool.destroy(@alignCast(@constCast(&slice[0])));
+                return;
+            }
+            const mutable = @constCast(slice);
+            if (slice.len >= 2 and slice.len < 2 + multi_element_buckets) {
+                const b = slice.len - 2;
+                if (self.elements_pool[b].items.len < max_pooled_elements) {
+                    self.elements_pool[b].append(self.allocator, mutable) catch {
+                        self.allocator.free(mutable);
+                    };
+                    return;
+                }
+            }
+            self.allocator.free(mutable);
+        }
+
+        fn rawBucketIndex(len: usize) usize {
+            if (len == 0) return 0;
+            return @min(std.math.log2_int(usize, len), raw_children_bucket_count - 1);
+        }
+
+        fn allocRawChildren(self: *Self, count: usize) !std.ArrayList(*RawNode) {
+            if (count == 0) return .empty;
+            const b = rawBucketIndex(count);
+            if (self.raw_children_pool[b].items.len > 0) {
+                const last = self.raw_children_pool[b].items[self.raw_children_pool[b].items.len - 1];
+                if (last.len >= count) {
+                    _ = self.raw_children_pool[b].pop();
+                    return .initBuffer(last);
+                }
+            }
+            if (b + 1 < raw_children_bucket_count and self.raw_children_pool[b + 1].items.len > 0) {
+                return .initBuffer(self.raw_children_pool[b + 1].pop().?);
+            }
+            return .initBuffer(try self.allocator.alloc(*RawNode, count));
+        }
+
+        fn recycleRawChildren(self: *Self, children: *std.ArrayList(*RawNode)) void {
+            if (children.capacity == 0) return;
+            const buf = children.allocatedSlice();
+            children.* = .empty;
+            if (buf.len <= 1024) {
+                const b = rawBucketIndex(buf.len);
+                if (self.raw_children_pool[b].items.len < max_pooled_raw_children) {
+                    self.raw_children_pool[b].append(self.allocator, buf) catch {
+                        self.allocator.free(buf);
+                    };
+                    return;
+                }
+            }
+            self.allocator.free(buf);
+        }
+
+        pub fn size(self: *const Self) usize {
             return self.nodes.count();
         }
 
-        fn buildRaw(self: *CompressedObjectTreeModel(T), element: CompressedTreeElement(T), preserve: bool) !*RawNode {
-            const node = try self.allocator.create(RawNode);
-            errdefer self.allocator.destroy(node);
+        fn buildRaw(self: *Self, element: CompressedTreeElement(T), parent: ?*RawNode, preserve: bool) !*RawNode {
+            const node = try self.raw_pool.create(self.allocator);
+            errdefer self.raw_pool.destroy(node);
 
             var collapsed = element.collapsed;
             var collapsible = element.collapsible;
@@ -265,48 +489,51 @@ pub fn CompressedObjectTreeModel(comptime T: type) type {
                 }
             }
 
+            var node_children = try self.allocRawChildren(element.children.len);
+            errdefer {
+                for (node_children.items) |child| self.destroyRawSubtree(child);
+                self.recycleRawChildren(&node_children);
+            }
+
             node.* = .{
                 .element = element.element,
-                .parent = null,
-                .children = std.array_list.Managed(*RawNode).init(self.allocator),
+                .parent = parent,
+                .children = .empty,
                 .collapsible = collapsible,
                 .collapsed = collapsed,
                 .incompressible = element.incompressible,
             };
-            errdefer {
-                for (node.children.items) |child| self.destroyRawSubtree(child);
-                node.children.deinit();
-            }
+
             for (element.children) |child| {
-                const raw_child = try self.buildRaw(child, preserve);
-                raw_child.parent = node;
-                try node.children.append(raw_child);
+                const raw_child = try self.buildRaw(child, node, preserve);
+                node_children.appendAssumeCapacity(raw_child);
             }
+            node.children = node_children;
             return node;
         }
 
-        fn registerRaw(self: *CompressedObjectTreeModel(T), node: *RawNode) !void {
+        fn registerRaw(self: *Self, node: *RawNode) !void {
             try self.raw_nodes.put(node.element, node);
             for (node.children.items) |child| try self.registerRaw(child);
         }
 
-        fn destroyRawSubtree(self: *CompressedObjectTreeModel(T), node: *RawNode) void {
+        fn destroyRawSubtree(self: *Self, node: *RawNode) void {
             for (node.children.items) |child| self.destroyRawSubtree(child);
-            node.children.deinit();
+            self.recycleRawChildren(&node.children);
             if (self.raw_nodes.get(node.element)) |candidate| {
                 if (candidate == node) _ = self.raw_nodes.remove(node.element);
             }
-            self.allocator.destroy(node);
+            self.raw_pool.destroy(node);
         }
 
         /// Copies the compressed model's collapse state back into the raw
         /// tree. A compressed group's state belongs to every element in it,
         /// matching `decompress()`, so regrouping keeps the same expansion.
-        fn captureCollapseState(self: *CompressedObjectTreeModel(T)) void {
+        fn captureCollapseState(self: *Self) void {
             self.captureNodeCollapse(self.model.model.root);
         }
 
-        fn captureNodeCollapse(self: *CompressedObjectTreeModel(T), node: *Model.Node) void {
+        fn captureNodeCollapse(self: *Self, node: *Model.Node) void {
             if (node.element) |compressed_node| {
                 for (compressed_node.elements) |element| {
                     if (self.raw_nodes.get(element)) |raw| raw.collapsed = node.collapsed;
@@ -317,360 +544,145 @@ pub fn CompressedObjectTreeModel(comptime T: type) type {
 
         /// Replaces children of `element` in the uncompressed source tree, then
         /// recompresses only the compressed branch that contains `element`.
-        /// This is the terminal port of upstream `CompressedObjectTreeModel.setChildren`:
-        /// decompress the affected group, splice in the new children, recompress,
-        /// and update the compressed node itself or its parent when the group
-        /// membership changed.
+        /// Matches upstream `CompressedObjectTreeModel.setChildren`: update the
+        /// affected group, and replace either that group's children or the
+        /// group itself inside its parent when group membership changed.
         pub fn setChildren(
-            self: *CompressedObjectTreeModel(T),
+            self: *Self,
             element: ?T,
             children: []const CompressedTreeElement(T),
         ) !void {
-            self.captureCollapseState();
-            const parent: ?*RawNode = if (element) |value|
-                self.raw_nodes.get(value) orelse return error.TreeNotFound
-            else
-                null;
-
             if (element == null) {
+                self.captureCollapseState();
                 try self.replaceRawChildren(null, children);
-                try self.recompressRootChildren();
+                try self.spliceRawSmart(
+                    self.model.model.root,
+                    0,
+                    std.math.maxInt(usize),
+                    self.root_children.items,
+                    std.math.maxInt(usize),
+                );
                 return;
             }
 
+            const parent_raw = self.raw_nodes.get(element.?) orelse return error.TreeNotFound;
             const compressed_node = self.nodes.get(element.?) orelse return error.TreeNotFound;
             const model_node = try self.model.getNode(compressed_node);
-            const compressed_element = try self.modelNodeToCompressedElement(model_node);
-            defer self.freeModelDerivedCompressed(compressed_element);
+            const group_head_raw = self.raw_nodes.get(compressed_node.elements[0]) orelse return error.TreeNotFound;
 
-            const decompressed = try decompress(T, self.allocator, compressed_element);
-            defer freeDecompressed(T, self.allocator, decompressed);
+            self.captureNodeCollapse(model_node);
+            try self.replaceRawChildren(parent_raw, children);
 
-            var spliced = try self.spliceDecompressed(decompressed, element.?, children);
-            defer freeDecompressed(T, self.allocator, spliced);
-            self.applyRawCollapse(&spliced);
-
-            const recompressed = if (self.enabled)
-                try compress(T, self.allocator, spliced)
-            else
-                try noCompress(T, self.allocator, spliced);
-
-            try self.replaceRawChildren(parent, children);
-            try self.applyRecompressed(model_node, compressed_element.element.elements, recompressed);
-            // Branch updates keep the old compressed root elements alive for
-            // reading; compact once the retained set grows large so a long
-            // session does not accumulate stale compressed trees.
-            if (self.retained.items.len > 512) try self.rebuild();
-        }
-
-        /// Rebuilds the root-level compressed elements after a root child
-        /// update. Other branches are untouched.
-        fn recompressRootChildren(self: *CompressedObjectTreeModel(T)) !void {
-            var elements = std.array_list.Managed(ModelElement).init(self.allocator);
-            defer elements.deinit();
-            const retained_before = self.retained.items.len;
-            errdefer {
-                while (self.retained.items.len > retained_before) {
-                    const retained = self.retained.pop().?;
-                    freeCompressed(T, self.allocator, retained);
-                }
-            }
-            for (self.root_children.items) |raw_node| {
-                const raw_element = try self.fromRawNode(raw_node);
-                defer freeDecompressed(T, self.allocator, raw_element);
-                const compressed = if (self.enabled)
-                    try compress(T, self.allocator, raw_element)
-                else
-                    try noCompress(T, self.allocator, raw_element);
-                try self.retained.append(compressed);
-                try elements.append(try self.toModelElement(compressed));
-            }
-            defer {
-                for (elements.items) |element| self.freeModelElement(element);
-            }
-            var inserted = std.AutoHashMap(T, void).init(self.allocator);
-            defer inserted.deinit();
-            // Upstream uses diffDepth: Infinity for root updates because
-            // compression and refreshed lazy branches can change descendants
-            // even when the root identities remain identical.
-            try self.setModelChildren(null, elements.items, std.math.maxInt(usize), &inserted);
-        }
-
-        /// Applies a recompressed branch to the object model. If the compressed
-        /// group membership is unchanged, only its children are replaced;
-        /// otherwise the group is replaced in its parent's child list, exactly
-        /// like upstream.
-        fn applyRecompressed(
-            self: *CompressedObjectTreeModel(T),
-            model_node: *Model.Node,
-            old_elements: []const T,
-            recompressed: Compressed,
-        ) !void {
-            if (std.mem.eql(T, old_elements, recompressed.element.elements)) {
-                try self.retained.append(recompressed);
-                var children = std.array_list.Managed(ModelElement).init(self.allocator);
-                defer children.deinit();
-                defer for (children.items) |child| self.freeModelElement(child);
-                for (recompressed.children) |child| try children.append(try self.toModelElement(child));
-                var inserted = std.AutoHashMap(T, void).init(self.allocator);
-                defer inserted.deinit();
-                try self.setModelChildren(model_node.element, children.items, 1, &inserted);
+            const adapter = RawCompressedAdapter{ .owner = self, .enabled = self.enabled };
+            if (adapter.matchesNode(model_node, group_head_raw)) {
+                const tail = adapter.groupTail(group_head_raw);
+                model_node.collapsible = adapter.isCollapsible(group_head_raw, tail.children.items.len);
+                try self.spliceRawSmart(model_node, 0, std.math.maxInt(usize), tail.children.items, 1);
                 return;
             }
 
             const parent_model = model_node.parent orelse return error.TreeNotFound;
-            try self.retained.append(recompressed);
-            var parent_children = std.array_list.Managed(ModelElement).init(self.allocator);
-            defer parent_children.deinit();
-            defer for (parent_children.items) |child| self.freeModelElement(child);
-            for (parent_model.children.items) |child| {
-                if (child == model_node) {
-                    try parent_children.append(try self.toModelElement(recompressed));
-                } else {
-                    try parent_children.append(try self.modelNodeToModelElement(child));
-                }
-            }
-            var inserted = std.AutoHashMap(T, void).init(self.allocator);
-            defer inserted.deinit();
+            const child_index = for (parent_model.children.items, 0..) |candidate, idx| {
+                if (candidate == model_node) break idx;
+            } else return error.TreeNotFound;
+
+            const single = [_]*RawNode{group_head_raw};
             const depth = if (model_node.depth > parent_model.depth) model_node.depth - parent_model.depth else 1;
-            try self.setModelChildren(parent_model.element, parent_children.items, depth, &inserted);
+            try self.spliceRawSmart(parent_model, child_index, 1, &single, depth);
         }
 
-        fn setModelChildren(
-            self: *CompressedObjectTreeModel(T),
-            node: ?CompressedNode,
-            children: []const ModelElement,
+        fn spliceRawSmart(
+            self: *Self,
+            parent: *Model.Node,
+            index: usize,
+            delete_count: usize,
+            raw_children: []const *RawNode,
             diff_depth: usize,
-            inserted: *std.AutoHashMap(T, void),
         ) !void {
-            var arena = std.heap.ArenaAllocator.init(self.allocator);
-            defer arena.deinit();
-            var diff = DiffContext{ .arena = &arena };
-            var callbacks = NodeMapCallbacks{ .model = self, .inserted = inserted };
-            try self.model.setChildrenWithOptions(node, children, .{
-                .diff_identity_provider = .{
-                    .context = &diff,
-                    .get_id = DiffContext.getId,
+            var callbacks = NodeMapCallbacks{ .model = self };
+            const adapter = RawCompressedAdapter{ .owner = self, .enabled = self.enabled };
+            try self.model.spliceNodeFrom(
+                parent,
+                index,
+                delete_count,
+                raw_children,
+                adapter,
+                .{
+                    .diff_depth = diff_depth,
+                    .on_did_create_node = NodeMapCallbacks.create,
+                    .on_did_delete_node = NodeMapCallbacks.delete,
+                    .callback_context = &callbacks,
                 },
-                .diff_depth = diff_depth,
-                .on_did_create_node = NodeMapCallbacks.create,
-                .on_did_delete_node = NodeMapCallbacks.delete,
-                .callback_context = &callbacks,
-            });
-            inserted.clearRetainingCapacity();
-            self.refreshNodeMap();
-        }
-
-        fn refreshNodeMap(self: *CompressedObjectTreeModel(T)) void {
-            self.nodes.clearRetainingCapacity();
-            for (self.model.model.root.children.items) |node| self.mapNode(node);
-        }
-
-        fn modelNodeToCompressedElement(self: *CompressedObjectTreeModel(T), node: *Model.Node) !Compressed {
-            var children = std.array_list.Managed(Compressed).init(self.allocator);
-            errdefer {
-                for (children.items) |child| freeCompressed(T, self.allocator, child);
-                children.deinit();
-            }
-            for (node.children.items) |child| {
-                try children.append(try self.modelNodeToCompressedElement(child));
-            }
-            return .{
-                .element = node.element orelse return error.TreeNotFound,
-                .children = try children.toOwnedSlice(),
-                .collapsible = node.collapsible,
-                .collapsed = node.collapsed,
-                .incompressible = if (node.element) |value| value.incompressible else false,
-            };
-        }
-
-        fn modelNodeToModelElement(self: *CompressedObjectTreeModel(T), node: *Model.Node) !ModelElement {
-            var children = std.array_list.Managed(ModelElement).init(self.allocator);
-            errdefer {
-                for (children.items) |child| self.freeModelElement(child);
-                children.deinit();
-            }
-            for (node.children.items) |child| {
-                try children.append(try self.modelNodeToModelElement(child));
-            }
-            return .{
-                .element = node.element orelse return error.TreeNotFound,
-                .children = try children.toOwnedSlice(),
-                .collapsible = node.collapsible,
-                .collapsed = node.collapsed,
-            };
-        }
-
-        fn cloneDecompressed(self: *CompressedObjectTreeModel(T), element: CompressedTreeElement(T)) !CompressedTreeElement(T) {
-            var children = std.array_list.Managed(CompressedTreeElement(T)).init(self.allocator);
-            errdefer {
-                for (children.items) |child| freeDecompressed(T, self.allocator, child);
-                children.deinit();
-            }
-            for (element.children) |child| try children.append(try self.cloneDecompressed(child));
-            return .{
-                .element = element.element,
-                .children = try children.toOwnedSlice(),
-                .collapsible = element.collapsible,
-                .collapsed = element.collapsed,
-                .incompressible = element.incompressible,
-            };
-        }
-
-        fn spliceDecompressed(
-            self: *CompressedObjectTreeModel(T),
-            source: CompressedTreeElement(T),
-            element: T,
-            children: []const CompressedTreeElement(T),
-        ) !CompressedTreeElement(T) {
-            var out = std.array_list.Managed(CompressedTreeElement(T)).init(self.allocator);
-            errdefer {
-                for (out.items) |child| freeDecompressed(T, self.allocator, child);
-                out.deinit();
-            }
-            if (source.element == element) {
-                for (children) |child| try out.append(try self.cloneDecompressed(child));
-            } else {
-                for (source.children) |child| {
-                    try out.append(try self.spliceDecompressed(child, element, children));
-                }
-            }
-            return .{
-                .element = source.element,
-                .children = try out.toOwnedSlice(),
-                .collapsible = source.collapsible,
-                .collapsed = source.collapsed,
-                .incompressible = source.incompressible,
-            };
-        }
-
-        /// The compressed element tree built from model nodes borrows the
-        /// model-owned `elements` slices. Only its own children arrays are
-        /// owned, so it must not go through `freeCompressed`.
-        fn freeModelDerivedCompressed(self: *CompressedObjectTreeModel(T), element: Compressed) void {
-            for (element.children) |child| self.freeModelDerivedCompressed(child);
-            self.allocator.free(element.children);
-        }
-
-        fn applyRawCollapse(self: *CompressedObjectTreeModel(T), element: *CompressedTreeElement(T)) void {
-            if (self.raw_nodes.get(element.element)) |raw| element.collapsed = raw.collapsed;
-            const mutable: [*]CompressedTreeElement(T) = @constCast(element.children.ptr);
-            for (0..element.children.len) |index| self.applyRawCollapse(&mutable[index]);
+                false,
+            );
         }
 
         fn replaceRawChildren(
-            self: *CompressedObjectTreeModel(T),
+            self: *Self,
             parent: ?*RawNode,
             children: []const CompressedTreeElement(T),
         ) !void {
-            var new_children = std.array_list.Managed(*RawNode).init(self.allocator);
-            errdefer {
-                for (new_children.items) |child| self.destroyRawSubtree(child);
-                new_children.deinit();
+            const target = if (parent) |value| &value.children else &self.root_children;
+
+            // Fast path when replacing with no children: just destroy old ones.
+            if (children.len == 0) {
+                for (target.items) |old| self.destroyRawSubtree(old);
+                target.clearRetainingCapacity();
+                return;
             }
+
+            // Build new raw nodes before destroying old ones so collapse and
+            // collapsible state can be preserved from `self.raw_nodes`.
+            self.raw_scratch.clearRetainingCapacity();
+            try self.raw_scratch.ensureTotalCapacity(self.allocator, children.len);
+            errdefer {
+                for (self.raw_scratch.items) |child| self.destroyRawSubtree(child);
+                self.raw_scratch.clearRetainingCapacity();
+            }
+
             for (children) |child| {
-                const raw = try self.buildRaw(child, true);
+                const raw = try self.buildRaw(child, parent, true);
                 try self.registerRaw(raw);
-                try new_children.append(raw);
+                self.raw_scratch.appendAssumeCapacity(raw);
             }
 
-            if (parent) |value| {
-                for (value.children.items) |old| self.destroyRawSubtree(old);
-                value.children.deinit();
-                value.children = new_children;
+            for (target.items) |old| self.destroyRawSubtree(old);
+
+            if (target.capacity < self.raw_scratch.items.len) {
+                self.recycleRawChildren(target);
+                target.* = try self.allocRawChildren(self.raw_scratch.items.len);
             } else {
-                for (self.root_children.items) |old| self.destroyRawSubtree(old);
-                self.root_children.deinit();
-                self.root_children = new_children;
+                target.clearRetainingCapacity();
             }
+            target.appendSliceAssumeCapacity(self.raw_scratch.items);
+            self.raw_scratch.clearRetainingCapacity();
         }
 
-        fn rebuild(self: *CompressedObjectTreeModel(T)) !void {
-            self.model.deinit();
-            self.model = try Model.init(self.allocator, self.user, false);
-            self.nodes.clearRetainingCapacity();
-            self.freeRetained();
-
-            const retained_before = self.retained.items.len;
-            errdefer {
-                while (self.retained.items.len > retained_before) {
-                    const retained = self.retained.pop().?;
-                    freeCompressed(T, self.allocator, retained);
-                }
-            }
-
-            var elements = std.array_list.Managed(ModelElement).init(self.allocator);
-            defer elements.deinit();
-            for (self.root_children.items) |raw_node| {
-                const raw_element = try self.fromRawNode(raw_node);
-                defer freeDecompressed(T, self.allocator, raw_element);
-                const compressed = if (self.enabled)
-                    try compress(T, self.allocator, raw_element)
-                else
-                    try noCompress(T, self.allocator, raw_element);
-                try self.retained.append(compressed);
-                try elements.append(try self.toModelElement(compressed));
-            }
-            defer {
-                for (elements.items) |element| self.freeModelElement(element);
-            }
-            try self.model.setChildren(null, elements.items);
-            if (self.filter != null) {
-                try self.model.setFilter(.{
-                    .context = @ptrCast(self),
-                    .filter = filterNode,
-                });
-            }
-            for (self.model.model.root.children.items) |node| self.mapNode(node);
-        }
-
-        fn fromRawNode(self: *CompressedObjectTreeModel(T), node: *RawNode) !CompressedTreeElement(T) {
-            var children = std.array_list.Managed(CompressedTreeElement(T)).init(self.allocator);
-            errdefer {
-                for (children.items) |child| freeDecompressed(T, self.allocator, child);
-                children.deinit();
-            }
-            for (node.children.items) |child| {
-                try children.append(try self.fromRawNode(child));
-            }
-            return .{
-                .element = node.element,
-                .children = try children.toOwnedSlice(),
-                .collapsible = node.collapsible,
-                .collapsed = node.collapsed,
-                .incompressible = node.incompressible,
+        fn rebuild(self: *Self) !void {
+            var callbacks = NodeMapCallbacks{ .model = self };
+            const direct = RawCompressedDirectAdapter{
+                .inner = .{ .owner = self, .enabled = self.enabled },
             };
-        }
-
-        fn toModelElement(self: *CompressedObjectTreeModel(T), element: Compressed) !ModelElement {
-            var children = std.array_list.Managed(ModelElement).init(self.allocator);
-            errdefer {
-                for (children.items) |child| self.freeModelElement(child);
-                children.deinit();
-            }
-            for (element.children) |child| try children.append(try self.toModelElement(child));
-            return .{
-                .element = element.element,
-                .children = try children.toOwnedSlice(),
-                .collapsible = element.collapsible,
-                .collapsed = element.collapsed,
-            };
-        }
-
-        fn freeModelElement(self: *CompressedObjectTreeModel(T), element: ModelElement) void {
-            for (element.children) |child| self.freeModelElement(child);
-            self.allocator.free(element.children);
-        }
-
-        fn mapNode(self: *CompressedObjectTreeModel(T), node: *Model.Node) void {
-            if (node.element) |compressed_node| {
-                for (compressed_node.elements) |element| self.nodes.put(element, compressed_node) catch {};
-            }
-            for (node.children.items) |child| self.mapNode(child);
+            // Replace all root children directly: old model nodes, child arrays,
+            // and element slices are recycled through their pools before the new
+            // tree is populated.
+            try self.model.spliceNodeFrom(
+                self.model.model.root,
+                0,
+                std.math.maxInt(usize),
+                self.root_children.items,
+                direct,
+                .{
+                    .on_did_create_node = NodeMapCallbacks.create,
+                    .on_did_delete_node = NodeMapCallbacks.delete,
+                    .callback_context = &callbacks,
+                },
+                false,
+            );
         }
 
         fn filterNode(context: *anyopaque, node: ?CompressedNode, parent_visibility: tree.TreeVisibility) tree.TreeVisibility {
-            const self: *CompressedObjectTreeModel(T) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             const value = node orelse return .visible;
             const filter = self.filter orelse return .visible;
             if (value.elements.len == 0) return .visible;
@@ -685,7 +697,7 @@ pub fn CompressedObjectTreeModel(comptime T: type) type {
             return filter.filter(filter.context, value.elements[value.elements.len - 1], visibility);
         }
 
-        pub fn setFilter(self: *CompressedObjectTreeModel(T), filter: ?tree.TreeFilter(T)) !void {
+        pub fn setFilter(self: *Self, filter: ?tree.TreeFilter(T)) !void {
             self.filter = filter;
             if (filter == null) {
                 try self.model.setFilter(null);
@@ -697,71 +709,71 @@ pub fn CompressedObjectTreeModel(comptime T: type) type {
             }
         }
 
-        pub fn refilter(self: *CompressedObjectTreeModel(T)) !void {
+        pub fn refilter(self: *Self) !void {
             try self.model.refilter();
         }
 
-        pub fn has(self: *CompressedObjectTreeModel(T), element: ?T) bool {
+        pub fn has(self: *Self, element: ?T) bool {
             if (element == null) return true;
             return self.nodes.contains(element.?);
         }
 
-        fn compressedNode(self: *CompressedObjectTreeModel(T), element: ?T) !CompressedNode {
+        fn compressedNode(self: *Self, element: ?T) !CompressedNode {
             if (element == null) return error.TreeNotFound;
             return self.nodes.get(element.?) orelse error.TreeNotFound;
         }
 
-        pub fn getNode(self: *CompressedObjectTreeModel(T), element: ?T) !*Model.Node {
+        pub fn getNode(self: *Self, element: ?T) !*Model.Node {
             if (element == null) return self.model.model.root;
             return self.model.getNode(try self.compressedNode(element));
         }
 
         /// Alias matching upstream `getCompressedTreeNode`.
-        pub fn getCompressedTreeNode(self: *CompressedObjectTreeModel(T), element: ?T) !*Model.Node {
+        pub fn getCompressedTreeNode(self: *Self, element: ?T) !*Model.Node {
             return self.getNode(element);
         }
 
-        pub fn getListIndex(self: *CompressedObjectTreeModel(T), element: ?T) !?usize {
+        pub fn getListIndex(self: *Self, element: ?T) !?usize {
             return self.model.getListIndex(try self.compressedNode(element));
         }
 
-        pub fn getListRenderCount(self: *CompressedObjectTreeModel(T), element: ?T) !usize {
+        pub fn getListRenderCount(self: *Self, element: ?T) !usize {
             return self.model.getListRenderCount(try self.compressedNode(element));
         }
 
-        pub fn isCollapsed(self: *CompressedObjectTreeModel(T), element: ?T) bool {
+        pub fn isCollapsed(self: *Self, element: ?T) bool {
             const compressed_node = self.compressedNode(element) catch return false;
             return self.model.isCollapsed(compressed_node);
         }
 
-        pub fn setCollapsed(self: *CompressedObjectTreeModel(T), element: ?T, collapsed: bool, recursive: bool) !bool {
+        pub fn setCollapsed(self: *Self, element: ?T, collapsed: bool, recursive: bool) !bool {
             return self.model.setCollapsed(try self.compressedNode(element), collapsed, recursive);
         }
 
         /// Model-agnostic collapse entry point used by `AbstractTreeForModel`.
         /// The element here is the compressed node's element, not a raw `T`.
-        pub fn setCollapsedElement(self: *CompressedObjectTreeModel(T), element: ?CompressedNode, collapsed: bool, recursive: bool) !bool {
+        pub fn setCollapsedElement(self: *Self, element: ?CompressedNode, collapsed: bool, recursive: bool) !bool {
             return self.model.setCollapsed(element, collapsed, recursive);
         }
 
-        pub fn isCollapsible(self: *CompressedObjectTreeModel(T), element: ?T) bool {
+        pub fn isCollapsible(self: *Self, element: ?T) bool {
             const compressed_node = self.compressedNode(element) catch return false;
             return self.model.isCollapsible(compressed_node);
         }
 
-        pub fn setCollapsible(self: *CompressedObjectTreeModel(T), element: ?T, collapsible: bool) !bool {
+        pub fn setCollapsible(self: *Self, element: ?T, collapsible: bool) !bool {
             return self.model.setCollapsible(try self.compressedNode(element), collapsible);
         }
 
-        pub fn collectRendered(self: *CompressedObjectTreeModel(T), out: *std.array_list.Managed(*Model.Node)) !void {
+        pub fn collectRendered(self: *Self, out: *std.array_list.Managed(*Model.Node)) !void {
             try self.model.collectRendered(out);
         }
 
-        pub fn isCompressionEnabled(self: *const CompressedObjectTreeModel(T)) bool {
+        pub fn isCompressionEnabled(self: *const Self) bool {
             return self.enabled;
         }
 
-        pub fn setCompressionEnabled(self: *CompressedObjectTreeModel(T), enabled: bool) !void {
+        pub fn setCompressionEnabled(self: *Self, enabled: bool) !void {
             if (self.enabled == enabled) return;
             self.captureCollapseState();
             self.enabled = enabled;

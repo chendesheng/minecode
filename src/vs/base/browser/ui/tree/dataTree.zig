@@ -5,6 +5,10 @@
 // `asyncDataTree.zig` and is used by the Explorer; this adapter remains the
 // terminal `DataTree` for synchronous callers. The rendered view is the same
 // `ObjectTree`/`AbstractTree` path as the object tree.
+//
+// Allocation optimization: `setInput` populates the underlying `ObjectTreeModel`
+// directly through a comptime `DataSourceAdapter` instead of allocating an
+// intermediate tree of `ObjectTreeElement` slices.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -13,7 +17,6 @@ const abstract_tree = @import("./abstractTree.zig");
 
 pub fn DataTree(comptime T: type) type {
     const Tree = object_tree.ObjectTree(T);
-    const Element = object_tree.ObjectTreeElement(T);
 
     return struct {
         pub const Node = Tree.Model.Node;
@@ -23,6 +26,31 @@ pub fn DataTree(comptime T: type) type {
             context: *anyopaque,
             get_children: *const fn (context: *anyopaque, element: T) []const T,
             has_children: ?*const fn (context: *anyopaque, element: T) bool = null,
+        };
+
+        const DataSourceAdapter = struct {
+            data_source: DataSource,
+            model: *Tree.Model,
+
+            pub fn getElement(_: DataSourceAdapter, item: T) ?T {
+                return item;
+            }
+
+            pub fn getChildren(self: DataSourceAdapter, item: T) []const T {
+                return self.data_source.get_children(self.data_source.context, item);
+            }
+
+            pub fn isCollapsible(self: DataSourceAdapter, item: T, child_count: usize) bool {
+                if (self.data_source.has_children) |check| {
+                    return check(self.data_source.context, item) or child_count > 0;
+                }
+                return child_count > 0;
+            }
+
+            pub fn isCollapsed(self: DataSourceAdapter, item: T) ?bool {
+                if (self.model.nodes.get(item)) |old| return old.collapsed;
+                return self.model.collapse_by_default;
+            }
         };
 
         allocator: std.mem.Allocator,
@@ -56,12 +84,21 @@ pub fn DataTree(comptime T: type) type {
         pub fn setInput(self: *DataTree(T), input: ?T) !void {
             self.input = input;
             if (input) |element| {
-                const elements = try self.buildElements(element);
-                defer {
-                    self.freeElements(elements);
-                    self.allocator.free(elements);
-                }
-                try self.tree.setChildren(null, elements);
+                const children = self.data_source.get_children(self.data_source.context, element);
+                const adapter = DataSourceAdapter{
+                    .data_source = self.data_source,
+                    .model = self.tree.model,
+                };
+                try self.tree.model.spliceNodeFrom(
+                    self.tree.model.model.root,
+                    0,
+                    std.math.maxInt(usize),
+                    children,
+                    adapter,
+                    .{},
+                    true,
+                );
+                try self.tree.view.refresh();
             } else {
                 try self.tree.setChildren(null, &.{});
             }
@@ -73,37 +110,6 @@ pub fn DataTree(comptime T: type) type {
 
         pub fn updateChildren(self: *DataTree(T)) !void {
             try self.setInput(self.input);
-        }
-
-        fn buildElements(self: *DataTree(T), element: T) ![]Element {
-            const children = self.data_source.get_children(self.data_source.context, element);
-            var list = std.array_list.Managed(Element).init(self.allocator);
-            errdefer {
-                for (list.items) |child| self.freeElement(child);
-                list.deinit();
-            }
-            for (children) |child| {
-                const nested = try self.buildElements(child);
-                const has_children = if (self.data_source.has_children) |check|
-                    check(self.data_source.context, child)
-                else
-                    nested.len > 0;
-                try list.append(.{
-                    .element = child,
-                    .children = nested,
-                    .collapsible = has_children,
-                });
-            }
-            return list.toOwnedSlice();
-        }
-
-        fn freeElement(self: *DataTree(T), element: Element) void {
-            self.freeElements(element.children);
-            self.allocator.free(element.children);
-        }
-
-        fn freeElements(self: *DataTree(T), elements: []const Element) void {
-            for (elements) |element| self.freeElement(element);
         }
 
         pub fn count(self: *DataTree(T)) usize {

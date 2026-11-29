@@ -32,8 +32,10 @@ fn CompressibleStickyScrollDelegate(comptime T: type) type {
     return struct {
         allocator: std.mem.Allocator,
         model: *Model,
-        synthesized_nodes: std.array_list.Managed(*Node),
-        synthesized_elements: std.array_list.Managed([]const T),
+        /// Reusable node and element buffer for the single compressed overflow
+        /// row that `constrain` can synthesize, avoiding per-frame allocations.
+        synthesized_node: Node = undefined,
+        synthesized_elements: std.ArrayList(T) = .empty,
 
         const Self = @This();
 
@@ -41,15 +43,11 @@ fn CompressibleStickyScrollDelegate(comptime T: type) type {
             return .{
                 .allocator = allocator,
                 .model = model,
-                .synthesized_nodes = std.array_list.Managed(*Node).init(allocator),
-                .synthesized_elements = std.array_list.Managed([]const T).init(allocator),
             };
         }
 
         fn deinit(self: *Self) void {
-            self.resetNodes();
-            self.synthesized_nodes.deinit();
-            self.synthesized_elements.deinit();
+            self.synthesized_elements.deinit(self.allocator);
         }
 
         fn interface(self: *Self) Delegate {
@@ -62,17 +60,7 @@ fn CompressibleStickyScrollDelegate(comptime T: type) type {
 
         fn reset(context: *anyopaque) void {
             const self: *Self = @ptrCast(@alignCast(context));
-            self.resetNodes();
-        }
-
-        fn resetNodes(self: *Self) void {
-            for (self.synthesized_elements.items) |elements| self.allocator.free(elements);
             self.synthesized_elements.clearRetainingCapacity();
-            for (self.synthesized_nodes.items) |node| {
-                node.children.deinit();
-                self.allocator.destroy(node);
-            }
-            self.synthesized_nodes.clearRetainingCapacity();
         }
 
         fn constrain(
@@ -110,43 +98,31 @@ fn CompressibleStickyScrollDelegate(comptime T: type) type {
             const first = sticky_nodes[0];
             if (!self.model.isCompressionEnabled()) return first;
 
-            var elements: std.array_list.Managed(T) = .init(self.allocator);
+            self.synthesized_elements.clearRetainingCapacity();
             for (sticky_nodes, 0..) |sticky, index| {
                 const compressed = sticky.node.element orelse continue;
                 if (compressed.elements.len == 0) continue;
                 // An incompressible element cannot merge with its parent, so
                 // the compressed chain stops before it (after the first row).
                 if (index != 0 and compressed.incompressible) break;
-                try elements.appendSlice(compressed.elements);
+                try self.synthesized_elements.appendSlice(self.allocator, compressed.elements);
             }
 
-            if (elements.items.len < 2) {
-                elements.deinit();
+            if (self.synthesized_elements.items.len < 2) {
+                self.synthesized_elements.clearRetainingCapacity();
                 return first;
             }
 
-            const owned_elements = try elements.toOwnedSlice();
-            self.synthesized_elements.append(owned_elements) catch |err| {
-                self.allocator.free(owned_elements);
-                return err;
-            };
-
-            const node = try self.allocator.create(Node);
-            node.* = .{
-                .element = CompressedNode{ .elements = owned_elements, .incompressible = false },
+            self.synthesized_node = .{
+                .element = CompressedNode{ .elements = self.synthesized_elements.items, .incompressible = false },
                 .parent = first.node.parent,
-                .children = std.array_list.Managed(*Node).init(self.allocator),
+                .children = .empty,
                 .depth = first.node.depth,
                 .collapsible = first.node.collapsible,
                 .collapsed = first.node.collapsed,
                 .render_node_count = first.node.render_node_count,
                 .visibility = first.node.visibility,
                 .visible = first.node.visible,
-            };
-            self.synthesized_nodes.append(node) catch |err| {
-                node.children.deinit();
-                self.allocator.destroy(node);
-                return err;
             };
 
             const last = sticky_nodes[sticky_nodes.len - 1];
@@ -157,7 +133,7 @@ fn CompressibleStickyScrollDelegate(comptime T: type) type {
             }
 
             return .{
-                .node = node,
+                .node = &self.synthesized_node,
                 .start_index = first.start_index,
                 .end_index = last.end_index,
                 .height = first.height,
