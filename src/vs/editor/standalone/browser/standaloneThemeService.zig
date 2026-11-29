@@ -2,24 +2,21 @@
 //!
 //! The primary path goes through the ported workbench theme service
 //! (`initFromThemeService`): `ColorThemeData` loads `dark_plus.json` and its
-//! `dark_vs.json` include through a bundled-assets resource reader, and its
-//! token colors are converted into the editor `TokenTheme`. The legacy
-//! `init` below remains as a fallback loader; it reads the rules from the
-//! upstream checkout's
-//! `theme-defaults/themes/dark_plus.json` and its `dark_vs.json` include. They
-//! are resolved by the editor's `TokenTheme` (the VS Code tokenization port),
-//! which keeps the scope inheritance, font styles and color map. The TUI paints
-//! token colors through `TokenizationRegistry`'s color map.
-//!
-//! VS Code's theme files are JSONC; they are sanitized before parsing. Scope
-//! selectors that combine a parent scope and a target (`a b`) or exclude a
-//! scope (`a - b`) are reduced to their target scope because the ported trie
-//! matches one scope at a time.
+//! `dark_vs.json` include through a bundled-assets resource reader, publishes
+//! the token color map to `TokenizationRegistry`, and installs the raw
+//! TextMate theme + frozen color map into `vscode_textmate` via
+//! `textMateTokenizer.setTheme` (mirroring upstream
+//! `TextMateTokenizationFeature._updateTheme` and `TMGrammarFactory.setTheme`)
+//! so `grammar.tokenizeLine2` resolves full parent-scope selectors (`a b`)
+//! directly into encoded token metadata. The legacy `init` below remains as a
+//! fallback loader from `theme-defaults/themes/dark_plus.json`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const assets = @import("vscode-syntax");
+const tm_theme = @import("vscode_textmate").theme;
 const tokenization = @import("../../common/languages/supports/tokenization.zig");
+const textMateTokenizer = @import("../../common/model/tokens/textMateTokenizer.zig");
 const TokenTheme = tokenization.TokenTheme;
 const ITokenThemeRule = tokenization.ITokenThemeRule;
 const stripJsonc = @import("../../../platform/configuration/common/configurationModels.zig").stripJsonc;
@@ -42,14 +39,15 @@ pub const SyntaxTheme = struct {
         const scratch = arena.allocator();
 
         var rules = std.array_list.Managed(ITokenThemeRule).init(scratch);
+        var tm_settings = std.array_list.Managed(tm_theme.RawThemeSetting).init(scratch);
         var colors: std.json.ObjectMap = .empty;
-        try appendTheme(scratch, "dark_plus.json", &rules, &colors, 0);
+        try appendTheme(scratch, "dark_plus.json", &rules, &tm_settings, &colors, 0);
 
         const foreground = colorString(colors, "editor.foreground") orelse "#D4D4D4";
         const background = colorString(colors, "editor.background") orelse "#1E1E1E";
         try rules.append(.{ .token = "", .foreground = foreground, .background = background });
 
-        try self.installTheme(allocator, rules.items);
+        try self.installTheme(allocator, scratch, rules.items, &tm_settings);
     }
 
     /// Builds the token theme from the ported color-theme data instead of the
@@ -62,8 +60,11 @@ pub const SyntaxTheme = struct {
         const scratch = arena.allocator();
 
         var rules = std.array_list.Managed(ITokenThemeRule).init(scratch);
+        var tm_settings = std.array_list.Managed(tm_theme.RawThemeSetting).init(scratch);
         for (theme_data.getTokenColors()) |token_color| {
             const settings = token_color.settings;
+            const norm_fg = try normalizeHex6(scratch, settings.foreground);
+            const norm_bg = try normalizeHex6(scratch, settings.background);
             if (token_color.scope) |scopes| {
                 if (scopes.len == 0) {
                     try rules.append(.{
@@ -71,6 +72,14 @@ pub const SyntaxTheme = struct {
                         .foreground = settings.foreground,
                         .background = settings.background,
                         .fontStyle = settings.font_style,
+                    });
+                    try tm_settings.append(.{
+                        .scope = null,
+                        .settings = .{
+                            .foreground = norm_fg,
+                            .background = norm_bg,
+                            .font_style = settings.font_style,
+                        },
                     });
                     continue;
                 }
@@ -82,12 +91,28 @@ pub const SyntaxTheme = struct {
                         .fontStyle = settings.font_style,
                     });
                 }
+                try tm_settings.append(.{
+                    .scope = .{ .list = scopes },
+                    .settings = .{
+                        .foreground = norm_fg,
+                        .background = norm_bg,
+                        .font_style = settings.font_style,
+                    },
+                });
             } else {
                 try rules.append(.{
                     .token = "",
                     .foreground = settings.foreground,
                     .background = settings.background,
                     .fontStyle = settings.font_style,
+                });
+                try tm_settings.append(.{
+                    .scope = null,
+                    .settings = .{
+                        .foreground = norm_fg,
+                        .background = norm_bg,
+                        .font_style = settings.font_style,
+                    },
                 });
             }
         }
@@ -109,8 +134,7 @@ pub const SyntaxTheme = struct {
                 else => return err,
             };
         }
-        tokenization.setActiveTokenTheme(self.io, &self.theme);
-        TokenizationRegistry.instance.setColorMap(self.theme.getColorMap());
+        try self.publishTheme(scratch, &tm_settings);
     }
 
     /// Loads the built-in Dark+ theme through the ported workbench theme
@@ -157,13 +181,60 @@ pub const SyntaxTheme = struct {
         try self.initFromColorThemeData(allocator, io, service.getActiveTheme());
     }
 
-    fn installTheme(self: *SyntaxTheme, allocator: Allocator, rules: []const ITokenThemeRule) !void {
+    fn installTheme(
+        self: *SyntaxTheme,
+        allocator: Allocator,
+        scratch: Allocator,
+        rules: []const ITokenThemeRule,
+        tm_settings: *std.array_list.Managed(tm_theme.RawThemeSetting),
+    ) !void {
         self.theme = try TokenTheme.createFromRawTokenTheme(allocator, rules, &.{});
+        errdefer self.theme.deinit();
+        try self.publishTheme(scratch, tm_settings);
+    }
+
+    fn publishTheme(
+        self: *SyntaxTheme,
+        scratch: Allocator,
+        tm_settings: *std.array_list.Managed(tm_theme.RawThemeSetting),
+    ) !void {
+        // Ensure every color referenced by TextMate rules is present in the
+        // editor's frozen color map so `vscode_textmate` assigns the exact
+        // same ColorIds that `TokenizationRegistry` paints.
+        for (tm_settings.items) |*setting| {
+            if (setting.settings.foreground) |hex| {
+                _ = self.theme.addTokenColor(hex) catch {
+                    setting.settings.foreground = null;
+                };
+            }
+            if (setting.settings.background) |hex| {
+                _ = self.theme.addTokenColor(hex) catch {
+                    setting.settings.background = null;
+                };
+            }
+        }
+        const colors = self.theme.getColorMap();
+        const color_map_hex = try scratch.alloc([]const u8, colors.len);
+        if (colors.len > 0) color_map_hex[0] = "";
+        for (colors[1..], 1..) |color, i| {
+            color_map_hex[i] = try formatHex6(scratch, color);
+        }
+        const defaults = self.theme._match("");
+        try tm_settings.append(.{
+            .scope = null,
+            .settings = .{
+                .foreground = if (defaults.getForeground() < color_map_hex.len) color_map_hex[defaults.getForeground()] else null,
+                .background = if (defaults.getBackground() < color_map_hex.len) color_map_hex[defaults.getBackground()] else null,
+            },
+        });
+        const raw_theme = tm_theme.RawTheme{ .settings = tm_settings.items };
         tokenization.setActiveTokenTheme(self.io, &self.theme);
-        TokenizationRegistry.instance.setColorMap(self.theme.getColorMap());
+        try textMateTokenizer.setTheme(&raw_theme, color_map_hex);
+        TokenizationRegistry.instance.setColorMap(colors);
     }
 
     pub fn deinit(self: *SyntaxTheme) void {
+        textMateTokenizer.clearTheme();
         tokenization.deinitActiveTokenTheme(self.io, &self.theme);
         TokenizationRegistry.instance.clearColorMap();
         self.theme = undefined;
@@ -200,6 +271,27 @@ const FileThemeReader = struct {
     }
 };
 
+fn formatHex6(allocator: Allocator, color: Color) ![]const u8 {
+    const digits = "0123456789ABCDEF";
+    const result = try allocator.alloc(u8, 7);
+    result[0] = '#';
+    result[1] = digits[color.r >> 4];
+    result[2] = digits[color.r & 0xF];
+    result[3] = digits[color.g >> 4];
+    result[4] = digits[color.g & 0xF];
+    result[5] = digits[color.b >> 4];
+    result[6] = digits[color.b & 0xF];
+    return result;
+}
+
+/// Normalizes `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, or `RRGGBB` to the
+/// 6-digit uppercase `#RRGGBB` format indexed by `TokenTheme`'s color map.
+fn normalizeHex6(allocator: Allocator, raw: ?[]const u8) !?[]const u8 {
+    const value = raw orelse return null;
+    const color = Color.fromHex(value) catch return null;
+    return try formatHex6(allocator, color);
+}
+
 fn colorToHex(allocator: Allocator, color: ?Color) !?[]const u8 {
     const value = color orelse return null;
     return try value.toHexString(allocator);
@@ -215,6 +307,7 @@ fn appendTheme(
     allocator: Allocator,
     name: []const u8,
     rules: *std.array_list.Managed(ITokenThemeRule),
+    tm_settings: *std.array_list.Managed(tm_theme.RawThemeSetting),
     colors: *std.json.ObjectMap,
     depth: usize,
 ) !void {
@@ -227,7 +320,7 @@ fn appendTheme(
 
     if (object.get("include")) |include| {
         if (include == .string) {
-            try appendTheme(allocator, std.fs.path.basename(include.string), rules, colors, depth + 1);
+            try appendTheme(allocator, std.fs.path.basename(include.string), rules, tm_settings, colors, depth + 1);
         }
     }
 
@@ -242,7 +335,7 @@ fn appendTheme(
 
     if (object.get("tokenColors")) |value| {
         if (value == .array) {
-            for (value.array.items) |item| try appendRule(allocator, item, rules);
+            for (value.array.items) |item| try appendRule(allocator, item, rules, tm_settings);
         }
     }
 }
@@ -251,6 +344,7 @@ fn appendRule(
     allocator: Allocator,
     item: std.json.Value,
     rules: *std.array_list.Managed(ITokenThemeRule),
+    tm_settings: *std.array_list.Managed(tm_theme.RawThemeSetting),
 ) !void {
     if (item != .object) return;
     const object = item.object;
@@ -270,6 +364,8 @@ fn appendRule(
     if (settings.get("fontStyle")) |value| {
         if (value == .string) font_style = value.string;
     }
+    const norm_fg = try normalizeHex6(allocator, foreground);
+    const norm_bg = try normalizeHex6(allocator, background);
 
     const scopes_value = object.get("scope") orelse {
         try rules.append(.{
@@ -278,16 +374,46 @@ fn appendRule(
             .background = background,
             .fontStyle = font_style,
         });
+        try tm_settings.append(.{
+            .scope = null,
+            .settings = .{
+                .foreground = norm_fg,
+                .background = norm_bg,
+                .font_style = font_style,
+            },
+        });
         return;
     };
 
     switch (scopes_value) {
-        .string => |scope| try appendScopes(allocator, scope, rules, foreground, background, font_style),
+        .string => |scope| {
+            try appendScopes(allocator, scope, rules, foreground, background, font_style);
+            try tm_settings.append(.{
+                .scope = .{ .single = scope },
+                .settings = .{
+                    .foreground = norm_fg,
+                    .background = norm_bg,
+                    .font_style = font_style,
+                },
+            });
+        },
         .array => |array| {
+            var scope_list = std.array_list.Managed([]const u8).init(allocator);
             for (array.items) |value| {
                 if (value == .string) {
                     try appendScopes(allocator, value.string, rules, foreground, background, font_style);
+                    try scope_list.append(value.string);
                 }
+            }
+            if (scope_list.items.len > 0) {
+                try tm_settings.append(.{
+                    .scope = .{ .list = try scope_list.toOwnedSlice() },
+                    .settings = .{
+                        .foreground = norm_fg,
+                        .background = norm_bg,
+                        .font_style = font_style,
+                    },
+                });
             }
         },
         else => {},
@@ -546,4 +672,53 @@ test "declarative theme-defaults loads a token theme" {
     try syntax.initFromThemeFiles(allocator, std.testing.io, theme.root, theme.path, theme.ui_theme);
     defer syntax.deinit();
     try std.testing.expect(TokenizationRegistry.instance.getColorMap() != null);
+}
+
+test "syntax theme: tokenizeLine2 resolves parent-scope selectors" {
+    if (assets.dataForScope("source.cpp") == null or assets.dataForScope("source.js") == null) return error.SkipZigTest;
+    var theme: SyntaxTheme = undefined;
+    try theme.initFromThemeService(std.testing.allocator, std.testing.io);
+    defer theme.deinit();
+
+    // Dark+ defines `source.cpp keyword.operator.new` -> #C586C0 (purple),
+    // while `keyword.operator.new` without `source.cpp` is #569CD6 (blue).
+    const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
+    {
+        var cpp = try TestModel.init(std.testing.allocator, "int* p = new int;", "cpp");
+        defer cpp.deinit();
+        cpp.model.forceTokenization(1);
+        var tokens = try cpp.model.tokenization().getLineTokens(1);
+        defer tokens.deinit();
+
+        var saw_new = false;
+        for (0..tokens.getCount()) |i| {
+            if (std.mem.eql(u8, tokens.getTokenText(i), "new")) {
+                saw_new = true;
+                const color = theme.theme.getColorMap()[tokens.getForeground(i)];
+                try std.testing.expectEqual(@as(u8, 0xC5), color.r);
+                try std.testing.expectEqual(@as(u8, 0x86), color.g);
+                try std.testing.expectEqual(@as(u8, 0xC0), color.b);
+            }
+        }
+        try std.testing.expect(saw_new);
+    }
+    {
+        var js = try TestModel.init(std.testing.allocator, "const x = new Foo();", "javascript");
+        defer js.deinit();
+        js.model.forceTokenization(1);
+        var tokens = try js.model.tokenization().getLineTokens(1);
+        defer tokens.deinit();
+
+        var saw_new = false;
+        for (0..tokens.getCount()) |i| {
+            if (std.mem.eql(u8, tokens.getTokenText(i), "new")) {
+                saw_new = true;
+                const color = theme.theme.getColorMap()[tokens.getForeground(i)];
+                try std.testing.expectEqual(@as(u8, 0x56), color.r);
+                try std.testing.expectEqual(@as(u8, 0x9C), color.g);
+                try std.testing.expectEqual(@as(u8, 0xD6), color.b);
+            }
+        }
+        try std.testing.expect(saw_new);
+    }
 }

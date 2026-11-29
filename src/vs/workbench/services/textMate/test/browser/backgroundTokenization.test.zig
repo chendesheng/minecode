@@ -57,3 +57,52 @@ test "threaded textmate tokenizer: initial tokens and edits reach the renderer" 
     try std.testing.expect(try hasCommentToken(ctx.model, 1));
     try std.testing.expect(try hasCommentToken(ctx.model, 3));
 }
+
+test "threaded textmate tokenizer: worker applies host theme via tokenizeLine2" {
+    const SyntaxTheme = @import("../../../../../editor/standalone/browser/standaloneThemeService.zig").SyntaxTheme;
+    const allocator = std.testing.allocator;
+    var theme: SyntaxTheme = undefined;
+    try theme.init(allocator, std.testing.io);
+    defer theme.deinit();
+
+    textMateTokenizer.ensureTokenizer(std.testing.io, "zig");
+
+    var factory = try Factory.init(allocator);
+    defer factory.deinit();
+    var window = @import("../../../../../base/common/windowDispatch.zig").Queue{ .io = std.testing.io };
+    factory.attachWindow(&window);
+    TokenizationRegistry.instance.setBackgroundTokenizerFactory(factory.interface());
+    defer TokenizationRegistry.instance.setBackgroundTokenizerFactory(null);
+
+    var ctx = try TestModel.init(allocator, "const x = 1; // hi\n", "zig");
+    defer ctx.deinit();
+    const view = try ctx.model.onBeforeAttached();
+    defer {
+        ctx.model.onBeforeDetached(view) catch {};
+        ctx.allocator.destroy(view);
+    }
+
+    try waitForWorker(factory, &window);
+    var tokens = try ctx.model.tokenization().getLineTokens(1);
+    defer tokens.deinit();
+
+    var saw_const = false;
+    var saw_comment = false;
+    for (0..tokens.getCount()) |i| {
+        const text = tokens.getTokenText(i);
+        const color = theme.theme.getColorMap()[tokens.getForeground(i)];
+        if (std.mem.eql(u8, text, "const")) {
+            saw_const = true;
+            try std.testing.expectEqual(@as(u8, 0x56), color.r);
+            try std.testing.expectEqual(@as(u8, 0x9C), color.g);
+            try std.testing.expectEqual(@as(u8, 0xD6), color.b);
+        } else if (std.mem.indexOf(u8, text, "// hi") != null) {
+            saw_comment = true;
+            try std.testing.expectEqual(@as(u8, 0x6A), color.r);
+            try std.testing.expectEqual(@as(u8, 0x99), color.g);
+            try std.testing.expectEqual(@as(u8, 0x55), color.b);
+        }
+    }
+    try std.testing.expect(saw_const);
+    try std.testing.expect(saw_comment);
+}

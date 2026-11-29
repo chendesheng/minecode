@@ -55,13 +55,15 @@ pub fn tokenizeString(
     }
 
     const start_time = if (time_limit != 0) nowMillis(io) else 0;
+    var step: u32 = 0;
     var capture_buf = onigLib.CaptureBuffer{};
     defer capture_buf.deinit(g.onig.allocator);
 
     while (true) {
-        if (time_limit != 0 and nowMillis(io) - start_time > time_limit) {
+        if (time_limit != 0 and (step & 15) == 15 and nowMillis(io) - start_time > time_limit) {
             return .{ .stack = stack, .stopped_early = true };
         }
+        step +%= 1;
 
         const maybe_result = try matchRuleOrInjections(g, line_text, is_first_line, line_pos, stack, anchor_position, &capture_buf);
         if (maybe_result == null) {
@@ -184,6 +186,7 @@ pub fn tokenizeString(
                         name_scopes_list,
                         name_scopes_list,
                     );
+                    stack.has_begin_while = true;
                     try handleCaptures(g, io, line_text, is_first_line, stack, token_handler, pushed_rule.begin_captures, capture_indices);
                     token_handler.handle(stack.content_name_scopes_list, capture_indices[0].end);
                     anchor_position = capture_indices[0].end;
@@ -239,6 +242,15 @@ fn checkWhileConditions(
     var line_pos = line_pos_arg;
     var is_first_line = is_first_line_arg;
     var anchor_position: ?usize = if (stack.begin_rule_captured_eol) 0 else null;
+
+    if (!stack.has_begin_while) {
+        return .{
+            .stack = stack,
+            .line_pos = line_pos,
+            .anchor_position = anchor_position,
+            .is_first_line = is_first_line,
+        };
+    }
 
     var inline_while_rules: [8]WhileRuleEntry = undefined;
     var inline_count: usize = 0;

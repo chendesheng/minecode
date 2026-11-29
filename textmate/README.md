@@ -61,11 +61,20 @@ stack-instance ids.
 The upstream `benchmark/` corpora are also copied into `textmate/benchmark/`
 and wired to a `bench` step (and `bench-textmate` from the repository root)
 that measures wall-clock time, general heap allocations, persistent state
-allocations, and incremental live-editing scenarios:
+allocations, exact tokenization checksums, and incremental live-editing
+scenarios:
 
 ```sh
 cd textmate
-zig build bench -Doptimize=ReleaseFast -- --runs 3
+zig build bench -Doptimize=ReleaseFast -- --runs 3 --no-fonts
+
+# Compare with the committed CI baseline; exits non-zero on a regression or
+# checksum mismatch and writes `zig-out/textmate-bench-regression/report.md`.
+scripts/textmate-bench-regression.sh
+
+# Record a candidate baseline (the committed file is refreshed on CI by the
+# Benchmark baseline workflow).
+scripts/textmate-bench-baseline.sh /tmp/textmate-baseline.jsonl
 ```
 
 The upstream `test-cases/` fixtures are copied unchanged and include the
@@ -110,7 +119,11 @@ deliberate adaptations are:
   Oniguruma engine through the system library. Like `vscode-oniguruma`,
   `OnigScanner` caches per-string regex search results for non-`\G` patterns
   and writes captures into a stack-backed `CaptureBuffer` for the winning
-  expression rather than heap-allocating captures per match.
+  expression rather than heap-allocating captures per match. Each `Grammar`
+  interns compiled patterns in a grammar-scoped `OnigRegexPool` (eliminating
+  ~13× duplicate scanner compilation and sharing per-string caches across all
+  scanners in a grammar) and applies a conservative compile-time required-ASCII
+  bitmask prefilter (`must_all` / `must_any`) before invoking `c.onig_search`.
 - **State ownership & incremental reuse.** The editor passes a document-owned
   allocator for retained state stacks; closing the document releases those
   allocations without destroying its shared grammar. The standalone API retains
@@ -199,16 +212,22 @@ The engine is the editor's TextMate tokenizer. It is wired through
 `src/vs/editor/common/model/tokens/textMateTokenizer.zig`; the old
 `textmate.zig` dependency has been removed.
 
-- The adapter uses the editor's existing Dark+ `TokenTheme`/`TokenMetadata`
-  pipeline directly on the port's native UTF-8 byte offsets without UTF-16
-  conversion.
+- When a host theme is installed (through `SyntaxTheme` /
+  `textMateTokenizer.setTheme`), the adapter routes tokenization through
+  `grammar.tokenizeLine2Incremental` with upstream's default
+  `balancedBracketSelectors: ['*']`, decoding `vscode_textmate`'s encoded
+  `u32` metadata directly into editor `TokenMetadata` on native UTF-8 byte
+  offsets without UTF-16 conversion.
 - One process-wide `Registry` loads grammars from `vscode-syntax` assets plus
   the vendored fallbacks. Markdown fences are prepended to the raw markdown
   grammar before compilation.
 - `TokenizeLine*` results are scratch-owned until the next call; the adapter
   consumes them immediately.
-- The editor's existing `TokenTheme`/`ColorMap` remains authoritative for the
-  terminal palette; the port's own `Theme` is not used by the editor yet.
+- `SyntaxTheme` publishes the frozen `#RRGGBB` color map to
+  `TokenizationRegistry` and installs the full raw TextMate theme (including
+  parent-scope selectors `a b`) into both the renderer `Registry` and the
+  background worker's `WorkerRegistry` via `accept_theme`. Headless tests
+  without an active host theme keep the fallback `tokenizeLine` scope palette.
 
 ### Supported languages and grammar assets
 
@@ -238,16 +257,16 @@ Supported language IDs include `zig`, `json`, `javascript`, `typescript`,
 
 Token colors come from VS Code's Dark+ theme
 (`theme-defaults/themes/dark_plus.json` and its `dark_vs.json` include).
-`TokenTheme` resolves the `tokenColors` rules (foreground and
-bold/italic/underline/strikethrough), and the TUI paints through the theme's
-color map. Markdown inline code and its backticks therefore use Dark+'s string
-color without a separate scope table. Token backgrounds are kept in the token
+`vscode_textmate`'s `Theme` resolves the full `tokenColors` rules — including
+parent-scope selectors (`a b`), foreground, background, and
+bold/italic/underline/strikethrough — directly into `tokenizeLine2` metadata
+using the frozen `#RRGGBB` color map shared with `TokenizationRegistry`, and
+the TUI paints through that color map. Token backgrounds are kept in the token
 metadata, but the terminal view uses the workspace background.
 
-TextMate scopes still provide the standard token types (`comment`, `string`,
-`regexp`) used by bracket and language features. Theme selectors that combine a
-parent scope with a target (`a b`) or exclude a scope (`a - b`) are reduced to
-the target scope; the terminal theme trie matches one scope at a time.
+TextMate scopes also provide the standard token types (`comment`, `string`,
+`regex`) encoded directly into the binary token metadata for bracket and
+language features.
 
 ### Markdown fences and the null tokenizer
 
@@ -265,9 +284,9 @@ The upstream workbench path is ported, not just the synchronous fallback:
 `TextMateWorkerTokenizerController` keeps the renderer state store and pending
 edits, and the worker streams serialized token blocks and state-stack deltas back
 with `std.Io.Queue` (the terminal stand-in for `postMessage`). The renderer
-applies deltas on its main loop and shares the compiled token theme with the
-worker through a read/write lock instead of upstream's serialized `$acceptTheme`
-copy.
+applies deltas on its main loop and forwards host theme snapshots to the worker
+through `accept_theme` (matching upstream `acceptTheme` / `$acceptTheme`),
+which compiles them into the worker's own `vscode_textmate` `Registry`.
 
 TUI startup enables it with `Workbench.enableAsyncTokenization`; tests keep the
 synchronous `DefaultBackgroundTokenizer` unless they opt in. The default

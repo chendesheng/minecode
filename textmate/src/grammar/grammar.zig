@@ -105,6 +105,12 @@ pub const GrammarOptions = struct {
     offset_encoding: onigLib.OffsetEncoding = .utf8,
 };
 
+const ScopeAttrCacheEntry = struct {
+    ptr: usize = 0,
+    len: usize = 0,
+    attrs: basic.BasicScopeAttributes = .{ .language_id = 0, .token_type = 0 },
+};
+
 pub const Grammar = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
@@ -120,9 +126,11 @@ pub const Grammar = struct {
     grammar: *Object,
     injections: ?[]Injection = null,
     basic_scope_attributes_provider: basic.BasicScopeAttributesProvider,
+    scope_attr_cache: [64]ScopeAttrCacheEntry = @splat(.{}),
     token_type_matchers: []TokenTypeMatcher,
     balanced_bracket_selectors: ?*BalancedBracketSelectors,
     onig: onigLib.IOnigLib,
+    regex_pool: onigLib.OnigRegexPool,
     emit_fonts: bool = true,
     offset_encoding: onigLib.OffsetEncoding = .utf8,
     matcher_sets: std.ArrayList(*MatcherSetType) = .empty,
@@ -150,9 +158,11 @@ pub const Grammar = struct {
             .token_type_matchers = &.{},
             .balanced_bracket_selectors = null,
             .onig = options.onig,
+            .regex_pool = onigLib.OnigRegexPool.init(allocator),
             .emit_fonts = options.emit_fonts,
             .offset_encoding = options.offset_encoding,
         };
+        errdefer self.regex_pool.deinit();
         errdefer self.arena.deinit();
         errdefer self.token_arena.deinit();
         errdefer self.line_arena.deinit();
@@ -200,6 +210,7 @@ pub const Grammar = struct {
         for (self.rule_id2desc.items) |maybe_rule| {
             if (maybe_rule) |value| value.dispose();
         }
+        self.regex_pool.deinit();
         for (self.matcher_sets.items) |set| set.deinit();
         self.line_buf.deinit(self.allocator);
         self.tokens_buf.deinit(self.allocator);
@@ -215,6 +226,19 @@ pub const Grammar = struct {
     }
 
     pub fn getMetadataForScope(self: *Grammar, scope: ScopeName) !basic.BasicScopeAttributes {
+        return self.basic_scope_attributes_provider.getBasicScopeAttributes(scope);
+    }
+
+    pub fn getMetadataForScopeCached(self: *Grammar, scope: ScopeName, ephemeral: bool) !basic.BasicScopeAttributes {
+        if (!ephemeral and scope.len > 0) {
+            const ptr = @intFromPtr(scope.ptr);
+            const slot = ((ptr >> 4) ^ (ptr >> 10)) & (self.scope_attr_cache.len - 1);
+            const entry = &self.scope_attr_cache[slot];
+            if (entry.ptr == ptr and entry.len == scope.len) return entry.attrs;
+            const attrs = try self.basic_scope_attributes_provider.getBasicScopeAttributes(scope);
+            entry.* = .{ .ptr = ptr, .len = scope.len, .attrs = attrs };
+            return attrs;
+        }
         return self.basic_scope_attributes_provider.getBasicScopeAttributes(scope);
     }
 
@@ -242,6 +266,7 @@ pub const Grammar = struct {
                 .get_rule = registryGetRule,
             },
             .onig = self.onig,
+            .regex_pool = if (self.onig.isDefaultLib()) &self.regex_pool else null,
         };
     }
 
@@ -807,7 +832,7 @@ pub const AttributedScopeStack = struct {
         token_attributes: u32,
         font_attribute: ?*FontAttribute,
     ) !*AttributedScopeStack {
-        const raw_metadata = try grammar.getMetadataForScope(scope_name);
+        const raw_metadata = try grammar.getMetadataForScopeCached(scope_name, false);
         const result = try allocator.create(AttributedScopeStack);
         result.scope_path = .{ .parent = null, .scope_name = scope_name, .depth = 1 };
         const root_style = try grammar.theme_provider.themeMatch(&result.scope_path);
@@ -962,7 +987,7 @@ pub const AttributedScopeStack = struct {
         scope_name: ScopeName,
         ephemeral_name: bool,
     ) !*AttributedScopeStack {
-        const raw_metadata = try grammar.getMetadataForScope(scope_name);
+        const raw_metadata = try grammar.getMetadataForScopeCached(scope_name, ephemeral_name);
         const result = try allocator.create(AttributedScopeStack);
         result.scope_path = .{
             .parent = &self.scope_path,
@@ -1151,6 +1176,7 @@ fn copyStateStack(
         .content_name_scopes_list = content_scopes,
         .depth = stack.depth,
         .persistent = true,
+        .has_begin_while = stack.has_begin_while,
     };
     return result;
 }
@@ -1166,6 +1192,9 @@ pub const StateStackImpl = struct {
     content_name_scopes_list: ?*AttributedScopeStack,
     depth: usize,
     persistent: bool = false,
+    /// True if this frame or any ancestor may be a `BeginWhileRule`, letting
+    /// `checkWhileConditions` skip the stack walk in O(1) when false.
+    has_begin_while: bool = false,
 
     pub fn create(
         allocator: Allocator,
@@ -1190,6 +1219,7 @@ pub const StateStackImpl = struct {
             .content_name_scopes_list = content_name_scopes_list,
             .depth = if (parent) |node| node.depth + 1 else 1,
             .persistent = false,
+            .has_begin_while = if (parent) |node| node.has_begin_while else false,
         };
         return result;
     }
@@ -1206,6 +1236,7 @@ pub const StateStackImpl = struct {
         .content_name_scopes_list = null,
         .depth = 1,
         .persistent = true,
+        .has_begin_while = false,
     };
 
     pub fn equals(self: *const StateStackImpl, other: *const StateStackImpl) bool {
@@ -1308,8 +1339,8 @@ pub const StateStackImpl = struct {
         content_name_scopes_list: *AttributedScopeStack,
     ) !*StateStackImpl {
         if (self.content_name_scopes_list == content_name_scopes_list) return self;
-        if (self.parent) |parent| {
-            return parent.push(
+        const result = if (self.parent) |parent|
+            try parent.push(
                 allocator,
                 self.rule_id,
                 self.enter_pos,
@@ -1318,14 +1349,18 @@ pub const StateStackImpl = struct {
                 self.end_rule,
                 self.name_scopes_list,
                 content_name_scopes_list,
-            );
-        }
-        return create(allocator, null, self.rule_id, self.enter_pos, self.anchor_pos, self.begin_rule_captured_eol, self.end_rule, self.name_scopes_list, content_name_scopes_list);
+            )
+        else
+            try create(allocator, null, self.rule_id, self.enter_pos, self.anchor_pos, self.begin_rule_captured_eol, self.end_rule, self.name_scopes_list, content_name_scopes_list);
+        result.has_begin_while = self.has_begin_while;
+        return result;
     }
 
     pub fn withEndRule(self: *StateStackImpl, allocator: Allocator, end_rule: []const u8) !*StateStackImpl {
         if (self.end_rule != null and std.mem.eql(u8, self.end_rule.?, end_rule)) return self;
-        return create(allocator, self.parent, self.rule_id, self.enter_pos, self.anchor_pos, self.begin_rule_captured_eol, end_rule, self.name_scopes_list, self.content_name_scopes_list);
+        const result = try create(allocator, self.parent, self.rule_id, self.enter_pos, self.anchor_pos, self.begin_rule_captured_eol, end_rule, self.name_scopes_list, self.content_name_scopes_list);
+        result.has_begin_while = self.has_begin_while;
+        return result;
     }
 
     pub fn hasSameRuleAs(self: *const StateStackImpl, other: *const StateStackImpl) bool {
@@ -1380,6 +1415,9 @@ pub const StateStackImpl = struct {
             content,
         );
         result.persistent = true;
+        // Reconstructed diff frames do not carry grammar rule kinds; set
+        // conservatively so `checkWhileConditions` inspects them.
+        result.has_begin_while = true;
         return result;
     }
 };
@@ -1796,4 +1834,79 @@ test "grammar tokenizes a simple match rule" {
     }
     const reopened = try grammar.tokenizeLine(std.testing.io, "foo", null, 0);
     try std.testing.expectEqual(@as(usize, 1), reopened.tokens.len);
+    try std.testing.expect(!reopened.rule_stack.has_begin_while);
+}
+
+test "state stack tracks has_begin_while across lines and state diffs" {
+    const parseRawGrammar = @import("../parseRawGrammar.zig");
+    const diff = @import("../diffStateStacks.zig");
+    const allocator = std.testing.allocator;
+
+    var raw = try parseRawGrammar.parseRawGrammar(
+        allocator,
+        "{\"scopeName\":\"source.whiletest\",\"patterns\":[{\"begin\":\"> \",\"while\":\"> \",\"name\":\"markup.quote\"}]}",
+        "while.json",
+    );
+    defer raw.deinit();
+
+    const test_theme = try theme.Theme.createFromRawTheme(allocator, null, null);
+    defer test_theme.deinit();
+
+    const Context = struct {
+        raw: *Object,
+        theme: *theme.Theme,
+
+        fn lookup(context: *anyopaque, scope_name: []const u8) ?*Object {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (std.mem.eql(u8, scope_name, self.raw.getString("scopeName").?)) return self.raw;
+            return null;
+        }
+        fn injections(_: *anyopaque, _: []const u8) ?[]const []const u8 {
+            return null;
+        }
+        fn themeMatch(context: *anyopaque, scope_path: ?*const theme.ScopeStack) anyerror!?theme.StyleAttributes {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return self.theme.match(scope_path);
+        }
+        fn getDefaults(context: *anyopaque) theme.StyleAttributes {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return self.theme.getDefaults();
+        }
+    };
+
+    var context = Context{ .raw = raw.root, .theme = test_theme };
+    var onig_lib = onigLib.OnigLib.init(allocator);
+    const grammar = try Grammar.create(allocator, .{
+        .scope_name = "source.whiletest",
+        .grammar = raw.root,
+        .repository = .{
+            .context = &context,
+            .vtable = &.{ .lookup = Context.lookup, .injections = Context.injections },
+        },
+        .theme_provider = .{
+            .context = &context,
+            .vtable = &.{ .theme_match = Context.themeMatch, .get_defaults = Context.getDefaults },
+        },
+        .onig = onig_lib.interface(),
+    });
+    defer grammar.deinit();
+
+    const r1 = try grammar.tokenizeLine(std.testing.io, "> hello", null, 0);
+    try std.testing.expect(r1.rule_stack.has_begin_while);
+
+    // Reconstruct state via diff/apply (simulating worker -> renderer delta)
+    var stack_diff = try diff.diffStateStacksRefEq(allocator, StateStackImpl.NULL, r1.rule_stack);
+    defer stack_diff.deinit(allocator);
+    var applied_arena = std.heap.ArenaAllocator.init(allocator);
+    defer applied_arena.deinit();
+    const restored = (try diff.applyStateStackDiff(applied_arena.allocator(), StateStackImpl.NULL, stack_diff)).?;
+    try std.testing.expect(restored.has_begin_while);
+
+    // Line without `> ` must pop the while rule on both original and restored stacks.
+    const r2_orig = try grammar.tokenizeLine(std.testing.io, "plain", r1.rule_stack, 0);
+    try std.testing.expect(!r2_orig.rule_stack.has_begin_while);
+    try std.testing.expectEqual(@as(usize, 1), r2_orig.rule_stack.depth);
+
+    const r2_restored = try grammar.tokenizeLine(std.testing.io, "plain", restored, 0);
+    try std.testing.expectEqual(@as(usize, 1), r2_restored.rule_stack.depth);
 }

@@ -1,18 +1,19 @@
 name: Benchmark baseline
 
-# Record the committed UI benchmark baseline on CI, never on a developer
-# machine. Regular CI measures the code at the baseline's commit again on its
-# own runner to avoid comparing different hosted machines.
+# Record the committed UI and TextMate benchmark baselines on CI, never on a
+# developer machine. Regular CI measures the code at each baseline's commit
+# again on its own runner to avoid comparing different hosted machines.
 #
 # Refresh path:
-#   - workflow_dispatch: records the file and uploads the `ui-bench-baseline`
-#     artifact for a human commit.
-#   - push to the reserved `benchmark-baseline` branch: records the file,
-#     verifies it against a second run, and commits it back to that branch. The
-#     regular CI workflow ignores this branch.
+#   - workflow_dispatch: records both files and uploads the `ui-bench-baseline`
+#     and `textmate-bench-baseline` artifacts for a human commit.
+#   - push to the reserved `benchmark-baseline` branch: records both files,
+#     verifies them against a second run, and commits them back to that branch.
+#     The regular CI workflow ignores this branch.
 #
-# After recording, copy `ui/bench/baseline.jsonl` into the change that needs the
-# refreshed baseline and commit it with the reason.
+# After recording, copy `ui/bench/baseline.jsonl` and/or
+# `textmate/benchmark/baseline.jsonl` into the change that needs the refreshed
+# baseline and commit it with the reason.
 
 on:
   workflow_dispatch:
@@ -28,7 +29,7 @@ concurrency:
 
 jobs:
   record:
-    name: Record UI benchmark baseline
+    name: Record benchmark baselines (UI + TextMate)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -38,28 +39,52 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      - name: Record the baseline
+      - name: Install Oniguruma development headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libonig-dev
+      - name: Record the UI baseline
         run: scripts/bench-baseline.sh "$GITHUB_WORKSPACE/ui/bench/baseline.jsonl"
-      - name: Show the baseline
-        run: cat ui/bench/baseline.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Verify the recorded baseline with a second run
+      - name: Record the TextMate baseline
+        run: scripts/textmate-bench-baseline.sh "$GITHUB_WORKSPACE/textmate/benchmark/baseline.jsonl"
+      - name: Show the baselines
+        run: |
+          {
+            echo "## UI benchmark baseline"
+            echo '```jsonl'
+            cat ui/bench/baseline.jsonl
+            echo '```'
+            echo "## TextMate benchmark baseline"
+            echo '```jsonl'
+            cat textmate/benchmark/baseline.jsonl
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify the recorded UI baseline with a second run
         run: scripts/bench-regression.sh "$GITHUB_WORKSPACE/ui/bench/baseline.jsonl" "$RUNNER_TEMP/bench-verify"
-      - name: Commit the baseline to the recording branch
+      - name: Verify the recorded TextMate baseline with a second run
+        run: scripts/textmate-bench-regression.sh "$GITHUB_WORKSPACE/textmate/benchmark/baseline.jsonl" "$RUNNER_TEMP/textmate-bench-verify"
+      - name: Commit the baselines to the recording branch
         if: github.event_name == 'push'
         run: |
           set -eu
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ui/bench/baseline.jsonl
+          git add ui/bench/baseline.jsonl textmate/benchmark/baseline.jsonl
           if git diff --cached --quiet; then
-            echo "baseline unchanged"
+            echo "baselines unchanged"
             exit 0
           fi
-          git commit -m "Record UI benchmark baseline"
+          git commit -m "Record UI and TextMate benchmark baselines"
           git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
       - uses: actions/upload-artifact@v4
         with:
           name: ui-bench-baseline
           path: ui/bench/baseline.jsonl
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: textmate-bench-baseline
+          path: textmate/benchmark/baseline.jsonl
           if-no-files-found: error
           retention-days: 14

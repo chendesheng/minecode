@@ -1,0 +1,24 @@
+# textmate-bench baseline v1 mode=fast host=macos-aarch64 zig=0.17.1 runs=3 theme=dark_vs fonts=false
+{"label":"large.js (line)","median_ns":145842583,"allocs":0,"alloc_bytes":0,"state_allocs":5349,"state_bytes":457200,"checksum":"0x53c45ded"}
+{"label":"large.js (line2)","median_ns":143081125,"allocs":0,"alloc_bytes":0,"state_allocs":5349,"state_bytes":457200,"checksum":"0x657b1a66"}
+{"label":"bootstrap.css (line)","median_ns":24926084,"allocs":0,"alloc_bytes":0,"state_allocs":4452,"state_bytes":359184,"checksum":"0xec8ee6d8"}
+{"label":"bootstrap.css (line2)","median_ns":23731166,"allocs":0,"alloc_bytes":0,"state_allocs":4452,"state_bytes":359184,"checksum":"0xeeca1a9a"}
+{"label":"vscode.d.ts (line)","median_ns":52557833,"allocs":0,"alloc_bytes":0,"state_allocs":2751,"state_bytes":237456,"checksum":"0x621c06c9"}
+{"label":"vscode.d.ts (line2)","median_ns":52013416,"allocs":0,"alloc_bytes":0,"state_allocs":2751,"state_bytes":237456,"checksum":"0xefebb7c2"}
+{"label":"json-as-ts (line)","median_ns":72408667,"allocs":0,"alloc_bytes":0,"state_allocs":4140,"state_bytes":364320,"checksum":"0x06bdaa16"}
+{"label":"json-as-ts (line2)","median_ns":72104166,"allocs":0,"alloc_bytes":0,"state_allocs":4140,"state_bytes":364320,"checksum":"0xa9ad8fd7"}
+{"label":"json (line)","median_ns":7650667,"allocs":0,"alloc_bytes":0,"state_allocs":5372,"state_bytes":472736,"checksum":"0xf42b2e91"}
+{"label":"json (line2)","median_ns":7586125,"allocs":0,"alloc_bytes":0,"state_allocs":5372,"state_bytes":472736,"checksum":"0x6d3047d7"}
+{"label":"bootstrap.min.css (line)","median_ns":57769375,"allocs":0,"alloc_bytes":0,"state_allocs":4,"state_bytes":352,"checksum":"0xf85d3564"}
+{"label":"bootstrap.min.css (line2)","median_ns":56979875,"allocs":0,"alloc_bytes":0,"state_allocs":4,"state_bytes":352,"checksum":"0xd8c71e31"}
+{"label":"large.min.js (line)","median_ns":192410958,"allocs":0,"alloc_bytes":0,"state_allocs":138,"state_bytes":11376,"checksum":"0x6cc79e8d"}
+{"label":"large.min.js (line2)","median_ns":187649375,"allocs":0,"alloc_bytes":0,"state_allocs":138,"state_bytes":11376,"checksum":"0x140ed999"}
+{"label":"main.css (line)","median_ns":65052416,"allocs":0,"alloc_bytes":0,"state_allocs":4,"state_bytes":352,"checksum":"0x182ee0de"}
+{"label":"main.css (line2)","median_ns":63949916,"allocs":0,"alloc_bytes":0,"state_allocs":4,"state_bytes":352,"checksum":"0x92f03cba"}
+{"label":"minified.js (line)","median_ns":14193250,"allocs":0,"alloc_bytes":0,"state_allocs":42,"state_bytes":3552,"checksum":"0x325ab805"}
+{"label":"minified.js (line2)","median_ns":13964084,"allocs":0,"alloc_bytes":0,"state_allocs":42,"state_bytes":3552,"checksum":"0x89cdbbb1"}
+{"label":"inc-single-js","median_ns":13796250,"allocs":0,"alloc_bytes":0,"state_allocs":0,"state_bytes":0,"checksum":"0x62766bc8"}
+{"label":"inc-single-ts","median_ns":15919417,"allocs":0,"alloc_bytes":0,"state_allocs":0,"state_bytes":0,"checksum":"0xbb1406ba"}
+{"label":"inc-cascade-js","median_ns":10190500,"allocs":0,"alloc_bytes":0,"state_allocs":160,"state_bytes":14080,"checksum":"0x6077e3f4"}
+{"label":"inc-cascade-ts","median_ns":1916875,"allocs":0,"alloc_bytes":0,"state_allocs":80,"state_bytes":7040,"checksum":"0x7c5b5f7c"}
+{"label":"inc-worker-js","median_ns":10314000,"allocs":800,"alloc_bytes":47360,"state_allocs":167,"state_bytes":114208,"checksum":"0xa930ed84"}

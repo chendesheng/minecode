@@ -7,7 +7,9 @@
 //   cd textmate && zig build bench -Doptimize=ReleaseFast -- --runs 3 --only large.js,inc-js
 //   zig build bench-textmate -Doptimize=ReleaseFast
 const std = @import("std");
+const builtin = @import("builtin");
 const vscode_textmate = @import("vscode_textmate");
+const baseline = @import("baseline.zig");
 const tm_main = vscode_textmate.main;
 const parseRawGrammar = vscode_textmate.parseRawGrammar;
 const rawGrammar = vscode_textmate.rawGrammar;
@@ -232,6 +234,14 @@ const Config = struct {
     skip_incremental: bool = false,
     with_theme: bool = true,
     emit_fonts: bool = true,
+    json: bool = false,
+    baseline_path: ?[]const u8 = null,
+    write_baseline_path: ?[]const u8 = null,
+    report_path: ?[]const u8 = null,
+    check: bool = false,
+    max_regression_percent: f64 = 50,
+    max_alloc_regression_percent: f64 = 5,
+    regression_floor_ns: i64 = 500_000,
 };
 
 fn containsCsv(csv: []const u8, target: []const u8) bool {
@@ -240,6 +250,12 @@ fn containsCsv(csv: []const u8, target: []const u8) bool {
         if (std.mem.eql(u8, item, target)) return true;
     }
     return false;
+}
+
+fn parsePercent(text: []const u8) !f64 {
+    const value = std.fmt.parseFloat(f64, text) catch return error.InvalidNumber;
+    if (!std.math.isFinite(value) or value < 0) return error.InvalidNumber;
+    return value;
 }
 
 fn parseArgs(args: []const []const u8) !Config {
@@ -272,11 +288,39 @@ fn parseArgs(args: []const []const u8) !Config {
             config.with_theme = false;
         } else if (std.mem.eql(u8, arg, "--no-fonts")) {
             config.emit_fonts = false;
+        } else if (std.mem.eql(u8, arg, "--json")) {
+            config.json = true;
+        } else if (std.mem.eql(u8, arg, "--baseline") and i + 1 < args.len) {
+            i += 1;
+            config.baseline_path = args[i];
+        } else if (std.mem.eql(u8, arg, "--write-baseline") and i + 1 < args.len) {
+            i += 1;
+            config.write_baseline_path = args[i];
+        } else if (std.mem.eql(u8, arg, "--report") and i + 1 < args.len) {
+            i += 1;
+            config.report_path = args[i];
+        } else if (std.mem.eql(u8, arg, "--check")) {
+            config.check = true;
+        } else if (std.mem.eql(u8, arg, "--max-regression") and i + 1 < args.len) {
+            i += 1;
+            config.max_regression_percent = try parsePercent(args[i]);
+        } else if (std.mem.eql(u8, arg, "--max-alloc-regression") and i + 1 < args.len) {
+            i += 1;
+            config.max_alloc_regression_percent = try parsePercent(args[i]);
+        } else if (std.mem.eql(u8, arg, "--regression-floor-us") and i + 1 < args.len) {
+            i += 1;
+            const microseconds = try std.fmt.parseUnsigned(usize, args[i], 10);
+            config.regression_floor_ns = std.math.cast(i64, microseconds *| 1000) orelse return error.InvalidNumber;
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             return error.HelpRequested;
         } else {
             return error.UnknownArg;
         }
+    }
+    if (config.runs == 0) return error.InvalidCount;
+    if (config.check) {
+        if (config.baseline_path == null) return error.CheckRequiresBaseline;
+        if (config.write_baseline_path != null) return error.CheckWritesBaseline;
     }
     return config;
 }
@@ -620,17 +664,37 @@ pub fn main(init: std.process.Init) !void {
         }
         try out.print(
             \\usage: textmate-bench [options]
-            \\  --runs <N>           Number of timed runs per benchmark (default 1)
-            \\  --only <csv>         Filter benchmark IDs (e.g. large.js,vscode.d.ts,inc-single-js)
-            \\  --mode <line|line2|both>  Tokenize mode for full-file suite (default both)
-            \\  --skip-minified      Skip minified file benchmarks
-            \\  --skip-incremental   Skip incremental live-editing benchmarks
-            \\  --no-theme           Run with empty default theme instead of dark_vs.json
-            \\  --no-fonts           Disable FontAttribute / LineFonts tracking (terminal mode)
+            \\  --runs <N>                      Number of timed runs per benchmark (default 1)
+            \\  --only <csv>                    Filter benchmark IDs (e.g. large.js,vscode.d.ts,inc-single-js)
+            \\  --mode <line|line2|both>        Tokenize mode for full-file suite (default both)
+            \\  --skip-minified                 Skip minified file benchmarks
+            \\  --skip-incremental              Skip incremental live-editing benchmarks
+            \\  --no-theme                      Run with empty default theme instead of dark_vs.json
+            \\  --no-fonts                      Disable FontAttribute / LineFonts tracking (terminal mode)
+            \\  --json                          Emit JSONL measurements to stdout
+            \\  --baseline <path>               Compare against a recorded JSONL baseline
+            \\  --write-baseline <path>         Record a JSONL baseline file
+            \\  --report <path>                 Write a Markdown comparison/regression report
+            \\  --check                         Exit non-zero if a regression exceeds limits
+            \\  --max-regression <percent>      Allowed timing increase over baseline (default 50)
+            \\  --max-alloc-regression <pct>    Allowed allocation byte increase (default 5)
+            \\  --regression-floor-us <us>      Ignore timing deltas under this floor (default 500)
             \\
         , .{});
         return;
     };
+
+    var parsed_baseline: ?baseline.Parsed = null;
+    var baseline_map: std.StringHashMapUnmanaged(baseline.Entry) = .empty;
+    if (config.baseline_path) |path| {
+        const baseline_bytes = try readFile(arena, io, path);
+        parsed_baseline = try baseline.parse(arena, baseline_bytes);
+        for (parsed_baseline.?.entries.items) |entry| {
+            try baseline_map.put(arena, entry.label, entry);
+        }
+    }
+
+    const total_start_ns = nowNs(io);
 
     const bench_dir = try findDir(io, arena, &.{ "benchmark", "textmate/benchmark", "vscode-textmate/benchmark" });
     const test_cases_dir = try findDir(io, arena, &.{ "test-cases", "textmate/test-cases", "vscode-textmate/test-cases" });
@@ -668,17 +732,38 @@ pub fn main(init: std.process.Init) !void {
         _ = try registry.loadGrammar(io, scope);
     }
 
-    try out.print("# TextMate Benchmark (runs={d}, theme={s}, fonts={})\n\n", .{
-        config.runs,
-        if (config.with_theme) "dark_vs" else "default",
-        config.emit_fonts,
-    });
+    const FullRow = struct {
+        label: []const u8,
+        display: []const u8,
+        mode: []const u8,
+        lines: usize,
+        median_ns: i64,
+        tokens: usize,
+        allocs: i64,
+        alloc_bytes: i64,
+        state_allocs: i64,
+        state_bytes: i64,
+        checksum: []const u8,
+    };
+
+    const IncRow = struct {
+        label: []const u8,
+        edits: usize,
+        lines: usize,
+        median_ns: i64,
+        allocs: i64,
+        alloc_bytes: i64,
+        state_allocs: i64,
+        state_bytes: i64,
+        checksum: []const u8,
+    };
+
+    var full_rows: std.ArrayList(FullRow) = .empty;
+    var inc_rows: std.ArrayList(IncRow) = .empty;
+    var baseline_entries: std.ArrayList(baseline.Entry) = .empty;
+    var readings: std.ArrayList(baseline.Reading) = .empty;
 
     // 1. Full-file upstream benchmark suite
-    try out.print("## Full-File Tokenization\n", .{});
-    try out.print("| Benchmark | Mode | Lines | Time (ms) | Tokens | Allocs | Alloc KiB | State Allocs | State KiB | Checksum |\n", .{});
-    try out.print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n", .{});
-
     for (corpora) |corpus| {
         if (corpus.minified and config.skip_minified) continue;
         if (config.only) |only| {
@@ -719,33 +804,50 @@ pub fn main(init: std.process.Init) !void {
             }
 
             const med_ns = try medianI64(arena, times.items);
-            try out.print(
-                "| {s} ({s}) | {s} | {d} | {d:.2} | {d} | {d} | {d:.1} | {d} | {d:.1} | 0x{x:0>8} |\n",
-                .{
-                    corpus.id,
-                    corpus.label,
-                    if (binary) "line2" else "line",
-                    lines.len,
-                    formatMs(med_ns),
-                    last_res.tokens,
-                    last_res.alloc_diff.alloc_count,
-                    formatKiB(last_res.alloc_diff.total_bytes),
-                    last_res.state_alloc_diff.alloc_count,
-                    formatKiB(last_res.state_alloc_diff.total_bytes),
-                    @as(u32, @truncate(last_res.checksum)),
-                },
-            );
-            try out.flush();
+            const mode_name: []const u8 = if (binary) "line2" else "line";
+            const label = try std.fmt.allocPrint(arena, "{s} ({s})", .{ corpus.id, mode_name });
+            const display = try std.fmt.allocPrint(arena, "{s} ({s})", .{ corpus.id, corpus.label });
+            const checksum = try std.fmt.allocPrint(arena, "0x{x:0>8}", .{@as(u32, @truncate(last_res.checksum))});
+            const allocs: i64 = @intCast(last_res.alloc_diff.alloc_count);
+            const alloc_bytes: i64 = @intCast(last_res.alloc_diff.total_bytes);
+            const state_allocs: i64 = @intCast(last_res.state_alloc_diff.alloc_count);
+            const state_bytes: i64 = @intCast(last_res.state_alloc_diff.total_bytes);
+
+            try full_rows.append(arena, .{
+                .label = label,
+                .display = display,
+                .mode = mode_name,
+                .lines = lines.len,
+                .median_ns = med_ns,
+                .tokens = last_res.tokens,
+                .allocs = allocs,
+                .alloc_bytes = alloc_bytes,
+                .state_allocs = state_allocs,
+                .state_bytes = state_bytes,
+                .checksum = checksum,
+            });
+            try baseline_entries.append(arena, .{
+                .label = label,
+                .median_ns = med_ns,
+                .allocs = allocs,
+                .alloc_bytes = alloc_bytes,
+                .state_allocs = state_allocs,
+                .state_bytes = state_bytes,
+                .checksum = checksum,
+            });
+            try readings.append(arena, .{
+                .label = label,
+                .median_ns = med_ns,
+                .allocs = allocs,
+                .alloc_bytes = alloc_bytes,
+                .state_allocs = state_allocs,
+                .state_bytes = state_bytes,
+                .checksum = checksum,
+            });
         }
     }
 
-    if (config.skip_incremental) return;
-
     // 2. Incremental / live-editing benchmark suite
-    try out.print("\n## Incremental Live-Editing Tokenization\n", .{});
-    try out.print("| Scenario | Edits | Lines | Time (ms) | us/edit | Allocs | Alloc KiB | State Allocs | State KiB | Checksum |\n", .{});
-    try out.print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n", .{});
-
     const IncSpec = struct {
         id: []const u8,
         filename: []const u8,
@@ -798,54 +900,378 @@ pub fn main(init: std.process.Init) !void {
         },
     };
 
-    for (inc_specs) |spec| {
-        if (config.only) |only| {
-            if (!containsCsv(only, spec.id)) continue;
+    if (!config.skip_incremental) {
+        for (inc_specs) |spec| {
+            if (config.only) |only| {
+                if (!containsCsv(only, spec.id)) continue;
+            }
+            const file_path = try std.fs.path.join(arena, &.{ bench_dir, spec.filename });
+            const content = try readFile(arena, io, file_path);
+            const lines = try splitLinesWithEol(arena, content);
+            const grammar = (try registry.loadGrammar(io, spec.scope)) orelse continue;
+
+            var times = std.ArrayList(i64).empty;
+            defer times.deinit(arena);
+            var last_res: IncrementalResult = undefined;
+
+            for (0..config.runs) |_| {
+                last_res = switch (spec.kind) {
+                    .single_line => try benchIncrementalSingleLine(
+                        io,
+                        gpa,
+                        grammar,
+                        lines,
+                        &counting,
+                        spec.count,
+                        spec.needle_body,
+                        spec.needle_open,
+                    ),
+                    .cascade => try benchIncrementalCascade(io, gpa, grammar, lines, &counting, spec.count, false),
+                    .cascade_worker => try benchIncrementalCascade(io, gpa, grammar, lines, &counting, spec.count, true),
+                };
+                try times.append(arena, last_res.elapsed_ns);
+            }
+
+            const med_ns = try medianI64(arena, times.items);
+            const checksum = try std.fmt.allocPrint(arena, "0x{x:0>8}", .{@as(u32, @truncate(last_res.checksum))});
+            const allocs: i64 = @intCast(last_res.alloc_diff.alloc_count);
+            const alloc_bytes: i64 = @intCast(last_res.alloc_diff.total_bytes);
+            const state_allocs: i64 = @intCast(last_res.state_alloc_diff.alloc_count);
+            const state_bytes: i64 = @intCast(last_res.state_alloc_diff.total_bytes);
+
+            try inc_rows.append(arena, .{
+                .label = spec.id,
+                .edits = last_res.edits,
+                .lines = last_res.lines_retokenized,
+                .median_ns = med_ns,
+                .allocs = allocs,
+                .alloc_bytes = alloc_bytes,
+                .state_allocs = state_allocs,
+                .state_bytes = state_bytes,
+                .checksum = checksum,
+            });
+            try baseline_entries.append(arena, .{
+                .label = spec.id,
+                .median_ns = med_ns,
+                .allocs = allocs,
+                .alloc_bytes = alloc_bytes,
+                .state_allocs = state_allocs,
+                .state_bytes = state_bytes,
+                .checksum = checksum,
+            });
+            try readings.append(arena, .{
+                .label = spec.id,
+                .median_ns = med_ns,
+                .allocs = allocs,
+                .alloc_bytes = alloc_bytes,
+                .state_allocs = state_allocs,
+                .state_bytes = state_bytes,
+                .checksum = checksum,
+            });
         }
-        const file_path = try std.fs.path.join(arena, &.{ bench_dir, spec.filename });
-        const content = try readFile(arena, io, file_path);
-        const lines = try splitLinesWithEol(arena, content);
-        const grammar = (try registry.loadGrammar(io, spec.scope)) orelse continue;
+    }
 
-        var times = std.ArrayList(i64).empty;
-        defer times.deinit(arena);
-        var last_res: IncrementalResult = undefined;
+    const elapsed_ns = nowNs(io) - total_start_ns;
 
-        for (0..config.runs) |_| {
-            last_res = switch (spec.kind) {
-                .single_line => try benchIncrementalSingleLine(
-                    io,
-                    gpa,
-                    grammar,
-                    lines,
-                    &counting,
-                    spec.count,
-                    spec.needle_body,
-                    spec.needle_open,
-                ),
-                .cascade => try benchIncrementalCascade(io, gpa, grammar, lines, &counting, spec.count, false),
-                .cascade_worker => try benchIncrementalCascade(io, gpa, grammar, lines, &counting, spec.count, true),
-            };
-            try times.append(arena, last_res.elapsed_ns);
-        }
+    const host_str = try std.fmt.allocPrint(arena, "{s}-{s}", .{
+        @tagName(builtin.os.tag),
+        @tagName(builtin.cpu.arch),
+    });
 
-        const med_ns = try medianI64(arena, times.items);
-        const us_per_edit = @as(f64, @floatFromInt(med_ns)) / (@as(f64, @floatFromInt(last_res.edits)) * 1000.0);
-        try out.print(
-            "| {s} | {d} | {d} | {d:.2} | {d:.1} | {d} | {d:.1} | {d} | {d:.1} | 0x{x:0>8} |\n",
+    if (config.write_baseline_path) |path| {
+        var body: std.Io.Writer.Allocating = .init(arena);
+        defer body.deinit();
+        try baseline.write(&body.writer, .{
+            .mode = @tagName(builtin.mode),
+            .host = host_str,
+            .zig = builtin.zig_version_string,
+            .runs = config.runs,
+            .theme = if (config.with_theme) "dark_vs" else "default",
+            .fonts = config.emit_fonts,
+        }, baseline_entries.items);
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = body.written() });
+    }
+
+    var check_report: ?baseline.Report = null;
+    if (config.check) {
+        check_report = try baseline.compare(
+            arena,
+            parsed_baseline.?.entries.items,
+            readings.items,
             .{
-                spec.id,
-                last_res.edits,
-                last_res.lines_retokenized,
-                formatMs(med_ns),
-                us_per_edit,
-                last_res.alloc_diff.alloc_count,
-                formatKiB(last_res.alloc_diff.total_bytes),
-                last_res.state_alloc_diff.alloc_count,
-                formatKiB(last_res.state_alloc_diff.total_bytes),
-                @as(u32, @truncate(last_res.checksum)),
+                .max_timing_percent = config.max_regression_percent,
+                .max_alloc_percent = config.max_alloc_regression_percent,
+                .timing_floor_ns = config.regression_floor_ns,
             },
         );
-        try out.flush();
+    }
+
+    const writeMarkdownTables = struct {
+        fn write(
+            writer: *std.Io.Writer,
+            full: []const FullRow,
+            inc: []const IncRow,
+            bmap: *const std.StringHashMapUnmanaged(baseline.Entry),
+            has_base: bool,
+        ) !void {
+            if (full.len > 0) {
+                try writer.writeAll("## Full-File Tokenization\n");
+                if (has_base) {
+                    try writer.writeAll("| Benchmark | Mode | Lines | Base (ms) | Time (ms) | Delta | Tokens | Allocs | Alloc KiB | State Allocs | State KiB | Checksum |\n");
+                    try writer.writeAll("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+                } else {
+                    try writer.writeAll("| Benchmark | Mode | Lines | Time (ms) | Tokens | Allocs | Alloc KiB | State Allocs | State KiB | Checksum |\n");
+                    try writer.writeAll("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+                }
+                for (full) |row| {
+                    if (has_base) {
+                        if (bmap.get(row.label)) |base| {
+                            const delta_pct = baseline.percentDelta(base.median_ns, row.median_ns);
+                            try writer.print(
+                                "| {s} | {s} | {d} | {d:.2} | {d:.2} | {s}{d:.1}% | {d} | {d} | {d:.1} | {d} | {d:.1} | {s} |\n",
+                                .{
+                                    row.display,
+                                    row.mode,
+                                    row.lines,
+                                    formatMs(base.median_ns),
+                                    formatMs(row.median_ns),
+                                    if (delta_pct > 0) @as([]const u8, "+") else @as([]const u8, ""),
+                                    delta_pct,
+                                    row.tokens,
+                                    row.allocs,
+                                    formatKiB(@intCast(row.alloc_bytes)),
+                                    row.state_allocs,
+                                    formatKiB(@intCast(row.state_bytes)),
+                                    row.checksum,
+                                },
+                            );
+                        } else {
+                            try writer.print(
+                                "| {s} | {s} | {d} | — | {d:.2} | new | {d} | {d} | {d:.1} | {d} | {d:.1} | {s} |\n",
+                                .{
+                                    row.display,
+                                    row.mode,
+                                    row.lines,
+                                    formatMs(row.median_ns),
+                                    row.tokens,
+                                    row.allocs,
+                                    formatKiB(@intCast(row.alloc_bytes)),
+                                    row.state_allocs,
+                                    formatKiB(@intCast(row.state_bytes)),
+                                    row.checksum,
+                                },
+                            );
+                        }
+                    } else {
+                        try writer.print(
+                            "| {s} | {s} | {d} | {d:.2} | {d} | {d} | {d:.1} | {d} | {d:.1} | {s} |\n",
+                            .{
+                                row.display,
+                                row.mode,
+                                row.lines,
+                                formatMs(row.median_ns),
+                                row.tokens,
+                                row.allocs,
+                                formatKiB(@intCast(row.alloc_bytes)),
+                                row.state_allocs,
+                                formatKiB(@intCast(row.state_bytes)),
+                                row.checksum,
+                            },
+                        );
+                    }
+                }
+            }
+
+            if (inc.len > 0) {
+                try writer.writeAll("\n## Incremental Live-Editing Tokenization\n");
+                if (has_base) {
+                    try writer.writeAll("| Scenario | Edits | Lines | Base (ms) | Time (ms) | Delta | us/edit | Allocs | Alloc KiB | State Allocs | State KiB | Checksum |\n");
+                    try writer.writeAll("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+                } else {
+                    try writer.writeAll("| Scenario | Edits | Lines | Time (ms) | us/edit | Allocs | Alloc KiB | State Allocs | State KiB | Checksum |\n");
+                    try writer.writeAll("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+                }
+                for (inc) |row| {
+                    const us_per_edit = @as(f64, @floatFromInt(row.median_ns)) / (@as(f64, @floatFromInt(row.edits)) * 1000.0);
+                    if (has_base) {
+                        if (bmap.get(row.label)) |base| {
+                            const delta_pct = baseline.percentDelta(base.median_ns, row.median_ns);
+                            try writer.print(
+                                "| {s} | {d} | {d} | {d:.2} | {d:.2} | {s}{d:.1}% | {d:.1} | {d} | {d:.1} | {d} | {d:.1} | {s} |\n",
+                                .{
+                                    row.label,
+                                    row.edits,
+                                    row.lines,
+                                    formatMs(base.median_ns),
+                                    formatMs(row.median_ns),
+                                    if (delta_pct > 0) @as([]const u8, "+") else @as([]const u8, ""),
+                                    delta_pct,
+                                    us_per_edit,
+                                    row.allocs,
+                                    formatKiB(@intCast(row.alloc_bytes)),
+                                    row.state_allocs,
+                                    formatKiB(@intCast(row.state_bytes)),
+                                    row.checksum,
+                                },
+                            );
+                        } else {
+                            try writer.print(
+                                "| {s} | {d} | {d} | — | {d:.2} | new | {d:.1} | {d} | {d:.1} | {d} | {d:.1} | {s} |\n",
+                                .{
+                                    row.label,
+                                    row.edits,
+                                    row.lines,
+                                    formatMs(row.median_ns),
+                                    us_per_edit,
+                                    row.allocs,
+                                    formatKiB(@intCast(row.alloc_bytes)),
+                                    row.state_allocs,
+                                    formatKiB(@intCast(row.state_bytes)),
+                                    row.checksum,
+                                },
+                            );
+                        }
+                    } else {
+                        try writer.print(
+                            "| {s} | {d} | {d} | {d:.2} | {d:.1} | {d} | {d:.1} | {d} | {d:.1} | {s} |\n",
+                            .{
+                                row.label,
+                                row.edits,
+                                row.lines,
+                                formatMs(row.median_ns),
+                                us_per_edit,
+                                row.allocs,
+                                formatKiB(@intCast(row.alloc_bytes)),
+                                row.state_allocs,
+                                formatKiB(@intCast(row.state_bytes)),
+                                row.checksum,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }.write;
+
+    if (config.json) {
+        for (baseline_entries.items) |entry| {
+            try baseline.writeEntryJson(out, entry);
+        }
+    } else {
+        try out.print("# TextMate Benchmark (runs={d}, theme={s}, fonts={})\n\n", .{
+            config.runs,
+            if (config.with_theme) "dark_vs" else "default",
+            config.emit_fonts,
+        });
+        try writeMarkdownTables(out, full_rows.items, inc_rows.items, &baseline_map, config.baseline_path != null);
+    }
+
+    if (config.report_path) |path| {
+        var report_buf: std.Io.Writer.Allocating = .init(arena);
+        defer report_buf.deinit();
+        try report_buf.writer.print(
+            "# TextMate benchmark report\n\n" ++
+                "- build: `{s}`\n" ++
+                "- host: `{s}`\n" ++
+                "- zig: `{s}`\n" ++
+                "- runs: {d}, theme: `{s}`, fonts: `{}`\n" ++
+                "- baseline: `{s}`\n" ++
+                "- elapsed: {d:.1} ms\n",
+            .{
+                @tagName(builtin.mode),
+                host_str,
+                builtin.zig_version_string,
+                config.runs,
+                if (config.with_theme) "dark_vs" else "default",
+                config.emit_fonts,
+                if (config.baseline_path) |b| b else "none",
+                formatMs(elapsed_ns),
+            },
+        );
+        if (check_report) |*report| {
+            try report_buf.writer.print(
+                "- check: **{s}** (timing +{d:.1}%, allocation +{d:.1}%, timing floor {d} us)\n" ++
+                    "- compared labels: {d}, new labels: {d}, violations: {d}\n\n",
+                .{
+                    if (report.passed()) "PASS" else "FAIL",
+                    config.max_regression_percent,
+                    config.max_alloc_regression_percent,
+                    @divTrunc(config.regression_floor_ns, 1000),
+                    report.compared,
+                    report.new_labels.items.len,
+                    report.violations.items.len,
+                },
+            );
+        } else {
+            try report_buf.writer.writeAll("\n");
+        }
+        try writeMarkdownTables(&report_buf.writer, full_rows.items, inc_rows.items, &baseline_map, config.baseline_path != null);
+        if (check_report) |*report| {
+            try report_buf.writer.writeAll("\n## Regression check\n\n");
+            if (report.violations.items.len == 0) {
+                try report_buf.writer.writeAll("No measurement exceeded the committed baseline limits.\n");
+            } else {
+                try report_buf.writer.writeAll("| Label | Metric | Baseline | Current | Delta | Limit |\n");
+                try report_buf.writer.writeAll("| --- | --- | ---: | ---: | ---: | ---: |\n");
+                for (report.violations.items) |v| {
+                    switch (v.kind) {
+                        .missing => try report_buf.writer.print("| {s} | missing | {d} | — | — | — |\n", .{ v.label, v.baseline }),
+                        .checksum => try report_buf.writer.print("| {s} | checksum | {s} | {s} | mismatch | exact |\n", .{ v.label, v.baseline_checksum, v.current_checksum }),
+                        else => try report_buf.writer.print(
+                            "| {s} | {s} | {d} | {d} | {s}{d:.1}% | +{d:.1}% |\n",
+                            .{
+                                v.label,
+                                @tagName(v.kind),
+                                v.baseline,
+                                v.current,
+                                if (v.delta <= 0) @as([]const u8, "") else @as([]const u8, "+"),
+                                baseline.percentDelta(v.baseline, v.current),
+                                v.limit_percent,
+                            },
+                        ),
+                    }
+                }
+            }
+            if (report.new_labels.items.len > 0) {
+                try report_buf.writer.writeAll("\nNew measurements (not gated until the baseline is refreshed): ");
+                for (report.new_labels.items, 0..) |label, idx| {
+                    if (idx > 0) try report_buf.writer.writeAll(", ");
+                    try report_buf.writer.print("`{s}`", .{label});
+                }
+                try report_buf.writer.writeAll("\n");
+            }
+        }
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = report_buf.written() });
+    }
+
+    try out.flush();
+
+    if (check_report) |*report| {
+        for (report.violations.items) |v| {
+            switch (v.kind) {
+                .missing => std.debug.print("benchmark regression: {s} missing from run\n", .{v.label}),
+                .checksum => std.debug.print("benchmark regression: {s} checksum mismatch ({s} -> {s})\n", .{ v.label, v.baseline_checksum, v.current_checksum }),
+                else => std.debug.print("benchmark regression: {s} {s} {d} -> {d} ({d:.1}%, limit +{d:.1}%)\n", .{
+                    v.label,
+                    @tagName(v.kind),
+                    v.baseline,
+                    v.current,
+                    baseline.percentDelta(v.baseline, v.current),
+                    v.limit_percent,
+                }),
+            }
+        }
+        if (!report.passed()) {
+            std.debug.print("benchmark check: FAIL ({d} label(s) compared, {d} violation(s)); baseline {s}\n", .{
+                report.compared,
+                report.violations.items.len,
+                config.baseline_path.?,
+            });
+            return error.BenchmarkRegression;
+        }
+        std.debug.print("benchmark check: PASS ({d} label(s) compared, {d} new)\n", .{
+            report.compared,
+            report.new_labels.items.len,
+        });
     }
 }

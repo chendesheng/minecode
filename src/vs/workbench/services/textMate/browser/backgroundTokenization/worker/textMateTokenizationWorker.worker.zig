@@ -115,6 +115,13 @@ pub const Worker = struct {
                     tokenizer.acceptMaxTokenizationLineLength(event.value);
                 }
             },
+            .accept_theme => |snapshot| {
+                if (self.registry) |*registry| {
+                    registry.setTheme(snapshot) catch return;
+                    var iter = self.tokenizers.valueIterator();
+                    while (iter.next()) |tokenizer| tokenizer.*.onDidChangeTheme();
+                }
+            },
         }
     }
 
