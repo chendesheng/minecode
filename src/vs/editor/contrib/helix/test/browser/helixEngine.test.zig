@@ -1119,6 +1119,34 @@ test "Helix: text-object prefixes can arrive in one text run" {
     try h.expectValue(" world");
 }
 
+test "Helix: j and k keep the visual column across tab indentation" {
+    // The long first line forces the wrapped-line movement path. `p` in the
+    // second line is at visible column 5 (statusbar), while the short third
+    // line clamps the caret; returning to the second line must restore that
+    // visual column instead of falling back to the first.
+    const h = try Harness.initWithWidth(std.testing.allocator, "0123456789abcdefghijklmnopqrstuvwxyz0123456789\n\tprocess.exit(1);\n}", 40);
+    defer h.deinit();
+    try std.testing.expect(h.editor.viewLineCount() > h.editor.model.getLineCount());
+    try h.editor.setCursorPosition(Position.init(2, 2));
+
+    try h.sendChar('j');
+    try h.sendChar('k');
+    try std.testing.expectEqual(Position.init(2, 2), h.cursor());
+}
+
+test "Helix: wrapped j collapses a backward selection at the block cursor" {
+    // A backward Helix range's range end is its anchor. The editor's
+    // wrapped-line move must start from the block cursor (the range position),
+    // not from that end.
+    const h = try Harness.initWithWidth(std.testing.allocator, "\tprocess.exit(1);\n\tprocess.exit(1);\n0123456789abcdefghijklmnopqrstuvwxyz", 40);
+    defer h.deinit();
+    try std.testing.expect(h.editor.viewLineCount() > h.editor.model.getLineCount());
+    try h.editor.setSelections(&.{Selection.init(1, 5, 1, 3)});
+
+    try h.sendChar('j');
+    try std.testing.expectEqual(Position.init(2, 3), h.cursor());
+}
+
 test "Helix: j and k keep the desired column across short lines" {
     const h = try Harness.init(std.testing.allocator, "0123456789abcdef\nab\n0123456789abcdef");
     defer h.deinit();
