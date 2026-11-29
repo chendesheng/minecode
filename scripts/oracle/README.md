@@ -81,7 +81,10 @@ the raw anchor/head `selections` ranges, the cursor set and the viewport
 `scroll.top_line`/`scroll.left` (plus `height`, the visible text rows). The
 cursor is the reference's `Range::cursor()` value (previous grapheme of a
 forward head, otherwise the head), and seeds use the reference's one-grapheme
-ranges. The Neovim recorder sizes its window from `height`/`width` and captures
+ranges. The Zig replay asserts both the raw `selections` and the **rendered
+caret**: the editor's view cursor and the selection it paints must match the
+reference cursor, so a caret placed on the selection head instead of the block
+cell fails the cassette rather than only the raw range comparison. The Neovim recorder sizes its window from `height`/`width` and captures
 `winsaveview()` after a redraw; the Helix recorder sizes its inner viewport
 from `height`. Both lanes are green (346 Vim and 210 Helix) and gate CI in
 their own jobs. Cases are not removed or weakened to make either lane green.

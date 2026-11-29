@@ -28,6 +28,12 @@ const ActualState = struct {
     count: usize,
     cursor: usize,
     cursors: []usize,
+    /// Cursor positions as the editor view renders them. The reference's
+    /// block cursor is `Range::cursor`, so the rendered caret must match the
+    /// recorded cursor fields too; comparing the engine range alone does not
+    /// catch a caret that sits on the selection head.
+    view_cursors: []Position,
+    view_cursor: Position,
     ranges: []RangeOffsets,
     scroll_top_line: usize,
     scroll_left: usize,
@@ -141,6 +147,7 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
     defer {
         allocator.free(actual.text);
         allocator.free(actual.cursors);
+        allocator.free(actual.view_cursors);
         allocator.free(actual.ranges);
     }
 
@@ -148,15 +155,23 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
         std.debug.print("cassette {s}: missing recorded scroll\n", .{case.case});
         return error.MissingScroll;
     };
+    const expected_cursor = offsetAtText(state.text, state.cursor orelse return error.InvalidCassette) catch
+        return error.InvalidCassette;
+    const expected_view_cursor = harness.editor.viewPositionOfModelPosition(Position.init(
+        state.cursor.?[0],
+        state.cursor.?[1],
+    ));
     var mismatch = !std.mem.eql(u8, actual.text, state.text) or
         actual.mode != expected_mode or
         actual.count != (state.selection_count orelse 1) or
-        actual.cursor != (offsetAtText(state.text, state.cursor orelse return error.InvalidCassette) catch return error.InvalidCassette) or
+        actual.cursor != expected_cursor or
+        !actual.view_cursor.equals(expected_view_cursor) or
         actual.scroll_top_line != expected_scroll.top_line or
         actual.scroll_left != expected_scroll.left;
     if (!mismatch) {
         if (state.cursors) |expected_cursors| {
-            mismatch = !(sameCursorSet(allocator, actual.cursors, expected_cursors, state.text) catch return error.InvalidCassette);
+            mismatch = !(sameCursorSet(allocator, actual.cursors, expected_cursors, state.text) catch return error.InvalidCassette) or
+                !(sameViewCursorSet(allocator, harness, actual.view_cursors, expected_cursors) catch return error.InvalidCassette);
         }
     }
     if (!mismatch) {
@@ -187,6 +202,9 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
     std.debug.print("  actual cursors:", .{});
     for (actual.cursors) |offset| printOffset(harness, offset);
     std.debug.print("\n", .{});
+    std.debug.print("  actual view cursors:", .{});
+    for (actual.view_cursors) |position| printPosition(position);
+    std.debug.print("\n", .{});
     std.debug.print("  actual selections:", .{});
     for (actual.ranges) |range| printRange(harness, range);
     std.debug.print("\n", .{});
@@ -212,6 +230,19 @@ fn collectActual(allocator: std.mem.Allocator, harness: *Harness) !ActualState {
     for (ranges, 0..) |range, index| cursors[index] = helixCursorOffset(text, range);
     std.mem.sort(usize, cursors, {}, std.sort.asc(usize));
 
+    // The rendered caret is the user-visible cursor. Helix puts it on the
+    // block cell (`Range::cursor`), which is the previous grapheme of a
+    // forward range's head.
+    const view_selections = try harness.editor.getViewSelections();
+    defer harness.allocator.free(view_selections);
+    const view_cursors = try allocator.alloc(Position, view_selections.len);
+    errdefer allocator.free(view_cursors);
+    for (view_selections, 0..) |selection, index| {
+        view_cursors[index] = selection.getPosition();
+    }
+    sortViewCursors(view_cursors);
+    const view_cursor = harness.editor.viewCursorPosition();
+
     const primary = normalizeSelection(harness, text, harness.primarySelection());
     const scroll = harness.scroll();
     return .{
@@ -220,6 +251,8 @@ fn collectActual(allocator: std.mem.Allocator, harness: *Harness) !ActualState {
         .count = selections.len,
         .cursor = helixCursorOffset(text, primary),
         .cursors = cursors,
+        .view_cursors = view_cursors,
+        .view_cursor = view_cursor,
         .ranges = ranges,
         .scroll_top_line = scroll.top_line,
         .scroll_left = scroll.left,
@@ -259,7 +292,10 @@ fn seedCursors(harness: *Harness, seed: oracle.BufferSeed) !void {
         const end = harness.editor.model.getPositionAt(end_offset);
         selections[index] = Selection.init(start.lineNumber, start.column, end.lineNumber, end.column);
     }
-    try harness.editor.setSelections(selections);
+    // Seed Helix ranges through the engine so its canonical selection store
+    // receives the reference one-grapheme ranges and projects the block
+    // cursor to the editor.
+    try harness.engine.setSelections(selections);
 }
 
 fn printKeys(case: oracle.Case) void {
@@ -327,6 +363,38 @@ fn sameCursorSet(allocator: std.mem.Allocator, actual: []const usize, expected: 
         if (expected_offset != actual_offset) return false;
     }
     return true;
+}
+
+fn sameViewCursorSet(
+    allocator: std.mem.Allocator,
+    harness: *Harness,
+    actual: []const Position,
+    expected: []const oracle.Cursor,
+) !bool {
+    if (actual.len != expected.len) return false;
+    const mapped = try allocator.alloc(Position, expected.len);
+    defer allocator.free(mapped);
+    for (expected, 0..) |cursor, index| {
+        mapped[index] = harness.editor.viewPositionOfModelPosition(Position.init(cursor[0], cursor[1]));
+    }
+    sortViewCursors(mapped);
+    for (mapped, actual) |expected_position, actual_position| {
+        if (!actual_position.equals(expected_position)) return false;
+    }
+    return true;
+}
+
+fn sortViewCursors(positions: []Position) void {
+    const lessThan = struct {
+        fn call(_: void, a: Position, b: Position) bool {
+            return Position.compare(a, b) < 0;
+        }
+    }.call;
+    std.mem.sort(Position, positions, {}, lessThan);
+}
+
+fn printPosition(position: Position) void {
+    std.debug.print(" {d}:{d}", .{ position.lineNumber, position.column });
 }
 
 fn sameRangeSet(allocator: std.mem.Allocator, actual: []const RangeOffsets, expected: []const oracle.RecordedSelection, text: []const u8) !bool {

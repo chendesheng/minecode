@@ -1282,3 +1282,74 @@ test "Helix: modal regression: horizontal motion crosses LF with multiple select
     try std.testing.expectEqual(Selection.init(1, 4, 2, 1), moved[0]);
     try std.testing.expectEqual(Selection.init(3, 2, 3, 3), moved[1]);
 }
+
+test "Helix: the editor cursor sits on the block cell, not the selection head" {
+    const h = try Harness.init(std.testing.allocator, "one\ntwo\n");
+    defer h.deinit();
+    try h.sendChar('j');
+
+    // The engine's Helix range is still one grapheme wide.
+    const active = try h.firstSelection();
+    try std.testing.expectEqual(Position.init(2, 1), active.getSelectionStart());
+    try std.testing.expectEqual(Position.init(2, 2), active.getPosition());
+    try std.testing.expectEqual(Position.init(2, 1), h.cursor());
+
+    // The editor gets the projected selection: an empty caret on the block
+    // cell, so normal mode paints no selection.
+    try std.testing.expectEqual(Position.init(2, 1), h.editor.viewCursorPosition());
+    try std.testing.expectEqual(Position.init(2, 1), h.editor.modelCursorPosition());
+    const projected = try h.editor.getModelSelections();
+    defer h.allocator.free(projected);
+    try std.testing.expectEqual(@as(usize, 1), projected.len);
+    try std.testing.expect(projected[0].isEmpty());
+    try std.testing.expectEqual(Position.init(2, 1), projected[0].getPosition());
+}
+
+test "Helix: j across an empty line keeps the block cursor on that line" {
+    const h = try Harness.init(std.testing.allocator, "a\n\nb\n");
+    defer h.deinit();
+    try h.sendChar('j');
+    try std.testing.expectEqual(Position.init(2, 1), h.cursor());
+    try std.testing.expectEqual(Position.init(2, 1), h.editor.viewCursorPosition());
+
+    try h.sendChar('j');
+    try std.testing.expectEqual(Position.init(3, 1), h.cursor());
+    try std.testing.expectEqual(Position.init(3, 1), h.editor.viewCursorPosition());
+}
+
+test "Helix: the projected selection excludes its block cursor cell" {
+    const h = try Harness.init(std.testing.allocator, "hello world");
+    defer h.deinit();
+    try h.sendChar('w');
+
+    // `w` stops at the start of "world"; the space before it is the block
+    // cursor cell.
+    const active = try h.firstSelection();
+    try std.testing.expectEqual(Position.init(1, 1), active.getSelectionStart());
+    try std.testing.expectEqual(Position.init(1, 7), active.getPosition());
+    try std.testing.expectEqual(Position.init(1, 6), h.cursor());
+    try std.testing.expectEqual(Position.init(1, 6), h.editor.viewCursorPosition());
+
+    const projected = try h.editor.getModelSelections();
+    defer h.allocator.free(projected);
+    try std.testing.expectEqual(@as(usize, 1), projected.len);
+    try std.testing.expectEqual(Position.init(1, 1), projected[0].getSelectionStart());
+    try std.testing.expectEqual(Position.init(1, 6), projected[0].getPosition());
+}
+
+test "Helix: every cursor is projected to its block cell" {
+    const h = try Harness.init(std.testing.allocator, "one\ntwo\nthree\n");
+    defer h.deinit();
+    try h.engine.setSelections(&[_]Selection{
+        Selection.init(1, 1, 1, 2),
+        Selection.init(2, 1, 2, 2),
+    });
+
+    const projected = try h.editor.getModelSelections();
+    defer h.allocator.free(projected);
+    try std.testing.expectEqual(@as(usize, 2), projected.len);
+    try std.testing.expect(projected[0].isEmpty());
+    try std.testing.expect(projected[1].isEmpty());
+    try std.testing.expectEqual(Position.init(1, 1), projected[0].getPosition());
+    try std.testing.expectEqual(Position.init(2, 1), projected[1].getPosition());
+}
