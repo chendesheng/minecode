@@ -88,13 +88,17 @@ their own jobs. Cases are not removed or weakened to make either lane green.
 
 Three cases per engine have `kind: "workbench"`: they seed named buffers plus
 an active index, then record the active buffer/text/cursor, all buffer texts,
-and the window/view count and active window. `vimWindowCassette.test.zig` and
-`helixWindowCassette.test.zig` replay those cases through the terminal
-workbench with the real extension active. `zig build test-window-cassettes`
-runs just that lane (also part of the full `zig build test` suite); the
-editor-level oracle lanes skip `kind: "workbench"`. The Vim recorder writes
-the seed files and opens them; the Helix recorder switches the seeded view to
-the requested active buffer before feeding keys.
+and a `layout` object. `layout.split` is `none`, `vertical`, `horizontal` or
+`mixed`; `layout.groups` lists groups in spatial order, each with its tabs in
+order and the active tab; `layout.active_group` is the active spatial group.
+`vimWindowCassette.test.zig` and `helixWindowCassette.test.zig` replay those
+cases through the terminal workbench with the real extension active, render
+the group layout, and assert split orientation, spatial group order, tab order,
+active tab and active group. `zig build test-window-cassettes` runs just that
+lane (also part of the full `zig build test` suite); the editor-level oracle
+lanes skip `kind: "workbench"`. The Vim recorder writes the seed files and
+opens them; the Helix recorder switches the seeded view to the requested
+active buffer before feeding keys.
 
 ## CI cost and limits
 

@@ -268,8 +268,8 @@ capture the visible text height and the viewport top-left
 mode, selections and cursors. Every cassette has a `seed.buffers` array and
 `states[].buffers`; a single-document case is a one-item array. Cases with
 `kind: "workbench"` seed named buffers and assert the active document, all
-buffer texts, the group/view count and the active group through the real
-terminal workbench. The Helix pin is coupled to its
+buffer texts, split orientation, spatial group order, per-group tab order and
+the active tab/group through the real terminal workbench. The Helix pin is coupled to its
 patch and the committed cassettes; bump them together.
 
 Native and cross builds use the `third_party/oniguruma` git submodule by default,

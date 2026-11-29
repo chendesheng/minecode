@@ -44,8 +44,24 @@
           ]
         }
       ],
-      "windows": 2,
-      "active_window": 1
+      "layout": {
+        "split": "vertical",
+        "groups": [
+          {
+            "tabs": [
+              "a.txt"
+            ],
+            "active_tab": 0
+          },
+          {
+            "tabs": [
+              "a.txt"
+            ],
+            "active_tab": 0
+          }
+        ],
+        "active_group": 1
+      }
     }
   ],
   "kind": "workbench"

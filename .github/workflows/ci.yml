@@ -346,7 +346,7 @@ jobs:
     name: Window cassette conformance
     runs-on: ubuntu-latest
     # Replays the multi-buffer/split cassettes through the terminal workbench
-    # with the Vim and Helix extensions active.
+    # with the Vim and Helix extensions active, including layout/order.
     steps:
       - uses: actions/checkout@v4
         with:

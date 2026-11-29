@@ -235,11 +235,40 @@ def record_workbench_case(nvim, case: dict, root: pathlib.Path) -> dict:
         if active_index is None:
             raise SystemExit(f"{case['case']}: active buffer was not recorded")
         recorded_buffers[active_index]["cursor"] = [int(line), int(column)]
+        if len(ordered) > 1:
+            positions = [tuple(nvim.api.win_get_position(window.handle)) for window in ordered]
+            xs = {position[1] for position in positions}
+            ys = {position[0] for position in positions}
+            if len(xs) > 1 and len(ys) == 1:
+                split = "vertical"
+            elif len(ys) > 1 and len(xs) == 1:
+                split = "horizontal"
+            else:
+                split = "mixed"
+            groups = [
+                {"tabs": [pathlib.Path(window.buffer.name).name], "active_tab": 0}
+                for window in ordered
+            ]
+            active_group = active_window
+        else:
+            seed_names = [buffer_seed["name"] for buffer_seed in buffers]
+            active_tab = next(
+                (index for index, name in enumerate(seed_names) if name == active_file),
+                None,
+            )
+            if active_tab is None:
+                raise SystemExit(f"{case['case']}: active buffer is not in the seed")
+            groups = [{"tabs": seed_names, "active_tab": active_tab}]
+            split = "none"
+            active_group = 0
         return {
             "active": active_index,
             "buffers": recorded_buffers,
-            "windows": len(windows),
-            "active_window": active_window,
+            "layout": {
+                "split": split,
+                "groups": groups,
+                "active_group": active_group,
+            },
         }
 
 

@@ -33,7 +33,7 @@ diff --git a/helix-term/tests/test/record.rs b/helix-term/tests/test/record.rs
 new file mode 100644
 --- /dev/null
 +++ b/helix-term/tests/test/record.rs
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,441 @@
 +// CI-only cassette recorder for the minecode Helix oracle.
 +//
 +// This file is added by scripts/oracle/helix/record.patch and is never part of
@@ -207,7 +207,7 @@ new file mode 100644
 +    Ok(())
 +}
 +
-+fn window_state_of(app: &Application) -> Value {
++fn window_state_of(app: &Application, case: &Value) -> Value {
 +    let (view, doc) = current_ref!(app.editor);
 +    let text = doc.text();
 +    let selection = doc.selection(view.id);
@@ -233,7 +233,7 @@ new file mode 100644
 +
 +    let mut views: Vec<_> = app.editor.tree.views().collect();
 +    views.sort_by_key(|(view, _)| (view.area.y, view.area.x));
-+    let active_window = views
++    let active_group = views
 +        .iter()
 +        .position(|(_, focused)| *focused)
 +        .unwrap_or(0);
@@ -245,11 +245,58 @@ new file mode 100644
 +    if let Some(buffer) = buffers.get_mut(active_index) {
 +        buffer["cursor"] = position_of(text, cursor);
 +    }
++
++    let (split, groups) = if views.len() > 1 {
++        let xs: Vec<_> = views.iter().map(|(view, _)| view.area.x).collect();
++        let ys: Vec<_> = views.iter().map(|(view, _)| view.area.y).collect();
++        let distinct_x = xs.iter().collect::<std::collections::HashSet<_>>().len();
++        let distinct_y = ys.iter().collect::<std::collections::HashSet<_>>().len();
++        let split = if distinct_x > 1 && distinct_y == 1 {
++            "vertical"
++        } else if distinct_y > 1 && distinct_x == 1 {
++            "horizontal"
++        } else {
++            "mixed"
++        };
++        let groups: Vec<Value> = views
++            .iter()
++            .map(|(view, _)| {
++                let name = app
++                    .editor
++                    .documents
++                    .get(&view.doc)
++                    .and_then(|doc| doc.path())
++                    .and_then(|path| path.file_name())
++                    .map(|name| name.to_string_lossy().into_owned())
++                    .unwrap_or_default();
++                json!({ "tabs": [name], "active_tab": 0 })
++            })
++            .collect();
++        (split, groups)
++    } else {
++        let seed_names: Vec<String> = case["seed"]["buffers"]
++            .as_array()
++            .context("window cassette is missing seed.buffers")
++            .unwrap()
++            .iter()
++            .filter_map(|buffer| buffer["name"].as_str().map(str::to_owned))
++            .collect();
++        let active_tab = seed_names
++            .iter()
++            .position(|name| name == &active_file)
++            .unwrap_or(0);
++        let groups = vec![json!({ "tabs": seed_names, "active_tab": active_tab })];
++        ("none", groups)
++    };
++
 +    json!({
 +        "active": active_index,
 +        "buffers": buffers,
-+        "windows": views.len(),
-+        "active_window": active_window,
++        "layout": {
++            "split": split,
++            "groups": groups,
++            "active_group": active_group,
++        },
 +    })
 +}
 +
@@ -257,7 +304,7 @@ new file mode 100644
 +    let mut recorded = case.clone();
 +    recorded["reference_version"] = json!("helix 25.07.1");
 +    recorded["height"] = case["height"].clone();
-+    recorded["states"] = json!([window_state_of(app)]);
++    recorded["states"] = json!([window_state_of(app, case)]);
 +    let bytes = serde_json::to_string_pretty(&recorded).expect("serialize window cassette");
 +    fs::write(out_path, bytes + "\n").expect("write window cassette");
 +}

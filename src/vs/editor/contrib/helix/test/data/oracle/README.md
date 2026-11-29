@@ -23,7 +23,8 @@ basic edit/motion surface.
 
 Cases with `kind: "workbench"` are multi-buffer/split cases. They seed named
 files, replay through the terminal workbench, and assert the active document,
-every buffer's text, the view count and the active view. They use the same
-buffer-array schema as the editor cases and run as part of the full
-`zig build test` suite plus the focused `zig build test-window-cassettes`
-lane. They are recorded by the same Helix recorder.
+every buffer's text, and the `layout` record: split orientation, spatial
+group order, per-group tab order and active tab. They use the same buffer-array
+schema as the editor cases and run as part of the full `zig build test` suite
+plus the focused `zig build test-window-cassettes` lane. They are recorded by
+the same Helix recorder.

@@ -61,12 +61,26 @@ pub const BufferState = struct {
     scroll: ?RecordedScroll = null,
 };
 
+pub const Split = enum { none, vertical, horizontal, mixed };
+
+pub const LayoutGroup = struct {
+    /// Tab names in left-to-right order for this group.
+    tabs: []const []const u8,
+    active_tab: usize = 0,
+};
+
+pub const Layout = struct {
+    split: Split,
+    /// Groups in spatial order (top-to-bottom, then left-to-right).
+    groups: []LayoutGroup,
+    active_group: usize = 0,
+};
+
 pub const State = struct {
     active: usize = 0,
     buffers: []BufferState,
     /// Workbench layout recorded for split/tab cases.
-    windows: ?usize = null,
-    active_window: ?usize = null,
+    layout: ?Layout = null,
 };
 
 pub const Case = struct {

@@ -31,7 +31,6 @@
   "states": [
     {
       "active": 0,
-      "active_window": 2,
       "buffers": [
         {
           "cursor": [
@@ -42,7 +41,30 @@
           "text": "Xalpha"
         }
       ],
-      "windows": 3
+      "layout": {
+        "active_group": 2,
+        "groups": [
+          {
+            "active_tab": 0,
+            "tabs": [
+              "a.txt"
+            ]
+          },
+          {
+            "active_tab": 0,
+            "tabs": [
+              "a.txt"
+            ]
+          },
+          {
+            "active_tab": 0,
+            "tabs": [
+              "a.txt"
+            ]
+          }
+        ],
+        "split": "vertical"
+      }
     }
   ],
   "width": 80
