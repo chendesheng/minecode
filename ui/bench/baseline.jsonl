@@ -1,0 +1,18 @@
+# ui-bench baseline v1 mode=fast host=linux-x86_64 zig=0.17.1 runs=7 iterations=20 allocated=true
+{"label":"startup: scene to first frame","first_ns":465625,"median_ns":309777,"alloc_bytes":784056}
+{"label":"dom: 5000 spans build, solve and remove","first_ns":16109347,"median_ns":11797035,"alloc_bytes":27825732}
+{"label":"toggle: class change plus full repaint","first_ns":1035671,"median_ns":969431,"alloc_bytes":1853436}
+{"label":"scroll: one retained row","first_ns":26336,"median_ns":21477,"alloc_bytes":0}
+{"label":"editor: edit one retained line","first_ns":12000,"median_ns":11504,"alloc_bytes":0}
+{"label":"wrap: edit one paragraph","first_ns":49338,"median_ns":37881,"alloc_bytes":0}
+{"label":"wrap: full solve and paint","first_ns":1675619,"median_ns":1714328,"alloc_bytes":1045360}
+{"label":"flex: full solve and paint","first_ns":2230089,"median_ns":2056300,"alloc_bytes":3406468}
+{"label":"borders: full solve and paint","first_ns":238339,"median_ns":243219,"alloc_bytes":287046}
+{"label":"borders: changed render","first_ns":153318,"median_ns":114236,"alloc_bytes":6791}
+{"label":"borders: unchanged render","first_ns":96069,"median_ns":95527,"alloc_bytes":0}
+{"label":"ansi: full frame (all depths)","first_ns":198619,"median_ns":201093,"alloc_bytes":96095}
+{"label":"ansi: one-row delta","first_ns":31781,"median_ns":32121,"alloc_bytes":3488}
+{"label":"ansi: unchanged frame","first_ns":26016,"median_ns":24046,"alloc_bytes":0}
+{"label":"interaction: tab traversal","first_ns":702440,"median_ns":674696,"alloc_bytes":0}
+{"label":"interaction: hover and hit test","first_ns":9387,"median_ns":5052,"alloc_bytes":0}
+{"label":"interaction: click and paint","first_ns":28399,"median_ns":20103,"alloc_bytes":0}
