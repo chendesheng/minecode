@@ -543,9 +543,9 @@ The editor core itself stays UTF-8: model text, positions, columns and edit
 offsets are byte-based, and core code never converts to or from UTF-16. This is
 a deliberate difference from VS Code, whose string lengths and columns are
 UTF-16 code units; for example `TextLength` and `TextChange` serialization use
-UTF-8 byte lengths. UTF-16 conversion is confined to the extension-host RPC and
-TextMate adapter boundaries. Cursor visible columns are computed over UTF-8
-grapheme clusters.
+UTF-8 byte lengths. UTF-16 conversion is confined to the extension-host RPC
+boundary (the TextMate engine defaults to native UTF-8 byte offsets). Cursor
+visible columns are computed over UTF-8 grapheme clusters.
 
 Extensions can also contribute language features through the ported
 language-feature bridge: hover, completion, definition, declaration,
@@ -1920,8 +1920,8 @@ in [terminal-ui.md](terminal-ui.md).
 The engine is the standalone [`textmate/`](../textmate/README.md) package,
 wired into the editor through
 `src/vs/editor/common/model/tokens/textMateTokenizer.zig`. The package README
-is the authoritative source map, UTF-16 contract, language-asset record, test
-ledger and background-tokenization integration note; this document does not
+is the authoritative source map, UTF-8/UTF-16 contract, language-asset record,
+test ledger and background-tokenization integration note; this document does not
 duplicate it.
 
 ## Markdown

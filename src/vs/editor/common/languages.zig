@@ -224,6 +224,10 @@ pub const ITokenizationSupport = struct {
         /// Native lifetime adaptation: a stateful tokenizer may allocate
         /// retained state in the model's arena instead of its shared grammar.
         tokenizeEncodedWithStateAllocator: ?*const fn (context: *anyopaque, io: std.Io, scratch: Allocator, state_allocator: Allocator, line: []const u8, hasEOL: bool, state: IState) anyerror!EncodedTokenizationResult = null,
+        /// Incremental live-editing adaptation: supplies the line's previous
+        /// end state so unchanged end states can be reused with zero
+        /// allocations in `state_allocator`.
+        tokenizeEncodedIncremental: ?*const fn (context: *anyopaque, io: std.Io, scratch: Allocator, state_allocator: Allocator, line: []const u8, hasEOL: bool, state: IState, prev_end_state: ?IState) anyerror!EncodedTokenizationResult = null,
         // Can be null if default background tokenization should be used.
         createBackgroundTokenizer: ?*const fn (context: *anyopaque, textModel: *TextModel, store: IBackgroundTokenizationStore) IBackgroundTokenizer = null,
         dispose: ?*const fn (context: *anyopaque) void = null,
@@ -240,6 +244,11 @@ pub const ITokenizationSupport = struct {
     pub fn tokenizeEncodedWithStateAllocator(self: ITokenizationSupport, io: std.Io, scratch: Allocator, state_allocator: Allocator, line: []const u8, hasEOL: bool, state: IState) anyerror!EncodedTokenizationResult {
         if (self.vtable.tokenizeEncodedWithStateAllocator) |tokenize_fn| return tokenize_fn(self.context, io, scratch, state_allocator, line, hasEOL, state);
         return self.tokenizeEncoded(io, scratch, line, hasEOL, state);
+    }
+
+    pub fn tokenizeEncodedIncremental(self: ITokenizationSupport, io: std.Io, scratch: Allocator, state_allocator: Allocator, line: []const u8, hasEOL: bool, state: IState, prev_end_state: ?IState) anyerror!EncodedTokenizationResult {
+        if (self.vtable.tokenizeEncodedIncremental) |tokenize_fn| return tokenize_fn(self.context, io, scratch, state_allocator, line, hasEOL, state, prev_end_state);
+        return self.tokenizeEncodedWithStateAllocator(io, scratch, state_allocator, line, hasEOL, state);
     }
 
     pub fn createBackgroundTokenizer(self: ITokenizationSupport, textModel: *TextModel, store: IBackgroundTokenizationStore) ?IBackgroundTokenizer {

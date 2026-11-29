@@ -17,6 +17,7 @@ const Allocator = std.mem.Allocator;
 
 pub const IOnigLib = onigLib.IOnigLib;
 pub const OnigLib = onigLib.OnigLib;
+pub const OffsetEncoding = onigLib.OffsetEncoding;
 pub const IRawGrammar = rawGrammar.RawGrammar;
 pub const IRawTheme = theme.RawTheme;
 pub const StateStack = grammar.StateStackImpl;
@@ -34,6 +35,15 @@ pub const RegistryOptions = struct {
     onig_lib: onigLib.IOnigLib,
     theme: ?*const theme.RawTheme = null,
     color_map: ?[]const []const u8 = null,
+    /// Emit per-token `FontAttribute` / `FontInfo` spans (`fontFamily`,
+    /// `fontSize`, `lineHeight`). Terminal hosts on a fixed monospace grid can
+    /// set this to `false` to disable font-attribute tracking entirely.
+    emit_fonts: bool = true,
+    /// Coordinate system for token and capture offsets. Defaults to `.utf8`
+    /// (native UTF-8 byte offsets directly from Oniguruma with zero UTF-16
+    /// offset maps or conversions); `.utf16` remains available for callers
+    /// requiring JavaScript UTF-16 code-unit indices.
+    offset_encoding: onigLib.OffsetEncoding = .utf8,
     context: *anyopaque = undefined,
     load_grammar: *const fn (context: *anyopaque, io: std.Io, scope_name: []const u8) anyerror!?*rawGrammar.RawGrammar,
     get_injections: ?*const fn (context: *anyopaque, scope_name: []const u8) ?[]const []const u8 = null,
@@ -59,7 +69,7 @@ pub const Registry = struct {
         self.* = .{
             .allocator = allocator,
             .options = options,
-            .sync_registry = registry.SyncRegistry.init(allocator, initial_theme, options.onig_lib),
+            .sync_registry = registry.SyncRegistry.initWithOptions(allocator, initial_theme, options.onig_lib, options.emit_fonts, options.offset_encoding),
             .loaded_scopes = std.StringHashMap(void).init(allocator),
         };
         return self;

@@ -203,11 +203,13 @@ pub const Tokenizer = struct {
 
             const line = self.mirror.getLineContent(line_to_tokenize.first);
             _ = self.scratch.reset(.retain_capacity);
+            const prev_end_state = tokenizer.store._tokenizationStateStore.getEndState(line_to_tokenize.first);
             const result = self.tokenizeLine(
                 self.scratch.allocator(),
                 tokenizer.stateAllocator(),
                 line,
                 line_to_tokenize.second,
+                prev_end_state,
             ) orelse break;
             const changed = tokenizer.store.setEndState(line_to_tokenize.first, result.endState) catch false;
             if (changed) {
@@ -266,18 +268,26 @@ pub const Tokenizer = struct {
         state_allocator: Allocator,
         line: []const u8,
         state: IState,
+        prev_end_state: ?IState,
     ) ?EncodedTokenizationResult {
         const support = self.support orelse return null;
         var result: ?EncodedTokenizationResult = null;
         if (@import("../../tokenizationSupport/tokenizationSupportWithLineLimit.zig").atLimit(line, self.max_tokenization_line_length)) {
             result = nullTokenizeEncoded(scratch, @fromBackingInt(@intCast(self.encoded_language_id)), state) catch null;
         } else if (self.tokenizer != null) {
-            result = support.tokenizeEncodedWithStateAllocator(self.io, scratch, state_allocator, line, true, state) catch null;
+            result = support.tokenizeEncodedIncremental(self.io, scratch, state_allocator, line, true, state, prev_end_state) catch null;
         }
         if (result == null) {
             result = nullTokenizeEncoded(scratch, @fromBackingInt(@intCast(self.encoded_language_id)), state) catch null;
         }
         if (result) |r| {
+            // Reuse the existing persistent end state directly when unchanged
+            // so live edits do not grow the worker's state arena.
+            if (prev_end_state) |existing| {
+                if (existing.equals(r.endState)) {
+                    return .{ .tokens = r.tokens, .endState = existing };
+                }
+            }
             // The token array belongs to the caller-owned scratch arena; the
             // end state must outlive the next reset.
             const end_state = r.endState.clone(state_allocator) catch return null;

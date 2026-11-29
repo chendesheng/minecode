@@ -147,14 +147,14 @@ provider decision and compatible-query fallback.
   tests. See `textmate/README.md` for the source map, status, faithful-port
   rules and remaining integration work. The engine and all upstream test
   suites (including the copied `test-cases/` fixtures) are ported.
-- Token indices are UTF-16 code units, matching vscode-textmate; only
-  `OnigString` converts at the Oniguruma boundary. Do not replace this with
-  UTF-8 byte offsets.
+- Token indices default to native UTF-8 byte offsets (`offset_encoding = .utf8`)
+  directly from Oniguruma without UTF-8↔UTF-16 conversion tables; `.utf16`
+  remains available for callers that need JavaScript UTF-16 code units.
 - The editor uses this package through `ITokenizationSupport` in
-  `src/vs/editor/common/model/tokens/textMateTokenizer.zig`. The old
-  `textmate.zig` dependency has been removed; do not reintroduce it. Keep the
-  editor's adapter boundary explicit: the port works in UTF-16 code units,
-  while editor text and token offsets are UTF-8 bytes.
+  `src/vs/editor/common/model/tokens/textMateTokenizer.zig` with native UTF-8
+  offsets, `.emit_fonts = false` (terminal monospace grid), and incremental
+  end-state reuse. The old `textmate.zig` dependency has been removed; do not
+  reintroduce it.
 
 ## Standalone UI library
 

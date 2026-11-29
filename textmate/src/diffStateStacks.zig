@@ -25,8 +25,7 @@ pub fn diffStateStacksRefEq(
     second: *grammar.StateStackImpl,
 ) !StackDiff {
     var pops: usize = 0;
-    var new_frames: std.ArrayList(grammar.StateStackFrame) = .empty;
-    errdefer new_frames.deinit(allocator);
+    var push_count: usize = 0;
 
     var cur_first: ?*grammar.StateStackImpl = first;
     var cur_second: ?*grammar.StateStackImpl = second;
@@ -36,13 +35,37 @@ pub fn diffStateStacksRefEq(
             pops += 1;
             cur_first = cur_first.?.parent;
         } else {
-            try new_frames.append(allocator, try cur_second.?.toStateStackFrame(allocator));
+            push_count += 1;
             cur_second = cur_second.?.parent;
         }
     }
 
-    std.mem.reverse(grammar.StateStackFrame, new_frames.items);
-    return .{ .pops = pops, .new_frames = try new_frames.toOwnedSlice(allocator) };
+    if (push_count == 0) {
+        return .{ .pops = pops, .new_frames = &.{} };
+    }
+
+    const new_frames = try allocator.alloc(grammar.StateStackFrame, push_count);
+    var filled: usize = 0;
+    errdefer {
+        for (new_frames[push_count - filled ..]) |frame| {
+            for (frame.name_scopes_list) |scope_frame| allocator.free(scope_frame.scope_names);
+            for (frame.content_name_scopes_list) |scope_frame| allocator.free(scope_frame.scope_names);
+            allocator.free(frame.name_scopes_list);
+            allocator.free(frame.content_name_scopes_list);
+        }
+        allocator.free(new_frames);
+    }
+
+    var node: ?*grammar.StateStackImpl = second;
+    var idx: usize = push_count;
+    while (idx > 0) {
+        idx -= 1;
+        new_frames[idx] = try node.?.toStateStackFrame(allocator);
+        filled += 1;
+        node = node.?.parent;
+    }
+
+    return .{ .pops = pops, .new_frames = new_frames };
 }
 
 pub fn applyStateStackDiff(

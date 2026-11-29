@@ -164,7 +164,12 @@ pub fn replaceCaptures(
 pub fn containsRTL(text: []const u8) bool {
     var index: usize = 0;
     while (index < text.len) {
-        const sequence_length = std.unicode.utf8ByteSequenceLength(text[index]) catch return false;
+        const byte = text[index];
+        if (byte < 0x80) {
+            index += 1;
+            continue;
+        }
+        const sequence_length = std.unicode.utf8ByteSequenceLength(byte) catch return false;
         if (index + sequence_length > text.len) return false;
         const codepoint = std.unicode.utf8Decode(text[index .. index + sequence_length]) catch return false;
         if (isRtl(codepoint)) return true;

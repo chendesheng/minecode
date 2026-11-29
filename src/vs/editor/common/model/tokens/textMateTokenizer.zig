@@ -2,14 +2,13 @@
 // and `textMateTokenizationSupport.ts`, backed by the standalone
 // `vscode_textmate` package.
 //
-// Token indices from the engine are UTF-16 code units; this adapter converts
-// token starts to UTF-8 byte offsets. Embedded-language attribution and the
-// font-token pipeline are not ported (single-language terminal tokens).
-// TextMate tokenization backed by the faithful `vscode_textmate` port.
-//
-// The port works in UTF-16 code units; this adapter converts token starts to
-// UTF-8 byte offsets for the editor and keeps the editor's existing Dark+
-// `TokenTheme`/TokenMetadata pipeline.
+// Deliberate native UTF-8 / terminal adaptations:
+//  * The editor configures `vscode_textmate` with `.offset_encoding = .utf8`
+//    so Oniguruma's native UTF-8 byte offsets flow directly into editor tokens
+//    without building UTF-8/UTF-16 offset maps or round-trip conversions.
+//  * Terminal rendering uses a fixed monospace grid, so `.emit_fonts = false`
+//    disables per-token `FontAttribute` / `LineFonts` tracking.
+//  * Embedded-language attribution is not ported (single-language terminal tokens).
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
@@ -103,6 +102,7 @@ fn ensureInitialized() !void {
     onig_lib = tm_main.OnigLib.init(registry_allocator);
     registry = try tm_main.Registry.init(registry_allocator, .{
         .onig_lib = onig_lib.interface(),
+        .emit_fonts = false,
         .context = &loader_context,
         .load_grammar = loadGrammar,
         .get_injections = getInjections,
@@ -279,6 +279,10 @@ const TextMateSupport = struct {
     }
 
     fn tokenizeEncodedWithStateAllocator(ctx: *anyopaque, io: std.Io, allocator: Allocator, state_allocator: Allocator, line: []const u8, hasEOL: bool, state: IState) anyerror!EncodedTokenizationResult {
+        return tokenizeEncodedIncremental(ctx, io, allocator, state_allocator, line, hasEOL, state, null);
+    }
+
+    fn tokenizeEncodedIncremental(ctx: *anyopaque, io: std.Io, allocator: Allocator, state_allocator: Allocator, line: []const u8, hasEOL: bool, state: IState, prev_end_state: ?IState) anyerror!EncodedTokenizationResult {
         _ = hasEOL;
         const self: *TextMateSupport = @ptrCast(@alignCast(ctx));
         const input: ?*TextMateState = if (state.vtable == &TextMateState.vtable)
@@ -286,16 +290,37 @@ const TextMateSupport = struct {
         else
             null;
         const previous = if (input) |textmate_state| (if (textmate_state.first_line) null else textmate_state.stack) else null;
+        const existing_end_stack: ?*tm_main.StateStack = if (prev_end_state) |existing|
+            stackOfState(existing)
+        else
+            null;
         // Upstream limits a line to 500 ms. A partial tokenization keeps the
         // input state so following lines are not derived from truncated token
         // state.
-        const result = try self.grammar.tokenizeLineWithStateAllocator(io, line, previous, 500, state_allocator);
+        const result = try self.grammar.tokenizeLineIncremental(io, line, previous, existing_end_stack, 500, state_allocator);
 
         var end_state = state;
         if (!result.stopped_early) {
-            const next = try allocator.create(TextMateState);
-            next.* = .{ .stack = result.rule_stack, .first_line = false };
-            end_state = .{ .context = next, .vtable = &TextMateState.vtable };
+            if (prev_end_state) |existing| {
+                if (existing.vtable == &TextMateState.vtable) {
+                    const existing_tm: *TextMateState = @ptrCast(@alignCast(existing.context));
+                    if (!existing_tm.first_line and existing_tm.stack == result.rule_stack) {
+                        end_state = existing;
+                    } else {
+                        const next = try allocator.create(TextMateState);
+                        next.* = .{ .stack = result.rule_stack, .first_line = false };
+                        end_state = .{ .context = next, .vtable = &TextMateState.vtable };
+                    }
+                } else {
+                    const next = try allocator.create(TextMateState);
+                    next.* = .{ .stack = result.rule_stack, .first_line = false };
+                    end_state = .{ .context = next, .vtable = &TextMateState.vtable };
+                }
+            } else {
+                const next = try allocator.create(TextMateState);
+                next.* = .{ .stack = result.rule_stack, .first_line = false };
+                end_state = .{ .context = next, .vtable = &TextMateState.vtable };
+            }
         }
         const active_theme = tokenization.lockActiveTokenTheme(@import("../../../../base/common/windowDispatch.zig").backingIo(io));
         defer tokenization.unlockActiveTokenTheme(@import("../../../../base/common/windowDispatch.zig").backingIo(io));
@@ -319,6 +344,7 @@ const TextMateSupport = struct {
         .getInitialState = getInitialState,
         .tokenizeEncoded = tokenizeEncoded,
         .tokenizeEncodedWithStateAllocator = tokenizeEncodedWithStateAllocator,
+        .tokenizeEncodedIncremental = tokenizeEncodedIncremental,
         .dispose = dispose,
     };
 };
@@ -374,6 +400,7 @@ pub const WorkerRegistry = struct {
         loader.* = .{ .allocator = allocator, .grammars = loader_context.grammars };
         const worker_registry = try tm_main.Registry.init(allocator, .{
             .onig_lib = onig.interface(),
+            .emit_fonts = false,
             .context = loader,
             .load_grammar = loadGrammar,
             .get_injections = getInjections,
@@ -476,27 +503,6 @@ test "textmate tokenizer: integrated through TextModel" {
     try std.testing.expect(found_comment);
 }
 
-const Utf16Cursor = struct {
-    text: []const u8,
-    byte_index: usize = 0,
-    utf16_index: usize = 0,
-
-    fn advanceTo(self: *Utf16Cursor, target: usize) usize {
-        if (target <= self.utf16_index) return self.byte_index;
-        while (self.byte_index < self.text.len) {
-            const byte = self.text[self.byte_index];
-            const length = std.unicode.utf8ByteSequenceLength(byte) catch 1;
-            const end = @min(self.byte_index + length, self.text.len);
-            const codepoint = std.unicode.utf8Decode(self.text[self.byte_index..end]) catch 0xFFFD;
-            const width: usize = if (codepoint > 0xFFFF) 2 else 1;
-            if (self.utf16_index + width > target) break;
-            self.utf16_index += width;
-            self.byte_index = end;
-        }
-        return self.byte_index;
-    }
-};
-
 fn tokensFromScopes(
     allocator: Allocator,
     line: []const u8,
@@ -506,11 +512,12 @@ fn tokensFromScopes(
     var result = ArrayList(TokenPacked).init(allocator);
     errdefer result.deinit();
     const root_rule = if (theme) |active| active._match("") else null;
-    var cursor = Utf16Cursor{ .text = line };
 
     for (tokens) |token| {
         if (token.end_index <= token.start_index) continue;
-        const start = cursor.advanceTo(token.start_index);
+        // Grammar is configured with `.offset_encoding = .utf8`, so token
+        // indices are already UTF-8 byte offsets into `line`.
+        const start = @min(token.start_index, line.len);
         var metadata = defaultMetadata();
         for (token.scopes) |scope| {
             const token_type = toStandardTokenType(scope);
@@ -641,6 +648,25 @@ test "textmate tokenizer: token text and foreground stay aligned" {
         }
     }
     try std.testing.expect(saw_const and saw_std_variable and saw_string and saw_import);
+}
+
+test "textmate tokenizer: multi-byte UTF-8 token offsets stay aligned without UTF-16 conversion" {
+    const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
+    var ctx = try TestModel.init(std.testing.allocator, "const s = \"😀é\"; // hi", "zig");
+    defer ctx.deinit();
+    ctx.model.forceTokenization(1);
+
+    var tokens = try ctx.model.tokenization().getLineTokens(1);
+    defer tokens.deinit();
+
+    var saw_string = false;
+    var saw_comment = false;
+    for (0..tokens.getCount()) |i| {
+        const text = tokens.getTokenText(i);
+        if (std.mem.eql(u8, text, "\"😀é\"")) saw_string = true;
+        if (tokens.getStandardTokenType(i) == .Comment and std.mem.indexOf(u8, text, "// hi") != null) saw_comment = true;
+    }
+    try std.testing.expect(saw_string and saw_comment);
 }
 
 test "textmate tokenizer: markdown inline raw scopes use the string color" {

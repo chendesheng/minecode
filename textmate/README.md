@@ -58,6 +58,16 @@ zig build inspect -- <mainGrammarPath> [<additionalGrammarPath> ...] <filePath>
 It prints the rule stack after each line with rule debug names, ids and live
 stack-instance ids.
 
+The upstream `benchmark/` corpora are also copied into `textmate/benchmark/`
+and wired to a `bench` step (and `bench-textmate` from the repository root)
+that measures wall-clock time, general heap allocations, persistent state
+allocations, and incremental live-editing scenarios:
+
+```sh
+cd textmate
+zig build bench -Doptimize=ReleaseFast -- --runs 3
+```
+
 The upstream `test-cases/` fixtures are copied unchanged and include the
 first-mate/suite1 tokenization suites and 14 themes × 72 theme fixtures.
 `themes.test.ts`'s `test2.ts` timing probe is ported but skipped by default: it
@@ -97,19 +107,27 @@ deliberate adaptations are:
 - **Oniguruma binding.** `onigLib.zig` keeps the `IOnigLib`/`OnigScanner`/
   `OnigString` contract and provides a libonig-backed implementation. The
   upstream tests use `vscode-oniguruma` WASM; this package uses the same
-  Oniguruma engine through the system library. Capture arrays are allocated
-  only for the winning expression, rather than for competing regex matches.
-- **State ownership.** The editor passes a document-owned allocator for
-  retained state stacks; closing the document releases those allocations
-  without destroying its shared grammar. The standalone API retains its
-  grammar-owned default. Superseded states in document arenas can remain until
-  the arena is released; this is not yet equivalent to per-object GC.
-- **UTF-16 indices.** vscode-textmate indexes JavaScript strings in UTF-16 code
-  units. `OnigString` builds the same UTF-16↔UTF-8 offset maps as
-  `vscode-oniguruma` and exposes UTF-16 capture indices. ASCII strings use the
-  identity path with no maps. This keeps token boundaries, captures and
-  `linePos` identical to upstream. `textmate.zig` by contrast exposes UTF-8
-  byte offsets.
+  Oniguruma engine through the system library. Like `vscode-oniguruma`,
+  `OnigScanner` caches per-string regex search results for non-`\G` patterns
+  and writes captures into a stack-backed `CaptureBuffer` for the winning
+  expression rather than heap-allocating captures per match.
+- **State ownership & incremental reuse.** The editor passes a document-owned
+  allocator for retained state stacks; closing the document releases those
+  allocations without destroying its shared grammar. The standalone API retains
+  its grammar-owned default. `tokenizeLineIncremental` /
+  `tokenizeLine2Incremental` accept the line's previous end state and return it
+  directly with zero state allocations when the end-of-line stack is unchanged.
+- **Optional font tracking.** `RegistryOptions.emit_fonts` defaults to `true`
+  for full upstream parity; terminal hosts on a fixed monospace grid pass
+  `.emit_fonts = false` to skip `FontAttribute` / `LineFonts` tracking.
+- **UTF-8 indices (default) and zero-copy input.** By default
+  (`offset_encoding = .utf8`), the tokenizer uses Oniguruma's native UTF-8 byte
+  offsets directly without building UTF-8↔UTF-16 offset maps or converting
+  indices on either side of the boundary (an intentional adaptation for native
+  UTF-8 hosts). `offset_encoding = .utf16` remains available for callers that
+  need upstream JavaScript UTF-16 code-unit coordinates.
+  `tokenizeLineWithEol` / `tokenizeLine2WithEol` borrow target slices that
+  already end with `'\n'` directly by pointer without copying the line.
 - **Synchronous registry.** Upstream `Registry`/`RegistryOptions` use Promises.
   This port walks the grammar dependency graph synchronously; `loadGrammar`
   returns the grammar (or null) directly.
@@ -182,9 +200,8 @@ The engine is the editor's TextMate tokenizer. It is wired through
 `textmate.zig` dependency has been removed.
 
 - The adapter uses the editor's existing Dark+ `TokenTheme`/`TokenMetadata`
-  pipeline and converts the port's UTF-16 token starts to UTF-8 byte offsets.
-  Editor text, positions and columns stay UTF-8; this adapter is one of the two
-  places where UTF-16 is visible (the other is the extension-host RPC boundary).
+  pipeline directly on the port's native UTF-8 byte offsets without UTF-16
+  conversion.
 - One process-wide `Registry` loads grammars from `vscode-syntax` assets plus
   the vendored fallbacks. Markdown fences are prepended to the raw markdown
   grammar before compilation.

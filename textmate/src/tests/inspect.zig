@@ -44,7 +44,7 @@ fn splitLines(allocator: Allocator, content: []const u8) ![]const []const u8 {
 }
 
 fn joinScopes(allocator: Allocator, scopes_list: ?*const grammar_module.AttributedScopeStack) ![]u8 {
-    const scopes = if (scopes_list) |list| list.getScopeNames() else &.{};
+    const scopes = if (scopes_list) |list| try list.getScopeNamesAlloc(allocator) else &.{};
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     for (scopes, 0..) |scope, index| {

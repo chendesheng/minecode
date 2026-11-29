@@ -129,3 +129,99 @@ test "Fonts are correctly set 2" {
     try std.testing.expectEqual(@as(f64, 1.3), result.fonts[0].font_size_multiplier.?);
     try std.testing.expectEqual(@as(f64, 3), result.fonts[0].line_height_multiplier.?);
 }
+
+test "emit_fonts = false disables font tracking for terminal hosts" {
+    const allocator = std.testing.allocator;
+    var raw = try parseRawGrammar.parseRawGrammar(
+        allocator,
+        "{\"scopeName\":\"source.test\",\"repository\":{},\"patterns\":[{\"match\":\"\\\\bbar\\\\b\",\"name\":\"bar.test\"}]}",
+        "test.json",
+    );
+    defer raw.deinit();
+
+    const settings = [_]theme.RawThemeSetting{
+        .{ .scope = .{ .single = "bar.test" }, .settings = .{ .font_family = "monospace", .font_size = 1.2, .line_height = 3 } },
+    };
+    var raw_theme = theme.RawTheme{ .settings = @constCast(&settings) };
+
+    var onig_lib = onigLib.OnigLib.init(allocator);
+    const registry = try main.Registry.init(allocator, .{
+        .onig_lib = onig_lib.interface(),
+        .emit_fonts = false,
+        .load_grammar = noLoad,
+    });
+    defer registry.dispose();
+    try registry.setTheme(&raw_theme, null);
+    const grammar = try registry.addGrammar(&raw, null, 1, &.{});
+
+    const result = try grammar.tokenizeLine2(std.testing.io, "bar hello", null, 0);
+    try std.testing.expectEqual(@as(usize, 0), result.fonts.len);
+}
+
+test "tokenizeLineIncremental reuses unchanged end states with zero state allocations" {
+    const allocator = std.testing.allocator;
+    var raw = try parseRawGrammar.parseRawGrammar(
+        allocator,
+        "{\"scopeName\":\"source.test\",\"repository\":{},\"patterns\":[{\"begin\":\"\\\\{\",\"end\":\"\\\\}\",\"name\":\"meta.block.test\"},{\"match\":\"[a-z]+\",\"name\":\"variable.test\"}]}",
+        "test.json",
+    );
+    defer raw.deinit();
+
+    var onig_lib = onigLib.OnigLib.init(allocator);
+    const registry = try main.Registry.init(allocator, .{
+        .onig_lib = onig_lib.interface(),
+        .emit_fonts = false,
+        .load_grammar = noLoad,
+    });
+    defer registry.dispose();
+    const grammar = try registry.addGrammar(&raw, null, 1, &.{});
+
+    var state_arena = std.heap.ArenaAllocator.init(allocator);
+    defer state_arena.deinit();
+    const state_alloc = state_arena.allocator();
+
+    // Line 1 opens a block (pushes a new frame onto root).
+    const first = try grammar.tokenizeLineWithStateAllocator(std.testing.io, "foo {", null, 0, state_alloc);
+    const line1_end = first.rule_stack;
+    // Line 2 closes and re-opens a block (`} {`) -> identical end state to line1_end.
+    const second = try grammar.tokenizeLineWithStateAllocator(std.testing.io, "} {", line1_end, 0, state_alloc);
+    try std.testing.expectEqual(line1_end, second.rule_stack);
+
+    // Re-tokenize an edited version of line 1 with `prev_end_state = line1_end`
+    // under a failing allocator that fails on the very first state allocation.
+    var failing = std.testing.FailingAllocator.init(state_alloc, .{ .fail_index = 0 });
+    const edited = try grammar.tokenizeLineIncremental(std.testing.io, "foobar {", null, line1_end, 0, failing.allocator());
+    try std.testing.expectEqual(line1_end, edited.rule_stack);
+    try std.testing.expectEqual(@as(usize, 0), failing.allocated_bytes);
+}
+
+test "default UTF-8 mode and tokenizeLineWithEol borrow target data with native UTF-8 byte offsets" {
+    const allocator = std.testing.allocator;
+    var raw = try parseRawGrammar.parseRawGrammar(
+        allocator,
+        "{\"scopeName\":\"source.test\",\"repository\":{},\"patterns\":[{\"match\":\"foo\",\"name\":\"keyword.test\"}]}",
+        "test.json",
+    );
+    defer raw.deinit();
+
+    var onig_lib = onigLib.OnigLib.init(allocator);
+    const registry = try main.Registry.init(allocator, .{
+        .onig_lib = onig_lib.interface(),
+        .emit_fonts = false,
+        .load_grammar = noLoad,
+    });
+    defer registry.dispose();
+    const grammar = try registry.addGrammar(&raw, null, 1, &.{});
+
+    // "a😀é " is 1 + 4 + 2 + 1 = 8 UTF-8 bytes (vs 5 UTF-16 code units).
+    const line_with_eol = "a😀é foo\n";
+    const result = try grammar.tokenizeLineWithEol(std.testing.io, line_with_eol, null, null, 0, grammar.arena.allocator());
+    // Target slice was borrowed directly without allocating `line_buf`.
+    try std.testing.expectEqual(@as(usize, 0), grammar.line_buf.capacity);
+    try std.testing.expectEqual(@as(usize, 2), result.tokens.len);
+    try std.testing.expectEqual(@as(usize, 0), result.tokens[0].start_index);
+    try std.testing.expectEqual(@as(usize, 8), result.tokens[0].end_index);
+    try std.testing.expectEqual(@as(usize, 8), result.tokens[1].start_index);
+    try std.testing.expectEqual(@as(usize, 11), result.tokens[1].end_index);
+    try std.testing.expectEqualStrings("foo", line_with_eol[result.tokens[1].start_index..result.tokens[1].end_index]);
+}
