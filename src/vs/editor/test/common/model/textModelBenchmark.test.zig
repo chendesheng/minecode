@@ -25,6 +25,10 @@ const UndoRedoService = @import("../../../../platform/undoRedo/common/undoRedoSe
 const LanguageService = @import("../../../common/services/languageService.zig").LanguageService;
 const LanguageIdCodec = @import("../../../common/languages.zig").LanguageIdCodec;
 const LanguageConfigurationService = @import("../../../common/languages/languageConfigurationRegistry.zig").LanguageConfigurationService;
+const language_config = @import("../../../common/languages/languageConfiguration.zig");
+const PrefixSumComputer = @import("../../../common/model/prefixSumComputer.zig").PrefixSumComputer;
+const ConstantTimePrefixSumComputer = @import("../../../common/model/prefixSumComputer.zig").ConstantTimePrefixSumComputer;
+const BracketGuideOptions = @import("../../../common/textModelGuides.zig").BracketGuideOptions;
 const String = @import("../../../../base/common/strings.zig").String;
 const re = @import("../../../../../support/regexp.zig");
 
@@ -180,13 +184,13 @@ const BenchEnv = struct {
         return self.counter.allocator();
     }
 
-    fn createModel(self: *BenchEnv, text: []const u8, detect_indentation: bool) !*TextModel {
+    fn createModelWithLanguage(self: *BenchEnv, text: []const u8, language_id: []const u8, detect_indentation: bool, bracket_colorization: bool) !*TextModel {
         var reader = Io.Reader.fixed(text);
         return try TextModel.init(
             self.allocator(),
             std.testing.io,
             &reader,
-            "",
+            language_id,
             .{
                 .tabSize = 4,
                 .indentSize = .{ .number = 4 },
@@ -197,7 +201,7 @@ const BenchEnv = struct {
                 .isForSimpleWidget = false,
                 .largeFileOptimizations = false,
                 .bracketPairColorizationOptions = .{
-                    .enabled = false,
+                    .enabled = bracket_colorization,
                     .independentColorPoolPerBracketType = false,
                 },
             },
@@ -207,7 +211,43 @@ const BenchEnv = struct {
             &self.language_config_service,
         );
     }
+
+    fn createModel(self: *BenchEnv, text: []const u8, detect_indentation: bool) !*TextModel {
+        return self.createModelWithLanguage(text, "", detect_indentation, false);
+    }
+
+    fn registerBracketLanguage(self: *BenchEnv, language_id: []const u8) !void {
+        const sa = self.service_arena.allocator();
+        const pairs = try sa.dupe(language_config.CharacterPair, &[_]language_config.CharacterPair{
+            .{ "{", "}" },
+            .{ "[", "]" },
+            .{ "(", ")" },
+        });
+        var cfg = language_config.empty();
+        cfg.brackets = pairs;
+        cfg.colorizedBracketPairs = pairs;
+        try self.language_service.registerLanguageConfiguration(language_id, cfg);
+    }
 };
+
+fn buildBracketDocument(allocator: Allocator, blocks: usize) ![]u8 {
+    var out: Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    const w = &out.writer;
+    for (0..blocks) |b| {
+        try w.print("pub fn block_{d}(a: usize, b: []const u8) !void {{\n", .{b});
+        try w.writeAll("    if (a > 0 and (b.len > 1)) {\n");
+        try w.writeAll("        const items = [_]usize{ (a + 1), (a + 2), (a + 3) };\n");
+        try w.writeAll("        for (items, 0..) |v, idx| {\n");
+        try w.writeAll("            if (v > idx) {\n");
+        try w.print("                process(items[idx], .{{ .x = v, .y = {d} }});\n", .{b});
+        try w.writeAll("            }\n");
+        try w.writeAll("        }\n");
+        try w.writeAll("    }\n");
+        try w.writeAll("}\n");
+    }
+    return out.toOwnedSlice();
+}
 
 fn buildDocument(allocator: Allocator, line_count: usize, include_unicode: bool) ![]u8 {
     var out: Io.Writer.Allocating = .init(allocator);
@@ -872,5 +912,379 @@ test "benchmark: TextModel decorations and tracked ranges" {
         const elapsed = nowNs(std.testing.io) - t0;
         const after = env.counter.snapshot();
         reportMetric("getInjectedTextInLine(empty)", ops, elapsed, before, after, sink);
+    }
+
+    // 7. deltaDecorations remove 500 + re-add 500 churn
+    {
+        const iters: usize = 20;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..iters) |_| {
+            const empty_ids = try model.deltaDecorations(ids, &.{}, 0);
+            env.allocator().free(ids);
+            env.allocator().free(empty_ids);
+            ids = try model.deltaDecorations(&.{}, new_decos, 0);
+            sink +%= ids.len;
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("deltaDecorations(remove+readd 500)", iters, elapsed, before, after, sink);
+    }
+
+    // 8. applyEdits with 500 active decorations (exercises IntervalTree.acceptReplace)
+    {
+        const ops: usize = 500;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const line_no = ((i * 2) % 990) + 1;
+            var edits = [_]IdentifiedSingleEditOperation{
+                .init(Range.init(line_no, 5, line_no, 8), String.initBorrowed("xyz")),
+            };
+            _ = try model.applyEdits(&edits, false);
+            sink +%= model.getVersionId();
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("applyEdits(with 500 decorations)", ops, elapsed, before, after, sink);
+    }
+
+    // 9. getInjectedTextInLine (populated: 200 injected-text decorations)
+    {
+        var injected_opts = ModelDecorationOptions.init("bench-injected", .NeverGrowsWhenTypingAtEdges);
+        injected_opts.after = .{
+            .content = ": usize",
+            .inlineClassName = null,
+            .inlineClassNameAffectsLetterSpacing = false,
+            .attachedData = null,
+            .cursorStops = null,
+        };
+        var inj_decos = try std.heap.page_allocator.alloc(ModelDeltaDecoration, 200);
+        defer std.heap.page_allocator.free(inj_decos);
+        for (0..200) |i| {
+            const line_no = (i * 4) + 1;
+            inj_decos[i] = .{
+                .range = Range.init(line_no, 10, line_no, 15),
+                .options = &injected_opts,
+            };
+        }
+        const inj_ids = try model.deltaDecorations(&.{}, inj_decos, 0);
+        defer {
+            const removed = model.deltaDecorations(inj_ids, &.{}, 0) catch &.{};
+            env.allocator().free(removed);
+            env.allocator().free(inj_ids);
+        }
+
+        const ops: usize = 1000;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const line_no = ((i % 200) * 4) + 1;
+            const injected = try model.getInjectedTextInLine(line_no);
+            sink +%= injected.len;
+            env.allocator().free(injected);
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("getInjectedTextInLine(populated)", ops, elapsed, before, after, sink);
+    }
+}
+
+test "benchmark: TextModel BracketPairsTree, BracketPairs, and Guides" {
+    if (!enabled()) return error.SkipZigTest;
+    var env: BenchEnv = undefined;
+    try env.initInPlace();
+    defer env.deinit();
+    try env.registerBracketLanguage("bench-zig");
+
+    // 200 blocks * 10 lines = 2000 lines with nested (), {}, []
+    const doc = try buildBracketDocument(std.heap.page_allocator, 200);
+    defer std.heap.page_allocator.free(doc);
+
+    // 1. Initial BracketPairsTree build (2000 lines)
+    {
+        const iters: usize = 20;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..iters) |_| {
+            const model = try env.createModelWithLanguage(doc, "bench-zig", false, true);
+            try model.bracketPairs().updateNow();
+            sink +%= if (model.bracketPairs().hasDocument()) 1 else 0;
+            model.deinit();
+            env.allocator().destroy(model);
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("BracketPairsTree init+parse(2000 lines)", iters, elapsed, before, after, sink);
+    }
+
+    const model = try env.createModelWithLanguage(doc, "bench-zig", false, true);
+    defer {
+        model.deinit();
+        env.allocator().destroy(model);
+    }
+    try model.bracketPairs().updateNow();
+
+    // 2. getBracketPairsInRange (40-line viewport)
+    {
+        const ops: usize = 500;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const start = (i * 3 % 1900) + 1;
+            var pairs = try model.getBracketPairsInRange(Range.init(start, 1, start + 40, 1));
+            sink +%= pairs.items.len;
+            pairs.deinit();
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("getBracketPairsInRange(40 lines)", ops, elapsed, before, after, sink);
+    }
+
+    // 3. getBracketPairsInRangeWithMinIndentation (40-line viewport)
+    {
+        const ops: usize = 500;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const start = (i * 3 % 1900) + 1;
+            var pairs = try model.getBracketPairsInRangeWithMinIndentation(Range.init(start, 1, start + 40, 1));
+            sink +%= pairs.items.len;
+            pairs.deinit();
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("getBracketPairsWithMinIndent(40 lines)", ops, elapsed, before, after, sink);
+    }
+
+    // 4. getBracketsInRange (40-line viewport, colorized)
+    {
+        const ops: usize = 500;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const start = (i * 3 % 1900) + 1;
+            var brackets = try model.getBracketsInRange(Range.init(start, 1, start + 40, 1), true);
+            sink +%= brackets.items.len;
+            brackets.deinit();
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("getBracketsInRange(40 lines, colorized)", ops, elapsed, before, after, sink);
+    }
+
+    // 5. getLinesDecorations with bracket colorization enabled (40-line viewport)
+    {
+        const ops: usize = 500;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const start = (i * 3 % 1900) + 1;
+            const decos = try model.getLinesDecorations(start, start + 40, 0, false, false);
+            sink +%= decos.len;
+            env.allocator().free(decos);
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("getLinesDecorations(40L, bracket color)", ops, elapsed, before, after, sink);
+    }
+
+    // 6. matchBracket + findEnclosingBrackets + findMatchingBracketUp (cursor movement hot path)
+    {
+        const ops: usize = 1000;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const block_start = (i % 200) * 10 + 1;
+            // Line block_start+5 is inside 3 nested blocks: `                process(items[idx], .{ .x = v, .y = N });`
+            const pos = Position.init(block_start + 5, 25);
+            if (model.bracketPairs().matchBracket(Position.init(block_start + 1, 8), null)) |m| sink +%= m[0].startLineNumber;
+            if (model.bracketPairs().findEnclosingBrackets(pos, null)) |e| sink +%= e[1].endLineNumber;
+            if (model.bracketPairs().findMatchingBracketUp("}", pos, null)) |r| sink +%= r.startLineNumber;
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("match+enclosing+matchingUp(cursor path)", ops, elapsed, before, after, sink);
+    }
+
+    // 7. findPrevBracket + findNextBracket
+    {
+        const ops: usize = 1000;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const line_no = (i % 1990) + 5;
+            const pos = Position.init(line_no, 10);
+            if (model.bracketPairs().findPrevBracket(pos)) |b| sink +%= b.range.startLineNumber;
+            if (model.bracketPairs().findNextBracket(pos)) |b| sink +%= b.range.startLineNumber;
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("findPrevBracket + findNextBracket", ops, elapsed, before, after, sink);
+    }
+
+    // 8. Incremental BracketPairsTree edit + flushQueue (typing inside a nested block)
+    {
+        const ops: usize = 200;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const line_no = ((i * 10) % 1990) + 6;
+            var edits = [_]IdentifiedSingleEditOperation{
+                .init(Range.init(line_no, 24, line_no, 24), String.initBorrowed("x")),
+            };
+            _ = try model.applyEdits(&edits, false);
+            try model.bracketPairs().updateNow();
+            sink +%= model.getVersionId();
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("BracketPairsTree incremental edit+flush", ops, elapsed, before, after, sink);
+    }
+
+    // 9. GuidesTextModelPart: getLinesIndentGuides (40-line viewport)
+    {
+        const ops: usize = 500;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const start = (i * 3 % 1900) + 1;
+            const guides = try model.guides().getLinesIndentGuides(env.allocator(), start, start + 39);
+            sink +%= guides[0];
+            env.allocator().free(guides);
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("Guides.getLinesIndentGuides(40 lines)", ops, elapsed, before, after, sink);
+    }
+
+    // 10. GuidesTextModelPart: getActiveIndentGuide
+    {
+        const ops: usize = 500;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const line_no = (i % 190) * 10 + 6;
+            const active = try model.guides().getActiveIndentGuide(line_no, 1, model.getLineCount());
+            sink +%= active.startLineNumber +% active.endLineNumber;
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("Guides.getActiveIndentGuide", ops, elapsed, before, after, sink);
+    }
+
+    // 11. GuidesTextModelPart: getLinesBracketGuides (40-line viewport)
+    {
+        const ops: usize = 500;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const start = (i * 3 % 1900) + 1;
+            const guides = try model.guides().getLinesBracketGuides(
+                env.allocator(),
+                start,
+                start + 39,
+                Position.init(start + 5, 25),
+                .{ .highlightActive = true, .horizontalGuides = .EnabledForActive, .includeInactive = true },
+            );
+            for (guides) |*line_guides| {
+                sink +%= line_guides.items.len;
+                line_guides.deinit();
+            }
+            env.allocator().free(guides);
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("Guides.getLinesBracketGuides(40 lines)", ops, elapsed, before, after, sink);
+    }
+}
+
+test "benchmark: TextModel PrefixSumComputer and ConstantTimePrefixSumComputer" {
+    if (!enabled()) return error.SkipZigTest;
+    var env: BenchEnv = undefined;
+    try env.initInPlace();
+    defer env.deinit();
+
+    var initial: [2000]usize = undefined;
+    for (&initial, 0..) |*v, i| {
+        v.* = (i % 4) + 1;
+    }
+
+    // 1. PrefixSumComputer: init + getIndexOf + setValue
+    {
+        const iters: usize = 100;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..iters) |_| {
+            var psc = try PrefixSumComputer.init(env.allocator(), &initial);
+            defer psc.deinit();
+            const total = psc.getTotalSum();
+            for (0..100) |q| {
+                const res = psc.getIndexOf((q * 47) % total);
+                sink +%= res.index +% res.remainder;
+            }
+            _ = psc.setValue(500, 3);
+            sink +%= psc.getTotalSum();
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("PrefixSumComputer(2000 items)", iters, elapsed, before, after, sink);
+    }
+
+    // 2. ConstantTimePrefixSumComputer: init + ensureValid + getIndexOf
+    {
+        const iters: usize = 100;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..iters) |_| {
+            var ct = try ConstantTimePrefixSumComputer.init(env.allocator(), &initial);
+            defer ct.deinit();
+            const total = ct.getTotalSum();
+            for (0..100) |q| {
+                const res = ct.getIndexOf((q * 47) % total);
+                sink +%= res.index +% res.remainder;
+            }
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("ConstantTimePrefixSum(2000 init+valid)", iters, elapsed, before, after, sink);
+    }
+
+    // 3. ConstantTimePrefixSumComputer: repeated setValue + getIndexOf
+    {
+        var ct = try ConstantTimePrefixSumComputer.init(env.allocator(), &initial);
+        defer ct.deinit();
+        _ = ct.getTotalSum();
+
+        const ops: usize = 200;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |i| {
+            const idx = (i * 19) % 2000;
+            ct.setValue(idx, (i % 5) + 1);
+            const total = ct.getTotalSum();
+            const res = ct.getIndexOf((i * 47) % total);
+            sink +%= res.index +% res.remainder;
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("ConstantTimePrefixSum(setValue+valid)", ops, elapsed, before, after, sink);
     }
 }

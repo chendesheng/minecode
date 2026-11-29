@@ -476,19 +476,27 @@ pub const GuidesTextModelPart = struct {
                     }
                     active_bracket_pair_range = containing;
                 } else {
-                    var containing_range = try self.model.getBracketPairsInRange(Range.init(position.lineNumber, position.column, position.lineNumber, position.column));
-                    defer containing_range.deinit();
-                    var containing: ?Range = null;
-                    for (containing_range.items) |pair| {
-                        if (Range.strictContainsPosition(&pair.range, &position)) {
-                            if (include_single_line_pairs or
-                                pair.range.startLineNumber != pair.range.endLineNumber)
-                            {
-                                containing = pair.range;
+                    const Ctx = struct {
+                        position: Position,
+                        containing: ?Range = null,
+                        fn visit(ctx: *@This(), pair: @import("./bracketPairsTextModelPart/bracketPairsImpl.zig").BracketPairInfo) !bool {
+                            if (Range.strictContainsPosition(&pair.range, &ctx.position)) {
+                                if (include_single_line_pairs or
+                                    pair.range.startLineNumber != pair.range.endLineNumber)
+                                {
+                                    ctx.containing = pair.range;
+                                }
                             }
+                            return true;
                         }
-                    }
-                    active_bracket_pair_range = containing;
+                    };
+                    var ctx = Ctx{ .position = position };
+                    try self.model.bracketPairs().visitBracketPairsInRange(
+                        Range.init(position.lineNumber, position.column, position.lineNumber, position.column),
+                        &ctx,
+                        Ctx.visit,
+                    );
+                    active_bracket_pair_range = ctx.containing;
                 }
             }
         }
@@ -496,6 +504,49 @@ pub const GuidesTextModelPart = struct {
         const independent_color_pool_per_bracket_type =
             self.model.getOptions().bracketPairColorizationOptions.independentColorPoolPerBracketType;
         const color_provider = BracketPairGuidesClassNames{};
+
+        const line_span = end_line_number - start_line_number + 1;
+        if (line_span <= 128 and bracket_pairs.items.len > 0) {
+            var line_counts: [128]u32 = @splat(0);
+            for (bracket_pairs.items) |pair_info| {
+                const pair = pair_info.pair;
+                const closing_bracket_range = pair.closingBracketRange orelse continue;
+                const is_active = if (active_bracket_pair_range) |active_range|
+                    Range.equalsRange(active_range, pair.range)
+                else
+                    false;
+                if (!is_active and !options.includeInactive) continue;
+                const horizontal_guides = options.horizontalGuides == .Enabled or
+                    (options.horizontalGuides == .EnabledForActive and is_active);
+                if (pair.range.startLineNumber == pair.range.endLineNumber) {
+                    if (include_single_line_pairs and horizontal_guides) {
+                        line_counts[pair.range.startLineNumber - start_line_number] += 1;
+                    }
+                    continue;
+                }
+                const start_line = @max(pair.openingBracketRange.startLineNumber, start_line_number);
+                const end_line = @min(closing_bracket_range.startLineNumber, end_line_number);
+                if (start_line <= end_line) {
+                    var l = start_line;
+                    while (l <= end_line) : (l += 1) {
+                        line_counts[l - start_line_number] += 1;
+                    }
+                }
+                if (horizontal_guides) {
+                    if (pair.openingBracketRange.startLineNumber >= start_line_number) {
+                        line_counts[pair.openingBracketRange.startLineNumber - start_line_number] += 1;
+                    }
+                    if (closing_bracket_range.startLineNumber <= end_line_number) {
+                        line_counts[closing_bracket_range.startLineNumber - start_line_number] += 1;
+                    }
+                }
+            }
+            for (result, 0..) |*line_guides, idx| {
+                if (line_counts[idx] > 0) {
+                    try line_guides.ensureTotalCapacity(line_counts[idx]);
+                }
+            }
+        }
 
         for (bracket_pairs.items) |pair_info| {
             const pair = pair_info.pair;
@@ -537,15 +588,20 @@ pub const GuidesTextModelPart = struct {
                 continue;
             }
 
-            const end_visible_column = try self.getVisibleColumnFromPosition(end);
+            const tab_size = self.model.getOptions().tabSize;
+            const closing_line_content = try self.model.getLineContent(closing_bracket_range.startLineNumber);
+            defer closing_line_content.deinit();
+            const end_visible_column = CursorColumns.visibleColumnFromColumn(
+                closing_line_content.items,
+                end.column,
+                tab_size,
+            ) + 1;
             const start_visible_column = try self.getVisibleColumnFromPosition(pair.openingBracketRange.getStartPosition());
             const min_visible_column: usize = @intCast(pair_info.minVisibleColumnIndentation + 1);
             const guide_visible_column = @min(@min(start_visible_column, end_visible_column), min_visible_column);
 
             var render_horizontal_end_line_at_the_bottom = false;
 
-            var closing_line_content = try self.model.getLineContent(closing_bracket_range.startLineNumber);
-            defer closing_line_content.deinit();
             const first_non_ws_index: isize = if (strings.firstNonWhitespaceIndex(closing_line_content.items)) |index|
                 @intCast(index)
             else

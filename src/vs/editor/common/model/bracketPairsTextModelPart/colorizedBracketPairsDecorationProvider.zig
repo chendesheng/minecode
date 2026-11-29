@@ -62,38 +62,65 @@ pub const ColorizedBracketPairsDecorationProvider = struct {
         self._onDidChange.fire({}) catch {};
     }
 
-    pub fn getDecorationsInRange(self: *ColorizedBracketPairsDecorationProvider, range: Range, ownerId: usize, filterOutValidation: bool, onlyMinimapDecorations: bool) !ArrayList(ModelDecoration) {
+    pub fn appendDecorationsInRange(
+        self: *ColorizedBracketPairsDecorationProvider,
+        range: Range,
+        ownerId: usize,
+        filterOutValidation: bool,
+        onlyMinimapDecorations: bool,
+        out: *ArrayList(ModelDecoration),
+    ) !void {
         _ = filterOutValidation;
         // Upstream only requires an owner id to be supplied; a numeric owner
         // (for example the editor id used by the view model) does not filter
         // these model-wide decorations.
         _ = ownerId;
-        var result = ArrayList(ModelDecoration).init(self.allocator);
-        if (onlyMinimapDecorations) return result;
-        if (!self.textModel.getOptions().bracketPairColorizationOptions.enabled) return result;
+        if (onlyMinimapDecorations) return;
+        const bp_options = self.textModel.getOptions().bracketPairColorizationOptions;
+        if (!bp_options.enabled) return;
 
-        var brackets = try self.textModel.bracketPairs().getBracketsInRange(range, true);
-        defer brackets.deinit();
-        const independent = self.textModel.getOptions().bracketPairColorizationOptions.independentColorPoolPerBracketType;
-        for (brackets.items) |bracket| {
-            const options = if (bracket.isInvalid) &self._unexpectedOption else blk: {
-                const level: usize = if (independent)
-                    bracket.nestingLevelOfEqualBracketType
-                else
-                    @intCast(bracket.nestingLevel);
-                break :blk &self._options[level % self._options.len];
-            };
-            // Upstream keys the decoration by range + level. The port mirrors
-            // that stability with a hash in the provider's high id range, so
-            // repeated queries diff instead of re-adding every bracket.
-            const id = bracketDecorationId(bracket);
-            try result.append(.{
-                .id = id,
-                .ownerId = 0,
-                .range = bracket.range,
-                .options = options,
-            });
+        const line_span = range.endLineNumber - range.startLineNumber + 1;
+        if (line_span > 1) {
+            try out.ensureUnusedCapacity(@min(line_span * 4, 256));
         }
+
+        const Ctx = struct {
+            provider: *ColorizedBracketPairsDecorationProvider,
+            independent: bool,
+            out: *ArrayList(ModelDecoration),
+
+            fn visit(ctx: *@This(), bracket: BracketInfo) !bool {
+                const options = if (bracket.isInvalid) &ctx.provider._unexpectedOption else blk: {
+                    const level: usize = if (ctx.independent)
+                        bracket.nestingLevelOfEqualBracketType
+                    else
+                        @intCast(bracket.nestingLevel);
+                    break :blk &ctx.provider._options[level % ctx.provider._options.len];
+                };
+                // Upstream keys the decoration by range + level. The port mirrors
+                // that stability with a hash in the provider's high id range, so
+                // repeated queries diff instead of re-adding every bracket.
+                try ctx.out.append(.{
+                    .id = bracketDecorationId(bracket),
+                    .ownerId = 0,
+                    .range = bracket.range,
+                    .options = options,
+                });
+                return true;
+            }
+        };
+        var ctx = Ctx{
+            .provider = self,
+            .independent = bp_options.independentColorPoolPerBracketType,
+            .out = out,
+        };
+        try self.textModel.bracketPairs().visitBracketsInRange(range, true, &ctx, Ctx.visit);
+    }
+
+    pub fn getDecorationsInRange(self: *ColorizedBracketPairsDecorationProvider, range: Range, ownerId: usize, filterOutValidation: bool, onlyMinimapDecorations: bool) !ArrayList(ModelDecoration) {
+        var result = ArrayList(ModelDecoration).init(self.allocator);
+        errdefer result.deinit();
+        try self.appendDecorationsInRange(range, ownerId, filterOutValidation, onlyMinimapDecorations, &result);
         return result;
     }
 

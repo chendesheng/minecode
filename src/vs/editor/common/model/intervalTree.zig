@@ -134,8 +134,7 @@ pub const IntervalNode = struct {
     cachedAbsoluteEnd: usize,
     range: ?Range,
 
-    pub fn init(allocator: Allocator, id: u64, start: usize, end: usize) !*IntervalNode {
-        const node: *IntervalNode = try allocator.create(IntervalNode);
+    pub fn initInPlace(node: *IntervalNode, id: u64, start: usize, end: usize) void {
         node.* = IntervalNode{
             .metadata = .{
                 .color = .Red,
@@ -161,6 +160,11 @@ pub const IntervalNode = struct {
             .range = null,
             .options = undefined,
         };
+    }
+
+    pub fn init(allocator: Allocator, id: u64, start: usize, end: usize) !*IntervalNode {
+        const node: *IntervalNode = try allocator.create(IntervalNode);
+        initInPlace(node, id, start, end);
         return node;
     }
 
@@ -334,11 +338,15 @@ pub const IntervalTree = struct {
         // Our strategy is to remove all directly impacted nodes, and then add them back to the tree.
 
         // (1) collect all nodes that are intersecting this edit as nodes of interest
-        const nodesOfInterest = try searchForEditing(self, offset, offset + length);
-        defer nodesOfInterest.deinit();
+        var inline_nodes: [64]*IntervalNode = undefined;
+        var inline_len: usize = 0;
+        var overflow: ?ArrayList(*IntervalNode) = null;
+        defer if (overflow) |*list| list.deinit();
+        try searchForEditingInto(self, offset, offset + length, &inline_nodes, &inline_len, &overflow);
+        const nodes_of_interest: []const *IntervalNode = if (overflow) |list| list.items else inline_nodes[0..inline_len];
 
         // (2) remove all nodes that are intersecting this edit
-        for (nodesOfInterest.items) |node| {
+        for (nodes_of_interest) |node| {
             rbTreeDelete(self, node);
         }
         self._normalizeDeltaIfNecessary();
@@ -348,7 +356,7 @@ pub const IntervalTree = struct {
         self._normalizeDeltaIfNecessary();
 
         // (4) edit the nodes of interest and insert them back in the tree
-        for (nodesOfInterest.items) |node| {
+        for (nodes_of_interest) |node| {
             node.start = @intCast(node.cachedAbsoluteStart);
             node.end = @intCast(node.cachedAbsoluteEnd);
             nodeAcceptEdit(node, offset, (offset + length), textLength, forceMoveMarkers);
@@ -580,7 +588,14 @@ fn nodeAcceptEdit(node: *IntervalNode, start_offset: usize, end_offset: usize, t
     }
 }
 
-fn searchForEditing(T: *IntervalTree, start: usize, end: usize) !ArrayList(*IntervalNode) {
+fn searchForEditingInto(
+    T: *IntervalTree,
+    start: usize,
+    end: usize,
+    inline_nodes: *[64]*IntervalNode,
+    inline_len: *usize,
+    overflow: *?ArrayList(*IntervalNode),
+) !void {
     // https://en.wikipedia.org/wiki/Interval_tree#Augmented_tree
     // Now, it is known that two intervals A and B overlap only when both
     // A.low <= B.high and A.high >= B.low. When searching the trees for
@@ -592,7 +607,6 @@ fn searchForEditing(T: *IntervalTree, start: usize, end: usize) !ArrayList(*Inte
     var nodeMaxEnd: usize = 0;
     var nodeStart: usize = 0;
     var nodeEnd: usize = 0;
-    var result = ArrayList(*IntervalNode).init(T.allocator);
     while (node != SENTINEL) {
         if (getNodeIsVisited(node)) {
             // going up from this node
@@ -634,7 +648,17 @@ fn searchForEditing(T: *IntervalTree, start: usize, end: usize) !ArrayList(*Inte
         nodeEnd = @intCast(node.end + delta);
         if (nodeEnd >= start) {
             node.setCachedOffsets(nodeStart, nodeEnd, 0);
-            try result.append(node);
+            if (overflow.*) |*list| {
+                try list.append(node);
+            } else if (inline_len.* < inline_nodes.len) {
+                inline_nodes[inline_len.*] = node;
+                inline_len.* += 1;
+            } else {
+                var list = try ArrayList(*IntervalNode).initCapacity(T.allocator, inline_nodes.len * 2);
+                list.appendSliceAssumeCapacity(inline_nodes);
+                list.appendAssumeCapacity(node);
+                overflow.* = list;
+            }
         }
         setNodeIsVisited(node, true);
 
@@ -647,8 +671,6 @@ fn searchForEditing(T: *IntervalTree, start: usize, end: usize) !ArrayList(*Inte
     }
 
     setNodeIsVisited(T.root, false);
-
-    return result;
 }
 
 fn noOverlapReplace(T: *IntervalTree, start: usize, end: usize, textLength: usize) void {

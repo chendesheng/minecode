@@ -1932,7 +1932,7 @@ pub const TextModel = struct {
             // node exists, the request is to delete => delete node
             self._decorationsTree.delete(existing);
             _ = self._decorations.remove(existing.id);
-            self.getAllocator().destroy(existing);
+            self._decorationsTree.destroyNode(existing);
             return null;
         }
 
@@ -1961,7 +1961,7 @@ pub const TextModel = struct {
         for (nodes.items) |node| {
             self._decorationsTree.delete(node);
             _ = self._decorations.remove(node.id);
-            self.getAllocator().destroy(node);
+            self._decorationsTree.destroyNode(node);
         }
     }
 
@@ -2024,11 +2024,7 @@ pub const TextModel = struct {
         var decorations = try self._getDecorationsInRange(range, ownerId, filterOutValidation, onlyMarginDecorations);
         errdefer decorations.deinit();
         if (self._options.bracketPairColorizationOptions.enabled) {
-            var providerDecorations = try self._decorationProvider.getDecorationsInRange(range, ownerId, filterOutValidation, false);
-            defer providerDecorations.deinit();
-            if (providerDecorations.items.len > 0) {
-                try decorations.appendSlice(providerDecorations.items);
-            }
+            try self._decorationProvider.appendDecorationsInRange(range, ownerId, filterOutValidation, false, &decorations);
         }
         return decorations.toOwnedSlice();
     }
@@ -2039,11 +2035,7 @@ pub const TextModel = struct {
         var decorations = try self._getDecorationsInRange(validatedRange, ownerId, filterOutValidation, onlyMarginDecorations);
         errdefer decorations.deinit();
         if (self._options.bracketPairColorizationOptions.enabled and !onlyMinimapDecorations) {
-            var providerDecorations = try self._decorationProvider.getDecorationsInRange(validatedRange, ownerId, filterOutValidation, onlyMinimapDecorations);
-            defer providerDecorations.deinit();
-            if (providerDecorations.items.len > 0) {
-                try decorations.appendSlice(providerDecorations.items);
-            }
+            try self._decorationProvider.appendDecorationsInRange(validatedRange, ownerId, filterOutValidation, onlyMinimapDecorations, &decorations);
         }
         return decorations.toOwnedSlice();
     }
@@ -2093,37 +2085,72 @@ pub const TextModel = struct {
         const startOffset = self._buffer.getOffsetAt(lineNumber, 1);
         const endOffset = startOffset + self._buffer.getLineLength(lineNumber);
 
-        const result = try self._decorationsTree.getInjectedTextInInterval(self, startOffset, endOffset, 0);
-        defer result.deinit();
-        if (result.items.len == 0) {
+        const versionId = self.getVersionId();
+        var fallback = StackFallbackAllocator(32 * @sizeOf(*IntervalNode)).init(self.getAllocator());
+        var nodes = ArrayList(*IntervalNode).init(fallback.get());
+        defer nodes.deinit();
+        try self._decorationsTree._injectedTextDecorationsTree.intervalSearchInto(startOffset, endOffset, 0, false, versionId, false, &nodes);
+        if (nodes.items.len == 0) {
             return &[_]LineInjectedText{};
         }
-        var visible = try ArrayList(ModelDecoration).initCapacity(self.getAllocator(), result.items.len);
-        defer visible.deinit();
-        for (result.items) |decoration| {
-            if ((decoration.options.showIfCollapsed orelse false) or !decoration.range.isEmpty()) visible.appendAssumeCapacity(decoration);
-        }
-        var res = try LineInjectedText.fromDecorations(self.getAllocator(), visible.items);
+
         var count: usize = 0;
-        for (res.items) |injected| {
-            if (injected.lineNumber == lineNumber) {
-                res.items[count] = injected;
-                count += 1;
+        for (nodes.items) |node| {
+            if (node.range == null) {
+                node.range = self.getRangeAt(node.cachedAbsoluteStart, node.cachedAbsoluteEnd);
+            }
+            const range = node.range.?;
+            if (!((node.options.showIfCollapsed orelse false) or !range.isEmpty())) continue;
+            if (node.options.before) |before| {
+                if (before.content.len > 0 and range.startLineNumber == lineNumber) count += 1;
+            }
+            if (node.options.after) |after| {
+                if (after.content.len > 0 and range.endLineNumber == lineNumber) count += 1;
             }
         }
-        res.shrinkRetainingCapacity(count);
-        return try res.toOwnedSlice();
+        if (count == 0) {
+            return &[_]LineInjectedText{};
+        }
+
+        const out = try self.getAllocator().alloc(LineInjectedText, count);
+        var idx: usize = 0;
+        for (nodes.items) |node| {
+            const range = node.range.?;
+            if (!((node.options.showIfCollapsed orelse false) or !range.isEmpty())) continue;
+            if (node.options.before) |before| {
+                if (before.content.len > 0 and range.startLineNumber == lineNumber) {
+                    out[idx] = LineInjectedText.init(node.ownerId, range.startLineNumber, range.startColumn, before, 0);
+                    idx += 1;
+                }
+            }
+            if (node.options.after) |after| {
+                if (after.content.len > 0 and range.endLineNumber == lineNumber) {
+                    out[idx] = LineInjectedText.init(node.ownerId, range.endLineNumber, range.endColumn, after, 1);
+                    idx += 1;
+                }
+            }
+        }
+        if (out.len > 1) {
+            std.sort.heap(LineInjectedText, out, {}, struct {
+                fn lessThan(_: void, a: LineInjectedText, b: LineInjectedText) bool {
+                    if (a.lineNumber == b.lineNumber) {
+                        if (a.column == b.column) return a.order < b.order;
+                        return a.column < b.column;
+                    }
+                    return a.lineNumber < b.lineNumber;
+                }
+            }.lessThan);
+        }
+        return out;
     }
 
     pub fn getAllDecorations(self: *TextModel, ownerId: usize, filterOutValidation: bool) ![]ModelDecoration {
         var result = try self._decorationsTree.getAll(self, ownerId, filterOutValidation, false, false);
         errdefer result.deinit();
         if (self._options.bracketPairColorizationOptions.enabled) {
-            var providerDecorations = try self._decorationProvider.getAllDecorations(ownerId, filterOutValidation);
-            defer providerDecorations.deinit();
-            if (providerDecorations.items.len > 0) {
-                try result.appendSlice(providerDecorations.items);
-            }
+            const line_count = self.getLineCount();
+            const full_range = Range.init(1, 1, line_count, self.getLineMaxColumn(line_count));
+            try self._decorationProvider.appendDecorationsInRange(full_range, ownerId, filterOutValidation, false, &result);
         }
         return result.toOwnedSlice();
     }
@@ -2305,7 +2332,8 @@ pub const TextModel = struct {
                     self._lastDecorationId += 1;
                     const internalDecorationId = self._lastDecorationId;
                     const decorationId: u64 = @as(u64, @intCast(self._instanceId)) << 32 | @as(u64, @intCast(internalDecorationId));
-                    const new_node = try IntervalNode.init(self.getAllocator(), decorationId, 0, 0);
+                    const new_node = try self._decorationsTree.createNode(decorationId, 0, 0);
+                    errdefer self._decorationsTree.destroyNode(new_node);
                     node = new_node;
                     try self._decorations.put(decorationId, new_node);
                 }
@@ -2338,13 +2366,13 @@ pub const TextModel = struct {
 
                 self._decorationsTree.insert(node_);
 
-                try result.append(node_.id);
+                result.appendAssumeCapacity(node_.id);
 
                 newDecorationIndex += 1;
             } else {
                 if (node) |node_| {
                     _ = self._decorations.remove(node_.id);
-                    self.getAllocator().destroy(node_);
+                    self._decorationsTree.destroyNode(node_);
                 }
             }
         }
@@ -2976,6 +3004,10 @@ pub const DecorationsTrees = struct {
     // This tree holds decorations that contain injected text.
     _injectedTextDecorationsTree: IntervalTree,
 
+    // Typed pool for IntervalNode instances so deltaDecorations remove+add churn
+    // recycles node slots in O(1) without per-node heap allocations.
+    _nodePool: std.heap.MemoryPool(IntervalNode) = .empty,
+
     allocator: Allocator,
 
     pub fn init(allocator: Allocator) DecorationsTrees {
@@ -2985,6 +3017,16 @@ pub const DecorationsTrees = struct {
             ._decorationsTree1 = IntervalTree.init(allocator),
             ._injectedTextDecorationsTree = IntervalTree.init(allocator),
         };
+    }
+
+    pub fn createNode(self: *DecorationsTrees, id: u64, start: usize, end: usize) !*IntervalNode {
+        const node = try self._nodePool.create(self.allocator);
+        IntervalNode.initInPlace(node, id, start, end);
+        return node;
+    }
+
+    pub fn destroyNode(self: *DecorationsTrees, node: *IntervalNode) void {
+        self._nodePool.destroy(node);
     }
 
     fn ensureAllNodesHaveRanges(self: *DecorationsTrees, host: *TextModel) !void {
@@ -3128,9 +3170,11 @@ pub const DecorationsTrees = struct {
     }
 
     pub fn deinit(self: *DecorationsTrees) void {
-        self._decorationsTree0.deinit();
-        self._decorationsTree1.deinit();
-        self._injectedTextDecorationsTree.deinit();
+        const SENTINEL = @import("intervalTree.zig").SENTINEL;
+        self._decorationsTree0.root = SENTINEL;
+        self._decorationsTree1.root = SENTINEL;
+        self._injectedTextDecorationsTree.root = SENTINEL;
+        self._nodePool.deinit(self.allocator);
     }
 
     pub fn getNodeRange(self: *DecorationsTrees, host: *TextModel, node: *IntervalNode) Range {
