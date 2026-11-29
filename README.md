@@ -174,10 +174,13 @@ The full build, benchmark, oracle and watcher command list is in
 [docs/usage.md](docs/usage.md#building-and-testing).
 
 CI runs the same native build, `zig build test` and the full
-`zig build test-e2e` on Linux, macOS and Windows. The release workflow builds
-static archives on native runners. Read [AGENTS.md](AGENTS.md) before porting:
-it defines the path-mirroring, ownership, event-flow and test rules.
-[docs/design.md](docs/design.md) records the current implementation and gaps.
+`zig build test-e2e` on Linux, macOS and Windows. A Linux-only `UI benchmark
+regression` job compares the standalone `ui` benchmark suite with the committed
+`ui/bench/baseline.jsonl` and fails on a timing or allocation regression. The
+release workflow builds static archives on native runners. Read
+[AGENTS.md](AGENTS.md) before porting: it defines the path-mirroring, ownership,
+event-flow and test rules. [docs/design.md](docs/design.md) records the current
+implementation and gaps.
 
 ## Contributing
 

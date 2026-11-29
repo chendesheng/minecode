@@ -124,6 +124,8 @@ zig build test-oracle-helix                    # strict Helix lane (gated in CI)
 zig build test-watcher -Dwatcher-only=true     # watcher tests without the TUI
 zig build bench-open                           # Debug open/edit benchmarks
 zig build bench-ui -Dbench-args="--runs 5 --markdown"
+scripts/bench-regression.sh                    # compare ui benchmarks with the committed baseline
+scripts/bench-baseline.sh <file>               # record a candidate ui benchmark baseline
 ```
 
 The Node host, JSON server and extension-host interoperability commands are in
