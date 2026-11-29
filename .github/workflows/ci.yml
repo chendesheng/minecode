@@ -256,7 +256,10 @@ jobs:
           Invoke-WebRequest 'https://archive.apache.org/dist/maven/maven-3/3.9.11/binaries/apache-maven-3.9.11-bin.tar.gz' -OutFile $archive
           $hash = 'bcfe4fe305c962ace56ac7b5fc7a08b87d5abd8b7e89027ab251069faebee516b0ded8961445d6d91ec1985dfe30f8153268843c89aa392733d1a3ec956c9978'
           if ((Get-FileHash $archive -Algorithm SHA512).Hash.ToLowerInvariant() -ne $hash) { throw 'Maven checksum mismatch' }
-          tar -xzf $archive -C $env:RUNNER_TEMP
+          # Ruby/MSYS may prepend GNU tar on Windows, where a drive letter
+          # in the archive path is interpreted as a remote host separator.
+          $tar = if ($env:RUNNER_OS -eq 'Windows') { Join-Path $env:SystemRoot 'System32/tar.exe' } else { 'tar' }
+          & $tar -xzf $archive -C $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Join-Path $env:RUNNER_TEMP 'apache-maven-3.9.11/bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "MAVEN_OPTS=-Dmaven.repo.local=$(Join-Path $env:RUNNER_TEMP 'gallery-maven-repo')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
