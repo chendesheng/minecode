@@ -52,7 +52,7 @@ to these items to avoid implementing the same service repeatedly.
 | `TREE` | Partial / verify | Sidebar and panel contributions from `viewsExtensionPoint` and `mainThreadTreeViews` now mount real registered `TreeDataProvider`/`TreeView` panes, with event-driven lazy children, refresh, reveal, selection/visibility, expansion, item commands, context-controlled availability, title/badge text and focus commands. The actual Clangd memory tree works; a real Node-host panel tree fixture also passed focus and visibility changes. Remaining: full multi-selection, view/item menus and inline actions, secondary sidebar, moves, rich resource icons/tooltip/resolve, drag/drop, and per-package verification. |
 | `TERM` | Partial / verify | `api/browser/mainThreadTerminalService` now creates native extension terminals with cwd, shell/args and environment, process-creation collections, show/hide/sendText, PID, output, dimensions, title and exit events. The native terminal uses POSIX PTY or Windows ConPTY. macOS Node-host fixture passed; Windows cross-compiled, native runtime pending. Extension PTYs, contributed panel profiles and restoring collections on Node-host restart are also implemented. Remaining: workspace-disk persistence, shell execution/environment events, editor-area contributed profiles, complete Windows discovery and package-specific workflows. |
 | `TASK` | Partial / verify | Shared task identity, provider fetch, execution-handle lookup, native shell/process and extension CustomExecution tasks, termination entry point, and actual start/process-ready/process-ended/end events are implemented. Native and custom Node-host fixtures and real SwiftPM setup tasks passed. Remaining: configured task resolution, dependency graphs, variable resolution, problem matchers, reuse/background policy, cancellation scenarios, and per-package workflows. |
-| `TEST` | Partial / verify | `api/browser/mainThreadTesting` is registered. Test controllers, incremental item diffs, test observer subscriptions, profiles, real run requests, live task states, result snapshots and binary/text output are connected to shared services. The Testing Explorer mounts on controller registration, shows test states, opens file locations, starts runs and reruns the last failed tests. The actual Node-host API and Explorer rerun regression passed. The registered Test Results panel also displays task output, individual error messages and per-test output ranges through the history tree. Node-host fixture passed output and failure selection. Refresh completion and cancellation are backed by the awaited extension-host request and collection sync; the Node fixture verifies both. Remaining: styled terminal/diff/stack interaction, coverage, editor decorations, persistence, and test-run cancellation cases. |
+| `TEST` | Partial / verify | `api/browser/mainThreadTesting` is registered. Test controllers, incremental item diffs, test observer subscriptions, profiles, real run requests, live task states, result snapshots and binary/text output are connected to shared services. The Testing Explorer mounts on controller registration, shows test states, opens file locations, starts runs and reruns the last failed tests. The actual Node-host API and Explorer rerun regression passed. The registered Test Results panel also displays task output, individual error messages and per-test output ranges through the history tree. Node-host fixture passed output and failure selection. Refresh completion and cancellation are backed by the awaited extension-host request and collection sync; the Node fixture verifies both. Run cancellation reaches both the test tracker and original RPC cancellation token; the actual Go extension and Node fixture verify it. Non-debug run-profile selection uses the shared quick input and Testing Explorer action. Remaining: styled terminal/diff/stack interaction, native TestCoverage, editor gutter decorations, and persistence. |
 | `RUN` | Partial / verify | The window-owned DebugService and MainThreadDebugService now resolve extension configuration providers, start genuine extension-host adapters and perform DAP initialize/launch/configurationDone/disconnect, session events and terminal reverse requests for explicit `noDebug` launches. Java Test exercised the actual adapter-backed test run. Interactive breakpoints, variables, stepping, custom requests, launch.json selection and debugger UI remain unported. Ordinary task/terminal execution is covered by `TASK`/`TERM`. |
 | `GIT` | Partial / verify | The genuine pinned Git and Git Base Node runtime is bundled, and `api/browser/mainThreadSCM` registers source controls, groups, ordered resource splices, provider metadata, input/focus events and resource command dispatch. A matching native provider/root reuses its existing repository rather than mounting a duplicate. A real Git API repository/status probe in the Ruby workspace passed with clean teardown. Remaining: validation, external provider history/quick-diff/artifact requests, SCM input document/editor integration, timeline/decorations and broad package verification. |
 | `PROPOSAL` | Partial / verify | Known-proposal validation and product/explicit environment authorization are applied before initial and delta descriptions reach the pinned host. Individual proposed API implementations remain incomplete; excluded proposals stay excluded, and manifests are not rewritten on disk. |
@@ -174,6 +174,48 @@ a confirmed extension runtime failure.
 - Runtime: Go and `gopls`; required Node version is at least 22.22.0, compatible with CI's Node 24. Views: `go.explorer`, `go.package.outline`, `go.test.profile`.
 - **New/remaining:** `TREE` Go explorer/package outline and non-web test-profile view; `TEST` Go test discovery/results/coverage, `TERM`/`TASK` builds, tests, benchmarks and tool installs; `INPUT` environment/tool selection; `LANG` call/type hierarchy, inlay hints, CodeLens, formatting and refactors; `WORKSPACE` Go module changes. Browser welcome panel and browser-only profile visualization deferred; interactive debugging excluded.
 - **Prove:** open a module, complete and navigate, organize imports/format, apply a refactor, inspect outlined packages, run build/tests/benchmarks and coverage, cancel a test, restart `gopls` and observe module changes.
+
+##### Go qualification on macOS
+
+The pinned genuine `golang.Go` 0.58.0 VSIX signature has been verified. The
+reproducible fixture runs Go 1.25.5 with gopls 0.20.0. A two-package module
+passed diagnostics, completion, hover, signature and parameter inlay hints,
+semantic highlighting, cross-package navigation and rename, formatting,
+organize imports, the Go Explorer and Package Outline. The actual extension
+registers a VS Code TestController: Minecode's Testing Explorer discovers and
+executes passing/failing tests and a benchmark, presents failure output,
+reruns just the failing test, discovers a newly created test and cancels its
+real run handler. Its non-default Go (Profile) CPU run profile and contributed
+Profiles tree also passed. The extension’s own Run Test CodeLens was selected
+and successfully ran the requested Go test.
+
+A second real fixture runs the Go extension's legacy coverage command and
+verifies both covered/uncovered model ranges and their removal when toggled
+off. A native cell-grid regression verifies rendered translucent backgrounds
+without hiding the glyphs. Package and workspace build commands completed;
+Locate Configured Go Tools opens an actual untitled report containing gopls
+information. The extension restarts gopls and navigates into a subpackage after
+changing the module path in `go.mod` and its import.
+
+The optional local workspace check opened the existing `mygo` repository
+with the installed Go 1.27.3 toolchain and an isolated gopls 0.24.0. It verified
+navigation from `active_test.go` to `loop.go`, discovered
+`TestWindowActiveFollowsFocus` in Testing Explorer and ran that selected test
+successfully. The same focused native Go test passed independently. No source
+files were altered; the repository's existing untracked `gallery` binary was
+preserved.
+
+```sh
+MINECODE_MYGO_WORKSPACE=/absolute/path/to/mygo \
+  zig build test-gallery-extensions \
+  -Dgallery-install-filter='Gallery install: golang.Go' \
+  -Dgallery-workflow-filter='Go local workspace: mygo'
+```
+
+Further call/type-hierarchy UI paths, environment/tool installation choices,
+browser-only profile visualization, editor gutter test decorations, native
+TestCoverage API and native Linux/Windows qualification remain pending.
+Interactive debugging is excluded.
 
 #### 16. [llvm-vs-code-extensions.vscode-clangd](https://open-vsx.org/extension/llvm-vs-code-extensions/vscode-clangd) — rank 13, 0.6.0
 
@@ -402,7 +444,7 @@ through the workbench harness, not mock extensions or language servers.
 | Gleam | 2.13.1 | Actual Gleam 1.19.2 language server publishes a type error from a fresh project and registers completion; the shared CI matrix provisions the same compiler. |
 | Elm | 2.10.0 | Actual Elm 0.19.2 project (elm/core 1.0.5 and elm/json 1.1.3) reports an Int/String type mismatch and registers completion. This scenario predates the testing actor; Elm test discovery and runs remain unverified. |
 | Clangd | 0.6.0 | Actual [clangd 21.1.0](https://github.com/clangd/clangd/releases/tag/21.1.0) publishes an undeclared-identifier diagnostic and registers completion. All three contributed tree providers register; the real memory usage command makes its Explorer view available and the view focus action loads actual server memory data. |
-| Go | 0.58.0 | Actual Go 1.25.5 and [gopls 0.20.0](https://github.com/golang/tools/releases/tag/gopls/v0.20.0) report a string-to-int type mismatch and register completion in a fresh Go module. This scenario predates the native terminal actor; the testing actor has since been implemented, but Go test discovery and runs remain unverified. |
+| Go | 0.58.0 | Actual Go 1.25.5/gopls 0.20.0 multi-package language and refactoring workflows, Go Explorer and Package Outline, real Testing Explorer pass/fail/benchmark discovery and runs, failed rerun, cancellation, CPU profile tree and Run Test CodeLens, legacy covered/uncovered highlighting, package/workspace builds, configured-tools report, restart and module changes passed. Real `mygo` navigation and a selected test also passed with Go 1.27.3/gopls 0.24.0. Full qualification remains pending (see Go section). |
 | Rust Analyzer | 0.3.3130 (locked platform VSIX) | Actual bundled native Rust Analyzer server with Rust/Cargo 1.99.1 publishes an i32/string mismatch and registers completion in a new Cargo library. |
 | Vue | 3.3.14 | Actual Vue extension with the pinned TypeScript language-features runtime reports a malformed single-file component template and registers completion. TypeScript plugin semantics, cross-file navigation and refactoring remain unverified; webview RPCs from its welcome UI are outside this scenario. |
 | Ruby LSP | 0.10.8 | Actual Ruby 3.4.7/Bundler 2.7.2 and checksum-locked Ruby LSP gem 0.26.11 publish a syntax diagnostic and register completion. The genuine pinned `vscode.git` API opens the fixture repository and reports the untracked Ruby file; the main-thread actor shares the existing native SCM repository and receives groups. The focused run passes without leaks. |
@@ -509,7 +551,7 @@ workflow above. Exact versions and assets are in the lock.
 | `devsense.composer-php-vscode` | Pending | Install + scenario passed; full pending | Pending |
 | `devsense.phptools-vscode` | Pending | Install + scenario passed; full pending | Pending |
 | `Shopify.ruby-lsp` | Pending | Install + scenario passed; full pending | Pending |
-| `golang.Go` | Pending | Install + scenario passed; full pending | Pending |
+| `golang.Go` | Pending | Install + expanded Go scenarios passed; full pending | Pending |
 | `llvm-vs-code-extensions.vscode-clangd` | Pending | Install + scenario passed; full pending | Pending |
 | `Vue.volar` | Pending | Install + scenario passed; full pending | Pending |
 | `esbenp.prettier-vscode` | Pending | Install + scenario passed; full pending | Pending |

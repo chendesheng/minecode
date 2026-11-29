@@ -405,7 +405,11 @@ mounts a Test Explorer pane through the same view registry and pane container
 as other contributions; collection/result events update its tree and context
 keys. The native host opens source locations using the shared URI and UTF-16
 range conversion. Run and failed-rerun actions use the test service's owned
-asynchronous requests. Refresh owns cancellable window work, flushes the real
+asynchronous requests. The resolved-run cancellation source is keyed by run
+ID, so cancellation reaches the original run-handler RPC token and the
+extension's test tracker. Execute Using Profile selects a matching non-debug
+profile from the shared quick input; the chosen controller/profile and test
+IDs flow through the same resolved-run request. Refresh owns cancellable window work, flushes the real
 controller diffs, and publishes refreshing context and completion events.
 Results contain test/task messages and actual output;
 the Test Results panel displays task output and selected messages. Editor
