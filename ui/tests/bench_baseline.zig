@@ -152,3 +152,39 @@ test "baseline compare rejects the first allocation on a zero-byte measurement" 
     try std.testing.expectEqual(@as(usize, 1), report.violations.items.len);
     try std.testing.expectEqual(baseline.ViolationKind.allocation, report.violations.items[0].kind);
 }
+
+test "baseline compare scales timing baselines with the calibration factor" {
+    const entries = [_]baseline.Entry{
+        .{ .label = "scenario", .first_ns = 0, .median_ns = 100_000, .alloc_bytes = 1_000 },
+    };
+    const limits = baseline.Limits{
+        .max_timing_percent = 50,
+        .max_alloc_percent = 5,
+        .timing_floor_ns = 10_000,
+        .timing_scale = 2.0,
+    };
+
+    const within_scaled_budget = [_]baseline.Reading{
+        .{ .label = "scenario", .median_ns = 180_000, .alloc_bytes = 1_000 },
+    };
+    var passing = try baseline.compare(std.testing.allocator, &entries, &within_scaled_budget, limits);
+    defer passing.deinit(std.testing.allocator);
+    try std.testing.expect(passing.passed());
+    try std.testing.expectEqual(@as(f64, 2.0), passing.timing_scale);
+
+    const over_scaled_budget = [_]baseline.Reading{
+        .{ .label = "scenario", .median_ns = 320_000, .alloc_bytes = 1_000 },
+    };
+    var failing = try baseline.compare(std.testing.allocator, &entries, &over_scaled_budget, limits);
+    defer failing.deinit(std.testing.allocator);
+    try std.testing.expect(!failing.passed());
+    try std.testing.expectEqual(@as(usize, 1), failing.violations.items.len);
+    try std.testing.expectEqual(@as(i64, 200_000), failing.violations.items[0].baseline);
+    try std.testing.expectEqual(@as(i64, 120_000), failing.violations.items[0].delta);
+}
+
+test "scaledNs ignores a non-finite calibration factor" {
+    try std.testing.expectEqual(@as(i64, 200), baseline.scaledNs(100, 2.0));
+    try std.testing.expectEqual(@as(i64, 100), baseline.scaledNs(100, std.math.nan(f64)));
+    try std.testing.expectEqual(@as(i64, 100), baseline.scaledNs(100, 0));
+}

@@ -38,6 +38,11 @@ pub const Limits = struct {
     /// smallest scenarios are a few microseconds; scheduling noise there would
     /// otherwise dominate.
     timing_floor_ns: i64 = 10_000,
+    /// Multiplier for baseline timings derived from the calibration workload
+    /// measured in the same run as the scenarios. A different GitHub runner
+    /// can be 2x slower than the recording machine; without this factor the
+    /// committed baseline would gate hardware, not code.
+    timing_scale: f64 = 1.0,
 };
 
 pub const Reading = struct {
@@ -59,6 +64,8 @@ pub const Violation = struct {
 
 pub const Report = struct {
     compared: usize = 0,
+    /// Calibration factor applied to baseline timings (current / recorded).
+    timing_scale: f64 = 1.0,
     /// Measurements present in this run but absent from the baseline. They are
     /// reported, not gated, until the baseline is refreshed.
     new_labels: std.ArrayList([]const u8) = .empty,
@@ -180,14 +187,16 @@ pub fn write(writer: *std.Io.Writer, meta: Meta, entries: []const Entry) !void {
 /// Compares this run's medians with the committed baseline. A missing baseline
 /// label is a violation: a removed or renamed benchmark must not silently
 /// disappear from the gate. A label that only exists in this run is reported
-/// through `new_labels` and is not gated yet.
+/// through `new_labels` and is not gated yet. Timing baselines are multiplied
+/// by `limits.timing_scale`; allocation counts are not scaled because the
+/// counting allocator measures requested bytes, not time.
 pub fn compare(
     allocator: std.mem.Allocator,
     baseline_entries: []const Entry,
     readings: []const Reading,
     limits: Limits,
 ) !Report {
-    var report = Report{};
+    var report = Report{ .timing_scale = limits.timing_scale };
     errdefer report.deinit(allocator);
 
     for (readings) |reading| {
@@ -197,16 +206,17 @@ pub fn compare(
         };
         report.compared += 1;
 
-        const timing_delta = reading.median_ns - base.median_ns;
+        const scaled_baseline_ns = scaledNs(base.median_ns, limits.timing_scale);
+        const timing_delta = reading.median_ns - scaled_baseline_ns;
         const timing_limit = @max(
-            @as(f64, @floatFromInt(base.median_ns)) * limits.max_timing_percent / 100.0,
+            @as(f64, @floatFromInt(scaled_baseline_ns)) * limits.max_timing_percent / 100.0,
             @as(f64, @floatFromInt(limits.timing_floor_ns)),
         );
         if (@as(f64, @floatFromInt(timing_delta)) > timing_limit) {
             try report.violations.append(allocator, .{
                 .label = reading.label,
                 .kind = .timing,
-                .baseline = base.median_ns,
+                .baseline = scaled_baseline_ns,
                 .current = reading.median_ns,
                 .limit_percent = limits.max_timing_percent,
                 .delta = timing_delta,
@@ -254,7 +264,15 @@ pub fn compare(
     return report;
 }
 
-fn findEntry(entries: []const Entry, label: []const u8) ?*const Entry {
+/// Applies the calibration factor to a recorded median. Non-finite or
+/// non-positive scales fall back to the recorded value, which keeps a corrupt
+/// calibration from turning every measurement into a pass or a failure.
+pub fn scaledNs(recorded_ns: i64, scale: f64) i64 {
+    if (!std.math.isFinite(scale) or scale <= 0) return recorded_ns;
+    return @intFromFloat(@round(@as(f64, @floatFromInt(recorded_ns)) * scale));
+}
+
+pub fn findEntry(entries: []const Entry, label: []const u8) ?*const Entry {
     for (entries) |*entry| {
         if (std.mem.eql(u8, entry.label, label)) return entry;
     }
