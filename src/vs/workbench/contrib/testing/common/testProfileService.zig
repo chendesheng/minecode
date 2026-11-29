@@ -96,6 +96,19 @@ pub const TestProfileService = struct {
         if (changed) self.on_did_change.fire({}) catch {};
     }
 
+    /// Port of canUseProfileWithTest: root nodes may use every profile in
+    /// their controller, and tagged profiles apply only to matching tests.
+    pub fn canUseProfileWithTest(profile: *const Profile, id: []const u8, item: types.Value) bool {
+        const test_id = @import("testId.zig");
+        if (!std.mem.eql(u8, profile.controller_id, test_id.root(id))) return false;
+        if (test_id.parent(id) == null) return true;
+        const tag = types.string(profile.dto, "tag") orelse return true;
+        const tags = types.field(item, "tags");
+        if (tags != .array) return false;
+        for (tags.array.items) |value| if (value == .string and std.mem.eql(u8, value.string, tag)) return true;
+        return false;
+    }
+
     pub fn defaultFor(self: *const TestProfileService, controller: []const u8, group: types.TestRunProfileBitset) ?*const Profile {
         var fallback: ?*const Profile = null;
         for (self.profiles.items) |*profile| {
@@ -122,4 +135,20 @@ test "TestProfileService selects default by controller and run kind" {
     try std.testing.expectEqual(@as(i64, 2), service.defaultFor("fixture", .run).?.id);
     service.remove("fixture", 2);
     try std.testing.expectEqual(@as(i64, 1), service.defaultFor("fixture", .run).?.id);
+}
+
+test "TestProfileService: profile selection respects controller and test tags" {
+    var service = TestProfileService.init(std.testing.allocator);
+    defer service.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try service.upsert(try std.json.parseFromSliceLeaky(types.Value, a, "{\"controllerId\":\"go\",\"profileId\":12,\"group\":2,\"label\":\"Profile\",\"tag\":\"cpu\"}", .{}));
+    const profile = service.get("go", 12).?;
+    const tagged = try std.json.parseFromSliceLeaky(types.Value, a, "{\"tags\":[\"cpu\"]}", .{});
+    const untagged = try std.json.parseFromSliceLeaky(types.Value, a, "{\"tags\":[]}", .{});
+    try std.testing.expect(TestProfileService.canUseProfileWithTest(profile, "go", untagged));
+    try std.testing.expect(TestProfileService.canUseProfileWithTest(profile, "go\x00test", tagged));
+    try std.testing.expect(!TestProfileService.canUseProfileWithTest(profile, "go\x00test", untagged));
+    try std.testing.expect(!TestProfileService.canUseProfileWithTest(profile, "other\x00test", tagged));
 }

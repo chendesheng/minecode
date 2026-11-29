@@ -581,10 +581,14 @@ pub const EditorDocument = struct {
     /// models. Mounted code editors consume the same model language change.
     pub fn setLanguage(self: *EditorDocument, language_id: []const u8) !void {
         if (std.mem.eql(u8, language_id, self.model.getLanguageId())) return;
-        try configureDocumentLanguage(self.allocator, self.io, self.language_service, self.declarative_arena.allocator(), self.declarative, language_id);
-        try self.codec.register(language_id);
-        self.model.setLanguage(language_id);
-        for (self.editors.items) |editor| try editor.applyLanguageState(language_id);
+        // The model tokenization part and language codec borrow language IDs.
+        // Extension RPC arguments may be released before an untitled model is
+        // mounted, so keep the ID in the shared document's lifetime arena.
+        const owned = try self.declarative_arena.allocator().dupe(u8, language_id);
+        try configureDocumentLanguage(self.allocator, self.io, self.language_service, self.declarative_arena.allocator(), self.declarative, owned);
+        try self.codec.register(owned);
+        self.model.setLanguage(owned);
+        for (self.editors.items) |editor| try editor.applyLanguageState(owned);
     }
 
     pub fn isDirty(self: *const EditorDocument) bool {

@@ -345,6 +345,18 @@ on scroll; publisher, install counts, ratings, channel and update metadata
 appear in list rows and the editor. The extension icon remains unchanged when
 a pre-release bookmark is shown.
 
+For Go, install `@id:golang.Go` and provision Go and gopls compatible with your
+module. Open a Go module folder. Enable `go.inlayHints.parameterNames` for
+parameter-name hints (the Go extension forwards its own hint settings to
+gopls). The Go Explorer, Package Outline and Testing
+activity use the genuine extension's providers. Run individual tests, all
+tests or benchmarks from Testing Explorer, rerun failures and cancel a run.
+Select a test and use **Execute Using Profile...** to choose **Go (Profile)**;
+the extension's Profiles tree displays the run's CPU profile. **Go: Toggle
+Test Coverage In Current Package** highlights covered and uncovered ranges,
+and **Go: Locate Configured Go Tools** opens a read-only untitled report.
+See [Go qualification](open-vsx-compatibility.md#go-qualification-on-macos).
+
 For C#, install `@id:muhammad-sammy.csharp` and let the gallery install its
 .NET runtime acquisition dependency. Install a .NET SDK compatible with your
 project, then open the project or solution folder. The genuine Roslyn server

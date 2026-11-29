@@ -40,9 +40,33 @@ exports.activate = context => {
             });
         });
     };
-    const profile = controller.createRunProfile('Run fixture', vscode.TestRunProfileKind.Run, request => {
+    let slow;
+    context.subscriptions.push(vscode.commands.registerCommand('fixture.testing.addSlow', () => {
+        slow = controller.createTestItem('slow', 'Fixture slow', uri);
+        suite.children.add(slow);
+    }));
+    const profile = controller.createRunProfile('Run fixture', vscode.TestRunProfileKind.Run, async (request, token) => {
         const run = controller.createTestRun(request, 'Fixture test run');
         const includes = item => !request.include || request.include.includes(suite) || request.include.includes(item);
+        if (slow && includes(slow)) {
+            run.started(slow);
+            await vscode.commands.executeCommand('setContext', 'fixture.testing.runStarted', true);
+            await new Promise(resolve => {
+                let cancellation;
+                const timer = setTimeout(() => {
+                    cancellation?.dispose();
+                    run.failed(slow, new vscode.TestMessage('run handler token was not canceled'));
+                    resolve();
+                }, 30000);
+                cancellation = token.onCancellationRequested(() => {
+                    clearTimeout(timer);
+                    cancellation.dispose();
+                    void vscode.commands.executeCommand('setContext', 'fixture.testing.runHandlerCanceled', true);
+                    run.skipped(slow);
+                    resolve();
+                });
+            });
+        }
         if (includes(passed)) {
             run.enqueued(passed);
             run.started(passed);

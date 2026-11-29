@@ -39,6 +39,7 @@ pub const Services = struct {
     quick_diff: @import("../../contrib/scm/common/quickDiff.zig").IQuickDiffService,
     quick_diff_models: @import("../../contrib/scm/browser/quickDiffModel.zig").IQuickDiffModelService,
     text_model_service: @import("../../../editor/common/services/resolverService.zig").ITextModelService,
+    code_editor_service: @import("../../../editor/browser/services/codeEditorService.zig").ICodeEditorService,
     bulk_edit: @import("../../../editor/browser/services/bulkEditService.zig").IBulkEditService,
     model_service: @import("../../../editor/common/services/modelService.zig").IModelService,
     simple_browser: *SimpleBrowserManager,

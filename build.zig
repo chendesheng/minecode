@@ -136,6 +136,9 @@ fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, op
             .link_libc = true,
         }),
     });
+    // RequestService shares the UI package's HTTP cache, including the
+    // standalone signed gallery installation and lock-capture tools.
+    capture.root_module.addImport("ui", b.dependency("ui", .{ .target = b.graph.host, .optimize = .ReleaseSafe }).module("ui"));
     const run_capture = b.addRunArtifact(capture);
     run_capture.stdio = .inherit;
     b.step("capture-gallery-lock", "Resolve the frozen gallery targets and emit their package lock").dependOn(&run_capture.step);
@@ -151,6 +154,7 @@ fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, op
         }),
         .filters = &.{filter},
     });
+    tests.root_module.addImport("ui", b.dependency("ui", .{ .target = target, .optimize = optimize }).module("ui"));
     const run_tests = std.Build.Step.Run.create(b, "run gallery installation tests");
     run_tests.addArtifactArg(tests);
     run_tests.stdio = .inherit;

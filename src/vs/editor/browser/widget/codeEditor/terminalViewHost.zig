@@ -790,6 +790,7 @@ pub const TerminalViewHost = struct {
         selected_flag: u32,
         secondary_cursor_flag: u32,
         background_color: ?ui.Color,
+        base_background: ui.Color = .{ .r = 30, .g = 30, .b = 30 },
         ellipsis_style: ui.Style,
     };
 
@@ -915,6 +916,8 @@ pub const TerminalViewHost = struct {
         return .{
             .flags = flags,
             .background = decoration_background orelse (if (is_cursor_line) args.background_color else null),
+            .base_background = args.base_background,
+            .decorations = self.decorationsForLine(view_line),
             .folded_ellipsis = output_index == 0 and line_width < args.text_width and
                 self.foldingShowsEllipsis(model_line),
             .folded_ellipsis_style = args.ellipsis_style,

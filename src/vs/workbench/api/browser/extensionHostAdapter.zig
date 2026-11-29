@@ -370,7 +370,6 @@ pub const Extensions = struct {
         self.documents_actor = .init(allocator, services.text_model_service, services.window, .{
             .context = self,
             .synchronize = documentsSynchronizeHost,
-            .create = documentsCreateHost,
             .save = documentsSaveHost,
         });
         errdefer self.documents_actor.?.deinit();
@@ -380,6 +379,8 @@ pub const Extensions = struct {
             .apply_edits = textEditorApplyEditsHost,
             .show_document = textEditorShowDocumentHost,
             .reveal = textEditorRevealHost,
+            .get_model = textEditorModelHost,
+            .code_editor_service = services.code_editor_service,
         });
         self.editor_tabs_actor = MainThreadEditorTabs.init(allocator, .{
             .context = self,
@@ -525,6 +526,7 @@ pub const Extensions = struct {
         if (self.documents_actor) |*actor| actor.deinit();
         self.unregisterEditorListeners();
         self.removeActiveDocument() catch {};
+        if (self.text_editors_actor) |*actor| actor.deinit();
         self.models.deinit();
         if (self.diagnostics_actor) |actor| {
             actor.deinit();
@@ -1158,9 +1160,9 @@ pub const Extensions = struct {
         return error.ExtensionHostUnavailable;
     }
 
-    fn runControllerTests(context: *anyopaque, arena: Allocator, request: std.json.Value) !std.json.Value {
+    fn runControllerTests(context: *anyopaque, arena: Allocator, request: std.json.Value, token: @import("../../../base/common/cancellation.zig").CancellationToken) !std.json.Value {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting), "$runControllerTests", &.{.{ .json = request }}, .None, std.math.maxInt(u32));
+        return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting), "$runControllerTests", &.{.{ .json = request }}, token, std.math.maxInt(u32));
     }
 
     fn refreshControllerTests(context: *anyopaque, arena: Allocator, controller: []const u8) !void {
@@ -1468,12 +1470,6 @@ pub const Extensions = struct {
         try self.models.addTrackedDocument(document);
     }
 
-    fn documentsCreateHost(context: *anyopaque, options: std.json.Value, arena: Allocator) anyerror!std.json.Value {
-        _ = options;
-        _ = context;
-        return manager.fileUri(arena, "/tmp/untitled");
-    }
-
     fn synchronizeSaveModel(context: *anyopaque, model: *TextModel) !bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
         try self.syncDocumentModels();
@@ -1525,6 +1521,11 @@ pub const Extensions = struct {
         return .{ .deferred = .{ .context = request, .start = DocumentSaveRequest.start } };
     }
 
+    fn textEditorModelHost(context: *anyopaque) ?*TextModel {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        return if (self.active) |active| active.editor.model else null;
+    }
+
     fn textEditorSetSelectionsHost(context: *anyopaque, selections: []Selection) anyerror!void {
         const self: *Extensions = @ptrCast(@alignCast(context));
         const editor = if (self.active) |active| active.editor else return;
@@ -1551,7 +1552,17 @@ pub const Extensions = struct {
     fn textEditorShowDocumentHost(context: *anyopaque, uri: std.json.Value, options: std.json.Value) anyerror!?[]const u8 {
         const self: *Extensions = @ptrCast(@alignCast(context));
         const path = uriPath(uri) orelse return null;
-        self.services.common.open_path(self.services.common.context, path) catch {};
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const resource = try std.Uri.parse(try std_uri.encodedResourceFromJson(arena.allocator(), uri));
+        if (std.mem.eql(u8, resource.scheme, "file")) {
+            try self.services.common.open_path(self.services.common.context, path);
+        } else {
+            const reference = try self.services.text_model_service.acquireModelReference(resource);
+            const input = try TextResourceEditorInput.initFromReference(self.allocator, reference, std.fs.path.basename(path));
+            defer input.destroy();
+            try self.editor_service.interface().openTextResource(input, .active);
+        }
         if (self.editor_service.activeEditorPane()) |tab| applyShowDocumentSelection(tab.editor, options);
         self.syncActiveDocument() catch {};
         self.syncSelection() catch {};
@@ -2082,6 +2093,7 @@ pub const Extensions = struct {
 
     fn removeActiveDocument(self: *Extensions) !void {
         const active = self.active orelse return;
+        if (self.text_editors_actor) |*actor| actor.clearEditor();
         self.active = null;
         self.visible_ranges_task.schedule(null);
         active.tab.unlistenWillDispose(active.dispose_listener);
@@ -3564,11 +3576,581 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifyClangdViews);
         }
 
+        fn verifyGoLanguage(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            const features = wb.language_features.?;
+            const position = try gallerySymbolPosition(model, 4, "Double");
+            wb.layoutAll();
+            try expectGalleryHover(wb, position, "Double");
+            const styling_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (!model.hasSomeSemanticTokens() and time_compat.milliTimestamp(io) < styling_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(model.hasSomeSemanticTokens());
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const CompletionProbe = struct {
+                complete: bool = false,
+                found: bool = false,
+                fn ready(context: *anyopaque, _: *anyopaque, result: anyerror!@import("../../../editor/common/languages/completion.zig").CompletionList) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.complete = true;
+                    if (result) |list| {
+                        for (list.items) |item| if (std.mem.eql(u8, item.label, "Double")) {
+                            self.found = true;
+                        };
+                    } else |_| {}
+                }
+            };
+            var probe: CompletionProbe = .{};
+            const providers = try features.completion_provider.ordered(a, model, false);
+            const start = try gallerySymbolPosition(model, 5, "Doub");
+            var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
+            for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
+                pending = try request(provider.context, a, model, Position.init(start.lineNumber, start.column + 4), .{}, .None);
+                if (pending != null) break;
+            };
+            const request = pending orelse return error.GoCompletionMissing;
+            defer request.cancel(request.context);
+            request.on_complete(request.context, &probe, CompletionProbe.ready);
+            const completion_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (!probe.complete and time_compat.milliTimestamp(io) < completion_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(probe.complete and probe.found);
+            try editor.setCursorPosition(try gallerySymbolPosition(model, 4, "21"));
+            try wb.commands.execute("editor.action.triggerParameterHints");
+            const ParameterHintsController = @import("../../../editor/contrib/parameterHints/browser/parameterHints.zig").ParameterHintsController;
+            const hints = editor.getInstantiatedContribution(ParameterHintsController).?;
+            const hints_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (hints.model.hints() == null and time_compat.milliTimestamp(io) < hints_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const signature = (hints.model.hints() orelse return error.GoSignatureMissing).signatures[0].label;
+            try std.testing.expect(std.mem.indexOf(u8, signature, "n int") != null);
+            try wb.commands.execute("closeParameterHints");
+            try expectGalleryDefinition(wb, position, "/tools/math.go");
+            const library = wb.activeTab().?.editor;
+            // Exercise inlay hints in the valid library package. gopls may
+            // omit hints for the intentionally ill-typed diagnostic fixture.
+            wb.layoutAll();
+            const inlay_position = try gallerySymbolPosition(library.model, 3, "Double");
+            try expectGalleryHover(wb, inlay_position, "Double");
+            const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
+            const inlay = library.getInstantiatedContribution(InlayController) orelse return error.GoInlayContributionMissing;
+            const inlay_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (inlay.parts.len == 0 and time_compat.milliTimestamp(io) < inlay_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(inlay.parts.len > 0);
+            try std.testing.expect(std.mem.indexOf(u8, (try library.viewLineData(3)).content, "n:") != null);
+
+            try wb.openPath(editor.path);
+            try editor.setCursorPosition(position);
+            try wb.commands.execute("editor.action.rename");
+            const RenameController = @import("../../../editor/contrib/rename/browser/rename.zig").RenameController;
+            const rename = editor.getInstantiatedContribution(RenameController).?;
+            const rename_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (!rename.widget.visible and time_compat.milliTimestamp(io) < rename_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(rename.widget.visible);
+            try std.testing.expectEqualStrings("Double", rename.widget.input.getValue());
+            try rename.widget.input.setValue("Twice");
+            try wb.commands.execute("acceptRenameInput");
+            const edit_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (rename.state != .idle and time_compat.milliTimestamp(io) < edit_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(4), "tools.Twice(21)") != null);
+            try std.testing.expect(std.mem.indexOf(u8, try library.model.borrowLineContent(2), "Twice(n int)") != null);
+            try editor.formatDocument();
+            const format_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while ((try model.borrowLineContent(2)).len != 0 and time_compat.milliTimestamp(io) < format_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expectEqualStrings("", try model.borrowLineContent(2));
+            try wb.commands.execute("editor.action.organizeImports");
+            const imports_deadline = time_compat.milliTimestamp(io) + 20_000;
+            var imports_fixed = false;
+            while (!imports_fixed and time_compat.milliTimestamp(io) < imports_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                var content = try model.getValue(.LF, false);
+                defer content.deinit();
+                imports_fixed = std.mem.indexOf(u8, content.items, "\"strings\"") != null;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(imports_fixed);
+            const point = &host.views_extension_point.?;
+            const context = try host.services.context_keys(host.services.common.context);
+            for ([_]struct { id: []const u8, key: []const u8 }{ .{ .id = "go.explorer", .key = "go.showExplorer" }, .{ .id = "go.package.outline", .key = "go.showPackageOutline" } }) |entry| {
+                const deadline = time_compat.milliTimestamp(io) + 30_000;
+                while (time_compat.milliTimestamp(io) < deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    const enabled = context.getValue(entry.key);
+                    if (point.getTreeView(entry.id)) |tree| {
+                        if (tree.provider != null and enabled == .boolean and enabled.boolean) break;
+                    }
+                    time_compat.sleepMillis(io, 10);
+                }
+                const tree_view = point.getTreeView(entry.id) orelse return error.GoTreeViewMissing;
+                try std.testing.expect(tree_view.provider != null);
+                try wb.commands.execute(try std.fmt.allocPrint(a, "{s}.focus", .{entry.id}));
+                const tree_deadline = time_compat.milliTimestamp(io) + 20_000;
+                while (time_compat.milliTimestamp(io) < tree_deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    if (tree_view.body_visible and tree_view.tree.count() > 0 and !tree_view.tree.hasPending()) break;
+                    time_compat.sleepMillis(io, 10);
+                }
+                try std.testing.expect(tree_view.body_visible and tree_view.tree.count() > 0);
+            }
+        }
+
         test "Gallery workflow: Go extension publishes a real gopls type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nfunc answer() int { return \"bad\" }\nfunc main() {}\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\"}", .{}, &.{
+            try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nimport \"example.com/galleryprobe/tools\"\nfunc answer() int { return \"bad\" }\nfunc use() int { return tools.Double(21) }\nfunc completion() { _ = tools.Doub }\nfunc main() { _ = strings.ToUpper(\"hello\") }\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"gopls\":{\"semanticTokens\":true},\"go.inlayHints.parameterNames\":true,\"editor.semanticHighlighting.enabled\":true}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
-            }, null);
+                .{ .path = "tools/math.go", .contents = "package tools\nfunc Double(n int) int { return n * 2 }\nfunc Example() int { return Double(21) }\n" },
+            }, verifyGoLanguage);
+        }
+
+        fn verifyGoTests(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const service = &wb.testing_service;
+            const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            var opened = false;
+            var pass_id: ?[]const u8 = null;
+            var fail_id: ?[]const u8 = null;
+            var bench_id: ?[]const u8 = null;
+            const discovery_deadline = time_compat.milliTimestamp(io) + 60_000;
+            while (time_compat.milliTimestamp(io) < discovery_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!opened and service.controllers.count() > 0) {
+                    opened = try wb.showActivityById("workbench.view.extension.test");
+                    if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                if (service.refreshing_count == 0) for (service.collection.items.values()) |item| {
+                    if (pass_id == null and std.mem.eql(u8, item.label, "TestPassing")) pass_id = try scratch.dupe(u8, item.id);
+                    if (fail_id == null and std.mem.eql(u8, item.label, "TestFailing")) fail_id = try scratch.dupe(u8, item.id);
+                    if (bench_id == null and std.mem.eql(u8, item.label, "BenchmarkDouble")) bench_id = try scratch.dupe(u8, item.id);
+                };
+                if (opened and pass_id != null and fail_id != null and bench_id != null and service.profiles.profiles.items.len > 0) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (pass_id == null or fail_id == null or bench_id == null) {
+                std.log.warn("Go discovery: {d} controllers, {d} items, {d} profiles", .{ service.controllers.count(), service.collection.items.count(), service.profiles.profiles.items.len });
+                for (service.collection.items.values()) |item| std.log.warn("Go discovered test: {s}", .{item.label});
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "golang.go") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    if (channel.model.content.len > 0) std.log.warn("Go output ({s}): {s}", .{ channel.descriptor.id, channel.model.content[0..@min(channel.model.content.len, 16384)] });
+                }
+            }
+            try std.testing.expect(opened and pass_id != null and fail_id != null and bench_id != null);
+            try std.testing.expect(service.profiles.profiles.items.len > 0);
+            try wb.commands.execute("testing.runAll");
+            const run_deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (time_compat.milliTimestamp(io) < run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() > 0 and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (service.results.stateById(pass_id.?) != .passed or service.results.stateById(fail_id.?) != .failed or service.results.stateById(bench_id.?) != .passed) {
+                for (service.results.runs.values()) |run| {
+                    std.log.warn("Go run {s}: completed {any}, {d} tasks, {d} items", .{ run.id, run.completed_at, run.tasks.items.len, run.items.count() });
+                    for (run.items.values()) |item| std.log.warn("Go result {s}: {s}", .{ item.id, @tagName(item.computed) });
+                    for (run.tasks.items) |task| std.log.warn("Go run output: {s}", .{task.output.items});
+                }
+            }
+            try std.testing.expectEqual(State.passed, service.results.stateById(pass_id.?));
+            try std.testing.expectEqual(State.failed, service.results.stateById(fail_id.?));
+            try std.testing.expectEqual(State.passed, service.results.stateById(bench_id.?));
+            try verifyTestResultsPanel(wb, fail_id.?);
+            try wb.commands.execute("testing.reRunFailedFromLastRun");
+            const rerun_deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (time_compat.milliTimestamp(io) < rerun_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() >= 2 and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(service.results.runs.count() >= 2);
+            const rerun = service.results.runs.values()[service.results.runs.count() - 1];
+            try std.testing.expect(rerun.completed_at != null);
+            try std.testing.expectEqual(State.failed, rerun.items.get(fail_id.?).?.computed);
+            if (rerun.items.get(pass_id.?)) |item| try std.testing.expect(item.computed != .passed);
+            if (rerun.items.get(bench_id.?)) |item| try std.testing.expect(item.computed != .passed);
+            // Create a new source file only in the disposable fixture. The
+            // extension discovers its test through normal workspace/editor
+            // events, and its own runner must honor a Test Explorer cancel.
+            const workspace = wb.workspaceFolderPath().?;
+            var dir = try std.Io.Dir.cwd().openDir(io, workspace, .{});
+            defer dir.close(io);
+            try dir.writeFile(io, .{ .sub_path = "slow_test.go", .data = "package probe\nimport (\"testing\"; \"time\")\nfunc TestSlow(t *testing.T) { t.Log(\"gallery cancellation started\"); time.Sleep(30*time.Second) }\n" });
+            try wb.openPath(try std.fs.path.join(scratch, &.{ workspace, "slow_test.go" }));
+            try std.testing.expect(try wb.showActivityById("workbench.view.extension.test"));
+            try wb.commands.execute("testing.refreshTests");
+            var slow_id: ?[]const u8 = null;
+            const slow_deadline = time_compat.milliTimestamp(io) + 60_000;
+            while (time_compat.milliTimestamp(io) < slow_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.refreshing_count == 0) for (service.collection.items.values()) |item| {
+                    if (std.mem.eql(u8, item.label, "TestSlow")) slow_id = try scratch.dupe(u8, item.id);
+                };
+                if (slow_id != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            const selected = slow_id orelse return error.GoSlowTestMissing;
+            try selectGalleryTest(wb, selected);
+            const before_cancel = service.results.runs.count();
+            try wb.testing_contribution.view.runAction("testing.runSelected");
+            const start_deadline = time_compat.milliTimestamp(io) + 60_000;
+            while (time_compat.milliTimestamp(io) < start_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() > before_cancel and service.results.stateById(selected) == .running) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expectEqual(State.running, service.results.stateById(selected));
+            try wb.commands.execute("testing.cancelRun");
+            const cancel_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (time_compat.milliTimestamp(io) < cancel_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            const canceled = service.results.runs.values()[service.results.runs.count() - 1];
+            try std.testing.expect(canceled.completed_at != null);
+            try std.testing.expect(service.results.stateById(selected) != .passed);
+            // Select the real extension's non-default CPU profile using
+            // the Testing view's Run Using Profile action.
+            try selectGalleryTest(wb, pass_id.?);
+            const before_profile = service.results.runs.count();
+            try wb.commands.execute("testing.runUsing");
+            const picker = wb.quick_access.inputService().pickerRef();
+            const profile_index = for (picker.items.items, 0..) |item, index| {
+                if (item == .item and std.mem.eql(u8, item.item.label, "Go (Profile)")) break index;
+            } else return error.GoProfileMissing;
+            picker.setActiveIndex(profile_index);
+            picker.accept();
+            const profile_deadline = time_compat.milliTimestamp(io) + 90_000;
+            while (time_compat.milliTimestamp(io) < profile_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() > before_profile and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(service.results.runs.count() > before_profile);
+            const profile_run = service.results.runs.values()[service.results.runs.count() - 1];
+            try std.testing.expect(profile_run.completed_at != null);
+            try std.testing.expectEqual(State.passed, profile_run.items.get(pass_id.?).?.computed);
+            const context = try host.services.context_keys(host.services.common.context);
+            const profile_view_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (time_compat.milliTimestamp(io) < profile_view_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const has_profiles = context.getValue("go.hasProfiles");
+                if (has_profiles == .boolean and has_profiles.boolean) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            const has_profiles = context.getValue("go.hasProfiles");
+            try std.testing.expect(has_profiles == .boolean and has_profiles.boolean);
+            const profiles = host.views_extension_point.?.getTreeView("go.test.profile") orelse return error.GoProfileViewMissing;
+            try wb.commands.execute("go.test.profile.focus");
+            const view_deadline = time_compat.milliTimestamp(io) + 20_000;
+            while (time_compat.milliTimestamp(io) < view_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (profiles.body_visible and profiles.tree.count() > 0 and !profiles.tree.hasPending()) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(profiles.body_visible and profiles.tree.count() > 0);
+            // Go's own Run Test CodeLens uses the extension's legacy runner,
+            // separate from the TestController profile just exercised.
+            try wb.openPath(try std.fs.path.join(scratch, &.{ workspace, "probe_test.go" }));
+            const editor = wb.activeTab().?.editor;
+            // Reopening the retained test model can expose an earlier empty
+            // CodeLens result. A fixture edit drives the actual model event.
+            try editor.setCursorPosition(Position.init(editor.model.getLineCount(), 1));
+            try editor.insertText("// Refresh test lenses\n");
+            try editor.setCursorPosition(try gallerySymbolPosition(editor.model, 3, "TestPassing"));
+            const Lens = @import("../../../editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
+            const lens = editor.getContribution(Lens) orelse return error.GoCodeLensMissing;
+            const lens_deadline = time_compat.milliTimestamp(io) + 40_000;
+            var lens_selected = false;
+            while (time_compat.milliTimestamp(io) < lens_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!picker.visible and lens.enabled and lens.model != null) try wb.commands.execute("codelens.showLensesInCurrentLine");
+                if (picker.visible) for (picker.items.items, 0..) |item, index| {
+                    if (item == .item and std.ascii.findIgnoreCase(item.item.label, "run test") != null) {
+                        picker.setActiveIndex(index);
+                        picker.accept();
+                        lens_selected = true;
+                        break;
+                    }
+                };
+                if (lens_selected) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (!lens_selected) {
+                std.log.warn("Go CodeLens: enabled={}, registry={}, picker={}", .{ lens.enabled, wb.language_features.?.code_lens_provider.has(editor.model), picker.visible });
+                if (lens.model) |loaded| for (loaded.lenses.items) |entry| {
+                    std.log.warn("Go lens at line {d}: {s}", .{ entry.symbol.range.startLineNumber, if (entry.symbol.command) |command| command.title else "unresolved" });
+                };
+                for (picker.items.items) |item| if (item == .item) std.log.warn("Go lens picker: {s}", .{item.item.label});
+            }
+            try std.testing.expect(lens_selected);
+            const lens_run_deadline = time_compat.milliTimestamp(io) + 60_000;
+            var lens_passed = false;
+            while (time_compat.milliTimestamp(io) < lens_run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "golang.go") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const content = channel.model.content;
+                    if (std.mem.indexOf(u8, content, "Running tool:") != null and std.mem.indexOf(u8, content, "TestPassing") != null and (std.mem.indexOf(u8, content, "PASS") != null or std.mem.indexOf(u8, content, "ok  ") != null)) lens_passed = true;
+                }
+                if (lens_passed) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(lens_passed);
+        }
+
+        fn selectGalleryTest(wb: *terminal_window_type, id: []const u8) !void {
+            const view = wb.testing_contribution.view;
+            const test_id = @import("../../contrib/testing/common/testId.zig");
+            var parent = test_id.parent(id);
+            while (parent) |parent_id| : (parent = test_id.parent(parent_id)) {
+                if (view.projection.nodes.get(parent_id)) |node| _ = try view.tree.setCollapsed(node, false, false);
+            }
+            const element = view.projection.nodes.get(id) orelse return error.GalleryTestMissing;
+            view.tree.view.setSelectionNode(try view.tree.model.getNode(element));
+            try std.testing.expectEqualStrings(id, view.tree.view.selectedElement().?.id);
+        }
+
+        test "Gallery workflow: Go extension discovers and runs real tests and benchmarks" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("golang.Go", "probe_test.go", "package probe\nimport \"testing\"\nfunc TestPassing(t *testing.T) { if Double(21) != 42 { t.Fatal(\"incorrect answer\") } }\nfunc TestFailing(t *testing.T) { t.Fatal(\"intentional gallery failure\") }\nfunc BenchmarkDouble(b *testing.B) { for i := 0; i < b.N; i++ { _ = Double(i) } }\n", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.testExplorer.enable\":true,\"go.testExplorer.alwaysRunBenchmarks\":true,\"go.enableCodeLens\":{\"runtest\":true}}", .{}, &.{
+                .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
+                .{ .path = "probe.go", .contents = "package probe\nfunc Double(n int) int { return n * 2 }\n" },
+            }, verifyGoTests);
+        }
+
+        fn verifyGoLocalWorkspace(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            const position = try gallerySymbolPosition(model, 28, "onMainValue");
+            try expectGalleryHover(wb, position, "onMainValue");
+            // Actual project loading is asynchronous even after providers
+            // are registered. Retry a real navigation request until ready.
+            const navigation_deadline = time_compat.milliTimestamp(io) + 90_000;
+            var navigated = false;
+            while (time_compat.milliTimestamp(io) < navigation_deadline) {
+                try editor.setCursorPosition(position);
+                try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+                try waitNavigation(wb);
+                const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
+                defer a.free(key);
+                if (std.mem.endsWith(u8, key, "/loop.go")) {
+                    navigated = true;
+                    break;
+                }
+                try wb.openPath(editor.path);
+                if (wb.quick_access.isOpen()) wb.quick_access.inputService().hide();
+                const retry = time_compat.milliTimestamp(io) + 1000;
+                while (time_compat.milliTimestamp(io) < retry) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+            }
+            try std.testing.expect(navigated);
+            try wb.openPath(editor.path);
+            const service = &wb.testing_service;
+            const view = wb.testing_contribution.view;
+            var selected: ?[]u8 = null;
+            defer if (selected) |id| a.free(id);
+            var opened = false;
+            const discovery_deadline = time_compat.milliTimestamp(io) + 120_000;
+            while (time_compat.milliTimestamp(io) < discovery_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!opened and service.controllers.count() > 0) {
+                    opened = try wb.showActivityById("workbench.view.extension.test");
+                    if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                if (service.refreshing_count == 0) for (service.collection.items.values()) |item| {
+                    if (selected == null and std.mem.eql(u8, item.label, "TestWindowActiveFollowsFocus")) selected = try a.dupe(u8, item.id);
+                };
+                if (opened and selected != null and service.profiles.profiles.items.len > 0) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            if (selected == null) {
+                std.log.warn("mygo test discovery: {d} controllers, {d} items, {d} profiles", .{ service.controllers.count(), service.collection.items.count(), service.profiles.profiles.items.len });
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "golang.go") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    if (channel.model.content.len > 0) std.log.warn("Go output ({s}): {s}", .{ channel.descriptor.id, channel.model.content[channel.model.content.len -| 16384..] });
+                }
+                return error.MyGoTestMissing;
+            }
+            try std.testing.expect(opened);
+            try selectGalleryTest(wb, selected.?);
+            try view.runAction("testing.runSelected");
+            const run_deadline = time_compat.milliTimestamp(io) + 180_000;
+            while (time_compat.milliTimestamp(io) < run_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (service.results.runs.count() > 0 and service.results.runs.values()[service.results.runs.count() - 1].completed_at != null) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            const State = @import("../../contrib/testing/common/testTypes.zig").TestResultState;
+            if (service.results.stateById(selected.?) != .passed) for (service.results.runs.values()) |run| {
+                for (run.tasks.items) |task| std.log.warn("mygo test output: {s}", .{task.output.items});
+            };
+            try std.testing.expectEqual(State.passed, service.results.stateById(selected.?));
+        }
+
+        test "Go local workspace: mygo navigation and Testing Explorer" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const path = std.c.getenv("MINECODE_MYGO_WORKSPACE") orelse return error.SkipZigTest;
+            try verifyGalleryWorkflowInWorkspace("golang.Go", "active_test.go", "", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.testExplorer.enable\":true}", .{}, &.{}, verifyGoLocalWorkspace, &.{}, null, std.mem.span(path));
+        }
+
+        fn verifyGoProjectCommands(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const model = editor.model;
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 2, "Double"), "Double");
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            var command: ExtensionCommandProbe = .{ .allocator = scratch };
+            const coverage_request = try command.start(host, wb, "go.test.coverage");
+            defer if (!command.done) host.host.rpc.cancel(coverage_request);
+            try command.wait(wb, 90_000);
+            const coverage_deadline = time_compat.milliTimestamp(io) + 20_000;
+            var covered = false;
+            var uncovered = false;
+            while (time_compat.milliTimestamp(io) < coverage_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const decorations = try model.getAllDecorations(0, false);
+                defer a.free(decorations);
+                for (decorations) |decoration| if (decoration.options.terminal_background) |color| {
+                    if (color.r == 64 and color.g == 128 and color.b == 128) covered = true;
+                    if (color.r == 128 and color.g == 64 and color.b == 64) uncovered = true;
+                };
+                if (covered and uncovered) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(covered and uncovered);
+            const clear_request = try command.start(host, wb, "go.test.coverage");
+            defer if (!command.done) host.host.rpc.cancel(clear_request);
+            try command.wait(wb, 15_000);
+            const clear_deadline = time_compat.milliTimestamp(io) + 10_000;
+            var cleared = false;
+            while (time_compat.milliTimestamp(io) < clear_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const decorations = try model.getAllDecorations(0, false);
+                defer a.free(decorations);
+                cleared = for (decorations) |decoration| {
+                    if (decoration.options.terminal_background != null) break false;
+                } else true;
+                if (cleared) break;
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(cleared);
+            // The actual Go build commands log process completion from the
+            // execFile callback, not just command registration or launch.
+            for ([_]struct { command: []const u8, completed_with: []const u8 }{
+                .{ .command = "go.build.package", .completed_with = "build -o" },
+                .{ .command = "go.build.workspace", .completed_with = "build example.com/galleryprobe" },
+            }) |build| {
+                const build_request = try command.start(host, wb, build.command);
+                defer if (!command.done) host.host.rpc.cancel(build_request);
+                try command.wait(wb, 15_000);
+                const deadline = time_compat.milliTimestamp(io) + 60_000;
+                var finished = false;
+                while (time_compat.milliTimestamp(io) < deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    for (host.services.output_service.channels.items) |channel| {
+                        if (std.ascii.findIgnoreCase(channel.descriptor.id, "golang.go") == null) continue;
+                        channel.model.update(.Append, null) catch continue;
+                        var lines = std.mem.splitScalar(u8, channel.model.content, '\n');
+                        while (lines.next()) |line| {
+                            if (std.mem.indexOf(u8, line, "Finished running tool:") != null and std.mem.indexOf(u8, line, build.completed_with) != null) finished = true;
+                        }
+                    }
+                    if (finished) break;
+                    time_compat.sleepMillis(io, 10);
+                }
+                try std.testing.expect(finished);
+            }
+            const tools_request = try command.start(host, wb, "go.locate.tools");
+            defer if (!command.done) host.host.rpc.cancel(tools_request);
+            try command.wait(wb, 30_000);
+            const report = wb.activeTab().?.editor.model;
+            try std.testing.expectEqualStrings("untitled", report.uri().scheme);
+            var report_content = try report.getValue(.LF, false);
+            defer report_content.deinit();
+            try std.testing.expect(std.mem.indexOf(u8, report_content.items, "# Tools Configuration") != null);
+            try std.testing.expect(std.mem.indexOf(u8, report_content.items, "gopls:") != null);
+            try wb.openPath(editor.path);
+            const restart_request = try command.start(host, wb, "go.languageserver.restart");
+            defer if (!command.done) host.host.rpc.cancel(restart_request);
+            try command.wait(wb, 60_000);
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 2, "Double"), "Double");
+            // Change go.mod and the call site via the editor, allowing the
+            // real file watcher and language client to reload the module.
+            const mod_path = try std.fs.path.join(scratch, &.{ wb.workspaceFolderPath().?, "go.mod" });
+            try wb.openPath(mod_path);
+            const mod_editor = wb.activeTab().?.editor;
+            try mod_editor.setSelections(&.{Selection.init(1, 1, 1, mod_editor.model.getLineMaxColumn(1))});
+            try mod_editor.insertText("module example.com/renamedprobe");
+            try mod_editor.save();
+            try wb.openPath(editor.path);
+            try editor.setSelections(&.{Selection.init(1, 1, model.getLineCount(), model.getLineMaxColumn(model.getLineCount()))});
+            try editor.insertText("package probe\nimport \"example.com/renamedprobe/sub\"\nfunc Double(n int) int { return sub.Twice(n) }\n");
+            try editor.save();
+            const navigation_deadline = time_compat.milliTimestamp(io) + 60_000;
+            var navigated = false;
+            while (time_compat.milliTimestamp(io) < navigation_deadline) {
+                try editor.setCursorPosition(try gallerySymbolPosition(model, 3, "Twice"));
+                try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+                try waitNavigation(wb);
+                const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
+                defer a.free(key);
+                if (std.mem.endsWith(u8, key, "/sub/math.go")) {
+                    navigated = true;
+                    break;
+                }
+                try wb.openPath(editor.path);
+                if (wb.quick_access.isOpen()) wb.quick_access.inputService().hide();
+                const retry = time_compat.milliTimestamp(io) + 1000;
+                while (time_compat.milliTimestamp(io) < retry) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+            }
+            try std.testing.expect(navigated);
+        }
+
+        test "Gallery workflow: Go extension runs coverage, builds and reloads a changed module" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            try verifyGalleryWorkflow("golang.Go", "probe.go", "package probe\nfunc Double(n int) int {\n if n < 0 { return -n }\n return n * 2\n}\n", null, "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"go.buildOnSave\":\"off\",\"go.lintOnSave\":\"off\"}", .{}, &.{
+                .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
+                .{ .path = "probe_test.go", .contents = "package probe\nimport \"testing\"\nfunc TestDouble(t *testing.T) { if Double(21) != 42 { t.Fatal(\"incorrect\") } }\n" },
+                .{ .path = "sub/math.go", .contents = "package sub\nfunc Twice(n int) int { return n * 2 }\n" },
+            }, verifyGoProjectCommands);
         }
 
         fn prepareComposerWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
@@ -3984,13 +4566,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "Probe.sln", "--ignore-failed-sources" });
         }
 
-        fn csharpPosition(model: *@import("../../../editor/common/model/textModel.zig").TextModel, line: usize, word: []const u8) !Position {
+        fn gallerySymbolPosition(model: *@import("../../../editor/common/model/textModel.zig").TextModel, line: usize, word: []const u8) !Position {
             const text = try model.borrowLineContent(line);
-            const index = std.mem.indexOf(u8, text, word) orelse return error.CSharpFixtureSymbolMissing;
+            const index = std.mem.indexOf(u8, text, word) orelse return error.GalleryFixtureSymbolMissing;
             return Position.init(line, index + 1);
         }
 
-        fn expectCSharpHover(wb: *terminal_window_type, position: Position, expected: []const u8) !void {
+        fn expectGalleryHover(wb: *terminal_window_type, position: Position, expected: []const u8) !void {
             const io = std.testing.io;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
@@ -4005,8 +4587,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try wb.commands.execute("editor.action.showHover");
             const hover = editor.getInstantiatedContribution(HoverController).?;
             defer hover.hideContentHover();
-            // Roslyn can register providers before its background design-time
-            // build completes. A hover issued during that interval may finish
+            // Language servers can register providers before their background
+            // project load completes. A hover issued during that interval may finish
             // with no result; issue a fresh user-equivalent request in the test.
             var next_attempt = time_compat.milliTimestamp(io) + 5_000;
             while (time_compat.milliTimestamp(io) < deadline) {
@@ -4021,18 +4603,18 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
                 time_compat.sleepMillis(io, 10);
             }
-            std.log.warn("C# hover for {s} at {d}:{d} was unavailable", .{ expected, position.lineNumber, position.column });
-            return error.CSharpHoverMissing;
+            std.log.warn("Gallery hover for {s} at {d}:{d} was unavailable", .{ expected, position.lineNumber, position.column });
+            return error.GalleryHoverMissing;
         }
 
-        fn expectCSharpDefinition(wb: *terminal_window_type, position: Position, expected_file: []const u8) !void {
+        fn expectGalleryDefinition(wb: *terminal_window_type, position: Position, expected_file: []const u8) !void {
             const a = std.testing.allocator;
             try wb.activeTab().?.editor.setCursorPosition(position);
             try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
             try waitNavigation(wb);
             const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
             defer a.free(key);
-            if (!std.mem.endsWith(u8, key, expected_file)) std.log.warn("C# definition resolved to {s}, expected {s}", .{ key, expected_file });
+            if (!std.mem.endsWith(u8, key, expected_file)) std.log.warn("Gallery definition resolved to {s}, expected {s}", .{ key, expected_file });
             try std.testing.expect(std.mem.endsWith(u8, key, expected_file));
         }
 
@@ -4042,7 +4624,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
             const features = wb.language_features.?;
-            try expectCSharpHover(wb, try csharpPosition(model, 4, "Twice"), "Twice");
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 4, "Twice"), "Twice");
             const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
             const inlay = editor.getInstantiatedContribution(InlayController) orelse return error.CSharpInlayContributionMissing;
             const semantic_deadline = time_compat.milliTimestamp(io) + 15_000;
@@ -4072,7 +4654,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             };
             var probe: CompletionProbe = .{};
             const providers = try features.completion_provider.ordered(a, model, false);
-            const start = try csharpPosition(model, 5, "Twi");
+            const start = try gallerySymbolPosition(model, 5, "Twi");
             var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
             for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
                 pending = try request(provider.context, a, model, Position.init(start.lineNumber, start.column + 3), .{}, .None);
@@ -4088,7 +4670,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(probe.complete and probe.found);
             // Signature help is consumed by the actual parameter-hints widget.
-            try editor.setCursorPosition(try csharpPosition(model, 4, "21"));
+            try editor.setCursorPosition(try gallerySymbolPosition(model, 4, "21"));
             try wb.commands.execute("editor.action.triggerParameterHints");
             const ParameterHintsController = @import("../../../editor/contrib/parameterHints/browser/parameterHints.zig").ParameterHintsController;
             const hints = editor.getInstantiatedContribution(ParameterHintsController).?;
@@ -4100,14 +4682,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const signature = (hints.model.hints() orelse return error.CSharpSignatureMissing).signatures[0].label;
             try std.testing.expect(std.mem.indexOf(u8, signature, "Twice") != null and std.mem.indexOf(u8, signature, "int value") != null);
             try wb.commands.execute("closeParameterHints");
-            try expectCSharpDefinition(wb, try csharpPosition(model, 4, "Twice"), "/Library/MathTools.cs");
+            try expectGalleryDefinition(wb, try gallerySymbolPosition(model, 4, "Twice"), "/Library/MathTools.cs");
             const library = wb.activeTab().?.editor;
             // Roslyn's actual reference CodeLens executes the public
             // vscode.executeReferenceProvider and editor.action.showReferences
             // commands, not an editor-only shortcut.
             const Lens = @import("../../../editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
             const lens = library.getContribution(Lens) orelse return error.CSharpCodeLensMissing;
-            try library.setCursorPosition(try csharpPosition(library.model, 3, "Twice"));
+            try library.setCursorPosition(try gallerySymbolPosition(library.model, 3, "Twice"));
             const lens_deadline = time_compat.milliTimestamp(io) + 30_000;
             const lens_picker = wb.quick_access.inputService().pickerRef();
             var selected_lens = false;
@@ -4168,7 +4750,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 break;
             };
             try std.testing.expectEqual(editor, wb.activeTab().?.editor);
-            try editor.setCursorPosition(try csharpPosition(model, 4, "Twice"));
+            try editor.setCursorPosition(try gallerySymbolPosition(model, 4, "Twice"));
             try wb.commands.execute("editor.action.rename");
             const RenameController = @import("../../../editor/contrib/rename/browser/rename.zig").RenameController;
             const rename = editor.getInstantiatedContribution(RenameController).?;
@@ -4196,7 +4778,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(io, 10);
             }
             try std.testing.expect(std.mem.startsWith(u8, try model.borrowLineContent(3), "    public static int"));
-            try editor.setCursorPosition(try csharpPosition(model, 6, "Concat"));
+            try editor.setCursorPosition(try gallerySymbolPosition(model, 6, "Concat"));
             try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
             try waitNavigation(wb);
             const metadata_deadline = time_compat.milliTimestamp(io) + 15_000;
@@ -4237,7 +4819,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try command.wait(wb, 60_000);
             // Select a real Roslyn quick fix and apply its deferred workspace
             // edit through the workbench action widget, not the provider alone.
-            try editor.setCursorPosition(try csharpPosition(model, 7, "List"));
+            try editor.setCursorPosition(try gallerySymbolPosition(model, 7, "List"));
             const fix_deadline = time_compat.milliTimestamp(io) + 30_000;
             var fixed = false;
             var retry_at: i64 = 0;
@@ -4298,7 +4880,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const io = std.testing.io;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
-            try expectCSharpHover(wb, try csharpPosition(model, 3, "Default"), "ProbeJsonContext");
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 3, "Default"), "ProbeJsonContext");
             var arena = std.heap.ArenaAllocator.init(a);
             defer arena.deinit();
             const scratch = arena.allocator();
@@ -4311,7 +4893,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const generated_deadline = time_compat.milliTimestamp(io) + 30_000;
             var generated = false;
             while (!generated and time_compat.milliTimestamp(io) < generated_deadline) {
-                try editor.setCursorPosition(try csharpPosition(model, 3, "Default"));
+                try editor.setCursorPosition(try gallerySymbolPosition(model, 3, "Default"));
                 try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
                 try waitNavigation(wb);
                 const attempt = time_compat.milliTimestamp(io) + 1000;
@@ -4331,7 +4913,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const shared = try std.fs.path.join(scratch, &.{ wb.workspaceFolderPath().?, "Shared.cs" });
             try wb.openPath(shared);
             const shared_model = wb.activeTab().?.editor.model;
-            try expectCSharpHover(wb, try csharpPosition(shared_model, 9, "Context"), "Context");
+            try expectGalleryHover(wb, try gallerySymbolPosition(shared_model, 9, "Context"), "Context");
             const context_request = try command.start(host, wb, "csharp.changeProjectContext");
             defer if (!command.done) host.host.rpc.cancel(context_request);
             const picker = wb.quick_access.inputService().pickerRef();
@@ -4374,7 +4956,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const restart_request = try command.start(host, wb, "dotnet.restartServer");
             defer if (!command.done) host.host.rpc.cancel(restart_request);
             try command.wait(wb, 90_000);
-            try expectCSharpHover(wb, try csharpPosition(model, 3, "Default"), "ProbeJsonContext");
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 3, "Default"), "ProbeJsonContext");
             const assets_request = try command.start(host, wb, "dotnet.generateAssets");
             defer if (!command.done) host.host.rpc.cancel(assets_request);
             try command.wait(wb, 30_000);
@@ -4466,7 +5048,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const a = std.testing.allocator;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
-            try expectCSharpHover(wb, try csharpPosition(model, 6, "Assert"), "Assert");
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 6, "Assert"), "Assert");
             var arena = std.heap.ArenaAllocator.init(a);
             defer arena.deinit();
             const helper_path = try std.fs.path.join(arena.allocator(), &.{ wb.workspaceFolderPath().?, "Helper.cs" });
@@ -4482,7 +5064,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 .{ .line = 6, .symbol = "Passing", .passed = 1, .failed = 0 },
                 .{ .line = 8, .symbol = "Failing", .passed = 0, .failed = 1 },
             }) |test_case| {
-                try editor.setCursorPosition(try csharpPosition(model, test_case.line, test_case.symbol));
+                try editor.setCursorPosition(try gallerySymbolPosition(model, test_case.line, test_case.symbol));
                 // Deliver the cursor change through the normal event queue
                 // before invoking the extension's selection-based command.
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -4544,14 +5126,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const a = std.testing.allocator;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
-            try expectCSharpHover(wb, try csharpPosition(model, 7, "TranscriptOutput"), "TranscriptOutput");
+            try expectGalleryHover(wb, try gallerySymbolPosition(model, 7, "TranscriptOutput"), "TranscriptOutput");
             // A large workspace can publish hover before design-time MSBuild
             // finishes loading the referenced projects. Wait for cross-file
             // symbol resolution, not just the registered provider.
             const deadline = time_compat.milliTimestamp(io) + 90_000;
             while (time_compat.milliTimestamp(io) < deadline) {
                 if (wb.activeTab().?.editor != editor) try wb.openPath(editor.path);
-                try editor.setCursorPosition(try csharpPosition(model, 7, "TranscriptOutput"));
+                try editor.setCursorPosition(try gallerySymbolPosition(model, 7, "TranscriptOutput"));
                 try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
                 try waitNavigation(wb);
                 const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
@@ -4593,6 +5175,44 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, null);
         }
 
+        fn verifyHaskellGb(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const position = try gallerySymbolPosition(editor.model, 49, "initialRegisters");
+            wb.layoutAll();
+            expectGalleryHover(wb, position, ":: Registers") catch |err| {
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "haskell.haskell") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const output = channel.model.content;
+                    if (output.len > 0) std.log.warn("Haskell output: {s}", .{output[output.len -| 8192..]});
+                }
+                return err;
+            };
+            try expectGalleryCompletion(wb, Position.init(position.lineNumber, position.column + 10), "initialRegisters");
+            try expectGalleryDefinition(wb, position, "/src/Registers.hs");
+            try wb.openPath(editor.path);
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            var command: ExtensionCommandProbe = .{ .allocator = arena.allocator() };
+            const restart_request = try command.start(host, wb, "haskell.commands.restartServer");
+            defer if (!command.done) host.host.rpc.cancel(restart_request);
+            try command.wait(wb, 90_000);
+            // Allow the real restart to unregister and publish fresh providers.
+            const deadline = time_compat.milliTimestamp(io) + 1000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try expectGalleryHover(wb, position, ":: Registers");
+        }
+
+        test "Haskell local workspace: gb completion, navigation and server restart" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const path = std.c.getenv("MINECODE_GB_WORKSPACE") orelse return error.SkipZigTest;
+            try verifyGalleryWorkflowInWorkspace("haskell.haskell", "src/CPU.hs", "", null, "{\"haskell.manageHLS\":\"PATH\",\"haskell.serverExecutablePath\":\"haskell-language-server-wrapper\"}", .{}, &.{}, verifyHaskellGb, &.{}, null, std.mem.span(path));
+        }
+
         test "Gallery workflow: Rust Analyzer reports a real Cargo type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifyGalleryWorkflow("rust-lang.rust-analyzer", "src/lib.rs", "pub fn answer() -> i32 { \"bad\" }\n", "expected i32", "{}", .{}, &.{
@@ -4630,6 +5250,118 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try verifyGalleryWorkflow("swiftlang.swift-vscode", "Sources/GalleryProbe/Probe.swift", "public func answer() -> Int { return \"bad\" }\n", "Cannot convert return expression", "{}", .{}, &.{
                 .{ .path = "Package.swift", .contents = "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"GalleryProbe\", targets: [.target(name: \"GalleryProbe\")])\n" },
             }, verifySwiftPackageTasks);
+        }
+
+        // Ask the registered extension provider at an existing prefix without
+        // modifying the source of real local workspaces.
+        fn expectGalleryCompletion(wb: *terminal_window_type, position: Position, expected: []const u8) !void {
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const CompletionProbe = struct {
+                expected: []const u8,
+                complete: bool = false,
+                found: bool = false,
+                fn ready(context: *anyopaque, _: *anyopaque, result: anyerror!@import("../../../editor/common/languages/completion.zig").CompletionList) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.complete = true;
+                    if (result) |list| {
+                        for (list.items) |item| {
+                            if (std.mem.startsWith(u8, item.label, self.expected)) self.found = true;
+                        }
+                    } else |_| {}
+                }
+            };
+            var probe: CompletionProbe = .{ .expected = expected };
+            // Native word/snippet providers can match before the extension
+            // language client has registered its deferred provider.
+            const registration_deadline = time_compat.milliTimestamp(io) + 60_000;
+            const registry = &wb.language_features.?.completion_provider;
+            var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
+            while (time_compat.milliTimestamp(io) < registration_deadline) {
+                const providers = try registry.ordered(std.testing.allocator, editor.model, false);
+                defer std.testing.allocator.free(providers);
+                for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
+                    pending = try request(provider.context, arena.allocator(), editor.model, position, .{}, .None);
+                    if (pending != null) break;
+                };
+                if (pending != null) break;
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const request = pending orelse return error.GalleryCompletionMissing;
+            defer request.cancel(request.context);
+            request.on_complete(request.context, &probe, CompletionProbe.ready);
+            const completion_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (!probe.complete and time_compat.milliTimestamp(io) < completion_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(probe.complete and probe.found);
+        }
+
+        fn verifyAgentConsoleMobile(host: *Extensions, wb: *terminal_window_type) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            wb.layoutAll();
+            const position = try gallerySymbolPosition(editor.model, 104, "asInt");
+            expectGalleryHover(wb, position, "asInt") catch |err| {
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "swiftlang.swift-vscode") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const output = channel.model.content;
+                    if (output.len > 0) std.log.warn("Swift output: {s}", .{output[output.len -| 8192..]});
+                }
+                return err;
+            };
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            try expectGalleryCompletion(wb, Position.init(position.lineNumber, position.column + 2), "asInt");
+            const deadline = time_compat.milliTimestamp(io) + 90_000;
+            var navigated = false;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                try editor.setCursorPosition(position);
+                try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
+                try waitNavigation(wb);
+                const key = try std_uri.resourceKey(a, wb.activeTab().?.editor.model.uri());
+                defer a.free(key);
+                if (std.mem.endsWith(u8, key, "/Sources/Utilities/JSON.swift")) {
+                    navigated = true;
+                    break;
+                }
+                try wb.openPath(editor.path);
+                if (wb.quick_access.isOpen()) wb.quick_access.inputService().hide();
+                const retry = time_compat.milliTimestamp(io) + 1000;
+                while (time_compat.milliTimestamp(io) < retry) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    time_compat.sleepMillis(io, 10);
+                }
+            }
+            try std.testing.expect(navigated);
+            // External Xcode BSP servers may not provide runnable test targets.
+            // Observe discovery separately from the required language checks.
+            const workspace = std.mem.span(std.c.getenv("MINECODE_AGENTCONSOLEMOBILE_WORKSPACE").?);
+            try wb.openPath(try std.fs.path.join(arena.allocator(), &.{ workspace, "Tests/JSONValueTests.swift" }));
+            const service = &wb.testing_service;
+            var opened = false;
+            const discovery_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (time_compat.milliTimestamp(io) < discovery_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (!opened and service.controllers.count() > 0) {
+                    opened = try wb.showActivityById("workbench.view.extension.test");
+                    if (opened) try wb.commands.execute("testing.refreshTests");
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            std.log.warn("Swift Xcode test discovery: {d} controllers, {d} items, {d} profiles", .{ service.controllers.count(), service.collection.items.count(), service.profiles.profiles.items.len });
+        }
+
+        test "Swift local workspace: AgentConsoleMobile completion and cross-file navigation" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const path = std.c.getenv("MINECODE_AGENTCONSOLEMOBILE_WORKSPACE") orelse return error.SkipZigTest;
+            try verifyGalleryWorkflowInWorkspace("swiftlang.swift-vscode", "Sources/Models/AgentPreference.swift", "", null, "{}", .{}, &.{}, verifyAgentConsoleMobile, &.{}, null, std.mem.span(path));
         }
 
         test "Extensions: manifest commands activate lazily and preserve cross-extension arguments" {
@@ -8533,6 +9265,38 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(rerun.completed_at != null);
             try std.testing.expectEqual(states.failed, rerun.items.get("fixture-testing\x00suite\x00fail").?.computed);
             try std.testing.expect(rerun.items.get("fixture-testing\x00suite\x00pass") == null);
+            // Cancellation must reach the token passed to the actual Node
+            // run handler, not only a tracker-owned TestRun token.
+            try ext.host.executeContributedCommand("fixture.testing.addSlow", &.{});
+            const slow_id = "fixture-testing\x00suite\x00slow";
+            const slow_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (testing_service.collection.getItem(slow_id) == null and time_compat.milliTimestamp(io) < slow_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(testing_service.collection.getItem(slow_id) != null);
+            try std.testing.expect(try wb.showActivityById("workbench.view.extension.test"));
+            try selectGalleryTest(wb, slow_id);
+            try testing_view.runAction("testing.runSelected");
+            const run_start_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < run_start_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const started = context.getValue("fixture.testing.runStarted");
+                if (started == .boolean and started.boolean) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expectEqual(states.running, testing_service.results.stateById(slow_id));
+            try wb.commands.execute("testing.cancelRun");
+            const run_cancel_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < run_cancel_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const canceled = context.getValue("fixture.testing.runHandlerCanceled");
+                if (canceled == .boolean and canceled.boolean) break;
+                time_compat.sleepMillis(io, 5);
+            }
+            const canceled = context.getValue("fixture.testing.runHandlerCanceled");
+            try std.testing.expect(canceled == .boolean and canceled.boolean);
+            try std.testing.expectEqual(states.skipped, testing_service.results.stateById(slow_id));
         }
 
         test "Extensions: task API fetches providers and executes a real native process with lifecycle events" {
