@@ -32,7 +32,9 @@ const EditCache = struct {
 };
 
 pub const BeforeEditPositionMapper = struct {
-    edits: ArrayList(EditCache),
+    inline_edit: [1]EditCache = undefined,
+    inline_len: usize = 0,
+    edits: ?ArrayList(EditCache) = null,
     nextEditIdx: usize = 0,
     deltaOldToNewLineCount: isize = 0,
     deltaOldToNewColumnCount: isize = 0,
@@ -40,10 +42,22 @@ pub const BeforeEditPositionMapper = struct {
 
     /// Edits must be sorted by offset in ascending order.
     pub fn init(allocator: Allocator, edits: []const TextEditInfo) !BeforeEditPositionMapper {
-        var cache = ArrayList(EditCache).init(allocator);
+        if (edits.len == 0) return .{};
+        if (edits.len == 1) {
+            const edit = edits[0];
+            return .{
+                .inline_edit = .{.{
+                    .offset = toTL(edit.startOffset),
+                    .endOffsetBefore = toTL(edit.endOffset),
+                    .endOffsetAfter = toTL(length_mod.lengthAdd(edit.startOffset, edit.newLength)),
+                }},
+                .inline_len = 1,
+            };
+        }
+        var cache = try ArrayList(EditCache).initCapacity(allocator, edits.len);
         errdefer cache.deinit();
         for (edits) |edit| {
-            try cache.append(.{
+            cache.appendAssumeCapacity(.{
                 .offset = toTL(edit.startOffset),
                 .endOffsetBefore = toTL(edit.endOffset),
                 .endOffsetAfter = toTL(length_mod.lengthAdd(edit.startOffset, edit.newLength)),
@@ -53,7 +67,12 @@ pub const BeforeEditPositionMapper = struct {
     }
 
     pub fn deinit(self: *BeforeEditPositionMapper) void {
-        self.edits.deinit();
+        if (self.edits) |*cache| cache.deinit();
+    }
+
+    fn editSlice(self: *const BeforeEditPositionMapper) []const EditCache {
+        if (self.edits) |cache| return cache.items;
+        return self.inline_edit[0..self.inline_len];
     }
 
     pub fn getOffsetBeforeChange(self: *BeforeEditPositionMapper, offset: Length) Length {
@@ -63,8 +82,9 @@ pub const BeforeEditPositionMapper = struct {
 
     pub fn getDistanceToNextChange(self: *BeforeEditPositionMapper, offset: Length) ?Length {
         self.adjustNextEdit(offset);
-        if (self.nextEditIdx >= self.edits.items.len) return null;
-        const nextEdit = self.edits.items[self.nextEditIdx];
+        const slice = self.editSlice();
+        if (self.nextEditIdx >= slice.len) return null;
+        const nextEdit = slice[self.nextEditIdx];
         const nextChangeOffset = self.translateOldToCur(nextEdit.offset);
         return length_mod.lengthDiffNonNegative(offset, nextChangeOffset);
     }
@@ -97,8 +117,9 @@ pub const BeforeEditPositionMapper = struct {
     }
 
     fn adjustNextEdit(self: *BeforeEditPositionMapper, offset: Length) void {
-        while (self.nextEditIdx < self.edits.items.len) {
-            const nextEdit = self.edits.items[self.nextEditIdx];
+        const slice = self.editSlice();
+        while (self.nextEditIdx < slice.len) {
+            const nextEdit = slice[self.nextEditIdx];
             const nextEditEndOffsetInCur = self.translateOldToCur(nextEdit.endOffsetAfter);
             if (length_mod.lengthLessThanEqual(nextEditEndOffsetInCur, offset)) {
                 self.nextEditIdx += 1;

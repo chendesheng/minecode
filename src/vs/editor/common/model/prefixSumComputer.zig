@@ -14,14 +14,17 @@ pub const PrefixSumComputer = struct {
     prefix_sum_valid_index: isize,
 
     pub fn init(allocator: Allocator, values: []const usize) !PrefixSumComputer {
-        var self = PrefixSumComputer{
-            .values = ArrayList(usize).init(allocator),
-            .prefix_sum = ArrayList(usize).init(allocator),
+        var owned_values = try ArrayList(usize).initCapacity(allocator, values.len);
+        errdefer owned_values.deinit();
+        owned_values.appendSliceAssumeCapacity(values);
+        var prefix_sum = try ArrayList(usize).initCapacity(allocator, values.len);
+        errdefer prefix_sum.deinit();
+        prefix_sum.items.len = values.len;
+        return .{
+            .values = owned_values,
+            .prefix_sum = prefix_sum,
             .prefix_sum_valid_index = -1,
         };
-        try self.values.appendSlice(values);
-        try self.prefix_sum.resize(values.len);
-        return self;
     }
 
     pub fn deinit(self: *PrefixSumComputer) void {
@@ -133,15 +136,16 @@ pub const ConstantTimePrefixSumComputer = struct {
     index_by_sum: ArrayList(usize),
 
     pub fn init(allocator: Allocator, values: []const usize) !ConstantTimePrefixSumComputer {
-        var self = ConstantTimePrefixSumComputer{
-            .values = ArrayList(usize).init(allocator),
+        var owned_values = try ArrayList(usize).initCapacity(allocator, values.len);
+        errdefer owned_values.deinit();
+        owned_values.appendSliceAssumeCapacity(values);
+        return .{
+            .values = owned_values,
             .is_valid = false,
             .valid_end_index = -1,
             .prefix_sum = ArrayList(usize).init(allocator),
             .index_by_sum = ArrayList(usize).init(allocator),
         };
-        try self.values.appendSlice(values);
-        return self;
     }
 
     pub fn deinit(self: *ConstantTimePrefixSumComputer) void {
@@ -198,23 +202,37 @@ pub const ConstantTimePrefixSumComputer = struct {
     fn ensureValid(self: *ConstantTimePrefixSumComputer) void {
         if (self.is_valid) return;
 
-        self.prefix_sum.resize(self.values.items.len) catch unreachable;
-        var i: usize = @intCast(self.valid_end_index + 1);
-        while (i < self.values.items.len) : (i += 1) {
+        const len = self.values.items.len;
+        if (self.prefix_sum.capacity < len) {
+            self.prefix_sum.ensureTotalCapacityPrecise(len) catch unreachable;
+        }
+        self.prefix_sum.items.len = len;
+
+        const start: usize = @intCast(self.valid_end_index + 1);
+        var running_sum: usize = if (start > 0) self.prefix_sum.items[start - 1] else 0;
+        for (start..len) |i| {
+            running_sum += self.values.items[i];
+            self.prefix_sum.items[i] = running_sum;
+        }
+
+        // Resize `index_by_sum` once to the exact total instead of resizing on
+        // every element inside the fill loop.
+        const total = if (len > 0) self.prefix_sum.items[len - 1] else 0;
+        if (self.index_by_sum.capacity < total) {
+            self.index_by_sum.ensureTotalCapacityPrecise(total) catch unreachable;
+        }
+        self.index_by_sum.items.len = total;
+
+        var sum_above: usize = if (start > 0) self.prefix_sum.items[start - 1] else 0;
+        for (start..len) |i| {
             const value = self.values.items[i];
-            const sum_above = if (i > 0) self.prefix_sum.items[i - 1] else 0;
-            self.prefix_sum.items[i] = sum_above + value;
             if (value > 0) {
-                self.index_by_sum.resize(sum_above + value) catch unreachable;
-                for (0..value) |j| self.index_by_sum.items[sum_above + j] = i;
+                @memset(self.index_by_sum.items[sum_above .. sum_above + value], i);
+                sum_above += value;
             }
         }
-        // Upstream trims indexBySum to the current total, so removed or
-        // zeroed trailing values shrink getTotalSum.
-        const total = if (self.values.items.len > 0) self.prefix_sum.items[self.values.items.len - 1] else 0;
-        self.index_by_sum.resize(total) catch unreachable;
         self.is_valid = true;
-        self.valid_end_index = @as(isize, @intCast(self.values.items.len)) - 1;
+        self.valid_end_index = @as(isize, @intCast(len)) - 1;
     }
 };
 

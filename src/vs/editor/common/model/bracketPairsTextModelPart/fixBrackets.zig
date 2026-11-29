@@ -252,9 +252,9 @@ fn processNode(
             }
             return lengthAdd(offset, node.length);
         },
-        .list => |list| {
+        .list => |*list| {
             var current = offset;
-            for (list.children.items) |child| {
+            for (list.items()) |child| {
                 current = try processNode(scanner, child, current, line_content, result);
             }
             return current;

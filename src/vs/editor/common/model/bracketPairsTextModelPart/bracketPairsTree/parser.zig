@@ -34,27 +34,52 @@ pub const Parser = struct {
     }
 
     pub fn parseList(self: *Parser, opened: SmallImmutableSet, level: usize) !*AstNode {
-        var items = ArrayList(*AstNode).init(self.scratch);
-        defer items.deinit();
+        var inline_items: [8]*AstNode = undefined;
+        var inline_len: usize = 0;
+        var overflow: ?ArrayList(*AstNode) = null;
+        defer if (overflow) |*list| list.deinit();
         while (true) {
             if (try self.tryReadChildFromCache(opened)) |cached| {
-                try items.append(cached);
+                try appendChild(self.scratch, &inline_items, &inline_len, &overflow, cached);
                 continue;
             }
             const token = (try self.peek()) orelse break;
             if (token.kind == .closing_bracket and token.bracket_ids.intersects(opened)) break;
             const child = try self.parseChild(opened, level + 1);
-            if (child.kind == .list and child.data.list.children.items.len == 0) {
+            if (child.kind == .list and child.data.list.len == 0) {
                 child.release();
                 continue;
             }
-            try items.append(child);
+            try appendChild(self.scratch, &inline_items, &inline_len, &overflow, child);
         }
+        const slice: []*AstNode = if (overflow) |*list| list.items else inline_items[0..inline_len];
         const result = if (self.oldReader != null)
-            try concat_mod.concat23TreesIn(self.allocator, self.scratch, items.items, self.region)
+            try concat_mod.concat23TreesInPlace(self.allocator, self.scratch, slice, self.region)
         else
-            try concat_mod.concat23TreesOfSameHeightIn(self.allocator, self.scratch, items.items, self.region);
+            try concat_mod.concat23TreesOfSameHeightInPlace(self.allocator, slice, self.region);
         return result orelse try ast.makeListIn(self.allocator, &.{}, 0, self.region);
+    }
+
+    fn appendChild(
+        scratch: Allocator,
+        inline_items: *[8]*AstNode,
+        inline_len: *usize,
+        overflow: *?ArrayList(*AstNode),
+        node: *AstNode,
+    ) !void {
+        if (overflow.*) |*list| {
+            try list.append(node);
+            return;
+        }
+        if (inline_len.* < inline_items.len) {
+            inline_items[inline_len.*] = node;
+            inline_len.* += 1;
+            return;
+        }
+        var list = try ArrayList(*AstNode).initCapacity(scratch, inline_items.len * 2);
+        list.appendSliceAssumeCapacity(inline_items);
+        list.appendAssumeCapacity(node);
+        overflow.* = list;
     }
 
     fn tryReadChildFromCache(self: *Parser, opened: SmallImmutableSet) !?*AstNode {

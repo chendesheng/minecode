@@ -37,6 +37,30 @@ pub fn concat23TreesIn(allocator: Allocator, scratch: Allocator, items: []const 
     return try concat(allocator, scratch, first, second.?, region);
 }
 
+/// Same as `concat23TreesIn`, but mutates `items` in place to avoid duplicating
+/// same-height runs into `scratch`.
+pub fn concat23TreesInPlace(allocator: Allocator, scratch: Allocator, items: []*AstNode, region: ?*ast.NodeRegion) !?*AstNode {
+    if (items.len == 0) return null;
+    if (items.len == 1) return items[0];
+
+    var i: usize = 0;
+
+    var first = (try readNodeInPlace(allocator, items, &i, region)).?;
+    var second = try readNodeInPlace(allocator, items, &i, region);
+    if (second == null) return first;
+
+    while (try readNodeInPlace(allocator, items, &i, region)) |item| {
+        if (heightDiff(first, second.?) <= heightDiff(second.?, item)) {
+            first = try concat(allocator, scratch, first, second.?, region);
+            second = item;
+        } else {
+            second = try concat(allocator, scratch, second.?, item, region);
+        }
+    }
+
+    return try concat(allocator, scratch, first, second.?, region);
+}
+
 fn readNode(allocator: Allocator, scratch: Allocator, items: []const *AstNode, i: *usize, region: ?*ast.NodeRegion) !?*AstNode {
     if (i.* >= items.len) return null;
     const start = i.*;
@@ -51,6 +75,19 @@ fn readNode(allocator: Allocator, scratch: Allocator, items: []const *AstNode, i
     return items[start];
 }
 
+fn readNodeInPlace(allocator: Allocator, items: []*AstNode, i: *usize, region: ?*ast.NodeRegion) !?*AstNode {
+    if (i.* >= items.len) return null;
+    const start = i.*;
+    const height = items[start].list_height;
+    i.* += 1;
+    while (i.* < items.len and items[i.*].list_height == height) i.* += 1;
+
+    if (i.* - start >= 2) {
+        return try concat23TreesOfSameHeightInPlace(allocator, items[start..i.*], region);
+    }
+    return items[start];
+}
+
 pub fn concat23TreesOfSameHeight(allocator: Allocator, items: []const *AstNode) !?*AstNode {
     return concat23TreesOfSameHeightIn(allocator, allocator, items, null);
 }
@@ -58,9 +95,18 @@ pub fn concat23TreesOfSameHeight(allocator: Allocator, items: []const *AstNode) 
 pub fn concat23TreesOfSameHeightIn(allocator: Allocator, scratch: Allocator, items: []const *AstNode, region: ?*ast.NodeRegion) !?*AstNode {
     if (items.len == 0) return null;
     if (items.len == 1) return items[0];
+    if (items.len <= 3) {
+        return try ast.create23In(allocator, items[0], items[1], if (items.len == 3) items[2] else null, region);
+    }
 
-    var current = try scratch.dupe(*AstNode, items);
+    const current = try scratch.dupe(*AstNode, items);
     defer scratch.free(current);
+    return try concat23TreesOfSameHeightInPlace(allocator, current, region);
+}
+
+pub fn concat23TreesOfSameHeightInPlace(allocator: Allocator, current: []*AstNode, region: ?*ast.NodeRegion) !?*AstNode {
+    if (current.len == 0) return null;
+    if (current.len == 1) return current[0];
 
     var length = current.len;
     while (length > 3) {
@@ -96,10 +142,46 @@ fn concat(allocator: Allocator, scratch: Allocator, node1: *AstNode, node2: *Ast
     return try prepend(allocator, scratch, node2, node1, region);
 }
 
+const ParentStack = struct {
+    inline_buf: [64]*AstNode = undefined,
+    inline_len: usize = 0,
+    overflow: ?ArrayList(*AstNode) = null,
+    scratch: Allocator,
+
+    fn init(scratch: Allocator) ParentStack {
+        return .{ .scratch = scratch };
+    }
+
+    fn deinit(self: *ParentStack) void {
+        if (self.overflow) |*list| list.deinit();
+    }
+
+    fn append(self: *ParentStack, node: *AstNode) !void {
+        if (self.overflow) |*list| {
+            try list.append(node);
+            return;
+        }
+        if (self.inline_len < self.inline_buf.len) {
+            self.inline_buf[self.inline_len] = node;
+            self.inline_len += 1;
+            return;
+        }
+        var list = try ArrayList(*AstNode).initCapacity(self.scratch, self.inline_buf.len * 2);
+        list.appendSliceAssumeCapacity(&self.inline_buf);
+        list.appendAssumeCapacity(node);
+        self.overflow = list;
+    }
+
+    fn slice(self: *const ParentStack) []const *AstNode {
+        if (self.overflow) |list| return list.items;
+        return self.inline_buf[0..self.inline_len];
+    }
+};
+
 fn append(allocator: Allocator, scratch: Allocator, old_list: *AstNode, node_to_append: *AstNode, region: ?*ast.NodeRegion) !*AstNode {
     const list = try old_list.toMutable(allocator, region);
     var current = list;
-    var parents = ArrayList(*AstNode).init(scratch);
+    var parents = ParentStack.init(scratch);
     defer parents.deinit();
     var pending: ?*AstNode = null;
 
@@ -113,10 +195,11 @@ fn append(allocator: Allocator, scratch: Allocator, old_list: *AstNode, node_to_
         current = (try current.makeLastElementMutable(allocator, region)) orelse return error.Unexpected;
     }
 
-    var i = parents.items.len;
+    const items = parents.slice();
+    var i = items.len;
     while (i > 0) {
         i -= 1;
-        const parent = parents.items[i];
+        const parent = items[i];
         if (pending) |node| {
             if (parent.childrenLength() >= 3) {
                 const removed = parent.unappendChild() orelse return error.Unexpected;
@@ -137,7 +220,7 @@ fn append(allocator: Allocator, scratch: Allocator, old_list: *AstNode, node_to_
 fn prepend(allocator: Allocator, scratch: Allocator, old_list: *AstNode, node_to_prepend: *AstNode, region: ?*ast.NodeRegion) !*AstNode {
     const list = try old_list.toMutable(allocator, region);
     var current = list;
-    var parents = ArrayList(*AstNode).init(scratch);
+    var parents = ParentStack.init(scratch);
     defer parents.deinit();
     var pending: ?*AstNode = node_to_prepend;
 
@@ -147,10 +230,11 @@ fn prepend(allocator: Allocator, scratch: Allocator, old_list: *AstNode, node_to
         current = (try current.makeFirstElementMutable(allocator, region)) orelse return error.Unexpected;
     }
 
-    var i = parents.items.len;
+    const items = parents.slice();
+    var i = items.len;
     while (i > 0) {
         i -= 1;
-        const parent = parents.items[i];
+        const parent = items[i];
         if (pending) |node| {
             if (parent.childrenLength() >= 3) {
                 const removed = parent.unprependChild() orelse return error.Unexpected;

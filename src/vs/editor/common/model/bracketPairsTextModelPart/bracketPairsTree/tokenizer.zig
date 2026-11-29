@@ -73,7 +73,7 @@ pub const Token = struct {
 };
 
 pub const Tokenizer = struct {
-    const CachedToken = struct {
+    pub const CachedToken = struct {
         language: []const u8,
         text: []const u8,
         opening: bool,
@@ -86,6 +86,7 @@ pub const Tokenizer = struct {
     ids: *StringIdProvider,
     brackets: *std.StringHashMap(LanguageBrackets),
     tokens: ArrayList(Token),
+    external_tokens: ?*ArrayList(Token) = null,
     cursor: Position,
     tokenIndex: usize = 0,
     tokenOffset: Length = 0,
@@ -93,6 +94,7 @@ pub const Tokenizer = struct {
     lazy: bool = false,
     lazy_fast: bool = false,
     cached_tokens: std.ArrayList(CachedToken) = .empty,
+    external_cached_tokens: ?*std.ArrayList(CachedToken) = null,
 
     pub fn init(allocator: Allocator, model: *TextModel, languageConfigurationService: *LanguageConfigurationService, ids: *StringIdProvider, brackets: *std.StringHashMap(LanguageBrackets)) Tokenizer {
         return .{
@@ -106,9 +108,40 @@ pub const Tokenizer = struct {
         };
     }
 
+    pub fn initWithCache(
+        allocator: Allocator,
+        model: *TextModel,
+        languageConfigurationService: *LanguageConfigurationService,
+        ids: *StringIdProvider,
+        brackets: *std.StringHashMap(LanguageBrackets),
+        cached_tokens: *std.ArrayList(CachedToken),
+        tokens_buf: *ArrayList(Token),
+    ) Tokenizer {
+        tokens_buf.clearRetainingCapacity();
+        return .{
+            .allocator = allocator,
+            .model = model,
+            .languageConfigurationService = languageConfigurationService,
+            .ids = ids,
+            .brackets = brackets,
+            .tokens = ArrayList(Token).init(allocator),
+            .external_tokens = tokens_buf,
+            .cursor = Position.init(1, 1),
+            .external_cached_tokens = cached_tokens,
+        };
+    }
+
+    fn tokensList(self: *Tokenizer) *ArrayList(Token) {
+        return self.external_tokens orelse &self.tokens;
+    }
+
+    fn cachedTokensList(self: *Tokenizer) *std.ArrayList(CachedToken) {
+        return self.external_cached_tokens orelse &self.cached_tokens;
+    }
+
     pub fn deinit(self: *Tokenizer) void {
-        self.tokens.deinit();
-        self.cached_tokens.deinit(self.allocator);
+        if (self.external_tokens == null) self.tokens.deinit();
+        if (self.external_cached_tokens == null) self.cached_tokens.deinit(self.allocator);
     }
 
     /// A tokenizer over an already tokenized stream, without a text model.
@@ -127,12 +160,13 @@ pub const Tokenizer = struct {
     }
 
     pub fn remaining(self: *Tokenizer) ?Token {
-        while (self.tokenIndex < self.tokens.items.len and self.tokenOffset >= self.tokens.items[self.tokenIndex].length) {
+        const list = self.tokensList();
+        while (self.tokenIndex < list.items.len and self.tokenOffset >= list.items[self.tokenIndex].length) {
             self.tokenOffset = 0;
             self.tokenIndex += 1;
         }
-        if (self.tokenIndex >= self.tokens.items.len) return null;
-        var token = self.tokens.items[self.tokenIndex];
+        if (self.tokenIndex >= list.items.len) return null;
+        var token = list.items[self.tokenIndex];
         token.length = lengthDiff(self.tokenOffset, token.length);
         return token;
     }
@@ -152,7 +186,7 @@ pub const Tokenizer = struct {
             // Upstream TextBufferTokenizer.skip seeks directly to the new
             // line/column; cached AST subtrees are never tokenized.
             self.offset = lengthAdd(self.offset, length);
-            self.tokens.clearRetainingCapacity();
+            self.tokensList().clearRetainingCapacity();
             self.tokenIndex = 0;
             self.tokenOffset = 0;
             return;
@@ -161,10 +195,11 @@ pub const Tokenizer = struct {
     }
 
     fn advanceBuffered(self: *Tokenizer, length: Length) void {
+        const list = self.tokensList();
         var remainingLength = length;
         while (remainingLength != 0) {
-            if (self.tokenIndex >= self.tokens.items.len) return;
-            const tokenLength = self.tokens.items[self.tokenIndex].length;
+            if (self.tokenIndex >= list.items.len) return;
+            const tokenLength = list.items[self.tokenIndex].length;
             const available = lengthDiff(self.tokenOffset, tokenLength);
             if (lengthLessThan(available, remainingLength)) {
                 remainingLength = lengthDiff(available, remainingLength);
@@ -188,7 +223,8 @@ pub const Tokenizer = struct {
 
     pub fn prepare(self: *Tokenizer) !void {
         if (!self.lazy or self.remaining() != null) return;
-        self.tokens.clearRetainingCapacity();
+        const list = self.tokensList();
+        list.clearRetainingCapacity();
         self.tokenIndex = 0;
         self.tokenOffset = 0;
         self.cursor = lengthToPosition(self.offset);
@@ -197,7 +233,7 @@ pub const Tokenizer = struct {
         var start = self.cursor.column - 1;
         while (line <= line_count) : (line += 1) {
             try self.scanLine(line, start, self.lazy_fast);
-            if (self.tokens.items.len != 0) return;
+            if (list.items.len != 0) return;
             start = 0;
         }
         try self.emitText(Position.init(line_count, self.model.getLineMaxColumn(line_count)));
@@ -210,7 +246,7 @@ pub const Tokenizer = struct {
     pub fn emitText(self: *Tokenizer, position: Position) !void {
         const len = self.textLengthUntil(position);
         if (!lengthIsZero(len)) {
-            try self.tokens.append(.{ .kind = .text, .length = len });
+            try self.tokensList().append(.{ .kind = .text, .length = len });
             self.cursor = position;
         }
     }
@@ -304,11 +340,12 @@ pub const Tokenizer = struct {
     /// language/delimiter rather than formatting and allocating its dense key
     /// for each bracket in the document.
     fn cachedToken(self: *Tokenizer, language: []const u8, defs: *LanguageBrackets, text: []const u8, opening: bool) !Token {
-        for (self.cached_tokens.items) |entry| {
+        const cache = self.cachedTokensList();
+        for (cache.items) |entry| {
             if (entry.opening == opening and std.mem.eql(u8, entry.text, text) and std.mem.eql(u8, entry.language, language)) return entry.token;
         }
         const token = (try tokenForText(self.allocator, self.ids, language, defs, text, opening)) orelse return error.Unexpected;
-        try self.cached_tokens.append(self.allocator, .{ .language = language, .text = text, .opening = opening, .token = token });
+        try cache.append(self.allocator, .{ .language = language, .text = text, .opening = opening, .token = token });
         return token;
     }
 
@@ -317,7 +354,7 @@ pub const Tokenizer = struct {
         try self.emitText(start);
         const defs = try self.getBrackets(language);
         const token = try self.cachedToken(language, defs, bracketText, isOpening);
-        try self.tokens.append(token);
+        try self.tokensList().append(token);
         self.cursor = Position.init(lineNumber, pos + 1 + bracketText.len);
     }
 };

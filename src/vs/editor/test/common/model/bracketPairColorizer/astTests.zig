@@ -95,10 +95,10 @@ test "ast: pair nodes preserve nesting" {
 
 fn expect23Tree(node: *tree.AstNode) !void {
     if (node.kind == .list) {
-        const count = node.data.list.children.items.len;
+        const count = node.data.list.len;
         if (count == 0) return;
         try std.testing.expect(count == 2 or count == 3);
-        for (node.data.list.children.items) |child| try expect23Tree(child);
+        for (node.data.list.items()) |child| try expect23Tree(child);
     } else {
         var i: usize = 0;
         while (node.child(i)) |child| : (i += 1) try expect23Tree(child);

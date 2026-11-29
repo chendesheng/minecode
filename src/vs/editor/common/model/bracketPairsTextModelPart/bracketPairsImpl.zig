@@ -203,15 +203,90 @@ pub const BracketPairsTextModelPart = struct {
         return true;
     }
 
+    const SmallBracketCounts = struct {
+        const inline_cap = 16;
+        const Entry = struct { key: []const u8, value: usize };
+        inline_entries: [inline_cap]Entry = undefined,
+        inline_len: usize = 0,
+        overflow: ?std.StringHashMap(usize) = null,
+        allocator: Allocator,
+
+        fn init(allocator: Allocator) SmallBracketCounts {
+            return .{ .allocator = allocator };
+        }
+
+        fn deinit(self: *SmallBracketCounts) void {
+            if (self.overflow) |*map| map.deinit();
+        }
+
+        fn get(self: *const SmallBracketCounts, key: []const u8) usize {
+            for (self.inline_entries[0..self.inline_len]) |entry| {
+                if ((entry.key.ptr == key.ptr and entry.key.len == key.len) or std.mem.eql(u8, entry.key, key)) {
+                    return entry.value;
+                }
+            }
+            if (self.overflow) |*map| return map.get(key) orelse 0;
+            return 0;
+        }
+
+        fn put(self: *SmallBracketCounts, key: []const u8, value: usize) !void {
+            for (self.inline_entries[0..self.inline_len]) |*entry| {
+                if ((entry.key.ptr == key.ptr and entry.key.len == key.len) or std.mem.eql(u8, entry.key, key)) {
+                    entry.value = value;
+                    return;
+                }
+            }
+            if (self.inline_len < inline_cap) {
+                self.inline_entries[self.inline_len] = .{ .key = key, .value = value };
+                self.inline_len += 1;
+                return;
+            }
+            if (self.overflow == null) {
+                self.overflow = std.StringHashMap(usize).init(self.allocator);
+            }
+            try self.overflow.?.put(key, value);
+        }
+    };
+
+    /// Streaming visitor matching upstream `BracketPairsTree.getBracketPairsInRange`'s
+    /// `CallbackIterable`: avoids materializing an intermediate `ArrayList`.
+    pub fn visitBracketPairsInRange(
+        self: *Self,
+        range: Range,
+        ctx: anytype,
+        comptime callback: fn (@TypeOf(ctx), BracketPairInfo) anyerror!bool,
+    ) !void {
+        if (!self.canBuildAst()) return;
+        try self.ensureUpToDate();
+        const document = self.visibleDocument() orelse return;
+        var counts = SmallBracketCounts.init(self.allocator);
+        defer counts.deinit();
+        _ = try self.collectBracketPairsVisitor(
+            false,
+            document.root,
+            0,
+            tree.positionToLength(range.getStartPosition()),
+            tree.positionToLength(range.getEndPosition()),
+            0,
+            &counts,
+            ctx,
+            callback,
+        );
+    }
+
     pub fn getBracketPairsInRange(self: *Self, range: Range) !ArrayList(BracketPairInfo) {
         if (!self.canBuildAst()) return ArrayList(BracketPairInfo).init(self.allocator);
         try self.ensureUpToDate();
         const document = self.visibleDocument() orelse return ArrayList(BracketPairInfo).init(self.allocator);
-        var result = ArrayList(BracketPairInfo).init(self.allocator);
+        const line_span = range.endLineNumber - range.startLineNumber + 1;
+        var result = if (line_span > 1)
+            try ArrayList(BracketPairInfo).initCapacity(self.allocator, @min(line_span * 2, 128))
+        else
+            ArrayList(BracketPairInfo).init(self.allocator);
         errdefer result.deinit();
-        var counts = std.StringHashMap(usize).init(self.allocator);
+        var counts = SmallBracketCounts.init(self.allocator);
         defer counts.deinit();
-        _ = try self.collectBracketPairs(
+        _ = try self.collectBracketPairsVisitor(
             false,
             document.root,
             0,
@@ -220,6 +295,12 @@ pub const BracketPairsTextModelPart = struct {
             0,
             &counts,
             &result,
+            struct {
+                fn push(out: *ArrayList(BracketPairInfo), item: BracketPairInfo) !bool {
+                    try out.append(item);
+                    return true;
+                }
+            }.push,
         );
         return result;
     }
@@ -229,11 +310,15 @@ pub const BracketPairsTextModelPart = struct {
         try self.ensureUpToDate();
 
         const document = self.visibleDocument() orelse return ArrayList(BracketPairWithMinIndentationInfo).init(self.allocator);
-        var result = ArrayList(BracketPairWithMinIndentationInfo).init(self.allocator);
+        const line_span = range.endLineNumber - range.startLineNumber + 1;
+        var result = if (line_span > 1)
+            try ArrayList(BracketPairWithMinIndentationInfo).initCapacity(self.allocator, @min(line_span * 2, 128))
+        else
+            ArrayList(BracketPairWithMinIndentationInfo).init(self.allocator);
         errdefer result.deinit();
-        var counts = std.StringHashMap(usize).init(self.allocator);
+        var counts = SmallBracketCounts.init(self.allocator);
         defer counts.deinit();
-        _ = try self.collectBracketPairs(
+        _ = try self.collectBracketPairsVisitor(
             true,
             document.root,
             0,
@@ -242,12 +327,18 @@ pub const BracketPairsTextModelPart = struct {
             0,
             &counts,
             &result,
+            struct {
+                fn push(out: *ArrayList(BracketPairWithMinIndentationInfo), item: BracketPairWithMinIndentationInfo) !bool {
+                    try out.append(item);
+                    return true;
+                }
+            }.push,
         );
         return result;
     }
 
     /// Upstream `collectBracketPairs`.
-    fn collectBracketPairs(
+    fn collectBracketPairsVisitor(
         self: *Self,
         comptime with_min_indentation: bool,
         node: *tree.AstNode,
@@ -255,15 +346,16 @@ pub const BracketPairsTextModelPart = struct {
         start_offset: tree.Length,
         end_offset: tree.Length,
         level: usize,
-        counts: *std.StringHashMap(usize),
-        result: if (with_min_indentation) *ArrayList(BracketPairWithMinIndentationInfo) else *ArrayList(BracketPairInfo),
+        counts: *SmallBracketCounts,
+        ctx: anytype,
+        comptime callback: fn (@TypeOf(ctx), if (with_min_indentation) BracketPairWithMinIndentationInfo else BracketPairInfo) anyerror!bool,
     ) !bool {
         if (level > 200) return true;
 
         switch (node.data) {
             .pair => |pair| {
                 const info = pair.opening.data.bracket.info;
-                const equal_level = counts.get(info.bracket_text) orelse 0;
+                const equal_level = counts.get(info.bracket_text);
                 try counts.put(info.bracket_text, equal_level + 1);
                 defer counts.put(info.bracket_text, equal_level) catch {};
 
@@ -287,12 +379,12 @@ pub const BracketPairsTextModelPart = struct {
                 };
 
                 if (with_min_indentation) {
-                    try result.append(.{
+                    if (!try callback(ctx, .{
                         .pair = pair_info,
                         .minVisibleColumnIndentation = try tree.computeMinIndentation(node, node_offset, self.textModel),
-                    });
+                    })) return false;
                 } else {
-                    try result.append(pair_info);
+                    if (!try callback(ctx, pair_info)) return false;
                 }
 
                 if (pair.child) |child| {
@@ -300,7 +392,7 @@ pub const BracketPairsTextModelPart = struct {
                     if (tree.lengthLessThanEqual(opening_end, end_offset) and
                         tree.lengthLessThanEqual(start_offset, child_end))
                     {
-                        if (!try self.collectBracketPairs(
+                        if (!try self.collectBracketPairsVisitor(
                             with_min_indentation,
                             child,
                             opening_end,
@@ -308,20 +400,21 @@ pub const BracketPairsTextModelPart = struct {
                             end_offset,
                             level + 1,
                             counts,
-                            result,
+                            ctx,
+                            callback,
                         )) return false;
                     }
                 }
             },
-            .list => |list| {
+            .list => |*list| {
                 var offset = node_offset;
-                for (list.children.items) |child| {
+                for (list.items()) |child| {
                     const child_offset = offset;
                     offset = tree.lengthAdd(offset, child.length);
                     if (tree.lengthLessThanEqual(child_offset, end_offset) and
                         tree.lengthLessThanEqual(start_offset, offset))
                     {
-                        if (!try self.collectBracketPairs(
+                        if (!try self.collectBracketPairsVisitor(
                             with_min_indentation,
                             child,
                             child_offset,
@@ -329,7 +422,8 @@ pub const BracketPairsTextModelPart = struct {
                             end_offset,
                             level,
                             counts,
-                            result,
+                            ctx,
+                            callback,
                         )) return false;
                     }
                 }
@@ -339,6 +433,40 @@ pub const BracketPairsTextModelPart = struct {
         return true;
     }
 
+    /// Streaming visitor matching upstream `BracketPairsTree.getBracketsInRange`'s
+    /// `CallbackIterable`: lets consumers like `ColorizedBracketPairsDecorationProvider`
+    /// emit decorations directly without an intermediate `ArrayList(BracketInfo)`.
+    pub fn visitBracketsInRange(
+        self: *Self,
+        range: Range,
+        onlyColorized: bool,
+        ctx: anytype,
+        comptime callback: fn (@TypeOf(ctx), BracketInfo) anyerror!bool,
+    ) !void {
+        if (!self.canBuildAst()) return;
+        try self.ensureUpToDate();
+        const document = self.visibleDocument() orelse return;
+
+        const start_offset = tree.positionToLength(range.getStartPosition());
+        const end_offset = tree.positionToLength(range.getEndPosition());
+        var level_per_bracket_type = SmallBracketCounts.init(self.allocator);
+        defer level_per_bracket_type.deinit();
+        _ = try self.collectBracketsVisitor(
+            document.root,
+            0,
+            document.root.length,
+            start_offset,
+            end_offset,
+            0,
+            0,
+            &level_per_bracket_type,
+            onlyColorized,
+            false,
+            ctx,
+            callback,
+        );
+    }
+
     pub fn getBracketsInRange(self: *Self, range: Range, onlyColorized: bool) !ArrayList(BracketInfo) {
         if (!self.canBuildAst()) return ArrayList(BracketInfo).init(self.allocator);
         try self.ensureUpToDate();
@@ -346,22 +474,32 @@ pub const BracketPairsTextModelPart = struct {
 
         const start_offset = tree.positionToLength(range.getStartPosition());
         const end_offset = tree.positionToLength(range.getEndPosition());
-        var result = ArrayList(BracketInfo).init(self.allocator);
+        const line_span = range.endLineNumber - range.startLineNumber + 1;
+        var result = if (line_span > 1)
+            try ArrayList(BracketInfo).initCapacity(self.allocator, @min(line_span * 4, 256))
+        else
+            ArrayList(BracketInfo).init(self.allocator);
         errdefer result.deinit();
-        var level_per_bracket_type = std.StringHashMap(usize).init(self.allocator);
+        var level_per_bracket_type = SmallBracketCounts.init(self.allocator);
         defer level_per_bracket_type.deinit();
-        _ = try self.collectBrackets(
+        _ = try self.collectBracketsVisitor(
             document.root,
             0,
             document.root.length,
             start_offset,
             end_offset,
-            &result,
             0,
             0,
             &level_per_bracket_type,
             onlyColorized,
             false,
+            &result,
+            struct {
+                fn push(out: *ArrayList(BracketInfo), item: BracketInfo) !bool {
+                    try out.append(item);
+                    return true;
+                }
+            }.push,
         );
         return result;
     }
@@ -369,19 +507,20 @@ pub const BracketPairsTextModelPart = struct {
     /// Upstream `collectBrackets`: colorized nesting levels are computed during
     /// the traversal, because a closing bracket can colorize only some of the
     /// openings it closes.
-    fn collectBrackets(
+    fn collectBracketsVisitor(
         self: *Self,
         node_: *tree.AstNode,
         node_offset_start_: tree.Length,
         node_offset_end_: tree.Length,
         start_offset: tree.Length,
         end_offset: tree.Length,
-        result: *ArrayList(BracketInfo),
         level_: isize,
         nesting_level_of_equal_bracket_type_: usize,
-        level_per_bracket_type: *std.StringHashMap(usize),
+        level_per_bracket_type: *SmallBracketCounts,
         only_colorized_brackets: bool,
         parent_pair_is_incomplete_: bool,
+        ctx: anytype,
+        comptime callback: fn (@TypeOf(ctx), BracketInfo) anyerror!bool,
     ) !bool {
         var node = node_;
         var node_offset_start = node_offset_start_;
@@ -394,8 +533,8 @@ pub const BracketPairsTextModelPart = struct {
 
         outer: while (true) {
             switch (node.data) {
-                .list => |list| {
-                    for (list.children.items) |child| {
+                .list => |*list| {
+                    for (list.items()) |child| {
                         node_offset_end = tree.lengthAdd(node_offset_start, child.length);
                         if (tree.lengthLessThanEqual(node_offset_start, end_offset) and
                             tree.lengthLessThanEqual(start_offset, node_offset_end))
@@ -407,18 +546,19 @@ pub const BracketPairsTextModelPart = struct {
                                 continue :outer;
                             }
 
-                            if (!try self.collectBrackets(
+                            if (!try self.collectBracketsVisitor(
                                 child,
                                 node_offset_start,
                                 node_offset_end,
                                 start_offset,
                                 end_offset,
-                                result,
                                 level,
                                 0,
                                 level_per_bracket_type,
                                 only_colorized_brackets,
                                 false,
+                                ctx,
+                                callback,
                             )) return false;
                         }
                         node_offset_start = node_offset_end;
@@ -430,10 +570,11 @@ pub const BracketPairsTextModelPart = struct {
                         pair.closing == null or
                         pairClosesColorized(pair);
                     const opening_text = pair.opening.data.bracket.info.bracket_text;
-                    const level_per_bracket = level_per_bracket_type.get(opening_text) orelse 0;
+                    const level_per_bracket = level_per_bracket_type.get(opening_text);
                     if (colorize) {
                         try level_per_bracket_type.put(opening_text, level_per_bracket + 1);
                     }
+                    defer if (colorize) level_per_bracket_type.put(opening_text, level_per_bracket) catch {};
 
                     const child_count = node.childrenLength();
                     var child_index: usize = 0;
@@ -459,30 +600,30 @@ pub const BracketPairsTextModelPart = struct {
                             }
 
                             if (colorize or child.kind != .bracket or pair.closing == null) {
-                                if (!try self.collectBrackets(
+                                if (!try self.collectBracketsVisitor(
                                     child,
                                     node_offset_start,
                                     node_offset_end,
                                     start_offset,
                                     end_offset,
-                                    result,
                                     if (colorize) level + 1 else level,
                                     if (colorize) level_per_bracket + 1 else level_per_bracket,
                                     level_per_bracket_type,
                                     only_colorized_brackets,
                                     pair.closing == null,
+                                    ctx,
+                                    callback,
                                 )) return false;
                             }
                         }
                         node_offset_start = node_offset_end;
                     }
 
-                    try level_per_bracket_type.put(opening_text, level_per_bracket);
                     return true;
                 },
                 .invalid_bracket => |invalid| {
                     const range = tree.lengthsToRange(node_offset_start, node_offset_end);
-                    try result.append(.{
+                    return try callback(ctx, .{
                         .range = range,
                         .nestingLevel = level - 1,
                         .nestingLevelOfEqualBracketType = 0,
@@ -493,12 +634,11 @@ pub const BracketPairsTextModelPart = struct {
                         ._startOffset = self.textModel.getOffsetAt(range.startPosition()),
                         ._endOffset = self.textModel.getOffsetAt(range.endPosition()),
                     });
-                    return true;
                 },
                 .bracket => {
                     const info = node.data.bracket.info;
                     const range = tree.lengthsToRange(node_offset_start, node_offset_end);
-                    try result.append(.{
+                    return try callback(ctx, .{
                         .range = range,
                         .nestingLevel = level - 1,
                         .nestingLevelOfEqualBracketType = if (nesting_level_of_equal_bracket_type == 0) 0 else nesting_level_of_equal_bracket_type - 1,
@@ -509,7 +649,6 @@ pub const BracketPairsTextModelPart = struct {
                         ._startOffset = self.textModel.getOffsetAt(range.startPosition()),
                         ._endOffset = self.textModel.getOffsetAt(range.endPosition()),
                     });
-                    return true;
                 },
                 .text => return true,
             }
@@ -537,9 +676,9 @@ pub const BracketPairsTextModelPart = struct {
                 self.hasUnmatchedAfter(child, tree.lengthAdd(offset, pair.opening.length), position, opening)
             else
                 false,
-            .list => |list| {
+            .list => |*list| {
                 var child_offset = offset;
-                for (list.children.items) |child| {
+                for (list.items()) |child| {
                     if (self.hasUnmatchedAfter(child, child_offset, position, opening)) return true;
                     child_offset = tree.lengthAdd(child_offset, child.length);
                 }
@@ -553,17 +692,20 @@ pub const BracketPairsTextModelPart = struct {
         if (!self.canBuildAst()) {
             return self.findMatchingBracketUpFallback(bracket, position, maxDuration);
         }
-        self.ensureUpToDate() catch return null;
         const point = Range.init(position.lineNumber, position.column, position.lineNumber, position.column);
-        var pairs = self.getBracketPairsInRange(point) catch return null;
-        defer pairs.deinit();
-        var result: ?BracketPairInfo = null;
-        for (pairs.items) |pair| {
-            if (pair.closingBracket) |closing| {
-                if (std.mem.eql(u8, closing, bracket)) result = pair;
+        const Ctx = struct {
+            target: []const u8,
+            result: ?Range = null,
+            fn visit(ctx: *@This(), pair: BracketPairInfo) !bool {
+                if (pair.closingBracket) |closing| {
+                    if (std.mem.eql(u8, closing, ctx.target)) ctx.result = pair.openingBracketRange;
+                }
+                return true;
             }
-        }
-        return if (result) |pair| pair.openingBracketRange else null;
+        };
+        var ctx = Ctx{ .target = bracket };
+        self.visitBracketPairsInRange(point, &ctx, Ctx.visit) catch return null;
+        return ctx.result;
     }
 
     pub fn findPrevBracket(self: *Self, position: Position) ?BracketInfo {
@@ -668,60 +810,59 @@ pub const BracketPairsTextModelPart = struct {
 
     pub fn findEnclosingBrackets(self: *Self, position: Position, maxDuration: ?i64) ?[2]Range {
         if (self.useFallbackMatcher()) return self.findEnclosingBracketsFallback(position, maxDuration);
-        self.ensureUpToDate() catch return null;
 
         // Upstream takes the last pair in traversal order whose range strictly
         // contains the zero-length position range.
         const point = Range.init(position.lineNumber, position.column, position.lineNumber, position.column);
-        var pairs = self.getBracketPairsInRange(point) catch return null;
-        defer pairs.deinit();
-        var best: ?BracketPairInfo = null;
-        for (pairs.items) |pair| {
-            if (pair.closingBracketRange == null) continue;
-            if (Range.strictContainsRange(&pair.range, &point)) best = pair;
-        }
-        if (best) |pair| {
-            if (pair.closingBracketRange) |closeRange| return .{ pair.openingBracketRange, closeRange };
-        }
-        return null;
+        const Ctx = struct {
+            point: Range,
+            best: ?[2]Range = null,
+            fn visit(ctx: *@This(), pair: BracketPairInfo) !bool {
+                const close_range = pair.closingBracketRange orelse return true;
+                if (Range.strictContainsRange(&pair.range, &ctx.point)) {
+                    ctx.best = .{ pair.openingBracketRange, close_range };
+                }
+                return true;
+            }
+        };
+        var ctx = Ctx{ .point = point };
+        self.visitBracketPairsInRange(point, &ctx, Ctx.visit) catch return null;
+        return ctx.best;
     }
 
     pub fn matchBracket(self: *Self, position: Position, maxDuration: ?i64) ?[2]Range {
         if (self.useFallbackMatcher()) return self.matchBracketFallback(position, maxDuration);
-        self.ensureUpToDate() catch return null;
 
         // Upstream picks the rightmost bracket range containing the position.
         // This matters when two adjacent bracket ranges share a boundary, e.g.
         // `(())` at the column between `)` and `)`: the closing bracket starts
         // where the inner one ends.
         const point = Range.init(position.lineNumber, position.column, position.lineNumber, position.column);
-        var pairs = self.getBracketPairsInRange(point) catch return null;
-        defer pairs.deinit();
-        var best: ?BracketPairInfo = null;
-        var best_range: ?Range = null;
-        for (pairs.items) |pair| {
-            const close_range = pair.closingBracketRange orelse continue;
-            const bracket_range = if (pair.openingBracketRange.containsPosition(&position))
-                pair.openingBracketRange
-            else if (close_range.containsPosition(&position))
-                close_range
-            else
-                continue;
+        const Ctx = struct {
+            position: Position,
+            best: ?[2]Range = null,
+            best_range: ?Range = null,
+            fn visit(ctx: *@This(), pair: BracketPairInfo) !bool {
+                const close_range = pair.closingBracketRange orelse return true;
+                const bracket_range = if (pair.openingBracketRange.containsPosition(&ctx.position))
+                    pair.openingBracketRange
+                else if (close_range.containsPosition(&ctx.position))
+                    close_range
+                else
+                    return true;
 
-            if (best_range == null or
-                range_module.compareRangesUsingStarts(&bracket_range, &best_range.?) > 0)
-            {
-                best = pair;
-                best_range = bracket_range;
+                if (ctx.best_range == null or
+                    range_module.compareRangesUsingStarts(&bracket_range, &ctx.best_range.?) > 0)
+                {
+                    ctx.best = .{ pair.openingBracketRange, close_range };
+                    ctx.best_range = bracket_range;
+                }
+                return true;
             }
-        }
-
-        if (best) |pair| {
-            if (pair.closingBracketRange) |close_range| {
-                return .{ pair.openingBracketRange, close_range };
-            }
-        }
-        return null;
+        };
+        var ctx = Ctx{ .position = position };
+        self.visitBracketPairsInRange(point, &ctx, Ctx.visit) catch return null;
+        return ctx.best;
     }
 
     // #region Upstream fallback bracket matcher
