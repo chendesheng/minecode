@@ -314,6 +314,31 @@ Interactive debugging is not part of this qualification.
 - **New/remaining:** `TREE` Swift project/dependency view, item actions and refresh; `TASK`/`TERM` SwiftPM build/run/test, task terminals, toolchain env and terminal profile contribution; `TEST` discovery/results of Swift package tests; `INPUT` project creation/toolchain selection; `LANG` completion, diagnostics, symbols, source navigation/action/semantic/inlay providers; `WORKSPACE` package resolution, generated/virtual files and package manifest events; `RUN` if ordinary Swift run goes through a non-debug adapter launch. Documentation preview/browser-only walkthroughs deferred.
 - **Prove:** create/import a SwiftPM library/executable with tests, resolve dependencies, browse project view, complete/navigate/diagnose/format, build/run/test and inspect output/results, cancel a task, edit `Package.swift` and verify change handling. Use portable SwiftPM fixtures on all three OSes, not Xcode/iOS simulator projects.
 
+##### Optional real Xcode workspace qualification on macOS
+
+The local `AgentConsoleMobile` repository is an Xcode iOS project, not a
+SwiftPM fixture. Using the locked Swift extension 2.18.1, LLDB-DAP 0.4.1,
+Xcode 26.5 / Swift 6.3.2, and xcode-build-server 1.3.0, the workbench opened
+`Sources/Models/AgentPreference.swift`. SourceKit-LSP returned hover information
+for `asInt`, offered it as a member completion at its existing prefix, and
+navigated to its declaration in `Sources/Utilities/JSON.swift`.
+The build server used the existing Xcode DerivedData build/index; a temporary
+`buildServer.json` was removed afterward. The project's tracked source files
+were not modified. Opening `Tests/JSONValueTests.swift` produced no Testing
+controllers, items or profiles in this Xcode build-server configuration; Xcode
+test discovery/execution and a fresh simulator build remain unqualified. This
+is additional macOS-only evidence, not a replacement for the portable SwiftPM
+qualification.
+
+With a valid `buildServer.json` pointing at the project's existing build:
+
+```sh
+MINECODE_AGENTCONSOLEMOBILE_WORKSPACE=/absolute/path/to/agentconsolemobile \
+  zig build test-gallery-extensions \
+  -Dgallery-install-filter='Gallery install: swiftlang.swift-vscode' \
+  -Dgallery-workflow-filter='Swift local workspace: AgentConsoleMobile'
+```
+
 #### 24. [Elmtooling.elm-ls-vscode](https://open-vsx.org/extension/Elmtooling/elm-ls-vscode) — Elm, 2.10.0
 
 - Runtime: Elm compiler, Elm Language Server, Elm formatter and reproducible packages. Manifest contributes language grammars, schema, tasks and commands; activation `workspaceContains:**/elm.json`.
