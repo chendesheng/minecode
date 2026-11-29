@@ -441,6 +441,14 @@ pub const HelixEngine = struct {
     /// deliberate projection that lets the shared editor view render Helix's
     /// selection-first model without a modal editor mode.
     fn projectSelections(self: *HelixEngine) !void {
+        try self.refreshProjectedSelections();
+        try self.editor.setSelections(self.projected.items);
+    }
+
+    /// Rebuilds the editor-facing projection from the canonical selection set
+    /// without assigning it. Callers that leave the editor's own cursor state
+    /// in place use this so the cursor's `leftoverVisibleColumns` survives.
+    fn refreshProjectedSelections(self: *HelixEngine) !void {
         var text = try TextReader.init(self.editor.model);
         defer text.deinit();
         self.projected.clearRetainingCapacity();
@@ -448,7 +456,34 @@ pub const HelixEngine = struct {
         for (self.selections.items) |selection| {
             self.projected.appendAssumeCapacity(self.displaySelection(&text, selection));
         }
-        try self.editor.setSelections(self.projected.items);
+    }
+
+    /// Records a selection set without emitting another cursor update and
+    /// recomputes its block-cursor projection.
+    fn storeSelections(self: *HelixEngine, selections: []const Selection) !void {
+        self.selections.clearRetainingCapacity();
+        try self.selections.appendSlice(selections);
+        try self.refreshProjectedSelections();
+    }
+
+    /// Adopts the selections the editor moved itself during a wrapped-line
+    /// motion. The editor's `leftoverVisibleColumns` is the desired column that
+    /// the next `j`/`k` reuses; re-projecting through `setSelections` would
+    /// rebuild the cursor state with a zero leftover and lose that column.
+    fn adoptMovedSelections(self: *HelixEngine, selections: []const Selection) !void {
+        var text = try TextReader.init(self.editor.model);
+        defer text.deinit();
+        const raw = try self.allocator.alloc(Selection, selections.len);
+        defer self.allocator.free(raw);
+        for (selections, 0..) |selection, index| {
+            raw[index] = self.rawSelectionFromDisplay(&text, selection);
+        }
+        const normalized = try self.normalizeInPlace(&text, raw);
+        if (normalized.len == 0) {
+            try self.storeSelections(&.{Selection.init(1, 1, 1, 1)});
+        } else {
+            try self.storeSelections(normalized);
+        }
     }
 
     fn displaySelection(self: *HelixEngine, text: *TextReader, selection: Selection) Selection {
@@ -1511,26 +1546,40 @@ pub const HelixEngine = struct {
             try self.verticalMove(down, extend, count);
             return;
         }
-        // A wrapped document needs the editor's visual-line movement. Start it
-        // from the Helix block cursors and normalize the result.
+        // A wrapped document needs the editor's visual-line movement. A
+        // non-empty projection must first collapse to the block cursors:
+        // MoveOperations.moveDown/up collapse a selection to its range end,
+        // which is the anchor of a backward Helix range, not the caret. An
+        // empty projection already sits on the block cursor, and assigning it
+        // again would rebuild the cursor state with a zero leftover column and
+        // lose the desired column before the motion.
         if (!extend) {
-            const selections = try self.getSelections();
-            defer self.allocator.free(selections);
-            const points = try self.allocator.alloc(Selection, selections.len);
-            defer self.allocator.free(points);
-            for (selections, 0..) |selection, index| {
-                const cursor = self.selectionCursor(selection);
-                points[index] = Selection.init(cursor.lineNumber, cursor.column, cursor.lineNumber, cursor.column);
+            const current = try self.editorSelections();
+            defer self.allocator.free(current);
+            var needs_collapse = false;
+            for (current) |selection| {
+                if (!selection.isEmpty()) {
+                    needs_collapse = true;
+                    break;
+                }
             }
-            try self.setSelections(points);
+            if (needs_collapse) {
+                const points = try self.allocator.alloc(Selection, current.len);
+                defer self.allocator.free(points);
+                for (current, 0..) |selection, index| {
+                    const cursor = selection.getPosition();
+                    points[index] = Selection.init(cursor.lineNumber, cursor.column, cursor.lineNumber, cursor.column);
+                }
+                try self.setSelections(points);
+            }
         }
         try self.editor.moveWrappedLine(down, extend, count);
         if (!extend) {
-            // The editor moved its own cursor state; the Helix store still has
-            // the points from before the move.
+            // The editor moved its own cursor state; update the Helix store
+            // without assigning the selection back and resetting the cursor.
             const moved = try self.editorSelections();
             defer self.allocator.free(moved);
-            try self.setNormalizedSelections(moved);
+            try self.adoptMovedSelections(moved);
         }
     }
 
