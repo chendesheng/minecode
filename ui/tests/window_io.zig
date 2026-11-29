@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const WindowIo = @import("ui").WindowIo;
 
@@ -292,5 +293,54 @@ test "WindowIo fibers have native-thread stack capacity across suspension" {
     defer runtime.deinit();
     const serial = runtime.io();
     var job = try serial.concurrent(Probe.run, .{serial});
+    try job.await(serial);
+}
+
+test "WindowIo resumes a fiber with its callee-saved registers intact" {
+    // The context switch clobbers the callee-saved register set. It must run
+    // at the switch site so the compiler spills the owning fiber's live values
+    // to that fiber's stack; a noinline wrapper hides the clobbers and resumes
+    // the fiber with the other context's registers.
+    if (builtin.cpu.arch != .aarch64 and builtin.cpu.arch != .x86_64) return error.SkipZigTest;
+    const Probe = struct {
+        fn detached(worker: Io) !void {
+            try worker.sleep(.fromMilliseconds(1), .awake);
+        }
+        fn editor(serial: Io) !void {
+            const worker = WindowIo.backingIo(serial);
+            const canary: u64 = 0x5a5a_1234_dead_beef;
+            var observed: u64 = 0;
+            switch (builtin.cpu.arch) {
+                .aarch64 => {
+                    asm volatile ("mov x24, %[value]"
+                        :
+                        : [value] "r" (canary),
+                        : .{ .x24 = true });
+                    try WindowIo.workerCall(serial, detached, .{worker});
+                    asm volatile ("mov %[result], x24"
+                        : [result] "=r" (observed),
+                        :
+                        : .{ .x24 = true });
+                },
+                .x86_64 => {
+                    asm volatile ("movq %[value], %%r12"
+                        :
+                        : [value] "r" (canary),
+                        : .{ .r12 = true });
+                    try WindowIo.workerCall(serial, detached, .{worker});
+                    asm volatile ("movq %%r12, %[result]"
+                        : [result] "=r" (observed),
+                        :
+                        : .{ .r12 = true });
+                },
+                else => unreachable,
+            }
+            try std.testing.expectEqual(canary, observed);
+        }
+    };
+    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
+    defer runtime.deinit();
+    const serial = runtime.io();
+    var job = try serial.concurrent(Probe.editor, .{serial});
     try job.await(serial);
 }
