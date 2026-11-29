@@ -1,6 +1,11 @@
+// Port of `src/vs/editor/common/diff/defaultLinesDiffComputer/linesSliceCharSequence.ts`.
+//
+// Zig allocation adaptation: elements are stored as contiguous `u8` bytes (all
+// input lines are UTF-8 byte slices) and per-line metadata is packed into a
+// single `LineMeta` array. `initEmpty` + `reset` allow reusing the backing
+// buffers across repeated character-level diff refinements.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const CharCode = @import("../../../../base/common/charCode.zig").CharCode;
 const utils = @import("../../../../base/common/utils.zig");
 const OffsetRange = @import("../../core/ranges/offsetRange.zig").OffsetRange;
@@ -22,6 +27,12 @@ const CharBoundaryCategory = enum(u8) {
     LineBreakLF,
 };
 
+const LineMeta = struct {
+    first_element_offset: usize,
+    line_start_offset: usize,
+    trimmed_ws_length: usize,
+};
+
 /// A character-level sequence over a slice of lines.
 pub const LinesSliceCharSequence = struct {
     const Self = @This();
@@ -30,10 +41,19 @@ pub const LinesSliceCharSequence = struct {
     lines: []const []const u8,
     range: Range,
     consider_whitespace_changes: bool,
-    elements: ArrayList(u32),
-    first_element_offset_by_line_idx: ArrayList(usize),
-    line_start_offsets: ArrayList(usize),
-    trimmed_ws_lengths_by_line_idx: ArrayList(usize),
+    elements: std.ArrayList(u8),
+    line_meta: std.ArrayList(LineMeta),
+
+    pub fn initEmpty(allocator: Allocator) Self {
+        return .{
+            .allocator = allocator,
+            .lines = &.{},
+            .range = Range.init(1, 1, 1, 1),
+            .consider_whitespace_changes = true,
+            .elements = .empty,
+            .line_meta = .empty,
+        };
+    }
 
     pub fn init(
         allocator: Allocator,
@@ -41,29 +61,65 @@ pub const LinesSliceCharSequence = struct {
         slice_range: Range,
         consider_whitespace_changes: bool,
     ) !Self {
-        var self = Self{
-            .allocator = allocator,
-            .lines = lines,
-            .range = slice_range,
-            .consider_whitespace_changes = consider_whitespace_changes,
-            .elements = ArrayList(u32).init(allocator),
-            .first_element_offset_by_line_idx = ArrayList(usize).init(allocator),
-            .line_start_offsets = ArrayList(usize).init(allocator),
-            .trimmed_ws_lengths_by_line_idx = ArrayList(usize).init(allocator),
-        };
+        var self = initEmpty(allocator);
         errdefer self.deinit();
+        try self.reset(lines, slice_range, consider_whitespace_changes);
+        return self;
+    }
 
-        try self.first_element_offset_by_line_idx.append(0);
+    pub fn reset(
+        self: *Self,
+        lines: []const []const u8,
+        slice_range: Range,
+        consider_whitespace_changes: bool,
+    ) !void {
+        self.lines = lines;
+        self.range = slice_range;
+        self.consider_whitespace_changes = consider_whitespace_changes;
+        self.elements.clearRetainingCapacity();
+        self.line_meta.clearRetainingCapacity();
+
+        const line_count = if (slice_range.endLineNumber >= slice_range.startLineNumber)
+            slice_range.endLineNumber - slice_range.startLineNumber + 1
+        else
+            0;
+
+        try self.line_meta.ensureTotalCapacity(self.allocator, line_count);
+
+        // Pre-compute an exact upper bound for the byte buffer so `elements`
+        // grows at most once.
+        var max_bytes: usize = 0;
+        {
+            var ln = slice_range.startLineNumber;
+            while (ln <= slice_range.endLineNumber) : (ln += 1) {
+                var len = lines[ln - 1].len;
+                if (ln == slice_range.startLineNumber and slice_range.startColumn > 1) {
+                    len -= slice_range.startColumn - 1;
+                }
+                if (ln == slice_range.endLineNumber) {
+                    const start_off: usize = if (ln == slice_range.startLineNumber and slice_range.startColumn > 1)
+                        slice_range.startColumn - 1
+                    else
+                        0;
+                    const end_off: isize = @as(isize, @intCast(slice_range.endColumn)) - 1 - @as(isize, @intCast(start_off));
+                    len = @min(if (end_off < 0) 0 else @as(usize, @intCast(end_off)), len);
+                }
+                max_bytes += len;
+                if (ln < slice_range.endLineNumber) max_bytes += 1;
+            }
+        }
+        try self.elements.ensureTotalCapacity(self.allocator, max_bytes);
 
         var line_number = slice_range.startLineNumber;
         while (line_number <= slice_range.endLineNumber) : (line_number += 1) {
+            const first_element_offset = self.elements.items.len;
+
             var line = lines[line_number - 1];
             var line_start_offset: usize = 0;
             if (line_number == slice_range.startLineNumber and slice_range.startColumn > 1) {
                 line_start_offset = slice_range.startColumn - 1;
                 line = line[line_start_offset..];
             }
-            try self.line_start_offsets.append(line_start_offset);
 
             var trimmed_ws_length: usize = 0;
             if (!consider_whitespace_changes) {
@@ -71,7 +127,12 @@ pub const LinesSliceCharSequence = struct {
                 trimmed_ws_length = line.len - trimmed.len;
                 line = trimmed;
             }
-            try self.trimmed_ws_lengths_by_line_idx.append(trimmed_ws_length);
+
+            self.line_meta.appendAssumeCapacity(.{
+                .first_element_offset = first_element_offset,
+                .line_start_offset = line_start_offset,
+                .trimmed_ws_length = trimmed_ws_length,
+            });
 
             var line_length: usize = line.len;
             if (line_number == slice_range.endLineNumber) {
@@ -81,31 +142,26 @@ pub const LinesSliceCharSequence = struct {
                 line_length = @min(if (end_offset < 0) 0 else @as(usize, @intCast(end_offset)), line.len);
             }
 
-            for (0..line_length) |i| {
-                try self.elements.append(line[i]);
-            }
+            self.elements.appendSliceAssumeCapacity(line[0..line_length]);
 
             if (line_number < slice_range.endLineNumber) {
-                try self.elements.append(CharCode.LineFeed);
-                try self.first_element_offset_by_line_idx.append(self.elements.items.len);
+                self.elements.appendAssumeCapacity(@intCast(CharCode.LineFeed));
             }
         }
-        return self;
     }
 
     pub fn deinit(self: *Self) void {
-        self.elements.deinit();
-        self.first_element_offset_by_line_idx.deinit();
-        self.line_start_offsets.deinit();
-        self.trimmed_ws_lengths_by_line_idx.deinit();
+        self.elements.deinit(self.allocator);
+        self.line_meta.deinit(self.allocator);
+    }
+
+    /// Borrowed zero-allocation slice of the underlying text in `text_range`.
+    pub fn sliceText(self: *const Self, text_range: OffsetRange) []const u8 {
+        return self.elements.items[text_range.start..text_range.endExclusive];
     }
 
     pub fn getText(self: *const Self, allocator: Allocator, text_range: OffsetRange) ![]u8 {
-        var result = try allocator.alloc(u8, text_range.length());
-        for (self.elements.items[text_range.start..text_range.endExclusive], 0..) |element, i| {
-            result[i] = @intCast(element);
-        }
-        return result;
+        return allocator.dupe(u8, self.sliceText(text_range));
     }
 
     pub fn text(self: *const Self, allocator: Allocator) ![]u8 {
@@ -152,24 +208,24 @@ pub const LinesSliceCharSequence = struct {
 
     pub fn translateOffset(self: *const Self, offset: usize, preference: Preference) Position {
         const index = utils.findLastIdxMonotonous(
-            usize,
-            self.first_element_offset_by_line_idx.items,
+            LineMeta,
+            self.line_meta.items,
             offset,
             struct {
-                fn lessThanOrEqual(value: usize, target: usize) bool {
-                    return value <= target;
+                fn lessThanOrEqual(value: LineMeta, target: usize) bool {
+                    return value.first_element_offset <= target;
                 }
             }.lessThanOrEqual,
             0,
-            self.first_element_offset_by_line_idx.items.len,
+            self.line_meta.items.len,
         ) orelse 0;
 
-        const line_offset = offset - self.first_element_offset_by_line_idx.items[index];
-        const trimmed_ws_length = self.trimmed_ws_lengths_by_line_idx.items[index];
-        const extra = if (line_offset == 0 and preference == .left) 0 else trimmed_ws_length;
+        const meta = self.line_meta.items[index];
+        const line_offset = offset - meta.first_element_offset;
+        const extra = if (line_offset == 0 and preference == .left) 0 else meta.trimmed_ws_length;
         return Position.init(
             self.range.startLineNumber + index,
-            1 + self.line_start_offsets.items[index] + line_offset + extra,
+            1 + meta.line_start_offset + line_offset + extra,
         );
     }
 
@@ -234,26 +290,26 @@ pub const LinesSliceCharSequence = struct {
     }
 
     pub fn extendToFullLines(self: *const Self, offset_range: OffsetRange) OffsetRange {
-        const start = utils.findLastMonotonous(
-            usize,
-            self.first_element_offset_by_line_idx.items,
+        const start = if (utils.findLastMonotonous(
+            LineMeta,
+            self.line_meta.items,
             offset_range.start,
             struct {
-                fn lessThanOrEqual(value: usize, target: usize) bool {
-                    return value <= target;
+                fn lessThanOrEqual(value: LineMeta, target: usize) bool {
+                    return value.first_element_offset <= target;
                 }
             }.lessThanOrEqual,
-        ) orelse 0;
-        const end = utils.findFirstMonotonous(
-            usize,
-            self.first_element_offset_by_line_idx.items,
+        )) |meta| meta.first_element_offset else 0;
+        const end = if (utils.findFirstMonotonous(
+            LineMeta,
+            self.line_meta.items,
             offset_range.endExclusive,
             struct {
-                fn greaterThanOrEqual(value: usize, target: usize) bool {
-                    return value >= target;
+                fn greaterThanOrEqual(value: LineMeta, target: usize) bool {
+                    return value.first_element_offset >= target;
                 }
             }.greaterThanOrEqual,
-        ) orelse self.elements.items.len;
+        )) |meta| meta.first_element_offset else self.elements.items.len;
         return OffsetRange.init(start, end);
     }
 
@@ -288,13 +344,13 @@ pub const LinesSliceCharSequence = struct {
     }
 };
 
-fn isWordChar(char_code: u32) bool {
+fn isWordChar(char_code: u8) bool {
     return (char_code >= CharCode.a and char_code <= CharCode.z) or
         (char_code >= CharCode.A and char_code <= CharCode.Z) or
         (char_code >= CharCode.Digit0 and char_code <= CharCode.Digit9);
 }
 
-fn isUpperCase(char_code: u32) bool {
+fn isUpperCase(char_code: u8) bool {
     return char_code >= CharCode.A and char_code <= CharCode.Z;
 }
 

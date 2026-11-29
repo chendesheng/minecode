@@ -31,7 +31,7 @@ pub const LineRangeMapping = struct {
         original_line_count: usize,
         modified_line_count: usize,
     ) ![]LineRangeMapping {
-        var result = ArrayList(LineRangeMapping).init(allocator);
+        var result = try ArrayList(LineRangeMapping).initCapacity(allocator, mapping.len + 1);
         errdefer result.deinit();
 
         var last_original_end_line_number: usize = 1;
@@ -43,7 +43,7 @@ pub const LineRangeMapping = struct {
                 LineRange.init(last_modified_end_line_number, entry.modified.startLineNumber),
             );
             if (!mapping_range.modified.isEmpty()) {
-                try result.append(mapping_range);
+                result.appendAssumeCapacity(mapping_range);
             }
             last_original_end_line_number = entry.original.endLineNumberExclusive;
             last_modified_end_line_number = entry.modified.endLineNumberExclusive;
@@ -54,7 +54,7 @@ pub const LineRangeMapping = struct {
             LineRange.init(last_modified_end_line_number, modified_line_count + 1),
         );
         if (!last.modified.isEmpty()) {
-            try result.append(last);
+            result.appendAssumeCapacity(last);
         }
         return result.toOwnedSlice();
     }
@@ -65,17 +65,25 @@ pub const LineRangeMapping = struct {
         original_range: LineRange,
         modified_range: LineRange,
     ) ![]LineRangeMapping {
-        var result = ArrayList(LineRangeMapping).init(allocator);
-        errdefer result.deinit();
-
+        var count: usize = 0;
         for (mapping) |entry| {
             const original = entry.original.intersect(original_range);
             const modified = entry.modified.intersect(modified_range);
             if (original != null and !original.?.isEmpty() and modified != null and !modified.?.isEmpty()) {
-                try result.append(LineRangeMapping.init(original.?, modified.?));
+                count += 1;
             }
         }
-        return result.toOwnedSlice();
+        const result = try allocator.alloc(LineRangeMapping, count);
+        var idx: usize = 0;
+        for (mapping) |entry| {
+            const original = entry.original.intersect(original_range);
+            const modified = entry.modified.intersect(modified_range);
+            if (original != null and !original.?.isEmpty() and modified != null and !modified.?.isEmpty()) {
+                result[idx] = LineRangeMapping.init(original.?, modified.?);
+                idx += 1;
+            }
+        }
+        return result;
     }
 
     pub fn toString(self: *const Self, writer: *Io.Writer) !void {
@@ -214,20 +222,31 @@ pub const DetailedLineRangeMapping = struct {
     }
 
     pub fn toTextEdit(allocator: Allocator, mapping: []const DetailedLineRangeMapping, modified: *AbstractText) !TextEdit {
-        var temp = std.heap.ArenaAllocator.init(allocator);
-        defer temp.deinit();
+        var total: usize = 0;
+        for (mapping) |entry| {
+            if (entry.inner_changes) |inner| {
+                total += inner.len;
+            }
+        }
+        const replacements = try allocator.alloc(TextReplacement, total);
+        defer allocator.free(replacements);
 
-        var replacements = ArrayList(TextReplacement).init(temp.allocator());
+        var idx: usize = 0;
+        errdefer {
+            for (replacements[0..idx]) |replacement| {
+                modified.allocator.free(replacement.text);
+            }
+        }
         for (mapping) |entry| {
             if (entry.inner_changes) |inner| {
                 for (inner) |range_mapping| {
-                    const replacement = try range_mapping.toTextEdit(temp.allocator(), modified);
-                    try replacements.append(replacement);
+                    replacements[idx] = try range_mapping.toTextEdit(allocator, modified);
+                    idx += 1;
                 }
             }
         }
-        const result = try TextEdit.create(allocator, replacements.items);
-        for (replacements.items) |replacement| {
+        const result = try TextEdit.create(allocator, replacements);
+        for (replacements) |replacement| {
             modified.allocator.free(replacement.text);
         }
         return result;
@@ -237,17 +256,12 @@ pub const DetailedLineRangeMapping = struct {
         if (range_mappings.len == 0) {
             return error.InvalidDiff;
         }
-        var original_ranges = ArrayList(LineRange).init(allocator);
-        defer original_ranges.deinit();
-        var modified_ranges = ArrayList(LineRange).init(allocator);
-        defer modified_ranges.deinit();
-        for (range_mappings) |mapping| {
-            try original_ranges.append(LineRange.fromRangeInclusive(mapping.originalRange));
-            try modified_ranges.append(LineRange.fromRangeInclusive(mapping.modifiedRange));
+        var original_range = LineRange.fromRangeInclusive(range_mappings[0].originalRange);
+        var modified_range = LineRange.fromRangeInclusive(range_mappings[0].modifiedRange);
+        for (range_mappings[1..]) |mapping| {
+            original_range = original_range.join(LineRange.fromRangeInclusive(mapping.originalRange));
+            modified_range = modified_range.join(LineRange.fromRangeInclusive(mapping.modifiedRange));
         }
-
-        const original_range = (try LineRange.joinAll(original_ranges.items));
-        const modified_range = (try LineRange.joinAll(modified_ranges.items));
         return Self.init(original_range, modified_range, try allocator.dupe(RangeMapping, range_mappings));
     }
 
@@ -301,9 +315,17 @@ pub const RangeMapping = struct {
     }
 
     pub fn fromEditJoin(allocator: Allocator, edit: *const TextEdit) !RangeMapping {
-        const mappings = try fromEdit(allocator, edit);
-        defer allocator.free(mappings);
-        return try joinAll(mappings);
+        if (edit.replacements.len == 0) {
+            return error.InvalidDiff;
+        }
+        const new_ranges = try edit.getNewRanges(allocator);
+        defer allocator.free(new_ranges);
+
+        var result = Self.init(edit.replacements[0].range, new_ranges[0]);
+        for (edit.replacements[1..], new_ranges[1..]) |replacement, new_range| {
+            result = result.join(Self.init(replacement.range, new_range));
+        }
+        return result;
     }
 
     pub fn joinAll(range_mappings: []const RangeMapping) !RangeMapping {
@@ -365,6 +387,10 @@ pub fn lineRangeMappingFromRangeMappings(
     modified_lines: *AbstractText,
     dont_assert_start_line: bool,
 ) ![]DetailedLineRangeMapping {
+    if (alignments.len == 0) {
+        return allocator.alloc(DetailedLineRangeMapping, 0);
+    }
+
     var changes = ArrayList(DetailedLineRangeMapping).init(allocator);
     errdefer {
         for (changes.items) |*change| {
@@ -373,57 +399,36 @@ pub fn lineRangeMappingFromRangeMappings(
         changes.deinit();
     }
 
-    var group = ArrayList(RangeMapping).init(allocator);
-    defer group.deinit();
+    var group_start: usize = 0;
+    const first_bounds = getLineRangeMappingBounds(alignments[0], original_lines, modified_lines);
+    var previous_original = first_bounds.original;
+    var previous_modified = first_bounds.modified;
+    var group_original = first_bounds.original;
+    var group_modified = first_bounds.modified;
 
-    var previous_original: ?LineRange = null;
-    var previous_modified: ?LineRange = null;
-    var group_original: LineRange = undefined;
-    var group_modified: LineRange = undefined;
-
-    const flushGroup = struct {
-        fn flush(
-            out: *ArrayList(DetailedLineRangeMapping),
-            alloc: Allocator,
-            mappings: *ArrayList(RangeMapping),
-            original_range: LineRange,
-            modified_range: LineRange,
-        ) !void {
-            const inner = try alloc.dupe(RangeMapping, mappings.items);
-            errdefer alloc.free(inner);
-            try out.append(DetailedLineRangeMapping.init(original_range, modified_range, inner));
-            mappings.clearRetainingCapacity();
-        }
-    }.flush;
-
-    for (alignments) |alignment| {
-        const mapping = getLineRangeMapping(alignment, original_lines, modified_lines);
-        if (mapping.inner_changes) |inner| {
-            original_lines.allocator.free(inner);
-        }
-        if (previous_original) |previous_original_range| {
-            const previous_modified_range = previous_modified.?;
-            const touches = previous_original_range.intersectsOrTouches(mapping.original) or
-                previous_modified_range.intersectsOrTouches(mapping.modified);
-            if (!touches) {
-                try flushGroup(&changes, allocator, &group, group_original, group_modified);
-                group_original = mapping.original;
-                group_modified = mapping.modified;
-            } else {
-                group_original = group_original.join(mapping.original);
-                group_modified = group_modified.join(mapping.modified);
-            }
+    for (alignments[1..], 1..) |alignment, idx| {
+        const bounds = getLineRangeMappingBounds(alignment, original_lines, modified_lines);
+        const touches = previous_original.intersectsOrTouches(bounds.original) or
+            previous_modified.intersectsOrTouches(bounds.modified);
+        if (!touches) {
+            const inner = try allocator.dupe(RangeMapping, alignments[group_start..idx]);
+            errdefer allocator.free(inner);
+            try changes.append(DetailedLineRangeMapping.init(group_original, group_modified, inner));
+            group_start = idx;
+            group_original = bounds.original;
+            group_modified = bounds.modified;
         } else {
-            group_original = mapping.original;
-            group_modified = mapping.modified;
+            group_original = group_original.join(bounds.original);
+            group_modified = group_modified.join(bounds.modified);
         }
-        try group.append(alignment);
-        previous_original = mapping.original;
-        previous_modified = mapping.modified;
+        previous_original = bounds.original;
+        previous_modified = bounds.modified;
     }
 
-    if (group.items.len > 0) {
-        try flushGroup(&changes, allocator, &group, group_original, group_modified);
+    {
+        const inner = try allocator.dupe(RangeMapping, alignments[group_start..]);
+        errdefer allocator.free(inner);
+        try changes.append(DetailedLineRangeMapping.init(group_original, group_modified, inner));
     }
 
     if (!dont_assert_start_line and changes.items.len > 0) {
@@ -455,11 +460,11 @@ pub fn lineRangeMappingFromRangeMappings(
     return changes.toOwnedSlice();
 }
 
-pub fn getLineRangeMapping(
+fn getLineRangeMappingBounds(
     range_mapping: RangeMapping,
     original_lines: *AbstractText,
     modified_lines: *AbstractText,
-) DetailedLineRangeMapping {
+) LineRangeMapping {
     var line_start_delta: isize = 0;
     var line_end_delta: isize = 0;
 
@@ -486,10 +491,18 @@ pub fn getLineRangeMapping(
         @intCast(@as(isize, @intCast(range_mapping.modifiedRange.startLineNumber)) + line_start_delta),
         @intCast(@as(isize, @intCast(range_mapping.modifiedRange.endLineNumber)) + 1 + line_end_delta),
     );
+    return LineRangeMapping.init(original_line_range, modified_line_range);
+}
 
+pub fn getLineRangeMapping(
+    range_mapping: RangeMapping,
+    original_lines: *AbstractText,
+    modified_lines: *AbstractText,
+) DetailedLineRangeMapping {
+    const bounds = getLineRangeMappingBounds(range_mapping, original_lines, modified_lines);
     const inner = original_lines.allocator.alloc(RangeMapping, 1) catch unreachable;
     inner[0] = range_mapping;
-    return DetailedLineRangeMapping.init(original_line_range, modified_line_range, inner);
+    return DetailedLineRangeMapping.init(bounds.original, bounds.modified, inner);
 }
 
 pub fn lineRangeMappingFromChange(change: IChange) LineRangeMapping {

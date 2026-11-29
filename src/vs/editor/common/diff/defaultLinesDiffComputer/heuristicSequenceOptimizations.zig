@@ -1,7 +1,11 @@
+// Port of `src/vs/editor/common/diff/defaultLinesDiffComputer/heuristicSequenceOptimizations.ts`.
+//
+// Zig allocation adaptation: provides in-place/scratch-reusing entry points for
+// `DefaultLinesDiffComputer` while keeping the slice-returning public API intact.
+// Temporary text copies used only to inspect whitespace/trim bounds are avoided
+// by inspecting the underlying line or byte slices directly.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
-const forEachWithNeighbors = @import("../../../../base/common/arrays.zig").forEachWithNeighbors;
 const OffsetRange = @import("../../core/ranges/offsetRange.zig").OffsetRange;
 const diff = @import("algorithms/diffAlgorithm.zig");
 const ISequence = diff.ISequence;
@@ -10,19 +14,42 @@ const SequenceDiff = diff.SequenceDiff;
 const LineSequence = @import("lineSequence.zig").LineSequence;
 const LinesSliceCharSequence = @import("linesSliceCharSequence.zig").LinesSliceCharSequence;
 
+pub const Scratch = struct {
+    equal_mappings: std.ArrayList(SequenceDiff) = .empty,
+    additional: std.ArrayList(SequenceDiff) = .empty,
+    tmp: std.ArrayList(SequenceDiff) = .empty,
+
+    pub fn deinit(self: *Scratch, allocator: Allocator) void {
+        self.equal_mappings.deinit(allocator);
+        self.additional.deinit(allocator);
+        self.tmp.deinit(allocator);
+    }
+};
+
 pub fn optimizeSequenceDiffs(
     allocator: Allocator,
     sequence1: ISequence,
     sequence2: ISequence,
     sequence_diffs: []const SequenceDiff,
 ) ![]SequenceDiff {
-    var result = try joinSequenceDiffsByShifting(allocator, sequence1, sequence2, sequence_diffs);
-    errdefer allocator.free(result);
-    const result2 = try joinSequenceDiffsByShifting(allocator, sequence1, sequence2, result);
-    allocator.free(result);
-    result = result2;
-    shiftSequenceDiffs(sequence1, sequence2, result);
-    return result;
+    if (sequence_diffs.len == 0) {
+        return allocator.alloc(SequenceDiff, 0);
+    }
+    var list = try std.ArrayList(SequenceDiff).initCapacity(allocator, sequence_diffs.len);
+    errdefer list.deinit(allocator);
+    list.appendSliceAssumeCapacity(sequence_diffs);
+    optimizeSequenceDiffsInPlace(sequence1, sequence2, &list);
+    return list.toOwnedSlice(allocator);
+}
+
+pub fn optimizeSequenceDiffsInPlace(
+    sequence1: ISequence,
+    sequence2: ISequence,
+    sequence_diffs: *std.ArrayList(SequenceDiff),
+) void {
+    joinSequenceDiffsByShiftingInPlace(sequence1, sequence2, sequence_diffs);
+    joinSequenceDiffsByShiftingInPlace(sequence1, sequence2, sequence_diffs);
+    shiftSequenceDiffs(sequence1, sequence2, sequence_diffs.items);
 }
 
 /// This function fixes issues like this:
@@ -35,25 +62,21 @@ pub fn optimizeSequenceDiffs(
 /// ```
 /// Computed diff: [ {Add "," after Bar}, {Add "Foo " after space} }
 /// Improved diff: [{Add ", Foo" after Bar}]
-fn joinSequenceDiffsByShifting(
-    allocator: Allocator,
+fn joinSequenceDiffsByShiftingInPlace(
     sequence1: ISequence,
     sequence2: ISequence,
-    sequence_diffs: []const SequenceDiff,
-) ![]SequenceDiff {
-    if (sequence_diffs.len == 0) {
-        return allocator.alloc(SequenceDiff, 0);
+    diffs: *std.ArrayList(SequenceDiff),
+) void {
+    if (diffs.items.len == 0) {
+        return;
     }
 
-    var result = ArrayList(SequenceDiff).init(allocator);
-    defer result.deinit();
-    try result.append(sequence_diffs[0]);
-
-    // First move them all to the left as much as possible and join them if possible
+    // First move them all to the left as much as possible and join them if possible.
+    var write: usize = 1;
     var i: usize = 1;
-    while (i < sequence_diffs.len) : (i += 1) {
-        const prev_result = result.items[result.items.len - 1];
-        var cur = sequence_diffs[i];
+    while (i < diffs.items.len) : (i += 1) {
+        const prev_result = diffs.items[write - 1];
+        var cur = diffs.items[i];
 
         if (cur.seq1Range.isEmpty() or cur.seq2Range.isEmpty()) {
             const length = cur.seq1Range.start - prev_result.seq1Range.endExclusive;
@@ -69,7 +92,7 @@ fn joinSequenceDiffsByShifting(
 
             if (d == length) {
                 // Merge previous and current diff
-                result.items[result.items.len - 1] = SequenceDiff.init(
+                diffs.items[write - 1] = SequenceDiff.init(
                     OffsetRange.init(prev_result.seq1Range.start, cur.seq1Range.endExclusive - length),
                     OffsetRange.init(prev_result.seq2Range.start, cur.seq2Range.endExclusive - length),
                 );
@@ -79,16 +102,17 @@ fn joinSequenceDiffsByShifting(
             cur = cur.delta(-@as(isize, @intCast(d)));
         }
 
-        try result.append(cur);
+        diffs.items[write] = cur;
+        write += 1;
     }
+    diffs.items.len = write;
 
-    // Then move them all to the right and join them again if possible
-    var result2 = ArrayList(SequenceDiff).init(allocator);
-    errdefer result2.deinit();
+    // Then move them all to the right and join them again if possible.
+    var write2: usize = 0;
     i = 0;
-    while (i + 1 < result.items.len) : (i += 1) {
-        const next_result = result.items[i + 1];
-        var cur = result.items[i];
+    while (i + 1 < diffs.items.len) : (i += 1) {
+        const next_result = diffs.items[i + 1];
+        var cur = diffs.items[i];
 
         if (cur.seq1Range.isEmpty() or cur.seq2Range.isEmpty()) {
             const length = next_result.seq1Range.start - cur.seq1Range.endExclusive;
@@ -102,8 +126,8 @@ fn joinSequenceDiffsByShifting(
             }
 
             if (d == length) {
-                // Merge previous and current diff, write to result!
-                result.items[i + 1] = SequenceDiff.init(
+                // Merge previous and current diff, write to next slot!
+                diffs.items[i + 1] = SequenceDiff.init(
                     OffsetRange.init(cur.seq1Range.start + length, next_result.seq1Range.endExclusive),
                     OffsetRange.init(cur.seq2Range.start + length, next_result.seq2Range.endExclusive),
                 );
@@ -115,14 +139,15 @@ fn joinSequenceDiffsByShifting(
             }
         }
 
-        try result2.append(cur);
+        diffs.items[write2] = cur;
+        write2 += 1;
     }
 
-    if (result.items.len > 0) {
-        try result2.append(result.items[result.items.len - 1]);
+    if (diffs.items.len > 0) {
+        diffs.items[write2] = diffs.items[diffs.items.len - 1];
+        write2 += 1;
     }
-
-    return result2.toOwnedSlice();
+    diffs.items.len = write2;
 }
 
 /// Align character level diffs at whitespace characters.
@@ -216,30 +241,36 @@ pub fn removeShortMatches(
     sequence2: ISequence,
     sequence_diffs: []const SequenceDiff,
 ) ![]SequenceDiff {
-    var result = ArrayList(SequenceDiff).init(allocator);
-    errdefer result.deinit();
-    for (sequence_diffs) |s| {
-        if (result.items.len == 0) {
-            try result.append(s);
-            continue;
-        }
+    _ = sequence1;
+    _ = sequence2;
+    if (sequence_diffs.len == 0) {
+        return allocator.alloc(SequenceDiff, 0);
+    }
+    var list = try std.ArrayList(SequenceDiff).initCapacity(allocator, sequence_diffs.len);
+    errdefer list.deinit(allocator);
+    list.appendSliceAssumeCapacity(sequence_diffs);
+    removeShortMatchesInPlace(&list);
+    return list.toOwnedSlice(allocator);
+}
 
-        const last = result.items[result.items.len - 1];
+pub fn removeShortMatchesInPlace(diffs: *std.ArrayList(SequenceDiff)) void {
+    if (diffs.items.len <= 1) return;
+    var write: usize = 1;
+    for (diffs.items[1..]) |s| {
+        const last = diffs.items[write - 1];
         if (s.seq1Range.start - last.seq1Range.endExclusive <= 2 or
             s.seq2Range.start - last.seq2Range.endExclusive <= 2)
         {
-            result.items[result.items.len - 1] = SequenceDiff.init(
+            diffs.items[write - 1] = SequenceDiff.init(
                 last.seq1Range.join(s.seq1Range),
                 last.seq2Range.join(s.seq2Range),
             );
         } else {
-            try result.append(s);
+            diffs.items[write] = s;
+            write += 1;
         }
     }
-
-    _ = sequence1;
-    _ = sequence2;
-    return result.toOwnedSlice();
+    diffs.items.len = write;
 }
 
 pub fn extendDiffsToEntireWordIfAppropriate(
@@ -250,24 +281,38 @@ pub fn extendDiffsToEntireWordIfAppropriate(
     find_parent: *const fn (*const LinesSliceCharSequence, usize) ?OffsetRange,
     force: bool,
 ) ![]SequenceDiff {
-    var equal_mappings = ArrayList(SequenceDiff).init(allocator);
-    defer equal_mappings.deinit();
-    {
-        const inverted = try SequenceDiff.invert(allocator, sequence_diffs, sequence1.length());
-        defer allocator.free(inverted);
-        try equal_mappings.appendSlice(inverted);
-    }
+    var scratch: Scratch = .{};
+    defer scratch.deinit(allocator);
 
-    var additional = ArrayList(SequenceDiff).init(allocator);
-    defer additional.deinit();
+    var list = try std.ArrayList(SequenceDiff).initCapacity(allocator, sequence_diffs.len);
+    errdefer list.deinit(allocator);
+    list.appendSliceAssumeCapacity(sequence_diffs);
+
+    try extendDiffsToEntireWordIfAppropriateInPlace(allocator, &scratch, sequence1, sequence2, &list, find_parent, force);
+    return list.toOwnedSlice(allocator);
+}
+
+pub fn extendDiffsToEntireWordIfAppropriateInPlace(
+    allocator: Allocator,
+    scratch: *Scratch,
+    sequence1: *const LinesSliceCharSequence,
+    sequence2: *const LinesSliceCharSequence,
+    diffs: *std.ArrayList(SequenceDiff),
+    find_parent: *const fn (*const LinesSliceCharSequence, usize) ?OffsetRange,
+    force: bool,
+) !void {
+    try SequenceDiff.invertInto(allocator, &scratch.equal_mappings, diffs.items, sequence1.length());
+    scratch.additional.clearRetainingCapacity();
 
     const Scanner = struct {
+        allocator: Allocator,
         sequence1: *const LinesSliceCharSequence,
         sequence2: *const LinesSliceCharSequence,
         find_parent: *const fn (*const LinesSliceCharSequence, usize) ?OffsetRange,
         force: bool,
-        equal_mappings: *ArrayList(SequenceDiff),
-        additional: *ArrayList(SequenceDiff),
+        equal_mappings: []const SequenceDiff,
+        head: *usize,
+        additional: *std.ArrayList(SequenceDiff),
         last_point: OffsetPair = OffsetPair.zero,
 
         fn scanWord(self: *@This(), pair: OffsetPair, equal_mapping: SequenceDiff) !void {
@@ -288,9 +333,8 @@ pub fn extendDiffsToEntireWordIfAppropriate(
 
             // The words do not touch previous equals mappings, as we would have processed them already.
             // But they might touch the next ones.
-
-            while (self.equal_mappings.items.len > 0) {
-                const next = self.equal_mappings.items[0];
+            while (self.head.* < self.equal_mappings.len) {
+                const next = self.equal_mappings[self.head.*];
                 const intersects = next.seq1Range.intersects(w.seq1Range) or next.seq2Range.intersects(w.seq2Range);
                 if (!intersects) {
                     break;
@@ -309,7 +353,7 @@ pub fn extendDiffsToEntireWordIfAppropriate(
 
                 if (w.seq1Range.endExclusive >= next.seq1Range.endExclusive) {
                     // The word extends beyond the next equal mapping.
-                    _ = self.equal_mappings.orderedRemove(0);
+                    self.head.* += 1;
                 } else {
                     break;
                 }
@@ -319,24 +363,28 @@ pub fn extendDiffsToEntireWordIfAppropriate(
             if ((self.force and equal_chars1 + equal_chars2 < difference) or
                 equal_chars1 + equal_chars2 < @divTrunc(difference * 2, 3))
             {
-                try self.additional.append(w);
+                try self.additional.append(self.allocator, w);
             }
 
             self.last_point = w.getEndExclusives();
         }
     };
 
+    var head: usize = 0;
     var scanner = Scanner{
+        .allocator = allocator,
         .sequence1 = sequence1,
         .sequence2 = sequence2,
         .find_parent = find_parent,
         .force = force,
-        .equal_mappings = &equal_mappings,
-        .additional = &additional,
+        .equal_mappings = scratch.equal_mappings.items,
+        .head = &head,
+        .additional = &scratch.additional,
     };
 
-    while (equal_mappings.items.len > 0) {
-        const next = equal_mappings.orderedRemove(0);
+    while (head < scratch.equal_mappings.items.len) {
+        const next = scratch.equal_mappings.items[head];
+        head += 1;
         if (next.seq1Range.isEmpty()) {
             continue;
         }
@@ -345,16 +393,22 @@ pub fn extendDiffsToEntireWordIfAppropriate(
         try scanner.scanWord(next.getEndExclusives().delta(-1), next);
     }
 
-    return mergeSequenceDiffs(allocator, sequence_diffs, additional.items);
+    if (scratch.additional.items.len == 0) {
+        return;
+    }
+
+    try mergeSequenceDiffsInto(allocator, diffs.items, scratch.additional.items, &scratch.tmp);
+    std.mem.swap(std.ArrayList(SequenceDiff), diffs, &scratch.tmp);
 }
 
-fn mergeSequenceDiffs(
+fn mergeSequenceDiffsInto(
     allocator: Allocator,
     sequence_diffs1: []const SequenceDiff,
     sequence_diffs2: []const SequenceDiff,
-) ![]SequenceDiff {
-    var result = ArrayList(SequenceDiff).init(allocator);
-    errdefer result.deinit();
+    out: *std.ArrayList(SequenceDiff),
+) !void {
+    out.clearRetainingCapacity();
+    try out.ensureTotalCapacity(allocator, sequence_diffs1.len + sequence_diffs2.len);
 
     var idx1: usize = 0;
     var idx2: usize = 0;
@@ -371,14 +425,12 @@ fn mergeSequenceDiffs(
             idx2 += 1;
         }
 
-        if (result.items.len > 0 and result.items[result.items.len - 1].seq1Range.endExclusive >= next.seq1Range.start) {
-            result.items[result.items.len - 1] = result.items[result.items.len - 1].join(next);
+        if (out.items.len > 0 and out.items[out.items.len - 1].seq1Range.endExclusive >= next.seq1Range.start) {
+            out.items[out.items.len - 1] = out.items[out.items.len - 1].join(next);
         } else {
-            try result.append(next);
+            out.appendAssumeCapacity(next);
         }
     }
-
-    return result.toOwnedSlice();
 }
 
 pub fn removeVeryShortMatchingLinesBetweenDiffs(
@@ -392,46 +444,43 @@ pub fn removeVeryShortMatchingLinesBetweenDiffs(
         return allocator.alloc(SequenceDiff, 0);
     }
 
-    var current = try allocator.dupe(SequenceDiff, sequence_diffs);
-    errdefer allocator.free(current);
+    var list = try std.ArrayList(SequenceDiff).initCapacity(allocator, sequence_diffs.len);
+    errdefer list.deinit(allocator);
+    list.appendSliceAssumeCapacity(sequence_diffs);
+    removeVeryShortMatchingLinesBetweenDiffsInPlace(sequence1, &list);
+    return list.toOwnedSlice(allocator);
+}
+
+pub fn removeVeryShortMatchingLinesBetweenDiffsInPlace(
+    sequence1: LineSequence,
+    diffs: *std.ArrayList(SequenceDiff),
+) void {
+    if (diffs.items.len <= 1) {
+        return;
+    }
 
     var counter: usize = 0;
     while (true) {
         var should_repeat = false;
 
-        var result = ArrayList(SequenceDiff).init(allocator);
-        errdefer result.deinit();
-        try result.append(current[0]);
-
-        for (current[1..]) |cur| {
-            const last_result = result.items[result.items.len - 1];
+        var write: usize = 1;
+        for (diffs.items[1..]) |cur| {
+            const last_result = diffs.items[write - 1];
             const unchanged_range = OffsetRange.init(last_result.seq1Range.endExclusive, cur.seq1Range.start);
 
-            const unchanged_text = try sequence1.getText(allocator, unchanged_range);
-            defer allocator.free(unchanged_text);
-
-            var unchanged_without_ws: usize = 0;
-            for (unchanged_text) |byte| {
-                if (!std.ascii.isWhitespace(byte)) {
-                    unchanged_without_ws += 1;
-                }
-            }
-
-            const should_join = unchanged_without_ws <= 4 and
-                (last_result.seq1Range.length() + last_result.seq2Range.length() > 5 or
-                    cur.seq1Range.length() + cur.seq2Range.length() > 5);
+            const should_join = (last_result.seq1Range.length() + last_result.seq2Range.length() > 5 or
+                cur.seq1Range.length() + cur.seq2Range.length() > 5) and
+                countNonWhitespaceInLines(sequence1.lines[unchanged_range.start..unchanged_range.endExclusive], 5) <= 4;
 
             if (should_join) {
                 should_repeat = true;
-                result.items[result.items.len - 1] = result.items[result.items.len - 1].join(cur);
+                diffs.items[write - 1] = last_result.join(cur);
             } else {
-                try result.append(cur);
+                diffs.items[write] = cur;
+                write += 1;
             }
         }
-
-        const new_current = try result.toOwnedSlice();
-        allocator.free(current);
-        current = new_current;
+        diffs.items.len = write;
 
         const old_counter = counter;
         counter += 1;
@@ -439,8 +488,19 @@ pub fn removeVeryShortMatchingLinesBetweenDiffs(
             break;
         }
     }
+}
 
-    return current;
+fn countNonWhitespaceInLines(lines: []const []const u8, limit: usize) usize {
+    var count: usize = 0;
+    for (lines) |line| {
+        for (line) |byte| {
+            if (!std.ascii.isWhitespace(byte)) {
+                count += 1;
+                if (count >= limit) return count;
+            }
+        }
+    }
+    return count;
 }
 
 pub fn removeVeryShortMatchingTextBetweenLongDiffs(
@@ -453,34 +513,48 @@ pub fn removeVeryShortMatchingTextBetweenLongDiffs(
         return allocator.alloc(SequenceDiff, 0);
     }
 
-    var current = try allocator.dupe(SequenceDiff, sequence_diffs);
-    errdefer allocator.free(current);
+    var scratch: Scratch = .{};
+    defer scratch.deinit(allocator);
+
+    var list = try std.ArrayList(SequenceDiff).initCapacity(allocator, sequence_diffs.len);
+    errdefer list.deinit(allocator);
+    list.appendSliceAssumeCapacity(sequence_diffs);
+
+    try removeVeryShortMatchingTextBetweenLongDiffsInPlace(allocator, &scratch, sequence1, sequence2, &list);
+    return list.toOwnedSlice(allocator);
+}
+
+pub fn removeVeryShortMatchingTextBetweenLongDiffsInPlace(
+    allocator: Allocator,
+    scratch: *Scratch,
+    sequence1: *const LinesSliceCharSequence,
+    sequence2: *const LinesSliceCharSequence,
+    diffs: *std.ArrayList(SequenceDiff),
+) !void {
+    if (diffs.items.len == 0) {
+        return;
+    }
 
     var counter: usize = 0;
     while (true) {
         var should_repeat = false;
 
-        var result = ArrayList(SequenceDiff).init(allocator);
-        errdefer result.deinit();
-        try result.append(current[0]);
-
-        for (current[1..]) |cur| {
-            const last_result = result.items[result.items.len - 1];
+        var write: usize = 1;
+        for (diffs.items[1..]) |cur| {
+            const last_result = diffs.items[write - 1];
             const unchanged_range = OffsetRange.init(last_result.seq1Range.endExclusive, cur.seq1Range.start);
 
-            const should_join = try shouldJoinDiffs(allocator, sequence1, sequence2, unchanged_range, last_result, cur);
+            const should_join = shouldJoinDiffs(sequence1, sequence2, unchanged_range, last_result, cur);
 
             if (should_join) {
                 should_repeat = true;
-                result.items[result.items.len - 1] = result.items[result.items.len - 1].join(cur);
+                diffs.items[write - 1] = last_result.join(cur);
             } else {
-                try result.append(cur);
+                diffs.items[write] = cur;
+                write += 1;
             }
         }
-
-        const new_current = try result.toOwnedSlice();
-        allocator.free(current);
-        current = new_current;
+        diffs.items.len = write;
 
         const old_counter = counter;
         counter += 1;
@@ -489,87 +563,58 @@ pub fn removeVeryShortMatchingTextBetweenLongDiffs(
         }
     }
 
-    var new_diffs = ArrayList(SequenceDiff).init(allocator);
-    errdefer new_diffs.deinit();
+    scratch.tmp.clearRetainingCapacity();
+    try scratch.tmp.ensureTotalCapacity(allocator, diffs.items.len);
 
-    const PostContext = struct {
-        allocator: Allocator,
-        sequence1: *const LinesSliceCharSequence,
-        new_diffs: *ArrayList(SequenceDiff),
-        err: ?anyerror = null,
+    const items = diffs.items;
+    for (items, 0..) |cur, idx| {
+        const prev: ?SequenceDiff = if (idx > 0) items[idx - 1] else null;
+        const next: ?SequenceDiff = if (idx + 1 < items.len) items[idx + 1] else null;
 
-        fn process(self: *@This(), prev: ?SequenceDiff, cur: SequenceDiff, next: ?SequenceDiff) void {
-            var new_diff = cur;
-
-            const full_range1 = self.sequence1.extendToFullLines(cur.seq1Range);
-            const prefix = self.sequence1.getText(self.allocator, OffsetRange.init(full_range1.start, cur.seq1Range.start)) catch |e| {
-                self.err = e;
-                return;
-            };
-            defer self.allocator.free(prefix);
-            if (self.shouldMarkAsChanged(prefix, cur)) {
+        var new_diff = cur;
+        if (cur.seq1Range.length() + cur.seq2Range.length() > 100) {
+            const full_range1 = sequence1.extendToFullLines(cur.seq1Range);
+            const prefix = sequence1.sliceText(OffsetRange.init(full_range1.start, cur.seq1Range.start));
+            if (prefix.len > 0 and std.mem.trim(u8, prefix, " \t\r\n").len <= 3) {
                 new_diff = new_diff.deltaStart(-@as(isize, @intCast(prefix.len)));
             }
 
-            const suffix = self.sequence1.getText(self.allocator, OffsetRange.init(cur.seq1Range.endExclusive, full_range1.endExclusive)) catch |e| {
-                self.err = e;
-                return;
-            };
-            defer self.allocator.free(suffix);
-            if (self.shouldMarkAsChanged(suffix, cur)) {
+            const suffix = sequence1.sliceText(OffsetRange.init(cur.seq1Range.endExclusive, full_range1.endExclusive));
+            if (suffix.len > 0 and std.mem.trim(u8, suffix, " \t\r\n").len <= 3) {
                 new_diff = new_diff.deltaEnd(@intCast(suffix.len));
             }
-
-            const available_space = SequenceDiff.fromOffsetPairs(
-                if (prev) |value| value.getEndExclusives() else OffsetPair.zero,
-                if (next) |value| value.getStarts() else OffsetPair.max,
-            );
-            const result = new_diff.intersect(available_space) orelse return;
-            if (self.new_diffs.items.len > 0 and
-                result.getStarts().equals(self.new_diffs.items[self.new_diffs.items.len - 1].getEndExclusives()))
-            {
-                self.new_diffs.items[self.new_diffs.items.len - 1] = self.new_diffs.items[self.new_diffs.items.len - 1].join(result);
-            } else {
-                self.new_diffs.append(result) catch |e| {
-                    self.err = e;
-                };
-            }
         }
 
-        fn shouldMarkAsChanged(self: *@This(), text: []const u8, cur: SequenceDiff) bool {
-            _ = self;
-            const trimmed = std.mem.trim(u8, text, " \t\r\n");
-            return text.len > 0 and trimmed.len <= 3 and cur.seq1Range.length() + cur.seq2Range.length() > 100;
+        const available_space = SequenceDiff.fromOffsetPairs(
+            if (prev) |value| value.getEndExclusives() else OffsetPair.zero,
+            if (next) |value| value.getStarts() else OffsetPair.max,
+        );
+        const result = new_diff.intersect(available_space) orelse continue;
+        if (scratch.tmp.items.len > 0 and
+            result.getStarts().equals(scratch.tmp.items[scratch.tmp.items.len - 1].getEndExclusives()))
+        {
+            scratch.tmp.items[scratch.tmp.items.len - 1] = scratch.tmp.items[scratch.tmp.items.len - 1].join(result);
+        } else {
+            scratch.tmp.appendAssumeCapacity(result);
         }
-    };
+    }
 
-    var context = PostContext{
-        .allocator = allocator,
-        .sequence1 = sequence1,
-        .new_diffs = &new_diffs,
-    };
-    forEachWithNeighbors(SequenceDiff, current, &context, PostContext.process);
-    if (context.err) |e| return e;
-
-    allocator.free(current);
-    return new_diffs.toOwnedSlice();
+    std.mem.swap(std.ArrayList(SequenceDiff), diffs, &scratch.tmp);
 }
 
 fn shouldJoinDiffs(
-    allocator: Allocator,
     sequence1: *const LinesSliceCharSequence,
     sequence2: *const LinesSliceCharSequence,
     unchanged_range: OffsetRange,
     before: SequenceDiff,
     after: SequenceDiff,
-) !bool {
+) bool {
     const unchanged_line_count = sequence1.countLinesIn(unchanged_range);
     if (unchanged_line_count > 5 or unchanged_range.length() > 500) {
         return false;
     }
 
-    const unchanged_text = try sequence1.getText(allocator, unchanged_range);
-    defer allocator.free(unchanged_text);
+    const unchanged_text = sequence1.sliceText(unchanged_range);
     const trimmed = std.mem.trim(u8, unchanged_text, " \t\r\n");
     if (trimmed.len > 20 or std.mem.indexOfAny(u8, trimmed, "\r\n") != null) {
         return false;

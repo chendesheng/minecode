@@ -398,6 +398,7 @@ comptime {
     _ = @import("./vs/editor/common/diff/documentDiffProvider.zig");
     _ = @import("./vs/editor/common/diff/linesDiffComputers.zig");
     _ = @import("./vs/editor/common/diff/linesDiffWithFallback.zig");
+    _ = @import("./vs/editor/test/common/diff/diffBenchmark.test.zig");
     _ = @import("./vs/editor/common/viewModel/screenReaderSimpleModel.zig");
     _ = @import("./vs/editor/common/core/2d/dimension.zig");
     _ = @import("./vs/editor/common/config/diffEditor.zig");

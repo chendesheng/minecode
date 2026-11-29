@@ -1,3 +1,9 @@
+// Port of `src/vs/editor/common/diff/defaultLinesDiffComputer/defaultLinesDiffComputer.ts`.
+//
+// Zig allocation adaptation: reuses scratch buffers (character sequences, DP /
+// Myers work arrays, and heuristic diff lists) across all character-level
+// refinements within a `computeDiff` call, pre-sizes the line-hash table, and
+// runs sequence heuristics in place without changing upstream diff semantics.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -21,7 +27,6 @@ const DateTimeout = diff.DateTimeout;
 const InfiniteTimeout = diff.InfiniteTimeout;
 const ITimeout = diff.ITimeout;
 const SequenceDiff = diff.SequenceDiff;
-const DiffAlgorithmResult = diff.DiffAlgorithmResult;
 const DynamicProgrammingDiffing = @import("algorithms/dynamicProgrammingDiffing.zig").DynamicProgrammingDiffing;
 const EqualityScore = @import("algorithms/dynamicProgrammingDiffing.zig").EqualityScore;
 const MyersDiffAlgorithm = @import("algorithms/myersDiffAlgorithm.zig").MyersDiffAlgorithm;
@@ -29,6 +34,33 @@ const computeMovedLines = @import("computeMovedLines.zig").computeMovedLines;
 const heuristics = @import("heuristicSequenceOptimizations.zig");
 const LineSequence = @import("lineSequence.zig").LineSequence;
 const LinesSliceCharSequence = @import("linesSliceCharSequence.zig").LinesSliceCharSequence;
+
+const RefineScratch = struct {
+    slice1: LinesSliceCharSequence,
+    slice2: LinesSliceCharSequence,
+    dp: DynamicProgrammingDiffing.Scratch = .{},
+    myers: MyersDiffAlgorithm.Scratch = .{},
+    diffs: std.ArrayList(SequenceDiff) = .empty,
+    raw_diffs: std.ArrayList(SequenceDiff) = .empty,
+    heuristics_scratch: heuristics.Scratch = .{},
+
+    fn init(allocator: Allocator) RefineScratch {
+        return .{
+            .slice1 = LinesSliceCharSequence.initEmpty(allocator),
+            .slice2 = LinesSliceCharSequence.initEmpty(allocator),
+        };
+    }
+
+    fn deinit(self: *RefineScratch, allocator: Allocator) void {
+        self.slice1.deinit();
+        self.slice2.deinit();
+        self.dp.deinit(allocator);
+        self.myers.deinit(allocator);
+        self.diffs.deinit(allocator);
+        self.raw_diffs.deinit(allocator);
+        self.heuristics_scratch.deinit(allocator);
+    }
+};
 
 pub const DefaultLinesDiffComputer = struct {
     const Self = @This();
@@ -123,66 +155,74 @@ pub const DefaultLinesDiffComputer = struct {
             date_timeout = try DateTimeout.init(options.io, options.maxComputationTimeMs);
             break :blk date_timeout.interface();
         };
+        const opt_timeout: ?ITimeout = if (options.maxComputationTimeMs == 0) null else timeout;
         const consider_whitespace_changes = !options.ignoreTrimWhitespace;
 
-        var perfect_hashes = std.StringHashMap(usize).init(allocator);
-        defer perfect_hashes.deinit();
+        var perfect_hashes: std.StringHashMapUnmanaged(usize) = .empty;
+        defer perfect_hashes.deinit(allocator);
+        const estimated_unique = @max(original_lines.len, modified_lines.len) + 16;
+        try perfect_hashes.ensureTotalCapacity(allocator, @intCast(@min(estimated_unique, std.math.maxInt(u32))));
 
-        const original_lines_hashes = try allocator.alloc(u64, original_lines.len);
-        defer allocator.free(original_lines_hashes);
-        const modified_lines_hashes = try allocator.alloc(u64, modified_lines.len);
-        defer allocator.free(modified_lines_hashes);
+        const all_hashes = try allocator.alloc(u64, original_lines.len + modified_lines.len);
+        defer allocator.free(all_hashes);
+        const original_lines_hashes = all_hashes[0..original_lines.len];
+        const modified_lines_hashes = all_hashes[original_lines.len..];
 
         for (original_lines, 0..) |line, i| {
-            original_lines_hashes[i] = try getOrCreateHash(&perfect_hashes, std.mem.trim(u8, line, " \t\r\n"));
+            original_lines_hashes[i] = try getOrCreateHash(allocator, &perfect_hashes, std.mem.trim(u8, line, " \t\r\n"));
         }
         for (modified_lines, 0..) |line, i| {
-            modified_lines_hashes[i] = try getOrCreateHash(&perfect_hashes, std.mem.trim(u8, line, " \t\r\n"));
+            modified_lines_hashes[i] = try getOrCreateHash(allocator, &perfect_hashes, std.mem.trim(u8, line, " \t\r\n"));
         }
 
         var sequence1 = LineSequence.init(original_lines_hashes, original_lines);
         var sequence2 = LineSequence.init(modified_lines_hashes, modified_lines);
 
+        var scratch = RefineScratch.init(allocator);
+        defer scratch.deinit(allocator);
+
+        var line_alignments: std.ArrayList(SequenceDiff) = .empty;
+        defer line_alignments.deinit(allocator);
+
         var dynamic_programming = DynamicProgrammingDiffing{};
         var myers = MyersDiffAlgorithm{};
 
-        var line_alignment_result: DiffAlgorithmResult = undefined;
+        var hit_timeout: bool = false;
         if (sequence1.length() + sequence2.length() < 1700) {
             // Use the improved algorithm for small files
             var score_context = ScoreContext{
                 .original_lines = original_lines,
                 .modified_lines = modified_lines,
             };
-            line_alignment_result = try dynamic_programming.compute(
+            hit_timeout = try dynamic_programming.computeInto(
                 allocator,
+                &scratch.dp,
                 sequence1.sequence(),
                 sequence2.sequence(),
-                timeout,
+                opt_timeout,
                 EqualityScore{ .context = &score_context, .score = ScoreContext.score },
+                &line_alignments,
             );
         } else {
-            line_alignment_result = try myers.compute(allocator, sequence1.sequence(), sequence2.sequence(), timeout);
+            hit_timeout = try myers.computeInto(
+                allocator,
+                &scratch.myers,
+                sequence1.sequence(),
+                sequence2.sequence(),
+                opt_timeout,
+                &line_alignments,
+            );
         }
-        defer line_alignment_result.deinit(allocator);
 
-        var line_alignments = line_alignment_result.diffs;
-        var hit_timeout = line_alignment_result.hit_timeout;
-
-        var owned_alignments: ?[]SequenceDiff = null;
-        defer if (owned_alignments) |owned| allocator.free(owned);
-
-        line_alignments = adoptDiffs(allocator, &owned_alignments, try heuristics.optimizeSequenceDiffs(
-            allocator,
+        heuristics.optimizeSequenceDiffsInPlace(
             sequence1.sequence(),
             sequence2.sequence(),
-            line_alignments,
-        ));
-        line_alignments = adoptDiffs(allocator, &owned_alignments, try heuristics.removeVeryShortMatchingLinesBetweenDiffs(
-            allocator,
+            &line_alignments,
+        );
+        heuristics.removeVeryShortMatchingLinesBetweenDiffsInPlace(
             sequence1,
-            sequence2,
-            line_alignments,
-        ));
+            &line_alignments,
+        );
 
         var alignments = ArrayList(RangeMapping).init(allocator);
         defer alignments.deinit();
@@ -190,12 +230,13 @@ pub const DefaultLinesDiffComputer = struct {
         var seq1_last_start: usize = 0;
         var seq2_last_start: usize = 0;
 
-        for (line_alignments) |diff_value| {
+        for (line_alignments.items) |diff_value| {
             std.debug.assert(diff_value.seq1Range.start - seq1_last_start == diff_value.seq2Range.start - seq2_last_start);
 
             const equal_lines_count = diff_value.seq1Range.start - seq1_last_start;
             if (try self.scanForWhitespaceChanges(
                 allocator,
+                &scratch,
                 original_lines,
                 modified_lines,
                 &alignments,
@@ -203,7 +244,7 @@ pub const DefaultLinesDiffComputer = struct {
                 seq2_last_start,
                 equal_lines_count,
                 consider_whitespace_changes,
-                timeout,
+                opt_timeout,
                 options,
                 raw_changes,
             )) {
@@ -213,16 +254,25 @@ pub const DefaultLinesDiffComputer = struct {
             seq1_last_start = diff_value.seq1Range.endExclusive;
             seq2_last_start = diff_value.seq2Range.endExclusive;
 
-            const character_diffs = try self.refineDiff(allocator, original_lines, modified_lines, diff_value, timeout, consider_whitespace_changes, options, raw_changes);
-            defer allocator.free(character_diffs.mappings);
-            if (character_diffs.hit_timeout) {
+            if (try self.refineDiffInto(
+                allocator,
+                &scratch,
+                original_lines,
+                modified_lines,
+                diff_value,
+                opt_timeout,
+                consider_whitespace_changes,
+                options,
+                &alignments,
+                raw_changes,
+            )) {
                 hit_timeout = true;
             }
-            try alignments.appendSlice(character_diffs.mappings);
         }
 
         if (try self.scanForWhitespaceChanges(
             allocator,
+            &scratch,
             original_lines,
             modified_lines,
             &alignments,
@@ -230,7 +280,7 @@ pub const DefaultLinesDiffComputer = struct {
             seq2_last_start,
             original_lines.len - seq1_last_start,
             consider_whitespace_changes,
-            timeout,
+            opt_timeout,
             options,
             raw_changes,
         )) {
@@ -254,12 +304,14 @@ pub const DefaultLinesDiffComputer = struct {
         if (options.computeMoves) {
             moves = try self.computeMoves(
                 allocator,
+                &scratch,
                 changes,
                 original_lines,
                 modified_lines,
                 original_lines_hashes,
                 modified_lines_hashes,
                 timeout,
+                opt_timeout,
                 consider_whitespace_changes,
                 options,
             );
@@ -273,12 +325,14 @@ pub const DefaultLinesDiffComputer = struct {
     fn computeMoves(
         self: *const Self,
         allocator: Allocator,
+        scratch: *RefineScratch,
         changes: []DetailedLineRangeMapping,
         original_lines: []const []const u8,
         modified_lines: []const []const u8,
         hashed_original_lines: []const u64,
         hashed_modified_lines: []const u64,
         timeout: ITimeout,
+        opt_timeout: ?ITimeout,
         consider_whitespace_changes: bool,
         options: ILinesDiffComputerOptions,
     ) ![]MovedText {
@@ -293,42 +347,49 @@ pub const DefaultLinesDiffComputer = struct {
         );
         defer allocator.free(moves);
 
+        if (moves.len == 0) {
+            return allocator.alloc(MovedText, 0);
+        }
+
         var original_text = AbstractText.initArray(allocator, original_lines);
         defer original_text.deinit();
         var modified_text = AbstractText.initArray(allocator, modified_lines);
         defer modified_text.deinit();
 
-        var result = ArrayList(MovedText).init(allocator);
-        errdefer result.deinit();
+        var result = try std.ArrayList(MovedText).initCapacity(allocator, moves.len);
+        errdefer {
+            for (result.items) |*m| m.deinit(allocator);
+            result.deinit(allocator);
+        }
+
+        var move_alignments = ArrayList(RangeMapping).init(allocator);
+        defer move_alignments.deinit();
 
         for (moves) |move| {
-            const move_changes = try self.refineDiff(
+            move_alignments.clearRetainingCapacity();
+            _ = try self.refineDiffInto(
                 allocator,
+                scratch,
                 original_lines,
                 modified_lines,
                 SequenceDiff.init(move.original.toOffsetRange(), move.modified.toOffsetRange()),
-                timeout,
+                opt_timeout,
                 consider_whitespace_changes,
                 options,
+                &move_alignments,
                 null,
             );
-            defer allocator.free(move_changes.mappings);
-            const mappings = try lineRangeMappingFromRangeMappings(allocator, move_changes.mappings, &original_text, &modified_text, true);
-            errdefer {
-                for (mappings) |*mapping| {
-                    mapping.deinit(allocator);
-                }
-                allocator.free(mappings);
-            }
-            try result.append(MovedText.init(move, mappings));
+            const mappings = try lineRangeMappingFromRangeMappings(allocator, move_alignments.items, &original_text, &modified_text, true);
+            result.appendAssumeCapacity(MovedText.init(move, mappings));
         }
 
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     fn scanForWhitespaceChanges(
         self: *const Self,
         allocator: Allocator,
+        scratch: *RefineScratch,
         original_lines: []const []const u8,
         modified_lines: []const []const u8,
         alignments: *ArrayList(RangeMapping),
@@ -336,7 +397,7 @@ pub const DefaultLinesDiffComputer = struct {
         seq2_last_start: usize,
         equal_lines_count: usize,
         consider_whitespace_changes: bool,
-        timeout: ITimeout,
+        timeout: ?ITimeout,
         options: ILinesDiffComputerOptions,
         raw_changes: ?*ArrayList(RangeMapping),
     ) !bool {
@@ -351,8 +412,9 @@ pub const DefaultLinesDiffComputer = struct {
             const seq2_offset = seq2_last_start + i;
             if (!std.mem.eql(u8, original_lines[seq1_offset], modified_lines[seq2_offset])) {
                 // This is because of whitespace changes, diff these lines
-                const character_diffs = try self.refineDiff(
+                if (try self.refineDiffInto(
                     allocator,
+                    scratch,
                     original_lines,
                     modified_lines,
                     SequenceDiff.init(
@@ -362,11 +424,9 @@ pub const DefaultLinesDiffComputer = struct {
                     timeout,
                     consider_whitespace_changes,
                     options,
+                    alignments,
                     raw_changes,
-                );
-                defer allocator.free(character_diffs.mappings);
-                try alignments.appendSlice(character_diffs.mappings);
-                if (character_diffs.hit_timeout) {
+                )) {
                     hit_timeout = true;
                 }
             }
@@ -374,103 +434,94 @@ pub const DefaultLinesDiffComputer = struct {
         return hit_timeout;
     }
 
-    fn refineDiff(
+    fn refineDiffInto(
         self: *const Self,
         allocator: Allocator,
+        scratch: *RefineScratch,
         original_lines: []const []const u8,
         modified_lines: []const []const u8,
         diff_value: SequenceDiff,
-        timeout: ITimeout,
+        timeout: ?ITimeout,
         consider_whitespace_changes: bool,
         options: ILinesDiffComputerOptions,
+        out_alignments: *ArrayList(RangeMapping),
         raw_changes: ?*ArrayList(RangeMapping),
-    ) !RefineResult {
+    ) !bool {
         _ = self;
         const line_range_mapping = toLineRangeMapping(diff_value);
         const character_range_mapping = try line_range_mapping.toRangeMapping2(original_lines, modified_lines);
 
-        var slice1 = try LinesSliceCharSequence.init(allocator, original_lines, character_range_mapping.originalRange, consider_whitespace_changes);
-        defer slice1.deinit();
-        var slice2 = try LinesSliceCharSequence.init(allocator, modified_lines, character_range_mapping.modifiedRange, consider_whitespace_changes);
-        defer slice2.deinit();
+        try scratch.slice1.reset(original_lines, character_range_mapping.originalRange, consider_whitespace_changes);
+        try scratch.slice2.reset(modified_lines, character_range_mapping.modifiedRange, consider_whitespace_changes);
 
-        const use_dynamic_programming = slice1.length() + slice2.length() < 500;
+        const use_dynamic_programming = scratch.slice1.length() + scratch.slice2.length() < 500;
         var dynamic_programming = DynamicProgrammingDiffing{};
         var myers = MyersDiffAlgorithm{};
 
-        var diff_result = if (use_dynamic_programming)
-            try dynamic_programming.compute(allocator, slice1.sequence(), slice2.sequence(), timeout, null)
+        var hit_timeout = if (use_dynamic_programming)
+            try dynamic_programming.computeInto(allocator, &scratch.dp, scratch.slice1.sequence(), scratch.slice2.sequence(), timeout, null, &scratch.diffs)
         else
-            try myers.compute(allocator, slice1.sequence(), slice2.sequence(), timeout);
-        defer diff_result.deinit(allocator);
+            try myers.computeInto(allocator, &scratch.myers, scratch.slice1.sequence(), scratch.slice2.sequence(), timeout, &scratch.diffs);
 
-        var hit_timeout = diff_result.hit_timeout;
         if (raw_changes) |raw| {
             // The small-slice display algorithm favors consecutive matches over the longest common subsequence.
-            var raw_result: ?DiffAlgorithmResult = null;
-            defer {
-                if (raw_result) |*result| {
-                    result.deinit(allocator);
-                }
-            }
-            if (use_dynamic_programming and !hit_timeout) {
-                raw_result = try myers.compute(allocator, slice1.sequence(), slice2.sequence(), timeout);
-            }
-            const raw_diffs = if (raw_result) |result| result.diffs else diff_result.diffs;
-            if (raw_result) |result| {
-                if (result.hit_timeout) {
+            const raw_slice = if (use_dynamic_programming and !hit_timeout) blk: {
+                if (try myers.computeInto(allocator, &scratch.myers, scratch.slice1.sequence(), scratch.slice2.sequence(), timeout, &scratch.raw_diffs)) {
                     hit_timeout = true;
                 }
-            }
-            for (raw_diffs) |change| {
-                try raw.append(RangeMapping.init(
-                    slice1.translateRange(change.seq1Range),
-                    slice2.translateRange(change.seq2Range),
+                break :blk scratch.raw_diffs.items;
+            } else scratch.diffs.items;
+
+            try raw.ensureUnusedCapacity(raw_slice.len);
+            for (raw_slice) |change| {
+                raw.appendAssumeCapacity(RangeMapping.init(
+                    scratch.slice1.translateRange(change.seq1Range),
+                    scratch.slice2.translateRange(change.seq2Range),
                 ));
             }
         }
 
-        var owned_diffs: ?[]SequenceDiff = null;
-        defer if (owned_diffs) |owned| allocator.free(owned);
-        var diffs = diff_result.diffs;
-
-        diffs = adoptDiffs(allocator, &owned_diffs, try heuristics.optimizeSequenceDiffs(allocator, slice1.sequence(), slice2.sequence(), diffs));
-        diffs = adoptDiffs(allocator, &owned_diffs, try heuristics.extendDiffsToEntireWordIfAppropriate(
+        heuristics.optimizeSequenceDiffsInPlace(scratch.slice1.sequence(), scratch.slice2.sequence(), &scratch.diffs);
+        try heuristics.extendDiffsToEntireWordIfAppropriateInPlace(
             allocator,
-            &slice1,
-            &slice2,
-            diffs,
+            &scratch.heuristics_scratch,
+            &scratch.slice1,
+            &scratch.slice2,
+            &scratch.diffs,
             findWordContainingAny,
             false,
-        ));
+        );
 
         if (options.extendToSubwords) {
-            diffs = adoptDiffs(allocator, &owned_diffs, try heuristics.extendDiffsToEntireWordIfAppropriate(
+            try heuristics.extendDiffsToEntireWordIfAppropriateInPlace(
                 allocator,
-                &slice1,
-                &slice2,
-                diffs,
+                &scratch.heuristics_scratch,
+                &scratch.slice1,
+                &scratch.slice2,
+                &scratch.diffs,
                 findSubWordContainingAny,
                 true,
+            );
+        }
+
+        heuristics.removeShortMatchesInPlace(&scratch.diffs);
+        try heuristics.removeVeryShortMatchingTextBetweenLongDiffsInPlace(
+            allocator,
+            &scratch.heuristics_scratch,
+            &scratch.slice1,
+            &scratch.slice2,
+            &scratch.diffs,
+        );
+
+        try out_alignments.ensureUnusedCapacity(scratch.diffs.items.len);
+        for (scratch.diffs.items) |current| {
+            out_alignments.appendAssumeCapacity(RangeMapping.init(
+                scratch.slice1.translateRange(current.seq1Range),
+                scratch.slice2.translateRange(current.seq2Range),
             ));
         }
 
-        diffs = adoptDiffs(allocator, &owned_diffs, try heuristics.removeShortMatches(allocator, slice1.sequence(), slice2.sequence(), diffs));
-        diffs = adoptDiffs(allocator, &owned_diffs, try heuristics.removeVeryShortMatchingTextBetweenLongDiffs(allocator, &slice1, &slice2, diffs));
-
-        var result = ArrayList(RangeMapping).init(allocator);
-        errdefer result.deinit();
-        for (diffs) |current| {
-            try result.append(RangeMapping.init(
-                slice1.translateRange(current.seq1Range),
-                slice2.translateRange(current.seq2Range),
-            ));
-        }
-
-        return RefineResult{
-            .mappings = try result.toOwnedSlice(),
-            .hit_timeout = hit_timeout,
-        };
+        return hit_timeout;
     }
 
     fn computeDiffAny(
@@ -490,11 +541,6 @@ pub const DefaultLinesDiffComputer = struct {
             .compute_diff = computeDiffAny,
         };
     }
-};
-
-const RefineResult = struct {
-    mappings: []RangeMapping,
-    hit_timeout: bool,
 };
 
 const ScoreContext = struct {
@@ -524,13 +570,12 @@ fn emptyDiff(allocator: Allocator) !LinesDiff {
     return LinesDiff.init(allocator, changes, moves, false);
 }
 
-fn getOrCreateHash(perfect_hashes: *std.StringHashMap(usize), text: []const u8) !u64 {
-    if (perfect_hashes.get(text)) |hash| {
-        return hash;
+fn getOrCreateHash(allocator: Allocator, perfect_hashes: *std.StringHashMapUnmanaged(usize), text: []const u8) !u64 {
+    const gop = try perfect_hashes.getOrPut(allocator, text);
+    if (!gop.found_existing) {
+        gop.value_ptr.* = perfect_hashes.count() - 1;
     }
-    const hash = perfect_hashes.count();
-    try perfect_hashes.put(text, hash);
-    return hash;
+    return gop.value_ptr.*;
 }
 
 fn linesEqual(a: []const []const u8, b: []const []const u8) bool {
@@ -543,14 +588,6 @@ fn linesEqual(a: []const []const u8, b: []const []const u8) bool {
         }
     }
     return true;
-}
-
-fn adoptDiffs(allocator: Allocator, owned: *?[]SequenceDiff, new_diffs: []SequenceDiff) []SequenceDiff {
-    if (owned.*) |old| {
-        allocator.free(old);
-    }
-    owned.* = new_diffs;
-    return new_diffs;
 }
 
 fn findWordContainingAny(sequence: *const LinesSliceCharSequence, index: usize) ?OffsetRange {

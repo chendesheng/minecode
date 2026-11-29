@@ -206,12 +206,12 @@ pub const LineDiffProvider = struct {
             modified_lines.deinit();
         }
 
-        const original_views = try allocator.alloc([]const u8, original_lines.items.len);
-        defer allocator.free(original_views);
+        const total_views = original_lines.items.len + modified_lines.items.len;
+        const all_views = try allocator.alloc([]const u8, total_views);
+        defer allocator.free(all_views);
+        const original_views = all_views[0..original_lines.items.len];
+        const modified_views = all_views[original_lines.items.len..];
         for (original_lines.items, 0..) |line, index| original_views[index] = line.items;
-
-        const modified_views = try allocator.alloc([]const u8, modified_lines.items.len);
-        defer allocator.free(modified_views);
         for (modified_lines.items, 0..) |line, index| modified_views[index] = line.items;
 
         return self.computeDiffFromLines(allocator, original_views, modified_views, options);

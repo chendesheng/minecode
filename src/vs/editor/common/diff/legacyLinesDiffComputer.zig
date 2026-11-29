@@ -207,13 +207,29 @@ const LineSequence = struct {
         return i + 1;
     }
 
-    fn createCharSequence(self: *const LineSequence, should_ignore_trim_whitespace: bool, start_index: usize, end_index: usize) !CharSequence {
-        var char_codes = ArrayList(i32).init(self.allocator);
-        errdefer char_codes.deinit();
-        var line_numbers = ArrayList(usize).init(self.allocator);
-        errdefer line_numbers.deinit();
-        var columns = ArrayList(usize).init(self.allocator);
-        errdefer columns.deinit();
+    fn fillCharSequence(
+        self: *const LineSequence,
+        allocator: Allocator,
+        out: *CharSequenceScratch,
+        should_ignore_trim_whitespace: bool,
+        start_index: usize,
+        end_index: usize,
+    ) !CharSequence {
+        out.clearRetainingCapacity();
+
+        // Pre-compute exact character count to avoid repeated growth reallocs.
+        var total_chars: usize = 0;
+        {
+            var idx = start_index;
+            while (idx <= end_index) : (idx += 1) {
+                const line_content = self.lines[idx];
+                const start_col: usize = if (should_ignore_trim_whitespace) self.startColumns[idx] else 1;
+                const end_col: usize = if (should_ignore_trim_whitespace) self.endColumns[idx] else line_content.len + 1;
+                if (end_col > start_col) total_chars += end_col - start_col;
+                if (!should_ignore_trim_whitespace and idx < end_index) total_chars += 1;
+            }
+        }
+        try out.ensureTotalCapacity(allocator, total_chars);
 
         var index = start_index;
         while (index <= end_index) : (index += 1) {
@@ -222,41 +238,57 @@ const LineSequence = struct {
             const end_column: usize = if (should_ignore_trim_whitespace) self.endColumns[index] else line_content.len + 1;
             var column = start_column;
             while (column < end_column) : (column += 1) {
-                try char_codes.append(@as(i32, line_content[column - 1]));
-                try line_numbers.append(index + 1);
-                try columns.append(column);
+                out.charCodes.appendAssumeCapacity(@as(i32, line_content[column - 1]));
+                out.lineNumbers.appendAssumeCapacity(index + 1);
+                out.columns.appendAssumeCapacity(column);
             }
             if (!should_ignore_trim_whitespace and index < end_index) {
                 // Add \n if trim whitespace is not ignored
-                try char_codes.append(CharCodeLineFeed);
-                try line_numbers.append(index + 1);
-                try columns.append(line_content.len + 1);
+                out.charCodes.appendAssumeCapacity(CharCodeLineFeed);
+                out.lineNumbers.appendAssumeCapacity(index + 1);
+                out.columns.appendAssumeCapacity(line_content.len + 1);
             }
         }
 
         return .{
-            .allocator = self.allocator,
-            .charCodes = try char_codes.toOwnedSlice(),
-            .lineNumbers = try line_numbers.toOwnedSlice(),
-            .columns = try columns.toOwnedSlice(),
+            .charCodes = out.charCodes.items,
+            .lineNumbers = out.lineNumbers.items,
+            .columns = out.columns.items,
         };
     }
 };
 
 const IllegalIndexError = error{IllegalIndex};
 
-/// Sequence of characters with a mapping back to (line, column) positions.
-const CharSequence = struct {
-    allocator: Allocator,
-    charCodes: []i32,
-    lineNumbers: []usize,
-    columns: []usize,
+const CharSequenceScratch = struct {
+    charCodes: std.ArrayList(i32) = .empty,
+    lineNumbers: std.ArrayList(usize) = .empty,
+    columns: std.ArrayList(usize) = .empty,
 
-    fn deinit(self: *CharSequence) void {
-        self.allocator.free(self.charCodes);
-        self.allocator.free(self.lineNumbers);
-        self.allocator.free(self.columns);
+    fn deinit(self: *CharSequenceScratch, allocator: Allocator) void {
+        self.charCodes.deinit(allocator);
+        self.lineNumbers.deinit(allocator);
+        self.columns.deinit(allocator);
     }
+
+    fn clearRetainingCapacity(self: *CharSequenceScratch) void {
+        self.charCodes.clearRetainingCapacity();
+        self.lineNumbers.clearRetainingCapacity();
+        self.columns.clearRetainingCapacity();
+    }
+
+    fn ensureTotalCapacity(self: *CharSequenceScratch, allocator: Allocator, cap: usize) !void {
+        try self.charCodes.ensureTotalCapacity(allocator, cap);
+        try self.lineNumbers.ensureTotalCapacity(allocator, cap);
+        try self.columns.ensureTotalCapacity(allocator, cap);
+    }
+};
+
+/// Borrowed view over `CharSequenceScratch` with a mapping back to (line, column) positions.
+const CharSequence = struct {
+    charCodes: []const i32,
+    lineNumbers: []const usize,
+    columns: []const usize,
 
     fn sequence(self: *CharSequence) ISequence {
         return .{
@@ -326,6 +358,7 @@ const CharSequence = struct {
 
 fn computeDiffWithSequences(
     allocator: Allocator,
+    scratch: *LcsDiff.Scratch,
     original_sequence: ISequence,
     modified_sequence: ISequence,
     continue_processing_predicate: *ContinueProcessingPredicate,
@@ -338,20 +371,17 @@ fn computeDiffWithSequences(
         continue_processing_predicate.interface(),
     );
     defer diff_algo.deinit();
-    return diff_algo.computeDiff(pretty);
+    return diff_algo.computeDiffBorrowed(scratch, pretty);
 }
 
-fn postProcessCharChanges(allocator: Allocator, raw_changes: []const DiffChange) ![]DiffChange {
+fn postProcessCharChangesInPlace(raw_changes: []DiffChange) []DiffChange {
     if (raw_changes.len <= 1) {
-        return allocator.dupe(DiffChange, raw_changes);
+        return raw_changes;
     }
 
-    var result = ArrayList(DiffChange).init(allocator);
-    errdefer result.deinit();
-    try result.append(raw_changes[0]);
-
+    var write: usize = 1;
     for (raw_changes[1..]) |curr_change| {
-        const previous_change = result.items[result.items.len - 1];
+        const previous_change = raw_changes[write - 1];
 
         const original_matching_length = curr_change.originalStart - (previous_change.originalStart + previous_change.originalLength);
         const modified_matching_length = curr_change.modifiedStart - (previous_change.modifiedStart + previous_change.modifiedLength);
@@ -361,16 +391,17 @@ fn postProcessCharChanges(allocator: Allocator, raw_changes: []const DiffChange)
 
         if (matching_length < MINIMUM_MATCHING_CHARACTER_LENGTH) {
             // Merge the current change into the previous one
-            const previous = &result.items[result.items.len - 1];
+            const previous = &raw_changes[write - 1];
             previous.originalLength = (curr_change.originalStart + curr_change.originalLength) - previous.originalStart;
             previous.modifiedLength = (curr_change.modifiedStart + curr_change.modifiedLength) - previous.modifiedStart;
         } else {
             // Add the current change
-            try result.append(curr_change);
+            raw_changes[write] = curr_change;
+            write += 1;
         }
     }
 
-    return result.toOwnedSlice();
+    return raw_changes[0..write];
 }
 
 /// Computes the diff between two documents, producing legacy `LineChange`s.
@@ -386,6 +417,14 @@ pub const DiffComputer = struct {
     modified: LineSequence,
     continueLineDiff: ContinueProcessingPredicate,
     continueCharDiff: ContinueProcessingPredicate,
+    orig_char_scratch: CharSequenceScratch = .{},
+    mod_char_scratch: CharSequenceScratch = .{},
+    line_lcs_scratch: LcsDiff.Scratch,
+    char_lcs_scratch: LcsDiff.Scratch,
+    /// Open growable char-change list for the trailing trim-whitespace run in
+    /// `result`, avoiding O(K^2) reallocation on consecutive whitespace lines.
+    pending_ws_chars: std.ArrayList(CharChange) = .empty,
+    pending_ws_change_idx: ?usize = null,
 
     pub fn init(
         allocator: Allocator,
@@ -412,12 +451,26 @@ pub const DiffComputer = struct {
             .continueLineDiff = ContinueProcessingPredicate.init(io, opts.maxComputationTime),
             // never run after 5s for character changes...
             .continueCharDiff = ContinueProcessingPredicate.init(io, if (opts.maxComputationTime == 0) 0 else @min(opts.maxComputationTime, 5000)),
+            .line_lcs_scratch = LcsDiff.Scratch.init(allocator),
+            .char_lcs_scratch = LcsDiff.Scratch.init(allocator),
         };
     }
 
     pub fn deinit(self: *DiffComputer) void {
+        self.orig_char_scratch.deinit(self.allocator);
+        self.mod_char_scratch.deinit(self.allocator);
+        self.line_lcs_scratch.deinit(self.allocator);
+        self.char_lcs_scratch.deinit(self.allocator);
+        self.pending_ws_chars.deinit(self.allocator);
         self.original.deinit();
         self.modified.deinit();
+    }
+
+    fn flushPendingWsChars(self: *DiffComputer, result: *ArrayList(LineChange)) !void {
+        if (self.pending_ws_change_idx) |idx| {
+            self.pending_ws_change_idx = null;
+            result.items[idx].charChanges = try self.pending_ws_chars.toOwnedSlice(self.allocator);
+        }
     }
 
     pub fn computeDiff(self: *DiffComputer) !IDiffComputerResult {
@@ -453,24 +506,27 @@ pub const DiffComputer = struct {
             return .{ .quitEarly = false, .changes = changes };
         }
 
-        var diff_result = try computeDiffWithSequences(
+        const diff_result = try computeDiffWithSequences(
             self.allocator,
+            &self.line_lcs_scratch,
             self.original.sequence(),
             self.modified.sequence(),
             &self.continueLineDiff,
             self.shouldMakePrettyDiff,
         );
-        defer diff_result.deinit(self.allocator);
         const raw_changes = diff_result.changes;
         const quit_early = diff_result.quitEarly;
 
         // The diff is always computed with ignoring trim whitespace. This
         // ensures we get the prettiest diff.
         if (self.shouldIgnoreTrimWhitespace) {
-            var line_changes = ArrayList(LineChange).init(self.allocator);
-            errdefer line_changes.deinit();
+            var line_changes = try ArrayList(LineChange).initCapacity(self.allocator, raw_changes.len);
+            errdefer {
+                for (line_changes.items) |*change| change.deinit(self.allocator);
+                line_changes.deinit();
+            }
             for (raw_changes) |raw_change| {
-                try line_changes.append(try self.createLineChange(raw_change));
+                line_changes.appendAssumeCapacity(try self.createLineChange(raw_change));
             }
             return .{ .quitEarly = quit_early, .changes = line_changes };
         }
@@ -478,8 +534,13 @@ pub const DiffComputer = struct {
         // Need to post-process and introduce changes where the trim whitespace
         // is different. Note that we are looping starting at -1 to also cover
         // the lines before the first change.
-        var result = ArrayList(LineChange).init(self.allocator);
-        errdefer result.deinit();
+        var result = try ArrayList(LineChange).initCapacity(self.allocator, raw_changes.len);
+        errdefer {
+            for (result.items) |*change| change.deinit(self.allocator);
+            result.deinit();
+        }
+        self.pending_ws_change_idx = null;
+        self.pending_ws_chars.clearRetainingCapacity();
 
         var original_line_index: usize = 0;
         var modified_line_index: usize = 0;
@@ -560,6 +621,7 @@ pub const DiffComputer = struct {
             }
 
             if (next_change) |change| {
+                try self.flushPendingWsChars(&result);
                 // Emit the actual change
                 try result.append(try self.createLineChange(change));
 
@@ -568,6 +630,7 @@ pub const DiffComputer = struct {
             }
         }
 
+        try self.flushPendingWsChars(&result);
         return .{ .quitEarly = quit_early, .changes = result };
     }
 
@@ -600,35 +663,36 @@ pub const DiffComputer = struct {
             self.continueCharDiff.shouldContinue())
         {
             // Compute character changes for diff chunks of at most 20 lines...
-            var original_char_sequence = try self.original.createCharSequence(
+            var original_char_sequence = try self.original.fillCharSequence(
+                self.allocator,
+                &self.orig_char_scratch,
                 self.shouldIgnoreTrimWhitespace,
                 @intCast(diff_change.originalStart),
                 @intCast(diff_change.originalStart + diff_change.originalLength - 1),
             );
-            defer original_char_sequence.deinit();
 
-            var modified_char_sequence = try self.modified.createCharSequence(
+            var modified_char_sequence = try self.modified.fillCharSequence(
+                self.allocator,
+                &self.mod_char_scratch,
                 self.shouldIgnoreTrimWhitespace,
                 @intCast(diff_change.modifiedStart),
                 @intCast(diff_change.modifiedStart + diff_change.modifiedLength - 1),
             );
-            defer modified_char_sequence.deinit();
 
             if (original_char_sequence.charCodes.len > 0 and modified_char_sequence.charCodes.len > 0) {
-                var raw_result = try computeDiffWithSequences(
+                const raw_result = try computeDiffWithSequences(
                     self.allocator,
+                    &self.char_lcs_scratch,
                     original_char_sequence.sequence(),
                     modified_char_sequence.sequence(),
                     &self.continueCharDiff,
                     true,
                 );
-                defer raw_result.deinit(self.allocator);
 
                 const raw_changes = if (self.shouldPostProcessCharChanges)
-                    try postProcessCharChanges(self.allocator, raw_result.changes)
+                    postProcessCharChangesInPlace(raw_result.changes)
                 else
-                    try self.allocator.dupe(DiffChange, raw_result.changes);
-                defer self.allocator.free(raw_changes);
+                    raw_result.changes;
 
                 const mapped = try self.allocator.alloc(CharChange, raw_changes.len);
                 errdefer self.allocator.free(mapped);
@@ -671,10 +735,20 @@ pub const DiffComputer = struct {
             return;
         }
 
-        var char_changes: ?[]CharChange = null;
+        try self.flushPendingWsChars(result);
+
+        try result.append(.{
+            .originalStartLineNumber = original_line_number,
+            .originalEndLineNumber = original_line_number,
+            .modifiedStartLineNumber = modified_line_number,
+            .modifiedEndLineNumber = modified_line_number,
+            .charChanges = null,
+        });
+
         if (self.shouldComputeCharChanges) {
-            const allocated = try self.allocator.alloc(CharChange, 1);
-            allocated[0] = .{
+            self.pending_ws_change_idx = result.items.len - 1;
+            self.pending_ws_chars.clearRetainingCapacity();
+            try self.pending_ws_chars.append(self.allocator, .{
                 .originalStartLineNumber = original_line_number,
                 .originalStartColumn = original_start_column,
                 .originalEndLineNumber = original_line_number,
@@ -683,17 +757,8 @@ pub const DiffComputer = struct {
                 .modifiedStartColumn = modified_start_column,
                 .modifiedEndLineNumber = modified_line_number,
                 .modifiedEndColumn = modified_end_column,
-            };
-            char_changes = allocated;
+            });
         }
-
-        try result.append(.{
-            .originalStartLineNumber = original_line_number,
-            .originalEndLineNumber = original_line_number,
-            .modifiedStartLineNumber = modified_line_number,
-            .modifiedEndLineNumber = modified_line_number,
-            .charChanges = char_changes,
-        });
     }
 
     fn mergeTrimWhitespaceCharChange(
@@ -710,64 +775,55 @@ pub const DiffComputer = struct {
             return false;
         }
 
-        const previous_change = &result.items[result.items.len - 1];
+        const last_idx = result.items.len - 1;
+        const previous_change = &result.items[last_idx];
 
         if (previous_change.originalEndLineNumber == 0 or previous_change.modifiedEndLineNumber == 0) {
             // Don't merge with inserts/deletes
             return false;
         }
 
-        if (previous_change.originalEndLineNumber == original_line_number and
-            previous_change.modifiedEndLineNumber == modified_line_number)
-        {
-            if (self.shouldComputeCharChanges) {
-                if (previous_change.charChanges) |char_changes| {
-                    const appended = try self.allocator.alloc(CharChange, char_changes.len + 1);
-                    @memcpy(appended[0..char_changes.len], char_changes);
-                    appended[char_changes.len] = .{
-                        .originalStartLineNumber = original_line_number,
-                        .originalStartColumn = original_start_column,
-                        .originalEndLineNumber = original_line_number,
-                        .originalEndColumn = original_end_column,
-                        .modifiedStartLineNumber = modified_line_number,
-                        .modifiedStartColumn = modified_start_column,
-                        .modifiedEndLineNumber = modified_line_number,
-                        .modifiedEndColumn = modified_end_column,
-                    };
-                    self.allocator.free(char_changes);
-                    previous_change.charChanges = appended;
-                }
-            }
-            return true;
+        const same_line = previous_change.originalEndLineNumber == original_line_number and
+            previous_change.modifiedEndLineNumber == modified_line_number;
+        const next_line = previous_change.originalEndLineNumber + 1 == original_line_number and
+            previous_change.modifiedEndLineNumber + 1 == modified_line_number;
+
+        if (!same_line and !next_line) {
+            return false;
         }
 
-        if (previous_change.originalEndLineNumber + 1 == original_line_number and
-            previous_change.modifiedEndLineNumber + 1 == modified_line_number)
-        {
+        if (next_line) {
             previous_change.originalEndLineNumber = original_line_number;
             previous_change.modifiedEndLineNumber = modified_line_number;
-            if (self.shouldComputeCharChanges) {
-                if (previous_change.charChanges) |char_changes| {
-                    const appended = try self.allocator.alloc(CharChange, char_changes.len + 1);
-                    @memcpy(appended[0..char_changes.len], char_changes);
-                    appended[char_changes.len] = .{
-                        .originalStartLineNumber = original_line_number,
-                        .originalStartColumn = original_start_column,
-                        .originalEndLineNumber = original_line_number,
-                        .originalEndColumn = original_end_column,
-                        .modifiedStartLineNumber = modified_line_number,
-                        .modifiedStartColumn = modified_start_column,
-                        .modifiedEndLineNumber = modified_line_number,
-                        .modifiedEndColumn = modified_end_column,
-                    };
-                    self.allocator.free(char_changes);
-                    previous_change.charChanges = appended;
-                }
-            }
-            return true;
         }
 
-        return false;
+        if (self.shouldComputeCharChanges) {
+            const new_char = CharChange{
+                .originalStartLineNumber = original_line_number,
+                .originalStartColumn = original_start_column,
+                .originalEndLineNumber = original_line_number,
+                .originalEndColumn = original_end_column,
+                .modifiedStartLineNumber = modified_line_number,
+                .modifiedStartColumn = modified_start_column,
+                .modifiedEndLineNumber = modified_line_number,
+                .modifiedEndColumn = modified_end_column,
+            };
+            if (self.pending_ws_change_idx != null and self.pending_ws_change_idx.? == last_idx) {
+                try self.pending_ws_chars.append(self.allocator, new_char);
+            } else if (previous_change.charChanges) |char_changes| {
+                // Promote previous change's charChanges into `pending_ws_chars`
+                // so any subsequent consecutive merges stay amortized O(1).
+                try self.flushPendingWsChars(result);
+                self.pending_ws_chars.clearRetainingCapacity();
+                try self.pending_ws_chars.ensureTotalCapacity(self.allocator, char_changes.len + 1);
+                self.pending_ws_chars.appendSliceAssumeCapacity(char_changes);
+                self.pending_ws_chars.appendAssumeCapacity(new_char);
+                self.allocator.free(char_changes);
+                previous_change.charChanges = null;
+                self.pending_ws_change_idx = last_idx;
+            }
+        }
+        return true;
     }
 };
 
@@ -794,7 +850,7 @@ pub const LegacyLinesDiffComputer = struct {
         var result = try diff_computer.computeDiff();
         defer result.deinit();
 
-        var changes = ArrayList(DetailedLineRangeMapping).init(allocator);
+        var changes = try ArrayList(DetailedLineRangeMapping).initCapacity(allocator, result.changes.items.len);
         errdefer {
             for (changes.items) |*change| {
                 change.deinit(allocator);
@@ -814,6 +870,48 @@ pub const LegacyLinesDiffComputer = struct {
                 LineRange.init(line_change.modifiedStartLineNumber + 1, line_change.modifiedStartLineNumber + 1)
             else
                 LineRange.init(line_change.modifiedStartLineNumber, line_change.modifiedEndLineNumber + 1);
+
+            if (changes.items.len > 0) {
+                const last_change = &changes.items[changes.items.len - 1];
+                if (last_change.modified.endLineNumberExclusive == modified_range.startLineNumber or
+                    last_change.original.endLineNumberExclusive == original_range.startLineNumber)
+                {
+                    // Join touching diffs directly without allocating an intermediate
+                    // slice for the current change's charChanges.
+                    const joined_inner: ?[]RangeMapping = blk: {
+                        const previous_inner = last_change.inner_changes orelse break :blk null;
+                        const cur_chars = line_change.charChanges orelse break :blk null;
+                        const combined = try allocator.alloc(RangeMapping, previous_inner.len + cur_chars.len);
+                        @memcpy(combined[0..previous_inner.len], previous_inner);
+                        for (cur_chars, 0..) |char_change, index| {
+                            combined[previous_inner.len + index] = RangeMapping.init(
+                                Range.init(
+                                    char_change.originalStartLineNumber,
+                                    char_change.originalStartColumn,
+                                    char_change.originalEndLineNumber,
+                                    char_change.originalEndColumn,
+                                ),
+                                Range.init(
+                                    char_change.modifiedStartLineNumber,
+                                    char_change.modifiedStartColumn,
+                                    char_change.modifiedEndLineNumber,
+                                    char_change.modifiedEndColumn,
+                                ),
+                            );
+                        }
+                        break :blk combined;
+                    };
+                    if (last_change.inner_changes) |inner| {
+                        allocator.free(inner);
+                    }
+                    last_change.* = DetailedLineRangeMapping.init(
+                        last_change.original.join(original_range),
+                        last_change.modified.join(modified_range),
+                        joined_inner,
+                    );
+                    continue;
+                }
+            }
 
             var inner_changes: ?[]RangeMapping = null;
             if (line_change.charChanges) |char_changes| {
@@ -837,42 +935,7 @@ pub const LegacyLinesDiffComputer = struct {
                 inner_changes = mapped;
             }
 
-            var change = DetailedLineRangeMapping.init(original_range, modified_range, inner_changes);
-
-            if (changes.items.len > 0) {
-                const last_change = changes.items[changes.items.len - 1];
-                if (last_change.modified.endLineNumberExclusive == change.modified.startLineNumber or
-                    last_change.original.endLineNumberExclusive == change.original.startLineNumber)
-                {
-                    // join touching diffs. Probably moving diffs up/down in the
-                    // algorithm causes touching diffs.
-                    const joined_inner: ?[]RangeMapping = blk: {
-                        const previous_inner = last_change.inner_changes orelse break :blk null;
-                        const current_inner = change.inner_changes orelse break :blk null;
-                        const combined = try allocator.alloc(RangeMapping, previous_inner.len + current_inner.len);
-                        @memcpy(combined[0..previous_inner.len], previous_inner);
-                        @memcpy(combined[previous_inner.len..], current_inner);
-                        break :blk combined;
-                    };
-                    const joined = DetailedLineRangeMapping.init(
-                        last_change.original.join(change.original),
-                        last_change.modified.join(change.modified),
-                        joined_inner,
-                    );
-
-                    if (last_change.inner_changes) |inner| {
-                        allocator.free(inner);
-                    }
-                    if (change.inner_changes) |inner| {
-                        allocator.free(inner);
-                    }
-                    change = joined;
-
-                    _ = changes.pop();
-                }
-            }
-
-            try changes.append(change);
+            changes.appendAssumeCapacity(DetailedLineRangeMapping.init(original_range, modified_range, inner_changes));
         }
 
         const moves = try allocator.alloc(lines_diff_computer.MovedText, 0);
@@ -1074,4 +1137,24 @@ test "LegacyLinesDiffComputer joins touching diffs" {
     // The two changed regions are separated by an unchanged line, so they stay
     // separate.
     try std.testing.expectEqual(@as(usize, 2), result.changes.len);
+}
+
+test "DiffComputer merges consecutive trim whitespace runs accurately" {
+    const allocator = std.testing.allocator;
+    const original = [_][]const u8{ "  a", "  b", "  c", "d", "  e" };
+    const modified = [_][]const u8{ "    a  ", "    b", "    c  ", "x", "    e" };
+    var result = try runDiffComputer(allocator, &original, &modified, default_opts);
+    defer result.deinit();
+
+    // Lines 1-3 merge into one whitespace run, line 4 is a content change,
+    // line 5 is a separate whitespace change merged onto line 4.
+    try std.testing.expectEqual(@as(usize, 2), result.changes.items.len);
+    try std.testing.expectEqual(@as(usize, 1), result.changes.items[0].originalStartLineNumber);
+    try std.testing.expectEqual(@as(usize, 3), result.changes.items[0].originalEndLineNumber);
+    // Line 1: lead + trail (2), Line 2: lead (1), Line 3: lead + trail (2) => 5 charChanges
+    try std.testing.expectEqual(@as(usize, 5), result.changes.items[0].charChanges.?.len);
+    // Line 4 content change + Line 5 leading whitespace change merged into lines 4-5
+    try std.testing.expectEqual(@as(usize, 4), result.changes.items[1].originalStartLineNumber);
+    try std.testing.expectEqual(@as(usize, 5), result.changes.items[1].originalEndLineNumber);
+    try std.testing.expectEqual(@as(usize, 2), result.changes.items[1].charChanges.?.len);
 }

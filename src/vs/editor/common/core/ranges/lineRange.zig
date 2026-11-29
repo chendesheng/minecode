@@ -400,6 +400,16 @@ pub const LineRangeSet = struct {
     // Subtracts all ranges in this set from `range` and returns the result.
     pub fn subtractFrom(self: *const LineRangeSet, range: LineRange) !LineRangeSet {
         const allocator = self._normalizedRanges.allocator;
+        var result = ArrayList(LineRange).init(allocator);
+        errdefer result.deinit();
+        try self.subtractFromInto(range, &result);
+        return LineRangeSet.init(result);
+    }
+
+    /// Subtracts all ranges in this set from `range`, writing the resulting
+    /// normalized ranges into `out` (reusing its existing capacity).
+    pub fn subtractFromInto(self: *const LineRangeSet, range: LineRange, out: *ArrayList(LineRange)) !void {
+        out.clearRetainingCapacity();
         // idx of first element that touches range or that is after range
         const joinRangeStartIdx = findFirstIdxMonotonousOrArrLen(LineRange, self._normalizedRanges.items, range, struct {
             fn pred(r: LineRange, rg: LineRange) bool {
@@ -414,25 +424,21 @@ pub const LineRangeSet = struct {
         }.pred, 0, self._normalizedRanges.items.len)) |i| i + 1 else 0;
 
         if (joinRangeStartIdx == joinRangeEndIdxExclusive) {
-            var rgs = ArrayList(LineRange).init(allocator);
-            try rgs.append(range);
-            return LineRangeSet.init(rgs);
+            try out.append(range);
+            return;
         }
 
-        var result = ArrayList(LineRange).init(allocator);
         var startLineNumber = range.startLineNumber;
         for (joinRangeStartIdx..joinRangeEndIdxExclusive) |i| {
             const r = self._normalizedRanges.items[i];
             if (r.startLineNumber > startLineNumber) {
-                try result.append(LineRange.init(startLineNumber, r.startLineNumber));
+                try out.append(LineRange.init(startLineNumber, r.startLineNumber));
             }
             startLineNumber = r.endLineNumberExclusive;
         }
         if (startLineNumber < range.endLineNumberExclusive) {
-            try result.append(LineRange.init(startLineNumber, range.endLineNumberExclusive));
+            try out.append(LineRange.init(startLineNumber, range.endLineNumberExclusive));
         }
-
-        return LineRangeSet.init(result);
     }
 
     pub fn toString(self: *const LineRangeSet, writer: *Io.Writer) !void {
