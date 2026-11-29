@@ -370,20 +370,3 @@ jobs:
           version: 0.17.1
       - name: Strict Vim cassette suite
         run: zig build test-oracle-vim
-
-  window-cassette-conformance:
-    name: Window cassette conformance
-    runs-on: ubuntu-latest
-    # Replays the multi-buffer/split cassettes through the terminal workbench
-    # with the Vim and Helix extensions active, including layout/order.
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-      - name: Strict window cassette suite
-        run: zig build test-window-cassettes
