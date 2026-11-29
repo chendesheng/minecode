@@ -283,8 +283,11 @@ mode, selections and cursors. Every cassette has a `seed.buffers` array and
 `states[].buffers`; a single-document case is a one-item array. Cases with
 `kind: "workbench"` seed named buffers and assert the active document, all
 buffer texts, split orientation, spatial group order, per-group tab order and
-the active tab/group through the real terminal workbench. The Helix pin is coupled to its
-patch and the committed cassettes; bump them together.
+the active tab/group through the real terminal workbench. The editor replay
+also asserts the rendered caret and painted selection, not only the raw
+`selections` fields, so the block cursor's screen position is part of the
+conformance contract. The Helix pin is coupled to its patch and the committed
+cassettes; bump them together.
 
 Native and cross builds use the `third_party/oniguruma` git submodule by default,
 pinned to Oniguruma **6.9.10** at commit

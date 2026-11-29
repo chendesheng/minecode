@@ -175,6 +175,16 @@ pub const HelixEngine = struct {
     /// per-range `old_visual_position`: crossing a shorter line clamps the
     /// caret but keeps the column for the next vertical move.
     desired_column: ?usize = null,
+    /// Helix's canonical selection set. The editor only stores the rendered
+    /// projection: the caret sits on the block cursor (`Range::cursor`) and a
+    /// forward selection ends before that cell, as Helix paints it. Commands
+    /// read and write these raw anchor/head ranges, matching
+    /// `Document::selection` in Helix.
+    selections: ArrayList(Selection),
+    /// The editor selections produced by projecting `selections`. They are
+    /// compared when an external action (pointer, undo, command) changes the
+    /// editor's cursor state.
+    projected: ArrayList(Selection),
     /// Selections when the `/` or `?` prompt opened. Incremental previews
     /// always search from this head, and Escape restores these selections.
     search_origin: ?[]Selection = null,
@@ -227,12 +237,16 @@ pub const HelixEngine = struct {
             .regex_buffer = ArrayList(u8).init(allocator),
             .last_search = ArrayList(u8).init(allocator),
             .last_selections = ArrayList(Selection).init(allocator),
+            .selections = ArrayList(Selection).init(allocator),
+            .projected = ArrayList(Selection).init(allocator),
             .last_insert_text = ArrayList(u8).init(allocator),
             .insert_buffer = ArrayList(u8).init(allocator),
             .insert_ranges = ArrayList(helixSelection.Range).init(allocator),
             .registers = registers,
             .owns_registers = shared_registers == null,
         };
+        // Adopt the editor's opening selection as the initial Helix range.
+        try self.syncStoreFromEditorIfNeeded();
         return self;
     }
 
@@ -245,6 +259,8 @@ pub const HelixEngine = struct {
         self.last_search.deinit();
         self.freeSearchOrigin();
         self.last_selections.deinit();
+        self.selections.deinit();
+        self.projected.deinit();
         self.last_insert_text.deinit();
         self.insert_buffer.deinit();
         self.insert_ranges.deinit();
@@ -277,7 +293,9 @@ pub const HelixEngine = struct {
             }
             return result;
         }
-        return self.editor.getSelections(allocator);
+        const result = try allocator.alloc(Selection, self.selections.items.len);
+        @memcpy(result, self.selections.items);
+        return result;
     }
 
     /// Primary Helix-visible selection (index 0, matching the editor's primary
@@ -286,7 +304,8 @@ pub const HelixEngine = struct {
         if (self.mode == .insert and self.insert_ranges.items.len > 0) {
             return self.selectionFromRange(self.insert_ranges.items[0]);
         }
-        return self.editor.getSelection();
+        if (self.selections.items.len > 0) return self.selections.items[0];
+        return Selection.init(1, 1, 1, 1);
     }
 
     pub fn statusText(self: *HelixEngine) []const u8 {
@@ -346,15 +365,23 @@ pub const HelixEngine = struct {
         self.surround = null;
         self.minor_select = false;
         if (self.mode != .insert) self.mode = .normal;
+        self.syncStoreFromEditorIfNeeded() catch {};
     }
 
     pub fn handleKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
+        // Pointer selections, undo and editor commands can move the editor
+        // cursor without a Helix key. Adopt them before the command runs.
+        try self.syncStoreFromEditorIfNeeded();
         if (!self.replaying) {
             if (self.macro_recording != null and !isMacroStopKey(event)) {
                 try self.recordMacroKey(event);
             }
         }
         const consumed = try self.dispatchKey(event);
+        // Commands that finish with an editor cursor (deletions, undo,
+        // indentation) leave the projection one step behind; reconcile before
+        // the next key.
+        try self.syncStoreFromEditorIfNeeded();
         self.ensureCursorInView();
         // The reference commits pending changes to history after each
         // non-insert key event; this is what makes `d u` undo the seeded edit
@@ -378,13 +405,102 @@ pub const HelixEngine = struct {
     // Selections and positions
     // ------------------------------------------------------------------
 
+    /// Helix's raw selections, independent of the editor's rendered caret.
+    /// Insert mode is the exception: the editor's point selections are the
+    /// insertion cursors and the Helix ranges live in `insert_ranges`.
     fn getSelections(self: *HelixEngine) ![]Selection {
-        return self.editor.getSelections(self.allocator);
+        if (self.mode == .insert) return self.editor.getSelections(self.allocator);
+        return self.allocator.dupe(Selection, self.selections.items);
     }
 
-    fn setSelections(self: *HelixEngine, selections: []const Selection) !void {
+    /// Replaces Helix's raw selections and projects them to the editor.
+    pub fn setSelections(self: *HelixEngine, selections: []const Selection) !void {
         if (selections.len == 0) return;
-        try self.editor.setSelections(selections);
+        if (self.mode == .insert) {
+            try self.editor.setSelections(selections);
+            return;
+        }
+        self.selections.clearRetainingCapacity();
+        try self.selections.appendSlice(selections);
+        try self.projectSelections();
+    }
+
+    /// Records a selection set the editor already holds, without emitting
+    /// another cursor update. Used after an edit whose cursor computation the
+    /// editor applied itself.
+    fn adoptSelections(self: *HelixEngine, selections: []const Selection) !void {
+        self.selections.clearRetainingCapacity();
+        try self.selections.appendSlice(selections);
+        self.projected.clearRetainingCapacity();
+        try self.projected.appendSlice(selections);
+    }
+
+    /// Paints Helix's selection set through the editor: the caret is the block
+    /// cursor and a forward selection stops before that cell. This is the
+    /// deliberate projection that lets the shared editor view render Helix's
+    /// selection-first model without a modal editor mode.
+    fn projectSelections(self: *HelixEngine) !void {
+        var text = try TextReader.init(self.editor.model);
+        defer text.deinit();
+        self.projected.clearRetainingCapacity();
+        try self.projected.ensureTotalCapacity(self.selections.items.len);
+        for (self.selections.items) |selection| {
+            self.projected.appendAssumeCapacity(self.displaySelection(&text, selection));
+        }
+        try self.editor.setSelections(self.projected.items);
+    }
+
+    fn displaySelection(self: *HelixEngine, text: *TextReader, selection: Selection) Selection {
+        const anchor = selection.getSelectionStart();
+        const head = selection.getPosition();
+        if (Position.compare(anchor, head) >= 0) return selection;
+        const cursor = helixSelection.readerCursor(text, self.selectionRange(selection)) catch head_offset: {
+            break :head_offset self.editor.model.getOffsetAt(head);
+        };
+        const cursor_position = self.editor.model.getPositionAt(cursor);
+        return Selection.init(anchor.lineNumber, anchor.column, cursor_position.lineNumber, cursor_position.column);
+    }
+
+    /// Recovers a raw Helix range from the editor's display projection after
+    /// an external cursor change (pointer, undo, editor command). An empty
+    /// selection is left as a point: it is the editor's normal caret encoding
+    /// and commands widen it where Helix needs a one-grapheme range.
+    fn rawSelectionFromDisplay(self: *HelixEngine, text: *TextReader, selection: Selection) Selection {
+        const anchor = selection.getSelectionStart();
+        const head = selection.getPosition();
+        if (Position.compare(anchor, head) >= 0) return selection;
+        const head_offset = self.editor.model.getOffsetAt(head);
+        const raw_offset = helixSelection.readerNextBoundary(text, head_offset) catch head_offset;
+        const raw_head = self.editor.model.getPositionAt(raw_offset);
+        return Selection.init(anchor.lineNumber, anchor.column, raw_head.lineNumber, raw_head.column);
+    }
+
+    fn selectionsEqual(a: []const Selection, b: []const Selection) bool {
+        if (a.len != b.len) return false;
+        for (a, b) |*left, *right| {
+            if (!Selection.equalsSelection(left, right)) return false;
+        }
+        return true;
+    }
+
+    /// Reconciles Helix's store with the editor when an external action
+    /// changed the cursor state. Projected selections are the common case and
+    /// leave the store untouched.
+    fn syncStoreFromEditorIfNeeded(self: *HelixEngine) !void {
+        if (self.mode == .insert) return;
+        const current = try self.editor.getSelections(self.allocator);
+        defer self.allocator.free(current);
+        if (selectionsEqual(current, self.projected.items)) return;
+        var text = try TextReader.init(self.editor.model);
+        defer text.deinit();
+        const raw = try self.allocator.alloc(Selection, current.len);
+        defer self.allocator.free(raw);
+        for (current, 0..) |selection, index| raw[index] = self.rawSelectionFromDisplay(&text, selection);
+        try self.setSelections(raw);
+    }
+
+    fn editorSelections(self: *HelixEngine) ![]Selection {
+        return self.editor.getSelections(self.allocator);
     }
 
     fn rememberSelections(self: *HelixEngine, selections: []const Selection) !void {
@@ -947,6 +1063,16 @@ pub const HelixEngine = struct {
                 );
             }
             try self.setSelections(selections);
+        } else {
+            // The edit leaves the editor's caret at the deletion point; Helix
+            // stores that point as the current range until the next command
+            // widens it.
+            const points = try self.allocator.alloc(Selection, cursors.len);
+            defer self.allocator.free(points);
+            for (cursors, 0..) |point, index| {
+                points[index] = Selection.init(point.lineNumber, point.column, point.lineNumber, point.column);
+            }
+            try self.adoptSelections(points);
         }
     }
 
@@ -1399,7 +1525,9 @@ pub const HelixEngine = struct {
         }
         try self.editor.moveWrappedLine(down, extend, count);
         if (!extend) {
-            const moved = try self.getSelections();
+            // The editor moved its own cursor state; the Helix store still has
+            // the points from before the move.
+            const moved = try self.editorSelections();
             defer self.allocator.free(moved);
             try self.setNormalizedSelections(moved);
         }
@@ -1442,9 +1570,9 @@ pub const HelixEngine = struct {
             defer self.allocator.free(selections);
             if (selections.len == 0) return;
             const anchor = selections[0].getSelectionStart();
-            try self.editor.setSelections(&[_]Selection{Selection.init(anchor.lineNumber, anchor.column, clamped.lineNumber, clamped.column)});
+            try self.setSelections(&[_]Selection{Selection.init(anchor.lineNumber, anchor.column, clamped.lineNumber, clamped.column)});
         } else {
-            try self.editor.setSelections(&[_]Selection{Selection.init(clamped.lineNumber, clamped.column, clamped.lineNumber, clamped.column)});
+            try self.setSelections(&[_]Selection{Selection.init(clamped.lineNumber, clamped.column, clamped.lineNumber, clamped.column)});
         }
     }
 
@@ -1521,7 +1649,7 @@ pub const HelixEngine = struct {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         if (selections.len == 0) {
-            try self.editor.setCursor(target);
+            try self.setSelections(&[_]Selection{Selection.init(target.lineNumber, target.column, target.lineNumber, target.column)});
             return;
         }
         const updated = try self.allocator.alloc(Selection, selections.len);
@@ -1650,7 +1778,7 @@ pub const HelixEngine = struct {
 
     fn selectAll(self: *HelixEngine) !void {
         const line_count = self.editor.model.getLineCount();
-        try self.editor.setSelections(&[_]Selection{Selection.init(1, 1, line_count, self.lineMaxColumn(line_count))});
+        try self.setSelections(&[_]Selection{Selection.init(1, 1, line_count, self.lineMaxColumn(line_count))});
     }
 
     fn collapseSelection(self: *HelixEngine) !void {
@@ -1847,7 +1975,7 @@ pub const HelixEngine = struct {
         if (all_linewise) {
             var open_edits = ArrayList(PendingEdit).init(self.allocator);
             defer open_edits.deinit();
-            const after_delete = try self.getSelections();
+            const after_delete = try self.editorSelections();
             defer self.allocator.free(after_delete);
             for (after_delete) |selection| {
                 const position = Position.init(selection.getPosition().lineNumber, 1);
@@ -1856,7 +1984,7 @@ pub const HelixEngine = struct {
             if (open_edits.items.len > 0) try self.applyEditBatch(open_edits.items, .cursor_start);
         }
 
-        const opened = try self.getSelections();
+        const opened = try self.editorSelections();
         defer self.allocator.free(opened);
         var after_text = try self.modelValue();
         defer after_text.deinit();
@@ -2099,7 +2227,10 @@ pub const HelixEngine = struct {
             const cursor = self.editor.model.getPositionAt(ensured.cursor(text.items));
             points[index] = Selection.init(cursor.lineNumber, cursor.column, cursor.lineNumber, cursor.column);
         }
-        try self.setSelections(points);
+        // Insertion points are editor state, not the Helix range set; the
+        // pre-insert ranges stay in the engine until Esc projects the final
+        // selection.
+        try self.editor.setSelections(points);
     }
 
     fn enterInsert(self: *HelixEngine, kind: InsertKind) !void {
@@ -2181,7 +2312,7 @@ pub const HelixEngine = struct {
         }
         // Helix `open` places a point selection on the new line; the insert
         // range is that point's one-grapheme range.
-        const opened = try self.getSelections();
+        const opened = try self.editorSelections();
         defer self.allocator.free(opened);
         var after_text = try self.modelValue();
         defer after_text.deinit();
@@ -2238,7 +2369,7 @@ pub const HelixEngine = struct {
             return;
         }
 
-        const selections = try self.getSelections();
+        const selections = try self.editorSelections();
         defer self.allocator.free(selections);
         const collapsed = try self.allocator.alloc(Selection, selections.len);
         defer self.allocator.free(collapsed);
@@ -2673,7 +2804,7 @@ pub const HelixEngine = struct {
             ));
             try self.setNormalizedSelections(combined.items);
         } else {
-            try self.editor.setSelections(&[_]Selection{Selection.init(
+            try self.setSelections(&[_]Selection{Selection.init(
                 range.startLineNumber,
                 range.startColumn,
                 range.endLineNumber,

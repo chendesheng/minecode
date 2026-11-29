@@ -34,24 +34,36 @@ disabled and persisted off, and the editor reports the precedence.
 
 ## Editor state ownership
 
-The Helix engine keeps only Helix command state: pending prefix/count, the
-selected register, search pattern, macro recording and the last inserted text.
-Everything else belongs to the editor:
+The Helix engine keeps Helix command state: pending prefix/count, the selected
+register, search pattern, macro recording, the last inserted text and the
+canonical selection set. Content, undo/redo history and the rendered cursor
+projection belong to the editor:
 
-- Cursor state is derived from the stored selections; the vertical desired
-  column is engine state (`desired_column`).
+- Cursor state is derived from the engine's selection set; the vertical
+  desired column is engine state (`desired_column`). The editor stores only
+  the rendered projection of that set.
 - `u`/`U` call `Editor.undo()`/`Editor.redo()`. An insert session or a change
   command is one editor undo group; the engine brackets it with
   `beginUndoGroup()`/`endUndoGroup()`. After each normal-mode key the engine
   closes any open undo group, matching the reference's per-key history
   granularity (the recorder's seeded edit is committed together with the first
   edit command, and a selection-only command commits it separately).
-- Selections are Helix ranges: `anchor`/`head` are stored verbatim and every
-  command restores the block-cursor invariant (`ensure_invariants`: grapheme
-  aligned, one grapheme wide, point only at the end of the document). Commands
-  that Helix defines in terms of the block cursor (`w`/`b`/`e`, text objects,
-  `r`, `~`, insert placement, dot repeat) read `Range::cursor()` rather than
-  the editor's selection head.
+- Selections are Helix ranges in the engine's store: `anchor`/`head` are kept
+  verbatim and every command restores the block-cursor invariant
+  (`ensure_invariants`: grapheme aligned, one grapheme wide, point only at the
+  end of the document). Commands that Helix defines in terms of the block
+  cursor (`w`/`b`/`e`, text objects, `r`, `~`, insert placement, dot repeat)
+  read `Range::cursor()` rather than the editor's selection head.
+- The engine owns the block-cursor projection. Its canonical selection set is
+  a raw Helix range list; the editor only stores the rendered projection: the
+  caret sits on `Range::cursor()` (the previous grapheme of a forward head),
+  and a forward selection ends before that cell, matching the reference's
+  `doc_selection_highlights`. This is implemented entirely in
+  `helixEngine.zig` using the ordinary editor selection API; the editor has no
+  modal cursor mode. Insert mode uses the editor's insertion points and the
+  pre-insert ranges stay in the engine until Escape projects the final
+  selection. The reference-cassette replay asserts the rendered caret and the
+  projected selection alongside the raw ranges and cursor set.
 - `j`/`k` move by visual line: model lines when the document does not wrap and
   the editor's wrapped-line movement when it does. `gj`/`gk` move by logical
   line. The engine remembers the desired column across repeated vertical moves,
@@ -71,8 +83,10 @@ Everything else belongs to the editor:
   selections and the previous pattern's highlights; `n`/`N` keep the current
   match emphasized. `ITextEditor` is the only editor surface the engine sees.
 
-There is no Helix-owned undo history and no separate selection store. The engine
-stores the last selection set only for `gv`.
+There is no Helix-owned undo history. The engine owns the canonical selection
+set; the editor stores only its rendered projection, and the engine reconciles
+the two when an external action (pointer, undo, editor command) changes the
+editor cursor. The engine stores the last selection set only for `gv`.
 
 ## Supported surface
 
