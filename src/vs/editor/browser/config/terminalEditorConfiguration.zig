@@ -361,6 +361,18 @@ pub fn applyViewSettings(
             options.set(.effectiveCursorStyle, value);
         }
     }
+    if (readBool(reader, "editor.selectOnLineNumbers", language_id, resource)) |value| {
+        const previous = options.get(.selectOnLineNumbers);
+        mark(changed, .selectOnLineNumbers, previous != value);
+        any = any or previous != value;
+        options.set(.selectOnLineNumbers, value);
+    }
+    if (readBool(reader, "editor.doubleClickSelectsBlock", language_id, resource)) |value| {
+        const previous = options.get(.doubleClickSelectsBlock);
+        mark(changed, .doubleClickSelectsBlock, previous != value);
+        any = any or previous != value;
+        options.set(.doubleClickSelectsBlock, value);
+    }
     if (readString(reader, "editor.multiCursorModifier", language_id, resource)) |text| {
         if (parseMultiCursorModifier(text)) |value| {
             const previous = options.get(.multiCursorModifier);
@@ -600,6 +612,8 @@ test "terminalEditorConfiguration: view settings map onto computed options" {
     try settings.set("editor.roundedSelection", .{ .bool = false });
     try settings.set("editor.cursorStyle", .{ .string = "underline" });
     try settings.set("editor.multiCursorModifier", .{ .string = "ctrlCmd" });
+    try settings.set("editor.selectOnLineNumbers", .{ .bool = false });
+    try settings.set("editor.doubleClickSelectsBlock", .{ .bool = false });
     try settings.set("editor.matchBrackets", .{ .string = "never" });
     try settings.set("editor.wordWrap", .{ .string = "bounded" });
     try settings.set("editor.wordWrapColumn", .{ .integer = 120 });
@@ -618,6 +632,10 @@ test "terminalEditorConfiguration: view settings map onto computed options" {
     try std.testing.expectEqual(TextEditorCursorStyle.Underline, options.get(.cursorStyle));
     try std.testing.expectEqual(TextEditorCursorStyle.Underline, options.get(.effectiveCursorStyle));
     try std.testing.expectEqual(MultiCursorModifier.ctrl_key, options.get(.multiCursorModifier));
+    try std.testing.expect(!options.get(.selectOnLineNumbers));
+    try std.testing.expect(!options.get(.doubleClickSelectsBlock));
+    try std.testing.expect(changed[@backingInt(EditorOption.doubleClickSelectsBlock)]);
+    try std.testing.expect(changed[@backingInt(EditorOption.selectOnLineNumbers)]);
     try std.testing.expectEqual(MatchBrackets.never, options.get(.matchBrackets));
     try std.testing.expectEqual(editorOptions.WordWrap.bounded, options.get(.wordWrap));
     try std.testing.expectEqual(@as(i32, 120), options.get(.wordWrapColumn));

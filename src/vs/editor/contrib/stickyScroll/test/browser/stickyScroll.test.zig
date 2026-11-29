@@ -481,6 +481,9 @@ pub fn Tests(comptime ViewType: type) type {
 
             var down = ui.MouseEvent{ .kind = .down, .x = 10, .y = 0, .button = .left };
             _ = try fixture.view.?.dispatchMouse(&down);
+            try testing.expectEqual(@as(usize, 1), fixture.editor.modelCursorPosition().lineNumber);
+            down.kind = .up;
+            _ = try fixture.view.?.dispatchMouse(&down);
             try testing.expectEqual(@as(usize, 7), fixture.editor.modelCursorPosition().lineNumber);
             _ = fixture.editor.setTopViewLine(9);
             try fixture.view.?.refresh();
@@ -494,7 +497,169 @@ pub fn Tests(comptime ViewType: type) type {
                 .mods = .{ .shift = true },
             };
             _ = try fixture.view.?.dispatchMouse(&shift_down);
+            shift_down.kind = .up;
+            _ = try fixture.view.?.dispatchMouse(&shift_down);
             try testing.expectEqual(@as(usize, 12), fixture.editor.modelCursorPosition().lineNumber);
+        }
+
+        test "sticky scroll retains unchanged rows and root across renders" {
+            const allocator = testing.allocator;
+            var fixture: Fixture = undefined;
+            try fixture.init(allocator, scrollable_text, &symbols);
+            defer fixture.deinit();
+            try fixture.createView();
+            try fixture.updateProvider();
+            _ = fixture.editor.setTopViewLine(9);
+            try fixture.view.?.refresh();
+            try fixture.view.?.paint();
+            const widget = fixture.controller.?.widget;
+            const root = widget.root_node.?;
+            const first = widget.rendered_rows.items[0].node;
+            try fixture.view.?.refresh();
+            try fixture.view.?.paint();
+            try testing.expectEqual(root, widget.root_node.?);
+            try testing.expectEqual(first, widget.rendered_rows.items[0].node);
+            _ = fixture.editor.setTopViewLine(10);
+            try fixture.view.?.refresh();
+            try fixture.view.?.paint();
+            try testing.expectEqual(root, widget.root_node.?);
+            try testing.expectEqual(first, widget.rendered_rows.items[0].node);
+        }
+
+        test "sticky header navigation followed by content clicks preserves the visible viewport" {
+            const allocator = testing.allocator;
+            var fixture: Fixture = undefined;
+            try fixture.init(allocator, scrollable_text, &symbols);
+            defer fixture.deinit();
+            try fixture.createView();
+            try fixture.updateProvider();
+            const view = fixture.view.?;
+
+            // Repeatedly reveal either nested sticky header, then click each
+            // uncovered row without moving the viewport.
+            for (0..2) |header| {
+                _ = fixture.editor.setTopViewLine(9);
+                try view.refresh();
+                try view.paint();
+                const expected = fixture.controller.?.widget.getLineNumberAt(header).?;
+                var down = ui.MouseEvent{ .kind = .down, .x = 10, .y = header, .button = .left };
+                _ = try view.dispatchMouse(&down);
+                var up = ui.MouseEvent{ .kind = .up, .x = 10, .y = header, .button = .left };
+                _ = try view.dispatchMouse(&up);
+                try view.paint();
+                try testing.expectEqual(expected, fixture.editor.modelCursorPosition().lineNumber);
+                const scroll_top = fixture.editor.scrollTop();
+                const cursor_row = view.visibleRowOf(Position.init(expected, 1)).?;
+                try testing.expect(cursor_row >= fixture.controller.?.getStickyScrollWidgetHeight());
+                const first = fixture.controller.?.getStickyScrollWidgetHeight();
+                for (first..fixture.editor.textHeight()) |row| {
+                    const line = fixture.editor.viewLineAtViewportRow(row) orelse continue;
+                    const model_line = fixture.editor.modelLineNumber(line);
+                    down = .{ .kind = .down, .x = 10, .y = row, .button = .left };
+                    _ = try view.dispatchMouse(&down);
+                    up = .{ .kind = .up, .x = 10, .y = row, .button = .left };
+                    _ = try view.dispatchMouse(&up);
+                    try view.paint();
+                    try testing.expectEqual(model_line, fixture.editor.modelCursorPosition().lineNumber);
+                    try testing.expectEqual(scroll_top, fixture.editor.scrollTop());
+                }
+            }
+        }
+
+        test "sticky navigation in mounted editor preserves scroll on content click" {
+            const allocator = testing.allocator;
+            var surface = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 20 });
+            defer surface.deinit();
+            const doc = surface.document();
+            try @import("../../../../browser/editorCss.zig").register(doc);
+            const root = try doc.createElement(.div);
+            doc.setRoot(root);
+            const pane = try doc.createElement(.div);
+            pane.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 12 },
+                .top = .{ .cells = 3 },
+                .width = .{ .cells = 80 },
+                .height = .{ .cells = 12 },
+            });
+            _ = try root.appendChild(pane);
+
+            var fixture: Fixture = undefined;
+            try fixture.init(allocator, scrollable_text, &symbols);
+            defer fixture.deinit();
+            try fixture.createView();
+            try fixture.updateProvider();
+            const view = fixture.view.?;
+            try view.mountInto(&surface, pane, 12, 3, 0);
+            for (0..2) |header| {
+                _ = fixture.editor.setTopViewLine(9);
+                try view.refresh();
+                try surface.paintFrame();
+                const expected = fixture.controller.?.widget.getLineNumberAt(header).?;
+                var down = ui.MouseEvent{ .kind = .down, .x = 10, .y = header, .button = .left };
+                _ = try view.dispatchMouse(&down);
+                var up = ui.MouseEvent{ .kind = .up, .x = 10, .y = header, .button = .left };
+                _ = try view.dispatchMouse(&up);
+                try view.paint();
+                try surface.paintFrame();
+                try testing.expectEqual(expected, fixture.editor.modelCursorPosition().lineNumber);
+                const scroll_top = fixture.editor.scrollTop();
+                const first = fixture.controller.?.getStickyScrollWidgetHeight();
+                for (first..fixture.editor.textHeight()) |row| {
+                    const line = fixture.editor.viewLineAtViewportRow(row) orelse continue;
+                    const model_line = fixture.editor.modelLineNumber(line);
+                    down = .{ .kind = .down, .x = 10, .y = row, .button = .left };
+                    _ = try view.dispatchMouse(&down);
+                    up = .{ .kind = .up, .x = 10, .y = row, .button = .left };
+                    _ = try view.dispatchMouse(&up);
+                    try view.paint();
+                    try surface.paintFrame();
+                    try testing.expectEqual(model_line, fixture.editor.modelCursorPosition().lineNumber);
+                    try testing.expectEqual(scroll_top, fixture.editor.scrollTop());
+                }
+            }
+        }
+
+        test "sticky scroll survives an unchanged editor layout before a mouse click" {
+            const allocator = testing.allocator;
+            var fixture: Fixture = undefined;
+            try fixture.init(allocator, scrollable_text, &symbols);
+            defer fixture.deinit();
+            try fixture.createView();
+            try fixture.updateProvider();
+            const editor = fixture.editor;
+            const view = fixture.view.?;
+
+            // Wheel scrolling can leave the caret on line one. A repeated
+            // CodeEditorWidget.layout at the same size must not reveal it.
+            _ = editor.setTopViewLine(9);
+            try view.refresh();
+            try view.paint();
+            try testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+            const scroll_top = editor.scrollTop();
+            editor.setViewport(editor.screen_width, editor.screen_height);
+            try testing.expectEqual(scroll_top, editor.scrollTop());
+
+            // Click the rendered sticky line, not the old caret's line.
+            var down = ui.MouseEvent{ .kind = .down, .x = 10, .y = 0, .button = .left };
+            _ = try view.dispatchMouse(&down);
+            var up = ui.MouseEvent{ .kind = .up, .x = 10, .y = 0, .button = .left };
+            _ = try view.dispatchMouse(&up);
+            try testing.expectEqual(@as(usize, 7), editor.modelCursorPosition().lineNumber);
+
+            _ = editor.setTopViewLine(12);
+            try view.refresh();
+            try view.paint();
+            const clicked_row: usize = 3;
+            const clicked_line = editor.modelLineNumber(editor.viewLineAtViewportRow(clicked_row).?);
+            const before_content_click = editor.scrollTop();
+            editor.setViewport(editor.screen_width, editor.screen_height);
+            down = .{ .kind = .down, .x = 10, .y = clicked_row, .button = .left };
+            _ = try view.dispatchMouse(&down);
+            up = .{ .kind = .up, .x = 10, .y = clicked_row, .button = .left };
+            _ = try view.dispatchMouse(&up);
+            try testing.expectEqual(clicked_line, editor.modelCursorPosition().lineNumber);
+            try testing.expectEqual(before_content_click, editor.scrollTop());
         }
 
         test "sticky fold glyph toggles the indentation folding region" {
@@ -516,6 +681,8 @@ pub fn Tests(comptime ViewType: type) type {
                 .y = 0,
                 .button = .left,
             };
+            _ = try fixture.view.?.dispatchMouse(&down);
+            down.kind = .up;
             _ = try fixture.view.?.dispatchMouse(&down);
             try testing.expectEqual(
                 @import("../../../folding/browser/folding.zig").FoldState.collapsed,

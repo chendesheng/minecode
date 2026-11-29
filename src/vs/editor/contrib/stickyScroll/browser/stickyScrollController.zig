@@ -175,8 +175,7 @@ pub const StickyScrollController = struct {
         self.host_bound = false;
         self.widget.focused = false;
         self.widget.focused_index = -1;
-        self.widget.root_node = null;
-        self.widget.focus_node_value = null;
+        self.widget.resetRenderedRows();
     }
 
     pub fn attachWindow(self: *StickyScrollController, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
@@ -192,6 +191,7 @@ pub const StickyScrollController = struct {
         }
         self.provider.dispose();
         self.allocator.destroy(self.provider);
+        if (self.host_bound) self.host.remove_widget(self.host.context);
         self.widget.deinit();
         self.allocator.destroy(self);
     }
@@ -307,6 +307,26 @@ pub const StickyScrollController = struct {
         if (!self.host_bound) return;
         self.widget.clearFocus();
         self.host.focus_editor(self.host.context);
+    }
+
+    /// Port of the CLICK listener in _registerMouseListeners.
+    pub fn onMouseClick(self: *StickyScrollController, click: sticky_widget.StickyClick) void {
+        if (!self.host_bound or click.mods.ctrl or click.mods.alt or click.button != .left) return;
+        // The terminal has no key-up event to clear the shift preview. The
+        // widget has already captured the actual rendered row and scope end.
+        self.setShowEndForLine(null);
+        if (click.mods.shift) {
+            self.widget.clearFocus();
+            self.host.reveal_line_centered(self.host.context, click.end_line);
+            return;
+        }
+        if (click.folding_icon) {
+            self.host.toggle_fold(self.host.context, click.model_line);
+            return;
+        }
+        const position = click.position orelse return;
+        self.widget.clearFocus();
+        self.host.reveal_position(self.host.context, position);
     }
 
     pub fn goToFocused(self: *StickyScrollController) void {
@@ -525,6 +545,7 @@ pub const StickyScrollController = struct {
             .onScrollChanged = onScrollChanged,
             .onLineMappingChanged = onLineMappingChanged,
             .onLinesChanged = onLinesChanged,
+            .onThemeChanged = onThemeChanged,
             .onTokensChanged = onTokensChanged,
             .onCursorStateChanged = onCursorStateChanged,
             .onConfigurationChanged = onConfigurationChangedEvent,
@@ -542,22 +563,33 @@ pub const StickyScrollController = struct {
 
     fn onLineMappingChanged(context: *anyopaque, _: *const view_events.ViewLineMappingChangedEvent) bool {
         const self: *StickyScrollController = @ptrCast(@alignCast(context));
+        self.widget.invalidateRowsFrom(0);
         self.refreshState();
         return false;
     }
 
     fn onLinesChanged(context: *anyopaque, _: *const view_events.ViewLinesChangedEvent) bool {
         const self: *StickyScrollController = @ptrCast(@alignCast(context));
+        self.widget.invalidateRowsFrom(0);
+        self.host.request_frame(self.host.context);
         self.scheduleUpdate();
+        return false;
+    }
+
+    fn onThemeChanged(context: *anyopaque, _: *const view_events.ViewThemeChangedEvent) bool {
+        const self: *StickyScrollController = @ptrCast(@alignCast(context));
+        self.widget.invalidateRowsFrom(0);
+        self.host.request_frame(self.host.context);
         return false;
     }
 
     fn onTokensChanged(context: *anyopaque, event: *const view_events.ViewTokensChangedEvent) bool {
         const self: *StickyScrollController = @ptrCast(@alignCast(context));
         if (self.state) |state| {
-            for (state.start_line_numbers) |line| {
+            for (state.start_line_numbers, 0..) |line, index| {
                 for (event.ranges) |range| {
                     if (line >= range.fromLineNumber and line <= range.toLineNumber) {
+                        self.widget.invalidateRowsFrom(index);
                         self.host.request_frame(self.host.context);
                         return false;
                     }
@@ -577,6 +609,7 @@ pub const StickyScrollController = struct {
 
     fn onConfigurationChangedEvent(context: *anyopaque, _: *const view_events.ViewConfigurationChangedEvent) bool {
         const self: *StickyScrollController = @ptrCast(@alignCast(context));
+        self.widget.invalidateRowsFrom(0);
         self.onConfigurationChanged();
         return false;
     }

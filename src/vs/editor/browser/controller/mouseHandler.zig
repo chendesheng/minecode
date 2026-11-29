@@ -31,12 +31,9 @@ pub const TerminalMouseHost = struct {
     scrollbar_dragging: *const fn (context: *anyopaque) bool,
     drag_scrollbar: *const fn (context: *anyopaque, y: usize) void,
     toggle_fold: *const fn (context: *anyopaque, x: usize, y: usize) anyerror!bool,
-    line_for_node: *const fn (context: *anyopaque, node: *ui.Node) ?usize,
-    position_at_cell: *const fn (context: *anyopaque, view_line: usize, x: usize) anyerror!Position,
-    set_cursor: *const fn (context: *anyopaque, position: Position) anyerror!void,
-    selection_start: *const fn (context: *anyopaque) Position,
-    select_from: *const fn (context: *anyopaque, anchor: Position, position: Position) anyerror!void,
-    update_drag_selection: *const fn (context: *anyopaque, anchor: Position, position: Position) anyerror!void,
+    dispatch_navigation: *const fn (context: *anyopaque, data: @import("../view/viewController.zig").IMouseDispatchData) void,
+    select_on_line_numbers: *const fn (context: *anyopaque) bool,
+    now_ms: *const fn (context: *anyopaque) i64,
     dispatch_click: *const fn (
         context: *anyopaque,
         press_x: usize,
@@ -47,109 +44,139 @@ pub const TerminalMouseHost = struct {
     ) void,
 };
 
-/// Port of the mouse-state subset of `MouseHandler`.
+/// Port of MouseDownState: terminal mouse reports do not carry the browser's
+/// click detail, so derive it using the same 400ms/position boundary.
+pub const MouseDownState = struct {
+    mods: ui.Modifiers = .{},
+    button: ui.MouseButton = .none,
+    started_on_line_numbers: bool = false,
+    last_position: ?Position = null,
+    last_time: i64 = 0,
+    count: usize = 0,
+
+    pub fn trySetCount(self: *MouseDownState, now: i64, position: Position, previous_press_active: bool) void {
+        if (previous_press_active or now - self.last_time > 400 or
+            (if (self.last_position) |last| !last.equals(position) else true))
+        {
+            self.count = 1;
+        } else self.count += 1;
+        self.last_position = position;
+        self.last_time = now;
+    }
+};
+
+const MouseTarget = @import("../editorBrowser.zig").MouseTarget;
+const controller = @import("../view/viewController.zig");
+
+/// Port of MouseHandler/MouseDownOperation for decoded terminal pointer events.
+/// The widget/scrollbar handling stays at their native boundary; selection
+/// decisions are delegated to ViewController with a single classified target.
 pub const TerminalMouseHandler = struct {
     press: ?MousePress = null,
-    drag_anchor: ?Position = null,
+    mouse_state: MouseDownState = .{},
+    active: bool = false,
+    last_position: ?Position = null,
     drag_moved: bool = false,
 
     pub fn reset(self: *TerminalMouseHandler) void {
         self.press = null;
-        self.drag_anchor = null;
+        self.active = false;
+        self.last_position = null;
         self.drag_moved = false;
+        self.mouse_state = .{};
     }
 
-    pub fn dispatch(
-        self: *TerminalMouseHandler,
-        host: TerminalMouseHost,
-        event: *ui.MouseEvent,
-        target: *ui.Node,
-    ) !bool {
-        var caret_changed = false;
+    fn dispatchNavigation(self: *TerminalMouseHandler, host: TerminalMouseHost, target: MouseTarget, in_selection_mode: bool) bool {
+        const position = target.view_position orelse return false;
+        host.dispatch_navigation(host.context, .{
+            .position = position,
+            .mouseColumn = target.mouse_column,
+            .revealType = .minimal,
+            .startedOnLineNumbers = self.mouse_state.started_on_line_numbers,
+            .inSelectionMode = in_selection_mode,
+            .mouseDownCount = self.mouse_state.count,
+            .altKey = self.mouse_state.mods.alt,
+            .ctrlKey = self.mouse_state.mods.ctrl,
+            .metaKey = false,
+            .shiftKey = self.mouse_state.mods.shift,
+            .leftButton = self.mouse_state.button == .left,
+            .middleButton = self.mouse_state.button == .middle,
+            .onInjectedText = if (target.detail) |detail| detail == .content_text and detail.content_text.injected_text != null else false,
+        });
+        self.last_position = position;
+        return true;
+    }
+
+    pub fn dispatch(self: *TerminalMouseHandler, host: TerminalMouseHost, event: *ui.MouseEvent, target: MouseTarget) !bool {
         switch (event.kind) {
             .down => {
                 if (event.button == .left and host.is_scrollbar_hit(host.context, event.x, event.y)) {
                     self.reset();
-                    if (!event.default_prevented) {
-                        host.begin_scrollbar_drag(host.context, event.x, event.y);
-                    }
+                    if (!event.default_prevented) host.begin_scrollbar_drag(host.context, event.x, event.y);
                     return false;
                 }
                 host.end_scrollbar_drag(host.context);
-                if (event.button == .left and
-                    !event.default_prevented and
-                    try host.toggle_fold(host.context, event.x, event.y))
-                {
+                if (event.button == .left and !event.default_prevented and try host.toggle_fold(host.context, event.x, event.y)) {
                     self.reset();
                     return true;
                 }
-                if (event.button == .left) {
-                    self.press = .{ .x = event.x, .y = event.y };
-                    self.drag_anchor = null;
-                    self.drag_moved = false;
-                    if (!event.default_prevented) {
-                        if (host.line_for_node(host.context, target)) |view_line| {
-                            const position = try host.position_at_cell(host.context, view_line, event.x);
-                            if (event.mods.shift) {
-                                const anchor = host.selection_start(host.context);
-                                self.drag_anchor = anchor;
-                                try host.select_from(host.context, anchor, position);
-                            } else {
-                                try host.set_cursor(host.context, position);
-                                self.drag_anchor = position;
-                            }
-                            caret_changed = true;
-                        }
+                const previous_active = self.press != null;
+                if (event.button == .left) self.press = .{ .x = event.x, .y = event.y };
+                self.active = false;
+                self.drag_moved = false;
+                self.last_position = null;
+                const content = target.type == .content_text or target.type == .content_empty;
+                const line_numbers = target.type == .gutter_line_numbers and host.select_on_line_numbers(host.context);
+                const button = event.button == .left or event.button == .middle;
+                const mac_ctrl_click = @import("builtin").os.tag == .macos and event.button == .left and event.mods.ctrl;
+                if (!event.default_prevented and button and !mac_ctrl_click and (content or line_numbers)) {
+                    if (target.view_position) |position| {
+                        self.mouse_state.mods = event.mods;
+                        self.mouse_state.button = event.button;
+                        self.mouse_state.started_on_line_numbers = line_numbers;
+                        self.mouse_state.trySetCount(host.now_ms(host.context), position, previous_active);
+                        self.active = true;
+                        return self.dispatchNavigation(host, target, event.mods.shift);
                     }
                 }
+                self.mouse_state.count = 0;
+                return false;
             },
             .move => {
                 if (host.scrollbar_dragging(host.context)) {
                     host.drag_scrollbar(host.context, event.y);
                     return false;
                 }
-                if (event.button == .left) {
-                    if (self.drag_anchor) |anchor| {
-                        if (host.line_for_node(host.context, target)) |view_line| {
-                            const position = try host.position_at_cell(host.context, view_line, event.x);
-                            if (position.lineNumber != anchor.lineNumber or
-                                position.column != anchor.column)
-                            {
-                                try host.update_drag_selection(host.context, anchor, position);
-                                self.drag_moved = true;
-                                caret_changed = true;
-                            }
+                if (self.active and (event.button == .left or event.button == .middle)) {
+                    if (target.view_position) |position| {
+                        if (self.last_position == null or !self.last_position.?.equals(position)) {
+                            self.mouse_state.mods = event.mods;
+                            self.drag_moved = true;
+                            return self.dispatchNavigation(host, target, true);
                         }
                     }
                 }
+                return false;
             },
             .up => {
                 if (host.scrollbar_dragging(host.context)) {
                     host.end_scrollbar_drag(host.context);
                     return false;
                 }
+                self.active = false;
+                self.last_position = null;
                 if (event.button == .left) {
                     if (self.press) |press| {
                         self.press = null;
                         const drag_moved = self.drag_moved;
-                        self.drag_anchor = null;
                         self.drag_moved = false;
-                        if (!drag_moved) {
-                            host.dispatch_click(
-                                host.context,
-                                press.x,
-                                press.y,
-                                event.x,
-                                event.y,
-                                event.mods,
-                            );
-                        }
+                        if (!drag_moved) host.dispatch_click(host.context, press.x, press.y, event.x, event.y, event.mods);
                     }
                 }
+                return false;
             },
-            .wheel, .click => {},
+            .wheel, .click => return false,
         }
-        return caret_changed;
     }
 };
 
@@ -178,31 +205,16 @@ test "terminal mouse handler tracks a press, drag and release" {
         fn noFold(_: *anyopaque, _: usize, _: usize) anyerror!bool {
             return false;
         }
-        fn line(_: *anyopaque, _: *ui.Node) ?usize {
+        fn navigate(context: *anyopaque, data: controller.IMouseDispatchData) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (data.inSelectionMode) self.selections += 1;
+            self.cursor = data.position;
+        }
+        fn selectLines(_: *anyopaque) bool {
+            return true;
+        }
+        fn now(_: *anyopaque) i64 {
             return 1;
-        }
-        fn atCell(context: *anyopaque, _: usize, x: usize) anyerror!Position {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            _ = self;
-            return Position.init(1, x + 1);
-        }
-        fn setCursor(context: *anyopaque, position: Position) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.cursor = position;
-        }
-        fn start(context: *anyopaque) Position {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            return self.cursor;
-        }
-        fn selectFrom(context: *anyopaque, _: Position, position: Position) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.selections += 1;
-            self.cursor = position;
-        }
-        fn updateDrag(context: *anyopaque, _: Position, position: Position) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.selections += 1;
-            self.cursor = position;
         }
         fn click(context: *anyopaque, _: usize, _: usize, _: usize, _: usize, _: ui.Modifiers) void {
             const self: *@This() = @ptrCast(@alignCast(context));
@@ -221,27 +233,24 @@ test "terminal mouse handler tracks a press, drag and release" {
         .scrollbar_dragging = State.notDragging,
         .drag_scrollbar = State.noWheel,
         .toggle_fold = State.noFold,
-        .line_for_node = State.line,
-        .position_at_cell = State.atCell,
-        .set_cursor = State.setCursor,
-        .selection_start = State.start,
-        .select_from = State.selectFrom,
-        .update_drag_selection = State.updateDrag,
+        .dispatch_navigation = State.navigate,
+        .select_on_line_numbers = State.selectLines,
+        .now_ms = State.now,
         .dispatch_click = State.click,
     };
     var handler = TerminalMouseHandler{};
 
     var down = ui.MouseEvent{ .kind = .down, .x = 2, .y = 0, .button = .left };
-    try testing.expect(try handler.dispatch(host, &down, undefined));
+    try testing.expect(try handler.dispatch(host, &down, .{ .type = .content_text, .view_position = Position.init(1, down.x + 1), .mouse_column = down.x + 1 }));
     try testing.expectEqual(@as(usize, 3), state.cursor.column);
 
     var move = ui.MouseEvent{ .kind = .move, .x = 5, .y = 0, .button = .left };
-    try testing.expect(try handler.dispatch(host, &move, undefined));
+    try testing.expect(try handler.dispatch(host, &move, .{ .type = .content_text, .view_position = Position.init(1, move.x + 1), .mouse_column = move.x + 1 }));
     try testing.expectEqual(@as(usize, 1), state.selections);
     try testing.expect(handler.drag_moved);
 
     var up = ui.MouseEvent{ .kind = .up, .x = 5, .y = 0, .button = .left };
-    try testing.expect(!try handler.dispatch(host, &up, undefined));
+    try testing.expect(!try handler.dispatch(host, &up, .{}));
     try testing.expectEqual(@as(usize, 0), state.clicks);
     try testing.expect(handler.press == null);
 }

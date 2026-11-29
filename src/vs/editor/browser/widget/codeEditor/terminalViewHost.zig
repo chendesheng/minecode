@@ -1051,6 +1051,8 @@ pub const TerminalViewHost = struct {
             .get_vertical_offset_after_line_number = getVerticalOffsetAfter,
             .get_line_height_for_line_number = getLineHeight,
             .set_max_line_width = setMaxLineWidth,
+            .set_scroll_position = setScrollPosition,
+            .validate_scroll_position = validateScrollPosition,
         };
     }
 
@@ -1076,6 +1078,14 @@ pub const TerminalViewHost = struct {
     fn getLineHeight(context: *anyopaque, line_number: usize) f64 {
         return host(context).editor.viewLayout().getLineHeightForLineNumber(line_number);
     }
+    fn validateScrollPosition(context: *anyopaque, position: @import("../../../../base/common/scrollable.zig").INewScrollPosition) @import("../../../../base/common/scrollable.zig").IScrollPosition {
+        return host(context).editor.viewLayout().validateScrollPosition(position);
+    }
+
+    fn setScrollPosition(context: *anyopaque, position: @import("../../../../base/common/scrollable.zig").INewScrollPosition, scroll_type: @import("../../../common/editorCommon.zig").ScrollType) void {
+        host(context).editor.viewLayout().setScrollPosition(position, scroll_type == .Immediate);
+    }
+
     fn setMaxLineWidth(context: *anyopaque, width: f64) void {
         host(context).max_line_width = width;
         host(context).editor.viewLayout().setMaxLineWidth(width);

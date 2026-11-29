@@ -41,10 +41,12 @@ pub const TerminalMouseHost = struct {
     geometry: *const fn (context: *anyopaque) Geometry,
     view_line_at_row: *const fn (context: *anyopaque, row: usize) ?usize,
     whitespace_at_row: *const fn (context: *anyopaque, row: usize) anyerror!?@import("../../common/viewModel.zig").IViewWhitespaceViewportData,
+    end_view_position_at_view_line: *const fn (context: *anyopaque, view_line: usize) anyerror!Position,
     end_position_at_view_line: *const fn (context: *anyopaque, view_line: usize) anyerror!Position,
     /// Rendered text width in cells, or null when the view line is not laid
     /// out in the current frame.
     line_text_width: *const fn (context: *anyopaque, view_line: usize) ?usize,
+    view_position_at_point: *const fn (context: *anyopaque, view_line: usize, column: usize) anyerror!Position,
     position_at_view_point: *const fn (context: *anyopaque, view_line: usize, column: usize) anyerror!Position,
     injected_text_at_view_point: ?*const fn (*anyopaque, usize, usize) anyerror!?@import("../../common/modelLineProjectionData.zig").InjectedText = null,
     glyph_lane_at: *const fn (context: *anyopaque, model_line: usize, column: usize) ?@import("../../common/model.zig").GlyphMarginLane,
@@ -54,7 +56,7 @@ pub const TerminalMouseHost = struct {
 pub fn createMouseTarget(host: TerminalMouseHost, x: usize, y: usize) !MouseTarget {
     const geometry = host.geometry(host.context);
     const element = host.element_at(host.context, x, y);
-    const mouse_column = x + 1;
+    const mouse_column = (x +| geometry.scroll_left) -| geometry.gutter_width +| 1;
 
     if (host.content_widget_contains(host.context, x, y)) {
         return .{ .element = element, .type = .content_widget, .mouse_column = mouse_column };
@@ -77,6 +79,7 @@ pub fn createMouseTarget(host: TerminalMouseHost, x: usize, y: usize) !MouseTarg
             .element = element,
             .type = .scrollbar,
             .position = try host.position_at_view_point(host.context, view_line, 0),
+            .view_position = try host.view_position_at_point(host.context, view_line, 0),
             .mouse_column = mouse_column,
         };
     }
@@ -90,6 +93,10 @@ pub fn createMouseTarget(host: TerminalMouseHost, x: usize, y: usize) !MouseTarg
             .element = element,
             .type = if (x < geometry.gutter_width) .gutter_view_zone else .content_view_zone,
             .position = position,
+            .view_position = if (before != null and (after == null or offset < zone.verticalOffset + zone.height / 2))
+                try host.end_view_position_at_view_line(host.context, zone.afterLineNumber)
+            else
+                try host.view_position_at_point(host.context, zone.afterLineNumber + 1, 0),
             .mouse_column = mouse_column,
             .detail = .{ .view_zone = .{
                 .view_zone_id = zone.id,
@@ -107,6 +114,7 @@ pub fn createMouseTarget(host: TerminalMouseHost, x: usize, y: usize) !MouseTarg
             .element = element,
             .type = .gutter_glyph_margin,
             .position = position,
+            .view_position = try host.view_position_at_point(host.context, @min(view_line, geometry.view_line_count), 0),
             .mouse_column = mouse_column,
             .detail = .{ .glyph_margin = .{ .glyphMarginLane = host.glyph_lane_at(host.context, position.lineNumber, x) } },
         };
@@ -120,15 +128,20 @@ pub fn createMouseTarget(host: TerminalMouseHost, x: usize, y: usize) !MouseTarg
             else
                 .gutter_line_numbers,
             .position = position,
+            .view_position = try host.view_position_at_point(host.context, @min(view_line, geometry.view_line_count), 0),
             .range = Range.init(position.lineNumber, position.column, position.lineNumber, position.column),
             .mouse_column = mouse_column,
         };
     }
 
     if (view_line > geometry.view_line_count) {
+        const position = try host.end_position_at_view_line(host.context, geometry.view_line_count);
         return .{
             .element = element,
             .type = .content_empty,
+            .position = position,
+            .view_position = try host.end_view_position_at_view_line(host.context, geometry.view_line_count),
+            .range = Range.init(position.lineNumber, position.column, position.lineNumber, position.column),
             .mouse_column = mouse_column,
             .detail = .{ .content_empty = .{ .is_after_lines = true } },
         };
@@ -139,6 +152,7 @@ pub fn createMouseTarget(host: TerminalMouseHost, x: usize, y: usize) !MouseTarg
         @as(isize, @intCast(geometry.scroll_left));
     const offset: usize = if (signed_offset <= 0) 0 else @intCast(signed_offset);
     const position = try host.position_at_view_point(host.context, view_line, offset);
+    const view_position = try host.view_position_at_point(host.context, view_line, offset);
     const range = Range.init(position.lineNumber, position.column, position.lineNumber, position.column);
     const text_width = host.line_text_width(host.context, view_line) orelse {
         return .{
@@ -154,6 +168,7 @@ pub fn createMouseTarget(host: TerminalMouseHost, x: usize, y: usize) !MouseTarg
             .element = element,
             .type = .content_text,
             .position = position,
+            .view_position = view_position,
             .range = range,
             .mouse_column = mouse_column,
             .detail = .{ .content_text = .{ .injected_text = if (host.injected_text_at_view_point) |get| try get(host.context, view_line, offset) else null } },
@@ -163,6 +178,7 @@ pub fn createMouseTarget(host: TerminalMouseHost, x: usize, y: usize) !MouseTarg
         .element = element,
         .type = .content_empty,
         .position = position,
+        .view_position = view_position,
         .range = range,
         .mouse_column = mouse_column,
         .detail = .{ .content_empty = .{

@@ -2901,8 +2901,12 @@ fn applyShowDocumentSelection(editor: *Editor, options: std.json.Value) void {
     );
     editor.setSelections(&.{owned}) catch {
         owned = Selection.init(start_line, 1, end_line, 1);
-        editor.setSelections(&.{owned}) catch {};
+        editor.setSelections(&.{owned}) catch return;
     };
+    // applyTextEditorOptions: showing a document with an explicit selection
+    // separately reveals the range in the center; the selection setter itself
+    // must not move the viewport.
+    _ = editor.revealRange(Range.fromPositions(owned.getStartPosition(), owned.getEndPosition()), .Center);
 }
 
 fn integerField(object: std.json.ObjectMap, name: []const u8) ?usize {

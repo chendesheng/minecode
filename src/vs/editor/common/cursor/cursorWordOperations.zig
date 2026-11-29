@@ -183,6 +183,59 @@ pub const WordOperations = struct {
         return Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn);
     }
 
+    /// Port of WordOperations.word: whole-word selection and extension
+    /// preserve the original word range as SelectionStartKind.Word.
+    pub fn selectWord(word_separators: *const WordCharacterClassifier, model: ICursorSimpleModel, cursor: @import("../cursorCommon.zig").SingleCursorState, in_selection_mode: bool, position: Position) @import("../cursorCommon.zig").SingleCursorState {
+        const SingleCursorState = @import("../cursorCommon.zig").SingleCursorState;
+        const prev = findPreviousWordOnLine(word_separators, model, position);
+        const next = findNextWordOnLine(word_separators, model, position);
+        const offset = position.column -| 1;
+        var start_column: usize = position.column;
+        var end_column: usize = position.column;
+        if (!in_selection_mode) {
+            const touching = struct {
+                fn testWord(w: ?IFindWordResult, o: usize) bool {
+                    const value = w orelse return false;
+                    return value.start <= o and ((value.wordType == .Regular and o <= value.end) or (value.wordType == .Separator and o < value.end));
+                }
+            }.testWord;
+            if (touching(prev, offset)) {
+                start_column = prev.?.start + 1;
+                end_column = prev.?.end + 1;
+            } else if (touching(next, offset)) {
+                start_column = next.?.start + 1;
+                end_column = next.?.end + 1;
+            } else {
+                start_column = if (prev) |value| value.end + 1 else 1;
+                end_column = if (next) |value| value.start + 1 else model.getLineMaxColumn(model.context, position.lineNumber);
+            }
+            return SingleCursorState.init(Range.init(position.lineNumber, start_column, position.lineNumber, end_column), .Word, 0, Position.init(position.lineNumber, end_column), 0);
+        }
+
+        const inside = struct {
+            fn testWord(w: ?IFindWordResult, o: usize) bool {
+                const value = w orelse return false;
+                return value.wordType == .Regular and value.start < o and o < value.end;
+            }
+        }.testWord;
+        if (inside(prev, offset)) {
+            start_column = prev.?.start + 1;
+            end_column = prev.?.end + 1;
+        } else if (inside(next, offset)) {
+            start_column = next.?.start + 1;
+            end_column = next.?.end + 1;
+        }
+        const line = position.lineNumber;
+        const selection_start = cursor.selectionStart;
+        const column = if (selection_start.containsPosition(&position))
+            selection_start.endColumn
+        else if (position.isBeforeOrEqual(selection_start.getStartPosition()))
+            (if (selection_start.containsPosition(&Position.init(line, start_column))) selection_start.endColumn else start_column)
+        else
+            (if (selection_start.containsPosition(&Position.init(line, end_column))) selection_start.startColumn else end_column);
+        return cursor.move(true, line, column, 0);
+    }
+
     pub fn deleteWordLeft(ctx: DeleteWordContext, wordNavigationType: WordNavigationType) ?Range {
         const selection = ctx.selection;
         if (!selection.isEmpty()) return selectionRange(selection);

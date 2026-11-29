@@ -2250,6 +2250,69 @@ test "app: std.log routes engine diagnostics to the log file" {
     try std.testing.expectEqualStrings("osc_iterm2: unimplemented OSC 1337: RemoteHost", sink.buffer.items[0].message);
 }
 
+test "app: Helix mouse reset keeps wrapped sticky header and body click targets" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const source = try std.Io.Dir.cwd().readFileAlloc(io, "host/build.js", allocator, .limited(1024 * 1024));
+    defer allocator.free(source);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "build.js", .data = source });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPathFile(io, "build.js", &path_buffer);
+    const window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 92, 53);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const tab = workbench.activeTab().?;
+    const editor = tab.editor;
+    const view = View.nativeView(tab.view);
+    const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
+    defer helix.deinit();
+    try helix.enable();
+    editor.setWordWrapOverride(.on);
+    editor.setViewport(60, 50);
+
+    const Sticky = @import("../vs/editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController;
+    const sticky = editor.getContribution(Sticky).?;
+    sticky.getStickyScrollCandidateProvider().default_model = .indentation_model;
+    try sticky.getStickyScrollCandidateProvider().update();
+
+    // External cursor change, then wheel scroll away from that old caret.
+    try editor.setPosition(Position.init(1, 12));
+    _ = editor.setTopViewLine(editor.viewLineCount());
+    try view.refresh();
+    try view.paint();
+    try std.testing.expectEqual(@as(usize, 81), sticky.widget.getLineNumberAt(0).?);
+    const top = editor.scrollTop();
+    // Same modal reset that app invokes before the mouse-down is delivered.
+    helix.host.?.resetKeyInput();
+    try std.testing.expectEqual(top, editor.scrollTop());
+    const x = editor.gutterWidth() + 12;
+    var down = ui.MouseEvent{ .kind = .down, .x = x, .y = 0, .button = .left };
+    _ = try view.dispatchMouse(&down);
+    var up = ui.MouseEvent{ .kind = .up, .x = x, .y = 0, .button = .left };
+    _ = try view.dispatchMouse(&up);
+    try std.testing.expectEqual(@as(usize, 81), editor.modelCursorPosition().lineNumber);
+
+    // Repeat after sticky navigation: body selection must resolve the visible
+    // wrapped row and keep the viewport at the same scroll offset.
+    _ = editor.setTopViewLine(editor.viewLineCount());
+    try view.refresh();
+    try view.paint();
+    const body_y = sticky.getStickyScrollWidgetHeight() + 3;
+    const target = try view.mouseTargetAt(x, body_y);
+    const expected = target.position.?;
+    const body_top = editor.scrollTop();
+    helix.host.?.resetKeyInput();
+    try std.testing.expectEqual(body_top, editor.scrollTop());
+    down = .{ .kind = .down, .x = x, .y = body_y, .button = .left };
+    _ = try view.dispatchMouse(&down);
+    up = .{ .kind = .up, .x = x, .y = body_y, .button = .left };
+    _ = try view.dispatchMouse(&up);
+    try std.testing.expectEqual(expected, editor.modelCursorPosition());
+    try std.testing.expectEqual(body_top, editor.scrollTop());
+}
+
 test "app: Helix and Vim modal runtimes disable each other" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

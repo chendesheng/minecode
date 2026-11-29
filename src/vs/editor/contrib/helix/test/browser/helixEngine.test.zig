@@ -12,6 +12,23 @@ const editorBrowser = @import("../../../../browser/editorBrowser.zig");
 
 const Harness = @import("./helixTestHarness.zig").Harness;
 
+test "Helix: pointer reset preserves a scrolled wrapped viewport" {
+    const h = try Harness.initWithSize(std.testing.allocator, "first line with a long text that wraps around the viewport repeatedly\n" ++
+        "second line\nthird line\nfourth line\nfifth line\nsixth line\nseventh line\neighth line\nninth line\ntenth line\n", 30, 5);
+    defer h.deinit();
+    h.editor.setWordWrapOverride(.on);
+    // A mouse click or API navigation can change the selection after the last
+    // Helix key. Wheel scrolling deliberately leaves the caret off-screen.
+    try h.editor.setPosition(Position.init(2, 2));
+    _ = h.editor.setTopViewLine(h.editor.viewLineCount());
+    const before = h.editor.scrollTop();
+    try std.testing.expect(before > 0);
+    // The app invokes this on mouse-down, before hit testing the editor.
+    h.engine.resetInteractionState();
+    try std.testing.expectEqual(Position.init(2, 2), h.editor.modelCursorPosition());
+    try std.testing.expectEqual(before, h.editor.scrollTop());
+}
+
 test "Helix: insert, escape, undo and redo" {
     const h = try Harness.init(std.testing.allocator, "hello");
     defer h.deinit();
