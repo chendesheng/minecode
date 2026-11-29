@@ -484,6 +484,23 @@ Portable editor actions use `src/vs/editor/browser/editorExtensions.zig`:
   CI setup step. Special-purpose reporting jobs are not substitutes for this
   shared native validation.
 
+### Extension qualification
+
+- Test the genuine installed extension and its real language server on a
+  representative project, not merely installation, activation or provider
+  registration. When the server offers code actions, exercise Quick Fix,
+  Refactor, and applicable source actions (such as Organize Imports or Fix All).
+- Trigger refactor actions through the editor's registered action commands and
+  action menu, select an actual provider result, resolve it when required, and
+  verify the resulting workspace edits or command effects. Cover a real
+  cross-file refactor or rename when supported; checking that an action is
+  listed is not sufficient. Verify the changed text in every affected file
+  and, where practical, that diagnostics or compilation reflect the change.
+- Use disposable fixtures for edit-producing scenarios, or unsaved changes
+  that are reverted in an existing workspace. Preserve all user source and
+  working-tree edits. Record unsupported or unverified action kinds explicitly;
+  do not count a missing provider or an empty action list as a passing refactor.
+
 ### Test placement
 
 Keep the upstream file/folder structure exactly:
