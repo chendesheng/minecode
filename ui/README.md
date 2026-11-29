@@ -847,8 +847,10 @@ artifact.
 
 `bench/baseline.jsonl` is a committed baseline recorded on the `ubuntu-24.04`
 CI runner with `--allocated --runs 7 --iterations 20`. The `UI benchmark
-regression` CI job runs `scripts/bench-regression.sh`, which compares the
-current medians with that file and fails when a measurement regresses:
+regression` CI job extracts the revision that last updated that file and
+measures its UI benchmarks on the same runner as the candidate. It then runs
+`scripts/bench-regression.sh` against those fresh reference measurements and
+fails when a measurement regresses:
 
 - median timing above the baseline by more than 50 %, after a 10 µs absolute
   floor (tiny scenarios are dominated by scheduling noise);
@@ -859,21 +861,22 @@ current medians with that file and fails when a measurement regresses:
   benchmark must update the baseline). Measurements that are new in the run
   are listed but not gated until the baseline is refreshed.
 
-GitHub's `ubuntu-24.04` fleet is heterogeneous: the same workload can be about
-twice as slow on a different runner. The suite therefore includes a
+GitHub's `ubuntu-24.04` fleet is heterogeneous: timing differences between
+clouds and CPUs vary by workload, so CI measures both revisions on one runner.
+The suite also includes a
 `calibration: fixed integer workload` scenario that does not touch the `ui`
 library. Before applying the timing limit, the check multiplies every recorded
-median by `current_calibration / recorded_calibration`, so a slower or faster
-machine does not look like a code regression. Allocation counts are never
-scaled. The job publishes the calibration factor, markdown report and JSON
-measurements as artifacts and in the job summary.
+median by `current_calibration / recorded_calibration` to account for changes
+in CPU speed between measurements. Allocation counts are never scaled. The
+job publishes the reference revision, reference measurements, calibration
+factor, markdown report and candidate JSON measurements.
 
 The timing limits are intentionally generous: runner noise must not fail
 unrelated pull requests, while algorithmic regressions and accidental
 whole-document work are still caught.
 
-The committed file is recorded by CI, never by a developer machine, because the
-timings only compare with the same runner class:
+The committed file is recorded by CI, never by a developer machine, and serves
+as the historical snapshot and reference revision marker:
 
 - Run the **Benchmark baseline** workflow from the Actions UI. It records the
   file, verifies it with a second run, and uploads the `ui-bench-baseline`

@@ -163,12 +163,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          # The recorded baseline's commit identifies the reference code.
+          fetch-depth: 0
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      - name: Check the UI benchmarks against the committed baseline
-        run: scripts/bench-regression.sh ui/bench/baseline.jsonl "$RUNNER_TEMP/bench-regression"
+      - name: Measure the committed baseline revision on this runner
+        shell: bash
+        run: |
+          # Hosted runners with the same image can use different CPUs and
+          # clouds. A single CPU calibration cannot normalize all workloads.
+          # Compare the recorded code to the candidate on the same machine.
+          test -s ui/bench/baseline.jsonl
+          revision=$(git log -1 --format=%H -- ui/bench/baseline.jsonl)
+          test -n "$revision"
+          reference="$RUNNER_TEMP/ui-bench-reference"
+          out="$RUNNER_TEMP/bench-regression"
+          mkdir -p "$reference" "$out"
+          git archive "$revision" ui scripts/bench-baseline.sh | tar -x -C "$reference"
+          echo "$revision" | tee "$out/reference-revision.txt"
+          "$reference/scripts/bench-baseline.sh" "$out/reference-baseline.jsonl"
+      - name: Check the UI benchmarks against the same-runner baseline
+        run: scripts/bench-regression.sh "$RUNNER_TEMP/bench-regression/reference-baseline.jsonl" "$RUNNER_TEMP/bench-regression"
       - name: Publish report to job summary
         if: always()
         run: |

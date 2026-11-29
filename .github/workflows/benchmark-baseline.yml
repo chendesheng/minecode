@@ -1,8 +1,8 @@
 name: Benchmark baseline
 
-# Record the committed UI benchmark baseline. The numbers are only comparable
-# with CI runs on the same runner class, so the committed file is generated
-# here, never on a developer machine.
+# Record the committed UI benchmark baseline on CI, never on a developer
+# machine. Regular CI measures the code at the baseline's commit again on its
+# own runner to avoid comparing different hosted machines.
 #
 # Refresh path:
 #   - workflow_dispatch: records the file and uploads the `ui-bench-baseline`
