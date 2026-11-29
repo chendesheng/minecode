@@ -1,15 +1,20 @@
 {
-  "schema": 1,
+  "schema": 2,
   "engine": "vim",
   "reference": "neovim",
   "reference_version": "NVIM v0.10.4",
   "case": "bulk_bracket_3",
   "width": 60,
   "seed": {
-    "text": "[a] [b]\n",
-    "cursor": [
-      1,
-      2
+    "active": 0,
+    "buffers": [
+      {
+        "text": "[a] [b]\n",
+        "cursor": [
+          1,
+          2
+        ]
+      }
     ]
   },
   "keys": [
@@ -19,17 +24,23 @@
   ],
   "states": [
     {
-      "text": "[] [b]\n",
-      "cursor": [
-        1,
-        2
-      ],
-      "mode": "normal",
-      "scroll": {
-        "top_line": 1,
-        "left": 0
-      }
+      "active": 0,
+      "buffers": [
+        {
+          "text": "[] [b]\n",
+          "cursor": [
+            1,
+            2
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
     }
   ],
-  "height": 12
+  "height": 12,
+  "kind": "editor"
 }

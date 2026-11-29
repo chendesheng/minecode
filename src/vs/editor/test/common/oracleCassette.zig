@@ -1,25 +1,36 @@
 // Reference cassette format for the native Vim and Helix engines.
 //
-// A cassette is one JSON file describing a seed document, a key sequence and
-// the states recorded from a reference implementation. The replay tests in
-// `src/vs/editor/contrib/{vim,helix}/test/browser` execute the same seed and
-// keys against the native engines and compare the recorded states.
+// A cassette is one JSON file describing one or more seed buffers, a key
+// sequence and the states recorded from a reference implementation. A
+// single-document case is a one-item `buffers` array. Editor cases replay in
+// `src/vs/editor/contrib/{vim,helix}/test/browser`; workbench cases replay
+// through the terminal workbench.
 //
 // This is a test helper, not a port of an upstream file.
 
 const std = @import("std");
 const ui = @import("ui");
 
-pub const schema_version: u32 = 1;
+pub const schema_version: u32 = 2;
 
 pub const Cursor = [2]usize; // [1-based line, 1-based UTF-8 byte column]
 
-pub const Seed = struct {
+/// The replay target. Editor cases use the single-editor oracle harness;
+/// workbench cases use the real terminal workbench so tabs and splits exist.
+pub const Kind = enum { editor, workbench };
+
+pub const BufferSeed = struct {
+    name: ?[]const u8 = null,
     text: []const u8,
     /// Primary/only cursor. Multi-cursor seeds additionally list all cursor
     /// positions in `cursors`.
     cursor: Cursor,
     cursors: ?[]Cursor = null,
+};
+
+pub const Seed = struct {
+    active: usize = 0,
+    buffers: []BufferSeed,
 };
 
 pub const RecordedSelection = struct {
@@ -34,10 +45,13 @@ pub const RecordedScroll = struct {
     left: usize = 0,
 };
 
-pub const State = struct {
+pub const BufferState = struct {
+    name: ?[]const u8 = null,
     text: []const u8,
-    cursor: Cursor,
-    mode: []const u8,
+    /// Final cursor. Editor states require it; inactive workbench buffers
+    /// record only their text.
+    cursor: ?Cursor = null,
+    mode: ?[]const u8 = null,
     selection_count: ?usize = null,
     /// All selection/cursor positions, when the reference recorder emits them.
     cursors: ?[]Cursor = null,
@@ -47,8 +61,17 @@ pub const State = struct {
     scroll: ?RecordedScroll = null,
 };
 
+pub const State = struct {
+    active: usize = 0,
+    buffers: []BufferState,
+    /// Workbench layout recorded for split/tab cases.
+    windows: ?usize = null,
+    active_window: ?usize = null,
+};
+
 pub const Case = struct {
     schema: u32,
+    kind: Kind = .editor,
     engine: []const u8,
     reference: []const u8,
     reference_version: []const u8,
@@ -201,21 +224,25 @@ test "oracle cassette parses a case" {
 
     const loaded = try parseCase(arena.allocator(), "normal_dw.json",
         \\{
-        \\  "schema": 1,
+        \\  "schema": 2,
+        \\  "kind": "editor",
         \\  "engine": "vim",
         \\  "reference": "neovim",
         \\  "reference_version": "test",
         \\  "case": "normal_dw",
-        \\  "seed": { "text": "one two\n", "cursor": [1, 1] },
+        \\  "seed": { "active": 0, "buffers": [{ "text": "one two\n", "cursor": [1, 1] }] },
         \\  "keys": ["d", "w"],
-        \\  "states": [{ "text": "two\n", "cursor": [1, 1], "mode": "normal" }]
+        \\  "states": [{
+        \\    "active": 0,
+        \\    "buffers": [{ "text": "two\n", "cursor": [1, 1], "mode": "normal" }]
+        \\  }]
         \\}
     );
     try std.testing.expectEqualStrings("normal_dw.json", loaded.name);
     try std.testing.expectEqualStrings("vim", loaded.case.engine);
     try std.testing.expectEqualStrings("dw", try std.mem.concat(arena.allocator(), u8, loaded.case.keys));
     try std.testing.expectEqual(@as(usize, 1), loaded.case.states.len);
-    try std.testing.expectEqual(@as(usize, 1), loaded.case.states[0].cursor[0]);
+    try std.testing.expectEqual(@as(usize, 1), loaded.case.states[0].buffers[0].cursor.?[0]);
 }
 
 test "oracle cassette parses recorded selections" {

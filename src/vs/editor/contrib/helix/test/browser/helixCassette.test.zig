@@ -51,6 +51,7 @@ test "Helix cassette: reference corpus" {
             return err;
         };
         const case = item.case;
+        if (case.kind != .editor) continue;
         if (!std.mem.eql(u8, case.engine, "helix")) {
             std.debug.print("cassette {s}: expected engine \"helix\", found \"{s}\"\n", .{ item.name, case.engine });
             return error.InvalidCassette;
@@ -101,11 +102,12 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
     // from a default blank document ("\n") and replaces its contents with the
     // seed inside an undo group that the first command closes. This is part of
     // the observed history behavior (`d u` versus `x d u`).
+    const seed = case.seed.buffers[case.seed.active];
     const harness = try Harness.initWithSize(allocator, "\n", case.width, case.height);
     defer harness.deinit();
     harness.editor.beginUndoGroup();
-    try harness.editor.replaceRange(harness.editor.model.getFullModelRange(), case.seed.text);
-    try seedCursors(harness, case.seed);
+    try harness.editor.replaceRange(harness.editor.model.getFullModelRange(), seed.text);
+    try seedCursors(harness, seed);
     // The reference starts from scroll position zero and then reveals the
     // seeded selection with scrolloff before the first key. Replacing the
     // seed text and selecting cursors through the editor scrolls instead, so
@@ -124,8 +126,13 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
         };
     }
 
-    const state = case.states[case.states.len - 1];
-    const expected_mode = helixMode(state.mode) catch {
+    const snapshot = case.states[case.states.len - 1];
+    const state = snapshot.buffers[snapshot.active];
+    const mode_text = state.mode orelse {
+        printKeys(case);
+        return error.UnsupportedCassetteMode;
+    };
+    const expected_mode = helixMode(mode_text) catch {
         printKeys(case);
         return error.UnsupportedCassetteMode;
     };
@@ -144,7 +151,7 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
     var mismatch = !std.mem.eql(u8, actual.text, state.text) or
         actual.mode != expected_mode or
         actual.count != (state.selection_count orelse 1) or
-        actual.cursor != (offsetAtText(state.text, state.cursor) catch return error.InvalidCassette) or
+        actual.cursor != (offsetAtText(state.text, state.cursor orelse return error.InvalidCassette) catch return error.InvalidCassette) or
         actual.scroll_top_line != expected_scroll.top_line or
         actual.scroll_left != expected_scroll.left;
     if (!mismatch) {
@@ -164,10 +171,10 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
     std.debug.print("  expected: text=\"", .{});
     printEscaped(state.text);
     std.debug.print("\" mode={s} count={d} cursor={d}:{d}\n", .{
-        state.mode,
+        mode_text,
         state.selection_count orelse 1,
-        state.cursor[0],
-        state.cursor[1],
+        state.cursor.?[0],
+        state.cursor.?[1],
     });
     printExpectedCursors(state);
     printExpectedSelections(state);
@@ -234,7 +241,7 @@ fn helixCursorOffset(text: []const u8, range: RangeOffsets) usize {
     return if (range.head > range.anchor) prevGraphemeOffset(text, range.head) else range.head;
 }
 
-fn seedCursors(harness: *Harness, seed: oracle.Seed) !void {
+fn seedCursors(harness: *Harness, seed: oracle.BufferSeed) !void {
     const text = seed.text;
     const cursors: []const oracle.Cursor = seed.cursors orelse &[_]oracle.Cursor{seed.cursor};
     const total_chars = std.unicode.utf8CountCodepoints(text) catch text.len;
@@ -261,14 +268,14 @@ fn printKeys(case: oracle.Case) void {
     std.debug.print("\n", .{});
 }
 
-fn printExpectedCursors(state: oracle.State) void {
+fn printExpectedCursors(state: oracle.BufferState) void {
     const cursors = state.cursors orelse return;
     std.debug.print("  expected cursors:", .{});
     for (cursors) |cursor| std.debug.print(" {d}:{d}", .{ cursor[0], cursor[1] });
     std.debug.print("\n", .{});
 }
 
-fn printExpectedSelections(state: oracle.State) void {
+fn printExpectedSelections(state: oracle.BufferState) void {
     const selections = state.selections orelse return;
     std.debug.print("  expected selections:", .{});
     for (selections) |selection| {

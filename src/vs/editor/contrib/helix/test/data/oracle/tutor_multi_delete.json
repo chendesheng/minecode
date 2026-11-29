@@ -5,89 +5,100 @@
   "keys": [
     "d"
   ],
+  "kind": "editor",
   "reference": "helix",
   "reference_version": "helix 25.07.1",
-  "schema": 1,
+  "schema": 2,
   "seed": {
-    "cursor": [
-      1,
-      1
-    ],
-    "cursors": [
-      [
-        1,
-        1
-      ],
-      [
-        1,
-        5
-      ],
-      [
-        1,
-        9
-      ]
-    ],
-    "text": "abc abc abc\n"
-  },
-  "states": [
-    {
-      "cursor": [
-        1,
-        1
-      ],
-      "cursors": [
-        [
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
           1,
           1
         ],
-        [
-          1,
-          4
-        ],
-        [
-          1,
-          7
-        ]
-      ],
-      "mode": "normal",
-      "scroll": {
-        "left": 0,
-        "top_line": 1
-      },
-      "selection_count": 3,
-      "selections": [
-        {
-          "anchor": [
+        "cursors": [
+          [
             1,
             1
           ],
-          "head": [
-            1,
-            2
-          ]
-        },
-        {
-          "anchor": [
-            1,
-            4
-          ],
-          "head": [
+          [
             1,
             5
-          ]
-        },
-        {
-          "anchor": [
-            1,
-            7
           ],
-          "head": [
+          [
             1,
-            8
+            9
           ]
+        ],
+        "text": "abc abc abc\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            1
+          ],
+          "cursors": [
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              4
+            ],
+            [
+              1,
+              7
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 3,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                1
+              ],
+              "head": [
+                1,
+                2
+              ]
+            },
+            {
+              "anchor": [
+                1,
+                4
+              ],
+              "head": [
+                1,
+                5
+              ]
+            },
+            {
+              "anchor": [
+                1,
+                7
+              ],
+              "head": [
+                1,
+                8
+              ]
+            }
+          ],
+          "text": "bc bc bc\n"
         }
-      ],
-      "text": "bc bc bc\n"
+      ]
     }
   ],
   "width": 60

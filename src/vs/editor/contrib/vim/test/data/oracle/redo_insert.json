@@ -1,15 +1,20 @@
 {
-  "schema": 1,
+  "schema": 2,
   "engine": "vim",
   "reference": "neovim",
   "reference_version": "NVIM v0.10.4",
   "case": "redo_insert",
   "width": 60,
   "seed": {
-    "text": "abc\n",
-    "cursor": [
-      1,
-      1
+    "active": 0,
+    "buffers": [
+      {
+        "text": "abc\n",
+        "cursor": [
+          1,
+          1
+        ]
+      }
     ]
   },
   "keys": [
@@ -21,17 +26,23 @@
   ],
   "states": [
     {
-      "text": "Xabc\n",
-      "cursor": [
-        1,
-        1
-      ],
-      "mode": "normal",
-      "scroll": {
-        "top_line": 1,
-        "left": 0
-      }
+      "active": 0,
+      "buffers": [
+        {
+          "text": "Xabc\n",
+          "cursor": [
+            1,
+            1
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
     }
   ],
-  "height": 12
+  "height": 12,
+  "kind": "editor"
 }

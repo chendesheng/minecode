@@ -1,19 +1,20 @@
 {
-  "case": "helix_buffer_next",
+  "case": "helix_split_two",
   "engine": "helix",
   "height": 24,
   "keys": [
-    "g",
-    "n",
+    "<C-w>",
+    "v",
     "i",
     "X",
     "<Esc>"
   ],
+  "kind": "workbench",
   "reference": "helix",
   "reference_version": "helix 25.07.1",
-  "schema": 1,
+  "schema": 2,
   "seed": {
-    "active": 1,
+    "active": 0,
     "buffers": [
       {
         "cursor": [
@@ -22,37 +23,24 @@
         ],
         "name": "a.txt",
         "text": "alpha"
-      },
-      {
-        "cursor": [
-          1,
-          1
-        ],
-        "name": "b.txt",
-        "text": "beta"
       }
     ]
   },
   "states": [
     {
-      "active_cursor": [
-        1,
-        2
-      ],
-      "active_file": "a.txt",
-      "active_text": "Xalpha",
-      "active_window": 0,
+      "active": 0,
+      "active_window": 1,
       "buffers": [
         {
+          "cursor": [
+            1,
+            2
+          ],
           "name": "a.txt",
           "text": "Xalpha"
-        },
-        {
-          "name": "b.txt",
-          "text": "beta"
         }
       ],
-      "windows": 1
+      "windows": 2
     }
   ],
   "width": 80

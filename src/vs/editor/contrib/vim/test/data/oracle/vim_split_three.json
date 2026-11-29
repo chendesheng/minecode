@@ -1,9 +1,9 @@
 {
-  "case": "vim_split_two",
+  "case": "vim_split_three",
   "engine": "vim",
   "reference": "neovim",
   "reference_version": "NVIM v0.10.4",
-  "schema": 1,
+  "schema": 2,
   "width": 80,
   "height": 24,
   "seed": {
@@ -25,6 +25,13 @@
     "s",
     "p",
     "<CR>",
+    ":",
+    "v",
+    "s",
+    "p",
+    "<CR>",
+    "<C-w>",
+    "l",
     "<C-w>",
     "l",
     "i",
@@ -33,24 +40,20 @@
   ],
   "states": [
     {
-      "active_file": "a.txt",
-      "active_text": "Xalpha",
-      "active_cursor": [
-        1,
-        1
-      ],
+      "active": 0,
       "buffers": [
         {
           "name": "a.txt",
-          "text": "Xalpha"
-        },
-        {
-          "name": "a.txt",
-          "text": "Xalpha"
+          "text": "Xalpha",
+          "cursor": [
+            1,
+            1
+          ]
         }
       ],
-      "windows": 2,
-      "active_window": 1
+      "windows": 3,
+      "active_window": 2
     }
-  ]
+  ],
+  "kind": "workbench"
 }

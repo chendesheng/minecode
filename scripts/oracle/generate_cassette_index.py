@@ -17,16 +17,6 @@ TARGETS = [
         ROOT / "src/vs/editor/contrib/helix/test/browser/helixCassettes.generated.zig",
         "../data/oracle/",
     ),
-    (
-        ROOT / "src/vs/editor/contrib/vim/test/data/oracle/windows",
-        ROOT / "src/vs/editor/contrib/vim/test/browser/vimWindowCassettes.generated.zig",
-        "../data/oracle/windows/",
-    ),
-    (
-        ROOT / "src/vs/editor/contrib/helix/test/data/oracle/windows",
-        ROOT / "src/vs/editor/contrib/helix/test/browser/helixWindowCassettes.generated.zig",
-        "../data/oracle/windows/",
-    ),
 ]
 
 

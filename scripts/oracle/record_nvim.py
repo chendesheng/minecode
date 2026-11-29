@@ -115,9 +115,19 @@ def record_state(nvim) -> dict:
     }
 
 
-def seed(nvim, case: dict) -> None:
-    text = case["seed"]["text"]
-    cursor = case["seed"]["cursor"]
+def active_seed_buffer(case: dict) -> dict:
+    seed = case["seed"]
+    active = int(seed.get("active", 0))
+    buffers = seed["buffers"]
+    if active >= len(buffers):
+        raise SystemExit(f"{case['case']}: seed.active is past the buffer list")
+    return buffers[active]
+
+
+def seed(nvim, case: dict) -> dict:
+    buffer_seed = active_seed_buffer(case)
+    text = buffer_seed["text"]
+    cursor = buffer_seed["cursor"]
     nvim.command("enew!")
     nvim.current.buffer[:] = text.split("\n")
     # Match the replay editor's viewport: `height` is the number of text rows
@@ -140,6 +150,7 @@ def seed(nvim, case: dict) -> None:
             f"seed cursor round-trip failed for {case['case']!r}: "
             f"expected {cursor}, got {[int(line), int(column)]}"
         )
+    return buffer_seed
 
 
 def record_case(nvim, case: dict) -> dict:
@@ -151,10 +162,13 @@ def record_case(nvim, case: dict) -> dict:
     # Scroll state is only updated by the redraw loop; force it so the cassette
     # records the viewport a UI would show.
     nvim.command("redraw")
-    return record_state(nvim)
+    return {
+        "active": 0,
+        "buffers": [record_state(nvim)],
+    }
 
 
-def record_window_case(nvim, case: dict, root: pathlib.Path) -> dict:
+def record_workbench_case(nvim, case: dict, root: pathlib.Path) -> dict:
     buffers = case["seed"]["buffers"]
     if not buffers:
         raise SystemExit(f"{case['case']}: window seed has no buffers")
@@ -183,7 +197,6 @@ def record_window_case(nvim, case: dict, root: pathlib.Path) -> dict:
         nvim.command("redraw")
 
         active_file = pathlib.Path(nvim.current.buffer.name).name
-        active_lines = nvim.current.buffer[:]
         _, line, column, _ = nvim.eval("getcurpos()")[:4]
         windows = list(nvim.current.tabpage.windows)
         current = nvim.current.window
@@ -201,6 +214,8 @@ def record_window_case(nvim, case: dict, root: pathlib.Path) -> dict:
             path = pathlib.Path(buffer.name)
             if path.parent.resolve() != tmp_dir.resolve():
                 continue
+            if any(entry["name"] == path.name for entry in recorded_buffers):
+                continue
             text = "\n".join(buffer[:])
             recorded_buffers.append({"name": path.name, "text": text})
         # Hidden buffers (opened through :edit before the active one) are not
@@ -213,10 +228,15 @@ def record_window_case(nvim, case: dict, root: pathlib.Path) -> dict:
                 continue
             recorded_buffers.append({"name": path.name, "text": "\n".join(buffer[:])})
         recorded_buffers.sort(key=lambda entry: entry["name"])
+        active_index = next(
+            (index for index, entry in enumerate(recorded_buffers) if entry["name"] == active_file),
+            None,
+        )
+        if active_index is None:
+            raise SystemExit(f"{case['case']}: active buffer was not recorded")
+        recorded_buffers[active_index]["cursor"] = [int(line), int(column)]
         return {
-            "active_file": active_file,
-            "active_text": "\n".join(active_lines),
-            "active_cursor": [int(line), int(column)],
+            "active": active_index,
             "buffers": recorded_buffers,
             "windows": len(windows),
             "active_window": active_window,
@@ -260,9 +280,13 @@ def main() -> int:
                 )
             if case.get("states") and not (args.check or args.force):
                 continue
-            state = record_case(nvim, case)
+            if case.get("kind") == "workbench":
+                state = record_workbench_case(nvim, case, pathlib.Path(tempfile.gettempdir()))
+                case["height"] = int(case.get("height", 24))
+            else:
+                state = record_case(nvim, case)
+                case["height"] = int(case.get("height", 12))
             case["reference_version"] = version
-            case["height"] = int(case.get("height", 12))
             new_states = [state]
             if args.check:
                 checked += 1
@@ -279,40 +303,6 @@ def main() -> int:
             changed += 1
             print(f"recorded {case['case']} ({len(case['keys'])} keys)")
 
-        windows_dir = args.dir / "windows"
-        if windows_dir.is_dir():
-            try:
-                window_files = load_cases(
-                    windows_dir,
-                    args.case,
-                    tracked_names=tracked_names(windows_dir, ROOT),
-                )
-            except CassetteFileError as error:
-                raise SystemExit(str(error)) from error
-            for path in window_files:
-                case = json.loads(path.read_text())
-                if case.get("engine") != "vim" or case.get("reference") != "neovim":
-                    raise SystemExit(f"{path}: not a Vim/Neovim window cassette")
-                if case.get("states") and not (args.check or args.force):
-                    continue
-                state = record_window_case(nvim, case, pathlib.Path(tempfile.gettempdir()))
-                case["reference_version"] = version
-                case["height"] = int(case.get("height", 24))
-                new_states = [state]
-                if args.check:
-                    checked += 1
-                    if case.get("states") != new_states:
-                        print(f"drift: {path} ({case['case']})", file=sys.stderr)
-                        print(f"  committed: {json.dumps(case.get('states'))}", file=sys.stderr)
-                        print(f"  recorded:  {json.dumps(new_states)}", file=sys.stderr)
-                        return 1
-                    continue
-                case["states"] = new_states
-                out_dir = args.out / "windows" if args.out is not None else windows_dir
-                out_dir.mkdir(parents=True, exist_ok=True)
-                (out_dir / path.name).write_text(json.dumps(case, indent=2) + "\n")
-                changed += 1
-                print(f"recorded {case['case']} ({len(case['keys'])} keys, window)")
     finally:
         try:
             nvim.command("qa!")

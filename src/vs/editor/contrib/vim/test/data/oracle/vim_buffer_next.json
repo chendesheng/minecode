@@ -3,7 +3,7 @@
   "engine": "vim",
   "reference": "neovim",
   "reference_version": "NVIM v0.10.4",
-  "schema": 1,
+  "schema": 2,
   "width": 80,
   "height": 24,
   "seed": {
@@ -38,16 +38,15 @@
   ],
   "states": [
     {
-      "active_file": "a.txt",
-      "active_text": "Xalpha",
-      "active_cursor": [
-        1,
-        1
-      ],
+      "active": 0,
       "buffers": [
         {
           "name": "a.txt",
-          "text": "Xalpha"
+          "text": "Xalpha",
+          "cursor": [
+            1,
+            1
+          ]
         },
         {
           "name": "b.txt",
@@ -57,5 +56,6 @@
       "windows": 1,
       "active_window": 0
     }
-  ]
+  ],
+  "kind": "workbench"
 }

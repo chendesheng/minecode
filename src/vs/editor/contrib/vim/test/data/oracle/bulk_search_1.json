@@ -1,15 +1,20 @@
 {
-  "schema": 1,
+  "schema": 2,
   "engine": "vim",
   "reference": "neovim",
   "reference_version": "NVIM v0.10.4",
   "case": "bulk_search_1",
   "width": 60,
   "seed": {
-    "text": "x foo y foo\n",
-    "cursor": [
-      1,
-      1
+    "active": 0,
+    "buffers": [
+      {
+        "text": "x foo y foo\n",
+        "cursor": [
+          1,
+          1
+        ]
+      }
     ]
   },
   "keys": [
@@ -22,17 +27,23 @@
   ],
   "states": [
     {
-      "text": "x foo y foo\n",
-      "cursor": [
-        1,
-        9
-      ],
-      "mode": "normal",
-      "scroll": {
-        "top_line": 1,
-        "left": 0
-      }
+      "active": 0,
+      "buffers": [
+        {
+          "text": "x foo y foo\n",
+          "cursor": [
+            1,
+            9
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
     }
   ],
-  "height": 12
+  "height": 12,
+  "kind": "editor"
 }
