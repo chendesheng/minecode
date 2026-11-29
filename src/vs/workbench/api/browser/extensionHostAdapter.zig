@@ -3524,6 +3524,29 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, null);
         }
 
+        fn verifyGleamLocalWorkspace(host: *Extensions, wb: *terminal_window_type) !void {
+            const editor = wb.activeTab().?.editor;
+            const position = try gallerySymbolPosition(editor.model, 12, "register_element");
+            wb.layoutAll();
+            expectGalleryHover(wb, position, "Nil") catch |err| {
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "gleam.gleam") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const output = channel.model.content;
+                    if (output.len > 0) std.log.warn("Gleam output: {s}", .{output[output.len -| 8192..]});
+                }
+                return err;
+            };
+            try expectGalleryCompletion(wb, Position.init(position.lineNumber, position.column + 8), "shadow_root.register_element");
+            try expectGalleryDefinition(wb, position, "/src/components/shadow_root.gleam");
+        }
+
+        test "Gleam local workspace: completion and cross-module navigation" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const path = std.c.getenv("MINECODE_GLEAM_WORKSPACE") orelse return error.SkipZigTest;
+            try verifyGalleryWorkflowInWorkspace("gleam.gleam", "src/visitor_client.gleam", "", null, "{}", .{}, &.{}, verifyGleamLocalWorkspace, &.{}, null, std.mem.span(path));
+        }
+
         test "Gallery workflow: Elm language server checks an actual Elm project" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifyGalleryWorkflow("Elmtooling.elm-ls-vscode", "src/Main.elm", "module Main exposing (value)\n\nvalue : Int\nvalue = \"bad\"\n", "Type mismatch error.", "{\"elmLS.skipInstallPackageConfirmation\":true}", .{}, &.{
