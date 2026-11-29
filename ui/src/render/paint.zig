@@ -77,8 +77,11 @@ fn paintBox(
         .text => {
             if ((hover_visibility orelse inherited_visibility) == .hidden) return;
             const paint = current.paint_ref orelse &current.paint;
-            var own = mergeTextStyle(inherited, current.paint_delta);
-            own = mergeTextStyle(own, paint.*);
+            var own = if (hasPaintDelta(&current.paint_delta))
+                mergeTextStyle(inherited, current.paint_delta)
+            else
+                inherited;
+            if (hasPaintDelta(paint)) own = mergeTextStyle(own, paint.*);
             // Backgrounds are not inherited in CSS. A text run with no
             // background of its own sits on whatever the cell already shows;
             // this is what lets a transparent label over a filled panel keep
@@ -93,28 +96,21 @@ fn paintBox(
             }
         },
         .initial_containing_block, .element, .anonymous_inline, .anonymous_flex_item => {
-            const style = current.style;
+            const style = &current.style;
             if (style.display == .none or style.display == .contents) return;
 
             const rect = current.rect;
-            // An empty box still paints its out-of-flow descendants: an
-            // absolutely positioned child escapes the parent's zero height,
-            // and the anonymous inline box that holds an out-of-flow inline
-            // element has no in-flow content to give it a rect. The
-            // background/border writers below no-op on an empty rect, and an
-            // `overflow: hidden` box clips its children to the empty padding
-            // box as before.
-
-            // Anonymous boxes copy their container's style, and `inherited`
-            // already carries that merged paint. Re-merging the copy would
-            // re-apply the container's base color/attributes over an
-            // ancestor's hover override (bare text runs live in anonymous
-            // boxes, so this would mask hover colors and bold-off changes).
             const anonymous = current.kind == .anonymous_inline or
                 current.kind == .anonymous_flex_item;
-            var base = mergeTextStyle(inherited, current.paint_delta);
+            var base = if (hasPaintDelta(&current.paint_delta))
+                mergeTextStyle(inherited, current.paint_delta)
+            else
+                inherited;
             if (!anonymous) base = mergeStyle(base, style);
-            const hover = if (current.kind == .element) hoverStyleOf(current.owner) else null;
+            const hover = if (current.kind == .element and doc.hover_target != null)
+                hoverStyleOf(current.owner)
+            else
+                null;
             const own = if (hover) |value| mergeHoverStyle(base, value) else base;
             const child_hover_visibility = if (hover) |value| value.visibility orelse hover_visibility else hover_visibility;
             const visibility = child_hover_visibility orelse style.visibility;
@@ -124,7 +120,7 @@ fn paintBox(
             if (visible) {
                 const paints_background = style.background != null or (style.reverse orelse false) or
                     (hover != null and (hover.?.background != null or (hover.?.reverse orelse false)));
-                const border = style_mod.borderWidths(style);
+                const border = style_mod.borderWidthsPtr(style);
                 const border_color = if (hover) |value|
                     value.border_color orelse style.border_color
                 else
@@ -149,17 +145,14 @@ fn paintBox(
                     }
                 } else {
                     const round = style.border_style == .rounded;
-                    const fill = Rect.intersect(rect, clip);
-                    const rounded_frame = if (round and borders.capabilities.has(.round) and
-                        border.left > 0 and border.right > 0 and border.top > 0 and border.bottom > 0 and
-                        std.meta.eql(fill, rect))
+                    const want_rounded_frame = round and borders.capabilities.has(.round) and
+                        border.left > 0 and border.right > 0 and border.top > 0 and border.bottom > 0;
+                    const fill = if (paints_background or want_rounded_frame) Rect.intersect(rect, clip) else Rect{};
+                    const rounded_frame = if (want_rounded_frame and std.meta.eql(fill, rect))
                         cell.RoundedCellFrame.capture(grid, rect)
                     else
                         null;
                     if (paints_background) {
-                        // An ancestor's overflow clip cuts everything this box paints, so
-                        // a child background must not paint into the gutter outside the
-                        // padding edge the way its text already is cut.
                         grid.fillRect(fill.x, fill.y, fill.w, fill.h, own);
                     }
                     if (rounded_frame) |frame| {
@@ -266,6 +259,12 @@ fn paintImage(
     }
 }
 
+fn hasPaintDelta(paint: *const style_mod.PaintStyle) bool {
+    return paint.color != null or paint.background != null or
+        paint.bold != null or paint.italic != null or paint.underline != null or
+        paint.strikethrough != null or paint.dim != null or paint.reverse != null;
+}
+
 fn mergeTextStyle(base: PaintStyle, paint: style_mod.PaintStyle) PaintStyle {
     var result = base;
     if (paint.color) |color| result.fg = cell.packColor(color);
@@ -285,7 +284,7 @@ fn mergeTextStyle(base: PaintStyle, paint: style_mod.PaintStyle) PaintStyle {
     return result;
 }
 
-fn mergeStyle(base: PaintStyle, style: Style) PaintStyle {
+fn mergeStyle(base: PaintStyle, style: *const Style) PaintStyle {
     var result = base;
     if (style.color) |color| result.fg = cell.packColor(color);
     if (style.background) |color| result.bg = cell.packColor(color);
@@ -483,25 +482,21 @@ fn drawCellBorder(
     const first_row = @max(y0, bounds.top);
     const last_row = @min(y1, bounds.bottom);
 
-    if (border.top > 0) {
+    if (border.top > 0 and y0 >= bounds.top and y0 < bounds.bottom) {
         const stroke = cellBorderStroke(border.top, border_color, inherited);
-        var col = first_col;
-        while (col < last_col) : (col += 1) addCellBorder(grid, col, y0, cell_border.Segment.top, stroke, bounds);
+        grid.addBorderHorizontalSpan(y0, first_col, last_col, cell_border.Segment.top, stroke);
     }
-    if (border.bottom > 0) {
+    if (border.bottom > 0 and y1 - 1 >= bounds.top and y1 - 1 < bounds.bottom) {
         const stroke = cellBorderStroke(border.bottom, border_color, inherited);
-        var col = first_col;
-        while (col < last_col) : (col += 1) addCellBorder(grid, col, y1 - 1, cell_border.Segment.bottom, stroke, bounds);
+        grid.addBorderHorizontalSpan(y1 - 1, first_col, last_col, cell_border.Segment.bottom, stroke);
     }
-    if (border.left > 0) {
+    if (border.left > 0 and x0 >= bounds.left and x0 < bounds.right) {
         const stroke = cellBorderStroke(border.left, border_color, inherited);
-        var row = first_row;
-        while (row < last_row) : (row += 1) addCellBorder(grid, x0, row, cell_border.Segment.left, stroke, bounds);
+        grid.addBorderVerticalSpan(x0, first_row, last_row, cell_border.Segment.left, stroke);
     }
-    if (border.right > 0) {
+    if (border.right > 0 and x1 - 1 >= bounds.left and x1 - 1 < bounds.right) {
         const stroke = cellBorderStroke(border.right, border_color, inherited);
-        var row = first_row;
-        while (row < last_row) : (row += 1) addCellBorder(grid, x1 - 1, row, cell_border.Segment.right, stroke, bounds);
+        grid.addBorderVerticalSpan(x1 - 1, first_row, last_row, cell_border.Segment.right, stroke);
     }
 }
 
@@ -528,18 +523,6 @@ fn cellBorderStroke(
     };
 }
 
-fn addCellBorder(
-    grid: *CellGrid,
-    col: usize,
-    row: usize,
-    mask: u12,
-    stroke: cell_border.Stroke,
-    bounds: ClipBounds,
-) void {
-    if (!bounds.contains(col, row)) return;
-    grid.addBorder(col, row, mask, stroke);
-}
-
 /// A border belongs to its box, not to the root: if the box has no background
 /// fill, the border sits on the cell underneath it. The box's own fill, when
 /// present, has already written the cells, so preserving is correct either way.
@@ -560,6 +543,7 @@ pub fn drawText(
     keep_background: bool,
     clip: Rect,
 ) void {
+    if (text.len == 0) return;
     const row = cell.snap(y);
     if (row >= grid.rows) return;
     const clip_top = cell.snap(clip.y);

@@ -400,3 +400,30 @@ test "BoxTree: display none and contents resolve from class declarations" {
     try std.testing.expectEqual(style_mod.Pointer.pointer, text_box.pointer);
     try std.testing.expectEqual(@as(u8, 9), text_box.paint_delta.color.?.r);
 }
+
+test "BoxTree: inline element children attach directly and repeated rebuilds stay consistent" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 30, .rows = 4 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const outer = try doc.createElement(.span);
+    const inner = try doc.createElement(.span);
+    const t1 = try doc.createText("hi ");
+    const t2 = try doc.createText("there");
+    _ = try inner.appendChild(t2);
+    _ = try outer.appendChild(t1);
+    _ = try outer.appendChild(inner);
+    _ = try root.appendChild(outer);
+
+    var tree = try BoxTree.init(allocator);
+    defer tree.deinit();
+    for (0..4) |_| {
+        try tree.rebuild(&doc);
+        const outer_box = tree.find(outer).?;
+        try std.testing.expectEqual(@as(usize, 2), outer_box.children.items.len);
+        try std.testing.expectEqual(ui.box.Kind.text, outer_box.children.items[0].kind);
+        try std.testing.expectEqual(ui.box.Kind.element, outer_box.children.items[1].kind);
+    }
+}

@@ -208,11 +208,11 @@ pub const Document = struct {
     pub fn computedStyle(self: *const Document, node: *const Node) style_mod.ComputedStyle {
         const parent_style = if (node.parent) |parent| self.computedStyle(parent) else style_mod.ComputedStyle{};
         return switch (node.kind) {
-            .element => |*element| css.resolveElementStyle(
-                parent_style,
+            .element => |*element| css.resolveElementStylePtr(
+                &parent_style,
                 &self.class_styles,
                 element.classes.items,
-                element.style,
+                &element.style,
                 defaultDisplay(element.tag),
             ),
             .text => parent_style,
@@ -504,6 +504,24 @@ pub const Document = struct {
     pub fn measureText(self: *const Document, text: []const u8) usize {
         var width: usize = 0;
         var offset: usize = 0;
+        if (self.measure_width == defaultMeasureWidth) {
+            while (offset < text.len) {
+                const byte = text[offset];
+                if (byte < 0x80) {
+                    if (byte == '\t') {
+                        width = nextTabStop(width, self.tab_size);
+                    } else {
+                        width += 1;
+                    }
+                    offset += 1;
+                    continue;
+                }
+                const decoded = decodeAt(text, offset);
+                width += 1;
+                offset += decoded.len;
+            }
+            return width;
+        }
         while (offset < text.len) {
             const decoded = decodeAt(text, offset);
             if (decoded.cp == '\t') {
@@ -634,14 +652,32 @@ pub const Node = struct {
     /// `display: none` is checked by walking the chain.
     pub fn declaredDisplay(self: *const Node) style_mod.Display {
         return switch (self.kind) {
-            .element => self.computedStyle().display,
+            .element => |*element| css.resolveDisplay(
+                &self.document.class_styles,
+                element.classes.items,
+                &element.style,
+                defaultDisplay(element.tag),
+            ),
             .text => .inline_,
         };
     }
 
     /// The inherited `visibility`, including class declarations.
     pub fn computedVisibility(self: *const Node) style_mod.Visibility {
-        return self.computedStyle().visibility;
+        var current: ?*const Node = self;
+        while (current) |node| : (current = node.parent) {
+            switch (node.kind) {
+                .element => |*element| {
+                    if (css.resolveOwnVisibility(
+                        &self.document.class_styles,
+                        element.classes.items,
+                        &element.style,
+                    )) |visibility| return visibility;
+                },
+                .text => {},
+            }
+        }
+        return .visible;
     }
 
     /// Re-points a text node without allocating. Used for retained gutter and
@@ -1067,9 +1103,11 @@ const Decoded = struct { cp: u21, len: usize };
 
 pub fn decodeAt(text: []const u8, offset: usize) Decoded {
     if (offset >= text.len) return .{ .cp = 0, .len = 0 };
-    const len = std.unicode.utf8ByteSequenceLength(text[offset]) catch return .{ .cp = text[offset], .len = 1 };
-    if (offset + len > text.len) return .{ .cp = text[offset], .len = 1 };
-    const cp = std.unicode.utf8Decode(text[offset .. offset + len]) catch return .{ .cp = text[offset], .len = 1 };
+    const byte = text[offset];
+    if (byte < 0x80) return .{ .cp = byte, .len = 1 };
+    const len = std.unicode.utf8ByteSequenceLength(byte) catch return .{ .cp = byte, .len = 1 };
+    if (offset + len > text.len) return .{ .cp = byte, .len = 1 };
+    const cp = std.unicode.utf8Decode(text[offset .. offset + len]) catch return .{ .cp = byte, .len = 1 };
     return .{ .cp = cp, .len = len };
 }
 

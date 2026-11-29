@@ -194,6 +194,7 @@ pub const BoxTree = struct {
     }
 
     pub fn deinit(self: *BoxTree) void {
+        self.node_boxes.deinit(self.allocator);
         self.scratch.deinit();
         self.arena.deinit();
     }
@@ -307,7 +308,7 @@ pub const BoxTree = struct {
         const parent_node = node.parent orelse return null;
         const parent_box = self.node_boxes.get(parent_node) orelse return null;
         const allocator = self.arena.allocator();
-        const inherited = parent_box.style;
+        const inherited = &parent_box.style;
         const box = switch (node.kind) {
             .text => |*text| try createTextBox(self, parent_box, node, text, inherited, parent_box.paint_delta),
             .element => |*element| blk: {
@@ -317,8 +318,8 @@ pub const BoxTree = struct {
                     .contents => return null,
                     else => {},
                 }
-                const created = try createElementBox(self, parent_box, node, element, computed, parent_box.paint_delta);
-                try populateBox(self, created, node, element, computed, parent_box.paint_delta);
+                const created = try createElementBox(self, parent_box, node, element, &computed, parent_box.paint_delta);
+                try populateBox(self, created, node, element, &computed, parent_box.paint_delta);
                 break :blk created;
             },
         };
@@ -356,7 +357,8 @@ pub const BoxTree = struct {
         for (box.children.items) |child| removeBoxMappings(self, child);
         box.children.clearRetainingCapacity();
         if (node.kind == .element) {
-            const inherited = if (box.parent) |parent| parent.style else style_mod.ComputedStyle{};
+            const default_inherited = style_mod.ComputedStyle{};
+            const inherited = if (box.parent) |parent| &parent.style else &default_inherited;
             const computed = elementStyle(inherited, node, node.asElement());
             if (computed.pointer != box.pointer) resolvePointers(box, computed.pointer);
             box.style = computed;
@@ -370,10 +372,10 @@ pub const BoxTree = struct {
                 box.image_entry = null;
             }
             if (self.cell_borders) {
-                box.cell_border = style_mod.borderWidths(computed);
+                box.cell_border = style_mod.borderWidthsPtr(&computed);
                 box.style.border = .{};
             }
-            try populateBox(self, box, node, node.asElement(), computed, box.paint_delta);
+            try populateBox(self, box, node, node.asElement(), &computed, box.paint_delta);
         }
         box.max_content_epoch = 0;
         invalidateIntrinsicAncestors(box.parent);
@@ -386,16 +388,18 @@ pub const BoxTree = struct {
     pub fn translateSubtree(self: *BoxTree, node: *dom.Node, dx: f64, dy: f64) bool {
         const box = self.node_boxes.get(node) orelse return false;
         if (node.kind == .element) {
-            const inherited = if (box.parent) |parent| parent.style else style_mod.ComputedStyle{};
+            const default_inherited = style_mod.ComputedStyle{};
+            const inherited = if (box.parent) |parent| &parent.style else &default_inherited;
             const computed = elementStyle(inherited, node, node.asElement());
-            if (!std.meta.eql(computed, box.style)) {
+            var effective = computed;
+            if (self.cell_borders) effective.border = .{};
+            if (!std.meta.eql(effective, box.style)) {
                 // The cached intrinsic size runs through the changed style and
                 // this subtree's inherited text properties.
-                box.style = computed;
+                box.style = effective;
                 box.text_style = style_mod.TextStyle.fromComputed(computed);
                 if (self.cell_borders) {
-                    box.cell_border = style_mod.borderWidths(computed);
-                    box.style.border = .{};
+                    box.cell_border = style_mod.borderWidthsPtr(&computed);
                 }
                 invalidateIntrinsicSubtree(box);
                 invalidateIntrinsicAncestors(box.parent);
@@ -407,57 +411,43 @@ pub const BoxTree = struct {
         return true;
     }
 
-    /// Discards the derived tree and rebuilds it from the current DOM. The
-    /// tree is arena-owned, so this is also the cleanup path between passes.
+    /// Discards the derived tree and rebuilds it from the current DOM,
+    /// retaining arena, scratch, and `node_boxes` capacity across rebuilds
+    /// (up to a bounded limit so transient spikes release memory) to avoid
+    /// steady-state OS mmap/munmap churn and hash-map regrowth.
     pub fn rebuild(self: *BoxTree, doc: *dom.Document) !void {
-        // Build into a fresh tree first. All allocations go through
-        // `next.arena` so its state owns the whole result; on failure the old
-        // tree stays valid, on success the old arena is released and the new
-        // tree is installed.
-        var next = BoxTree{
-            .allocator = self.allocator,
-            .arena = std.heap.ArenaAllocator.init(self.allocator),
-            .scratch = std.heap.ArenaAllocator.init(self.allocator),
-            .root = undefined,
-            .cell_borders = self.cell_borders,
-        };
-        errdefer {
-            next.scratch.deinit();
-            next.arena.deinit();
-        }
+        const arena_retain_limit: usize = 4 * 1024 * 1024;
+        self.needs_rebuild = true;
+        self.needs_layout = true;
+        self.node_boxes.clearRetainingCapacity();
+        _ = self.arena.reset(if (self.arena.queryCapacity() > arena_retain_limit) .free_all else .retain_capacity);
 
-        const allocator = next.arena.allocator();
+        const allocator = self.arena.allocator();
         const root = try allocator.create(LayoutBox);
         root.* = .{
             .kind = .initial_containing_block,
             .style = rootStyle(),
         };
-        next.root = root;
+        self.root = root;
 
         if (doc.root) |dom_root| {
             const element = dom_root.asElement();
-            const computed = elementStyle(root.style, dom_root, element);
+            const computed = elementStyle(&root.style, dom_root, element);
             switch (computed.display) {
                 .none => {},
                 .contents => {
                     var run: std.ArrayList(*LayoutBox) = .empty;
                     const child_delta = style_mod.paintInherit(.{}, computed);
-                    try collectChildren(&next, root, dom_root, &run, computed, child_delta, true);
+                    try collectChildren(self, root, dom_root, &run, &computed, child_delta, true);
                 },
                 else => {
-                    const element_box = try createElementBox(&next, root, dom_root, element, computed, .{});
+                    const element_box = try createElementBox(self, root, dom_root, element, &computed, .{});
                     try root.children.append(allocator, element_box);
-                    try populateBox(&next, element_box, dom_root, element, computed, .{});
+                    try populateBox(self, element_box, dom_root, element, &computed, .{});
                 },
             }
         }
 
-        self.scratch.deinit();
-        self.scratch = next.scratch;
-        self.arena.deinit();
-        self.arena = next.arena;
-        self.root = next.root;
-        self.node_boxes = next.node_boxes;
         self.needs_rebuild = false;
         self.needs_layout = true;
     }
@@ -549,15 +539,15 @@ fn rootStyle() style_mod.ComputedStyle {
 
 /// Resolves one element's declaration against the inherited computed style.
 fn elementStyle(
-    inherited: style_mod.ComputedStyle,
+    inherited: *const style_mod.ComputedStyle,
     node: *dom.Node,
     element: *dom.Element,
 ) style_mod.ComputedStyle {
-    return css.resolveElementStyle(
+    return css.resolveElementStylePtr(
         inherited,
         &node.document.class_styles,
         element.classes.items,
-        element.style,
+        &element.style,
         dom.defaultDisplay(element.tag),
     );
 }
@@ -578,6 +568,27 @@ fn removeBoxMappings(tree: *BoxTree, box: *LayoutBox) void {
 fn invalidateIntrinsicSubtree(box: *LayoutBox) void {
     box.max_content_epoch = 0;
     for (box.children.items) |child| invalidateIntrinsicSubtree(child);
+}
+
+/// Translates a laid-out box subtree without updating DOM rects (used inside
+/// `layoutFlex` before the final `copyRects` pass).
+pub fn shiftBoxLayoutOnly(box: *LayoutBox, dx: f64, dy: f64) void {
+    if (dx == 0 and dy == 0) return;
+    box.rect.x += dx;
+    box.rect.y += dy;
+    box.padding_rect.x += dx;
+    box.padding_rect.y += dy;
+    box.content_rect.x += dx;
+    box.content_rect.y += dy;
+    for (box.text_fragments) |*fragment| {
+        fragment.x += dx;
+        fragment.y += dy;
+    }
+    for (box.inline_fragments) |*fragment| {
+        fragment.x += dx;
+        fragment.y += dy;
+    }
+    for (box.children.items) |child| shiftBoxLayoutOnly(child, dx, dy);
 }
 
 fn shiftBox(box: *LayoutBox, dx: f64, dy: f64) void {
@@ -620,7 +631,7 @@ fn createElementBox(
     parent: *LayoutBox,
     node: *dom.Node,
     element: *dom.Element,
-    computed: style_mod.ComputedStyle,
+    computed: *const style_mod.ComputedStyle,
     paint_delta: style_mod.PaintStyle,
 ) !*LayoutBox {
     const allocator = tree.arena.allocator();
@@ -629,9 +640,9 @@ fn createElementBox(
     box.* = .{
         .kind = .element,
         .owner = node,
-        .style = computed,
+        .style = computed.*,
         .paint_delta = paint_delta,
-        .text_style = style_mod.TextStyle.fromComputed(computed),
+        .text_style = style_mod.TextStyle.fromComputed(computed.*),
         .pointer = computed.pointer,
         .parent = parent,
         .image = if (resolved) |value| value.image else null,
@@ -640,10 +651,10 @@ fn createElementBox(
     if (tree.cell_borders) {
         // Keep the requested border for paint, but take it out of the box model
         // so the border line sits on the box edge without reserving a cell.
-        box.cell_border = style_mod.borderWidths(computed);
+        box.cell_border = style_mod.borderWidthsPtr(computed);
         box.style.border = .{};
     }
-    try tree.node_boxes.put(allocator, node, box);
+    try tree.node_boxes.put(tree.allocator, node, box);
     return box;
 }
 
@@ -676,7 +687,7 @@ fn createTextBox(
     parent: *LayoutBox,
     node: *dom.Node,
     text: *dom.Text,
-    inherited: style_mod.ComputedStyle,
+    inherited: *const style_mod.ComputedStyle,
     paint_delta: style_mod.PaintStyle,
 ) !*LayoutBox {
     const allocator = tree.arena.allocator();
@@ -688,14 +699,14 @@ fn createTextBox(
         .paint_ref = text.paint_ref,
         .paint_delta = paint_delta,
         .text_style = style_mod.TextStyle.resolveFlow(
-            style_mod.TextStyle.fromComputed(inherited),
+            style_mod.TextStyle.fromComputed(inherited.*),
             text.flow,
         ),
         .pointer = inherited.pointer,
         .text = text.data,
         .parent = parent,
     };
-    try tree.node_boxes.put(allocator, node, box);
+    try tree.node_boxes.put(tree.allocator, node, box);
     return box;
 }
 
@@ -708,19 +719,27 @@ fn collectChildren(
     parent: *LayoutBox,
     dom_parent: *dom.Node,
     run: *std.ArrayList(*LayoutBox),
-    inherited: style_mod.ComputedStyle,
+    inherited: *const style_mod.ComputedStyle,
     paint_delta: style_mod.PaintStyle,
     flush_at_end: bool,
 ) std.mem.Allocator.Error!void {
     const allocator = tree.arena.allocator();
     const flex = parentIsFlex(parent);
+    // An inline element (`display: inline`) already participates in its
+    // enclosing inline formatting context; its inline/text children do not
+    // need an extra `anonymous_inline` wrapper.
+    const inline_parent = parent.kind == .element and parent.style.display == .inline_;
 
     var child = dom_parent.first_child;
     while (child) |node| : (child = node.next) {
         switch (node.kind) {
             .text => |*text| {
                 const box = try createTextBox(tree, parent, node, text, inherited, paint_delta);
-                try run.append(allocator, box);
+                if (inline_parent) {
+                    try parent.children.append(allocator, box);
+                } else {
+                    try run.append(allocator, box);
+                }
             },
             .element => |*element| {
                 const computed = elementStyle(inherited, node, element);
@@ -728,27 +747,28 @@ fn collectChildren(
                     .none => continue,
                     .contents => {
                         const child_delta = style_mod.paintInherit(paint_delta, computed);
-                        try collectChildren(tree, parent, node, run, computed, child_delta, false);
+                        try collectChildren(tree, parent, node, run, &computed, child_delta, false);
                     },
                     .inline_, .inline_block, .inline_flex => {
-                        if (flex) {
+                        if (flex or inline_parent) {
                             // Every in-flow element child of a flex container
-                            // is its own flex item.
-                            try flushRun(tree, parent, run, inherited);
-                            const box = try createElementBox(tree, parent, node, element, computed, paint_delta);
+                            // is its own flex item; inline children of an
+                            // inline element attach directly without wrapping.
+                            if (flex) try flushRun(tree, parent, run, inherited);
+                            const box = try createElementBox(tree, parent, node, element, &computed, paint_delta);
                             try parent.children.append(allocator, box);
-                            try populateBox(tree, box, node, element, computed, paint_delta);
+                            try populateBox(tree, box, node, element, &computed, paint_delta);
                         } else {
-                            const box = try createElementBox(tree, parent, node, element, computed, paint_delta);
+                            const box = try createElementBox(tree, parent, node, element, &computed, paint_delta);
                             try run.append(allocator, box);
-                            try populateBox(tree, box, node, element, computed, paint_delta);
+                            try populateBox(tree, box, node, element, &computed, paint_delta);
                         }
                     },
                     .block, .flex => {
                         try flushRun(tree, parent, run, inherited);
-                        const box = try createElementBox(tree, parent, node, element, computed, paint_delta);
+                        const box = try createElementBox(tree, parent, node, element, &computed, paint_delta);
                         try parent.children.append(allocator, box);
-                        try populateBox(tree, box, node, element, computed, paint_delta);
+                        try populateBox(tree, box, node, element, &computed, paint_delta);
                     },
                 }
             },
@@ -759,7 +779,7 @@ fn collectChildren(
 
     // CSS `order` reorders flex items for layout, painting and hit testing.
     // The sort is stable, so equal orders keep document order.
-    if (flex) std.mem.sort(*LayoutBox, parent.children.items, {}, flexOrderLessThan);
+    if (flex and parent.children.items.len > 1) std.mem.sort(*LayoutBox, parent.children.items, {}, flexOrderLessThan);
 }
 
 /// Creates the box children of one principal element box. An `img` is a void
@@ -772,7 +792,7 @@ fn populateBox(
     box: *LayoutBox,
     node: *dom.Node,
     element: *dom.Element,
-    computed: style_mod.ComputedStyle,
+    computed: *const style_mod.ComputedStyle,
     paint_delta: style_mod.PaintStyle,
 ) std.mem.Allocator.Error!void {
     if (element.tag == .img) {
@@ -781,6 +801,7 @@ fn populateBox(
         if (alt.len > 0) try appendAltTextBox(tree, box, alt, computed, paint_delta);
         return;
     }
+    if (node.first_child == null) return;
     var sub_run: std.ArrayList(*LayoutBox) = .empty;
     try collectChildren(tree, box, node, &sub_run, computed, paint_delta, true);
 }
@@ -793,7 +814,7 @@ fn appendAltTextBox(
     tree: *BoxTree,
     parent: *LayoutBox,
     text: []const u8,
-    inherited: style_mod.ComputedStyle,
+    inherited: *const style_mod.ComputedStyle,
     paint_delta: style_mod.PaintStyle,
 ) std.mem.Allocator.Error!void {
     const allocator = tree.arena.allocator();
@@ -801,7 +822,7 @@ fn appendAltTextBox(
     box.* = .{
         .kind = .text,
         .paint_delta = paint_delta,
-        .text_style = style_mod.TextStyle.fromComputed(inherited),
+        .text_style = style_mod.TextStyle.fromComputed(inherited.*),
         .pointer = inherited.pointer,
         .text = text,
         .parent = parent,
@@ -817,13 +838,13 @@ fn flushRun(
     tree: *BoxTree,
     parent: *LayoutBox,
     run: *std.ArrayList(*LayoutBox),
-    style_base: style_mod.ComputedStyle,
+    style_base: *const style_mod.ComputedStyle,
 ) !void {
     if (run.items.len == 0) return;
     const allocator = tree.arena.allocator();
     const flex = parentIsFlex(parent);
 
-    var style = style_base;
+    var style = style_base.*;
     style.position = .static;
     style.top = .auto;
     style.right = .auto;

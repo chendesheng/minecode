@@ -55,7 +55,8 @@ pub fn layoutDocument(doc: *dom.Document) !void {
 }
 
 pub fn layoutTree(tree: *BoxTree, doc: *dom.Document) LayoutError!void {
-    _ = tree.scratch.reset(.retain_capacity);
+    const scratch_retain_limit = @min(tree.layout_scratch_limit, 4 * 1024 * 1024);
+    _ = tree.scratch.reset(if (tree.scratch.queryCapacity() > scratch_retain_limit) .free_all else .retain_capacity);
     tree.syncIntrinsicSettings(doc);
     var ctx = LayoutContext{
         .doc = doc,
@@ -384,6 +385,7 @@ fn collectInlineLeaves(
     available_width: f64,
     owner_height: ?f64,
     leaves: *LeafList,
+    has_inline_element: *bool,
 ) LayoutError!void {
     for (parent.children.items) |child| {
         if (child.style.display == .none or child.style.display == .contents) {
@@ -405,6 +407,9 @@ fn collectInlineLeaves(
                 }
                 const inline_box = child.displayInline();
                 if (inline_box) {
+                    if (child.kind == .element and child.style.display == .inline_) {
+                        has_inline_element.* = true;
+                    }
                     child.rect = .{};
                     child.padding_rect = .{};
                     child.content_rect = .{};
@@ -419,12 +424,12 @@ fn collectInlineLeaves(
                         try leaves.append(ctx.allocator, .{ .edge = .{
                             .box = child,
                             .margin = resolveMargins(child.style.margin).left,
-                            .border = style_mod.borderWidths(child.style).left,
+                            .border = style_mod.borderWidthsPtr(&child.style).left,
                             .padding = child.style.padding.nonNegative().left,
                             .side = .start,
                         } });
                     }
-                    try collectInlineLeaves(ctx, child, available_width, owner_height, leaves);
+                    try collectInlineLeaves(ctx, child, available_width, owner_height, leaves, has_inline_element);
                     const end_width = if (child.style.display == .inline_)
                         edgeWidth(child.style, .end)
                     else
@@ -433,7 +438,7 @@ fn collectInlineLeaves(
                         try leaves.append(ctx.allocator, .{ .edge = .{
                             .box = child,
                             .margin = resolveMargins(child.style.margin).right,
-                            .border = style_mod.borderWidths(child.style).right,
+                            .border = style_mod.borderWidthsPtr(&child.style).right,
                             .padding = child.style.padding.nonNegative().right,
                             .side = .end,
                         } });
@@ -471,18 +476,21 @@ const InlineExtent = struct {
 };
 
 fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layout.Wrapped) !void {
+    if (run.kind == .text) return;
+    var extents: std.ArrayList(InlineExtent) = .empty;
+    defer extents.deinit(ctx.allocator);
+    var extent_index: std.AutoHashMapUnmanaged(*LayoutBox, usize) = .empty;
+    defer extent_index.deinit(ctx.allocator);
+
     for (wrapped.lines) |line| {
-        var extents: std.ArrayList(InlineExtent) = .empty;
-        defer extents.deinit(ctx.allocator);
+        extents.clearRetainingCapacity();
+        const use_map = line.segments.len > 8;
+        if (use_map) extent_index.clearRetainingCapacity();
+
         for (line.segments) |segment| {
             if (segment.kind == .edge) continue;
             const left = segment.x;
             const right = segment.x + segment.width;
-            // A bare text box is its own formatting context. Walking its
-            // ancestors would union every containing block into the text
-            // fragment and corrupt their rects (their padding/content rects
-            // stay correct, so backgrounds and hit testing diverge).
-            if (run.kind == .text) continue;
             var ancestor = segment.box.parent;
             while (ancestor) |current| : (ancestor = current.parent) {
                 if (current == run) break;
@@ -496,26 +504,42 @@ fn placeInlineFragments(ctx: *LayoutContext, run: *LayoutBox, wrapped: text_layo
                     .h = 1,
                 });
                 if (current.kind != .element or current.style.display != .inline_) continue;
-                var found = false;
-                for (extents.items) |*extent| {
-                    if (extent.box != current) continue;
-                    extent.min_x = @min(extent.min_x, left);
-                    extent.max_x = @max(extent.max_x, right);
-                    found = true;
-                    break;
-                }
-                if (!found) {
-                    try extents.append(ctx.allocator, .{
-                        .box = current,
-                        .min_x = left,
-                        .max_x = right,
-                    });
+                if (use_map) {
+                    const gop = try extent_index.getOrPut(ctx.allocator, current);
+                    if (gop.found_existing) {
+                        const extent = &extents.items[gop.value_ptr.*];
+                        extent.min_x = @min(extent.min_x, left);
+                        extent.max_x = @max(extent.max_x, right);
+                    } else {
+                        gop.value_ptr.* = extents.items.len;
+                        try extents.append(ctx.allocator, .{
+                            .box = current,
+                            .min_x = left,
+                            .max_x = right,
+                        });
+                    }
+                } else {
+                    var found = false;
+                    for (extents.items) |*extent| {
+                        if (extent.box != current) continue;
+                        extent.min_x = @min(extent.min_x, left);
+                        extent.max_x = @max(extent.max_x, right);
+                        found = true;
+                        break;
+                    }
+                    if (!found) {
+                        try extents.append(ctx.allocator, .{
+                            .box = current,
+                            .min_x = left,
+                            .max_x = right,
+                        });
+                    }
                 }
             }
         }
         for (extents.items) |extent| {
             const padding = extent.box.style.padding.nonNegative();
-            const border = style_mod.borderWidths(extent.box.style);
+            const border = style_mod.borderWidthsPtr(&extent.box.style);
             const rect = style_mod.Rect{
                 .x = extent.min_x - padding.left - border.left,
                 .y = line.y - padding.top - border.top,
@@ -542,17 +566,54 @@ fn applyWrapped(
     x: f64,
     y: f64,
     available_width: f64,
+    has_inline_element: bool,
 ) LayoutError!f64 {
+    // Fast path for a multi-line run whose text segments all belong to one
+    // text box (e.g., a wrapped paragraph): allocate its fragment slice once
+    // instead of growing `old.len + 1` per line.
+    var single_text_box: ?*LayoutBox = null;
+    var single_text_count: usize = 0;
+    if (wrapped.lines.len > 1) {
+        var multi_box = false;
+        for (wrapped.lines) |line| {
+            for (line.segments) |segment| {
+                if (segment.kind != .text) continue;
+                if (single_text_box == null) {
+                    single_text_box = segment.box;
+                } else if (single_text_box.? != segment.box) {
+                    multi_box = true;
+                    break;
+                }
+                single_text_count += 1;
+            }
+            if (multi_box) break;
+        }
+        if (multi_box) single_text_box = null;
+    }
+
+    var single_fragments: []box.TextFragment = &.{};
+    var single_write: usize = 0;
+    if (single_text_box) |target| {
+        single_fragments = try ctx.allocator.alloc(box.TextFragment, single_text_count);
+        target.text_fragments = single_fragments;
+    }
+
     for (wrapped.lines) |line| {
         for (line.segments) |segment| {
             switch (segment.kind) {
                 .text => {
-                    try addTextFragment(ctx, segment.box, .{
+                    const frag = box.TextFragment{
                         .text = segment.text,
                         .x = segment.x,
                         .y = segment.y,
                         .width = segment.width,
-                    });
+                    };
+                    if (single_text_box != null and segment.box == single_text_box.?) {
+                        single_fragments[single_write] = frag;
+                        single_write += 1;
+                    } else {
+                        try addTextFragment(ctx, segment.box, frag);
+                    }
                     const current = segment.box;
                     current.rect = unionRect(current.rect, .{
                         .x = segment.x,
@@ -566,7 +627,7 @@ fn applyWrapped(
                 .atomic => {
                     const child = segment.box;
                     const padding = child.style.padding.nonNegative();
-                    const border = style_mod.borderWidths(child.style);
+                    const border = style_mod.borderWidthsPtr(&child.style);
                     const content_width = @max(0, segment.width -
                         padding.horizontal() - border.horizontal());
                     _ = try layoutElement(
@@ -589,7 +650,7 @@ fn applyWrapped(
         }
     }
 
-    try placeInlineFragments(ctx, run, wrapped);
+    if (has_inline_element) try placeInlineFragments(ctx, run, wrapped);
 
     if (run.kind != .text) {
         run.rect = .{
@@ -614,7 +675,8 @@ fn layoutInlineRun(
 ) LayoutError!f64 {
     var leaves: LeafList = .empty;
     defer leaves.deinit(ctx.allocator);
-    try collectInlineLeaves(ctx, run, available_width, owner_height, &leaves);
+    var has_inline_element = false;
+    try collectInlineLeaves(ctx, run, available_width, owner_height, &leaves, &has_inline_element);
     if (leaves.items.len == 0) {
         zeroBox(run);
         return 0;
@@ -630,7 +692,7 @@ fn layoutInlineRun(
         .origin_x = x,
         .origin_y = y,
     }, leaves.items);
-    return applyWrapped(ctx, run, wrapped, x, y, available_width);
+    return applyWrapped(ctx, run, wrapped, x, y, available_width, has_inline_element);
 }
 
 fn layoutTextContent(
@@ -657,7 +719,7 @@ fn layoutTextContent(
         .origin_x = x,
         .origin_y = y,
     }, leaves.items);
-    return applyWrapped(ctx, current, wrapped, x, y, available_width);
+    return applyWrapped(ctx, current, wrapped, x, y, available_width, false);
 }
 
 fn unionRect(a: style_mod.Rect, b: style_mod.Rect) style_mod.Rect {
@@ -731,6 +793,24 @@ fn computeContentMaxWidth(ctx: *const LayoutContext, current: *const LayoutBox) 
                     widest = @max(widest, outerMaxWidth(ctx, child));
                 }
                 break :blk widest;
+            }
+            if (style.display == .inline_) {
+                var widest: f64 = 0;
+                var inline_total: f64 = 0;
+                for (current.children.items) |child| {
+                    if (!contributesToFlow(child)) continue;
+                    const is_inline_child = child.kind == .text or child.kind == .anonymous_inline or
+                        child.style.display == .inline_ or child.style.display == .inline_block or
+                        child.style.display == .inline_flex;
+                    if (is_inline_child) {
+                        inline_total += outerMaxWidth(ctx, child);
+                    } else {
+                        widest = @max(widest, inline_total);
+                        inline_total = 0;
+                        widest = @max(widest, outerMaxWidth(ctx, child));
+                    }
+                }
+                break :blk @max(widest, inline_total);
             }
             var widest: f64 = 0;
             for (current.children.items) |child| {
@@ -1043,6 +1123,13 @@ const FlexItem = struct {
     baseline: f64 = 0,
     main_pos: f64 = 0,
     cross_rel: f64 = 0,
+    /// True when Pass 1 (column base_main probe) already laid out `box` at (0, 0).
+    laid_out_pass1: bool = false,
+    pass1_height: f64 = 0,
+    /// True when Pass 2 already laid out `box` at (0, 0) with a definite height
+    /// (or with no percentage-height descendants), so Pass 3 can translate in
+    /// place when final dimensions match.
+    pass2_reusable: bool = false,
 
     fn extraMain(self: *const FlexItem, row: bool) f64 {
         return if (row) self.extra_width else self.extra_height;
@@ -1207,6 +1294,19 @@ fn resolveFlexibleLengths(
     }
 }
 
+fn hasPercentHeightDescendant(current: *const LayoutBox) bool {
+    for (current.children.items) |child| {
+        if (child.style.display == .none or isOutOfFlow(child.style)) continue;
+        if (child.style.height == .percent or child.style.flex_basis == .percent or
+            (child.style.position == .relative and child.style.top == .percent))
+        {
+            return true;
+        }
+        if (child.style.height == .auto and hasPercentHeightDescendant(child)) return true;
+    }
+    return false;
+}
+
 fn layoutFlex(
     ctx: *LayoutContext,
     container: *LayoutBox,
@@ -1295,6 +1395,10 @@ fn layoutFlex(
                 .{ .width = cross_content },
             );
             item.base_main = item.clampMainSize(row, size.height);
+            if (child.image == null) {
+                item.laid_out_pass1 = true;
+                item.pass1_height = child.content_rect.h;
+            }
         }
 
         try items.append(allocator, item);
@@ -1345,23 +1449,29 @@ fn layoutFlex(
                 @max(0, item.target_main - item.extra_width)
             else
                 @max(0, item.target_main - item.extra_height);
-            const size = try layoutElement(
-                ctx,
-                item.box,
-                0,
-                0,
-                .{
-                    .width = content.w,
-                    .width_sizing = .shrink_to_fit,
-                    .height_sizing = .indefinite,
-                    .owner_width = content.w,
-                    .owner_height = height_defined,
-                },
-                .{
-                    .width = if (row) content_main else null,
-                    .height = if (row) null else content_main,
-                },
-            );
+            const size: Size = if (!row and item.laid_out_pass1 and content_main == item.pass1_height)
+                .{ .width = item.box.rect.w, .height = item.box.rect.h }
+            else
+                try layoutElement(
+                    ctx,
+                    item.box,
+                    0,
+                    0,
+                    .{
+                        .width = content.w,
+                        .width_sizing = .shrink_to_fit,
+                        .height_sizing = .indefinite,
+                        .owner_width = content.w,
+                        .owner_height = height_defined,
+                    },
+                    .{
+                        .width = if (row) content_main else null,
+                        .height = if (row) null else content_main,
+                    },
+                );
+            item.pass2_reusable = (!row and !item.laid_out_pass1) or
+                (resolveDimension(item.box.style.height, height_defined) != null) or
+                !hasPercentHeightDescendant(item.box);
             item.content_cross = if (row)
                 @max(0, size.height - item.extra_height)
             else
@@ -1626,20 +1736,31 @@ fn layoutFlex(
             const origin_y = (if (row) line.cross_start + item.cross_rel else item.main_pos) +
                 relative_y + item.box.style.translate_y;
 
-            _ = try layoutElement(
-                ctx,
-                item.box,
-                origin_x,
-                origin_y,
-                .{
-                    .width = content.w,
-                    .width_sizing = .indefinite,
-                    .height_sizing = .indefinite,
-                    .owner_width = content.w,
-                    .owner_height = height_defined,
-                },
-                .{ .width = content_width, .height = content_height },
-            );
+            if (item.pass2_reusable and
+                item.box.content_rect.w == content_width and
+                item.box.content_rect.h == content_height)
+            {
+                box.shiftBoxLayoutOnly(
+                    item.box,
+                    origin_x - item.box.rect.x,
+                    origin_y - item.box.rect.y,
+                );
+            } else {
+                _ = try layoutElement(
+                    ctx,
+                    item.box,
+                    origin_x,
+                    origin_y,
+                    .{
+                        .width = content.w,
+                        .width_sizing = .indefinite,
+                        .height_sizing = .indefinite,
+                        .owner_width = content.w,
+                        .owner_height = height_defined,
+                    },
+                    .{ .width = content_width, .height = content_height },
+                );
+            }
         }
     }
 

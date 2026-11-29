@@ -1091,3 +1091,43 @@ test "focus scope yields at both boundaries without wrapping into another native
     try std.testing.expect(!doc.dispatchEventInFocusScope(&backward, scope));
     try std.testing.expectEqual(first, doc.activeElement().?);
 }
+
+test "event: focus traversal respects visibility override and display none subtrees" {
+    var doc = try ui.Document.init(std.testing.allocator, .{ .cols = 20, .rows = 5 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    const hidden_branch = try doc.createElement(.div);
+    hidden_branch.setStyle(.{ .visibility = .hidden });
+    const invisible_leaf = try doc.createElement(.div);
+    invisible_leaf.asElement().focusable = true;
+    const visible_override = try doc.createElement(.div);
+    visible_override.asElement().focusable = true;
+    visible_override.setStyle(.{ .visibility = .visible });
+    _ = try hidden_branch.appendChild(invisible_leaf);
+    _ = try hidden_branch.appendChild(visible_override);
+
+    const none_branch = try doc.createElement(.div);
+    none_branch.setStyle(.{ .display = .none });
+    const none_leaf = try doc.createElement(.div);
+    none_leaf.asElement().focusable = true;
+    none_leaf.setStyle(.{ .visibility = .visible });
+    _ = try none_branch.appendChild(none_leaf);
+
+    const trailing = try doc.createElement(.div);
+    trailing.asElement().focusable = true;
+
+    _ = try root.appendChild(hidden_branch);
+    _ = try root.appendChild(none_branch);
+    _ = try root.appendChild(trailing);
+    doc.setRoot(root);
+
+    try std.testing.expect(!doc.focus(invisible_leaf));
+    try std.testing.expect(!doc.focus(none_leaf));
+    try std.testing.expect(doc.moveFocus(.forward));
+    try std.testing.expectEqual(visible_override, doc.activeElement().?);
+    try std.testing.expect(doc.moveFocus(.forward));
+    try std.testing.expectEqual(trailing, doc.activeElement().?);
+    try std.testing.expect(doc.moveFocus(.backward));
+    try std.testing.expectEqual(visible_override, doc.activeElement().?);
+}

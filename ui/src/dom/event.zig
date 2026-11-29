@@ -26,7 +26,9 @@
 //! beyond the hover chain.
 
 const std = @import("std");
+const css = @import("../style/css.zig");
 const dom = @import("dom.zig");
+const style_mod = @import("../style/style.zig");
 
 pub const Modifiers = struct {
     shift: bool = false,
@@ -531,13 +533,32 @@ pub fn clearDetachedFocus(document: *dom.Document) void {
 pub fn canFocus(document: *const dom.Document, node: *const dom.Node) bool {
     if (!node.isElement()) return false;
     if (!node.kind.element.focusable) return false;
-    if (!isConnected(document, node)) return false;
+    const root = document.root orelse return false;
 
+    var visibility: ?style_mod.Visibility = null;
+    var connected = false;
     var current: ?*const dom.Node = node;
     while (current) |candidate| : (current = candidate.parent) {
-        if (candidate.declaredDisplay() == .none) return false;
+        if (candidate == root) connected = true;
+        if (candidate.isElement()) {
+            const element = &candidate.kind.element;
+            if (css.resolveDisplay(
+                &document.class_styles,
+                element.classes.items,
+                &element.style,
+                dom.defaultDisplay(element.tag),
+            ) == .none) return false;
+            if (visibility == null) {
+                visibility = css.resolveOwnVisibility(
+                    &document.class_styles,
+                    element.classes.items,
+                    &element.style,
+                );
+            }
+        }
     }
-    return node.computedVisibility() == .visible;
+    if (!connected) return false;
+    return (visibility orelse .visible) == .visible;
 }
 
 /// Moves focus to the next/previous tab stop. Positive `tab_index` values come
@@ -564,6 +585,33 @@ pub fn focusScopeEdge(document: *dom.Document, root: *dom.Node, direction: Focus
 }
 
 fn moveFocusInScope(document: *dom.Document, root: *dom.Node, direction: FocusDirection, wrap: bool, use_start: bool) bool {
+    // Check ancestors above `root` once for `display: none` and inherited
+    // `visibility`, so `FocusSearch.walk` never re-walks ancestors per node.
+    var initial_visibility: style_mod.Visibility = .visible;
+    var ancestor = root.parent;
+    var visibility_resolved = false;
+    while (ancestor) |candidate| : (ancestor = candidate.parent) {
+        if (candidate.isElement()) {
+            const element = &candidate.kind.element;
+            if (css.resolveDisplay(
+                &document.class_styles,
+                element.classes.items,
+                &element.style,
+                dom.defaultDisplay(element.tag),
+            ) == .none) return false;
+            if (!visibility_resolved) {
+                if (css.resolveOwnVisibility(
+                    &document.class_styles,
+                    element.classes.items,
+                    &element.style,
+                )) |vis| {
+                    initial_visibility = vis;
+                    visibility_resolved = true;
+                }
+            }
+        }
+    }
+
     const current = document.active_element;
     const start_node = if (use_start) current orelse document.focus_start else null;
     const start = findFocusStart(document, root, start_node);
@@ -575,7 +623,7 @@ fn moveFocusInScope(document: *dom.Document, root: *dom.Node, direction: FocusDi
         .start = start,
         .wrap = wrap,
     };
-    search.walk(root, false);
+    search.walk(root, false, initial_visibility);
 
     const target = search.target() orelse return false;
     if (target == current) return true;
@@ -647,20 +695,38 @@ const FocusSearch = struct {
     dom_chosen: ?*dom.Node = null,
     dom_chosen_order: usize = 0,
 
-    fn walk(self: *FocusSearch, node: *dom.Node, inherited_hidden: bool) void {
+    fn walk(self: *FocusSearch, node: *dom.Node, inherited_hidden: bool, inherited_visibility: style_mod.Visibility) void {
         var hidden = inherited_hidden;
+        var visibility = inherited_visibility;
         if (node.isElement()) {
-            const element = node.asElement();
+            const element = &node.kind.element;
             const current_order = self.order;
             self.order += 1;
-            if (node.declaredDisplay() == .none) hidden = true;
-            if (!hidden and element.tab_index >= 0 and canFocus(self.document, node)) {
-                self.consider(node, element.tab_index, current_order);
+            if (!hidden) {
+                if (css.resolveDisplay(
+                    &self.document.class_styles,
+                    element.classes.items,
+                    &element.style,
+                    dom.defaultDisplay(element.tag),
+                ) == .none) {
+                    hidden = true;
+                } else {
+                    if (css.resolveOwnVisibility(
+                        &self.document.class_styles,
+                        element.classes.items,
+                        &element.style,
+                    )) |own_vis| {
+                        visibility = own_vis;
+                    }
+                    if (element.focusable and element.tab_index >= 0 and visibility == .visible) {
+                        self.consider(node, element.tab_index, current_order);
+                    }
+                }
             }
         }
 
         var child = node.first_child;
-        while (child) |current| : (child = current.next) self.walk(current, hidden);
+        while (child) |current| : (child = current.next) self.walk(current, hidden, visibility);
     }
 
     fn consider(self: *FocusSearch, node: *dom.Node, tab_index: i32, order: usize) void {

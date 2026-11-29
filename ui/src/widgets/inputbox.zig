@@ -134,14 +134,22 @@ pub const InputBox = struct {
     /// collapses and the edit history is reset. Setting the same value is a
     /// no-op: the caret, selection and history are left untouched.
     pub fn setValue(self: *InputBox, value: []const u8) !void {
-        var sanitized = try self.sanitize(value);
-        defer sanitized.deinit(self.allocator);
-        if (std.mem.eql(u8, self.value.items, sanitized.items)) return;
+        if (isCleanUtf8(value)) {
+            if (std.mem.eql(u8, self.value.items, value)) return;
+            self.clearHistory();
+            try self.value.ensureTotalCapacity(self.allocator, value.len);
+            self.value.clearRetainingCapacity();
+            self.value.appendSliceAssumeCapacity(value);
+        } else {
+            var sanitized = try self.sanitize(value);
+            defer sanitized.deinit(self.allocator);
+            if (std.mem.eql(u8, self.value.items, sanitized.items)) return;
 
-        self.clearHistory();
-        self.value.deinit(self.allocator);
-        self.value = sanitized;
-        sanitized = .empty;
+            self.clearHistory();
+            self.value.deinit(self.allocator);
+            self.value = sanitized;
+            sanitized = .empty;
+        }
         self.cursor = self.value.items.len;
         self.anchor = self.cursor;
         self.view_start = 0;
@@ -296,13 +304,14 @@ pub const InputBox = struct {
             // The browser's text input keeps the I-beam cursor over its text.
             .pointer = .text,
         });
-        try root.addEventListener(.{ .context = self, .key_down = onKey });
-        try root.addEventListener(.{ .context = self, .focus = onFocus, .blur = onBlur });
         // A click places the caret; dragging with the button held selects.
         // The press is not canceled, so the host's press-to-focus still runs.
         // A horizontal wheel scrolls the visible window.
         try root.addEventListener(.{
             .context = self,
+            .key_down = onKey,
+            .focus = onFocus,
+            .blur = onBlur,
             .mouse_down = onMouse,
             .mouse_move = onMouse,
             .wheel = onMouse,
@@ -359,7 +368,6 @@ pub const InputBox = struct {
         self.last_cursor = self.cursor;
         self.last_width = width;
 
-        self.syncScrollToViewStart(doc);
         const start = self.view_start;
         if (self.hasSelection()) {
             const visible_start = @max(start, self.selectionStart());
@@ -606,6 +614,16 @@ pub const InputBox = struct {
     }
 
     fn insertText(self: *InputBox, text: []const u8) !void {
+        if (text.len == 0) return;
+        if (isCleanUtf8(text)) {
+            _ = try self.applyEdit(
+                .insert,
+                self.selectionStart(),
+                self.selectionEnd(),
+                text,
+            );
+            return;
+        }
         var filtered = try self.sanitize(text);
         defer filtered.deinit(self.allocator);
         if (filtered.items.len == 0) return;
@@ -729,16 +747,24 @@ pub const InputBox = struct {
 
     fn restoreSnapshot(self: *InputBox, snapshot: Snapshot) void {
         defer self.allocator.free(snapshot.value);
-        var replacement: std.ArrayList(u8) = .empty;
-        replacement.appendSlice(self.allocator, snapshot.value) catch return;
-        const changed = !std.mem.eql(u8, self.value.items, replacement.items);
-        self.value.deinit(self.allocator);
-        self.value = replacement;
+        self.value.ensureTotalCapacity(self.allocator, snapshot.value.len) catch return;
+        const changed = !std.mem.eql(u8, self.value.items, snapshot.value);
+        self.value.clearRetainingCapacity();
+        self.value.appendSliceAssumeCapacity(snapshot.value);
         self.cursor = @min(snapshot.cursor, self.value.items.len);
         self.anchor = @min(snapshot.anchor, self.value.items.len);
         self.follow_caret = true;
         self.last_edit_group = .none;
         if (changed) self.notifyChange();
+    }
+
+    fn isCleanUtf8(text: []const u8) bool {
+        var has_non_ascii = false;
+        for (text) |byte| {
+            if (byte < 0x20 or byte == 0x7f) return false;
+            if (byte >= 0x80) has_non_ascii = true;
+        }
+        return !has_non_ascii or std.unicode.utf8ValidateSlice(text);
     }
 
     fn sanitize(self: *InputBox, text: []const u8) !std.ArrayList(u8) {

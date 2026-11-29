@@ -83,7 +83,58 @@ pub fn resolveElementStyle(
     inline_style: Style,
     default_display: style_mod.Display,
 ) ComputedStyle {
-    var declaration = mergeClasses(table, classes);
-    declaration = Style.merge(declaration, inline_style);
-    return declaration.resolve(parent, default_display);
+    return resolveElementStylePtr(&parent, table, classes, &inline_style, default_display);
+}
+
+/// Pointer-based element cascade avoiding intermediate `Style.merge` copies.
+pub fn resolveElementStylePtr(
+    parent: *const ComputedStyle,
+    table: *const StyleTable,
+    classes: anytype,
+    inline_style: *const Style,
+    default_display: style_mod.Display,
+) ComputedStyle {
+    var result = ComputedStyle.initialFromParent(parent, default_display);
+    for (classes) |class| {
+        const id = classId(class);
+        if (table.get(id)) |declaration| declaration.applyTo(&result);
+    }
+    inline_style.applyTo(&result);
+    return result;
+}
+
+/// Lightweight single-property `display` resolution (non-inherited).
+pub fn resolveDisplay(
+    table: *const StyleTable,
+    classes: []const u16,
+    inline_style: *const Style,
+    default_display: style_mod.Display,
+) style_mod.Display {
+    if (inline_style.display) |display| return display;
+    var i = classes.len;
+    while (i > 0) {
+        i -= 1;
+        if (table.get(classes[i])) |declaration| {
+            if (declaration.display) |display| return display;
+        }
+    }
+    return default_display;
+}
+
+/// Lightweight single-property `visibility` lookup for one element (returns
+/// null when unspecified so the caller inherits from the parent).
+pub fn resolveOwnVisibility(
+    table: *const StyleTable,
+    classes: []const u16,
+    inline_style: *const Style,
+) ?style_mod.Visibility {
+    if (inline_style.visibility) |visibility| return visibility;
+    var i = classes.len;
+    while (i > 0) {
+        i -= 1;
+        if (table.get(classes[i])) |declaration| {
+            if (declaration.visibility) |visibility| return visibility;
+        }
+    }
+    return null;
 }

@@ -241,3 +241,47 @@ test "ansi: rounded cell-border joints apply after glyphs and clear on repaint" 
     try std.testing.expect(std.mem.indexOf(u8, delta, "\x1b[K") != null);
     try std.testing.expect(std.mem.indexOf(u8, delta, "cell-border;round;") == null);
 }
+
+test "ansi: color quantization tables match reference formulas across depths" {
+    const allocator = std.testing.allocator;
+    const refRgbTo256 = struct {
+        fn call(c: ui.style.Color) u8 {
+            if (c.r == c.g and c.g == c.b) {
+                if (c.r < 8) return 0;
+                if (c.r > 248) return 15;
+                return @intCast(@as(u32, @intFromFloat(@round((@as(f64, @floatFromInt(c.r - 8)) / 247.0) * 23.0))) + 232);
+            }
+            const r: u8 = @intFromFloat(@round(@as(f64, @floatFromInt(c.r)) / 255.0 * 5.0));
+            const g: u8 = @intFromFloat(@round(@as(f64, @floatFromInt(c.g)) / 255.0 * 5.0));
+            const b: u8 = @intFromFloat(@round(@as(f64, @floatFromInt(c.b)) / 255.0 * 5.0));
+            return 16 + 36 * r + 6 * g + b;
+        }
+    }.call;
+
+    // Verify all 256 grayscale values and a dense RGB cube sample via encodeInto.
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(allocator);
+    var grid = try CellGrid.init(allocator, 1, 1);
+    defer grid.deinit();
+
+    var expected_buf: [32]u8 = undefined;
+    for (0..256) |v| {
+        const c = ui.style.Color{ .r = @intCast(v), .g = @intCast(v), .b = @intCast(v) };
+        try std.testing.expectEqual(refRgbTo256(c), ui.ansi.rgbTo256(c));
+        grid.putCodepoint(0, 0, 'A', 1, .{ .fg = cell.packColor(c) });
+        try ui.ansi.encodeInto(allocator, &buf, null, &grid, .{ .synchronized = false, .color_depth = .ansi256 });
+        const expected = try std.fmt.bufPrint(&expected_buf, "38;5;{d}m", .{refRgbTo256(c)});
+        try std.testing.expect(std.mem.indexOf(u8, buf.items, expected) != null);
+    }
+    const samples = [_]u8{ 0, 1, 25, 26, 51, 76, 77, 127, 128, 178, 179, 204, 229, 230, 255 };
+    for (samples) |r| {
+        for (samples) |g| {
+            const c = ui.style.Color{ .r = r, .g = g, .b = 255 - r };
+            try std.testing.expectEqual(refRgbTo256(c), ui.ansi.rgbTo256(c));
+            grid.putCodepoint(0, 0, 'B', 1, .{ .fg = cell.packColor(c) });
+            try ui.ansi.encodeInto(allocator, &buf, null, &grid, .{ .synchronized = false, .color_depth = .ansi256 });
+            const expected = try std.fmt.bufPrint(&expected_buf, "38;5;{d}m", .{refRgbTo256(c)});
+            try std.testing.expect(std.mem.indexOf(u8, buf.items, expected) != null);
+        }
+    }
+}

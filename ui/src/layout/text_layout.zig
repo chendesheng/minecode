@@ -187,6 +187,13 @@ const Processing = struct {
 
 pub fn layoutRun(options: Options, leaves: []const Leaf) Error!Wrapped {
     const allocator = options.allocator;
+    if (leaves.len == 1) {
+        if (leaves[0] == .text) {
+            if (try tryFastSingleAsciiLeaf(options, leaves[0].text)) |wrapped| {
+                return wrapped;
+            }
+        }
+    }
     // A suppressed-wrap run with no hard newline is exactly one line: it can
     // skip the break list, the width prefix and the fitting search.
     const single_line = !textLeavesContainNewline(leaves) and runSuppressesWrap(options, leaves);
@@ -202,17 +209,72 @@ pub fn layoutRun(options: Options, leaves: []const Leaf) Error!Wrapped {
     processed.prefix = try buildPrefix(allocator, processed.text.len, processed.widths, processed.items);
     defer processed.prefix.deinit(allocator);
 
-    const breaks = try findBreaks(options, &processed, leaves);
-    defer allocator.free(breaks);
+    var breaks: std.ArrayList(linebreak.Break) = .empty;
+    defer breaks.deinit(allocator);
+    try findBreaks(options, &processed, leaves, &breaks);
 
     var lines: std.ArrayList(Line) = .empty;
     defer lines.deinit(allocator);
-    const result = try buildLines(options, &processed, breaks, leaves, &lines);
+    const result = try buildLines(options, &processed, breaks.items, leaves, &lines);
     return .{
         .lines = try lines.toOwnedSlice(allocator),
         .max_line_width = result.max_line_width,
         .height = result.height,
         .wrapped = result.wrapped,
+    };
+}
+
+fn tryFastSingleAsciiLeaf(options: Options, text_leaf: TextLeaf) Error!?Wrapped {
+    const data = text_leaf.data;
+    if (data.len == 0) {
+        return .{ .lines = &.{}, .max_line_width = 0, .height = 0, .wrapped = false };
+    }
+    if (options.doc.measure_width != dom.defaultMeasureWidth) return null;
+    if (data[0] == ' ' or data[data.len - 1] == ' ') return null;
+
+    const width: f64 = @floatFromInt(data.len);
+    const wraps = text_leaf.text_style.white_space != .nowrap and text_leaf.text_style.white_space != .pre;
+    if (wraps and width > options.max_width) return null;
+
+    const preserves_spaces = text_leaf.text_style.preservesSpaces();
+    var prev_space = false;
+    for (data) |byte| {
+        if (byte < 0x20 or byte >= 0x7f) return null;
+        if (!preserves_spaces) {
+            if (byte == ' ') {
+                if (prev_space) return null;
+                prev_space = true;
+            } else {
+                prev_space = false;
+            }
+        }
+    }
+
+    const allocator = options.allocator;
+    const text_copy = try allocator.dupe(u8, data);
+    const segments = try allocator.alloc(Segment, 1);
+    const offset = alignOffset(options.text_align, options.max_width, width);
+    segments[0] = .{
+        .kind = .text,
+        .box = text_leaf.box,
+        .text = text_copy,
+        .x = options.origin_x + offset,
+        .y = options.origin_y,
+        .width = width,
+    };
+    const lines = try allocator.alloc(Line, 1);
+    lines[0] = .{
+        .segments = segments,
+        .y = options.origin_y,
+        .width = width,
+        .height = 1,
+        .text_top = 0,
+    };
+    return .{
+        .lines = lines,
+        .max_line_width = width,
+        .height = 1,
+        .wrapped = false,
     };
 }
 
@@ -231,8 +293,8 @@ fn textLeavesContainNewline(leaves: []const Leaf) bool {
 fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
     const allocator = options.allocator;
     var processing = Processing{};
-    defer processing.text.deinit(allocator);
-    defer processing.widths.deinit(allocator);
+    errdefer processing.text.deinit(allocator);
+    errdefer processing.widths.deinit(allocator);
     defer processing.items.deinit(allocator);
 
     // Collapsing only ever shrinks a leaf, so its raw bytes bound the usual
@@ -305,10 +367,10 @@ fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
         }
     }
 
-    var text = try processing.text.toOwnedSlice(allocator);
-    errdefer allocator.free(text);
-    var widths = try processing.widths.toOwnedSlice(allocator);
-    errdefer allocator.free(widths);
+    // `text` and `widths` live in the caller's scratch arena; returning their
+    // slices directly avoids `toOwnedSlice` copies when `len < capacity`.
+    var text = processing.text.items;
+    var widths = processing.widths.items;
     const items = try processing.items.toOwnedSlice(allocator);
     const keeps_end_spaces = hasPreservedEndSpaces(leaves);
 
@@ -373,70 +435,106 @@ fn renderLeaf(
         return;
     }
 
+    const default_width = doc.measure_width == dom.defaultMeasureWidth;
     var offset: usize = 0;
     var collapsed = false;
     while (offset < data.len) {
+        const byte = data[offset];
+        if (byte < 0x80) {
+            // Fast path for contiguous printable non-space ASCII runs: no
+            // UTF-8 decoding, re-encoding, or indirect width calls.
+            if (byte >= 0x21 and byte < 0x7f) {
+                const run_start = offset;
+                offset += 1;
+                while (offset < data.len and data[offset] >= 0x21 and data[offset] < 0x7f) : (offset += 1) {}
+                const run = data[run_start..offset];
+                const base = processing.widths.items.len;
+                try processing.text.appendSlice(allocator, run);
+                try processing.widths.resize(allocator, base + run.len);
+                if (default_width) {
+                    @memset(processing.widths.items[base .. base + run.len], 1);
+                    processing.column += @floatFromInt(run.len);
+                } else {
+                    var total_w: usize = 0;
+                    for (run, 0..) |ch, idx| {
+                        const w = doc.measure_width(ch);
+                        processing.widths.items[base + idx] = @intCast(w);
+                        total_w += w;
+                    }
+                    processing.column += @floatFromInt(total_w);
+                }
+                collapsed = false;
+                continue;
+            }
+            offset += 1;
+            if (byte == '\n') {
+                if (preserving or pre_line) {
+                    try appendByte(processing, allocator, '\n', 0);
+                    processing.column = 0;
+                    collapsed = false;
+                } else {
+                    if (!collapsed) {
+                        try appendByte(processing, allocator, ' ', space_width);
+                        processing.column += 1;
+                    }
+                    collapsed = true;
+                }
+                continue;
+            }
+            if (byte == '\t') {
+                if (preserving) {
+                    const column: usize = @intFromFloat(@max(0, processing.column));
+                    const next = dom.nextTabStop(column, tab_size);
+                    const cells = @max(1, next - column);
+                    try appendSpaces(processing, allocator, cells, space_width);
+                    processing.column += @floatFromInt(cells);
+                    collapsed = false;
+                } else {
+                    if (!collapsed) {
+                        try appendByte(processing, allocator, ' ', space_width);
+                        processing.column += 1;
+                    }
+                    collapsed = true;
+                }
+                continue;
+            }
+            if (byte == ' ' or byte == '\r' or byte == 0x0c) {
+                if (preserving) {
+                    try appendByte(processing, allocator, byte, if (byte == ' ') space_width else 0);
+                    processing.column += @floatFromInt(if (default_width) @as(u2, 1) else doc.measure_width(byte));
+                    collapsed = false;
+                } else {
+                    if (!collapsed) {
+                        try appendByte(processing, allocator, ' ', space_width);
+                        processing.column += 1;
+                    }
+                    collapsed = true;
+                }
+                continue;
+            }
+            // Control ASCII byte (< 0x20 or 0x7f).
+            try appendByte(processing, allocator, byte, 0);
+            processing.column += @floatFromInt(if (default_width) @as(u2, 1) else doc.measure_width(byte));
+            collapsed = false;
+            continue;
+        }
+
+        const start = offset;
         const decoded = dom.decodeAt(data, offset);
         if (decoded.len == 0) break;
         offset += decoded.len;
         const cp = decoded.cp;
-
-        if (cp == '\n') {
-            if (preserving or pre_line) {
-                try appendByte(processing, allocator, '\n', 0);
-                processing.column = 0;
-                collapsed = false;
-            } else {
-                // `collapsed` implies a space was already emitted for this
-                // leaf, so the old `out.len == 0` half of this test could
-                // never add another one.
-                if (!collapsed) {
-                    try appendByte(processing, allocator, ' ', space_width);
-                    processing.column += 1;
-                }
-                collapsed = true;
-            }
-            continue;
+        const width: u8 = @intCast(if (default_width) @as(u2, 1) else doc.measure_width(cp));
+        if (decoded.len > 1) {
+            // `decodeAt` already validated the multi-byte UTF-8 sequence;
+            // copy the source bytes directly instead of re-encoding.
+            try processing.text.appendSlice(allocator, data[start..offset]);
+            try processing.widths.append(allocator, width);
+            try processing.widths.appendNTimes(allocator, 0, decoded.len - 1);
+        } else {
+            try appendCodepoint(processing, allocator, doc, cp, width);
         }
-        if (cp == '\t') {
-            if (preserving) {
-                const column: usize = @intFromFloat(@max(0, processing.column));
-                const next = dom.nextTabStop(column, tab_size);
-                const cells = @max(1, next - column);
-                try appendSpaces(processing, allocator, cells, space_width);
-                processing.column += @floatFromInt(cells);
-                collapsed = false;
-            } else {
-                if (!collapsed) {
-                    try appendByte(processing, allocator, ' ', space_width);
-                    processing.column += 1;
-                }
-                collapsed = true;
-            }
-            continue;
-        }
-        if (cp == ' ' or cp == '\r' or cp == 0x0c) {
-            if (preserving) {
-                try appendCodepoint(processing, allocator, doc, cp, if (cp == ' ') space_width else 0);
-                processing.column += @floatFromInt(doc.measure_width(cp));
-                collapsed = false;
-            } else {
-                if (!collapsed) {
-                    try appendByte(processing, allocator, ' ', space_width);
-                    processing.column += 1;
-                }
-                collapsed = true;
-            }
-            continue;
-        }
-        try appendCodepoint(
-            processing,
-            allocator,
-            doc,
-            cp,
-            if (cp < 0x20 or cp == 0x7f) 0 else @intCast(doc.measure_width(cp)),
-        );
-        processing.column += @floatFromInt(doc.measure_width(cp));
+        processing.column += @floatFromInt(width);
         collapsed = false;
     }
 }
@@ -621,34 +719,39 @@ fn findBreaks(
     options: Options,
     processed: *const Processed,
     leaves: []const Leaf,
-) Error![]linebreak.Break {
+    breaks: *std.ArrayList(linebreak.Break),
+) Error!void {
     const allocator = options.allocator;
-    var breaks: std.ArrayList(linebreak.Break) = .empty;
-    errdefer breaks.deinit(allocator);
 
     if (runSuppressesWrap(options, leaves)) {
         // Preserving leaves are the only ones that leave '\n' in the run;
         // `layoutRun` sends the newline-free runs through the fast path.
-        try appendForcedNewlines(allocator, &breaks, processed.text);
-        try breaks.append(allocator, .{ .position = processed.text.len, .required = false });
-        sortBreaks(breaks.items);
-        return dedupeBreaks(allocator, &breaks);
+        try appendForcedNewlines(allocator, breaks, processed.text);
+        if (breaks.items.len == 0 or breaks.items[breaks.items.len - 1].position != processed.text.len) {
+            try breaks.append(allocator, .{ .position = processed.text.len, .required = false });
+        }
+        return;
     }
 
     // `stripEdges` borrows the run when there are no inline edges, so the
     // common paragraph has no text or map copy before UAX #14.
     const stripped = try stripEdges(allocator, processed);
     defer stripped.deinit(allocator);
-    try linebreak.collect(allocator, options.tables, stripped.text, &breaks);
+    try linebreak.collect(allocator, options.tables, stripped.text, breaks);
+    var needs_sort = false;
     if (stripped.map) |map| {
         for (breaks.items) |*item| {
             item.position = if (item.position >= map.len) processed.text.len else map[item.position];
         }
+        needs_sort = true;
     }
-    try appendForcedNewlines(allocator, &breaks, processed.text);
+    const before_newlines = breaks.items.len;
+    try appendForcedNewlines(allocator, breaks, processed.text);
+    if (breaks.items.len != before_newlines) needs_sort = true;
 
     // A leaf can opt into breaking inside its own words. Add every codepoint
     // boundary in that leaf; the normal fitting search then chooses among them.
+    const before_anywhere = breaks.items.len;
     for (processed.items) |item| {
         if (item.kind != .text) continue;
         const leaf = switch (leaves[item.leaf_index]) {
@@ -666,6 +769,7 @@ fn findBreaks(
             }
         }
     }
+    if (breaks.items.len != before_anywhere) needs_sort = true;
 
     // `white-space: nowrap` applies to the text it styles, not the whole line;
     // when no leaf suppresses wrapping the filter cannot drop anything.
@@ -679,9 +783,16 @@ fn findBreaks(
         breaks.shrinkRetainingCapacity(write);
     }
 
-    try breaks.append(allocator, .{ .position = processed.text.len, .required = false });
-    sortBreaks(breaks.items);
-    return dedupeBreaks(allocator, &breaks);
+    if (breaks.items.len == 0 or breaks.items[breaks.items.len - 1].position != processed.text.len) {
+        try breaks.append(allocator, .{ .position = processed.text.len, .required = false });
+        if (breaks.items.len > 1 and breaks.items[breaks.items.len - 2].position > processed.text.len) {
+            needs_sort = true;
+        }
+    }
+    if (needs_sort) {
+        sortBreaks(breaks.items);
+        dedupeBreaksInPlace(breaks);
+    }
 }
 
 fn appendForcedNewlines(
@@ -801,10 +912,7 @@ fn lessBreak(_: void, a: linebreak.Break, b: linebreak.Break) bool {
 
 /// Deduplicates in place (the break list is already sorted): the first entry
 /// at a position wins and inherits `required` from any duplicate.
-fn dedupeBreaks(
-    allocator: std.mem.Allocator,
-    breaks: *std.ArrayList(linebreak.Break),
-) Error![]linebreak.Break {
+fn dedupeBreaksInPlace(breaks: *std.ArrayList(linebreak.Break)) void {
     var write: usize = 0;
     for (breaks.items) |item| {
         if (write > 0 and breaks.items[write - 1].position == item.position) {
@@ -815,7 +923,6 @@ fn dedupeBreaks(
         write += 1;
     }
     breaks.shrinkRetainingCapacity(write);
-    return breaks.toOwnedSlice(allocator);
 }
 
 const RunMetrics = struct {
@@ -888,17 +995,20 @@ fn buildLines(
         const hang = hangingSpaces(processed, leaves, line_start, best_break, item_cursor);
         const line_width = processed.measure(line_start, best_break - hang);
         var segments: std.ArrayList(Segment) = .empty;
-        defer segments.deinit(allocator);
-        // One item yields at most one segment per line, so the leaf count is
-        // an upper bound; an exact capacity avoids growth and the
-        // `toOwnedSlice` copy.
-        try segments.ensureTotalCapacityPrecise(allocator, leaves.len);
+        errdefer segments.deinit(allocator);
+        // Count only the items overlapping `[line_start, best_break)` instead
+        // of reserving `leaves.len` per wrapped line (which explodes memory on
+        // multi-thousand-span runs).
+        const seg_count = countLineSegments(processed.items, line_start, best_break, item_cursor);
+        try segments.ensureTotalCapacityPrecise(allocator, seg_count);
         try collectSegments(allocator, processed, leaves, line_start, best_break, &segments, &item_cursor);
 
         if (try placeLine(options, hang, line_width, current_y, &segments)) |line| {
             try lines.append(allocator, line);
             max_line_width = @max(max_line_width, line.width);
             current_y += line.height;
+        } else {
+            segments.deinit(allocator);
         }
 
         if (best_break < processed.text.len and
@@ -925,7 +1035,6 @@ fn placeLine(
     current_y: f64,
     segments: *std.ArrayList(Segment),
 ) Error!?Line {
-    const allocator = options.allocator;
     if (hang > 0) {
         var segment_index = segments.items.len;
         while (segment_index > 0) {
@@ -981,12 +1090,25 @@ fn placeLine(
     }
 
     return .{
-        .segments = try segments.toOwnedSlice(allocator),
+        // `segments` lives on the scratch arena with exact per-line capacity;
+        // returning its slice avoids an arena `toOwnedSlice` copy.
+        .segments = segments.items,
         .y = options.origin_y + current_y,
         .width = line_width,
         .height = line_height,
         .text_top = text_top,
     };
+}
+
+fn countLineSegments(items: []const Item, start: usize, end: usize, from_item: usize) usize {
+    var index = from_item;
+    while (index < items.len and items[index].end <= start) : (index += 1) {}
+    var count: usize = 0;
+    while (index < items.len and items[index].start < end) : (index += 1) {
+        if (items[index].end <= start) continue;
+        if (@max(items[index].start, start) < @min(items[index].end, end)) count += 1;
+    }
+    return count;
 }
 
 /// Single-line fast path for a suppressed-wrap run with no hard newline:
@@ -1005,7 +1127,7 @@ fn buildSingleLine(
 
     const hang = hangingSpaces(processed, leaves, 0, text_len, 0);
     var segments: std.ArrayList(Segment) = .empty;
-    defer segments.deinit(allocator);
+    errdefer segments.deinit(allocator);
     try segments.ensureTotalCapacityPrecise(allocator, leaves.len);
     var line_width: f64 = 0;
     try collectWholeRunSegments(allocator, processed, leaves, &segments, &line_width);
@@ -1013,8 +1135,10 @@ fn buildSingleLine(
     // exactly what `Processed.measure(0, len - hang)` subtracts.
     line_width -= sumWidths(processed.widths[text_len - hang ..]);
 
-    const line = (try placeLine(options, hang, line_width, 0, &segments)) orelse
+    const line = (try placeLine(options, hang, line_width, 0, &segments)) orelse {
+        segments.deinit(allocator);
         return .{ .lines = &.{}, .max_line_width = 0, .height = 0, .wrapped = false };
+    };
     const lines = try allocator.alloc(Line, 1);
     lines[0] = line;
     return .{
