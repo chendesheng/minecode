@@ -12,6 +12,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const ui = @import("ui");
 const harness = @import("harness.zig");
+const baseline = @import("baseline.zig");
 
 const scenarios = [_]harness.Scenario{
     @import("scenarios/startup.zig").scenario,
@@ -24,13 +25,6 @@ const scenarios = [_]harness.Scenario{
     @import("scenarios/borders.zig").scenario,
     @import("scenarios/ansi.zig").scenario,
     @import("scenarios/interaction.zig").scenario,
-};
-
-const BaselineEntry = struct {
-    label: []const u8,
-    first_ns: i64,
-    median_ns: i64,
-    alloc_bytes: i64,
 };
 
 const Config = struct {
@@ -46,6 +40,10 @@ const Config = struct {
     baseline: ?[]const u8 = null,
     write_baseline: ?[]const u8 = null,
     report: ?[]const u8 = null,
+    check: bool = false,
+    max_regression_percent: f64 = 50,
+    max_alloc_regression_percent: f64 = 5,
+    regression_floor_ns: i64 = 10_000,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -81,10 +79,35 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    var baseline_map = std.StringHashMapUnmanaged(BaselineEntry){};
+    var parsed_baseline: ?baseline.Parsed = null;
+    defer if (parsed_baseline) |*parsed| parsed.deinit(gpa);
+    var baseline_map = std.StringHashMapUnmanaged(baseline.Entry){};
     defer baseline_map.deinit(arena);
     if (config.baseline) |path| {
-        try loadBaseline(io, arena, path, &baseline_map);
+        const data: ?[]const u8 = std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(8 << 20)) catch |err| blk: {
+            if (config.check) {
+                std.debug.print("benchmark baseline missing ({s}): {s}\n", .{ path, @errorName(err) });
+                return error.BaselineMissing;
+            }
+            std.debug.print("baseline not read ({s}): {s}\n", .{ path, @errorName(err) });
+            break :blk null;
+        };
+        if (data) |text| {
+            if (baseline.parse(gpa, text)) |parsed| {
+                parsed_baseline = parsed;
+                for (parsed.entries.items) |entry| try baseline_map.put(arena, entry.label, entry);
+            } else |err| {
+                if (config.check) {
+                    std.debug.print("benchmark baseline invalid ({s}): {s}\n", .{ path, @errorName(err) });
+                    return error.InvalidBaseline;
+                }
+                std.debug.print("baseline ignored ({s}): {s}\n", .{ path, @errorName(err) });
+            }
+        }
+    }
+    if (config.check) {
+        const parsed = if (parsed_baseline) |*value| value else return error.BaselineMissing;
+        try validateCheckBaseline(parsed, config);
     }
 
     const all_entries = try arena.alloc(std.ArrayList(harness.Aggregator.Entry), selected.items.len);
@@ -123,7 +146,31 @@ pub fn main(init: std.process.Init) !void {
     const elapsed_ns = harness.nowNs(io) - start_ns;
 
     if (config.write_baseline) |path| {
-        try writeBaseline(io, arena, path, all_entries[0..selected.items.len]);
+        try writeBaseline(io, arena, path, all_entries[0..selected.items.len], config);
+    }
+
+    var check_report: ?baseline.Report = null;
+    defer if (check_report) |*report| report.deinit(gpa);
+    if (config.check) {
+        var readings = std.ArrayList(baseline.Reading).empty;
+        defer readings.deinit(gpa);
+        for (all_entries[0..selected.items.len]) |scenario_entries| {
+            for (scenario_entries.items) |*entry| {
+                const stats = try harness.Stats.fromSamples(gpa, entry.samples.items);
+                const byte_stats = try harness.Stats.fromSamples(gpa, entry.byte_samples.items);
+                try readings.append(gpa, .{
+                    .label = entry.label,
+                    .median_ns = stats.p50,
+                    .alloc_bytes = byte_stats.p50,
+                });
+            }
+        }
+        check_report = try baseline.compare(
+            gpa,
+            parsed_baseline.?.entries.items,
+            readings.items,
+            checkLimits(config),
+        );
     }
 
     if (config.json) {
@@ -149,6 +196,7 @@ pub fn main(init: std.process.Init) !void {
             &baseline_map,
             config,
             elapsed_ns,
+            if (check_report) |*report| report else null,
         );
     }
     try out.print("\n[{d} scenario(s), {d} run(s), {d} iteration(s)/run, {d:.1} ms total]\n", .{
@@ -157,36 +205,51 @@ pub fn main(init: std.process.Init) !void {
         config.iterations,
         @as(f64, @floatFromInt(elapsed_ns)) / 1_000_000.0,
     });
+    if (check_report) |*report| {
+        for (report.violations.items) |violation| printViolation(violation);
+        if (!report.passed()) {
+            std.debug.print("benchmark check: FAIL ({d} label(s) compared, {d} violation(s)); baseline {s}\n", .{
+                report.compared,
+                report.violations.items.len,
+                config.baseline.?,
+            });
+            try out.flush();
+            return error.BenchmarkRegression;
+        }
+        std.debug.print("benchmark check: PASS ({d} label(s) compared, {d} new)\n", .{
+            report.compared,
+            report.new_labels.items.len,
+        });
+    }
     try out.flush();
 }
 
-/// Writes a self-contained markdown report for CI. The report deliberately
-/// states the machine/build and that the numbers are diagnostics rather than
-/// gates; CI timing noise must not read as a regression.
+/// Writes a self-contained markdown report for CI. A gated run records the
+/// committed baseline and thresholds together with the PASS/FAIL result;
+/// a diagnostic run (the `UI stress + report` job) keeps saying that timing
+/// noise is not a gate.
 fn writeReport(
     io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     selected: []const *const harness.Scenario,
     entries: []const std.ArrayList(harness.Aggregator.Entry),
-    baseline: *const std.StringHashMapUnmanaged(BaselineEntry),
+    baseline_map: *const std.StringHashMapUnmanaged(baseline.Entry),
     config: Config,
     elapsed_ns: i64,
+    check_report: ?*const baseline.Report,
 ) !void {
     var body: std.Io.Writer.Allocating = .init(allocator);
     defer body.deinit();
     try body.writer.print(
-        "# UI stress benchmark report\n\n" ++
+        "# UI benchmark report\n\n" ++
             "- build: `{s}`\n" ++
             "- host: `{s}-{s}`\n" ++
             "- scenarios: {d}\n" ++
             "- runs: {d}, iterations/run: {d}\n" ++
             "- allocation mode: {s}\n" ++
             "- baseline: {s}\n" ++
-            "- elapsed: {d:.1} ms\n\n" ++
-            "Every iteration is reported; there is no JIT warmup or discarded sample. " ++
-            "The first column is the first iteration, which carries one-time page faults and allocator growth. " ++
-            "Timings are diagnostics; CI runner noise is not a pass/fail gate.\n\n",
+            "- elapsed: {d:.1} ms\n",
         .{
             @tagName(builtin.mode),
             @tagName(builtin.os.tag),
@@ -199,7 +262,67 @@ fn writeReport(
             @as(f64, @floatFromInt(elapsed_ns)) / 1_000_000.0,
         },
     );
-    try printMarkdown(io, &body.writer, selected, entries, baseline, allocator);
+    if (check_report) |report| {
+        const limits = checkLimits(config);
+        try body.writer.print(
+            "- check: **{s}** (timing +{d:.1}%, allocation +{d:.1}%, timing floor {d} µs)\n" ++
+                "- compared labels: {d}, new labels: {d}, violations: {d}\n\n" ++
+                "Every iteration is reported; there is no JIT warmup or discarded sample. " ++
+                "The first column is the first iteration, which carries one-time page faults and allocator growth. " ++
+                "A regression check compares the medians with the committed baseline; only deltas above the stated limits fail the run.\n\n",
+            .{
+                if (report.passed()) "PASS" else "FAIL",
+                limits.max_timing_percent,
+                limits.max_alloc_percent,
+                @divTrunc(limits.timing_floor_ns, 1000),
+                report.compared,
+                report.new_labels.items.len,
+                report.violations.items.len,
+            },
+        );
+    } else {
+        try body.writer.writeAll(
+            "Every iteration is reported; there is no JIT warmup or discarded sample. " ++
+                "The first column is the first iteration, which carries one-time page faults and allocator growth. " ++
+                "Timings are diagnostics; CI runner noise is not a pass/fail gate.\n\n",
+        );
+    }
+    try printMarkdown(io, &body.writer, selected, entries, baseline_map, allocator);
+    if (check_report) |report| {
+        try body.writer.writeAll("\n## Regression check\n\n");
+        if (report.violations.items.len == 0) {
+            try body.writer.writeAll("No measurement exceeded the committed baseline limits.\n");
+        } else {
+            try body.writer.writeAll("| Label | Metric | Baseline | Current | Delta | Limit |\n");
+            try body.writer.writeAll("| --- | --- | ---: | ---: | ---: | ---: |\n");
+            for (report.violations.items) |violation| {
+                if (violation.kind == .missing) {
+                    try body.writer.print("| {s} | missing | {d} | — | — | — |\n", .{ violation.label, violation.baseline });
+                } else {
+                    try body.writer.print(
+                        "| {s} | {s} | {d} | {d} | {s}{d:.1}% | +{d:.1}% |\n",
+                        .{
+                            violation.label,
+                            @tagName(violation.kind),
+                            violation.baseline,
+                            violation.current,
+                            if (violation.delta <= 0) @as([]const u8, "") else @as([]const u8, "+"),
+                            percentDelta(violation.baseline, violation.current),
+                            violation.limit_percent,
+                        },
+                    );
+                }
+            }
+        }
+        if (report.new_labels.items.len > 0) {
+            try body.writer.writeAll("\nNew measurements (not gated until the baseline is refreshed): ");
+            for (report.new_labels.items, 0..) |label, index| {
+                if (index > 0) try body.writer.writeAll(", ");
+                try body.writer.print("`{s}`", .{label});
+            }
+            try body.writer.writeAll("\n");
+        }
+    }
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = body.written() });
 }
 
@@ -240,6 +363,19 @@ fn parseArgs(allocator: std.mem.Allocator, args: []const [:0]const u8) !Config {
         } else if (std.mem.eql(u8, arg, "--report")) {
             index += 1;
             config.report = try nextArg(allocator, args, index);
+        } else if (std.mem.eql(u8, arg, "--check")) {
+            config.check = true;
+        } else if (std.mem.eql(u8, arg, "--max-regression")) {
+            index += 1;
+            config.max_regression_percent = try parsePercent(args, index);
+        } else if (std.mem.eql(u8, arg, "--max-alloc-regression")) {
+            index += 1;
+            config.max_alloc_regression_percent = try parsePercent(args, index);
+        } else if (std.mem.eql(u8, arg, "--regression-floor-us")) {
+            index += 1;
+            const microseconds = try parseUsize(args, index);
+            config.regression_floor_ns = std.math.cast(i64, microseconds *| 1000) orelse
+                return error.InvalidNumber;
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             return error.Help;
         } else {
@@ -247,12 +383,24 @@ fn parseArgs(allocator: std.mem.Allocator, args: []const [:0]const u8) !Config {
         }
     }
     if (config.runs == 0 or config.iterations == 0) return error.InvalidCount;
+    if (config.check) {
+        if (config.baseline == null) return error.CheckRequiresBaseline;
+        if (config.write_baseline != null) return error.CheckWritesBaseline;
+        if (config.profile != null) return error.CheckProfiles;
+    }
     return config;
 }
 
 fn parseUsize(args: []const [:0]const u8, index: usize) !usize {
     if (index >= args.len) return error.MissingValue;
     return std.fmt.parseUnsigned(usize, args[index], 10) catch error.InvalidNumber;
+}
+
+fn parsePercent(args: []const [:0]const u8, index: usize) !f64 {
+    if (index >= args.len) return error.MissingValue;
+    const value = std.fmt.parseFloat(f64, args[index]) catch return error.InvalidNumber;
+    if (!std.math.isFinite(value) or value < 0) return error.InvalidNumber;
+    return value;
 }
 
 fn nextArg(allocator: std.mem.Allocator, args: []const [:0]const u8, index: usize) ![]const u8 {
@@ -326,21 +474,98 @@ fn processId() u32 {
     };
 }
 
-fn loadBaseline(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    path: []const u8,
-    map: *std.StringHashMapUnmanaged(BaselineEntry),
-) !void {
-    const data = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(8 << 20)) catch |err| {
-        std.debug.print("baseline not read ({s}): {s}\n", .{ path, @errorName(err) });
-        return;
+/// Rejects a baseline whose recording environment cannot be compared with this
+/// run. Host and Zig mismatches are warnings because they only make the
+/// numbers noisier, but a different build mode or a missing allocation mode
+/// would compare unrelated units.
+fn validateCheckBaseline(parsed: *const baseline.Parsed, config: Config) !void {
+    const meta = parsed.meta orelse {
+        std.debug.print("benchmark baseline has no metadata header; regenerate it with scripts/bench-baseline.sh\n", .{});
+        return error.InvalidBaseline;
     };
-    var lines = std.mem.tokenizeScalar(u8, data, '\n');
-    while (lines.next()) |line| {
-        if (line.len == 0) continue;
-        const entry = std.json.parseFromSliceLeaky(BaselineEntry, allocator, line, .{}) catch continue;
-        try map.put(allocator, entry.label, entry);
+    if (parsed.entries.items.len == 0) {
+        std.debug.print("benchmark baseline has no measurements\n", .{});
+        return error.EmptyBaseline;
+    }
+    if (!meta.allocated) {
+        std.debug.print("benchmark baseline was recorded without --allocated; regenerate it with scripts/bench-baseline.sh\n", .{});
+        return error.BaselineNotAllocated;
+    }
+    if (!config.allocated) {
+        std.debug.print("benchmark check requires --allocated so allocation bytes can be compared\n", .{});
+        return error.CheckRequiresAllocated;
+    }
+    if (!std.mem.eql(u8, meta.mode, @tagName(builtin.mode))) {
+        std.debug.print("benchmark baseline was recorded in {s}; this run is {s}\n", .{
+            meta.mode,
+            @tagName(builtin.mode),
+        });
+        return error.BaselineModeMismatch;
+    }
+    var host_buffer: [64]u8 = undefined;
+    const host = currentHost(&host_buffer);
+    if (meta.host.len > 0 and !std.mem.eql(u8, meta.host, host)) {
+        std.debug.print("benchmark baseline host is {s}; this host is {s}. The committed baseline is recorded on the CI runner; record a local baseline with scripts/bench-baseline.sh to compare on this machine\n", .{
+            meta.host,
+            host,
+        });
+        return error.BaselineHostMismatch;
+    }
+    if (meta.zig.len > 0 and !std.mem.eql(u8, meta.zig, builtin.zig_version_string)) {
+        std.debug.print("benchmark baseline used Zig {s}; this run uses {s}\n", .{
+            meta.zig,
+            builtin.zig_version_string,
+        });
+    }
+    if (meta.runs != config.runs or meta.iterations != config.iterations) {
+        std.debug.print("benchmark baseline used {d} run(s) x {d} iteration(s); this run uses {d} x {d}\n", .{
+            meta.runs,
+            meta.iterations,
+            config.runs,
+            config.iterations,
+        });
+    }
+}
+
+fn checkLimits(config: Config) baseline.Limits {
+    return .{
+        .max_timing_percent = config.max_regression_percent,
+        .max_alloc_percent = config.max_alloc_regression_percent,
+        .timing_floor_ns = config.regression_floor_ns,
+    };
+}
+
+fn currentHost(buffer: []u8) []const u8 {
+    return std.fmt.bufPrint(buffer, "{s}-{s}", .{
+        @tagName(builtin.os.tag),
+        @tagName(builtin.cpu.arch),
+    }) catch "unknown";
+}
+
+fn percentDelta(baseline_value: i64, current: i64) f64 {
+    const denominator: f64 = @floatFromInt(@max(baseline_value, 1));
+    return @as(f64, @floatFromInt(current - baseline_value)) * 100.0 / denominator;
+}
+
+fn printViolation(violation: baseline.Violation) void {
+    switch (violation.kind) {
+        .timing => std.debug.print("benchmark regression: {s}: median {d}ns -> {d}ns (+{d:.1}%, limit +{d:.1}%)\n", .{
+            violation.label,
+            violation.baseline,
+            violation.current,
+            percentDelta(violation.baseline, violation.current),
+            violation.limit_percent,
+        }),
+        .allocation => std.debug.print("benchmark regression: {s}: allocated {d}B -> {d}B (+{d:.1}%, limit +{d:.1}%)\n", .{
+            violation.label,
+            violation.baseline,
+            violation.current,
+            percentDelta(violation.baseline, violation.current),
+            violation.limit_percent,
+        }),
+        .missing => std.debug.print("benchmark regression: {s}: baseline measurement missing from this run\n", .{
+            violation.label,
+        }),
     }
 }
 
@@ -349,19 +574,35 @@ fn writeBaseline(
     allocator: std.mem.Allocator,
     path: []const u8,
     entries: []const std.ArrayList(harness.Aggregator.Entry),
+    config: Config,
 ) !void {
-    var body: std.Io.Writer.Allocating = .init(allocator);
-    defer body.deinit();
+    var flat = std.ArrayList(baseline.Entry).empty;
+    defer flat.deinit(allocator);
     for (entries) |scenario_entries| {
         for (scenario_entries.items) |*entry| {
             const stats = try harness.Stats.fromSamples(allocator, entry.samples.items);
             const bytes = try harness.Stats.fromSamples(allocator, entry.byte_samples.items);
-            try body.writer.print(
-                "{{\"label\":\"{s}\",\"first_ns\":{d},\"median_ns\":{d},\"alloc_bytes\":{d}}}\n",
-                .{ entry.label, entry.first_ns, stats.p50, bytes.p50 },
-            );
+            try flat.append(allocator, .{
+                .label = entry.label,
+                .first_ns = entry.first_ns,
+                .median_ns = stats.p50,
+                .alloc_bytes = bytes.p50,
+            });
         }
     }
+
+    var host_buffer: [64]u8 = undefined;
+    const meta = baseline.Meta{
+        .mode = @tagName(builtin.mode),
+        .host = currentHost(&host_buffer),
+        .zig = builtin.zig_version_string,
+        .runs = config.runs,
+        .iterations = config.iterations,
+        .allocated = config.allocated,
+    };
+    var body: std.Io.Writer.Allocating = .init(allocator);
+    defer body.deinit();
+    try baseline.write(&body.writer, meta, flat.items);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = body.written() });
 }
 
@@ -383,7 +624,7 @@ fn printText(
     out: *std.Io.Writer,
     selected: []const *const harness.Scenario,
     entries: []const std.ArrayList(harness.Aggregator.Entry),
-    baseline: *const std.StringHashMapUnmanaged(BaselineEntry),
+    baseline_map: *const std.StringHashMapUnmanaged(baseline.Entry),
     allocator: std.mem.Allocator,
 ) !void {
     _ = io;
@@ -392,7 +633,7 @@ fn printText(
         for (entries[index].items) |*entry| {
             const stats = try harness.Stats.fromSamples(allocator, entry.samples.items);
             const bytes = try harness.Stats.fromSamples(allocator, entry.byte_samples.items);
-            const delta = if (baseline.get(entry.label)) |base|
+            const delta = if (baseline_map.get(entry.label)) |base|
                 @as(f64, @floatFromInt(stats.p50 - base.median_ns)) * 100.0 /
                     @as(f64, @floatFromInt(@max(base.median_ns, 1)))
             else
@@ -415,7 +656,7 @@ fn printMarkdown(
     out: *std.Io.Writer,
     selected: []const *const harness.Scenario,
     entries: []const std.ArrayList(harness.Aggregator.Entry),
-    baseline: *const std.StringHashMapUnmanaged(BaselineEntry),
+    baseline_map: *const std.StringHashMapUnmanaged(baseline.Entry),
     allocator: std.mem.Allocator,
 ) !void {
     _ = io;
@@ -425,7 +666,7 @@ fn printMarkdown(
         for (entries[index].items) |*entry| {
             const stats = try harness.Stats.fromSamples(allocator, entry.samples.items);
             const bytes = try harness.Stats.fromSamples(allocator, entry.byte_samples.items);
-            if (baseline.get(entry.label)) |base| {
+            if (baseline_map.get(entry.label)) |base| {
                 const delta = @as(f64, @floatFromInt(stats.p50 - base.median_ns)) * 100.0 /
                     @as(f64, @floatFromInt(@max(base.median_ns, 1)));
                 try out.print(
@@ -464,6 +705,12 @@ fn printUsage(out: *std.Io.Writer) !void {
         \\  --stress              run the heavy variant (longer/hotter scenes)
         \\  --baseline FILE       compare medians with a previous JSONL baseline
         \\  --write-baseline FILE write the current medians as JSONL
+        \\  --check               fail when a measurement regresses beyond the limits
+        \\  --max-regression PCT  allowed median increase over the baseline (default 50)
+        \\  --max-alloc-regression PCT
+        \\                        allowed requested-byte increase (default 5)
+        \\  --regression-floor-us US
+        \\                        ignore timing deltas below this absolute floor (default 10)
         \\  --report FILE         write a markdown CI report
         \\  --profile NAME        keep a scenario running for sampling
         \\  --seconds N           profile duration (default 5)
