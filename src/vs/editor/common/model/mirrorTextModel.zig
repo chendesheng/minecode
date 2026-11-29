@@ -109,7 +109,7 @@ pub const MirrorTextModel = struct {
         for (e.changes.items) |*change| {
             try before(context, self, change);
             try self._acceptDeleteRange(change.range);
-            try self._acceptInsertText(Position.init(change.range.startLineNumber, change.range.startColumn), change.text.items());
+            try self._acceptInsertText(Position.init(change.range.startLineNumber, change.range.startColumn), change.text.items);
         }
 
         self._versionId = e.versionId;

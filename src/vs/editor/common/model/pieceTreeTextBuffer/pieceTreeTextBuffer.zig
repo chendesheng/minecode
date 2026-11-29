@@ -52,7 +52,7 @@ const ValidatedEditOperation = struct {
 
 const TrimAutoWhitespaceCandidate = struct {
     lineNumber: usize,
-    oldContent: ArrayList(u8),
+    oldContent: String,
 };
 
 pub const PieceTreeTextBuffer = struct {
@@ -77,7 +77,7 @@ pub const PieceTreeTextBuffer = struct {
     }
 
     pub fn equals(self: *const PieceTreeTextBuffer, other: *const PieceTreeTextBuffer) !bool {
-        if (!std.mem.eql(self._BOM, other._BOM)) {
+        if (!std.mem.eql(u8, self._BOM, other._BOM)) {
             return false;
         }
 
@@ -85,7 +85,7 @@ pub const PieceTreeTextBuffer = struct {
             return false;
         }
 
-        return try self._pieceTree.equal(other._pieceTree);
+        return try self._pieceTree.equal(&other._pieceTree);
     }
 
     pub fn getMightContainRTL(self: *const PieceTreeTextBuffer) bool {
@@ -131,9 +131,9 @@ pub const PieceTreeTextBuffer = struct {
         return Range.init(startPosition.lineNumber, startPosition.column, endPosition.lineNumber, endPosition.column);
     }
 
-    pub fn getValueInRange(self: *const PieceTreeTextBuffer, range: Range, eol: EndOfLinePreference) !ArrayList(u8) {
+    pub fn getValueInRange(self: *const PieceTreeTextBuffer, range: Range, eol: EndOfLinePreference) !String {
         if (range.isEmpty()) {
-            return ArrayList(u8).init(self._pieceTree.allocator);
+            return String.Empty;
         }
 
         const lineEnding = self._getEndOfLine(eol);
@@ -209,13 +209,11 @@ pub const PieceTreeTextBuffer = struct {
         return self._pieceTree.getLineCount();
     }
 
-    pub fn getLinesContent(self: *const PieceTreeTextBuffer) !ArrayList(ArrayList(u8)) {
-        // `PieceTreeBase.getLinesContent` only walks the tree but is declared
-        // mutable; keep the public buffer API const like upstream.
-        return @constCast(&self._pieceTree).getLinesContent();
+    pub fn getLinesContent(self: *const PieceTreeTextBuffer) !ArrayList(String) {
+        return self._pieceTree.getLinesContent();
     }
 
-    pub fn getLineContent(self: *PieceTreeTextBuffer, lineNumber: usize) !ArrayList(u8) {
+    pub fn getLineContent(self: *PieceTreeTextBuffer, lineNumber: usize) !String {
         return try self._pieceTree.getLineContent(lineNumber);
     }
 
@@ -274,8 +272,6 @@ pub const PieceTreeTextBuffer = struct {
         try self._pieceTree.setEOL(eol);
     }
 
-    // TODO: ?? add a "SharedString" (with reference counting) to avoid copying strings
-    // TODO: maybe we could a fast path for single operation? could avoid sorting and other stuff
     pub fn applyEdits(self: *PieceTreeTextBuffer, rawOperations: []ValidAnnotatedEditOperation, recordTrimAutoWhitespace: bool, computeUndoEdits: bool) !ApplyEditsResult {
         const allocator = self._pieceTree.allocator;
         var mightContainRTL = self._mightContainRTL;
@@ -283,17 +279,24 @@ pub const PieceTreeTextBuffer = struct {
         var mightContainNonBasicASCII = self._mightContainNonBasicASCII;
         var canReduceOperations = true;
 
-        var operations = ArrayList(ValidatedEditOperation).init(allocator);
+        var single_op_buf: [1]ValidatedEditOperation = undefined;
+        var heap_operations = ArrayList(ValidatedEditOperation).init(allocator);
+        var operations_len: usize = 0;
+        const use_stack_ops = rawOperations.len <= 1;
+        if (!use_stack_ops) {
+            try heap_operations.ensureTotalCapacityPrecise(rawOperations.len);
+        }
         defer {
-            for (operations.items) |*op| op.deinit();
-            operations.deinit();
+            const ops_slice = if (use_stack_ops) single_op_buf[0..operations_len] else heap_operations.items;
+            for (ops_slice) |*op| op.deinit();
+            heap_operations.deinit();
         }
         for (rawOperations, 0..) |*op, i| {
             if (canReduceOperations and op._isTracked) {
                 canReduceOperations = false;
             }
             const validatedRange = op.range;
-            if (op.text) |*text| {
+            if (op.text) |text| {
                 var textMightContainNonBasicASCII = true;
                 if (!mightContainNonBasicASCII) {
                     textMightContainNonBasicASCII = !text.isBasicASCII_();
@@ -315,7 +318,7 @@ pub const PieceTreeTextBuffer = struct {
             var lastLineLength: usize = 0;
             if (op.text) |*text| {
                 var strEOL: StringEOL = .Unknown;
-                const eolResult = countEOL(text.items());
+                const eolResult = countEOL(text.items);
                 eolCount = eolResult.eolCount;
                 firstLineLength = eolResult.firstLineLength;
                 lastLineLength = eolResult.lastLineLength;
@@ -326,16 +329,16 @@ pub const PieceTreeTextBuffer = struct {
                 if (strEOL == .Unknown or strEOL == expectedStrEOL) {
                     validText = text.move();
                 } else {
-                    var temp = std.array_list.Managed(u8).init(allocator);
+                    var temp = try std.array_list.Managed(u8).initCapacity(allocator, text.items.len);
                     errdefer temp.deinit();
-                    try temp.appendSlice(text.items());
+                    temp.appendSliceAssumeCapacity(text.items);
                     try replaceEOL(&temp, bufferEOL);
                     validText = String.initOwned(temp);
                     text.deinit();
                 }
             }
 
-            try operations.append(ValidatedEditOperation{
+            const validated_op = ValidatedEditOperation{
                 .sortIndex = @intCast(i),
                 .identifier = op.identifier,
                 .range = validatedRange,
@@ -347,17 +350,25 @@ pub const PieceTreeTextBuffer = struct {
                 .lastLineLength = lastLineLength,
                 .forceMoveMarkers = op.forceMoveMarkers,
                 .isAutoWhitespaceEdit = op.isAutoWhitespaceEdit,
-            });
+            };
+            if (use_stack_ops) {
+                single_op_buf[operations_len] = validated_op;
+                operations_len += 1;
+            } else {
+                heap_operations.appendAssumeCapacity(validated_op);
+            }
         }
 
-        // Sort operations ascending
-        std.sort.heap(ValidatedEditOperation, operations.items, {}, _sortOpsAscending);
+        var ops_slice = if (use_stack_ops) single_op_buf[0..operations_len] else heap_operations.items;
 
         var hasTouchingRanges = false;
-        if (operations.items.len > 1) {
-            for (operations.items[0 .. operations.items.len - 1], 0..) |op, i| {
+        if (ops_slice.len > 1) {
+            // Sort operations ascending
+            std.sort.heap(ValidatedEditOperation, ops_slice, {}, _sortOpsAscending);
+
+            for (ops_slice[0 .. ops_slice.len - 1], 0..) |op, i| {
                 const rangeEnd = op.range.getEndPosition();
-                const nextRangeStart = operations.items[i + 1].range.getStartPosition();
+                const nextRangeStart = ops_slice[i + 1].range.getStartPosition();
 
                 if (nextRangeStart.isBeforeOrEqual(rangeEnd)) {
                     if (nextRangeStart.isBefore(rangeEnd)) {
@@ -367,32 +378,55 @@ pub const PieceTreeTextBuffer = struct {
                     hasTouchingRanges = true;
                 }
             }
-        }
 
-        if (canReduceOperations) {
-            try self._reduceOperations(&operations);
+            if (canReduceOperations) {
+                try self._reduceOperations(&heap_operations);
+                ops_slice = heap_operations.items;
+            }
         }
 
         // Delta encode operations
-        var reverseRanges: ArrayList(Range) = undefined;
-        if (computeUndoEdits or recordTrimAutoWhitespace) {
-            reverseRanges = try _getInverseEditRanges(allocator, operations.items);
-        } else {
-            reverseRanges = ArrayList(Range).init(allocator);
-        }
-        defer reverseRanges.deinit();
-        var newTrimAutoWhitespaceCandidates = ArrayList(TrimAutoWhitespaceCandidate).init(allocator);
-        defer newTrimAutoWhitespaceCandidates.deinit();
+        var single_rev_range: [1]Range = undefined;
+        var heap_reverse_ranges = ArrayList(Range).init(allocator);
+        defer heap_reverse_ranges.deinit();
+        var need_auto_ws = false;
         if (recordTrimAutoWhitespace) {
-            for (operations.items, 0..) |op, i| {
-                const reverseRange = reverseRanges.items[i];
+            for (ops_slice) |op| {
+                if (op.isAutoWhitespaceEdit and op.range.isEmpty()) {
+                    need_auto_ws = true;
+                    break;
+                }
+            }
+        }
+        var reverse_ranges_slice: []Range = &.{};
+        if (computeUndoEdits or need_auto_ws) {
+            if (ops_slice.len <= 1) {
+                if (ops_slice.len == 1) {
+                    single_rev_range[0] = _getInverseEditRangeSingle(ops_slice[0]);
+                    reverse_ranges_slice = single_rev_range[0..1];
+                }
+            } else {
+                heap_reverse_ranges = try _getInverseEditRanges(allocator, ops_slice);
+                reverse_ranges_slice = heap_reverse_ranges.items;
+            }
+        }
+
+        var newTrimAutoWhitespaceCandidates = ArrayList(TrimAutoWhitespaceCandidate).init(allocator);
+        defer {
+            for (newTrimAutoWhitespaceCandidates.items) |candidate| candidate.oldContent.deinit();
+            newTrimAutoWhitespaceCandidates.deinit();
+        }
+        if (need_auto_ws) {
+            for (ops_slice, 0..) |op, i| {
+                const reverseRange = reverse_ranges_slice[i];
                 if (op.isAutoWhitespaceEdit and op.range.isEmpty()) {
                     // Record already the future line numbers that might be auto whitespace removal candidates on next edit
                     for (reverseRange.startLineNumber..reverseRange.endLineNumber + 1) |lineNumber| {
-                        var currentLineContent = ArrayList(u8).init(allocator);
+                        var currentLineContent = String.Empty;
                         if (lineNumber == reverseRange.startLineNumber) {
                             currentLineContent = try self.getLineContent(op.range.startLineNumber);
                             if (strings.firstNonWhitespaceIndex(currentLineContent.items) != null) {
+                                currentLineContent.deinit();
                                 continue;
                             }
                         }
@@ -409,29 +443,36 @@ pub const PieceTreeTextBuffer = struct {
         var reverseEdits: ?ArrayList(ValidEditOperation) = null;
         if (computeUndoEdits) {
             var reverseRangeDeltaOffset: isize = 0;
-            var reverseOperations = ArrayList(ValidEditOperation).init(allocator);
-            for (operations.items, 0..) |*op, i| {
-                const reverseRange = reverseRanges.items[i];
-                const bufferText = try self.getValueInRange(op.range, .TextDefined);
+            var reverseOperations = try ArrayList(ValidEditOperation).initCapacity(allocator, ops_slice.len);
+            errdefer {
+                for (reverseOperations.items) |*e| e.deinit();
+                reverseOperations.deinit();
+            }
+            for (ops_slice, 0..) |op, i| {
+                const reverseRange = reverse_ranges_slice[i];
+                var bufferText = try self.getValueInRange(op.range, .TextDefined);
+                errdefer bufferText.deinit();
+                try bufferText.ensureOwned(allocator);
                 const reverseRangeOffset = usizeAdd(op.rangeOffset, reverseRangeDeltaOffset);
                 reverseRangeDeltaOffset = reverseRangeDeltaOffset + usizeSub(op.text.len(), bufferText.items.len);
 
-                try reverseOperations.append(ValidEditOperation{
+                const new_text_copy = try String.dupe(allocator, op.text.items);
+                reverseOperations.appendAssumeCapacity(ValidEditOperation{
                     .sortIndex = op.sortIndex,
                     .identifier = op.identifier,
                     .range = reverseRange,
                     .text = String.initBorrowed(bufferText.items),
                     .textChange = TextChange{
                         .oldPosition = op.rangeOffset,
-                        .oldText = String.initOwned(bufferText),
+                        .oldText = bufferText,
                         .newPosition = reverseRangeOffset,
-                        .newText = op.text.move(),
+                        .newText = new_text_copy,
                     },
                 });
             }
 
             // Can only sort reverse operations when the order is not significant
-            if (!hasTouchingRanges) {
+            if (!hasTouchingRanges and reverseOperations.items.len > 1) {
                 std.sort.heap(ValidEditOperation, reverseOperations.items, {}, _sortReverseOpsAscending);
             }
 
@@ -442,12 +483,14 @@ pub const PieceTreeTextBuffer = struct {
         self._mightContainUnusualLineTerminators = mightContainUnusualLineTerminators;
         self._mightContainNonBasicASCII = mightContainNonBasicASCII;
 
-        const contentChanges = try self._doApplyEdits(operations.items);
+        const contentChanges = try self._doApplyEdits(ops_slice);
 
         var trimAutoWhitespaceLineNumbers: ?ArrayList(usize) = null;
         if (recordTrimAutoWhitespace and newTrimAutoWhitespaceCandidates.items.len > 0) {
             // sort line numbers auto whitespace removal candidates for next edit descending
-            std.sort.heap(TrimAutoWhitespaceCandidate, newTrimAutoWhitespaceCandidates.items, {}, _sortTrimAutoWhitespaceCandidatesDescending);
+            if (newTrimAutoWhitespaceCandidates.items.len > 1) {
+                std.sort.heap(TrimAutoWhitespaceCandidate, newTrimAutoWhitespaceCandidates.items, {}, _sortTrimAutoWhitespaceCandidatesDescending);
+            }
 
             var _trimAutoWhitespaceLineNumbers = ArrayList(usize).init(allocator);
             for (newTrimAutoWhitespaceCandidates.items, 0..) |candidate, i| {
@@ -460,7 +503,6 @@ pub const PieceTreeTextBuffer = struct {
                 const prevContent = candidate.oldContent;
                 const lineContent = try self.getLineContent(lineNumber);
                 defer lineContent.deinit();
-                defer prevContent.deinit();
 
                 if (lineContent.items.len == 0 or std.mem.eql(u8, lineContent.items, prevContent.items) or strings.firstNonWhitespaceIndex(lineContent.items) != null) {
                     continue;
@@ -522,9 +564,9 @@ pub const PieceTreeTextBuffer = struct {
 
         // Keep every fetched old-text buffer alive until after the join; the
         // slices in `result` point into these allocations.
-        var oldTexts = ArrayList(ArrayList(u8)).init(allocator);
+        var oldTexts = ArrayList(String).init(allocator);
         defer {
-            for (oldTexts.items) |*oldText| oldText.deinit();
+            for (oldTexts.items) |oldText| oldText.deinit();
             oldTexts.deinit();
         }
 
@@ -543,7 +585,7 @@ pub const PieceTreeTextBuffer = struct {
 
             // (2) -- Push new text
             if (!operation.text.isEmpty()) {
-                try result.append(operation.text.items());
+                try result.append(operation.text.items);
             }
 
             // (3) -- Update last end line number and column
@@ -551,9 +593,9 @@ pub const PieceTreeTextBuffer = struct {
             lastEndColumn = range.endColumn;
         }
 
-        const joined = try std.mem.join(allocator, "", result.items);
-        const text = String.initOwned(ArrayList(u8).fromOwnedSlice(allocator, joined));
-        const eolResult = countEOL(text.items());
+        const joined = try std.mem.concat(allocator, u8, result.items);
+        const text = String.initOwnedSlice(allocator, joined);
+        const eolResult = countEOL(text.items);
         return ValidatedEditOperation{
             .sortIndex = 0,
             .identifier = operations[0].identifier,
@@ -572,8 +614,14 @@ pub const PieceTreeTextBuffer = struct {
     fn _doApplyEdits(self: *PieceTreeTextBuffer, operations: []ValidatedEditOperation) !ArrayList(InternalModelContentChange) {
         const allocator = self._pieceTree.allocator;
         const sortedOperations = operations;
-        std.sort.heap(ValidatedEditOperation, sortedOperations, {}, _sortOpDescending);
-        var contentChanges = ArrayList(InternalModelContentChange).init(allocator);
+        if (sortedOperations.len > 1) {
+            std.sort.heap(ValidatedEditOperation, sortedOperations, {}, _sortOpDescending);
+        }
+        var contentChanges = try ArrayList(InternalModelContentChange).initCapacity(allocator, sortedOperations.len);
+        errdefer {
+            for (contentChanges.items) |*change| change.modelContentChange.deinit();
+            contentChanges.deinit();
+        }
 
         // operations are from bottom to top
         for (sortedOperations) |*op| {
@@ -590,7 +638,7 @@ pub const PieceTreeTextBuffer = struct {
             if (!op.text.isEmpty()) {
                 // replacement
                 try self._pieceTree.delete(op.rangeOffset, op.rangeLength);
-                try self._pieceTree.insert(op.rangeOffset, op.text.items(), true);
+                try self._pieceTree.insert(op.rangeOffset, op.text.items, true);
             } else {
                 // deletion
                 try self._pieceTree.delete(op.rangeOffset, op.rangeLength);
@@ -602,7 +650,7 @@ pub const PieceTreeTextBuffer = struct {
                 .endLineNumber = endLineNumber,
                 .endColumn = endColumn,
             };
-            try contentChanges.append(InternalModelContentChange{
+            contentChanges.appendAssumeCapacity(InternalModelContentChange{
                 .modelContentChange = ModelContentChange{
                     .range = contentChangeRange,
                     .rangeOffset = op.rangeOffset,
@@ -625,9 +673,39 @@ pub const PieceTreeTextBuffer = struct {
     }
 };
 
+fn _getInverseEditRangeSingle(op: ValidatedEditOperation) Range {
+    const startLineNumber = op.range.startLineNumber;
+    const startColumn = op.range.startColumn;
+    if (!op.text.isEmpty()) {
+        const lineCount = op.eolCount + 1;
+        if (lineCount == 1) {
+            return Range{
+                .startLineNumber = startLineNumber,
+                .startColumn = startColumn,
+                .endLineNumber = startLineNumber,
+                .endColumn = startColumn + op.firstLineLength,
+            };
+        } else {
+            return Range{
+                .startLineNumber = startLineNumber,
+                .startColumn = startColumn,
+                .endLineNumber = startLineNumber + lineCount - 1,
+                .endColumn = op.lastLineLength + 1,
+            };
+        }
+    } else {
+        return Range{
+            .startLineNumber = startLineNumber,
+            .startColumn = startColumn,
+            .endLineNumber = startLineNumber,
+            .endColumn = startColumn,
+        };
+    }
+}
+
 // Assumes `operations` are validated and sorted ascending
 fn _getInverseEditRanges(allocator: Allocator, operators: []ValidatedEditOperation) !ArrayList(Range) {
-    var result = std.array_list.Managed(Range).init(allocator);
+    var result = try std.array_list.Managed(Range).initCapacity(allocator, operators.len);
 
     var prevOpEndLineNumber: usize = 0;
     var prevOpEndColumn: usize = 0;

@@ -52,7 +52,7 @@ pub fn offsetEditFromContentChanges(
         const change = content_changes[i];
         replacements.appendAssumeCapacity(StringReplacement.replace(
             OffsetRange.ofStartAndLength(change.rangeOffset, change.rangeLength),
-            change.text.items(),
+            change.text.items,
         ));
     }
     return StringEdit.create(allocator, replacements.items);
@@ -107,7 +107,7 @@ pub fn linesLengthEditFromModelContentChange(
         const change = changes[i];
         // Expand the edit range to include the entire line
         const edit_range = OffsetRange.init(change.range.startLineNumber - 1, change.range.endLineNumber);
-        const replacement_length = countEOL(change.text.items()).eolCount + 1;
+        const replacement_length = countEOL(change.text.items).eolCount + 1;
         try edits.append(try length_edit.replace(allocator, edit_range, replacement_length));
     }
 

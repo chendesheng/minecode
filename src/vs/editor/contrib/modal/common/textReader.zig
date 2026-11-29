@@ -1,8 +1,8 @@
 // Native modal engine helper (not a VS Code upstream port).
-// A command-local, read-only view of the model. Borrow lines only while the
-// model is unchanged and no other consumer reads a different line. Do not
-// retain this view across editor callbacks or edits.
+// A command-local, read-only view of the model. Do not retain this view across
+// editor callbacks or edits.
 const std = @import("std");
+const String = @import("../../../../base/common/strings.zig").String;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const Position = @import("../../../common/core/position.zig").Position;
 
@@ -11,7 +11,8 @@ pub const TextReader = struct {
     len: usize,
     // Preserve the engines' historical LF snapshot semantics for CRLF models.
     // Their offset conversions are in native model coordinates.
-    flat: ?std.array_list.Managed(u8) = null,
+    flat: ?String = null,
+    line_storage: String = String.Empty,
     line: ?Line = null,
 
     pub const Line = struct {
@@ -28,10 +29,11 @@ pub const TextReader = struct {
     }
 
     pub fn deinit(self: *TextReader) void {
-        if (self.flat) |*value| value.deinit();
+        if (self.flat) |value| value.deinit();
+        self.line_storage.deinit();
     }
 
-    // A borrowed line excludes its terminating LF. At the line end the
+    // A read line excludes its terminating LF. At the line end the
     // reader synthesizes that byte, unless this is the end of the document.
     pub fn lineAt(self: *TextReader, offset: usize) !Line {
         std.debug.assert(offset <= self.len);
@@ -41,8 +43,10 @@ pub const TextReader = struct {
         }
         const position = self.model.getPositionAt(offset);
         const start = self.model.getOffsetAt(Position.init(position.lineNumber, 1));
-        const bytes = try self.model.borrowLineContent(position.lineNumber);
-        self.line = .{ .start = start, .bytes = bytes };
+        const content = try self.model.getLineContent(position.lineNumber);
+        self.line_storage.deinit();
+        self.line_storage = content;
+        self.line = .{ .start = start, .bytes = self.line_storage.items };
         return self.line.?;
     }
 

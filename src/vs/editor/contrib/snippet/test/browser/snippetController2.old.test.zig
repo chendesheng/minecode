@@ -38,7 +38,9 @@ const Fixture = struct {
     }
 
     fn expectLine(self: Fixture, line: usize, expected: []const u8) !void {
-        try std.testing.expectEqualStrings(expected, try self.editor.model.borrowLineContent(line));
+        const content = try self.editor.model.getLineContent(line);
+        defer content.deinit();
+        try std.testing.expectEqualStrings(expected, content.items);
     }
 };
 

@@ -17,10 +17,17 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 /// decorations with `bracket-highlighting-N` inline class names.
 ///
 pub const ColorizedBracketPairsDecorationProvider = struct {
+    const bracket_class_names: [30][]const u8 = blk: {
+        var names: [30][]const u8 = undefined;
+        for (0..30) |i| {
+            names[i] = std.fmt.comptimePrint("bracket-highlighting-{d}", .{i});
+        }
+        break :blk names;
+    };
+
     allocator: Allocator,
     textModel: *TextModel,
     _options: [30]ModelDecorationOptions,
-    _classNames: [30][]u8,
     _unexpectedOption: ModelDecorationOptions,
     _onDidChange: Emitter(void),
 
@@ -29,22 +36,19 @@ pub const ColorizedBracketPairsDecorationProvider = struct {
             .allocator = allocator,
             .textModel = textModel,
             ._options = undefined,
-            ._classNames = undefined,
             ._unexpectedOption = ModelDecorationOptions.init("BracketPairColorization", .NeverGrowsWhenTypingAtEdges),
             ._onDidChange = Emitter(void).init(allocator),
         };
         self._unexpectedOption.inlineClassName = "unexpected-closing-bracket";
         for (&self._options, 0..) |*options, i| {
             options.* = ModelDecorationOptions.init("BracketPairColorization", .NeverGrowsWhenTypingAtEdges);
-            self._classNames[i] = std.fmt.allocPrint(allocator, "bracket-highlighting-{d}", .{i}) catch unreachable;
-            options.inlineClassName = self._classNames[i];
+            options.inlineClassName = bracket_class_names[i];
         }
         return self;
     }
 
     pub fn deinit(self: *ColorizedBracketPairsDecorationProvider) void {
         self._onDidChange.deinit();
-        for (self._classNames) |name| self.allocator.free(name);
     }
 
     /// Upstream `onDidChange`: fired when the bracket tree was rebuilt, which

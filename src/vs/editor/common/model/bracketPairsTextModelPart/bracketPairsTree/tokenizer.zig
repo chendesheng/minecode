@@ -236,8 +236,9 @@ pub const Tokenizer = struct {
         // balanced-bracket metadata. Scan its borrowed content directly
         // rather than allocating the identical synthetic token and line copy.
         if (fast or self.model.tokenization().hasDefaultTokens(line_number)) {
-            const text = try self.model.borrowLineContent(line_number);
-            try self.scanRange(line_number, text, @min(start, text.len), text.len, self.model.getLanguageId());
+            const text = try self.model.getLineContent(line_number);
+            defer text.deinit();
+            try self.scanRange(line_number, text.items, @min(start, text.items.len), text.items.len, self.model.getLanguageId());
             return;
         }
 

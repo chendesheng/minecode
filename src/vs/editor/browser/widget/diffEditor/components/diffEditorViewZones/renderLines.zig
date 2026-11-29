@@ -114,17 +114,18 @@ pub fn modelPositionAtCell(allocator: std.mem.Allocator, model: *TextModel, rang
     const index = measurement.firstModelLineAtRow(row);
     if (index >= range.length()) return model.validatePosition(.{ .lineNumber = range.endLineNumberExclusive, .column = 1 });
     const line = range.startLineNumber + index;
-    const content = try model.borrowLineContent(line);
-    const breaks = try lineBreaks(allocator, classifier, content, options);
+    const content = try model.getLineContent(line);
+    defer content.deinit();
+    const breaks = try lineBreaks(allocator, classifier, content.items, options);
     defer freeLineBreaks(allocator, breaks);
     var start: usize = 0;
-    var end = content.len;
+    var end = content.items.len;
     if (breaks) |value| {
         const segment = @min(row - measurement.view_line_offsets[index], value.breakOffsets.len - 1);
         start = if (segment > 0) value.breakOffsets[segment - 1] else 0;
         end = value.breakOffsets[segment];
     }
-    return model.validatePosition(.{ .lineNumber = line, .column = start + CursorColumns.columnFromVisibleColumn(content[start..end], cell, options.tab_size) });
+    return model.validatePosition(.{ .lineNumber = line, .column = start + CursorColumns.columnFromVisibleColumn(content.items[start..end], cell, options.tab_size) });
 }
 
 pub const PaintOptions = struct {
@@ -186,7 +187,7 @@ pub fn renderLines(
         var line_tokens = if (options.empty_token_codec) |codec| blk: {
             var line_content = try original.getLineContent(number);
             errdefer line_content.deinit();
-            break :blk try tokens_mod.LineTokens.createEmpty(allocator, line_content, codec);
+            break :blk try tokens_mod.LineTokens.createEmptyString(allocator, line_content, codec);
         } else try original.tokenization().getLineTokens(number);
         defer line_tokens.deinit();
         const text = line_tokens.getLineContent();

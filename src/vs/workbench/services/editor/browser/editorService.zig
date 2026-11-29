@@ -1497,9 +1497,11 @@ pub const EditorOpening = struct {
         const converter = @import("../../../api/common/positionConverter.zig");
         const first = std.math.clamp(range.startLineNumber, 1, editor.model.getLineCount());
         const last = std.math.clamp(range.endLineNumber, 1, editor.model.getLineCount());
-        const first_text = try editor.model.borrowLineContent(first);
-        const last_text = try editor.model.borrowLineContent(last);
-        try editor.setSelection(Range.init(first, converter.columnForUtf16Offset(first_text, range.startColumn), last, converter.columnForUtf16Offset(last_text, range.endColumn)));
+        const first_text = try editor.model.getLineContent(first);
+        defer first_text.deinit();
+        const last_text = try editor.model.getLineContent(last);
+        defer last_text.deinit();
+        try editor.setSelection(Range.init(first, converter.columnForUtf16Offset(first_text.items, range.startColumn), last, converter.columnForUtf16Offset(last_text.items, range.endColumn)));
     }
 
     pub fn openPathWithOptions(self: *EditorOpening, path: []const u8, options: OpenOptions) !void {

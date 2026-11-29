@@ -334,7 +334,7 @@ pub const BulkEditPreviewProvider = struct {
             const a = scratch.allocator();
             if (self.undo) |undo| {
                 const inverse = try a.alloc(model_types.IdentifiedSingleEditOperation, undo.items.len);
-                for (undo.items, inverse) |item, *edit| edit.* = .init(item.range, if (item.text) |text| String.initBorrowed(text.items()) else null);
+                for (undo.items, inverse) |item, *edit| edit.* = .init(item.range, if (item.text) |text| String.initBorrowed(text.items) else null);
                 _ = try model.applyEdits(inverse, false);
                 self.clearUndo();
             }

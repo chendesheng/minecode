@@ -369,7 +369,7 @@ pub fn executeCommands(
     if (has_tracked) {
         var replacements = ArrayList(TextReplacement).init(arena);
         for (operations.items) |op| {
-            const text = if (op.text) |*value| value.items() else "";
+            const text = if (op.text) |value| value.items else "";
             try replacements.append(TextReplacement.init(op.range, text));
         }
         text_edit = try TextEdit.fromParallelReplacementsUnsorted(arena, replacements.items);

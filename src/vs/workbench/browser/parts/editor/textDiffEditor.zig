@@ -416,8 +416,9 @@ pub fn DiffView(comptime View: type) type {
             defer lines.deinit();
             if (lines.items.len != model.getLineCount()) return false;
             for (lines.items, 1..) |line, number| {
-                const model_line = model.borrowLineContent(number) catch return false;
-                if (!std.mem.eql(u8, line, model_line)) return false;
+                const model_line = model.getLineContent(number) catch return false;
+                defer model_line.deinit();
+                if (!std.mem.eql(u8, line, model_line.items)) return false;
             }
             return true;
         }

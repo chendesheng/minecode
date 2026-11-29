@@ -8,6 +8,11 @@ const EditorDocument = @import("../../../../../editor/browser/widget/codeEditor/
 const IdentifiedSingleEditOperation = @import("../../../../../editor/common/model.zig").IdentifiedSingleEditOperation;
 const String = @import("../../../../../base/common/strings.zig").String;
 
+fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
+    const line_content = try model.getLineContent(line);
+    defer line_content.deinit();
+    try std.testing.expectEqualStrings(expected, line_content.items);
+}
 fn disposed(_: void, count: *usize) !void {
     count.* += 1;
 }
@@ -35,7 +40,7 @@ fn shareSyntheticDocument(creator_first: bool) !void {
     try std.testing.expectEqual(model, reference.object.textEditorModel);
     if (creator_first) owner.dispose() else reference.dispose();
     flush(&queue);
-    try std.testing.expectEqualStrings("shared", try model.borrowLineContent(1));
+    try expectLine(model, 1, "shared");
     try std.testing.expectEqual(@as(usize, 0), count);
     owner.dispose();
     reference.dispose();
@@ -67,7 +72,7 @@ test "TextModelResolverService: synthetic document can be reacquired during pend
     flush(&queue);
     try std.testing.expectEqual(@as(usize, 0), count);
     try std.testing.expectEqual(model, second.object.textEditorModel);
-    try std.testing.expectEqualStrings("shared", try model.borrowLineContent(1));
+    try expectLine(model, 1, "shared");
     second.dispose();
     flush(&queue);
     try std.testing.expectEqual(@as(usize, 1), count);
@@ -88,8 +93,8 @@ test "TextModelResolverService: synthetic documents have unique URIs and preserv
     defer a.free(second_key);
     try std.testing.expect(!std.mem.eql(u8, first_key, second_key));
     try std.testing.expect(std.mem.startsWith(u8, first_key, "inmemory:/synthetic/"));
-    try std.testing.expectEqualStrings("first", try first.object.textEditorModel.borrowLineContent(1));
-    try std.testing.expectEqualStrings("second", try second.object.textEditorModel.borrowLineContent(1));
+    try expectLine(first.object.textEditorModel, 1, "first");
+    try expectLine(second.object.textEditorModel, 1, "second");
     try std.testing.expectEqualStrings("json", first.object.getLanguageId());
     try std.testing.expectEqualStrings("plaintext", second.object.getLanguageId());
 }
@@ -145,7 +150,7 @@ test "TextModelResolverService: model registered by an editor input shares its U
     try std.testing.expect(reference.object.isReadonly());
     reference.dispose();
     flush(&queue);
-    try std.testing.expectEqualStrings("Hello Test", try doc.model.borrowLineContent(1));
+    try expectLine(doc.model, 1, "Hello Test");
 }
 
 const content = @import("../../../../../editor/common/services/resolverService.zig");
@@ -277,7 +282,7 @@ test "TextModelResolverService: even loading documents should be refcounted" {
     try std.testing.expect(first.failure == null and second.failure == null);
     const model = first.reference.?.object.textEditorModel;
     try std.testing.expectEqual(model, second.reference.?.object.textEditorModel);
-    try std.testing.expectEqualStrings("Hello Test", try model.borrowLineContent(1));
+    try expectLine(model, 1, "Hello Test");
     var count: usize = 0;
     _ = try first.reference.?.object.onWillDispose.listen(&count, disposed);
     first.deinit();
@@ -334,7 +339,7 @@ test "TextModelResolverService: canceling a loading reference detaches only that
     flush(&queue);
     try std.testing.expect(!canceled.completed);
     try std.testing.expect(active.completed);
-    try std.testing.expectEqualStrings("shared", try active.reference.?.object.textEditorModel.borrowLineContent(1));
+    try expectLine(active.reference.?.object.textEditorModel, 1, "shared");
 }
 
 test "TextModelResolverService: provider refresh updates the retained model without replacing it" {
@@ -363,7 +368,7 @@ test "TextModelResolverService: provider refresh updates the retained model with
     try std.testing.expect(normal.completed and refreshed.completed);
     try std.testing.expectEqual(model, normal.reference.?.object.textEditorModel);
     try std.testing.expectEqual(model, refreshed.reference.?.object.textEditorModel);
-    try std.testing.expectEqualStrings("new revision", try model.borrowLineContent(1));
+    try expectLine(model, 1, "new revision");
     try std.testing.expect(!resolver.TextModelResolverService.documentOf(existing).isDirty());
 }
 
@@ -406,11 +411,11 @@ test "TextModelResolverService: provider content events refresh only affected re
     const second_model = second.object.textEditorModel;
     try changes.fire(.{ .resources = &.{first_uri} });
     try std.testing.expectEqual(@as(usize, 1), provider.calls);
-    try std.testing.expectEqualStrings("old first", try first_model.borrowLineContent(1));
+    try expectLine(first_model, 1, "old first");
     service.worker.?.waitForReply();
     flush(&queue);
-    try std.testing.expectEqualStrings("new", try first_model.borrowLineContent(1));
-    try std.testing.expectEqualStrings("old second", try second_model.borrowLineContent(1));
+    try expectLine(first_model, 1, "new");
+    try expectLine(second_model, 1, "old second");
     try std.testing.expect(!resolver.TextModelResolverService.documentOf(first).isDirty());
     provider.text = "both";
     try changes.fire(.all);
@@ -419,8 +424,8 @@ test "TextModelResolverService: provider content events refresh only affected re
         service.worker.?.waitForReply();
         flush(&queue);
     }
-    try std.testing.expectEqualStrings("both", try first_model.borrowLineContent(1));
-    try std.testing.expectEqualStrings("both", try second_model.borrowLineContent(1));
+    try expectLine(first_model, 1, "both");
+    try expectLine(second_model, 1, "both");
     registration.dispose();
     try changes.fire(.all);
     try std.testing.expectEqual(@as(usize, 3), provider.calls);
@@ -449,7 +454,7 @@ test "TextModelResolverService: provider content event during an immutable captu
         flush(&queue);
     }
     try std.testing.expectEqual(@as(usize, 2), provider.calls);
-    try std.testing.expectEqualStrings("second refresh", try model.borrowLineContent(1));
+    try expectLine(model, 1, "second refresh");
 }
 
 test "TextModelResolverService: registered filesystem bytes and URI changes use the retained model" {
@@ -512,7 +517,7 @@ test "TextModelResolverService: registered filesystem bytes and URI changes use 
     const reference = opened.reference orelse return error.TestExpectedResource;
     const document = resolver.TextModelResolverService.documentOf(reference);
     try std.testing.expectEqual(.utf16le_with_bom, document.encoding);
-    try std.testing.expectEqualStrings("A", try document.model.borrowLineContent(1));
+    try expectLine(document.model, 1, "A");
     try std.testing.expect(service.hasResolvedModel(uri));
 
     // The registered provider emits a full URI, not a path stripped of its
@@ -524,7 +529,7 @@ test "TextModelResolverService: registered filesystem bytes and URI changes use 
     try std.testing.expectEqual(@as(usize, 2), provider.captures);
     service.worker.?.waitForReply();
     flush(&queue);
-    try std.testing.expectEqualStrings("new", try document.model.borrowLineContent(1));
+    try expectLine(document.model, 1, "new");
     try std.testing.expectEqual(.utf8, document.encoding);
     try std.testing.expect(!document.isDirty());
 }

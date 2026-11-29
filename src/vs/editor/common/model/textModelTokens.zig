@@ -150,9 +150,10 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
 
         var lineNumber = start;
         while (lineNumber <= end) : (lineNumber += 1) {
-            const text = try self.textModel().borrowLineContent(lineNumber);
+            const text = try self.textModel().getLineContent(lineNumber);
+            defer text.deinit();
             self.super.resetScratch();
-            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text, true, state);
+            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, state);
             try builder.add(lineNumber, r.tokens);
             if (can_record_states) {
                 _ = try self.getStore().setEndState(lineNumber, r.endState);
@@ -169,11 +170,12 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
             const lineToTokenize = try self.getFirstInvalidLine() orelse break;
             if (lineToTokenize.first > lineNumber) break;
 
-            const text = try self.textModel().borrowLineContent(lineToTokenize.first);
+            const text = try self.textModel().getLineContent(lineToTokenize.first);
+            defer text.deinit();
 
             self.super.resetScratch();
             const prev_end_state = self.getStore()._tokenizationStateStore.getEndState(lineToTokenize.first);
-            const r = try safeTokenizeIncremental(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text, true, lineToTokenize.second, prev_end_state);
+            const r = try safeTokenizeIncremental(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, lineToTokenize.second, prev_end_state);
             try builder.add(lineToTokenize.first, r.tokens);
             _ = try self.getStore().setEndState(lineToTokenize.first, r.endState);
         }
@@ -184,13 +186,14 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         const lineStartState = self.getStartState(position.lineNumber) orelse return StandardTokenType.Other;
 
         const languageId = self.textModel().getLanguageId();
-        const lineContent = try self.textModel().borrowLineContent(position.lineNumber);
+        const lineContent = try self.textModel().getLineContent(position.lineNumber);
+        defer lineContent.deinit();
 
         var text = ArrayList(u8).init(self.textModel().getAllocator());
         errdefer text.deinit();
-        try text.appendSlice(lineContent[0 .. position.column - 1]);
+        try text.appendSlice(lineContent.items[0 .. position.column - 1]);
         try text.appendSlice(character);
-        try text.appendSlice(lineContent[position.column - 1 ..]);
+        try text.appendSlice(lineContent.items[position.column - 1 ..]);
 
         self.super.resetScratch();
         const scratch = self.super.scratchAllocator();
@@ -264,9 +267,10 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
 
         var lineNumber = startLineNumber;
         while (lineNumber <= endLineNumber) : (lineNumber += 1) {
-            const text = try self.textModel().borrowLineContent(lineNumber);
+            const text = try self.textModel().getLineContent(lineNumber);
+            defer text.deinit();
             self.super.resetScratch();
-            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), self.super.stateAllocator(), self._languageIdCodec, languageId, self.tokenizationSupport, text, true, state);
+            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), self.super.stateAllocator(), self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, state);
             try builder.add(lineNumber, r.tokens);
             state = r.endState;
         }
@@ -278,7 +282,7 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         const res = try findLikelyRelevantLines(self.textModel(), lineNumber, &self.super);
         var likelyRelevantLines = res.likelyRelevantLines;
         defer {
-            for (likelyRelevantLines.items) |*line| line.deinit();
+            for (likelyRelevantLines.items) |line| line.deinit();
             likelyRelevantLines.deinit();
         }
         const initialState = res.initialState;
@@ -294,11 +298,13 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
     }
 };
 
-pub fn findLikelyRelevantLines(model: *TextModel, lineNumber: usize, _store: ?*TokenizerWithStateStore) !struct { likelyRelevantLines: ArrayList(ArrayList(u8)), initialState: ?IState } {
+const String = @import("../../../base/common/strings.zig").String;
+
+pub fn findLikelyRelevantLines(model: *TextModel, lineNumber: usize, _store: ?*TokenizerWithStateStore) !struct { likelyRelevantLines: ArrayList(String), initialState: ?IState } {
     var nonWhitespaceColumn = try model.getLineFirstNonWhitespaceColumn(lineNumber);
-    var likelyRelevantLines = ArrayList(ArrayList(u8)).init(model.getAllocator());
+    var likelyRelevantLines = ArrayList(String).init(model.getAllocator());
     errdefer {
-        for (likelyRelevantLines.items) |*line| line.deinit();
+        for (likelyRelevantLines.items) |line| line.deinit();
         likelyRelevantLines.deinit();
     }
     var initialState: ?IState = null;
@@ -314,7 +320,7 @@ pub fn findLikelyRelevantLines(model: *TextModel, lineNumber: usize, _store: ?*T
         }
     }
 
-    std.mem.reverse(ArrayList(u8), likelyRelevantLines.items);
+    std.mem.reverse(String, likelyRelevantLines.items);
     return .{ .likelyRelevantLines = likelyRelevantLines, .initialState = initialState };
 }
 
@@ -362,7 +368,7 @@ pub const TrackingTokenizationStateStore = struct {
 
     pub fn acceptChanges(self: *Self, changes: []ModelContentChange) !void {
         for (changes) |c| {
-            const result = countEOL(c.text.items());
+            const result = countEOL(c.text.items);
             try self.acceptChange(LineRange.init(c.range.startLineNumber, c.range.endLineNumber + 1), result.eolCount + 1);
         }
     }
@@ -433,7 +439,7 @@ pub const TokenizationStateStore = struct {
 
     pub fn acceptChanges(self: *Self, changes: []ModelContentChange) !void {
         for (changes) |c| {
-            const result = countEOL(c.text.items());
+            const result = countEOL(c.text.items);
             try self.acceptChange(LineRange.init(c.range.startLineNumber, c.range.endLineNumber + 1), result.eolCount + 1);
         }
     }

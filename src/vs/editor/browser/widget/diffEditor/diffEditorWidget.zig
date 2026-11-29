@@ -12,6 +12,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ui = @import("ui");
 const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
+const String = @import("../../../../base/common/strings.zig").String;
 
 const Editor = @import("../codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const EditorDocument = @import("../codeEditor/codeEditorWidgetTerminal.zig").EditorDocument;
@@ -1786,17 +1787,20 @@ pub fn DiffEditorWidget(comptime View: type) type {
         pub fn revertRangeMappings(self: *Self, mappings: []const view_model.RangeMapping) !void {
             if (!self.canRevert() or mappings.len == 0) return;
             var edits: std.ArrayList(TextEdit) = .empty;
+            defer edits.deinit(self.allocator);
+            var texts: std.ArrayList(String) = .empty;
             defer {
-                for (edits.items) |edit| self.originalModel().getAllocator().free(edit.text);
-                edits.deinit(self.allocator);
+                for (texts.items) |text| text.deinit();
+                texts.deinit(self.allocator);
             }
             try edits.ensureTotalCapacity(self.allocator, mappings.len);
+            try texts.ensureTotalCapacity(self.allocator, mappings.len);
             for (mappings) |mapping| {
-                var text = try self.originalModel().getValueInRange(mapping.originalRange, null);
-                errdefer text.deinit();
+                const text = try self.originalModel().getValueInRange(mapping.originalRange, null);
+                texts.appendAssumeCapacity(text);
                 edits.appendAssumeCapacity(.{
                     .range = self.modifiedModel().validateRange(mapping.modifiedRange),
-                    .text = try text.toOwnedSlice(),
+                    .text = text.items,
                 });
             }
             self.modified_editor.beginUndoGroup();

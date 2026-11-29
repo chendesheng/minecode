@@ -163,7 +163,7 @@ pub const BracketPairsTree = struct {
             try edits.append(.{
                 .startOffset = toLength(c.range.startLineNumber - 1, c.range.startColumn - 1),
                 .endOffset = toLength(c.range.endLineNumber - 1, c.range.endColumn - 1),
-                .newLength = lengthOfString(c.text.items()),
+                .newLength = lengthOfString(c.text.items),
             });
         }
         std.mem.reverse(TextEditInfo, edits.items);

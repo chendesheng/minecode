@@ -38,9 +38,9 @@ pub const TextChange = struct {
     pub fn clone(self: *const TextChange, allocator: Allocator) !TextChange {
         return TextChange.init(
             self.oldPosition,
-            try String.allocPrint(allocator, "{s}", .{self.oldText.items()}),
+            try String.dupe(allocator, self.oldText.items),
             self.newPosition,
-            try String.allocPrint(allocator, "{s}", .{self.newText.items()}),
+            try String.dupe(allocator, self.newText.items),
         );
     }
 
@@ -62,19 +62,19 @@ pub const TextChange = struct {
 
     pub fn toString(self: *const TextChange, allocator: Allocator) ![]const u8 {
         if (self.oldText.isEmpty()) {
-            const escaped = try strings.escapeNewLine(self.newText.items(), allocator);
+            const escaped = try strings.escapeNewLine(self.newText.items, allocator);
             defer allocator.free(escaped);
             return try std.fmt.allocPrint(allocator, "(insert@{d} \"{s}\")", .{ self.oldPosition, escaped });
         }
 
         if (self.newText.isEmpty()) {
-            const escaped = try strings.escapeNewLine(self.oldText.items(), allocator);
+            const escaped = try strings.escapeNewLine(self.oldText.items, allocator);
             defer allocator.free(escaped);
             return try std.fmt.allocPrint(allocator, "(delete@{d} \"{s}\")", .{ self.oldPosition, escaped });
         }
 
-        const escapedOldText = try strings.escapeNewLine(self.oldText.items(), allocator);
-        const escapedNewText = try strings.escapeNewLine(self.newText.items(), allocator);
+        const escapedOldText = try strings.escapeNewLine(self.oldText.items, allocator);
+        const escapedNewText = try strings.escapeNewLine(self.newText.items, allocator);
         defer allocator.free(escapedOldText);
         defer allocator.free(escapedNewText);
         return try std.fmt.allocPrint(allocator, "(replace@{d} \"{s}\" with \"{s}\")", .{
@@ -87,15 +87,15 @@ pub const TextChange = struct {
     pub fn writeSize(self: *const TextChange) usize {
         return 4 // oldPosition
         + 4 // newPosition
-        + _wriateStringSize(self.oldText.items()) //
-        + _wriateStringSize(self.newText.items());
+        + _wriateStringSize(self.oldText.items) //
+        + _wriateStringSize(self.newText.items);
     }
 
     pub fn write(self: *const TextChange, writer: *Io.Writer) !void {
         try writer.writeInt(u32, @intCast(self.oldPosition), .big);
         try writer.writeInt(u32, @intCast(self.newPosition), .big);
-        try _writeString(writer, self.oldText.items());
-        try _writeString(writer, self.newText.items());
+        try _writeString(writer, self.oldText.items);
+        try _writeString(writer, self.newText.items);
     }
 
     pub fn read(reader: *Io.Reader, allocator: Allocator, dest: *ArrayList(TextChange)) !void {
@@ -333,8 +333,8 @@ pub const TextChangeCompressor = struct {
         for (self._result.items[1..]) |curr| {
             if (prev.oldEnd() == curr.oldPosition) {
                 // Merge into `prev`. `curr` is consumed by this replacement.
-                var old_text = try strings.concat(allocator, prev.oldText.items(), curr.oldText.items());
-                const new_text = strings.concat(allocator, prev.newText.items(), curr.newText.items()) catch |err| {
+                var old_text = try strings.concat(allocator, prev.oldText.items, curr.oldText.items);
+                const new_text = strings.concat(allocator, prev.newText.items, curr.newText.items) catch |err| {
                     old_text.deinit();
                     return err;
                 };
@@ -432,7 +432,7 @@ test "compress consecutive insertions with owned strings" {
     }
 
     try std.testing.expectEqual(@as(usize, 1), result.items.len);
-    try std.testing.expectEqualStrings("ab", result.items[0].newText.items());
+    try std.testing.expectEqualStrings("ab", result.items[0].newText.items);
 }
 
 test "textChange wire format uses UTF-8 byte lengths" {
@@ -456,8 +456,8 @@ test "textChange wire format uses UTF-8 byte lengths" {
     try TextChange.read(&reader, allocator, &readChanges);
 
     try std.testing.expectEqual(@as(usize, 1), readChanges.items.len);
-    try std.testing.expectEqualStrings("aé😀", readChanges.items[0].oldText.items());
-    try std.testing.expectEqualStrings("😀é", readChanges.items[0].newText.items());
+    try std.testing.expectEqualStrings("aé😀", readChanges.items[0].oldText.items);
+    try std.testing.expectEqualStrings("😀é", readChanges.items[0].newText.items);
 }
 
 test "compress consecutive insertions" {
@@ -472,7 +472,7 @@ test "compress consecutive insertions" {
         result.deinit();
     }
     try std.testing.expectEqual(@as(usize, 1), result.items.len);
-    try std.testing.expectEqualStrings("ab", result.items[0].newText.items());
+    try std.testing.expectEqualStrings("ab", result.items[0].newText.items);
 }
 
 test "textChange toString labels" {

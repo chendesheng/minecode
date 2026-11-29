@@ -12,10 +12,15 @@ const UndoRedoGroup = @import("../../../../platform/undoRedo/common/undoRedo.zig
 fn create(store: *ModelUndoRedoStore, uri: std.Uri, text: []const u8) !*EditorDocument {
     return EditorDocument.createFromTextWithUndoStore(std.testing.allocator, std.testing.io, "test.txt", text, uri, store);
 }
+fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
+    const content = try model.getLineContent(line);
+    defer content.deinit();
+    try std.testing.expectEqualStrings(expected, content.items);
+}
 fn edit(document: *EditorDocument, group: ?*UndoRedoGroup) !void {
     var edits = [_]Edit{.init(Range.init(1, 5, 1, 5), String.initBorrowed("1"))};
     _ = try document.model.pushEditOperations(null, &edits, null, group);
-    try std.testing.expectEqualStrings("text1", try document.model.borrowLineContent(1));
+    try expectLine(document.model, 1, "text1");
 }
 
 test "ModelService: maintains undo for same resource and same content" {
@@ -30,7 +35,7 @@ test "ModelService: maintains undo for same resource and same content" {
     const second = try create(store, uri, "text1");
     defer second.release();
     try second.model.undo();
-    try std.testing.expectEqualStrings("text", try second.model.borrowLineContent(1));
+    try expectLine(second.model, 1, "text");
 }
 
 test "ModelService: maintains version id and alternative version id for same resource and same content" {
@@ -64,7 +69,7 @@ test "ModelService: does not maintain undo for same resource and different conte
     const second = try create(store, uri, "text2");
     defer second.release();
     try second.model.undo();
-    try std.testing.expectEqualStrings("text2", try second.model.borrowLineContent(1));
+    try expectLine(second.model, 1, "text2");
 }
 
 test "ModelService: model edits from distinct resources share the undo group" {
@@ -78,9 +83,9 @@ test "ModelService: model edits from distinct resources share the undo group" {
     try edit(one, &group);
     try edit(two, &group);
     try one.model.undo();
-    try std.testing.expectEqualStrings("text", try one.model.borrowLineContent(1));
-    try std.testing.expectEqualStrings("text", try two.model.borrowLineContent(1));
+    try expectLine(one.model, 1, "text");
+    try expectLine(two.model, 1, "text");
     try two.model.redo();
-    try std.testing.expectEqualStrings("text1", try one.model.borrowLineContent(1));
-    try std.testing.expectEqualStrings("text1", try two.model.borrowLineContent(1));
+    try expectLine(one.model, 1, "text1");
+    try expectLine(two.model, 1, "text1");
 }

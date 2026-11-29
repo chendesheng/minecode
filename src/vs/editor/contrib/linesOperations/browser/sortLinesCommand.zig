@@ -18,15 +18,16 @@ const ICommand = editor_common.ICommand;
 const commandOf = editor_common.commandOf;
 
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+const String = @import("../../../../base/common/strings.zig").String;
 
 const SortData = struct {
     start_line_number: usize,
     end_line_number: usize,
-    lines: ArrayList(ArrayList(u8)),
+    lines: ArrayList(String),
     sorted: ArrayList([]const u8),
 
     fn deinit(self: *SortData) void {
-        for (self.lines.items) |*line| line.deinit();
+        for (self.lines.items) |line| line.deinit();
         self.lines.deinit();
         self.sorted.deinit();
     }
@@ -54,7 +55,7 @@ fn getSortData(allocator: Allocator, model: *TextModel, selection: Selection, de
     var data = SortData{
         .start_line_number = start_line_number,
         .end_line_number = end_line_number,
-        .lines = ArrayList(ArrayList(u8)).init(allocator),
+        .lines = ArrayList(String).init(allocator),
         .sorted = ArrayList([]const u8).init(allocator),
     };
     errdefer data.deinit();

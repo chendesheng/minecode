@@ -478,7 +478,7 @@ const MirroredDocument = struct {
             const offset = offsetForLines(self.lines.items, range.startLineNumber, start_utf16, eol_width);
             const end = offsetForLines(self.lines.items, range.endLineNumber, end_utf16, eol_width);
             try specs.append(arena, .{
-                .text = change.text.items(),
+                .text = change.text.items,
                 .start = .{ .line = range.startLineNumber, .column = range.startColumn },
                 .end = .{ .line = range.endLineNumber, .column = range.endColumn },
                 .start_utf16 = start_utf16,
@@ -495,7 +495,7 @@ const MirroredDocument = struct {
         self.owner.host.notify(self.owner.host.context, .documents, "$acceptModelChanged", &.{ .{ .json = try std_uri.jsonComponents(arena, model.uri()) }, .{ .json = payload }, .{ .json = .{ .bool = self.copy.getDirty() } } }) catch {};
         self.eol = model.getEOL();
         for (changes.changes.items) |change| {
-            applyLineChange(a, &self.lines, change.range, change.text.items()) catch {
+            applyLineChange(a, &self.lines, change.range, change.text.items) catch {
                 const replacement = try captureLines(a, model);
                 freeLines(a, &self.lines);
                 self.lines = replacement;

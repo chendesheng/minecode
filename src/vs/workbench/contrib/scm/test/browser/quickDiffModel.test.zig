@@ -455,7 +455,11 @@ test "quickDiffModel: URI references are shared, updated by model events, and re
         if (queue.nextTimeout(time.milliTimestamp(std.testing.io), 1) != 0) break;
         _ = queue.dispatch(time.milliTimestamp(std.testing.io));
     }
-    try std.testing.expectEqualStrings("new", try original.model.borrowLineContent(1));
+    {
+        const line = try original.model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("new", line.items);
+    }
 }
 
 test "QuickDiffModelService: canonical resource and options share model lifetime independently of callers" {

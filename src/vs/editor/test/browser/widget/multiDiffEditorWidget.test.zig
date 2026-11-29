@@ -45,7 +45,11 @@ test "MultiDiffEditorWidget: model retains real document identities, synthetic m
     try testing.expect(va.diffEditorViewModel.unchangedRegions().len != 0);
     try testing.expect(vb.documentDiffItem.modified == null);
     try testing.expect(!vb.isBinary());
-    try testing.expectEqualStrings("", try vb.modified.model.borrowLineContent(1));
+    {
+        const line = try vb.modified.model.getLineContent(1);
+        defer line.deinit();
+        try testing.expectEqualStrings("", line.items);
+    }
     try testing.expect(va.isFirst());
     try va.setFocused(true);
     try testing.expectEqual(va, vm.activeDiffItem.?);

@@ -1108,6 +1108,33 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const bench_test_step = b.step("bench-open", "Run the Debug open/edit benchmarks");
     bench_test_step.dependOn(&run_bench_tests.step);
 
+    const model_bench_tests = b.addTest(.{
+        .name = "model_bench",
+        .root_module = createTestRootModule(
+            b,
+            target,
+            optimize,
+            onig,
+            vscode_textmate,
+            ui,
+            markdown,
+            vscode_syntax,
+            ghostty_vt,
+            onig_paths,
+            onig_static,
+            true,
+            false,
+            bench_file,
+            "src/model_bench_tests.zig",
+        ),
+        .filters = &.{b.option([]const u8, "model-bench-filter", "Filter TextModel interface benchmarks") orelse "benchmark: TextModel"},
+    });
+    const run_model_bench = std.Build.Step.Run.create(b, "run TextModel benchmarks");
+    run_model_bench.addArtifactArg(model_bench_tests);
+    run_model_bench.stdio = .inherit;
+    const model_bench_step = b.step("bench-model", "Run the TextModel interface benchmarks");
+    model_bench_step.dependOn(&run_model_bench.step);
+
     const ui_bench_exe = b.addExecutable(.{
         .name = "ui_bench",
         .root_module = b.createModule(.{

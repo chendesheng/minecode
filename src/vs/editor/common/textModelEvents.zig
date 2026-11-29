@@ -194,13 +194,13 @@ pub const ModelRawLineChanged = struct {
     // The line that has changed.
     lineNumber: usize,
     // The new value of the line.
-    detail: ArrayList(u8),
+    detail: String,
     // The injected text on the line.
     injectedText: ?[]const LineInjectedText,
     /// The port stores an owned copy in deferred events; upstream relies on GC.
-    owns_injected_text: bool = false,
+    injected_text_allocator: ?Allocator = null,
 
-    pub fn init(lineNumber: usize, detail: ArrayList(u8), injectedText: ?[]const LineInjectedText) ModelRawLineChanged {
+    pub fn init(lineNumber: usize, detail: String, injectedText: ?[]const LineInjectedText) ModelRawLineChanged {
         return ModelRawLineChanged{
             .lineNumber = lineNumber,
             .detail = detail,
@@ -209,8 +209,8 @@ pub const ModelRawLineChanged = struct {
     }
 
     pub fn deinit(self: *const ModelRawLineChanged) void {
-        if (self.owns_injected_text) {
-            if (self.injectedText) |injected| self.detail.allocator.free(injected);
+        if (self.injected_text_allocator) |alloc| {
+            if (self.injectedText) |injected| alloc.free(injected);
         }
         self.detail.deinit();
     }
@@ -240,11 +240,11 @@ pub const ModelRawLinesInserted = struct {
     // `toLineNumber` - `fromLineNumber` + 1 denotes the number of lines that were inserted
     toLineNumber: usize,
     // The text that was inserted
-    detail: ArrayList(ArrayList(u8)),
+    detail: ArrayList(String),
     // The injected texts for every inserted line.
     injectedTexts: ArrayList(?[]const LineInjectedText),
 
-    pub fn init(fromLineNumber: usize, toLineNumber: usize, detail: ArrayList(ArrayList(u8)), injectedTexts: ArrayList(?[]const LineInjectedText)) ModelRawLinesInserted {
+    pub fn init(fromLineNumber: usize, toLineNumber: usize, detail: ArrayList(String), injectedTexts: ArrayList(?[]const LineInjectedText)) ModelRawLinesInserted {
         return ModelRawLinesInserted{
             .fromLineNumber = fromLineNumber,
             .toLineNumber = toLineNumber,
@@ -254,7 +254,7 @@ pub const ModelRawLinesInserted = struct {
     }
 
     pub fn deinit(self: *const ModelRawLinesInserted) void {
-        for (self.detail.items) |*line| line.deinit();
+        for (self.detail.items) |line| line.deinit();
         self.detail.deinit();
         for (self.injectedTexts.items) |maybe_injected| {
             if (maybe_injected) |injected| self.injectedTexts.allocator.free(injected);

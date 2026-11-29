@@ -192,9 +192,11 @@ pub const MainThreadTextEditors = struct {
 fn modelRange(model: *TextModel, wire: [4]usize) Range {
     const start_line = std.math.clamp(wire[0], 1, model.getLineCount());
     const end_line = std.math.clamp(wire[2], 1, model.getLineCount());
-    const start_text = model.borrowLineContent(start_line) catch "";
-    const end_text = model.borrowLineContent(end_line) catch "";
-    return Range.init(start_line, position_converter.columnForUtf16Offset(start_text, wire[1]), end_line, position_converter.columnForUtf16Offset(end_text, wire[3]));
+    const start_text = model.getLineContent(start_line) catch @import("../../../base/common/strings.zig").String.Empty;
+    defer start_text.deinit();
+    const end_text = model.getLineContent(end_line) catch @import("../../../base/common/strings.zig").String.Empty;
+    defer end_text.deinit();
+    return Range.init(start_line, position_converter.columnForUtf16Offset(start_text.items, wire[1]), end_line, position_converter.columnForUtf16Offset(end_text.items, wire[3]));
 }
 
 fn stringArg(args: []const rpc.Arg, index: usize) ?[]const u8 {

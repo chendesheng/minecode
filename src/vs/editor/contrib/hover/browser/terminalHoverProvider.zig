@@ -56,13 +56,15 @@ pub const TuiHoverProvider = struct {
     }
 
     fn utf16Column(model: *TextModel, position: Position) usize {
-        const line = model.borrowLineContent(position.lineNumber) catch return position.column;
-        return position_converter.utf16OffsetForColumn(line, position.column);
+        const line = model.getLineContent(position.lineNumber) catch return position.column;
+        defer line.deinit();
+        return position_converter.utf16OffsetForColumn(line.items, position.column);
     }
 
     fn modelColumn(model: *TextModel, line: usize, column: usize) usize {
-        const content = model.borrowLineContent(line) catch return column;
-        return position_converter.columnForUtf16Offset(content, column);
+        const content = model.getLineContent(line) catch return column;
+        defer content.deinit();
+        return position_converter.columnForUtf16Offset(content.items, column);
     }
 
     fn jsonResult(allocator: Allocator, model: *TextModel, position: Position, result: json_language.Hover) !?Hover {

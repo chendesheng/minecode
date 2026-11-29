@@ -47,8 +47,8 @@ test "EditStack: issue #118041: unicode character undo bug" {
     try std.testing.expectEqual(EOL.LF, actual.beforeEOL);
     try std.testing.expectEqual(EOL.LF, actual.afterEOL);
     try std.testing.expectEqual(@as(usize, 1), actual.changes.items.len);
-    try std.testing.expectEqualStrings("\u{feff}", actual.changes.items[0].oldText.items());
-    try std.testing.expectEqualStrings("", actual.changes.items[0].newText.items());
+    try std.testing.expectEqualStrings("\u{feff}", actual.changes.items[0].oldText.items);
+    try std.testing.expectEqualStrings("", actual.changes.items[0].newText.items);
 
     const before = actual.beforeCursorState.?;
     try std.testing.expectEqual(@as(usize, 1), before.len);

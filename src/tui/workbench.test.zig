@@ -1,4 +1,10 @@
 // Terminal workbench integration tests, driven through the host and service APIs.
+fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
+    const content = try model.getLineContent(line);
+    defer content.deinit();
+    try std.testing.expectEqualStrings(expected, content.items);
+}
+
 const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("workbench.zig").TerminalWorkbench, @import("./editorView.zig").View.createHandle);
 const terminal_workbench = @import("workbench.zig");
 const renderFrame = terminal_workbench.renderFrame;
@@ -8505,8 +8511,8 @@ test "Workbench: git scm integration stages selected inner changes through the d
     const working = (try cli.readRef(root, "a.txt", .working)).?;
     defer allocator.free(working);
     try std.testing.expectEqualStrings(modified, working);
-    try std.testing.expectEqualStrings("abc new def stale", try widget.originalModel().borrowLineContent(2));
-    try std.testing.expectEqualStrings("abc new def fresh", try widget.modifiedModel().borrowLineContent(2));
+    try expectLine(widget.originalModel(), 2, "abc new def stale");
+    try expectLine(widget.modifiedModel(), 2, "abc new def fresh");
 
     // The selected toolbar disappears when the cursor collapses. Stage the
     // separate last hunk using the hunk toolbar, without staging 'fresh'.
@@ -8539,7 +8545,7 @@ test "Workbench: git scm integration stages selected inner changes through the d
     try std.testing.expect(try tab.handleDiffMouse(&click));
     click.kind = .up;
     try std.testing.expect(try tab.handleDiffMouse(&click));
-    try std.testing.expectEqualStrings("abc new def stale", try widget.modifiedModel().borrowLineContent(2));
+    try expectLine(widget.modifiedModel(), 2, "abc new def stale");
     const after_revert_disk = (try cli.readRef(root, "a.txt", .working)).?;
     defer allocator.free(after_revert_disk);
     try std.testing.expectEqualStrings(modified, after_revert_disk);
@@ -8553,7 +8559,7 @@ test "Workbench: git scm integration stages selected inner changes through the d
         time_compat.sleepMillis(std.testing.io, 1);
     }
     try std.testing.expect(widget.view_model.is_diff_up_to_date);
-    try std.testing.expectEqualStrings("abc new def fresh", try widget.modifiedModel().borrowLineContent(2));
+    try expectLine(widget.modifiedModel(), 2, "abc new def fresh");
     const other_path = try seedFile(allocator, io, &tmp, "other.txt", "unrelated");
     defer allocator.free(other_path);
     try workbench.editors.openSnapshotDiff(workbench.view_factory, io, null, other_path, "unrelated", "UNRELATED", "old", "new");
@@ -8568,8 +8574,8 @@ test "Workbench: git scm integration stages selected inner changes through the d
         .modifiedEncoding = "utf8",
     };
     try std.testing.expect(try workbench.commands.platform.executeWithArgument("diffEditor.revert", command_argument.from(gutter.DiffEditorSelectionHunkToolbarContext, &captured)));
-    try std.testing.expectEqualStrings("abc new def stale", try widget.modifiedModel().borrowLineContent(2));
-    try std.testing.expectEqualStrings("UNRELATED", try other.modifiedModel().borrowLineContent(1));
+    try expectLine(widget.modifiedModel(), 2, "abc new def stale");
+    try expectLine(other.modifiedModel(), 1, "UNRELATED");
     try std.testing.expectEqual(other, workbench.activeTab().?.diff.?.widget);
 }
 
@@ -8982,12 +8988,12 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try widget.modified_editor.insertText("x");
     try std.testing.expect(tab.input.isDirty());
     try std.testing.expect(working_input.editor.isDirty());
-    try std.testing.expectEqualStrings("xone", try working_input.editor.model.borrowLineContent(1));
+    try expectLine(working_input.editor.model, 1, "xone");
     try widget.modified_editor.undo();
     try std.testing.expect(!tab.input.isDirty());
     try std.testing.expect(!working_input.editor.isDirty());
     _ = try tab.input.save(0);
-    try std.testing.expectEqualStrings("one", try working_input.editor.model.borrowLineContent(1));
+    try expectLine(working_input.editor.model, 1, "one");
 
     // Staged and untracked diffs open with distinct titles/keys.
     try workbench.openDiff(staged_path, .head, .index);
@@ -10546,7 +10552,9 @@ test "Diff editor commands: CodeLens action uses the active provider context and
         pending: ?struct { value: languages.CodeLens, callback: languages.CodeLensResolveCallback } = null,
         fn provide(context: *anyopaque, arena: Allocator, model: *TextModel, _: CancellationToken) !?languages.CodeLensList {
             const self: *@This() = @ptrCast(@alignCast(context));
-            return .{ .lenses = try arena.dupe(languages.CodeLens, &.{.{ .range = Range.init(1, 1, 1, 1), .command = if (self.refresh and std.mem.eql(u8, try model.borrowLineContent(1), "new")) null else .{ .id = "test.runLens", .title = "Run lens" } }}) };
+            const line1 = try model.getLineContent(1);
+            defer line1.deinit();
+            return .{ .lenses = try arena.dupe(languages.CodeLens, &.{.{ .range = Range.init(1, 1, 1, 1), .command = if (self.refresh and std.mem.eql(u8, line1.items, "new")) null else .{ .id = "test.runLens", .title = "Run lens" } }}) };
         }
         fn requestResolve(context: *anyopaque, _: Allocator, _: *TextModel, symbol: languages.CodeLens, callback: languages.CodeLensResolveCallback) !?@import("../vs/base/common/lifecycle.zig").IDisposable {
             const self: *@This() = @ptrCast(@alignCast(context));
@@ -10767,7 +10775,7 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 1000);
     const session = pane.session.?;
     try std.testing.expect(session.provider.ready and session.tree_view != null);
-    try std.testing.expectEqualStrings("old", try original.borrowLineContent(1));
+    try expectLine(original, 1, "old");
     try std.testing.expectEqual(@as(usize, 1), session.operations.checked.checked_count);
     // The pane's tree opens the registered transient multi-diff input.
     try std.testing.expect(try terminal_workbench.handlePanelKey(wb, &.{ .key = .enter }));
@@ -10778,17 +10786,17 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     const resources = try session.provider.resources(a);
     defer a.free(resources);
     const preview_model = wb.model_service_api.getModel(resources[0].modified.?).?.textEditorModel;
-    try std.testing.expectEqualStrings("oad", try preview_model.borrowLineContent(1));
+    try expectLine(preview_model, 1, "oad");
     session.operations.checked.updateChecked(0, true);
     session.operations.checked.updateChecked(1, false);
     for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 1000);
-    try std.testing.expectEqualStrings("bld", try preview_model.borrowLineContent(1));
-    try std.testing.expectEqualStrings("old", try original.borrowLineContent(1));
+    try expectLine(preview_model, 1, "bld");
+    try expectLine(original, 1, "old");
     try wb.commands.execute("refactorPreview.apply");
     for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 1000);
     try std.testing.expect(probe.failure == null and probe.result.?.is_applied);
     try std.testing.expectEqual(@as(usize, 1), probe.result.?.edit_count);
-    try std.testing.expectEqualStrings("bld", try original.borrowLineContent(1));
+    try expectLine(original, 1, "bld");
     try std.testing.expect(!pane.hasInput());
     try std.testing.expectEqual(initial_panel, wb.geometry().panelShown());
     try std.testing.expect(wb.activeTab().?.multi_diff == null);
@@ -10962,17 +10970,17 @@ test "Diff editor commands: workspace text and file edit groups share real model
     if (probe.failure) |err| return err;
     try std.testing.expect(probe.result.?.is_applied);
     try std.testing.expectEqual(@as(usize, 3), probe.result.?.edit_count);
-    try std.testing.expectEqualStrings("new", try model.borrowLineContent(1));
+    try expectLine(model, 1, "new");
     const bytes = try wb.file_service_api.readFile(a, moved);
     defer a.free(bytes);
     try std.testing.expectEqualStrings("created", bytes);
     try std.testing.expectError(error.FileNotFound, wb.file_service_api.stat(created));
     try model.undo();
-    try std.testing.expectEqualStrings("old", try model.borrowLineContent(1));
+    try expectLine(model, 1, "old");
     try std.testing.expectError(error.FileNotFound, wb.file_service_api.stat(created));
     try std.testing.expectError(error.FileNotFound, wb.file_service_api.stat(moved));
     try model.redo();
-    try std.testing.expectEqualStrings("new", try model.borrowLineContent(1));
+    try expectLine(model, 1, "new");
     const redone = try wb.file_service_api.readFile(a, moved);
     defer a.free(redone);
     try std.testing.expectEqualStrings("created", redone);
@@ -11026,14 +11034,14 @@ test "Diff editor commands: multi-resource text edit installs one labeled worksp
     try std.testing.expect(entry.* == .multiModel);
     try std.testing.expectEqual(entry, (try service.getLastElement(right.uri())).?);
     try std.testing.expectEqualStrings("Refactor Both", entry.label());
-    try std.testing.expectEqualStrings("replaced first", try left.borrowLineContent(1));
-    try std.testing.expectEqualStrings("replaced second", try right.borrowLineContent(1));
+    try expectLine(left, 1, "replaced first");
+    try expectLine(right, 1, "replaced second");
     try left.undo();
-    try std.testing.expectEqualStrings("first", try left.borrowLineContent(1));
-    try std.testing.expectEqualStrings("second", try right.borrowLineContent(1));
+    try expectLine(left, 1, "first");
+    try expectLine(right, 1, "second");
     try right.redo();
-    try std.testing.expectEqualStrings("replaced first", try left.borrowLineContent(1));
-    try std.testing.expectEqualStrings("replaced second", try right.borrowLineContent(1));
+    try expectLine(left, 1, "replaced first");
+    try expectLine(right, 1, "replaced second");
 }
 
 test "Diff editor commands: workspace undo and redo asynchronously reopen a closed affected model" {
@@ -11095,7 +11103,7 @@ test "Diff editor commands: workspace undo and redo asynchronously reopen a clos
     const undo_service = first.model.getUndoRedoService();
     try first.undo();
     try std.testing.expectEqual(@as(usize, 1), undo_service.pending_workspace_preparations.count());
-    try std.testing.expectEqualStrings("new first", try first.model.borrowLineContent(1));
+    try expectLine(first.model, 1, "new first");
     // Grow the resource stack map while preparation is pending; the
     // continuation must relookup stack keys instead of retaining map pointers.
     const unrelated = try arena.allocator().alloc(std.Uri, 128);
@@ -11116,12 +11124,12 @@ test "Diff editor commands: workspace undo and redo asynchronously reopen a clos
         time_compat.sleepMillis(std.testing.io, 1);
     }
     try std.testing.expectEqual(@as(usize, 0), undo_service.pending_workspace_preparations.count());
-    try std.testing.expectEqualStrings("first", try first.model.borrowLineContent(1));
+    try expectLine(first.model, 1, "first");
     try std.testing.expectEqual(Selection.init(1, 3, 1, 3), first.modelSelection());
     {
         var reopened = try wb.text_model_api.acquireModelReference(second_uri);
         defer reopened.dispose();
-        try std.testing.expectEqualStrings("second", try reopened.object.textEditorModel.borrowLineContent(1));
+        try expectLine(reopened.object.textEditorModel, 1, "second");
         // Save the unmounted undo result, allowing the resolver to release
         // that working copy again before the reverse operation.
         try models.TextModelResolverService.documentOf(reopened).save();
@@ -11139,11 +11147,11 @@ test "Diff editor commands: workspace undo and redo asynchronously reopen a clos
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         time_compat.sleepMillis(std.testing.io, 1);
     }
-    try std.testing.expectEqualStrings("new first", try first.model.borrowLineContent(1));
+    try expectLine(first.model, 1, "new first");
     {
         var reopened = try wb.text_model_api.acquireModelReference(second_uri);
         defer reopened.dispose();
-        try std.testing.expectEqualStrings("new second", try reopened.object.textEditorModel.borrowLineContent(1));
+        try expectLine(reopened.object.textEditorModel, 1, "new second");
         try models.TextModelResolverService.documentOf(reopened).save();
     }
     for (0..5000) |_| {
@@ -11163,7 +11171,7 @@ test "Diff editor commands: workspace undo and redo asynchronously reopen a clos
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         time_compat.sleepMillis(std.testing.io, 1);
     }
-    try std.testing.expectEqualStrings("new first", try first.model.borrowLineContent(1));
+    try expectLine(first.model, 1, "new first");
     try std.testing.expect(wb.model_service_api.getModel(second_uri) == null);
 
     // If the closed resource can no longer be resolved, upstream splits the
@@ -11176,7 +11184,7 @@ test "Diff editor commands: workspace undo and redo asynchronously reopen a clos
         time_compat.sleepMillis(std.testing.io, 1);
     }
     try std.testing.expectEqual(@as(usize, 0), undo_service.pending_workspace_preparations.count());
-    try std.testing.expectEqualStrings("first", try first.model.borrowLineContent(1));
+    try expectLine(first.model, 1, "first");
     try std.testing.expect(wb.model_service_api.getModel(second_uri) == null);
 }
 
@@ -11239,10 +11247,10 @@ test "Diff editor commands: active workspace snippet edits preserve tabstops and
     }
     if (probe.failure) |err| return err;
     try std.testing.expect(probe.result.?.is_applied);
-    try std.testing.expectEqualStrings("name value", try first.borrowLineContent(1));
-    try std.testing.expectEqualStrings("$price", try first.borrowLineContent(2));
-    try std.testing.expectEqualStrings("inactive", try second.borrowLineContent(1));
-    try std.testing.expectEqualStrings("original", try widget.original_editor.model.borrowLineContent(1));
+    try expectLine(first, 1, "name value");
+    try expectLine(first, 2, "$price");
+    try expectLine(second, 1, "inactive");
+    try expectLine(widget.original_editor.model, 1, "original");
     try std.testing.expect(editor.snippet_state.in_snippet_mode);
     try std.testing.expectEqual(Selection.init(1, 1, 1, 5), editor.modelSelection());
     try std.testing.expect(wb.context_keys.?.interface().getContextKeyValue("inSnippetMode").boolean);
@@ -11259,13 +11267,13 @@ test "Diff editor commands: active workspace snippet edits preserve tabstops and
     try std.testing.expectEqualStrings("Snippet refactor", entry.label());
     try first.undo();
     try std.testing.expect(!editor.snippet_state.in_snippet_mode);
-    try std.testing.expectEqualStrings("working", try first.borrowLineContent(1));
-    try std.testing.expectEqualStrings("plain", try first.borrowLineContent(2));
-    try std.testing.expectEqualStrings("second", try second.borrowLineContent(1));
+    try expectLine(first, 1, "working");
+    try expectLine(first, 2, "plain");
+    try expectLine(second, 1, "second");
     try second.redo();
-    try std.testing.expectEqualStrings("name value", try first.borrowLineContent(1));
-    try std.testing.expectEqualStrings("$price", try first.borrowLineContent(2));
-    try std.testing.expectEqualStrings("inactive", try second.borrowLineContent(1));
+    try expectLine(first, 1, "name value");
+    try expectLine(first, 2, "$price");
+    try expectLine(second, 1, "inactive");
 }
 
 test "Diff editor commands: refactor auto-save saves only affected mounted and unmounted working copies" {
@@ -11392,7 +11400,7 @@ test "Diff editor commands: renaming a dirty file preserves contents and view st
     try std.testing.expect(probe.result.?.is_applied);
     const moved = wb.activeTab().?.editor;
     try std.testing.expectEqualStrings(target_path, moved.path);
-    try std.testing.expectEqualStrings("second!", try moved.model.borrowLineContent(2));
+    try expectLine(moved.model, 2, "second!");
     try std.testing.expect(moved.isDirty());
     try std.testing.expectEqual(@as(usize, 2), moved.modelCursorPosition().lineNumber);
     try std.testing.expectEqual(@as(usize, 3), moved.modelCursorPosition().column);
@@ -11410,7 +11418,7 @@ test "Diff editor commands: renaming a dirty file preserves contents and view st
     const restored = wb.activeTab().?.editor;
     try std.testing.expectEqualStrings(absolute, restored.path);
     try std.testing.expect(restored.isDirty());
-    try std.testing.expectEqualStrings("second!", try restored.model.borrowLineContent(2));
+    try expectLine(restored.model, 2, "second!");
     try std.testing.expectError(error.FileNotFound, wb.file_service_api.stat(target));
 }
 
@@ -11868,7 +11876,7 @@ test "Workbench: git scm integration peek actions stage and revert only the sele
     };
     try Harness.wait(workbench, entry, primary, 2);
     const retained_original = entry.model.getDiffEditorModel(primary).?.original_document;
-    try std.testing.expectEqualStrings("two", try retained_original.model.borrowLineContent(2));
+    try expectLine(retained_original.model, 2, "two");
     var frame: std.Io.Writer.Allocating = .init(a);
     defer frame.deinit();
     try renderFrame(workbench, &frame.writer);
@@ -11892,7 +11900,7 @@ test "Workbench: git scm integration peek actions stage and revert only the sele
     try std.testing.expectEqual(@as(usize, 2), entry.model.quick_diffs.len);
     try std.testing.expectEqual(.secondary, entry.model.quick_diffs[1].kind);
     try std.testing.expectEqual(retained_original, entry.model.getDiffEditorModel(primary).?.original_document);
-    try std.testing.expectEqualStrings("TWO", try retained_original.model.borrowLineContent(2));
+    try expectLine(retained_original.model, 2, "TWO");
     try std.testing.expect(!retained_original.isDirty());
     try controller.navigate(true, 6);
     try std.testing.expectEqualStrings(primary, controller.widget.?.provider_id);
@@ -12083,14 +12091,14 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
             try std.testing.expect(item.documentDiffItem.modified != null);
         } else if (item.documentDiffItem.original == null) {
             added = true;
-            try std.testing.expectEqualStrings("added", try item.modified.model.borrowLineContent(1));
+            try expectLine(item.modified.model, 1, "added");
         } else if (item.documentDiffItem.modified == null) {
             deleted = true;
-            try std.testing.expectEqualStrings("deleted", try item.original.model.borrowLineContent(1));
+            try expectLine(item.original.model, 1, "deleted");
         } else {
             changed = true;
-            try std.testing.expectEqualStrings("old", try item.original.model.borrowLineContent(1));
-            try std.testing.expectEqualStrings("new", try item.modified.model.borrowLineContent(1));
+            try expectLine(item.original.model, 1, "old");
+            try expectLine(item.modified.model, 1, "new");
             var resource_arena = std.heap.ArenaAllocator.init(allocator);
             defer resource_arena.deinit();
             try std.testing.expect(!std.mem.eql(u8, try std_uri.query(item.original.model.uri(), resource_arena.allocator()), try std_uri.query(item.modified.model.uri(), resource_arena.allocator())));
@@ -12371,8 +12379,8 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     const surviving = multi.input.entries[1].item;
     const b_document = surviving.modified.?.textModel.?;
     try std.testing.expectEqualStrings("b.txt", std.fs.path.basename(b_document.path));
-    try std.testing.expectEqualStrings("b new", try b_document.model.borrowLineContent(1));
-    try std.testing.expectEqualStrings("b old", try surviving.original.?.textModel.?.model.borrowLineContent(1));
+    try expectLine(b_document.model, 1, "b new");
+    try expectLine(surviving.original.?.textModel.?.model, 1, "b old");
     try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "a.txt" }));
     wb.refreshGitStatus();
     for (0..6000) |_| {
@@ -12397,8 +12405,8 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     const staged = (wb.activeTab() orelse return error.TestExpectedMultiDiffTab).multi_diff orelse return error.TestExpectedMultiDiffTab;
     try std.testing.expect(staged != multi);
     try std.testing.expectEqual(@as(usize, 1), staged.input.entries.len);
-    try std.testing.expectEqualStrings("a old", try staged.input.entries[0].item.original.?.textModel.?.model.borrowLineContent(1));
-    try std.testing.expectEqualStrings("a new", try staged.input.entries[0].item.modified.?.textModel.?.model.borrowLineContent(1));
+    try expectLine(staged.input.entries[0].item.original.?.textModel.?.model, 1, "a old");
+    try expectLine(staged.input.entries[0].item.modified.?.textModel.?.model, 1, "a new");
     try std.testing.expect(staged.input.entries[0].item.options.read_only);
 }
 
@@ -12491,7 +12499,7 @@ test "Workbench: serialize and restore multiple diff resources after the SCM pro
     try std.testing.expectEqual(@as(usize, 2), vm.items.len);
     try std.testing.expect(vm.items[0].collapsed);
     try std.testing.expectEqual(vm.items[1], vm.activeDiffItem.?);
-    try std.testing.expectEqualStrings("restored new B", try vm.items[1].modified.model.borrowLineContent(1));
+    try expectLine(vm.items[1].modified.model, 1, "restored new B");
     const control = multi.widget.activeControl() orelse return error.TestExpectedMultiDiffControl;
     const selections = try control.modified_editor.getSelections();
     defer allocator.free(selections);
@@ -12556,8 +12564,8 @@ test "Workbench: serialize and restore multiple explicit file resources without 
     try std.testing.expectEqual(@as(usize, 2), vm.items.len);
     try std.testing.expectEqualStrings("Explicit files (3 files)", multi.input.base.getName());
     try std.testing.expectEqual(old_document, vm.items[0].original);
-    try std.testing.expectEqualStrings("unsaved left content", try vm.items[0].original.model.borrowLineContent(1));
-    try std.testing.expectEqualStrings("right content", try vm.items[0].modified.model.borrowLineContent(1));
+    try expectLine(vm.items[0].original.model, 1, "unsaved left content");
+    try expectLine(vm.items[0].modified.model, 1, "right content");
     try std.testing.expectEqual(encoding_mod.Encoding.utf16le_with_bom, vm.items[0].modified.encoding);
     try std.testing.expect(vm.items[1].isBinary());
     try std.testing.expect(multi.input.last_resolution_failure != null);
@@ -12788,7 +12796,9 @@ test "Workbench: serialize and restore multiple diff layout debug log follows th
     const log = wb.activeTab().?.text_resource_input orelse return error.TestExpectedLayoutDebugInput;
     try std.testing.expectEqualStrings("inmemory", log.document.model.uri().scheme);
     try std.testing.expect(wb.activeTab().?.editor.isReadOnly());
-    const initial = try std.json.parseFromSlice(std.json.Value, a, try log.document.model.borrowLineContent(1), .{});
+    const log_line = try log.document.model.getLineContent(1);
+    defer log_line.deinit();
+    const initial = try std.json.parseFromSlice(std.json.Value, a, log_line.items, .{});
     defer initial.deinit();
     const state = initial.value.object.get("set").?.object;
     try std.testing.expect(state.contains("scrollDimensions"));
@@ -12860,7 +12870,7 @@ test "Workbench: git scm integration shares canonical virtual diff models across
     try std.testing.expect(wb.activeTab().?.diff == null);
     for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
     try std.testing.expectEqual(@as(usize, 0), count);
-    try std.testing.expectEqualStrings("old", try model.borrowLineContent(1));
+    try expectLine(model, 1, "old");
     reference.dispose();
     for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
     try std.testing.expectEqual(@as(usize, 1), count);
@@ -12913,9 +12923,9 @@ test "Workbench: git scm integration resolves a Git revision and an outside work
     const multi = wb.activeTab().?.multi_diff.?;
     const vm = multi.widget.getViewModel().?;
     try std.testing.expectEqual(@as(usize, 1), vm.items.len);
-    try std.testing.expectEqualStrings("revision", try vm.items[0].original.model.borrowLineContent(1));
+    try expectLine(vm.items[0].original.model, 1, "revision");
     try std.testing.expectEqual(working, vm.items[0].modified);
-    try std.testing.expectEqualStrings("unsaved outside", try vm.items[0].modified.model.borrowLineContent(1));
+    try expectLine(vm.items[0].modified.model, 1, "unsaved outside");
 
     // A Git file-system provider change is independent of the explicit
     // multi-diff source. Its debounce and focus barrier both precede any
@@ -12927,23 +12937,25 @@ test "Workbench: git scm integration resolves a Git revision and an outside work
     try std.testing.expect(try runGitTest(a, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "second" }));
     wb.refreshGitStatus();
     const deadline = wb.git_file_provider.change_deadline.at orelse return error.MissingProviderDeadline;
-    try std.testing.expectEqualStrings("revision", try original.model.borrowLineContent(1));
+    try expectLine(original.model, 1, "revision");
     for (0..1000) |_| {
         if (wb.git_file_provider.change_deadline.at == null) break;
         _ = wb.window_events.dispatch(deadline);
     }
     try std.testing.expect(wb.git_file_provider.waiting_for_focus);
-    try std.testing.expectEqualStrings("revision", try original.model.borrowLineContent(1));
+    try expectLine(original.model, 1, "revision");
     try wb.host_service.setFocus(true);
     for (0..6000) |_| {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-        if (std.mem.eql(u8, "new revision", try original.model.borrowLineContent(1))) break;
+        const line1 = try original.model.getLineContent(1);
+        defer line1.deinit();
+        if (std.mem.eql(u8, "new revision", line1.items)) break;
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
     try std.testing.expectEqual(original, vm.items[0].original);
-    try std.testing.expectEqualStrings("new revision", try original.model.borrowLineContent(1));
+    try expectLine(original.model, 1, "new revision");
     try std.testing.expect(!original.isDirty());
-    try std.testing.expectEqualStrings("unsaved outside", try working.model.borrowLineContent(1));
+    try expectLine(working.model, 1, "unsaved outside");
 }
 
 test "Workbench: git scm integration URI models distinguish missing and binary resources and decode original buffers" {
@@ -13031,8 +13043,8 @@ test "Workbench: git scm integration URI models distinguish missing and binary r
                 defer reference.dispose();
                 try std.testing.expect(reference.object.isReadonly());
                 try std.testing.expectEqual(.utf16le_with_bom, model_resolver.documentOf(reference).encoding);
-                try std.testing.expectEqualStrings("A", try reference.object.textEditorModel.borrowLineContent(1));
-                try std.testing.expectEqualStrings("B", try reference.object.textEditorModel.borrowLineContent(2));
+                try expectLine(reference.object.textEditorModel, 1, "A");
+                try expectLine(reference.object.textEditorModel, 2, "B");
             },
             1, 2 => switch (outcome) {
                 .resolved => |value| {
@@ -13094,8 +13106,8 @@ test "Workbench: git scm integration URI models distinguish missing and binary r
     const diff = tab.diff orelse return error.TestExpectedDiff;
     try std.testing.expectEqual(.utf16le_with_bom, diff.widget.original_editor.getEncoding());
     try std.testing.expectEqual(.utf16le_with_bom, diff.widget.modified_editor.getEncoding());
-    try std.testing.expectEqualStrings("B", try diff.widget.original_editor.model.borrowLineContent(2));
-    try std.testing.expectEqualStrings("C", try diff.widget.modified_editor.model.borrowLineContent(2));
+    try expectLine(diff.widget.original_editor.model, 2, "B");
+    try expectLine(diff.widget.modified_editor.model, 2, "C");
     try std.testing.expect(!diff.widget.modified_editor.isReadOnly());
 }
 
@@ -13153,8 +13165,8 @@ test "Workbench: git scm integration deletion conflicts compare the base and sur
         const diff = tab.diff orelse return error.TestExpectedDiff;
         try std.testing.expect(diff.widget.original_editor.isReadOnly());
         try std.testing.expect(diff.widget.modified_editor.isReadOnly());
-        try std.testing.expectEqualStrings("base", try diff.widget.original_editor.model.borrowLineContent(1));
-        try std.testing.expectEqualStrings(expected, try diff.widget.modified_editor.model.borrowLineContent(1));
+        try expectLine(diff.widget.original_editor.model, 1, "base");
+        try expectLine(diff.widget.modified_editor.model, 1, expected);
         const original_params = try git_uri.fromGitUri(arena.allocator(), diff.widget.original_editor.model.uri());
         const modified_params = try git_uri.fromGitUri(arena.allocator(), diff.widget.modified_editor.model.uri());
         try std.testing.expectEqualStrings("~1", original_params.ref);
@@ -13252,7 +13264,7 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
             std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
         }
         const tab = wb.activeTab() orelse return error.TestExpectedRevision;
-        try std.testing.expectEqualStrings("second base", try tab.editor.model.borrowLineContent(1));
+        try expectLine(tab.editor.model, 1, "second base");
         try std.testing.expectEqual(@as(usize, 2), wb.git_model.repositories().len);
         try std.testing.expectEqual(@as(usize, 2), wb.scm.service_api.?.repositoryCount());
         const second_provider = wb.git_model.getRepository(paths[1]) orelse return error.TestExpectedRepository;
@@ -13282,8 +13294,8 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         }
         const multi = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiff;
         const entry = multi.widget.getViewModel().?.items[0];
-        try std.testing.expectEqualStrings("second base", try entry.original.model.borrowLineContent(1));
-        try std.testing.expectEqualStrings("second working", try entry.modified.model.borrowLineContent(1));
+        try expectLine(entry.original.model, 1, "second base");
+        try expectLine(entry.modified.model, 1, "second working");
 
         // The active repository follows the latest real file editor or SCM
         // focus event. Virtual diff inputs do not discard the last selection.
@@ -13460,7 +13472,7 @@ test "Workbench: git scm integration excludes unchanged submodule trees and disc
                 if (wb.editor_opening.pending_resource_open == null) break;
                 std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
             }
-            try std.testing.expectEqualStrings("child base", try wb.activeTab().?.editor.model.borrowLineContent(1));
+            try expectLine(wb.activeTab().?.editor.model, 1, "child base");
         } else try std.testing.expect(wb.git_model.repository_scan_task.at == null);
     }
 }
@@ -14402,7 +14414,7 @@ test "Workbench: JSON completion and formatting use the window dispatcher" {
     const editor = wb.activeTab().?.editor;
     try editor.formatDocument();
     try std.testing.expect(editor.pending_format != null);
-    try std.testing.expectEqualStrings("{\"a\":1}", try editor.model.borrowLineContent(1));
+    try expectLine(editor.model, 1, "{\"a\":1}");
     const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
     while (editor.pending_format != null and time_compat.milliTimestamp(std.testing.io) < deadline) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -14511,7 +14523,7 @@ test "Workbench: inlay decorations paint and hit-test injected text without chan
         const empty = model.deltaDecorations(ids, &.{}, 0) catch &.{};
         a.free(empty);
     }
-    try std.testing.expectEqualStrings("abc", try model.borrowLineContent(1));
+    try expectLine(model, 1, "abc");
     const data = try editor.viewLineData(1);
     try std.testing.expectEqualStrings("a HintQbc", data.content);
     const injection = (try editor.injectedTextAtViewPoint(1, 4)).?;
@@ -14529,7 +14541,7 @@ test "Workbench: inlay decorations paint and hit-test injected text without chan
     try std.testing.expect(found);
     try editor.setCursorPosition(P.init(1, 3));
     try editor.insertText("!");
-    try std.testing.expectEqualStrings("ab!c", try model.borrowLineContent(1));
+    try expectLine(model, 1, "ab!c");
 }
 
 test "Workbench: wrapping inlay hints retire inserted and deleted view line DOM and boxes before layout" {
@@ -14587,7 +14599,7 @@ test "Workbench: wrapping inlay hints retire inserted and deleted view line DOM 
     try std.testing.expect(tree.find(removed) == null);
     tree.markFullRebuild();
     try renderFrame(wb, &output.writer);
-    try std.testing.expectEqualStrings("line 1", try model.borrowLineContent(2));
+    try expectLine(model, 2, "line 1");
 }
 
 test "Workbench: Restart Extensions applies active removal without closing editors" {

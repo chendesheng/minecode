@@ -54,8 +54,9 @@ pub const LightBulbWidget = struct {
     }
 
     fn emptyOrIndented(text_model: *TextModel, line: usize) bool {
-        const contents = text_model.borrowLineContent(line) catch return false;
-        return contents.len <= 1 or std.ascii.isWhitespace(contents[0]);
+        const contents = text_model.getLineContent(line) catch return false;
+        defer contents.deinit();
+        return contents.items.len <= 1 or std.ascii.isWhitespace(contents.items[0]);
     }
 
     fn hasGlyphDecoration(text_model: *TextModel, line: usize) bool {
@@ -76,9 +77,10 @@ pub const LightBulbWidget = struct {
         if (self.only_with_empty_selection and !self.view.editor.modelSelection().isEmpty()) return;
         const editor = self.view.editor;
         const text_model = editor.getModel() orelse return;
-        const line = text_model.borrowLineContent(at.lineNumber) catch return;
+        const line = text_model.getLineContent(at.lineNumber) catch return;
+        defer line.deinit();
         var indent: usize = 0;
-        for (line) |c| {
+        for (line.items) |c| {
             if (c == ' ') indent += 1 else if (c == '\t') indent += editor.tabSize() - indent % editor.tabSize() else break;
         }
         var effective = at.lineNumber;
@@ -106,8 +108,9 @@ pub const LightBulbWidget = struct {
             } else if (!last and editor.isModelLineVisible(at.lineNumber + 1)) {
                 effective += 1;
             } else if (at.column <= 2) return;
-            const contents = text_model.borrowLineContent(effective) catch return;
-            if (contents.len > 0 and !std.ascii.isWhitespace(contents[0]) and std.mem.trim(u8, contents[1..], " \t\r\n").len == 0) column = 2;
+            const contents = text_model.getLineContent(effective) catch return;
+            defer contents.deinit();
+            if (contents.items.len > 0 and !std.ascii.isWhitespace(contents.items[0]) and std.mem.trim(u8, contents.items[1..], " \t\r\n").len == 0) column = 2;
         }
         self.info = info;
         if (gutter) {

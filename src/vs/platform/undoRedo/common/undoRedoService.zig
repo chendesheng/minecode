@@ -297,7 +297,7 @@ const WorkspaceStackElement = struct {
 
     fn stableResource(self: *const WorkspaceStackElement, strResource: []const u8) ?struct { key: []const u8, label: []const u8 } {
         for (self.strResources.items, self.resourceLabels.items) |str, label| {
-            if (std.mem.eql(u8, str.items(), strResource)) return .{ .key = str.items(), .label = label };
+            if (std.mem.eql(u8, str.items, strResource)) return .{ .key = str.items, .label = label };
         }
         return null;
     }
@@ -401,7 +401,7 @@ const ResourceEditStack = struct {
         for (self._past.items) |*element| {
             switch (element.*) {
                 .workspaceStackElement => |workspaceStackElement| {
-                    try workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items(), RemovedResourceReason.ExternalRemoval);
+                    try workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items, RemovedResourceReason.ExternalRemoval);
                 },
                 .resourceStackElement => {},
             }
@@ -409,7 +409,7 @@ const ResourceEditStack = struct {
         for (self._future.items) |*element| {
             switch (element.*) {
                 .workspaceStackElement => |workspaceStackElement| {
-                    try workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items(), RemovedResourceReason.ExternalRemoval);
+                    try workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items, RemovedResourceReason.ExternalRemoval);
                 },
                 .resourceStackElement => {},
             }
@@ -421,7 +421,7 @@ const ResourceEditStack = struct {
         var result = ArrayList(u8).init(self.getAllocator());
         defer result.deinit();
         try result.appendSlice("* ");
-        try result.appendSlice(self.strResource.items());
+        try result.appendSlice(self.strResource.items);
         try result.appendSlice(":\n");
         for (self._past.items) |element| {
             try result.appendSlice("   * [UNDO] ");
@@ -460,7 +460,7 @@ const ResourceEditStack = struct {
     fn _setElementValidFlag(self: *ResourceEditStack, element: *StackElement, isValid: bool) void {
         switch (element.*) {
             .workspaceStackElement => |workspaceStackElement| {
-                workspaceStackElement.setValid(self.resourceLabel, self.strResource.items(), isValid) catch {};
+                workspaceStackElement.setValid(self.resourceLabel, self.strResource.items, isValid) catch {};
             },
             .resourceStackElement => |*resourceStackElement| {
                 resourceStackElement.setValid(isValid);
@@ -485,7 +485,7 @@ const ResourceEditStack = struct {
         try self._past.ensureUnusedCapacity(1);
         for (self._future.items) |*futureElement| {
             switch (futureElement.*) {
-                .workspaceStackElement => try futureElement.workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items(), RemovedResourceReason.NoParallelUniverses),
+                .workspaceStackElement => try futureElement.workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items, RemovedResourceReason.NoParallelUniverses),
                 .resourceStackElement => {},
             }
         }
@@ -527,7 +527,7 @@ const ResourceEditStack = struct {
             switch (element.*) {
                 .workspaceStackElement => |workspaceStackElement| {
                     if (!isOK) {
-                        workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items(), RemovedResourceReason.ExternalRemoval) catch {};
+                        workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items, RemovedResourceReason.ExternalRemoval) catch {};
                     }
                 },
                 .resourceStackElement => {},
@@ -547,7 +547,7 @@ const ResourceEditStack = struct {
             switch (element.*) {
                 .workspaceStackElement => |workspaceStackElement| {
                     if (!isOK) {
-                        workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items(), RemovedResourceReason.ExternalRemoval) catch {};
+                        workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items, RemovedResourceReason.ExternalRemoval) catch {};
                     }
                 },
                 .resourceStackElement => {},
@@ -629,7 +629,7 @@ const ResourceEditStack = struct {
         while (j > 0) {
             j -= 1;
             if (self._past.items[j].id() == toRemove.id) {
-                if (individualMap.fetchRemove(self.strResource.items())) |individual| {
+                if (individualMap.fetchRemove(self.strResource.items)) |individual| {
                     // gets replaced
                     self._past.items[j].deinit();
                     self._past.items[j] = .{ .resourceStackElement = individual.value };
@@ -649,7 +649,7 @@ const ResourceEditStack = struct {
         while (j > 0) {
             j -= 1;
             if (self._future.items[j].id() == toRemove.id) {
-                if (individualMap.fetchRemove(self.strResource.items())) |individual| {
+                if (individualMap.fetchRemove(self.strResource.items)) |individual| {
                     // gets replaced
                     self._future.items[j].deinit();
                     self._future.items[j] = .{ .resourceStackElement = individual.value };
@@ -821,12 +821,12 @@ pub const UndoRedoService = struct {
         }
         for (resources) |resource| {
             var strResource = try self.getUriComparisonKey(resource);
-            if (seen.contains(strResource.items())) {
+            if (seen.contains(strResource.items)) {
                 strResource.deinit();
                 continue;
             }
             errdefer strResource.deinit();
-            try seen.put(strResource.items(), {});
+            try seen.put(strResource.items, {});
             try resourceLabels.append(getResourceLabel(resource));
             try strResources.append(strResource);
         }
@@ -866,26 +866,26 @@ pub const UndoRedoService = struct {
         for (str_resources, 0..) |strResource, i| {
             const resourceLabel = resource_labels[i];
 
-            const res = try self._editStacks.getOrPut(strResource.items());
+            const res = try self._editStacks.getOrPut(strResource.items);
             if (!res.found_existing) {
-                const owned_bytes = allocator.dupe(u8, strResource.items()) catch |err| {
-                    _ = self._editStacks.remove(strResource.items());
+                const owned_bytes = allocator.dupe(u8, strResource.items) catch |err| {
+                    _ = self._editStacks.remove(strResource.items);
                     return err;
                 };
                 const label = allocator.dupe(u8, resourceLabel) catch |err| {
                     allocator.free(owned_bytes);
-                    _ = self._editStacks.remove(strResource.items());
+                    _ = self._editStacks.remove(strResource.items);
                     return err;
                 };
                 const owned = String.initOwned(ArrayList(u8).fromOwnedSlice(allocator, owned_bytes));
-                res.key_ptr.* = owned.items();
+                res.key_ptr.* = owned.items;
                 res.value_ptr.* = ResourceEditStack.init(label, owned, allocator);
                 res.value_ptr.owned_resource_label = label;
             }
             try res.value_ptr.preparePush();
         }
         for (str_resources) |strResource| {
-            const stack = self._editStacks.getPtr(strResource.items()).?;
+            const stack = self._editStacks.getPtr(strResource.items).?;
             stack.pushPrepared(element);
             if (element == .workspaceStackElement) element.workspaceStackElement.retain();
         }
@@ -894,8 +894,8 @@ pub const UndoRedoService = struct {
     pub fn getLastElement(self: *UndoRedoService, resource: Uri) !?*EditStackElement {
         var strResource = try self.getUriComparisonKey(resource);
         defer strResource.deinit();
-        if (self._editStacks.contains(strResource.items())) {
-            const editStack = self._editStacks.get(strResource.items()).?;
+        if (self._editStacks.contains(strResource.items)) {
+            const editStack = self._editStacks.get(strResource.items).?;
             if (editStack.hasFutureElements()) {
                 return null;
             }
@@ -921,14 +921,14 @@ pub const UndoRedoService = struct {
             const owned = try _element.getAllocator().create(EditStackElement);
             owned.* = _element.*;
             const element = ResourceStackElement.init(owned, resourceLabel, strResource, 0, 0, 0, 0);
-            try individualMap.put(element.strResource.items(), element);
+            try individualMap.put(element.strResource.items, element);
         }
 
         for (toRemove.strResources.items) |strResource| {
-            if (ignoreResources != null and ignoreResources.?.has(strResource.items())) {
+            if (ignoreResources != null and ignoreResources.?.has(strResource.items)) {
                 continue;
             }
-            if (self._editStacks.getPtr(strResource.items())) |editStack| {
+            if (self._editStacks.getPtr(strResource.items)) |editStack| {
                 editStack.splitPastWorkspaceElement(toRemove, &individualMap);
             }
         }
@@ -949,14 +949,14 @@ pub const UndoRedoService = struct {
             const owned = try _element.getAllocator().create(EditStackElement);
             owned.* = _element.*;
             const element = ResourceStackElement.init(owned, resourceLabel, strResource, 0, 0, 0, 0);
-            try individualMap.put(element.strResource.items(), element);
+            try individualMap.put(element.strResource.items, element);
         }
 
         for (toRemove.strResources.items) |strResource| {
-            if (ignoreResources != null and ignoreResources.?.has(strResource.items())) {
+            if (ignoreResources != null and ignoreResources.?.has(strResource.items)) {
                 continue;
             }
-            if (self._editStacks.getPtr(strResource.items())) |editStack| {
+            if (self._editStacks.getPtr(strResource.items)) |editStack| {
                 editStack.splitFutureWorkspaceElement(toRemove, &individualMap);
             }
         }
@@ -976,13 +976,13 @@ pub const UndoRedoService = struct {
     pub fn removeElements(self: *UndoRedoService, resource: Uri) !void {
         var strResource = try self.getUriComparisonKey(resource);
         defer strResource.deinit();
-        try self.removeElementsStr(strResource.items());
+        try self.removeElementsStr(strResource.items);
     }
 
     pub fn setElementsValidFlag(self: *UndoRedoService, resource: Uri, isValid: bool, filter: *const fn (element: *const EditStackElement) bool) !void {
         var strResource = try self.getUriComparisonKey(resource);
         defer strResource.deinit();
-        if (self._editStacks.getPtr(strResource.items())) |editStack| {
+        if (self._editStacks.getPtr(strResource.items)) |editStack| {
             editStack.setElementsValidFlag(isValid, filter);
         }
         if (DEBUG) {
@@ -993,7 +993,7 @@ pub const UndoRedoService = struct {
     pub fn hasElements(self: *UndoRedoService, resource: Uri) !bool {
         var strResource = try self.getUriComparisonKey(resource);
         defer strResource.deinit();
-        if (self._editStacks.get(strResource.items())) |editStack| {
+        if (self._editStacks.get(strResource.items)) |editStack| {
             return editStack.hasPastElements() or editStack.hasFutureElements();
         }
         return false;
@@ -1002,7 +1002,7 @@ pub const UndoRedoService = struct {
     pub fn createSnapshot(self: *UndoRedoService, resource: Uri) !ResourceEditStackSnapshot {
         var strResource = try self.getUriComparisonKey(resource);
         defer strResource.deinit();
-        if (self._editStacks.get(strResource.items())) |*editStack| {
+        if (self._editStacks.get(strResource.items)) |*editStack| {
             return try editStack.createSnapshot(resource);
         }
         return ResourceEditStackSnapshot{ .resource = resource, .elements = ArrayList(u64).init(self._editStacks.allocator) };
@@ -1011,13 +1011,13 @@ pub const UndoRedoService = struct {
     pub fn restoreSnapshot(self: *UndoRedoService, snapshot: ResourceEditStackSnapshot) !void {
         var strResource = try self.getUriComparisonKey(snapshot.resource);
         defer strResource.deinit();
-        if (self._editStacks.getPtr(strResource.items())) |editStack| {
+        if (self._editStacks.getPtr(strResource.items)) |editStack| {
             editStack.restoreSnapshot(snapshot);
 
             if (!editStack.hasPastElements() and !editStack.hasFutureElements()) {
                 // the edit stack is now empty, just remove it entirely
                 try editStack.dispose();
-                if (self._editStacks.fetchRemove(strResource.items())) |removed| {
+                if (self._editStacks.fetchRemove(strResource.items)) |removed| {
                     var empty = removed.value;
                     empty.deinit();
                 }
@@ -1031,7 +1031,7 @@ pub const UndoRedoService = struct {
     pub fn getElements(self: *UndoRedoService, resource: Uri) !PastFutureElements {
         var strResource = try self.getUriComparisonKey(resource);
         defer strResource.deinit();
-        if (self._editStacks.get(strResource.items())) |editStack| {
+        if (self._editStacks.get(strResource.items)) |editStack| {
             return try editStack.getElements();
         }
         return PastFutureElements{
@@ -1076,7 +1076,7 @@ pub const UndoRedoService = struct {
             .uri => |uri| {
                 var strResource = try self.getUriComparisonKey(uri);
                 defer strResource.deinit();
-                if (self._editStacks.get(strResource.items())) |*editStack| {
+                if (self._editStacks.get(strResource.items)) |*editStack| {
                     return editStack.hasPastElements();
                 }
             },
@@ -1094,7 +1094,7 @@ pub const UndoRedoService = struct {
         // An error occurred while undoing or redoing => drop the undo/redo stack for all affected resources
         var str_resources_buffer: [1]String = undefined;
         for (element.strResources(&str_resources_buffer)) |strResource| {
-            self.removeElementsStr(strResource.items()) catch {};
+            self.removeElementsStr(strResource.items) catch {};
         }
     }
 
@@ -1118,7 +1118,7 @@ pub const UndoRedoService = struct {
         // Model-edit notifications can open/close other resources, growing
         // the map during the synchronous operation as well.
         for (element.strResources.items) |resource| {
-            if (self._editStacks.getPtr(resource.items())) |stack| stack.locked = false;
+            if (self._editStacks.getPtr(resource.items)) |stack| stack.locked = false;
         }
     }
 
@@ -1258,7 +1258,7 @@ pub const UndoRedoService = struct {
         var affectedEditStacks = ArrayList(*ResourceEditStack).init(self._uriComparisonKeyComputers.allocator);
         errdefer affectedEditStacks.deinit();
         for (element.strResources.items) |strResource| {
-            const editStack = self._editStacks.getPtr(strResource.items()) orelse &missingEditStack;
+            const editStack = self._editStacks.getPtr(strResource.items) orelse &missingEditStack;
             try affectedEditStacks.append(editStack);
         }
         return EditStackSnapshot.init(affectedEditStacks);
@@ -1273,7 +1273,7 @@ pub const UndoRedoService = struct {
         } else {
             // Cannot safely split this workspace element => flush all undo/redo stacks
             for (element.strResources.items) |str| {
-                try self.removeElementsStr(str.items());
+                try self.removeElementsStr(str.items);
             }
             self.notifyWarning(message);
             return WorkspaceVerificationError{ .returnValue = null };
@@ -1516,7 +1516,7 @@ pub const UndoRedoService = struct {
             .uri => |uri| {
                 var strResource = try self.getUriComparisonKey(uri);
                 defer strResource.deinit();
-                try self._undo(strResource.items(), 0, false);
+                try self._undo(strResource.items, 0, false);
             },
             .str => |strResource| {
                 try self._undo(strResource, 0, false);
@@ -1614,7 +1614,7 @@ pub const UndoRedoService = struct {
             .uri => |uri| {
                 var strResource = try self.getUriComparisonKey(uri);
                 defer strResource.deinit();
-                if (self._editStacks.get(strResource.items())) |editStack| {
+                if (self._editStacks.get(strResource.items)) |editStack| {
                     return editStack.hasFutureElements();
                 }
             },
@@ -1636,7 +1636,7 @@ pub const UndoRedoService = struct {
         } else {
             // Cannot safely split this workspace element => flush all undo/redo stacks
             for (element.strResources.items) |str| {
-                try self.removeElementsStr(str.items());
+                try self.removeElementsStr(str.items);
             }
             self.notifyWarning(message);
             return WorkspaceVerificationError{ .returnValue = null };
@@ -1807,7 +1807,7 @@ pub const UndoRedoService = struct {
             .uri => |uri| {
                 var strResource = try self.getUriComparisonKey(uri);
                 defer strResource.deinit();
-                try self._redo(strResource.items());
+                try self._redo(strResource.items);
             },
             .str => |str| {
                 try self._redo(str);

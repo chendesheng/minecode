@@ -93,7 +93,11 @@ test "Editor: setModel keeps the widget and its lifecycle listeners across null 
     try std.testing.expectEqual(Selection.init(1, 1, 1, 1), selections[0]);
     _ = try one.replaceGeneratedContents("detached edit\nwith more lines");
     try std.testing.expectEqual(@as(usize, 1), editor.viewLineCount());
-    try std.testing.expectEqualStrings("new", try editor.model.borrowLineContent(1));
+    {
+        const line = try editor.model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("new", line.items);
+    }
     _ = try two.replaceGeneratedContents("new\nmodel change");
     try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
 }
