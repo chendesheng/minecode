@@ -197,20 +197,9 @@ Locate Configured Go Tools opens an actual untitled report containing gopls
 information. The extension restarts gopls and navigates into a subpackage after
 changing the module path in `go.mod` and its import.
 
-The optional local workspace check opened the existing `mygo` repository
-with the installed Go 1.27.3 toolchain and an isolated gopls 0.24.0. It verified
-navigation from `active_test.go` to `loop.go`, discovered
-`TestWindowActiveFollowsFocus` in Testing Explorer and ran that selected test
-successfully. The same focused native Go test passed independently. No source
-files were altered; the repository's existing untracked `gallery` binary was
-preserved.
-
-```sh
-MINECODE_MYGO_WORKSPACE=/absolute/path/to/mygo \
-  zig build test-gallery-extensions \
-  -Dgallery-install-filter='Gallery install: golang.Go' \
-  -Dgallery-workflow-filter='Go local workspace: mygo'
-```
+An optional real Go workspace check also passed navigation and a selected
+Testing Explorer run with Go 1.27.3 and gopls 0.24.0. The same focused native
+Go test passed independently.
 
 Further call/type-hierarchy UI paths, environment/tool installation choices,
 browser-only profile visualization, editor gutter test decorations, native
@@ -275,19 +264,9 @@ files were saved before the run. The deterministic Node fixture also verifies
 public reference commands with cross-file UTF-16 ranges and awaited `workspace.saveAll(false)` of multiple dirty editors,
 including the real save participant.
 
-For a user's existing project (rather than the disposable CI solution), an
-opt-in read/navigation check opens TestCaller with its already installed .NET
-SDK and a temporary extension profile. In the local macOS run, the system
-.NET 8.0.404/9.0.100 SDK installation loaded the project and Roslyn navigated
-from `Program.cs` to `TranscriptOutput.cs`; no TestCaller source changes were
-made. The deterministic fixture uses .NET 10.0.100 to keep CI pinned.
-
-```sh
-MINECODE_TESTCALLER_WORKSPACE=/absolute/path/to/TestCaller \
-  zig build test-gallery-extensions \
-  -Dgallery-install-filter='Gallery install: muhammad-sammy.csharp' \
-  -Dgallery-workflow-filter='C# local workspace'
-```
+An optional existing-project check also passed Roslyn cross-file navigation
+with the installed .NET 8.0.404/9.0.100 SDKs. The deterministic fixture uses
+.NET 10.0.100 to keep CI pinned.
 
 A second SDK solution has also passed source-generator rerun and navigation
 into generated source, linked-file project context selection and status,
@@ -314,30 +293,12 @@ Interactive debugging is not part of this qualification.
 - **New/remaining:** `TREE` Swift project/dependency view, item actions and refresh; `TASK`/`TERM` SwiftPM build/run/test, task terminals, toolchain env and terminal profile contribution; `TEST` discovery/results of Swift package tests; `INPUT` project creation/toolchain selection; `LANG` completion, diagnostics, symbols, source navigation/action/semantic/inlay providers; `WORKSPACE` package resolution, generated/virtual files and package manifest events; `RUN` if ordinary Swift run goes through a non-debug adapter launch. Documentation preview/browser-only walkthroughs deferred.
 - **Prove:** create/import a SwiftPM library/executable with tests, resolve dependencies, browse project view, complete/navigate/diagnose/format, build/run/test and inspect output/results, cancel a task, edit `Package.swift` and verify change handling. Use portable SwiftPM fixtures on all three OSes, not Xcode/iOS simulator projects.
 
-##### Optional real Xcode workspace qualification on macOS
-
-The local `AgentConsoleMobile` repository is an Xcode iOS project, not a
-SwiftPM fixture. Using the locked Swift extension 2.18.1, LLDB-DAP 0.4.1,
-Xcode 26.5 / Swift 6.3.2, and xcode-build-server 1.3.0, the workbench opened
-`Sources/Models/AgentPreference.swift`. SourceKit-LSP returned hover information
-for `asInt`, offered it as a member completion at its existing prefix, and
-navigated to its declaration in `Sources/Utilities/JSON.swift`.
-The build server used the existing Xcode DerivedData build/index; a temporary
-`buildServer.json` was removed afterward. The project's tracked source files
-were not modified. Opening `Tests/JSONValueTests.swift` produced no Testing
-controllers, items or profiles in this Xcode build-server configuration; Xcode
-test discovery/execution and a fresh simulator build remain unqualified. This
-is additional macOS-only evidence, not a replacement for the portable SwiftPM
-qualification.
-
-With a valid `buildServer.json` pointing at the project's existing build:
-
-```sh
-MINECODE_AGENTCONSOLEMOBILE_WORKSPACE=/absolute/path/to/agentconsolemobile \
-  zig build test-gallery-extensions \
-  -Dgallery-install-filter='Gallery install: swiftlang.swift-vscode' \
-  -Dgallery-workflow-filter='Swift local workspace: AgentConsoleMobile'
-```
+An optional macOS Xcode workspace check with Swift extension 2.18.1,
+LLDB-DAP 0.4.1, Xcode 26.5 / Swift 6.3.2, and xcode-build-server 1.3.0
+passed hover, completion and cross-file navigation using an existing Xcode
+build/index. The extension did not register a Testing controller in this
+configuration. Xcode test discovery/execution and fresh simulator builds
+remain unqualified; the portable SwiftPM qualification is independent.
 
 #### 24. [Elmtooling.elm-ls-vscode](https://open-vsx.org/extension/Elmtooling/elm-ls-vscode) — Elm, 2.10.0
 
@@ -469,7 +430,7 @@ through the workbench harness, not mock extensions or language servers.
 | Gleam | 2.13.1 | Actual Gleam 1.19.2 language server publishes a type error from a fresh project and registers completion; the shared CI matrix provisions the same compiler. |
 | Elm | 2.10.0 | Actual Elm 0.19.2 project (elm/core 1.0.5 and elm/json 1.1.3) reports an Int/String type mismatch and registers completion. This scenario predates the testing actor; Elm test discovery and runs remain unverified. |
 | Clangd | 0.6.0 | Actual [clangd 21.1.0](https://github.com/clangd/clangd/releases/tag/21.1.0) publishes an undeclared-identifier diagnostic and registers completion. All three contributed tree providers register; the real memory usage command makes its Explorer view available and the view focus action loads actual server memory data. |
-| Go | 0.58.0 | Actual Go 1.25.5/gopls 0.20.0 multi-package language and refactoring workflows, Go Explorer and Package Outline, real Testing Explorer pass/fail/benchmark discovery and runs, failed rerun, cancellation, CPU profile tree and Run Test CodeLens, legacy covered/uncovered highlighting, package/workspace builds, configured-tools report, restart and module changes passed. Real `mygo` navigation and a selected test also passed with Go 1.27.3/gopls 0.24.0. Full qualification remains pending (see Go section). |
+| Go | 0.58.0 | Actual Go 1.25.5/gopls 0.20.0 multi-package language and refactoring workflows, Go Explorer and Package Outline, real Testing Explorer pass/fail/benchmark discovery and runs, failed rerun, cancellation, CPU profile tree and Run Test CodeLens, legacy covered/uncovered highlighting, package/workspace builds, configured-tools report, restart and module changes passed. Real workspace navigation and a selected test also passed with Go 1.27.3/gopls 0.24.0. Full qualification remains pending (see Go section). |
 | Rust Analyzer | 0.3.3130 (locked platform VSIX) | Actual bundled native Rust Analyzer server with Rust/Cargo 1.99.1 publishes an i32/string mismatch and registers completion in a new Cargo library. |
 | Vue | 3.3.14 | Actual Vue extension with the pinned TypeScript language-features runtime reports a malformed single-file component template and registers completion. TypeScript plugin semantics, cross-file navigation and refactoring remain unverified; webview RPCs from its welcome UI are outside this scenario. |
 | Ruby LSP | 0.10.8 | Actual Ruby 3.4.7/Bundler 2.7.2 and checksum-locked Ruby LSP gem 0.26.11 publish a syntax diagnostic and register completion. The genuine pinned `vscode.git` API opens the fixture repository and reports the untracked Ruby file; the main-thread actor shares the existing native SCM repository and receives groups. The focused run passes without leaks. |
@@ -481,7 +442,7 @@ through the workbench harness, not mock extensions or language servers.
 | Java Dependency | 0.27.7 | The genuine Java Projects provider activates alongside JDT; its registered focus command opens a populated project tree in the unmanaged Java fixture. Build-tool-specific projects and contextual actions remain unverified. |
 | Java Test | 0.47.0 | The genuine JUnit 4.13.2 fixture is compiled using Maven, discovered through the Java Test controller and run from Testing Explorer using the installed Java Debug companion and non-debug DAP lifecycle. Its two real test methods report one pass and one failure. Debug UI and coverage are not included. |
 | Java Pack | 0.31.2 | Installs and enables all six genuine pack dependencies; JDT reports a String/int mismatch and registers completion, and the Java Projects companion populates its tree. Each remaining companion workflow is tracked separately. |
-| C# | 2.160.9-g01198ecc1f | Real Roslyn and runtime-acquisition companion load a restored two-project solution; type diagnostics, completion, hover, signature help, cross-project definition and rename, formatting, semantic highlighting and inlay hints, reference CodeLens, metadata navigation, solution picker, restore and a real missing-import quick fix passed. The real xUnit runner reports passing and failing tests at the selected editor cursor. An opt-in local TestCaller project also passed hover and cross-file navigation with the installed system SDKs. Generated source, project-context switching, server restart, generated build-task execution, and compiler marker publication/cleanup also passed. Full qualification remains pending (see C# section). |
+| C# | 2.160.9-g01198ecc1f | Real Roslyn and runtime-acquisition companion load a restored two-project solution; type diagnostics, completion, hover, signature help, cross-project definition and rename, formatting, semantic highlighting and inlay hints, reference CodeLens, metadata navigation, solution picker, restore and a real missing-import quick fix passed. The real xUnit runner reports passing and failing tests at the selected editor cursor. An opt-in real workspace also passed hover and cross-file navigation with the installed system SDKs. Generated source, project-context switching, server restart, generated build-task execution, and compiler marker publication/cleanup also passed. Full qualification remains pending (see C# section). |
 | Haskell | 2.8.3 | Actual [HLS 2.14.0.0](https://github.com/haskell/haskell-language-server/releases/tag/2.14.0.0) with GHC 9.12.2 and a direct cradle reports an Int/String mismatch and registers completion. The language-haskell syntax pack is installed normally. |
 | Swift | 2.18.1 (locked stable fallback) | Actual [Swift 6.3.2 and SourceKit-LSP](https://forums.swift.org/t/announcing-swift-6-3-2/86698) publish a type mismatch, register completion and complete the extension's own `swift package describe`, `show-dependencies` and `resolve` CustomExecution tasks. Its required LLDB-DAP dependency 0.4.1 is installed and activated; interactive debugging remains excluded. |
 
