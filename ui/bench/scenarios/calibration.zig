@@ -22,6 +22,10 @@ fn step(state: *State, _: usize) !void {
     var value = state.value;
     for (0..work_iterations) |_| {
         value = value *% 6364136223846793005 +% 1442695040888963407;
+        // The compiler may otherwise vectorise or fold the recurrence into a
+        // closed form; the barrier keeps one dependent multiply-add per
+        // iteration, which is the workload this normaliser measures.
+        std.mem.doNotOptimizeAway(value);
     }
     state.value = value;
     // The value must be observed, otherwise a compiler could fold the
