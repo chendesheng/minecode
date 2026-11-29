@@ -3582,18 +3582,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const model = editor.model;
             const features = wb.language_features.?;
             const position = try gallerySymbolPosition(model, 4, "Double");
+            wb.layoutAll();
             try expectGalleryHover(wb, position, "Double");
-            const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
-            const inlay = editor.getInstantiatedContribution(InlayController) orelse return error.GoInlayContributionMissing;
-            const styling_deadline = time_compat.milliTimestamp(io) + 20_000;
-            while ((!model.hasSomeSemanticTokens() or inlay.parts.len == 0) and time_compat.milliTimestamp(io) < styling_deadline) {
+            const styling_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (!model.hasSomeSemanticTokens() and time_compat.milliTimestamp(io) < styling_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
-            if (!model.hasSomeSemanticTokens() or inlay.parts.len == 0) std.log.warn("Go semantic full={}, range={}, painted={}, inlay provider={}, parts={d}", .{ features.document_semantic_tokens_provider.has(model), features.document_range_semantic_tokens_provider.has(model), model.hasSomeSemanticTokens(), features.inlay_hints_provider.has(model), inlay.parts.len });
             try std.testing.expect(model.hasSomeSemanticTokens());
-            try std.testing.expect(inlay.parts.len > 0);
-            try std.testing.expect(std.mem.indexOf(u8, (try editor.viewLineData(4)).content, "n:") != null);
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
             const a = arena.allocator();
@@ -3641,6 +3637,21 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try wb.commands.execute("closeParameterHints");
             try expectGalleryDefinition(wb, position, "/tools/math.go");
             const library = wb.activeTab().?.editor;
+            // Exercise inlay hints in the valid library package. gopls may
+            // omit hints for the intentionally ill-typed diagnostic fixture.
+            wb.layoutAll();
+            const inlay_position = try gallerySymbolPosition(library.model, 3, "Double");
+            try expectGalleryHover(wb, inlay_position, "Double");
+            const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
+            const inlay = library.getInstantiatedContribution(InlayController) orelse return error.GoInlayContributionMissing;
+            const inlay_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (inlay.parts.len == 0 and time_compat.milliTimestamp(io) < inlay_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(inlay.parts.len > 0);
+            try std.testing.expect(std.mem.indexOf(u8, (try library.viewLineData(3)).content, "n:") != null);
+
             try wb.openPath(editor.path);
             try editor.setCursorPosition(position);
             try wb.commands.execute("editor.action.rename");
@@ -3707,9 +3718,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Gallery workflow: Go extension publishes a real gopls type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nimport \"example.com/galleryprobe/tools\"\nfunc answer() int { return \"bad\" }\nfunc use() int { return tools.Double(21) }\nfunc completion() { _ = tools.Doub }\nfunc main() { _ = strings.ToUpper(\"hello\") }\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"gopls\":{\"semanticTokens\":true,\"hints\":{\"parameterNames\":true}},\"editor.semanticHighlighting.enabled\":true}", .{}, &.{
+            try verifyGalleryWorkflow("golang.Go", "main.go", "package main\nimport \"example.com/galleryprobe/tools\"\nfunc answer() int { return \"bad\" }\nfunc use() int { return tools.Double(21) }\nfunc completion() { _ = tools.Doub }\nfunc main() { _ = strings.ToUpper(\"hello\") }\n", "cannot use", "{\"go.useLanguageServer\":true,\"go.toolsManagement.autoUpdate\":false,\"go.toolsManagement.checkForUpdates\":\"off\",\"gopls\":{\"semanticTokens\":true},\"go.inlayHints.parameterNames\":true,\"editor.semanticHighlighting.enabled\":true}", .{}, &.{
                 .{ .path = "go.mod", .contents = "module example.com/galleryprobe\n\ngo 1.24.2\n" },
-                .{ .path = "tools/math.go", .contents = "package tools\nfunc Double(n int) int { return n * 2 }\n" },
+                .{ .path = "tools/math.go", .contents = "package tools\nfunc Double(n int) int { return n * 2 }\nfunc Example() int { return Double(21) }\n" },
             }, verifyGoLanguage);
         }
 
