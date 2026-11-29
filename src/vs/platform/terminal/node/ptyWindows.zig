@@ -105,6 +105,13 @@ pub const WindowsPtyProcess = struct {
 /// before a quote or the closing quote. Shell strings remain a separate
 /// Windows-only launch-config path.
 fn appendArgument(a: Allocator, command: *std.ArrayList(u8), arg: []const u8) !void {
+    // Match Windows argv serialization: only quote when necessary. In
+    // particular, cmd.exe recognizes bare /d, /q and /c as switches, not
+    // quoted command tokens.
+    if (arg.len != 0 and std.mem.indexOfAny(u8, arg, " \t\"") == null) {
+        try command.appendSlice(a, arg);
+        return;
+    }
     try command.append(a, '"');
     var slashes: usize = 0;
     for (arg) |byte| {
@@ -131,6 +138,13 @@ test "ConPTY: command-line quoting preserves spaces, quotes and trailing backsla
     command.clearRetainingCapacity();
     try appendArgument(a, &command, "a\\\"b\\");
     try std.testing.expectEqualStrings("\"a\\\\\\\"b\\\\\"", command.items);
+    command.clearRetainingCapacity();
+    try appendArgument(a, &command, "/d");
+    try command.append(a, ' ');
+    try appendArgument(a, &command, "/c");
+    try command.append(a, ' ');
+    try appendArgument(a, &command, "echo fixture-task & exit /b 7");
+    try std.testing.expectEqualStrings("/d /c \"echo fixture-task & exit /b 7\"", command.items);
 }
 
 test "ConPTY: native shell receives environment and input and reports exit" {

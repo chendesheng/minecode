@@ -5686,7 +5686,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try references.wait(wb, 5000);
             try std.testing.expect(references.result == .array and references.result.array.items.len == 3);
             const external_reference = references.result.array.items[2].object;
-            try std.testing.expectEqualStrings(target_uri, external_reference.get("uri").?.string);
+            // The extension host serializes URI.toString() with a normalized
+            // drive letter and encoded colon on Windows. Compare resource
+            // identity instead of assuming both serializers spell it alike.
+            const expected_reference_key = try std_uri.resourceKey(scratch, target.model.uri());
+            const actual_reference_key = try std_uri.resourceKey(scratch, try std.Uri.parse(external_reference.get("uri").?.string));
+            try std.testing.expectEqualStrings(expected_reference_key, actual_reference_key);
             try std.testing.expectEqual(@as(i64, 3), external_reference.get("start").?.integer);
             const model = wb.symbol_navigation.pending_references orelse return error.ReferencePickerMissing;
             const index = for (model.references, 0..) |reference, index| {
