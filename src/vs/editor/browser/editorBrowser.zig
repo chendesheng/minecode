@@ -272,6 +272,9 @@ pub const IOverlayWidget = struct {
     /// node to a container sized by `width`/`height`; fill that container
     /// (`width: 100%`, `height: 100%` is the usual root style).
     build: *const fn (context: *anyopaque, doc: *ui.Document) anyerror!*ui.Node,
+    /// Upstream overlay widgets retain their DOM node. Terminal widgets that
+    /// own a retained subtree update it in place and report paint changes.
+    update: ?*const fn (context: *anyopaque, doc: *ui.Document, node: *ui.Node) anyerror!bool = null,
 
     /// The node that should take focus while `is_focused` is true.
     focus_node: *const fn (context: *anyopaque) ?*ui.Node,
@@ -433,6 +436,8 @@ pub const MouseTargetDetail = union(enum) {
 pub const MouseTarget = struct {
     element: ?*ui.Node = null,
     position: ?Position = null,
+    /// The exact hit-tested view coordinate, distinct at wrap boundaries.
+    view_position: ?Position = null,
     mouse_column: usize = 0,
     range: ?Range = null,
     type: MouseTargetType = .unknown,

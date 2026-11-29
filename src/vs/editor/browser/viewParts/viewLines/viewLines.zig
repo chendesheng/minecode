@@ -9,8 +9,9 @@
 // the text is painted from the retained `ViewLine` runs. The viewport inputs
 // that parts query between frames (view model + visible range) are stored by value, so a
 // caller's stack `ViewportData` is never dereferenced after it returns. The
-// reveal, sticky-scroll, GPU and line-width bookkeeping are browser/layout
-// concerns and are not ported here.
+// GPU and browser-specific line-width bookkeeping are not ported here.
+// Vertical reveal requests use the upstream padding and minimum scrolling
+// policy in terminal cells; smooth scrolling resolves immediately.
 const std = @import("std");
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
@@ -42,6 +43,28 @@ const HorizontalPosition = rendering_context.HorizontalPosition;
 const IViewLines = rendering_context.IViewLines;
 const IViewModel = @import("../../../common/viewModel.zig").IViewModel;
 
+const Selection = @import("../../../common/core/selection.zig").Selection;
+const ScrollType = @import("../../../common/editorCommon.zig").ScrollType;
+
+/// Ports HorizontalRevealRangeRequest and HorizontalRevealSelectionsRequest.
+/// The Zig event payload is borrowed, so selections must be owned until render.
+const HorizontalRevealRequest = struct {
+    target: union(enum) {
+        range: Range,
+        selections: []Selection,
+    },
+    minimal_reveal: bool,
+    min_line_number: usize,
+    max_line_number: usize,
+    start_scroll_top: f64,
+    stop_scroll_top: f64,
+    scroll_type: ScrollType,
+
+    fn deinit(self: HorizontalRevealRequest, allocator: Allocator) void {
+        if (self.target == .selections) allocator.free(self.target.selections);
+    }
+};
+
 /// Port of `ViewLines` (terminal rendering subset).
 pub const ViewLines = struct {
     base: ViewPart,
@@ -62,6 +85,7 @@ pub const ViewLines = struct {
     last_view_model: ?IViewModel = null,
     last_visible_range: Range = Range.init(1, 1, 1, 1),
     max_line_width: f64 = 0,
+    horizontal_reveal_request: ?HorizontalRevealRequest = null,
     scratch: std.heap.ArenaAllocator,
 
     const LineFactory = struct {
@@ -113,6 +137,7 @@ pub const ViewLines = struct {
     }
 
     pub fn deinit(self: *ViewLines) void {
+        self.clearHorizontalRevealRequest();
         self.base.deinit();
         _ = self.visible_lines.onFlushed(&.{});
         self.visible_lines.deinit();
@@ -124,7 +149,9 @@ pub const ViewLines = struct {
     fn onConfigurationChanged(context: *anyopaque, event: *const view_events.ViewConfigurationChangedEvent) bool {
         const self: *ViewLines = @ptrCast(@alignCast(context));
         _ = self.visible_lines.onConfigurationChanged(event);
+        if (event.hasChanged(.wrappingInfo)) self.max_line_width = 0;
         _ = self.updateOptions();
+        if (event.hasChanged(.layoutInfo)) self.max_line_width = 0;
         return true;
     }
 
@@ -157,6 +184,7 @@ pub const ViewLines = struct {
 
     fn onFlushed(context: *anyopaque, event: *const view_events.ViewFlushedEvent) bool {
         const self: *ViewLines = @ptrCast(@alignCast(context));
+        self.max_line_width = 0;
         return self.visible_lines.onFlushed(event);
     }
 
@@ -175,9 +203,163 @@ pub const ViewLines = struct {
         return self.visible_lines.onLinesInserted(event) catch false;
     }
 
+    /// Port of ViewLines.onRevealRangeRequest and
+    /// _computeScrollTopToRevealRange. Scroll animations are immediate in the
+    /// terminal; horizontal cursor reveal uses the native cell mapping.
+    fn onRevealRangeRequest(context: *anyopaque, event: *const view_events.ViewRevealRangeRequestEvent) bool {
+        const self: *ViewLines = @ptrCast(@alignCast(context));
+        const layout = self.context.view_layout;
+        const set_scroll_position = layout.set_scroll_position orelse return false;
+        const validate_scroll_position = layout.validate_scroll_position orelse return false;
+        // The terminal applies smooth scrolling immediately, so its future
+        // viewport and current viewport are the same.
+        const viewport = layout.getCurrentViewport();
+        const desired = self.computeScrollTopToRevealRange(viewport, event) orelse return false;
+        const valid = validate_scroll_position(layout.context, .{ .scrollTop = desired });
+        const scroll_top: f64 = @floatFromInt(viewport.top);
+        var scroll_left = valid.scrollLeft;
+        if (event.revealHorizontal) {
+            if (event.range) |range| {
+                self.clearHorizontalRevealRequest();
+                if (range.startLineNumber != range.endLineNumber) {
+                    scroll_left = 0;
+                } else {
+                    self.horizontal_reveal_request = .{
+                        .target = .{ .range = range },
+                        .minimal_reveal = event.minimalReveal,
+                        .min_line_number = range.startLineNumber,
+                        .max_line_number = range.endLineNumber,
+                        .start_scroll_top = scroll_top,
+                        .stop_scroll_top = valid.scrollTop,
+                        .scroll_type = event.scrollType,
+                    };
+                }
+            } else if (event.selections) |selections| {
+                if (selections.len > 0) {
+                    self.clearHorizontalRevealRequest();
+                    const owned = self.allocator.dupe(Selection, selections) catch return false;
+                    var min_line = owned[0].startLineNumber;
+                    var max_line = owned[0].endLineNumber;
+                    for (owned[1..]) |selection| {
+                        min_line = @min(min_line, selection.startLineNumber);
+                        max_line = @max(max_line, selection.endLineNumber);
+                    }
+                    self.horizontal_reveal_request = .{
+                        .target = .{ .selections = owned },
+                        .minimal_reveal = event.minimalReveal,
+                        .min_line_number = min_line,
+                        .max_line_number = max_line,
+                        .start_scroll_top = scroll_top,
+                        .stop_scroll_top = valid.scrollTop,
+                        .scroll_type = event.scrollType,
+                    };
+                }
+            }
+        } else self.clearHorizontalRevealRequest();
+        const scroll_type = if (@abs(valid.scrollTop - scroll_top) <= 1) .Immediate else event.scrollType;
+        set_scroll_position(layout.context, .{ .scrollTop = valid.scrollTop, .scrollLeft = scroll_left }, scroll_type);
+        return true;
+    }
+
+    fn computeScrollTopToRevealRange(self: *ViewLines, viewport: @import("../../../common/viewModel.zig").Viewport, event: *const view_events.ViewRevealRangeRequestEvent) ?f64 {
+        const layout = self.context.view_layout;
+        const viewport_start: f64 = @floatFromInt(viewport.top);
+        const viewport_height: f64 = @floatFromInt(viewport.height);
+        const viewport_end = viewport_start + viewport_height;
+
+        var start: usize = undefined;
+        var end: usize = undefined;
+        var single_range = true;
+        if (event.selections) |selections| {
+            if (selections.len == 0) return null;
+            start = selections[0].startLineNumber;
+            end = selections[0].endLineNumber;
+            for (selections[1..]) |selection| {
+                start = @min(start, selection.startLineNumber);
+                end = @max(end, selection.endLineNumber);
+            }
+            single_range = false;
+        } else if (event.range) |range| {
+            start = range.startLineNumber;
+            end = range.endLineNumber;
+        } else return null;
+
+        const line_height: f64 = 1; // terminal cell rows
+        var box_start = layout.getVerticalOffsetForLineNumber(start, false);
+        var box_end = layout.getVerticalOffsetForLineNumber(end, false) + line_height;
+        const options = self.context.configuration.options;
+        const surrounding = if (options) |opts| opts.get(.cursorSurroundingLines) else 0;
+        const style = if (options) |opts| opts.get(.cursorSurroundingLinesStyle) else .default_;
+        const sticky = if (options) |opts| opts.get(.stickyScroll) else @import("../../../common/config/editorOptions.zig").EditorStickyScrollOptions{ .enabled = false };
+        const mouse = if (event.source) |source| std.mem.eql(u8, source, "mouse") else false;
+        const ignore_scroll_off = (mouse or event.minimalReveal) and style == .default_;
+        var padding_top: f64 = 0;
+        var padding_bottom: f64 = 0;
+        if (!ignore_scroll_off) {
+            const context_lines = @min(viewport_height / line_height / 2, @max(@as(f64, @floatFromInt(surrounding)), if (sticky.enabled) sticky.max_line_count else 0));
+            padding_top = context_lines * line_height;
+            padding_bottom = @max(0, context_lines - 1) * line_height;
+        } else if (!event.minimalReveal) {
+            padding_top = line_height;
+        }
+        if (!event.minimalReveal and (event.verticalType == .Simple or event.verticalType == .Bottom)) {
+            padding_bottom += line_height;
+        }
+        box_start -= padding_top;
+        box_end += padding_bottom;
+
+        const fully_visible = viewport_start <= box_start and box_end <= viewport_end;
+        return desired: {
+            if (box_end - box_start > viewport_height) {
+                if (!single_range) return null;
+                break :desired box_start;
+            }
+            switch (event.verticalType) {
+                .NearTop, .NearTopIfOutsideViewport => {
+                    if (event.verticalType == .NearTopIfOutsideViewport and fully_visible) break :desired viewport_start;
+                    const gap = @max(5 * line_height, viewport_height * 0.2);
+                    break :desired @max(box_end - viewport_height, box_start - gap);
+                },
+                .Center, .CenterIfOutsideViewport => {
+                    if (event.verticalType == .CenterIfOutsideViewport and fully_visible) break :desired viewport_start;
+                    break :desired @max(0, (box_start + box_end) / 2 - viewport_height / 2);
+                },
+                else => break :desired computeMinimumScrolling(viewport_start, viewport_end, box_start, box_end, event.verticalType == .Top, event.verticalType == .Bottom),
+            }
+        };
+    }
+
+    /// Port of ViewLines._computeMinimumScrolling.
+    fn computeMinimumScrolling(viewport_start: f64, viewport_end: f64, start: f64, end: f64, reveal_at_start: bool, reveal_at_end: bool) f64 {
+        const box_start = @trunc(start);
+        const box_end = @trunc(end);
+        const viewport_length = @trunc(viewport_end) - @trunc(viewport_start);
+        const box_length = box_end - box_start;
+        if (box_length < viewport_length) {
+            if (reveal_at_start) return box_start;
+            if (reveal_at_end) return @max(0, box_end - viewport_length);
+            if (box_start < viewport_start) return box_start;
+            if (box_end > viewport_end) return @max(0, box_end - viewport_length);
+        } else return box_start;
+        return viewport_start;
+    }
+
+    fn clearHorizontalRevealRequest(self: *ViewLines) void {
+        if (self.horizontal_reveal_request) |request| request.deinit(self.allocator);
+        self.horizontal_reveal_request = null;
+    }
+
     fn onScrollChanged(context: *anyopaque, event: *const view_events.ViewScrollChangedEvent) bool {
         const self: *ViewLines = @ptrCast(@alignCast(context));
-        return self.visible_lines.onScrollChanged(event) or event.scrollLeftChanged;
+        if (self.horizontal_reveal_request) |request| {
+            if (event.scrollLeftChanged or (event.scrollTopChanged and
+                (event.scrollTop < @min(request.start_scroll_top, request.stop_scroll_top) or
+                    event.scrollTop > @max(request.start_scroll_top, request.stop_scroll_top))))
+            {
+                self.clearHorizontalRevealRequest();
+            }
+        }
+        return self.visible_lines.onScrollChanged(event) or event.scrollTopChanged or event.scrollLeftChanged;
     }
 
     fn onTokensChanged(context: *anyopaque, event: *const view_events.ViewTokensChangedEvent) bool {
@@ -187,6 +369,7 @@ pub const ViewLines = struct {
 
     fn onZonesChanged(context: *anyopaque, event: *const view_events.ViewZonesChangedEvent) bool {
         const self: *ViewLines = @ptrCast(@alignCast(context));
+        self.context.view_layout.setMaxLineWidth(self.max_line_width);
         return self.visible_lines.onZonesChanged(event);
     }
 
@@ -205,6 +388,7 @@ pub const ViewLines = struct {
             .onLinesDeleted = onLinesDeleted,
             .onLinesInserted = onLinesInserted,
             .onScrollChanged = onScrollChanged,
+            .onRevealRangeRequest = onRevealRangeRequest,
             .onTokensChanged = onTokensChanged,
             .onZonesChanged = onZonesChanged,
             .onThemeChanged = onThemeChanged,
@@ -299,7 +483,6 @@ pub const ViewLines = struct {
 
     pub fn renderLines(self: *ViewLines, viewport: *const ViewportData) !void {
         self.setViewportData(viewport);
-        self.max_line_width = 0;
 
         try self.visible_lines.syncWindow(viewport);
         const start = viewport.startLineNumber;
@@ -316,9 +499,94 @@ pub const ViewLines = struct {
                 }
                 line.onDidRender();
             }
-            self.max_line_width = @max(self.max_line_width, @as(f64, @floatFromInt(line.getWidth())));
         }
-        self.context.view_layout.setMaxLineWidth(self.max_line_width);
+        self.updateLineWidths();
+        self.revealHorizontalAfterRender(viewport);
+    }
+
+    /// Upstream _updateLineWidths: cell widths are computed without a
+    /// synchronous browser layout, so every rendered width is fast.
+    pub fn updateLineWidths(self: *ViewLines) void {
+        const start = self.visible_lines.getStartLineNumber();
+        const end = self.visible_lines.getEndLineNumber();
+        var local_max: f64 = 1;
+        var line_number = start;
+        while (line_number <= end) : (line_number += 1) {
+            local_max = @max(local_max, @as(f64, @floatFromInt(self.visible_lines.getVisibleLine(line_number).getWidth())));
+        }
+        if (start == 1 and end == self.context.view_model.lineCount()) {
+            self.max_line_width = 0;
+        }
+        self.ensureMaxLineWidth(local_max);
+    }
+
+    fn ensureMaxLineWidth(self: *ViewLines, width: f64) void {
+        const rounded = @ceil(width);
+        if (self.max_line_width < rounded) {
+            self.max_line_width = rounded;
+            self.context.view_layout.setMaxLineWidth(rounded);
+        }
+    }
+
+    const HorizontalRevealResult = struct {
+        scroll_left: f64,
+        max_horizontal_offset: f64,
+    };
+
+    /// Terminal cell equivalent of _computeScrollLeftToReveal. The layout
+    /// viewport width already excludes the scrollbar and gutter. Convert
+    /// upstream CSS-pixel margins using nominal 8-pixel character cells
+    /// (30px left = 4 cells and default 15px right = 2 cells).
+    fn computeScrollLeftToReveal(self: *ViewLines, request: HorizontalRevealRequest) ?HorizontalRevealResult {
+        const viewport = self.context.view_layout.getCurrentViewport();
+        const viewport_start: f64 = @floatFromInt(viewport.left);
+        const viewport_width: f64 = @floatFromInt(viewport.width);
+        const viewport_end = viewport_start + viewport_width;
+        var box_start: f64 = std.math.inf(f64);
+        var box_end: f64 = 0;
+        switch (request.target) {
+            .range => |range| {
+                const visible = self.visibleRangesForLineRange(range.startLineNumber, range.startColumn, range.endColumn) orelse return null;
+                box_start = visible.left;
+                box_end = visible.left + visible.width;
+            },
+            .selections => |selections| {
+                for (selections) |selection| {
+                    if (selection.startLineNumber != selection.endLineNumber) return null;
+                    const visible = self.visibleRangesForLineRange(selection.startLineNumber, selection.startColumn, selection.endColumn) orelse return null;
+                    box_start = @min(box_start, visible.left);
+                    box_end = @max(box_end, visible.left + visible.width);
+                }
+            },
+        }
+        // A collapsed terminal caret occupies a cell, unlike the zero-width
+        // browser DOM range. Include that cell when revealing a point.
+        if (box_start == box_end) box_end += 1;
+        if (!request.minimal_reveal) {
+            const right_px = if (self.context.configuration.options) |opts| opts.get(.revealHorizontalRightPadding) else 15;
+            box_start = @max(0, box_start - @ceil(@as(f64, 30) / 8));
+            box_end += @ceil(@as(f64, @floatFromInt(@max(0, right_px))) / 8);
+        }
+        if (request.target == .selections and box_end - box_start > viewport_width) return null;
+        return .{
+            .scroll_left = computeMinimumScrolling(viewport_start, viewport_end, box_start, box_end, false, false),
+            .max_horizontal_offset = box_end,
+        };
+    }
+
+    /// Upstream renderText consumes the request only after its lines render.
+    fn revealHorizontalAfterRender(self: *ViewLines, viewport: *const ViewportData) void {
+        const request = self.horizontal_reveal_request orelse return;
+        if (viewport.startLineNumber > request.min_line_number or request.max_line_number > viewport.endLineNumber) return;
+        self.horizontal_reveal_request = null;
+        defer request.deinit(self.allocator);
+        self.onDidRender();
+        const result = self.computeScrollLeftToReveal(request) orelse return;
+        const layout = self.context.view_layout;
+        const set_scroll_position = layout.set_scroll_position orelse return;
+        const wrapping = if (self.context.configuration.options) |opts| opts.get(.wrappingInfo).is_viewport_wrapping else false;
+        if (!wrapping) self.ensureMaxLineWidth(result.max_horizontal_offset);
+        set_scroll_position(layout.context, .{ .scrollLeft = result.scroll_left }, request.scroll_type);
     }
 
     /// Per-line terminal paint data supplied by the host.

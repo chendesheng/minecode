@@ -383,6 +383,7 @@ pub const HelixEngine = struct {
         // indentation) leave the projection one step behind; reconcile before
         // the next key.
         try self.syncStoreFromEditorIfNeeded();
+        self.editor.ensureCursorVisible();
         self.ensureCursorInView();
         // The reference commits pending changes to history after each
         // non-insert key event; this is what makes `d u` undo the seeded edit
@@ -532,7 +533,15 @@ pub const HelixEngine = struct {
         const raw = try self.allocator.alloc(Selection, current.len);
         defer self.allocator.free(raw);
         for (current, 0..) |selection, index| raw[index] = self.rawSelectionFromDisplay(&text, selection);
-        try self.setSelections(raw);
+        // External actions have already applied their display selection. Adopt
+        // it without writing the selection back or revealing the old caret;
+        // pointer reset runs before the editor classifies the new click.
+        try self.selections.ensureTotalCapacity(raw.len);
+        try self.projected.ensureTotalCapacity(current.len);
+        self.selections.clearRetainingCapacity();
+        self.selections.appendSliceAssumeCapacity(raw);
+        self.projected.clearRetainingCapacity();
+        self.projected.appendSliceAssumeCapacity(current);
     }
 
     fn editorSelections(self: *HelixEngine) ![]Selection {

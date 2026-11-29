@@ -941,6 +941,7 @@ pub const Editor = struct {
     view_event_dispatcher: ViewModelEventDispatcher,
     converter: CoordinatesConverter,
     cursor_config: CursorConfiguration,
+    cursor_column_select_data: ?cursorCommon.IColumnSelectData = null,
     cursor_context: ?*CursorContext,
     cursors: ?CursorCollection,
     model_adapter: TextModelCursorSimpleModel,
@@ -2749,8 +2750,7 @@ pub const Editor = struct {
         const clamped = @min(rows, self.screen_height -| 1);
         if (clamped == self.top_inset_rows) return;
         self.top_inset_rows = clamped;
-        self.refreshLayout() catch {};
-        self.ensureCursorVisible();
+        self.refreshLayoutPreservingViewport() catch {};
     }
 
     /// Enables or disables the editor's own fallback status row. Workbench
@@ -2759,8 +2759,7 @@ pub const Editor = struct {
         if (self.status_row == visible) return;
         self.status_row = visible;
         if (!self.hasModel()) return;
-        self.refreshLayout() catch {};
-        self.ensureCursorVisible();
+        self.refreshLayoutPreservingViewport() catch {};
     }
 
     pub fn viewLineCount(self: *Editor) usize {
@@ -2834,8 +2833,7 @@ pub const Editor = struct {
         const clamped = @min(width, 3);
         if (self.gutter_glyph_width == clamped) return;
         self.gutter_glyph_width = clamped;
-        self.refreshLayout() catch {};
-        self.ensureCursorVisible();
+        self.refreshLayoutPreservingViewport() catch {};
     }
 
     /// Width of the line-number column.
@@ -2872,8 +2870,7 @@ pub const Editor = struct {
         self.gutter_line_numbers_min_chars = min_chars;
         self.gutter_folding = effective_folding;
         if (!self.hasModel()) return;
-        self.refreshLayout() catch {};
-        self.ensureCursorVisible();
+        self.refreshLayoutPreservingViewport() catch {};
     }
 
     pub fn setFoldingOptions(self: *Editor, use_syntax: bool, maximum_regions: usize, fold_imports_by_default: bool) void {
@@ -2907,8 +2904,7 @@ pub const Editor = struct {
         if (clamped == self.line_decorations_width) return;
         self.line_decorations_width = clamped;
         if (!self.hasModel()) return;
-        self.refreshLayout() catch {};
-        self.ensureCursorVisible();
+        self.refreshLayoutPreservingViewport() catch {};
     }
 
     /// Column of the folding control cell in the gutter.
@@ -3900,14 +3896,17 @@ pub const Editor = struct {
     }
 
     pub fn setViewport(self: *Editor, width: usize, height: usize) void {
-        const changed = self.screen_width != @max(width, 1) or self.screen_height != @max(height, 1);
-        self.screen_width = @max(width, 1);
-        self.screen_height = @max(height, 1);
+        const next_width = @max(width, 1);
+        const next_height = @max(height, 1);
+        // EditorConfiguration.observeContainer emits no configuration event
+        // for unchanged dimensions. Layout is not a cursor operation.
+        if (self.screen_width == next_width and self.screen_height == next_height) return;
+        self.screen_width = next_width;
+        self.screen_height = next_height;
         if (self.hasModel()) {
-            self.refreshLayout() catch |err| self.setMessage("layout error: {s}", .{@errorName(err)});
-            self.ensureCursorVisible();
+            self.refreshLayoutPreservingViewport() catch |err| self.setMessage("layout error: {s}", .{@errorName(err)});
         }
-        if (changed) self.on_did_layout_change.fire({}) catch {};
+        self.on_did_layout_change.fire({}) catch {};
     }
 
     /// Reserves rightmost text columns for the view's scrollbar/overview ruler.
@@ -3919,8 +3918,7 @@ pub const Editor = struct {
         if (clamped == self.scrollbar_width) return;
         self.scrollbar_width = clamped;
         if (!self.hasModel()) return;
-        self.refreshLayout() catch |err| self.setMessage("layout error: {s}", .{@errorName(err)});
-        self.ensureCursorVisible();
+        self.refreshLayoutPreservingViewport() catch |err| self.setMessage("layout error: {s}", .{@errorName(err)});
     }
 
     /// Applies `editor.wordWrap`, `editor.wordWrapColumn` and
@@ -3946,9 +3944,8 @@ pub const Editor = struct {
         self.wrapping_indent = indent;
         self.word_wrap_indicator = indicator;
         if (!self.hasModel()) return;
-        self.refreshLayout() catch |err| self.setMessage("layout error: {s}", .{@errorName(err)});
+        self.refreshLayoutPreservingViewport() catch |err| self.setMessage("layout error: {s}", .{@errorName(err)});
         if (self.wrap_mode != .off) _ = self.setScrollLeft(0);
-        self.ensureCursorVisible();
     }
 
     /// Terminal projection of upstream wordWrapOverride1/2. The configured
@@ -3971,6 +3968,17 @@ pub const Editor = struct {
             .bounded => @min(viewport_column, @as(usize, @intCast(@max(self.wrap_column, 1)))),
             .word_wrap_column => @intCast(@max(self.wrap_column, 1)),
         };
+    }
+
+    /// ViewModelImpl._onConfigurationChanged captures the stable viewport
+    /// before reflowing lines and recovers its model position afterwards.
+    /// The terminal layout uses the existing model/view scroll-state mapping
+    /// rather than implicitly revealing the (possibly off-screen) caret.
+    fn refreshLayoutPreservingViewport(self: *Editor) !void {
+        const StableViewport = @import("../../../common/viewModel/viewModelImpl.zig").StableViewport;
+        const stable = StableViewport.capture(&self.view_lines, self.converter.interface(), &self.view_layout);
+        try self.refreshLayout();
+        stable.recoverViewportStart(self.converter.interface(), &self.view_layout);
     }
 
     fn refreshLayout(self: *Editor) !void {
@@ -4054,7 +4062,7 @@ pub const Editor = struct {
         } else if (line_top >= top + height) {
             _ = self.setScrollTop(line_top -| height + 1);
         }
-        self.ensureCursorVisibleHorizontal();
+        self.ensureCursorVisibleHorizontal(false);
     }
 
     /// First visible text cell (upstream `ViewLayout.getCurrentScrollLeft`).
@@ -4086,7 +4094,7 @@ pub const Editor = struct {
 
     /// Brings the primary caret column into the text viewport. This is the
     /// terminal equivalent of the browser's horizontal reveal request.
-    fn ensureCursorVisibleHorizontal(self: *Editor) void {
+    pub fn ensureCursorVisibleHorizontal(self: *Editor, minimal_reveal: bool) void {
         const position = self.viewCursorPosition();
         if (position.lineNumber == 0) return;
         const data = self.viewLineData(position.lineNumber) catch return;
@@ -4099,7 +4107,9 @@ pub const Editor = struct {
         const viewport = self.textAreaWidth();
         const width = @max(self.maxScrollLeft() +| viewport, visible +| 1);
         var window = ui_scroll.ScrollWindow.init(viewport, width, self.scrollLeft());
-        if (window.ensureVisible(visible, visible +| 1, 1)) {
+        // ViewLines._computeScrollLeftToReveal adds extra padding only
+        // for a non-minimal request. A terminal caret occupies one cell.
+        if (window.ensureVisible(visible, visible +| 1, @intFromBool(!minimal_reveal))) {
             _ = self.setScrollLeft(window.offset);
         }
     }
@@ -4362,6 +4372,7 @@ pub const Editor = struct {
                 parsed.select,
                 parsed.value,
                 parsed.unit,
+                self.view_lines.getHiddenAreas(),
             ),
         };
         defer self.allocator.free(states);
@@ -4392,6 +4403,15 @@ pub const Editor = struct {
     /// This is a terminal adaptation of the upstream view-model point mapping:
     /// `visible_column` counts cells after tab expansion, not model columns.
     pub fn positionAtViewPoint(self: *Editor, view_line_number: usize, visible_column: usize) !Position {
+        const view = try self.viewPositionAtViewPoint(view_line_number, visible_column);
+        return Position.init(self.modelLineNumber(view.lineNumber), self.view_lines.getModelColumnOfViewPosition(view.lineNumber, view.column));
+    }
+
+    /// Retain the exact hit-tested wrapped row and column. Model positions at
+    /// a wrap boundary have two equivalent view positions, so reconstructing
+    /// the view position from the model position can move the caret to the
+    /// next row and trigger an unintended reveal.
+    pub fn viewPositionAtViewPoint(self: *Editor, view_line_number: usize, visible_column: usize) !Position {
         const view_line = @min(@max(view_line_number, 1), self.viewLineCount());
         const data = try self.viewLineData(view_line);
         const target = data.startVisibleColumn + visible_column;
@@ -4401,13 +4421,7 @@ pub const Editor = struct {
             self.cursor_config.tabSize,
             data.startVisibleColumn,
         );
-        const column = self.view_lines.getModelColumnOfViewPosition(view_line, output_column);
-        const min_column = self.view_lines.getModelColumnOfViewPosition(view_line, data.minColumn);
-        const max_column = self.view_lines.getModelColumnOfViewPosition(view_line, data.maxColumn);
-        return Position.init(
-            self.modelLineNumber(view_line),
-            std.math.clamp(column, min_column, max_column),
-        );
+        return Position.init(view_line, std.math.clamp(output_column, data.minColumn, data.maxColumn));
     }
 
     pub fn injectedTextAtViewPoint(self: *Editor, view_line_number: usize, visible_column: usize) !?@import("../../../common/modelLineProjectionData.zig").InjectedText {
@@ -4511,12 +4525,68 @@ pub const Editor = struct {
             select,
             @max(count, 1),
             .line,
+            self.view_lines.getHiddenAreas(),
         );
         try self.applyCursorStates(states);
     }
 
     pub fn viewCursorStates(self: *Editor) ![]CursorState {
         return self.cursorsRef().getAll(self.allocator);
+    }
+
+    /// Cursor state contract consumed by CoreNavigationCommands.
+    pub fn getCursorStates(self: *Editor, allocator: Allocator) ![]CursorState {
+        return self.cursorsRef().getAll(allocator);
+    }
+
+    pub fn getLastAddedCursorIndex(self: *Editor) usize {
+        return self.cursorsRef().getLastAddedCursorIndex();
+    }
+
+    pub fn setMouseCursorStates(self: *Editor, states: []const PartialCursorState, reveal: bool, horizontal: bool) !void {
+        const before = try self.getCursorStates(self.allocator);
+        defer self.allocator.free(before);
+        self.closeTypingGroup();
+        self.cursor_event_source = "mouse";
+        defer self.cursor_event_source = null;
+        try self.cursorsRef().setStates(states);
+        try self.cursorsRef().normalize();
+        self.cursor_column_select_data = null;
+        const after = try self.getCursorStates(self.allocator);
+        defer self.allocator.free(after);
+        var changed = before.len != after.len;
+        if (!changed) for (before, after) |old, current| {
+            if (!old.equals(&current)) {
+                changed = true;
+                break;
+            }
+        };
+        self.emitCursorStateChanged(.Explicit);
+        if (!changed or !reveal or after.len == 0) return;
+        if (after.len == 1) {
+            const position = after[0].viewState.position;
+            self.emitViewEvent(.{ .ViewRevealRangeRequest = .{
+                .source = "mouse",
+                .minimalReveal = true,
+                .range = Range.fromPositions(position, position),
+                .selections = null,
+                .verticalType = .Simple,
+                .revealHorizontal = horizontal,
+                .scrollType = .Smooth,
+            } });
+        } else {
+            const selections = try self.getViewSelections();
+            defer self.allocator.free(selections);
+            self.emitViewEvent(.{ .ViewRevealRangeRequest = .{
+                .source = "mouse",
+                .minimalReveal = true,
+                .range = null,
+                .selections = selections,
+                .verticalType = .Simple,
+                .revealHorizontal = horizontal,
+                .scrollType = .Smooth,
+            } });
+        }
     }
 
     pub fn cursorCount(self: *Editor) usize {
@@ -4618,6 +4688,7 @@ pub const Editor = struct {
             select,
             1,
             .character,
+            self.view_lines.getHiddenAreas(),
         );
         try self.applyCursorStates(states);
     }
@@ -4636,6 +4707,7 @@ pub const Editor = struct {
             select,
             1,
             .character,
+            self.view_lines.getHiddenAreas(),
         );
         try self.applyCursorStates(states);
     }
@@ -4654,6 +4726,7 @@ pub const Editor = struct {
             select,
             1,
             .wrapped_line,
+            self.view_lines.getHiddenAreas(),
         );
         try self.applyCursorStates(states);
     }
@@ -4672,6 +4745,7 @@ pub const Editor = struct {
             select,
             1,
             .wrapped_line,
+            self.view_lines.getHiddenAreas(),
         );
         try self.applyCursorStates(states);
     }
@@ -4690,6 +4764,7 @@ pub const Editor = struct {
             select,
             self.cursor_config.pageSize,
             .wrapped_line,
+            self.view_lines.getHiddenAreas(),
         );
         try self.applyCursorStates(states);
     }
@@ -4708,6 +4783,7 @@ pub const Editor = struct {
             select,
             self.cursor_config.pageSize,
             .wrapped_line,
+            self.view_lines.getHiddenAreas(),
         );
         try self.applyCursorStates(states);
     }
@@ -5670,10 +5746,12 @@ pub const Editor = struct {
         self.ensureCursorVisible();
     }
 
+    /// CodeEditorWidget.setSelections only changes the view-model cursor
+    /// state. Revealing the selection is a separate editor operation; an
+    /// extension can synchronize a caret while the user is scrolled away.
     pub fn setSelections(self: *Editor, selections: []const Selection) !void {
         self.closeTypingGroup();
         try self.updateSelectionsFromApi(selections);
-        self.ensureCursorVisible();
     }
 
     /// SnippetController2 owns undo boundaries while moving between tabstops.
@@ -5698,6 +5776,42 @@ pub const Editor = struct {
             Selection.init(anchor.lineNumber, anchor.column, position.lineNumber, position.column),
         }, .Explicit);
         self.ensureCursorVisible();
+    }
+
+    /// Port of BaseMoveToCommand/CursorMoveCommands.moveTo for terminal
+    /// pointer input: construct the cursor from its hit-tested view state,
+    /// not only a model selection. The cursor validates both coordinates.
+    pub fn setMouseViewSelection(self: *Editor, position: Position, in_selection_mode: bool) !void {
+        self.closeTypingGroup();
+        try self.updateDragViewSelection(position, in_selection_mode);
+    }
+
+    pub fn updateDragViewSelection(self: *Editor, position: Position, in_selection_mode: bool) !void {
+        self.cursor_event_source = "mouse";
+        defer self.cursor_event_source = null;
+        const previous = self.cursorsRef().getPrimaryCursor();
+        const previous_count = self.cursorCount();
+        const converter = self.converter.interface();
+        const model_position = converter.convertViewPositionToModelPosition(converter.context, position);
+        const state = CursorMoveCommands.moveTo(self.model, self.model_adapter.interface(), self.view_lines.interface(), &self.word_separators, converter, previous, in_selection_mode, model_position, position);
+        try self.cursorsRef().setStates(&.{state});
+        const current = self.cursorsRef().getPrimaryCursor();
+        self.emitCursorStateChanged(.Explicit);
+        // BaseMoveToCommand calls revealAllCursors(source, true, true) only
+        // when the cursor state changed. A single cursor reveals its active
+        // view position, not the span of a potentially off-screen selection.
+        if (previous_count != 1 or !previous.equals(&current)) {
+            const cursor = current.viewState.position;
+            self.emitViewEvent(.{ .ViewRevealRangeRequest = .{
+                .source = "mouse",
+                .minimalReveal = true,
+                .range = Range.fromPositions(cursor, cursor),
+                .selections = null,
+                .verticalType = .Simple,
+                .revealHorizontal = true,
+                .scrollType = .Smooth,
+            } });
+        }
     }
 
     /// Replaces one range through the command runner (no auto-closing or
@@ -8379,6 +8493,20 @@ test "Editor: gutter follows line-number and folding options" {
 
     editor.setGutterOptions(true, 5, true);
     try std.testing.expectEqual(@as(usize, 6), editor.gutterWidth());
+}
+
+test "Editor: API setSelections does not reveal an offscreen selection" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj", "test.txt", 40, 4);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    try std.testing.expect(editor.setTopViewLine(7));
+    const before = editor.scrollTop();
+    try editor.setSelections(&.{Selection.init(1, 1, 2, 1)});
+    try std.testing.expectEqual(Position.init(2, 1), editor.modelCursorPosition());
+    try std.testing.expectEqual(before, editor.scrollTop());
 }
 
 test "Editor: reveal centers, tops and bottoms a line" {

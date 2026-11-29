@@ -92,6 +92,17 @@ pub const Colors = struct {
 /// The view-facing operations the widget needs. The contribution adapter in
 /// `stickyScrollHost.zig` supplies the editor/view model and callbacks for
 /// terminal painting, focus and invalidation.
+/// The widget identifies the clicked rendered row; controller policy
+/// (navigation, modifiers and folding) is owned by StickyScrollController.
+pub const StickyClick = struct {
+    model_line: usize,
+    position: ?Position,
+    end_line: usize,
+    folding_icon: bool,
+    mods: ui.Modifiers,
+    button: ui.MouseButton,
+};
+
 pub const Host = struct {
     context: *anyopaque,
 
@@ -109,6 +120,7 @@ pub const Host = struct {
     fold_cell_column: *const fn (context: *anyopaque) usize,
     show_folding_controls: *const fn (context: *anyopaque) ShowFoldingControls,
     view_line_count: *const fn (context: *anyopaque) usize,
+    position_at_cell: *const fn (context: *anyopaque, model_line: usize, offset: usize) ?Position,
     view_line_for_model_line: *const fn (context: *anyopaque, model_line: usize) usize,
     is_model_line_visible: *const fn (context: *anyopaque, model_line: usize) bool,
     available_width: *const fn (context: *anyopaque, cols: usize) usize,
@@ -116,6 +128,8 @@ pub const Host = struct {
     scroll_left: *const fn (context: *anyopaque) usize,
 
     request_frame: *const fn (context: *anyopaque) void,
+    remove_widget: *const fn (context: *anyopaque) void,
+    on_sticky_click: *const fn (context: *anyopaque, click: StickyClick) void,
     reveal_position: *const fn (context: *anyopaque, position: Position) void,
     reveal_line_centered: *const fn (context: *anyopaque, line: usize) void,
     toggle_fold: *const fn (context: *anyopaque, model_line: usize) void,
@@ -144,6 +158,34 @@ pub const StickyScrollWidget = struct {
     root_node: ?*ui.Node = null,
     focus_node_value: ?*ui.Node = null,
 
+    rendered_rows: std.ArrayList(RenderedStickyLine) = .empty,
+    rendered_geometry: ?RenderGeometry = null,
+    rendered_height: usize = 0,
+    rendered_relative_position: isize = 0,
+    gutter_background_node: ?*ui.Node = null,
+    rebuild_from_index: ?usize = null,
+
+    const RenderedStickyLine = struct {
+        line_number: usize,
+        node: *ui.Node,
+        folded: ?bool,
+    };
+
+    const RenderGeometry = struct {
+        width: usize,
+        gutter: usize,
+        fold_column: usize,
+        scroll_left: usize,
+        colors: Colors,
+        cursor_line: usize,
+        focused_index: isize,
+        hovered_index: ?usize,
+    };
+
+    pub fn invalidateRowsFrom(self: *StickyScrollWidget, index: usize) void {
+        self.rebuild_from_index = if (self.rebuild_from_index) |current| @min(current, index) else index;
+    }
+
     pub fn init(allocator: Allocator, host: Host) !*StickyScrollWidget {
         const self = try allocator.create(StickyScrollWidget);
         self.* = .{
@@ -158,6 +200,7 @@ pub const StickyScrollWidget = struct {
     pub fn deinit(self: *StickyScrollWidget) void {
         self.line_numbers.deinit();
         self.end_lines.deinit();
+        self.rendered_rows.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -169,6 +212,8 @@ pub const StickyScrollWidget = struct {
             .width = width,
             .height = height,
             .build = buildInterface,
+            .update = updateInterface,
+            .on_before_node_removed = beforeNodeRemoved,
             .focus_node = focusNode,
             .is_focused = isFocused,
         };
@@ -215,7 +260,7 @@ pub const StickyScrollWidget = struct {
         folding_model: ?*FoldingModel,
         rebuild_from_index: ?usize,
     ) void {
-        _ = rebuild_from_index;
+        if (rebuild_from_index) |index| self.invalidateRowsFrom(index);
         self.state = state;
         self.folding_model = folding_model;
         self.line_numbers.clearRetainingCapacity();
@@ -230,7 +275,6 @@ pub const StickyScrollWidget = struct {
                         line = value.end_line_numbers[index];
                     }
                 }
-                if (line > self.host.view_line_count(self.host.context)) continue;
                 if (!self.host.is_model_line_visible(self.host.context, line)) continue;
                 self.line_numbers.append(line) catch break;
                 const end_line = if (index < value.end_line_numbers.len)
@@ -289,73 +333,148 @@ pub const StickyScrollWidget = struct {
         self.host.request_frame(self.host.context);
     }
 
-    fn build(self: *StickyScrollWidget, doc: *ui.Document) !*ui.Node {
-        const host = self.host;
-        const ctx = host.context;
-        const colors = host.colors(ctx);
-        const options = host.options(ctx);
-        const gutter = @min(host.gutter_width(ctx), self.width_cells);
-        const fold_column = @min(host.fold_cell_column(ctx), self.width_cells);
-        const content_width = self.width_cells -| gutter;
-        const widget_height = self.height_cells;
-        const row_count = self.line_numbers.items.len;
+    fn beforeNodeRemoved(context: *anyopaque, _: bool) void {
+        const self: *StickyScrollWidget = @ptrCast(@alignCast(context));
+        self.resetRenderedRows();
+    }
 
+    pub fn resetRenderedRows(self: *StickyScrollWidget) void {
+        self.rendered_rows.clearRetainingCapacity();
+        self.rendered_geometry = null;
+        self.root_node = null;
+        self.gutter_background_node = null;
+        self.focus_node_value = null;
+    }
+
+    fn updateInterface(context: *anyopaque, doc: *ui.Document, root: *ui.Node) !bool {
+        const self: *StickyScrollWidget = @ptrCast(@alignCast(context));
+        return self.renderRoot(doc, root);
+    }
+
+    fn build(self: *StickyScrollWidget, doc: *ui.Document) !*ui.Node {
         const root = try doc.createElement(.div);
-        root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(self.width_cells) },
-            .height = .{ .cells = @floatFromInt(widget_height) },
-            .overflow = .hidden,
-            .background = colors.background,
-            .white_space = .pre,
-        });
         root.asElement().focusable = true;
         root.asElement().tab_index = -1;
         self.root_node = root;
         self.focus_node_value = root;
-
-        if (widget_height == 0 or row_count == 0 or !options.enabled) {
-            self.focus_node_value = null;
-            return root;
-        }
-
-        // Gutter background covers the full widget height; content rows paint
-        // only the text area, leaving this background visible behind numbers.
-        if (gutter > 0) {
-            const gutter_bg = try doc.createElement(.div);
-            gutter_bg.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(gutter) },
-                .height = .{ .cells = @floatFromInt(widget_height) },
-                .background = colors.gutter_background,
-            });
-            _ = try root.appendChild(gutter_bg);
-        }
-
-        // Paint the last row first when it is shifted upwards, so earlier rows
-        // overpaint it, matching upstream's z-index swap.
-        if (self.last_line_relative_position < 0 and row_count > 1) {
-            try self.paintRow(doc, root, row_count - 1, row_count, gutter, fold_column, content_width, colors);
-            for (0..row_count - 1) |index| {
-                try self.paintRow(doc, root, index, row_count, gutter, fold_column, content_width, colors);
-            }
-        } else {
-            for (0..row_count) |index| {
-                try self.paintRow(doc, root, index, row_count, gutter, fold_column, content_width, colors);
-            }
-        }
-
+        self.rendered_geometry = null;
+        self.rendered_rows.clearRetainingCapacity();
+        const gutter_bg = try doc.createElement(.div);
+        _ = try root.appendChild(gutter_bg);
+        self.gutter_background_node = gutter_bg;
         _ = try root.addEventListener(.{
             .context = self,
             .key_down = onKeyDown,
             .blur = onBlur,
             .focus = onFocus,
         });
+        _ = try self.renderRoot(doc, root);
         return root;
+    }
+
+    /// Port of _findIndexToRebuildFrom and _renderRootNode. Keep the
+    /// existing prefix as rendered rows; only the changed suffix is replaced.
+    fn renderRoot(self: *StickyScrollWidget, doc: *ui.Document, root: *ui.Node) !bool {
+        const host = self.host;
+        const ctx = host.context;
+        const options = host.options(ctx);
+        const geometry = RenderGeometry{
+            .width = self.width_cells,
+            .gutter = @min(host.gutter_width(ctx), self.width_cells),
+            .fold_column = @min(host.fold_cell_column(ctx), self.width_cells),
+            .scroll_left = if (options.scroll_with_editor) host.scroll_left(ctx) else 0,
+            .colors = host.colors(ctx),
+            .cursor_line = if (host.line_numbers(ctx).render_type == .Relative) host.cursor_model_line(ctx) else 0,
+            .focused_index = if (self.focused) self.focused_index else -1,
+            .hovered_index = self.hovered_index,
+        };
+        var rebuild = self.rebuild_from_index orelse self.line_numbers.items.len;
+        self.rebuild_from_index = null;
+        if (self.rendered_geometry) |previous| {
+            if (previous.width != geometry.width or previous.gutter != geometry.gutter or previous.fold_column != geometry.fold_column or
+                previous.scroll_left != geometry.scroll_left or !std.meta.eql(previous.colors, geometry.colors) or previous.cursor_line != geometry.cursor_line)
+            {
+                rebuild = 0;
+            } else {
+                if (previous.focused_index != geometry.focused_index) {
+                    if (previous.focused_index >= 0) rebuild = @min(rebuild, @as(usize, @intCast(previous.focused_index)));
+                    if (geometry.focused_index >= 0) rebuild = @min(rebuild, @as(usize, @intCast(geometry.focused_index)));
+                }
+                if (previous.hovered_index != geometry.hovered_index) {
+                    if (previous.hovered_index) |index| rebuild = @min(rebuild, index);
+                    if (geometry.hovered_index) |index| rebuild = @min(rebuild, index);
+                }
+            }
+        } else rebuild = 0;
+        const row_count = if (options.enabled) self.line_numbers.items.len else 0;
+        rebuild = @min(rebuild, @min(row_count, self.rendered_rows.items.len));
+        for (self.rendered_rows.items[0..rebuild], 0..) |row, index| {
+            const current_fold = if (self.foldingIcon(self.line_numbers.items[index], self.hovered_index == index)) |icon| icon.collapsed else null;
+            if (row.line_number != self.line_numbers.items[index] or row.folded != current_fold) {
+                rebuild = index;
+                break;
+            }
+        }
+        const geometry_changed = self.rendered_geometry == null or !std.meta.eql(self.rendered_geometry.?, geometry);
+        const positions_changed = self.rendered_height != self.height_cells or self.rendered_relative_position != self.last_line_relative_position;
+        const rows_changed = rebuild != row_count or rebuild != self.rendered_rows.items.len;
+        if (!geometry_changed and !positions_changed and !rows_changed) return false;
+
+        root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(geometry.width) },
+            .height = .{ .cells = @floatFromInt(self.height_cells) },
+            .overflow = .hidden,
+            .background = geometry.colors.background,
+            .white_space = .pre,
+        });
+        if (self.gutter_background_node) |gutter_bg| gutter_bg.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(geometry.gutter) },
+            .height = .{ .cells = @floatFromInt(self.height_cells) },
+            .background = geometry.colors.gutter_background,
+        });
+
+        for (self.rendered_rows.items[rebuild..]) |row| doc.destroy(row.node);
+        self.rendered_rows.shrinkRetainingCapacity(rebuild);
+        try self.rendered_rows.ensureTotalCapacity(self.allocator, row_count);
+        for (rebuild..row_count) |index| {
+            const node = try self.paintRow(doc, root, index, row_count, geometry.gutter, geometry.fold_column, geometry.width -| geometry.gutter, geometry.colors);
+            const line_number = self.line_numbers.items[index];
+            self.rendered_rows.appendAssumeCapacity(.{
+                .line_number = line_number,
+                .node = node,
+                .folded = if (self.foldingIcon(line_number, self.hovered_index == index)) |icon| icon.collapsed else null,
+            });
+        }
+
+        // _updatePosition is independent of content: the last sticky line
+        // can slide upwards as its scope leaves the viewport.
+        for (self.rendered_rows.items, 0..) |row, index| {
+            var style = row.node.asElement().style;
+            const top = @as(isize, @intCast(index)) + if (index + 1 == row_count) self.last_line_relative_position else 0;
+            style.top = .{ .cells = @floatFromInt(top) };
+            row.node.setStyle(style);
+        }
+        // The terminal has no CSS z-index: keep the last sliding row behind
+        // earlier rows by placing it first, otherwise preserve natural order.
+        if (row_count > 0) {
+            if (self.last_line_relative_position < 0 and row_count > 1) {
+                _ = try root.appendChild(self.rendered_rows.items[row_count - 1].node);
+                for (self.rendered_rows.items[0 .. row_count - 1]) |row| _ = try root.appendChild(row.node);
+            } else {
+                for (self.rendered_rows.items) |row| _ = try root.appendChild(row.node);
+            }
+        }
+        self.focus_node_value = if (row_count == 0) null else root;
+        self.rendered_geometry = geometry;
+        self.rendered_height = self.height_cells;
+        self.rendered_relative_position = self.last_line_relative_position;
+        return true;
     }
 
     fn paintRow(
@@ -368,14 +487,13 @@ pub const StickyScrollWidget = struct {
         fold_column: usize,
         content_width: usize,
         colors: Colors,
-    ) !void {
+    ) !*ui.Node {
         const model_line = self.line_numbers.items[index];
         var top: isize = @intCast(index);
         if (index + 1 == row_count and self.last_line_relative_position != 0) {
             top += self.last_line_relative_position;
         }
-        if (top < 0) return;
-        const row_top: usize = @intCast(top);
+        const row_top = top;
         const is_focused = self.focused and self.focused_index == @as(isize, @intCast(index));
         const is_hovered = self.hovered_index == index;
         const is_highlighted = is_focused or is_hovered;
@@ -469,12 +587,18 @@ pub const StickyScrollWidget = struct {
             }
         }
 
+        // Upstream STICKY_INDEX_ATTR identifies the rendered row, even
+        // when its last line is shifted and overlaps another sticky line.
+        var index_buffer: [32]u8 = undefined;
+        try row.setAttribute("data-sticky-index", try std.fmt.bufPrint(&index_buffer, "{d}", .{index}));
         _ = try row.addEventListener(.{
             .context = self,
             .mouse_down = onRowMouseDown,
+            .click = onRowClick,
             .mouse_move = onRowMouseMove,
         });
         _ = try root.appendChild(row);
+        return row;
     }
 
     fn paintContent(
@@ -516,7 +640,7 @@ pub const StickyScrollWidget = struct {
 
         const flags = try allocator.alloc(u32, content_width);
         @memset(flags, 0);
-        return try line.paint(doc, .{
+        const content = try line.paint(doc, .{
             .left_cells = left,
             .top_cells = 0,
             .width_cells = content_width,
@@ -526,6 +650,8 @@ pub const StickyScrollWidget = struct {
             .decoration_bits_fn = host.decoration_bits_fn,
             .borrow_text = false,
         }, host.style_fn);
+        try content.setAttribute("data-sticky-content", "true");
+        return content;
     }
 
     const FoldingIcon = struct { collapsed: bool };
@@ -564,21 +690,13 @@ pub const StickyScrollWidget = struct {
         };
     }
 
-    /// Maps a widget-local row to the displayed sticky index. The widget is
-    /// always anchored at the top of the editor, so mouse `y` is the row.
-    fn rowIndexAt(self: *const StickyScrollWidget, y: usize) ?usize {
-        const count = self.line_numbers.items.len;
-        if (count == 0) return null;
-        var index: usize = 0;
-        while (index < count) : (index += 1) {
-            var top: isize = @intCast(index);
-            if (index + 1 == count and self.last_line_relative_position != 0) {
-                top += self.last_line_relative_position;
-            }
-            if (top < 0) continue;
-            if (@as(usize, @intCast(top)) == y) return index;
-        }
-        return null;
+    /// Port of getLineIndexFromChildDomNode: the row listener receives
+    /// the actual rendered sticky row, rather than recomputing its identity
+    /// from the mutable viewport geometry.
+    fn rowIndex(self: *const StickyScrollWidget, node: *const ui.Node) ?usize {
+        const value = node.getAttribute("data-sticky-index") orelse return null;
+        const index = std.fmt.parseInt(usize, value, 10) catch return null;
+        return if (index < self.line_numbers.items.len) index else null;
     }
 
     fn onFocus(context: ?*anyopaque, _: *ui.FocusEvent) void {
@@ -615,35 +733,59 @@ pub const StickyScrollWidget = struct {
         }
     }
 
-    fn onRowMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
-        const self: *StickyScrollWidget = @ptrCast(@alignCast(context orelse return));
-        const rect = event.current_target.?.parent.?.asElement().rect;
-        const index = self.rowIndexAt(event.y -| ui.cell.snap(rect.y)) orelse return;
+    fn onRowMouseDown(_: ?*anyopaque, event: *ui.MouseEvent) void {
+        // The overlay owns the press, but navigation occurs on CLICK just
+        // as in StickyScrollController._registerMouseListeners. Revealing
+        // on mouse-down changes the hit target before mouse-up.
+        if (event.button != .left) return;
         event.preventDefault();
         event.stopPropagation();
-        self.host.set_show_end_for_line(self.host.context, null);
+    }
 
+    /// Upstream getEditorPositionFromNode maps a rendered span's start to
+    /// a model column. Terminal text runs have cell rects instead of browser
+    /// spans; the content root's rect includes horizontal editor scrolling.
+    fn getEditorPositionFromNode(self: *StickyScrollWidget, node: ?*ui.Node, row: *ui.Node, model_line: usize) ?Position {
+        const target = node orelse return null;
+        var current: ?*ui.Node = target;
+        while (current) |candidate| : (current = candidate.parent) {
+            if (candidate == row) break;
+            if (candidate.getAttribute("data-sticky-content") != null) {
+                if (target.kind == .text) {
+                    const offset = @max(0, target.asText().rect.x - candidate.asElement().rect.x);
+                    return self.host.position_at_cell(self.host.context, model_line, @intFromFloat(@round(offset))) orelse Position.init(model_line, 1);
+                }
+                return Position.init(model_line, 1);
+            }
+        }
+        return null;
+    }
+
+    fn onRowClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *StickyScrollWidget = @ptrCast(@alignCast(context orelse return));
+        const row = event.current_target orelse return;
+        const index = self.rowIndex(row) orelse return;
+        const rect = row.parent.?.asElement().rect;
         const model_line = self.line_numbers.items[index];
         const host = self.host;
-        if (event.mods.shift) {
-            const end_line = self.end_lines.items[index];
-            host.reveal_line_centered(host.context, end_line);
-            return;
-        }
-
         const fold_column = host.fold_cell_column(host.context);
-        if (event.x -| ui.cell.snap(rect.x) == fold_column and self.foldingIcon(model_line, true) != null) {
-            host.toggle_fold(host.context, model_line);
-            return;
-        }
-
-        host.reveal_position(host.context, Position.init(model_line, 1));
+        event.preventDefault();
+        event.stopPropagation();
+        const position = self.getEditorPositionFromNode(event.target, row, model_line);
+        const folding_icon = event.x -| ui.cell.snap(rect.x) == fold_column and self.foldingIcon(model_line, true) != null;
+        host.on_sticky_click(host.context, .{
+            .model_line = model_line,
+            .position = position,
+            .end_line = self.end_lines.items[index],
+            .folding_icon = folding_icon,
+            .mods = event.mods,
+            .button = event.button,
+        });
     }
 
     fn onRowMouseMove(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *StickyScrollWidget = @ptrCast(@alignCast(context orelse return));
-        const rect = event.current_target.?.parent.?.asElement().rect;
-        const index = self.rowIndexAt(event.y -| ui.cell.snap(rect.y)) orelse return;
+        const index = self.rowIndex(event.current_target orelse return) orelse return;
         if (self.hovered_index != index) {
             self.hovered_index = index;
             self.host.request_frame(self.host.context);

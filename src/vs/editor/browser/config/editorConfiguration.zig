@@ -69,6 +69,7 @@ const supported_options = [_]EditorOption{
     .scrollOnMiddleClick,
     .scrollPredominantAxis,
     .selectionClipboard,
+    .selectOnLineNumbers,
     .tabFocusMode,
     .wordWrapIndicator,
     .folding,
@@ -164,6 +165,7 @@ pub fn optionField(comptime option: EditorOption) []const u8 {
         .scrollOnMiddleClick => "scroll_on_middle_click",
         .scrollPredominantAxis => "scroll_predominant_axis",
         .selectionClipboard => "selection_clipboard",
+        .selectOnLineNumbers => "select_on_line_numbers",
         .tabFocusMode => "tab_focus_mode",
         .wordWrapIndicator => "word_wrap_indicator",
         .folding => "folding",
@@ -262,6 +264,7 @@ pub const ComputedEditorOptions = struct {
     scroll_on_middle_click: bool = false,
     scroll_predominant_axis: bool = true,
     selection_clipboard: bool = builtin.os.tag == .linux,
+    select_on_line_numbers: bool = true,
     tab_focus_mode: bool = false,
     word_wrap_indicator: bool = false,
     folding: bool = true,
@@ -435,7 +438,8 @@ test "ComputedEditorOptions exposes the supported options" {
         _ = options.read(option);
         _ = view.get(option);
     }
-    try std.testing.expectEqual(@as(usize, 87), supported_options.len);
+    try std.testing.expectEqual(@as(usize, 88), supported_options.len);
+    try std.testing.expect(options.get(.selectOnLineNumbers));
     try std.testing.expectEqual(editorOptions.FoldingStrategy.auto, options.get(.foldingStrategy));
     try std.testing.expect(options.get(.foldingHighlight));
     try std.testing.expect(!options.get(.foldingImportsByDefault));

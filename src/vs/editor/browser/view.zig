@@ -220,17 +220,13 @@ pub const View = struct {
             host,
         );
 
-        self.overlay_widgets.prepareNodeReset(false);
-        clearPartRoot(options.doc, options.overlay_widgets_root, host);
-        try self.overlay_widgets.render(
+        try self.overlay_widgets.renderRetained(
             options.doc,
             options.overlay_widgets_root,
             options.cols,
             options.text_height,
+            host,
         );
-        if (host) |retained| {
-            for (self.overlay_widgets.entries.items) |entry| try retained.addSubtree(entry.node);
-        }
 
         clearPartRoot(options.doc, options.content_widgets_root, host);
         try self.content_widgets.render(

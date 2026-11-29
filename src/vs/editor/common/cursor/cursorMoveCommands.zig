@@ -1,3 +1,4 @@
+// Port of the portable commands in `src/vs/editor/common/cursor/cursorMoveCommands.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Position = @import("../core/position.zig").Position;
@@ -46,6 +47,68 @@ pub const WordDirection = enum {
 };
 
 pub const CursorMoveCommands = struct {
+    /// Port of CursorMoveCommands.line, including continued whole-line
+    /// selection in view coordinates when the pointer crosses wrapped rows.
+    pub fn selectLine(
+        model: *@import("../model/textModel.zig").TextModel,
+        view_model: ICursorSimpleModel,
+        converter: @import("../coordinatesConverter.zig").ICoordinatesConverter,
+        cursor: CursorState,
+        in_selection_mode: bool,
+        model_position: Position,
+        view_position: ?Position,
+    ) PartialCursorState {
+        const position = model.validatePosition(model_position);
+        const view = if (view_position) |value| converter.validateViewPosition(converter.context, value, position) else converter.convertModelPositionToViewPosition(converter.context, position, .None, false, false);
+        if (!in_selection_mode) {
+            const line_count = model.getLineCount();
+            const end_line = @min(position.lineNumber + 1, line_count);
+            const end_column = if (position.lineNumber == line_count) model.getLineMaxColumn(line_count) else 1;
+            return CursorState.fromModelState(SingleCursorState.init(Range.init(position.lineNumber, 1, end_line, end_column), .Line, 0, Position.init(end_line, end_column), 0));
+        }
+        const entering_line = cursor.modelState.selectionStart.startLineNumber;
+        if (position.lineNumber < entering_line) {
+            return CursorState.fromViewState(cursor.viewState.move(true, view.lineNumber, 1, 0));
+        }
+        if (position.lineNumber > entering_line) {
+            const line_count = view_model.getLineCount(view_model.context);
+            const end_line = @min(view.lineNumber + 1, line_count);
+            const end_column = if (view.lineNumber == line_count) view_model.getLineMaxColumn(view_model.context, line_count) else 1;
+            return CursorState.fromViewState(cursor.viewState.move(true, end_line, end_column, 0));
+        }
+        const end = cursor.modelState.selectionStart.getEndPosition();
+        return CursorState.fromModelState(cursor.modelState.move(true, end.lineNumber, end.column, 0));
+    }
+
+    pub fn word(model: *@import("../model/textModel.zig").TextModel, model_adapter: ICursorSimpleModel, classifier: *const WordCharacterClassifier, cursor: CursorState, in_selection_mode: bool, model_position: Position) PartialCursorState {
+        return CursorState.fromModelState(WordOperations.selectWord(classifier, model_adapter, cursor.modelState, in_selection_mode, model.validatePosition(model_position)));
+    }
+
+    /// Port of CursorMoveCommands.moveTo. Preserve the selection start kind
+    /// for word/line gestures and validate the particular wrapped view row.
+    pub fn moveTo(
+        model: *@import("../model/textModel.zig").TextModel,
+        model_adapter: ICursorSimpleModel,
+        view_model: ICursorSimpleModel,
+        classifier: *const WordCharacterClassifier,
+        converter: @import("../coordinatesConverter.zig").ICoordinatesConverter,
+        cursor: CursorState,
+        in_selection_mode: bool,
+        model_position: Position,
+        view_position: ?Position,
+    ) PartialCursorState {
+        if (in_selection_mode) {
+            if (cursor.modelState.selectionStartKind == .Word) return word(model, model_adapter, classifier, cursor, true, model_position);
+            if (cursor.modelState.selectionStartKind == .Line) return selectLine(model, view_model, converter, cursor, true, model_position, view_position);
+        }
+        const position = model.validatePosition(model_position);
+        const view = if (view_position) |value|
+            converter.validateViewPosition(converter.context, value, position)
+        else
+            converter.convertModelPositionToViewPosition(converter.context, position, .None, false, false);
+        return CursorState.fromViewState(cursor.viewState.move(in_selection_mode, view.lineNumber, view.column, 0));
+    }
+
     pub fn expandLineSelection(allocator: Allocator, model: ICursorSimpleModel, cursors: []const CursorState) ![]PartialCursorState {
         const result = try allocator.alloc(PartialCursorState, cursors.len);
         for (cursors, 0..) |cursor, i| {
@@ -103,6 +166,34 @@ pub const CursorMoveCommands = struct {
         }
         return result;
     }
+    fn targetFoldedDown(start_line: usize, count: usize, hidden_areas: []const Range, line_count: usize) usize {
+        var current = start_line;
+        var index: usize = 0;
+        for (0..count) |_| {
+            if (current >= line_count) return line_count;
+            var candidate = current + 1;
+            while (index < hidden_areas.len and hidden_areas[index].endLineNumber < candidate) index += 1;
+            if (index < hidden_areas.len and hidden_areas[index].startLineNumber <= candidate) candidate = hidden_areas[index].endLineNumber + 1;
+            if (candidate > line_count) return current;
+            current = candidate;
+        }
+        return current;
+    }
+
+    fn targetFoldedUp(start_line: usize, count: usize, hidden_areas: []const Range) usize {
+        var current = start_line;
+        var index = hidden_areas.len;
+        for (0..count) |_| {
+            if (current <= 1) return 1;
+            var candidate = current - 1;
+            while (index > 0 and hidden_areas[index - 1].startLineNumber > candidate) index -= 1;
+            if (index > 0 and hidden_areas[index - 1].endLineNumber >= candidate) candidate = hidden_areas[index - 1].startLineNumber -| 1;
+            if (candidate < 1) return current;
+            current = candidate;
+        }
+        return current;
+    }
+
     pub fn simpleMove(
         allocator: Allocator,
         config: *const CursorConfiguration,
@@ -113,6 +204,7 @@ pub const CursorMoveCommands = struct {
         in_selection_mode: bool,
         value: usize,
         unit: Unit,
+        hidden_areas: []const Range,
     ) ![]PartialCursorState {
         const result = try allocator.alloc(PartialCursorState, cursors.len);
         errdefer allocator.free(result);
@@ -138,14 +230,22 @@ pub const CursorMoveCommands = struct {
                     }
                 },
                 .up => {
-                    if (unit == .wrapped_line) {
+                    if (unit == .folded_line) {
+                        const start_line = if (cursor.modelState.hasSelection() and !in_selection_mode) cursor.modelState.selection.startLineNumber else cursor.modelState.position.lineNumber;
+                        const target = targetFoldedUp(start_line, value, hidden_areas);
+                        result[i] = CursorState.fromModelState(if (target == start_line) cursor.modelState else MoveOperations.moveUp(config, model, cursor.modelState, in_selection_mode, start_line - target));
+                    } else if (unit == .wrapped_line) {
                         result[i] = CursorState.fromViewState(MoveOperations.moveUp(config, view_model, cursor.viewState, in_selection_mode, value));
                     } else {
                         result[i] = CursorState.fromModelState(MoveOperations.moveUp(config, model, cursor.modelState, in_selection_mode, value));
                     }
                 },
                 .down => {
-                    if (unit == .wrapped_line) {
+                    if (unit == .folded_line) {
+                        const start_line = if (cursor.modelState.hasSelection() and !in_selection_mode) cursor.modelState.selection.endLineNumber else cursor.modelState.position.lineNumber;
+                        const target = targetFoldedDown(start_line, value, hidden_areas, model.getLineCount(model.context));
+                        result[i] = CursorState.fromModelState(if (target == start_line) cursor.modelState else MoveOperations.moveDown(config, model, cursor.modelState, in_selection_mode, target - start_line));
+                    } else if (unit == .wrapped_line) {
                         result[i] = CursorState.fromViewState(MoveOperations.moveDown(config, view_model, cursor.viewState, in_selection_mode, value));
                     } else {
                         result[i] = CursorState.fromModelState(MoveOperations.moveDown(config, model, cursor.modelState, in_selection_mode, value));
@@ -401,3 +501,13 @@ pub const CursorMoveCommands = struct {
         ));
     }
 };
+
+test "CursorMoveCommands: folded movement skips collapsed regions and stops at EOF" {
+    const testing = std.testing;
+    const areas = [_]Range{ Range.init(3, 1, 5, 1), Range.init(8, 1, 10, 1) };
+    try testing.expectEqual(@as(usize, 6), CursorMoveCommands.targetFoldedDown(2, 1, &areas, 12));
+    try testing.expectEqual(@as(usize, 11), CursorMoveCommands.targetFoldedDown(2, 3, &areas, 12));
+    try testing.expectEqual(@as(usize, 7), CursorMoveCommands.targetFoldedDown(7, 1, &areas, 10));
+    try testing.expectEqual(@as(usize, 2), CursorMoveCommands.targetFoldedUp(6, 1, &areas));
+    try testing.expectEqual(@as(usize, 6), CursorMoveCommands.targetFoldedUp(11, 2, &areas));
+}

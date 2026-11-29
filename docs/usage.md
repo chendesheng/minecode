@@ -57,6 +57,18 @@ or migrated. Explicit overrides can still select a different directory.
 `--logsPath` overrides the log directory. `--extensions-dir` also controls
 which declarative extensions and themes are scanned at startup.
 
+## Editor mouse navigation
+
+Click text to place the caret; Shift-click or drag extends the selection.
+Double-click selects a word, triple-click selects a line, and four clicks
+select the document. Click a line number to select the line (controlled by
+`editor.selectOnLineNumbers`). Alt-click adds or removes a cursor with the
+default multicursor modifier; `editor.multiCursorModifier` changes that
+modifier where the terminal reports it (the mouse protocol does not report
+the macOS Command key). Clicking below the last line places the caret at the end of the
+document. Sticky scope rows navigate to the scope, and Shift-click navigates
+to its end.
+
 ## Extension tests
 
 When an enabled extension registers a test controller, Testing appears in the

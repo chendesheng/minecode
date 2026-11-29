@@ -492,6 +492,7 @@ pub fn OptionValueType(comptime option: EditorOption) type {
         .scrollOnMiddleClick,
         .scrollPredominantAxis,
         .selectionClipboard,
+        .selectOnLineNumbers,
         .tabFocusMode,
         .wordWrapIndicator,
         .folding,

@@ -497,6 +497,7 @@ pub const DocumentSymbolsOutlineCreator = struct {
     fn revealRange(context: *anyopaque, range: Range) !void {
         const editor: *Editor = @ptrCast(@alignCast(context));
         try editor.setSelections(&.{Selection.init(range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn)});
+        _ = editor.revealRange(range, .CenterIfOutsideViewport);
     }
 
     fn requestRender(_: *anyopaque) void {}

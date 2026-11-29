@@ -913,9 +913,9 @@ pub const View = struct {
     /// scrolls the viewport. Returns true when the caret or selection changed.
     pub fn dispatchMouse(self: *View, event: *ui.MouseEvent) !bool {
         try self.ensureRendered();
+        const mouse_target_data = try self.mouseTargetAt(event.x, event.y);
         if (self.editor.on_did_mouse_event.hasListeners()) {
-            const target = try self.mouseTargetAt(event.x, event.y);
-            try self.editor.on_did_mouse_event.fire(.{ .target = target, .event = event });
+            try self.editor.on_did_mouse_event.fire(.{ .target = mouse_target_data, .event = event });
             if (event.default_prevented or event.propagation_stopped) return true;
         }
         const glyph_line = if (event.y >= self.top_inset_rows and event.x < self.editor.gutterGlyphWidth()) self.editor.viewLineAtViewportRow(event.y - self.top_inset_rows) else null;
@@ -950,14 +950,11 @@ pub const View = struct {
             .scrollbar_dragging = mouseScrollbarDragging,
             .drag_scrollbar = mouseDragScrollbar,
             .toggle_fold = mouseToggleFold,
-            .line_for_node = mouseLineForNode,
-            .position_at_cell = mousePositionAtCell,
-            .set_cursor = mouseSetCursor,
-            .selection_start = mouseSelectionStart,
-            .select_from = mouseSelectFrom,
-            .update_drag_selection = mouseUpdateDragSelection,
+            .dispatch_navigation = mouseDispatchNavigation,
+            .select_on_line_numbers = mouseSelectOnLineNumbers,
+            .now_ms = mouseNowMs,
             .dispatch_click = mouseDispatchClick,
-        }, event, target);
+        }, event, mouse_target_data);
     }
 
     fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
@@ -1019,34 +1016,25 @@ pub const View = struct {
         return self.toggleFoldControl(x, y);
     }
 
-    fn mouseLineForNode(context: *anyopaque, node: *ui.Node) ?usize {
+    fn mouseDispatchNavigation(context: *anyopaque, data: @import("../vs/editor/browser/view/viewController.zig").IMouseDispatchData) void {
         const self: *View = @ptrCast(@alignCast(context));
-        return self.lineViewLineAt(node);
+        const view_controller = @import("../vs/editor/browser/view/viewController.zig");
+        var commands = @import("../vs/editor/browser/coreCommands.zig").NavigationCommands{
+            .editor = self.editor,
+            .reveal_type = data.revealType,
+        };
+        const controller = view_controller.ViewController.init(self.terminal_view_host.context.configuration, self.terminal_view_host.viewModelInterface(), self.editor.model, commands.interface());
+        controller.dispatchMouse(data);
     }
 
-    fn mousePositionAtCell(context: *anyopaque, view_line: usize, x: usize) !Position {
+    fn mouseSelectOnLineNumbers(context: *anyopaque) bool {
         const self: *View = @ptrCast(@alignCast(context));
-        return self.positionAtCell(view_line, x);
+        return self.terminal_view_host.options.get(.selectOnLineNumbers);
     }
 
-    fn mouseSetCursor(context: *anyopaque, position: Position) !void {
+    fn mouseNowMs(context: *anyopaque) i64 {
         const self: *View = @ptrCast(@alignCast(context));
-        try self.editor.setMouseSelection(position, position);
-    }
-
-    fn mouseSelectionStart(context: *anyopaque) Position {
-        const self: *View = @ptrCast(@alignCast(context));
-        return self.editor.modelSelection().getSelectionStart();
-    }
-
-    fn mouseSelectFrom(context: *anyopaque, anchor: Position, position: Position) !void {
-        const self: *View = @ptrCast(@alignCast(context));
-        try self.selectFrom(anchor, position);
-    }
-
-    fn mouseUpdateDragSelection(context: *anyopaque, anchor: Position, position: Position) !void {
-        const self: *View = @ptrCast(@alignCast(context));
-        try self.editor.updateDragSelection(anchor, position);
+        return @import("../vs/base/common/timeCompat.zig").milliTimestamp(self.editor.clockIo());
     }
 
     fn mouseDispatchClick(
@@ -1110,8 +1098,10 @@ pub const View = struct {
             .view_line_at_row = mouseViewLineAtRow,
             .whitespace_at_row = mouseWhitespaceAtRow,
             .end_position_at_view_line = mouseEndPositionAtViewLine,
+            .end_view_position_at_view_line = mouseEndViewPositionAtViewLine,
             .line_text_width = mouseLineTextWidth,
             .position_at_view_point = mousePositionAtViewPoint,
+            .view_position_at_point = mouseViewPositionAtPoint,
             .injected_text_at_view_point = mouseInjectedTextAtViewPoint,
             .glyph_lane_at = mouseGlyphLaneAt,
         }, x, y);
@@ -1169,6 +1159,12 @@ pub const View = struct {
         return self.editor.viewLayout().getWhitespaceAtVerticalOffset(@floatFromInt(self.editor.scrollTop() + row));
     }
 
+    fn mouseEndViewPositionAtViewLine(context: *anyopaque, line: usize) !Position {
+        const self: *View = @ptrCast(@alignCast(context));
+        const data = try self.editor.viewLineData(line);
+        return Position.init(line, data.maxColumn);
+    }
+
     fn mouseEndPositionAtViewLine(context: *anyopaque, line: usize) !Position {
         const self: *View = @ptrCast(@alignCast(context));
         const data = try self.editor.viewLineData(line);
@@ -1178,6 +1174,11 @@ pub const View = struct {
     fn mouseLineTextWidth(context: *anyopaque, view_line: usize) ?usize {
         const self: *View = @ptrCast(@alignCast(context));
         return self.terminal_view_host.getLineWidth(view_line);
+    }
+
+    fn mouseViewPositionAtPoint(context: *anyopaque, view_line: usize, column: usize) !Position {
+        const self: *View = @ptrCast(@alignCast(context));
+        return self.editor.viewPositionAtViewPoint(view_line, column);
     }
 
     fn mousePositionAtViewPoint(context: *anyopaque, view_line: usize, column: usize) !Position {
@@ -1222,11 +1223,7 @@ pub const View = struct {
         const signed: isize = @as(isize, @intCast(x)) - @as(isize, @intCast(gutter)) +
             @as(isize, @intCast(self.editor.scrollLeft()));
         const offset: usize = if (signed <= 0) 0 else @intCast(signed);
-        return self.editor.positionAtViewPoint(view_line, offset);
-    }
-
-    fn selectFrom(self: *View, anchor: Position, position: Position) !void {
-        try self.editor.setMouseSelection(anchor, position);
+        return self.editor.viewPositionAtViewPoint(view_line, offset);
     }
 
     /// Mirrors the editor's horizontal scroll range into the UI scroll view.
@@ -4245,6 +4242,11 @@ test "View: mouse target distinguishes text, empty area, gutter and status" {
     const after_lines = try view.mouseTargetAt(editor.gutterWidth(), 3);
     try std.testing.expectEqual(editorBrowser.MouseTargetType.content_empty, after_lines.type);
     try std.testing.expect(after_lines.detail.?.content_empty.is_after_lines);
+    try std.testing.expectEqual(Position.init(1, 4), after_lines.position.?);
+    try std.testing.expectEqual(Position.init(1, 4), after_lines.view_position.?);
+    var below = testMouse(.down, editor.gutterWidth(), 3);
+    try std.testing.expect(try view.dispatchMouse(&below));
+    try std.testing.expectEqual(Position.init(1, 4), editor.modelCursorPosition());
 
     const gutter = try view.mouseTargetAt(0, 0);
     try std.testing.expectEqual(editorBrowser.MouseTargetType.gutter_line_numbers, gutter.type);
@@ -4425,6 +4427,129 @@ test "View: a click on a wrapped continuation maps to its model line" {
     try std.testing.expect(try view.dispatchMouse(&click));
     try std.testing.expectEqual(expected.lineNumber, editor.modelCursorPosition().lineNumber);
     try std.testing.expectEqual(expected.column, editor.modelCursorPosition().column);
+}
+
+test "View: click on a visible wrapped row does not reveal the next row" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "aaaa bbbbb ccccc ddddd eeeee fffff ggggg hhhhh iiiii jjjjj kkkkk lllll mmmmm nnnnn ooooo ppppp", "test.txt", 22, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    editor.setWordWrapOptions(.on, 80, .None, false);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try view.refresh();
+    const row = editor.textHeight() - 1;
+    const line = editor.viewLineAtViewportRow(row).?;
+    try std.testing.expect(line < editor.viewLineCount());
+    const scroll_top = editor.scrollTop();
+    var click = testMouse(.down, editor.textAreaRight() - 1, row);
+    try std.testing.expect(try view.dispatchMouse(&click));
+    try std.testing.expectEqual(line, editor.viewCursorPosition().lineNumber);
+    try std.testing.expectEqual(scroll_top, editor.scrollTop());
+}
+
+test "View: click on the visible horizontal edge does not scroll" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "test.txt", 24, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    editor.setWordWrapOptions(.off, 80, .None, false);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try view.refresh();
+    try std.testing.expect(editor.setScrollLeft(10));
+    try view.refresh();
+    var click = testMouse(.down, editor.gutterWidth(), 0);
+    try std.testing.expect(try view.dispatchMouse(&click));
+    try std.testing.expectEqual(@as(usize, 10), editor.scrollLeft());
+}
+
+test "View: click counts dispatch word line and document selections through ViewController" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "alpha beta\nsecond row\nthird row", "test.txt", 40, 6);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try view.refresh();
+    const x = editor.gutterWidth() + 2;
+    for (1..5) |count| {
+        var down = testMouse(.down, x, 0);
+        try std.testing.expect(try view.dispatchMouse(&down));
+        var up = testMouse(.up, x, 0);
+        _ = try view.dispatchMouse(&up);
+        const selection = editor.modelSelection();
+        switch (count) {
+            1 => try std.testing.expect(selection.isEmpty()),
+            2 => try std.testing.expectEqual(Selection.init(1, 1, 1, 6), selection),
+            3 => try std.testing.expectEqual(Selection.init(1, 1, 2, 1), selection),
+            4 => try std.testing.expectEqual(Selection.init(1, 1, 3, 10), selection),
+            else => unreachable,
+        }
+    }
+}
+
+test "View: clicking line numbers and alt-clicking content use navigation commands" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "alpha beta\nsecond row\nthird row", "test.txt", 40, 6);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try view.refresh();
+    var down = testMouse(.down, 2, 1);
+    try std.testing.expect(try view.dispatchMouse(&down));
+    try std.testing.expectEqual(Selection.init(2, 1, 3, 1), editor.modelSelection());
+    var up = testMouse(.up, 2, 1);
+    _ = try view.dispatchMouse(&up);
+    down = testMouse(.down, editor.gutterWidth() + 1, 0);
+    _ = try view.dispatchMouse(&down);
+    up = testMouse(.up, editor.gutterWidth() + 1, 0);
+    _ = try view.dispatchMouse(&up);
+    down = testMouse(.down, editor.gutterWidth() + 1, 2);
+    down.mods.alt = true;
+    _ = try view.dispatchMouse(&down);
+    try std.testing.expectEqual(@as(usize, 2), editor.cursorCount());
+}
+
+test "View: deferred horizontal reveal waits for rendering and cancels on external scroll" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n2\n3\n4\n5\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "test.txt", 24, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    editor.setWordWrapOptions(.off, 80, .None, false);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try view.refresh();
+    const event = @import("../vs/editor/common/viewEvents.zig").ViewEvent{ .ViewRevealRangeRequest = .{
+        .source = "api",
+        .minimalReveal = true,
+        .range = Range.init(6, 50, 6, 50),
+        .selections = null,
+        .verticalType = .Simple,
+        .revealHorizontal = true,
+        .scrollType = .Smooth,
+    } };
+    editor.emitViewEvent(event);
+    try std.testing.expectEqual(@as(usize, 0), editor.scrollLeft());
+    try view.refresh();
+    try std.testing.expect(editor.scrollLeft() > 0);
+    var second = event;
+    second.ViewRevealRangeRequest.range = Range.init(1, 1, 1, 1);
+    editor.emitViewEvent(second);
+    try std.testing.expect(editor.setScrollLeft(5));
+    try view.refresh();
+    try std.testing.expectEqual(@as(usize, 5), editor.scrollLeft());
 }
 
 test "View: shift-click extends and a drag selects without clicking" {

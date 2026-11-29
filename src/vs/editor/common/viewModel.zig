@@ -560,6 +560,9 @@ pub const IViewLayout = struct {
     /// Upstream `IViewLayout.setMaxLineWidth`; defaults to a no-op so test
     /// stubs that do not track line width can omit it.
     set_max_line_width: *const fn (context: *anyopaque, max_line_width: f64) void = noopSetMaxLineWidth,
+    /// Upstream view-layout scroll boundary for reveal requests.
+    set_scroll_position: ?*const fn (context: *anyopaque, position: @import("../../base/common/scrollable.zig").INewScrollPosition, scroll_type: @import("./editorCommon.zig").ScrollType) void = null,
+    validate_scroll_position: ?*const fn (context: *anyopaque, position: @import("../../base/common/scrollable.zig").INewScrollPosition) @import("../../base/common/scrollable.zig").IScrollPosition = null,
 
     pub fn getScrollWidth(self: IViewLayout) f64 {
         return self.get_scroll_width(self.context);

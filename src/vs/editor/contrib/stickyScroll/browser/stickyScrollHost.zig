@@ -54,10 +54,13 @@ pub const StickyScrollHost = struct {
             .show_folding_controls = showFoldingControls,
             .view_line_count = viewLineCount,
             .view_line_for_model_line = viewLineForModelLine,
+            .position_at_cell = positionAtCell,
             .is_model_line_visible = isModelLineVisible,
             .available_width = availableWidth,
             .scroll_left = scrollLeft,
             .request_frame = requestFrame,
+            .remove_widget = removeWidget,
+            .on_sticky_click = onStickyClick,
             .reveal_position = revealPosition,
             .reveal_line_centered = revealLineCentered,
             .toggle_fold = toggleFold,
@@ -127,6 +130,13 @@ pub const StickyScrollHost = struct {
         return selfFrom(context).view_model.editor.viewLineCount();
     }
 
+    fn positionAtCell(context: *anyopaque, model_line: usize, offset: usize) ?Position {
+        const self = selfFrom(context);
+        const view_line = viewLineForModelLine(context, model_line);
+        if (view_line == 0) return null;
+        return self.view_model.editor.positionAtViewPoint(view_line, offset) catch null;
+    }
+
     fn viewLineForModelLine(context: *anyopaque, model_line: usize) usize {
         const self = selfFrom(context);
         const line_count = self.view_model.editor.model.getLineCount();
@@ -143,22 +153,49 @@ pub const StickyScrollHost = struct {
         return cols -| self.view_model.editor.scrollbar_width;
     }
 
+    fn removeWidget(context: *anyopaque) void {
+        const self = selfFrom(context);
+        _ = self.view_model.viewRef().removeOverlayWidget("editor.contrib.stickyScrollWidget");
+        self.controller = null;
+    }
+
     fn requestFrame(context: *anyopaque) void {
         const self = selfFrom(context);
         self.view_callbacks.request_frame(self.view_callbacks.context);
     }
 
-    fn revealPosition(context: *anyopaque, position: Position) void {
+    fn onStickyClick(context: *anyopaque, click: sticky_widget.StickyClick) void {
         const self = selfFrom(context);
-        self.view_model.editor.setCursorPosition(position) catch {};
+        if (self.controller) |controller| controller.onMouseClick(click);
+    }
+
+    /// StickyScrollController._revealInEditor: reveal the *model* position
+    /// through ViewLines before setting the selection and returning focus.
+    /// Normal clicks request horizontal reveal; shift-click reveals just the
+    /// line vertically, as CodeEditorWidget.revealLineInCenterIfOutsideViewport.
+    fn revealInEditor(self: *StickyScrollHost, position: Position, vertical_type: @import("../../../common/viewEvents.zig").VerticalRevealType, reveal_horizontal: bool) void {
+        const editor = self.view_model.editor;
+        const validated = editor.model.validatePosition(position);
+        const view_position = editor.viewPositionOfModelPosition(validated);
+        editor.emitViewEvent(.{ .ViewRevealRangeRequest = .{
+            .source = "api",
+            .minimalReveal = false,
+            .range = @import("../../../common/core/range.zig").Range.fromPositions(view_position, view_position),
+            .selections = null,
+            .verticalType = vertical_type,
+            .revealHorizontal = reveal_horizontal,
+            .scrollType = .Smooth,
+        } });
+        editor.setPosition(validated) catch return;
         self.view_callbacks.focus_editor(self.view_callbacks.context);
     }
 
+    fn revealPosition(context: *anyopaque, position: Position) void {
+        selfFrom(context).revealInEditor(position, .Simple, true);
+    }
+
     fn revealLineCentered(context: *anyopaque, line: usize) void {
-        const self = selfFrom(context);
-        _ = self.view_model.editor.revealLine(line, .CenterIfOutsideViewport);
-        self.view_model.editor.setCursorPosition(Position.init(line, 1)) catch {};
-        self.view_callbacks.focus_editor(self.view_callbacks.context);
+        selfFrom(context).revealInEditor(Position.init(line, 1), .CenterIfOutsideViewport, false);
     }
 
     fn toggleFold(context: *anyopaque, model_line: usize) void {

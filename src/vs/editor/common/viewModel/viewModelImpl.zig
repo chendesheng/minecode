@@ -126,6 +126,27 @@ pub fn reduceRestoreState(model: *text_model.TextModel, converter: ICoordinatesC
     };
 }
 
+/// Port of ViewModelImpl._captureStableViewport and StableViewport.
+/// The terminal's layout already stores the first visible row and its
+/// offset; saveState uses the same model-position mapping.
+pub const StableViewport = struct {
+    viewport_start_model_position: ?Position,
+    start_line_delta: f64,
+
+    pub fn capture(lines: *view_model_lines.ProjectedViewModelLines, converter: ICoordinatesConverter, layout: *ViewLayout) StableViewport {
+        if (layout.getCurrentScrollTop() <= 0) return .{ .viewport_start_model_position = null, .start_line_delta = 0 };
+        const state = saveState(lines, converter, layout);
+        return .{ .viewport_start_model_position = state.firstPosition, .start_line_delta = -state.firstPositionDeltaTop };
+    }
+
+    pub fn recoverViewportStart(self: StableViewport, converter: ICoordinatesConverter, layout: *ViewLayout) void {
+        const model_position = self.viewport_start_model_position orelse return;
+        const view_position = converter.convertModelPositionToViewPosition(converter.context, model_position, .None, false, false);
+        const view_position_top = layout.getVerticalOffsetForLineNumber(view_position.lineNumber, false);
+        layout.setScrollPosition(.{ .scrollTop = view_position_top + self.start_line_delta }, true);
+    }
+};
+
 pub const ViewModel = struct {
     allocator: Allocator,
     model: *text_model.TextModel,

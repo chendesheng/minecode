@@ -2199,16 +2199,30 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   document symbols first and falls back to indentation folding; the syntax
   folding provider is not ported. Clicking a sticky row moves the caret to its
   scope line, Shift-click reveals the line after the scope, and `▸`/`▾` toggles
-  that folding region. `editor.action.toggleStickyScroll` and
+  that folding region. The rendered row owns its index and handles the
+  completed click, not mouse-down. Navigation emits a `ViewRevealRangeRequest`
+  before setting the selection, using the upstream `ViewLines` surrounding-line
+  padding so the destination is not covered by a parent sticky header.
+  Editor geometry changes preserve the model position at the viewport start;
+  unchanged layouts do not reveal an off-screen caret. Text clicks retain the
+  hit-tested view position across wrapped-line boundaries so the normal cursor
+  reveal does not scroll to the next row. Smooth reveal is immediate in cells;
+  horizontal reveal is deferred until the target view lines render and uses
+  the terminal cell mapping and upstream minimum-scroll policy. Sticky rows
+  retain their overlay nodes and are invalidated through view events. Mouse
+  navigation uses ViewController for click counts, word/line/document
+  selection, and multicursor behavior. See
+  [the mouse and sticky-scroll reveal audit](scroll-reveal-audit.md) for
+  upstream ownership, reproduction and remaining portable gaps. `editor.action.toggleStickyScroll` and
   `editor.action.focusStickyScroll` are in the command palette; while focused,
   Up/Down select a row, Enter goes to it and Escape returns to the editor.
   The toggle is session-only because the TUI has no settings-write service.
   Model providers run synchronously on the UI thread; the 300 ms debounce
   coalesces edits but does not cancel an in-flight provider call.
   Terminal limits: no CSS border/shadow, no sub-row/partial scrolling (the
-  header is not duplicated while its line is still the first visible row), no
-  context menu or go-to-definition from a sticky row, and no preview syntax
-  folding provider. `stickyScroll.scrollWithEditor` follows the editor's
+  header is not duplicated while its line is still the first visible row).
+  Remaining portable gaps include the sticky context menu, definition-link
+  gesture and syntax folding provider; see the audit for details. `stickyScroll.scrollWithEditor` follows the editor's
   horizontal offset.
 - Multi-cursor: `Ctrl-Alt-Up`/`Ctrl-Alt-Down` add a cursor above/below,
   `Ctrl-D` adds the next occurrence of the selection, and `Alt-D` selects all

@@ -15,6 +15,7 @@ const IOverlayWidget = editorBrowser.IOverlayWidget;
 /// A placed widget rectangle, used by the host for hit testing.
 pub const WidgetRect = struct {
     node: *ui.Node,
+    widget_context: ?*anyopaque = null,
     left: usize,
     top: usize,
     width: usize,
@@ -54,6 +55,11 @@ pub const ViewOverlayWidgets = struct {
         for (self.widgets.items, 0..) |widget, index| {
             if (std.mem.eql(u8, widget.get_id(widget.context), id)) {
                 if (widget.on_before_node_removed) |callback| callback(widget.context, true);
+                // Removal is applied to the document on the next render. Do
+                // not reuse an old subtree if this address is registered again.
+                for (self.entries.items) |*entry| {
+                    if (entry.widget_context == widget.context) entry.widget_context = null;
+                }
                 _ = self.widgets.orderedRemove(index);
                 return true;
             }
@@ -65,6 +71,7 @@ pub const ViewOverlayWidgets = struct {
         for (self.widgets.items) |widget| {
             if (widget.on_before_node_removed) |callback| callback(widget.context, leaving_document);
         }
+        if (leaving_document) self.entries.clearRetainingCapacity();
     }
 
     /// Port of `ViewOverlayWidgets.render`. Builds the widget subtree into the
@@ -76,11 +83,30 @@ pub const ViewOverlayWidgets = struct {
         cols: usize,
         editor_height: usize,
     ) !void {
-        self.entries.clearRetainingCapacity();
+        try self.renderRetained(doc, root, cols, editor_height, null);
+    }
+
+    pub fn renderRetained(self: *ViewOverlayWidgets, doc: *ui.Document, root: *ui.Node, cols: usize, editor_height: usize, host: ?*editorBrowser.RetainedViewPartHost) !void {
+        var old = self.entries;
+        self.entries = std.array_list.Managed(WidgetRect).init(self.allocator);
+        defer old.deinit();
         for (self.widgets.items) |widget| {
             const width = @min(widget.width(widget.context, cols), cols);
             const height = @min(widget.height(widget.context), editor_height);
-            if (width == 0 or height == 0) continue;
+            var old_index: ?usize = null;
+            for (old.items, 0..) |entry, index| {
+                if (entry.widget_context == widget.context) {
+                    old_index = index;
+                    break;
+                }
+            }
+            if (width == 0 or height == 0) {
+                if (old_index) |index| {
+                    if (widget.on_before_node_removed) |callback| callback(widget.context, false);
+                    removeEntry(doc, host, old.orderedRemove(index));
+                }
+                continue;
+            }
 
             var top: usize = switch (widget.get_position(widget.context)) {
                 .top_right_corner, .top_center, .top_left_corner => 0,
@@ -91,15 +117,31 @@ pub const ViewOverlayWidgets = struct {
                 .top_center => (cols -| width) / 2,
                 .top_left_corner => 0,
             };
-
             if (widget.get_position_coordinates) |position| {
-                const coordinates = position(widget.context, cols, editor_height, width, height) orelse continue;
+                const coordinates = position(widget.context, cols, editor_height, width, height) orelse {
+                    if (old_index) |index| {
+                        if (widget.on_before_node_removed) |callback| callback(widget.context, false);
+                        removeEntry(doc, host, old.orderedRemove(index));
+                    }
+                    continue;
+                };
                 top = @min(coordinates.top, editor_height -| height);
                 left = @min(coordinates.left, cols -| width);
             }
 
-            const container = try doc.createElement(.div);
-            container.setStyle(.{
+            var existing: ?WidgetRect = null;
+            if (old_index) |index| {
+                const entry = old.orderedRemove(index);
+                if (widget.update != null and entry.node.parent == root and entry.node.first_child != null) {
+                    existing = entry;
+                } else {
+                    if (widget.on_before_node_removed) |callback| callback(widget.context, false);
+                    removeEntry(doc, host, entry);
+                }
+            }
+            const container = if (existing) |entry| entry.node else try doc.createElement(.div);
+            const geometry_changed = if (existing) |entry| entry.left != left or entry.top != top or entry.width != width or entry.height != height else true;
+            if (geometry_changed) container.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(left) },
                 .top = .{ .cells = @floatFromInt(top) },
@@ -107,24 +149,33 @@ pub const ViewOverlayWidgets = struct {
                 .height = .{ .cells = @floatFromInt(height) },
                 .overflow = .hidden,
             });
-
-            const content = try widget.build(widget.context, doc);
-            _ = try container.appendChild(content);
-            _ = try root.appendChild(container);
+            if (existing != null) {
+                const changed = try widget.update.?(widget.context, doc, container.first_child.?);
+                if (changed or geometry_changed) if (host) |retained| try retained.rebuildSubtree(container);
+            } else {
+                const content = try widget.build(widget.context, doc);
+                _ = try container.appendChild(content);
+                _ = try root.appendChild(container);
+                if (host) |retained| try retained.addSubtree(container);
+            }
             try self.entries.append(.{
                 .node = container,
+                .widget_context = widget.context,
                 .left = left,
                 .top = top,
                 .width = width,
                 .height = height,
             });
-
             if (widget.is_focused(widget.context)) {
-                if (widget.focus_node(widget.context)) |node| {
-                    _ = doc.focus(node);
-                }
+                if (widget.focus_node(widget.context)) |node| _ = doc.focus(node);
             }
         }
+        for (old.items) |entry| removeEntry(doc, host, entry);
+    }
+
+    fn removeEntry(doc: *ui.Document, host: ?*editorBrowser.RetainedViewPartHost, entry: WidgetRect) void {
+        if (host) |retained| retained.removeSubtree(entry.node);
+        doc.destroy(entry.node);
     }
 };
 
