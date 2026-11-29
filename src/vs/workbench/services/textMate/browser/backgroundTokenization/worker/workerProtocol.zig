@@ -12,6 +12,7 @@ const ArrayList = std.array_list.Managed;
 const Range = @import("../../../../../../editor/common/core/range.zig").Range;
 const EOL = @import("../../../../../../editor/common/core/misc/eolCounter.zig").EOL;
 const tm_main = @import("vscode_textmate").main;
+const textMateTokenizer = @import("../../../../../../editor/common/model/tokens/textMateTokenizer.zig");
 
 pub const Change = struct {
     range: Range,
@@ -101,11 +102,13 @@ pub const Command = union(enum) {
         controller_id: u64,
         value: usize,
     },
+    accept_theme: ?*textMateTokenizer.ThemeSnapshot,
     pub fn deinit(self: *Command, allocator: Allocator) void {
         switch (self.*) {
             .accept_new_model => |*data| data.deinit(allocator),
             .accept_model_changed => |*event| event.deinit(allocator),
             .accept_language_changed => |*event| allocator.free(event.language_id),
+            .accept_theme => |maybe_snapshot| if (maybe_snapshot) |snapshot| snapshot.destroy(),
             else => {},
         }
         self.* = undefined;

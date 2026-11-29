@@ -2,6 +2,14 @@
 // and `textMateTokenizationSupport.ts`, backed by the standalone
 // `vscode_textmate` package.
 //
+// Like upstream `TextMateTokenizationSupport.tokenizeEncoded`, a themed
+// registry tokenizes with `grammar.tokenizeLine2` and returns the encoded
+// metadata produced by `vscode_textmate`'s own `Theme`. The host theme is
+// installed through `setTheme(rawTheme, colorMap)` (upstream
+// `TMGrammarFactory.setTheme` from `TextMateTokenizationFeature._updateTheme`)
+// and forwarded to the background worker (`acceptTheme`). Grammars are loaded
+// with upstream's default `balancedBracketSelectors: ['*']`.
+//
 // Deliberate native UTF-8 / terminal adaptations:
 //  * The editor configures `vscode_textmate` with `.offset_encoding = .utf8`
 //    so Oniguruma's native UTF-8 byte offsets flow directly into editor tokens
@@ -9,6 +17,9 @@
 //  * Terminal rendering uses a fixed monospace grid, so `.emit_fonts = false`
 //    disables per-token `FontAttribute` / `LineFonts` tracking.
 //  * Embedded-language attribution is not ported (single-language terminal tokens).
+//  * Before a host theme is installed (headless tests, no theme service),
+//    tokens fall back to `tokenizeLine` plus the terminal's scope-prefix palette
+//    (`metadataForScope`) or the shared editor `TokenTheme`.
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
@@ -16,6 +27,7 @@ const ArrayList = std.array_list.Managed;
 const tm = @import("vscode_textmate");
 const tm_main = tm.main;
 const tm_raw = tm.rawGrammar;
+const tm_theme = tm.theme;
 const languages = @import("../../languages.zig");
 const IState = languages.IState;
 const ITokenizationSupport = languages.ITokenizationSupport;
@@ -108,6 +120,116 @@ fn ensureInitialized() !void {
         .get_injections = getInjections,
     });
     initialized = true;
+    if (current_theme) |snapshot| {
+        registry.?.setTheme(&snapshot.raw, snapshot.color_map) catch {
+            main_theme_target.has_theme = false;
+        };
+    }
+}
+
+/// Upstream `TMGrammarFactory.createGrammar` passes each grammar
+/// definition's `balancedBracketSelectors`, which default to `['*']`.
+const default_balanced_bracket_selectors = [_][]const u8{"*"};
+
+fn grammarConfiguration() tm_main.IGrammarConfiguration {
+    return .{ .balanced_bracket_selectors = &default_balanced_bracket_selectors };
+}
+
+/// Whether a registry has received a host theme through `setTheme`. Until
+/// then the adapter keeps the terminal's scope-based fallback palette.
+pub const ThemeTarget = struct {
+    has_theme: bool = false,
+};
+
+var main_theme_target: ThemeTarget = .{};
+
+/// An owned `IRawTheme` plus its frozen token color map, as passed to
+/// upstream `Registry.setTheme(theme, colorMap)` and `$acceptTheme`.
+pub const ThemeSnapshot = struct {
+    arena: std.heap.ArenaAllocator,
+    raw: tm_theme.RawTheme,
+    color_map: []const []const u8,
+
+    pub fn create(allocator: Allocator, raw: *const tm_theme.RawTheme, color_map: []const []const u8) !*ThemeSnapshot {
+        const self = try allocator.create(ThemeSnapshot);
+        errdefer allocator.destroy(self);
+        self.arena = std.heap.ArenaAllocator.init(allocator);
+        errdefer self.arena.deinit();
+        const arena = self.arena.allocator();
+        self.raw = try tm_theme.cloneRawTheme(arena, raw);
+        const colors = try arena.alloc([]const u8, color_map.len);
+        for (color_map, colors) |color, *copy| copy.* = try arena.dupe(u8, color);
+        self.color_map = colors;
+        return self;
+    }
+
+    pub fn clone(self: *const ThemeSnapshot, allocator: Allocator) !*ThemeSnapshot {
+        return ThemeSnapshot.create(allocator, &self.raw, self.color_map);
+    }
+
+    pub fn destroy(self: *ThemeSnapshot) void {
+        const allocator = self.arena.child_allocator;
+        self.arena.deinit();
+        allocator.destroy(self);
+    }
+};
+
+/// Upstream `TextMateTokenizationFeature._currentTheme` /
+/// `_currentTokenColorMap`.
+var current_theme: ?*ThemeSnapshot = null;
+
+/// Receives theme changes; the background tokenizer factory forwards them to
+/// its worker like upstream `ThreadedBackgroundTokenizerFactory.acceptTheme`.
+pub const ThemeListener = struct {
+    context: *anyopaque,
+    accept_theme: *const fn (context: *anyopaque, snapshot: ?*const ThemeSnapshot) void,
+};
+
+var theme_listeners: std.ArrayList(ThemeListener) = .empty;
+
+pub fn addThemeListener(listener: ThemeListener) !void {
+    try theme_listeners.append(registry_allocator, listener);
+}
+
+pub fn removeThemeListener(context: *anyopaque) void {
+    var index: usize = 0;
+    while (index < theme_listeners.items.len) {
+        if (theme_listeners.items[index].context == context) {
+            _ = theme_listeners.orderedRemove(index);
+        } else index += 1;
+    }
+}
+
+pub fn currentTheme() ?*const ThemeSnapshot {
+    return current_theme;
+}
+
+/// Port of the TextMate half of `TextMateTokenizationFeature._updateTheme`:
+/// `_grammarFactory.setTheme(rawTheme, colorMap)` followed by
+/// `_threadedBackgroundTokenizerFactory.acceptTheme(rawTheme, colorMap)`.
+/// `color_map[i]` must be the `#RRGGBB` color of the editor color id `i`
+/// (index 0 unused), i.e. the map published to `TokenizationRegistry`.
+pub fn setTheme(raw: *const tm_theme.RawTheme, color_map: []const []const u8) !void {
+    const snapshot = try ThemeSnapshot.create(registry_allocator, raw, color_map);
+    errdefer snapshot.destroy();
+    if (initialized) try registry.?.setTheme(&snapshot.raw, snapshot.color_map);
+    if (current_theme) |previous| previous.destroy();
+    current_theme = snapshot;
+    main_theme_target.has_theme = true;
+    for (theme_listeners.items) |listener| listener.accept_theme(listener.context, snapshot);
+}
+
+/// Removes the host theme (theme service disposal); tokenization returns to
+/// the fallback palette.
+pub fn clearTheme() void {
+    if (current_theme) |previous| previous.destroy();
+    current_theme = null;
+    main_theme_target.has_theme = false;
+    if (initialized) {
+        const empty = tm_theme.RawTheme{};
+        registry.?.setTheme(&empty, null) catch {};
+    }
+    for (theme_listeners.items) |listener| listener.accept_theme(listener.context, null);
 }
 
 /// Registers a grammar contributed by a declarative extension. The language
@@ -260,6 +382,7 @@ const TextMateSupport = struct {
     allocator: Allocator,
     grammar: *tm_main.IGrammar,
     language_id: []u8,
+    theme_target: *const ThemeTarget,
 
     pub fn deinit(self: *TextMateSupport) void {
         self.allocator.free(self.language_id);
@@ -282,6 +405,21 @@ const TextMateSupport = struct {
         return tokenizeEncodedIncremental(ctx, io, allocator, state_allocator, line, hasEOL, state, null);
     }
 
+    fn wrapEndState(allocator: Allocator, state: IState, prev_end_state: ?IState, rule_stack: *tm_main.StateStack, stopped_early: bool) !IState {
+        if (stopped_early) return state;
+        if (prev_end_state) |existing| {
+            if (existing.vtable == &TextMateState.vtable) {
+                const existing_tm: *TextMateState = @ptrCast(@alignCast(existing.context));
+                if (!existing_tm.first_line and existing_tm.stack == rule_stack) {
+                    return existing;
+                }
+            }
+        }
+        const next = try allocator.create(TextMateState);
+        next.* = .{ .stack = rule_stack, .first_line = false };
+        return .{ .context = next, .vtable = &TextMateState.vtable };
+    }
+
     fn tokenizeEncodedIncremental(ctx: *anyopaque, io: std.Io, allocator: Allocator, state_allocator: Allocator, line: []const u8, hasEOL: bool, state: IState, prev_end_state: ?IState) anyerror!EncodedTokenizationResult {
         _ = hasEOL;
         const self: *TextMateSupport = @ptrCast(@alignCast(ctx));
@@ -297,31 +435,17 @@ const TextMateSupport = struct {
         // Upstream limits a line to 500 ms. A partial tokenization keeps the
         // input state so following lines are not derived from truncated token
         // state.
-        const result = try self.grammar.tokenizeLineIncremental(io, line, previous, existing_end_stack, 500, state_allocator);
-
-        var end_state = state;
-        if (!result.stopped_early) {
-            if (prev_end_state) |existing| {
-                if (existing.vtable == &TextMateState.vtable) {
-                    const existing_tm: *TextMateState = @ptrCast(@alignCast(existing.context));
-                    if (!existing_tm.first_line and existing_tm.stack == result.rule_stack) {
-                        end_state = existing;
-                    } else {
-                        const next = try allocator.create(TextMateState);
-                        next.* = .{ .stack = result.rule_stack, .first_line = false };
-                        end_state = .{ .context = next, .vtable = &TextMateState.vtable };
-                    }
-                } else {
-                    const next = try allocator.create(TextMateState);
-                    next.* = .{ .stack = result.rule_stack, .first_line = false };
-                    end_state = .{ .context = next, .vtable = &TextMateState.vtable };
-                }
-            } else {
-                const next = try allocator.create(TextMateState);
-                next.* = .{ .stack = result.rule_stack, .first_line = false };
-                end_state = .{ .context = next, .vtable = &TextMateState.vtable };
-            }
+        if (self.theme_target.has_theme) {
+            const result = try self.grammar.tokenizeLine2Incremental(io, line, previous, existing_end_stack, 500, state_allocator);
+            const end_state = try wrapEndState(allocator, state, prev_end_state, result.rule_stack, result.stopped_early);
+            return .{
+                .tokens = try tokensFromBinary(allocator, line, result.tokens),
+                .endState = end_state,
+            };
         }
+
+        const result = try self.grammar.tokenizeLineIncremental(io, line, previous, existing_end_stack, 500, state_allocator);
+        const end_state = try wrapEndState(allocator, state, prev_end_state, result.rule_stack, result.stopped_early);
         const active_theme = tokenization.lockActiveTokenTheme(@import("../../../../base/common/windowDispatch.zig").backingIo(io));
         defer tokenization.unlockActiveTokenTheme(@import("../../../../base/common/windowDispatch.zig").backingIo(io));
         return .{
@@ -349,6 +473,50 @@ const TextMateSupport = struct {
     };
 };
 
+// `vscode_textmate`'s `EncodedTokenAttributes` (`u32`) and the editor's
+// `TokenMetadata` (`packed struct(u32)`) share the exact upstream bit layout.
+comptime {
+    const c = tm.encodedTokenAttributes.Constants;
+    const probe = tm.encodedTokenAttributes.set(
+        0,
+        0x5A,
+        tm.encodedTokenAttributes.OptionalStandardTokenType.string,
+        true,
+        tm.encodedTokenAttributes.FontStyle.bold | tm.encodedTokenAttributes.FontStyle.underline,
+        0x123,
+        0x7E,
+    );
+    const decoded: TokenMetadata = @bitCast(probe);
+    std.debug.assert(decoded.languageId == 0x5A);
+    std.debug.assert(decoded.tokenType == .String);
+    std.debug.assert(decoded.balancedBrackets == true);
+    std.debug.assert(!decoded.fontStyle.italic and decoded.fontStyle.bold and decoded.fontStyle.underline and !decoded.fontStyle.strikethrough);
+    std.debug.assert(decoded.foreground == 0x123);
+    std.debug.assert(decoded.background == 0x7E);
+    std.debug.assert(@bitOffsetOf(TokenMetadata, "languageId") == c.languageid_offset);
+    std.debug.assert(@bitOffsetOf(TokenMetadata, "tokenType") == c.token_type_offset);
+    std.debug.assert(@bitOffsetOf(TokenMetadata, "balancedBrackets") == c.balanced_brackets_offset);
+    std.debug.assert(@bitOffsetOf(TokenMetadata, "fontStyle") == c.font_style_offset);
+    std.debug.assert(@bitOffsetOf(TokenMetadata, "foreground") == c.foreground_offset);
+    std.debug.assert(@bitOffsetOf(TokenMetadata, "background") == c.background_offset);
+}
+
+fn tokensFromBinary(allocator: Allocator, line: []const u8, binary_tokens: []const u32) ![]TokenPacked {
+    const count = binary_tokens.len / 2;
+    if (count == 0) {
+        const result = try allocator.alloc(TokenPacked, 1);
+        result[0] = .{ .endOffset = 0, .metadata = defaultMetadata() };
+        return result;
+    }
+    const result = try allocator.alloc(TokenPacked, count);
+    for (0..count) |i| {
+        const start = @min(binary_tokens[i * 2], line.len);
+        const metadata: TokenMetadata = @bitCast(binary_tokens[i * 2 + 1]);
+        result[i] = .{ .endOffset = @intCast(start), .metadata = metadata };
+    }
+    return result;
+}
+
 fn defaultMetadata() TokenMetadata {
     var metadata = TokenMetadata.default;
     metadata.languageId = 0;
@@ -363,20 +531,25 @@ pub fn isTextMate(support: ITokenizationSupport) bool {
 pub fn create(allocator: Allocator, io: std.Io, languageId: []const u8) !?ITokenizationSupport {
     const scope = grammarScope(io, languageId) orelse return null;
     try ensureInitialized();
-    const grammar = (try registry.?.loadGrammarWithEmbeddedLanguages(io, scope, 0, &.{})) orelse return null;
-    return try createFromGrammar(allocator, languageId, grammar);
+    const grammar = (try registry.?.loadGrammarWithConfiguration(io, scope, 0, grammarConfiguration())) orelse return null;
+    return try createFromGrammarWithTheme(allocator, languageId, grammar, &main_theme_target);
 }
 
 /// Builds a tokenization support around a grammar owned by the caller. The
 /// async worker thread uses this with its own `WorkerRegistry`, matching
 /// upstream's per-web-worker grammar registry.
 pub fn createFromGrammar(allocator: Allocator, languageId: []const u8, grammar: *tm_main.IGrammar) !ITokenizationSupport {
+    return createFromGrammarWithTheme(allocator, languageId, grammar, &main_theme_target);
+}
+
+pub fn createFromGrammarWithTheme(allocator: Allocator, languageId: []const u8, grammar: *tm_main.IGrammar, theme_target: *const ThemeTarget) !ITokenizationSupport {
     const context = try allocator.create(TextMateSupport);
     errdefer allocator.destroy(context);
     context.* = .{
         .allocator = allocator,
         .grammar = grammar,
         .language_id = try allocator.dupe(u8, languageId),
+        .theme_target = theme_target,
     };
     return .{ .context = context, .vtable = &TextMateSupport.vtable };
 }
@@ -390,6 +563,7 @@ pub const WorkerRegistry = struct {
     onig_lib: *tm_main.OnigLib,
     registry: *tm_main.Registry,
     loader: *LoaderContext,
+    theme_target: ThemeTarget = .{},
 
     pub fn init(allocator: Allocator) !WorkerRegistry {
         const onig = try allocator.create(tm_main.OnigLib);
@@ -415,9 +589,24 @@ pub const WorkerRegistry = struct {
         self.allocator.destroy(self.onig_lib);
     }
 
+    pub fn setTheme(self: *WorkerRegistry, snapshot: ?*const ThemeSnapshot) !void {
+        if (snapshot) |active| {
+            try self.registry.setTheme(&active.raw, active.color_map);
+            self.theme_target.has_theme = true;
+        } else {
+            const empty = tm_theme.RawTheme{};
+            try self.registry.setTheme(&empty, null);
+            self.theme_target.has_theme = false;
+        }
+    }
+
+    pub fn createSupport(self: *const WorkerRegistry, allocator: Allocator, languageId: []const u8, grammar: *tm_main.IGrammar) !ITokenizationSupport {
+        return createFromGrammarWithTheme(allocator, languageId, grammar, &self.theme_target);
+    }
+
     pub fn loadGrammarForLanguage(self: *WorkerRegistry, io: std.Io, languageId: []const u8, encodedLanguageId: u32) !?*tm_main.IGrammar {
         const scope = grammarScopeForCatalog(io, self.loader.grammars, languageId) orelse return null;
-        return self.registry.loadGrammarWithEmbeddedLanguages(io, scope, encodedLanguageId, &.{});
+        return self.registry.loadGrammarWithConfiguration(io, scope, encodedLanguageId, grammarConfiguration());
     }
 };
 

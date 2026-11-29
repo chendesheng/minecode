@@ -4,11 +4,8 @@
 // Adaptation: upstream is a web worker `MirrorTextModel`; here the worker
 // thread owns the mirror and the tokenization state stores, and hands batches
 // of serialized tokens plus state-stack diffs back through `workerProtocol`.
-//
-// Adaptation: upstream sends a raw theme to the worker and rebuilds its token
-// colors there. This port shares the renderer's compiled `TokenTheme` through
-// the read/write lock in `tokenization.zig`; token reads are cheap and a theme
-// swap cannot free the trie under an active worker.
+// Like upstream, themes arrive through `accept_theme` and compile into the
+// worker's own `vscode_textmate` `Registry` for `tokenizeLine2`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -150,6 +147,16 @@ pub const Tokenizer = struct {
         self.next_tokenize_at_ms = 0;
     }
 
+    pub fn onDidChangeTheme(self: *Tokenizer) void {
+        // Re-tokenize from line 1 so cached `AttributedScopeStack` nodes on
+        // prior end states pick up the new theme's color IDs and font styles.
+        if (self.tokenizer) |*tokenizer| {
+            const line_count = self.mirror.getLineCount();
+            tokenizer.store.invalidateEndStateRange(LineRange.init(1, line_count + 1)) catch {};
+        }
+        self.next_tokenize_at_ms = 0;
+    }
+
     pub fn versionId(self: *const Tokenizer) i64 {
         return self.mirror.version();
     }
@@ -178,7 +185,7 @@ pub const Tokenizer = struct {
         self.support = null;
 
         const grammar = (try self.registry.loadGrammarForLanguage(self.io, self.language_id, @as(u32, self.encoded_language_id))) orelse return;
-        const support = try textMateTokenizer.createFromGrammar(self.allocator, self.language_id, grammar);
+        const support = try self.registry.createSupport(self.allocator, self.language_id, grammar);
         self.support = support;
         self.tokenizer = try TokenizerWithStateStore.init(self.allocator, self.mirror.getLineCount(), support);
     }

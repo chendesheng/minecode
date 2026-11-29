@@ -2776,8 +2776,10 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   auto-detect flags) and `migrateThemeSettingsId` handles legacy ids. The TUI
   now loads its syntax theme through this service: `syntaxTheme.initFromThemeService`
   reads `dark_plus.json` plus its `dark_vs.json` include via `ColorThemeData`
-  (JSONC include chains are ported) and converts the token colors into the
-  editor `TokenTheme`; the bundled loader remains as a fallback. The file-backed workbench
+  (JSONC include chains are ported), publishes the token color map, and installs
+  the full TextMate theme (including parent-scope selectors `a b`) into both the
+  renderer and background-worker `vscode_textmate` registries for `tokenizeLine2`;
+  the bundled loader remains as a fallback. The file-backed workbench
   configuration service applies
   language overrides, application/machine scope filtering, and untrusted
   workspace filtering for restricted/unregistered settings.

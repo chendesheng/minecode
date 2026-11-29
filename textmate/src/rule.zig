@@ -33,6 +33,7 @@ pub const RuleRegistry = struct {
     context: *anyopaque,
     vtable: *const VTable,
     onig: IOnigLib,
+    regex_pool: ?*onigLib.OnigRegexPool = null,
 
     pub const VTable = struct {
         allocator: *const fn (context: *anyopaque) Allocator,
@@ -379,6 +380,8 @@ pub const RegExpSource = struct {
     source: []const u8,
     rule_id: RuleId,
     has_anchor: bool,
+    has_a_anchor: bool,
+    has_g_anchor: bool,
     has_back_references: bool,
     anchor_cache: ?AnchorCache = null,
 
@@ -391,7 +394,8 @@ pub const RegExpSource = struct {
 
     pub fn init(allocator: Allocator, reg_exp_source: []const u8, rule_id: RuleId) !RegExpSource {
         var source = reg_exp_source;
-        var has_anchor = false;
+        var has_a_anchor = false;
+        var has_g_anchor = false;
 
         if (reg_exp_source.len > 0) {
             var output: std.ArrayList(u8) = .empty;
@@ -406,8 +410,10 @@ pub const RegExpSource = struct {
                     try output.appendSlice(allocator, reg_exp_source[last_pushed_pos..pos]);
                     try output.appendSlice(allocator, "$(?!\\n)(?<!\\n)");
                     last_pushed_pos = pos + 2;
-                } else if (next == 'A' or next == 'G') {
-                    has_anchor = true;
+                } else if (next == 'A') {
+                    has_a_anchor = true;
+                } else if (next == 'G') {
+                    has_g_anchor = true;
                 }
                 pos += 1;
             }
@@ -419,10 +425,13 @@ pub const RegExpSource = struct {
             }
         }
 
+        const has_anchor = has_a_anchor or has_g_anchor;
         var self = RegExpSource{
             .source = source,
             .rule_id = rule_id,
             .has_anchor = has_anchor,
+            .has_a_anchor = has_a_anchor,
+            .has_g_anchor = has_g_anchor,
             .has_back_references = hasBackReferences(source),
             .anchor_cache = null,
         };
@@ -540,13 +549,18 @@ pub const CompiledRule = struct {
     pub fn init(
         allocator: Allocator,
         onig: IOnigLib,
+        regex_pool: ?*onigLib.OnigRegexPool,
         regexps: []const []const u8,
         rules: []const RuleId,
     ) !*CompiledRule {
         const self = try allocator.create(CompiledRule);
         errdefer allocator.destroy(self);
+        const scanner = if (regex_pool) |pool|
+            try OnigScanner.initPooled(onig.allocator, pool, regexps)
+        else
+            try onig.createOnigScanner(regexps);
         self.* = .{
-            .scanner = try onig.createOnigScanner(regexps),
+            .scanner = scanner,
             .regexps = regexps,
             .rules = rules,
         };
@@ -595,6 +609,8 @@ pub const RegExpSourceList = struct {
     allocator: Allocator,
     items: std.ArrayList(*RegExpSource) = .empty,
     has_anchors: bool = false,
+    has_a_anchor: bool = false,
+    has_g_anchor: bool = false,
     cached: ?*CompiledRule = null,
     anchor_cache: [4]?*CompiledRule = .{ null, null, null, null },
 
@@ -623,11 +639,15 @@ pub const RegExpSourceList = struct {
     pub fn push(self: *RegExpSourceList, item: *RegExpSource) void {
         self.items.append(self.allocator, item) catch unreachable;
         self.has_anchors = self.has_anchors or item.has_anchor;
+        self.has_a_anchor = self.has_a_anchor or item.has_a_anchor;
+        self.has_g_anchor = self.has_g_anchor or item.has_g_anchor;
     }
 
     pub fn unshift(self: *RegExpSourceList, item: *RegExpSource) void {
         self.items.insert(self.allocator, 0, item) catch unreachable;
         self.has_anchors = self.has_anchors or item.has_anchor;
+        self.has_a_anchor = self.has_a_anchor or item.has_a_anchor;
+        self.has_g_anchor = self.has_g_anchor or item.has_g_anchor;
     }
 
     pub fn length(self: *const RegExpSourceList) usize {
@@ -651,7 +671,7 @@ pub const RegExpSourceList = struct {
                 regexps[i] = item.source;
                 rules[i] = item.rule_id;
             }
-            self.cached = try CompiledRule.init(self.allocator, registry.onig, regexps, rules);
+            self.cached = try CompiledRule.init(self.allocator, registry.onig, registry.regex_pool, regexps, rules);
         }
         return self.cached.?;
     }
@@ -663,9 +683,11 @@ pub const RegExpSourceList = struct {
         allow_g: bool,
     ) !*CompiledRule {
         if (!self.has_anchors) return self.compile(registry);
-        const slot: usize = (if (allow_a) @as(usize, 2) else 0) + (if (allow_g) @as(usize, 1) else 0);
+        const eff_a = self.has_a_anchor and allow_a;
+        const eff_g = self.has_g_anchor and allow_g;
+        const slot: usize = (if (eff_a) @as(usize, 2) else 0) + (if (eff_g) @as(usize, 1) else 0);
         if (self.anchor_cache[slot] == null) {
-            self.anchor_cache[slot] = try self.resolveAnchors(registry, allow_a, allow_g);
+            self.anchor_cache[slot] = try self.resolveAnchors(registry, eff_a, eff_g);
         }
         return self.anchor_cache[slot].?;
     }
@@ -684,7 +706,7 @@ pub const RegExpSourceList = struct {
             regexps[i] = item.resolveAnchors(allow_a, allow_g);
             rules[i] = item.rule_id;
         }
-        return CompiledRule.init(self.allocator, registry.onig, regexps, rules);
+        return CompiledRule.init(self.allocator, registry.onig, registry.regex_pool, regexps, rules);
     }
 };
 

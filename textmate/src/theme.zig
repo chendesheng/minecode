@@ -63,6 +63,38 @@ pub const RawTheme = struct {
     }
 };
 
+/// Deep-copies `source` (all strings and arrays) into `allocator`. `Theme`
+/// uses this so the host may release its raw theme immediately after
+/// `createFromRawTheme` / `Registry.setTheme` (JavaScript relies on the GC).
+pub fn cloneRawTheme(allocator: Allocator, source: *const RawTheme) !RawTheme {
+    const settings = try allocator.alloc(RawThemeSetting, source.settings.len);
+    for (source.settings, settings) |setting, *copy| {
+        copy.* = .{
+            .name = if (setting.name) |name| try allocator.dupe(u8, name) else null,
+            .scope = if (setting.scope) |scope| switch (scope) {
+                .single => |single| .{ .single = try allocator.dupe(u8, single) },
+                .list => |list| blk: {
+                    const items = try allocator.alloc([]const u8, list.len);
+                    for (list, items) |item, *item_copy| item_copy.* = try allocator.dupe(u8, item);
+                    break :blk .{ .list = items };
+                },
+            } else null,
+            .settings = .{
+                .font_style = if (setting.settings.font_style) |value| try allocator.dupe(u8, value) else null,
+                .foreground = if (setting.settings.foreground) |value| try allocator.dupe(u8, value) else null,
+                .background = if (setting.settings.background) |value| try allocator.dupe(u8, value) else null,
+                .font_family = if (setting.settings.font_family) |value| try allocator.dupe(u8, value) else null,
+                .font_size = setting.settings.font_size,
+                .line_height = setting.settings.line_height,
+            },
+        };
+    }
+    return .{
+        .name = if (source.name) |name| try allocator.dupe(u8, name) else null,
+        .settings = settings,
+    };
+}
+
 /// Convert a parsed theme object (`IRawTheme`) into the typed representation.
 /// Strings are borrowed from `value`; arrays are allocated with `allocator`.
 pub fn rawThemeFromValue(allocator: Allocator, value: Value) !RawTheme {
@@ -573,12 +605,21 @@ pub const ThemeTrieElement = struct {
     }
 };
 
+const CachedMatch = struct {
+    rules: []*ThemeTrieElementRule,
+    /// Non-null when `rules[0]` has no `parent_scopes` constraint, so every
+    /// match for this scope resolves directly without parent walking.
+    unconditional: ?StyleAttributes,
+};
+
 pub const Theme = struct {
     arena: std.heap.ArenaAllocator,
     color_map: ColorMap,
     defaults: StyleAttributes,
     root: *ThemeTrieElement,
-    cached_match_root: std.StringHashMap([]*ThemeTrieElementRule),
+    root_style: StyleAttributes,
+    is_empty: bool,
+    cached_match_root: std.StringHashMap(CachedMatch),
 
     pub fn createFromRawTheme(
         child_allocator: Allocator,
@@ -592,12 +633,21 @@ pub const Theme = struct {
             .color_map = undefined,
             .defaults = undefined,
             .root = undefined,
+            .root_style = undefined,
+            .is_empty = false,
             .cached_match_root = undefined,
         };
         errdefer self.arena.deinit();
 
         const allocator = self.arena.allocator();
-        const parsed = try parseTheme(allocator, source);
+        // Parsed rules, parent scopes and font families borrow the raw
+        // theme strings; keep a copy in the theme arena.
+        const owned_source: ?*const RawTheme = if (source) |raw| blk: {
+            const copy = try allocator.create(RawTheme);
+            copy.* = try cloneRawTheme(allocator, raw);
+            break :blk copy;
+        } else null;
+        const parsed = try parseTheme(allocator, owned_source);
         try self.resolveParsed(allocator, parsed, color_map);
         return self;
     }
@@ -614,6 +664,8 @@ pub const Theme = struct {
             .color_map = undefined,
             .defaults = undefined,
             .root = undefined,
+            .root_style = undefined,
+            .is_empty = false,
             .cached_match_root = undefined,
         };
         errdefer self.arena.deinit();
@@ -655,7 +707,19 @@ pub const Theme = struct {
             if (incoming.line_height != 0) default_line_height = incoming.line_height;
         }
 
-        self.color_map = try ColorMap.init(allocator, color_map_input);
+        // `ColorMap` borrows the frozen color strings; own them in the arena
+        // and normalize to uppercase so `ColorMap.getId` matches regardless of
+        // caller casing.
+        const owned_color_map: ?[]const []const u8 = if (color_map_input) |colors| blk: {
+            const copy = try allocator.alloc([]const u8, colors.len);
+            for (colors, copy) |color, *color_copy| {
+                const duped = try allocator.dupe(u8, color);
+                for (duped) |*ch| ch.* = std.ascii.toUpper(ch.*);
+                color_copy.* = duped;
+            }
+            break :blk copy;
+        } else null;
+        self.color_map = try ColorMap.init(allocator, owned_color_map);
         self.defaults = StyleAttributes{
             .font_style = default_font_style,
             .foreground_id = try self.color_map.getId(default_foreground),
@@ -694,7 +758,16 @@ pub const Theme = struct {
             );
         }
 
-        self.cached_match_root = std.StringHashMap([]*ThemeTrieElementRule).init(allocator);
+        self.is_empty = root.children.count() == 0 and root.rules_with_parent_scopes.items.len == 0;
+        self.root_style = .{
+            .font_style = root.main_rule.font_style,
+            .foreground_id = root.main_rule.foreground,
+            .background_id = root.main_rule.background,
+            .font_family = root.main_rule.font_family,
+            .font_size = root.main_rule.font_size,
+            .line_height = root.main_rule.line_height,
+        };
+        self.cached_match_root = std.StringHashMap(CachedMatch).init(allocator);
     }
 
     pub fn deinit(self: *Theme) void {
@@ -714,16 +787,28 @@ pub const Theme = struct {
 
     pub fn match(self: *Theme, scope_path: ?*const ScopeStack) !?StyleAttributes {
         const path = scope_path orelse return self.defaults;
+        if (self.is_empty) return self.root_style;
         const scope_name = path.scope_name;
 
-        const matching = self.cached_match_root.get(scope_name) orelse blk: {
+        const cached = self.cached_match_root.get(scope_name) orelse blk: {
             const rules = try self.root.match(self.arena.allocator(), scope_name);
+            const unconditional: ?StyleAttributes = if (rules.len > 0 and rules[0].parent_scopes.len == 0) .{
+                .font_style = rules[0].font_style,
+                .foreground_id = rules[0].foreground,
+                .background_id = rules[0].background,
+                .font_family = rules[0].font_family,
+                .font_size = rules[0].font_size,
+                .line_height = rules[0].line_height,
+            } else null;
+            const entry = CachedMatch{ .rules = rules, .unconditional = unconditional };
             const key = try self.arena.allocator().dupe(u8, scope_name);
-            try self.cached_match_root.put(key, rules);
-            break :blk rules;
+            try self.cached_match_root.put(key, entry);
+            break :blk entry;
         };
 
-        for (matching) |rule| {
+        if (cached.unconditional) |style| return style;
+
+        for (cached.rules) |rule| {
             if (scopePathMatchesParentScopes(path.parent, rule.parent_scopes)) {
                 return StyleAttributes{
                     .font_style = rule.font_style,
@@ -769,6 +854,38 @@ test "theme parses and resolves defaults" {
     const path = (try ScopeStack.from(scope_arena.allocator(), &.{ "d", "a.b" })).?;
     const result = (try theme.match(path)).?;
     try std.testing.expectEqualStrings("#400000", theme.getColorMap()[result.foreground_id]);
+}
+
+test "theme owns raw theme strings and frozen color map" {
+    const allocator = std.testing.allocator;
+    const scope = try allocator.dupe(u8, "source.x keyword");
+    const foreground = try allocator.dupe(u8, "#ff0000");
+    const default_foreground = try allocator.dupe(u8, "#D4D4D4");
+    const colors = [_][]const u8{ "", "#D4D4D4", "#1E1E1E", "#FF0000" };
+    var owned_colors: [colors.len][]u8 = undefined;
+    for (colors, &owned_colors) |color, *copy| copy.* = try allocator.dupe(u8, color);
+    var color_map: [colors.len][]const u8 = undefined;
+    for (owned_colors, &color_map) |color, *slot| slot.* = color;
+
+    const settings = [_]RawThemeSetting{
+        .{ .settings = .{ .foreground = default_foreground, .background = "#1E1E1E" } },
+        .{ .scope = .{ .single = scope }, .settings = .{ .foreground = foreground } },
+    };
+    const raw = RawTheme{ .settings = &settings };
+    const created = try Theme.createFromRawTheme(allocator, &raw, &color_map);
+    defer created.deinit();
+    allocator.free(scope);
+    allocator.free(foreground);
+    allocator.free(default_foreground);
+    for (owned_colors) |color| allocator.free(color);
+
+    var scope_arena = std.heap.ArenaAllocator.init(allocator);
+    defer scope_arena.deinit();
+    const path = (try ScopeStack.from(scope_arena.allocator(), &.{ "source.x", "keyword.control" })).?;
+    const result = (try created.match(path)).?;
+    try std.testing.expectEqual(@as(u32, 3), result.foreground_id);
+    try std.testing.expectEqualStrings("#FF0000", created.getColorMap()[3]);
+    try std.testing.expectEqual(@as(u32, 1), created.getDefaults().foreground_id);
 }
 
 test "theme style attributes string" {

@@ -150,10 +150,9 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
 
         var lineNumber = start;
         while (lineNumber <= end) : (lineNumber += 1) {
-            var text = try self.textModel().getLineContent(lineNumber);
-            defer text.deinit();
+            const text = try self.textModel().borrowLineContent(lineNumber);
             self.super.resetScratch();
-            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, state);
+            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text, true, state);
             try builder.add(lineNumber, r.tokens);
             if (can_record_states) {
                 _ = try self.getStore().setEndState(lineNumber, r.endState);
@@ -170,12 +169,11 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
             const lineToTokenize = try self.getFirstInvalidLine() orelse break;
             if (lineToTokenize.first > lineNumber) break;
 
-            var text = try self.textModel().getLineContent(lineToTokenize.first);
-            defer text.deinit();
+            const text = try self.textModel().borrowLineContent(lineToTokenize.first);
 
             self.super.resetScratch();
             const prev_end_state = self.getStore()._tokenizationStateStore.getEndState(lineToTokenize.first);
-            const r = try safeTokenizeIncremental(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, lineToTokenize.second, prev_end_state);
+            const r = try safeTokenizeIncremental(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text, true, lineToTokenize.second, prev_end_state);
             try builder.add(lineToTokenize.first, r.tokens);
             _ = try self.getStore().setEndState(lineToTokenize.first, r.endState);
         }
@@ -186,14 +184,13 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         const lineStartState = self.getStartState(position.lineNumber) orelse return StandardTokenType.Other;
 
         const languageId = self.textModel().getLanguageId();
-        var lineContent = try self.textModel().getLineContent(position.lineNumber);
-        defer lineContent.deinit();
+        const lineContent = try self.textModel().borrowLineContent(position.lineNumber);
 
         var text = ArrayList(u8).init(self.textModel().getAllocator());
         errdefer text.deinit();
-        try text.appendSlice(lineContent.items[0 .. position.column - 1]);
+        try text.appendSlice(lineContent[0 .. position.column - 1]);
         try text.appendSlice(character);
-        try text.appendSlice(lineContent.items[position.column - 1 ..]);
+        try text.appendSlice(lineContent[position.column - 1 ..]);
 
         self.super.resetScratch();
         const scratch = self.super.scratchAllocator();
@@ -267,10 +264,9 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
 
         var lineNumber = startLineNumber;
         while (lineNumber <= endLineNumber) : (lineNumber += 1) {
-            var text = try self.textModel().getLineContent(lineNumber);
-            defer text.deinit();
+            const text = try self.textModel().borrowLineContent(lineNumber);
             self.super.resetScratch();
-            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), self.super.stateAllocator(), self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, state);
+            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), self.super.stateAllocator(), self._languageIdCodec, languageId, self.tokenizationSupport, text, true, state);
             try builder.add(lineNumber, r.tokens);
             state = r.endState;
         }

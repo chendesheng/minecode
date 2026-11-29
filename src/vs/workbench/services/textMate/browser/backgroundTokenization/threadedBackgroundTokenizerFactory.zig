@@ -28,6 +28,7 @@ pub const Factory = struct {
     context: protocol.Context,
     thread: ?std.Thread = null,
     controllers: AutoHashMap(u64, *Controller),
+    current_theme: ?*textMateTokenizer.ThemeSnapshot = null,
     next_id: u64 = 1,
     disabled: bool = false,
 
@@ -48,10 +49,31 @@ pub const Factory = struct {
             .results = &self.result_queue,
         };
         self.controllers = AutoHashMap(u64, *Controller).init(allocator);
+        self.current_theme = if (textMateTokenizer.currentTheme()) |snapshot| try snapshot.clone(allocator) else null;
+        errdefer if (self.current_theme) |snapshot| snapshot.destroy();
         self.thread = null;
         self.next_id = 1;
         self.disabled = false;
+        try textMateTokenizer.addThemeListener(.{ .context = self, .accept_theme = onThemeChanged });
         return self;
+    }
+
+    fn onThemeChanged(context: *anyopaque, snapshot: ?*const textMateTokenizer.ThemeSnapshot) void {
+        const self: *Factory = @ptrCast(@alignCast(context));
+        self.acceptTheme(snapshot);
+    }
+
+    /// Port of `ThreadedBackgroundTokenizerFactory.acceptTheme`: remembers the
+    /// latest theme for lazy worker startup and forwards it immediately when a
+    /// worker thread is already running.
+    pub fn acceptTheme(self: *Factory, snapshot: ?*const textMateTokenizer.ThemeSnapshot) void {
+        const owned = if (snapshot) |active| active.clone(self.allocator) catch return else null;
+        if (self.current_theme) |previous| previous.destroy();
+        self.current_theme = owned;
+        if (self.thread != null and !self.disabled) {
+            const forwarded = if (owned) |active| active.clone(self.allocator) catch return else null;
+            self.context.enqueue(.{ .accept_theme = forwarded });
+        }
     }
 
     pub fn attachWindow(self: *Factory, window: *@import("../../../../../base/common/windowDispatch.zig").Queue) void {
@@ -105,7 +127,10 @@ pub const Factory = struct {
     }
 
     pub fn deinit(self: *Factory) void {
+        textMateTokenizer.removeThemeListener(self);
         self.shutdown();
+        if (self.current_theme) |snapshot| snapshot.destroy();
+        self.current_theme = null;
         var iterator = self.controllers.valueIterator();
         while (iterator.next()) |controller| controller.*.deinit();
         self.controllers.deinit();
@@ -115,6 +140,10 @@ pub const Factory = struct {
 
     fn startWorker(self: *Factory) !void {
         if (self.thread != null) return;
+        if (self.current_theme) |snapshot| {
+            const forwarded = try snapshot.clone(self.allocator);
+            self.context.enqueue(.{ .accept_theme = forwarded });
+        }
         self.thread = try std.Thread.spawn(.{}, workerMain.run, .{&self.context});
     }
 
