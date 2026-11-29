@@ -76,7 +76,11 @@ test "TextFileEditorModelManager: move restores unsaved source contents at the t
     var moved = try harness.resolver.acquireModelReference(harness.target);
     defer moved.dispose();
     try std.testing.expect(Resolver.documentOf(moved).isDirty());
-    try std.testing.expectEqualStrings("unsaved", try moved.object.textEditorModel.borrowLineContent(1));
+    {
+        const line = try moved.object.textEditorModel.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("unsaved", line.items);
+    }
     const bytes = try harness.registry.interface().readFile(a, harness.target);
     defer a.free(bytes);
     try std.testing.expectEqualStrings("disk", bytes);
@@ -92,7 +96,11 @@ test "TextFileEditorModelManager: copy retains source dirtiness and restores a d
     var copied = try harness.resolver.acquireModelReference(harness.target);
     defer copied.dispose();
     try std.testing.expect(Resolver.documentOf(copied).isDirty());
-    try std.testing.expectEqualStrings("unsaved", try copied.object.textEditorModel.borrowLineContent(1));
+    {
+        const line = try copied.object.textEditorModel.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("unsaved", line.items);
+    }
 }
 
 test "TextFileEditorModelManager: failed move restores dirty state without changing source contents" {
@@ -104,6 +112,10 @@ test "TextFileEditorModelManager: failed move restores dirty state without chang
     const reply = harness.working_service.interface().move(&.{.{ .source = harness.source, .target = harness.target }}, .None, .{});
     if (reply) |_| return error.ExpectedMoveFailure else |_| {}
     try std.testing.expect(Resolver.documentOf(first).isDirty());
-    try std.testing.expectEqualStrings("unsaved", try first.object.textEditorModel.borrowLineContent(1));
+    {
+        const line = try first.object.textEditorModel.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("unsaved", line.items);
+    }
     try std.testing.expect(harness.resolver.modelService().getModel(harness.target) == null);
 }

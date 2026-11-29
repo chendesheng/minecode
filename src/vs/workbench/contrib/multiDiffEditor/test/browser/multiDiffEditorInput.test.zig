@@ -45,7 +45,11 @@ test "MultiDiffEditorInput: aggregate dirty events and save/revert retain both r
     try testing.expect(input.base.isDirty());
     try input.base.revert(1);
     try testing.expect(!input.base.isDirty());
-    try testing.expectEqualStrings("old!", try working.model.borrowLineContent(1));
+    {
+        const line = try working.model.getLineContent(1);
+        defer line.deinit();
+        try testing.expectEqualStrings("old!", line.items);
+    }
     try testing.expect(input.base.close_handler != null and !input.base.close_handler.?.show_confirm(input.base.close_handler.?.context));
 }
 

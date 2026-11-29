@@ -352,132 +352,153 @@ test "concat" {
     try std.testing.expectEqualStrings("HelloWorld", result.items);
 }
 
-pub const String = union(enum) {
-    owned: ArrayList(u8),
-    borrowed: []const u8,
+/// Owned-or-borrowed UTF-8 string (Cow).
+///
+/// Mirrors JavaScript's immutable `string` semantics for `PieceTree` / `TextModel`
+/// read APIs: substrings contained within a single piece-table buffer are returned
+/// borrowed with zero allocation, while substrings that span pieces or undergo EOL
+/// conversion own their backing buffer.
+///
+/// `items` is a direct `[]const u8` field (no union tag branch on reads) and is
+/// source-compatible with `ArrayList(u8).items`.
+pub const String = struct {
+    items: []const u8,
+    capacity: usize = 0,
+    allocator: ?Allocator = null,
 
-    pub const Empty = String{ .borrowed = "" };
+    pub const Empty: String = .{ .items = "" };
 
     pub fn allocPrint(allocator: Allocator, comptime format: []const u8, args: anytype) !String {
         const str = try fmt.allocPrint(allocator, format, args);
-        const arr = ArrayList(u8).fromOwnedSlice(allocator, str);
-        return String.initOwned(arr);
+        return initOwnedSlice(allocator, str);
     }
 
     pub fn initOwned(arr: ArrayList(u8)) String {
-        return .{ .owned = arr };
+        if (arr.capacity == 0) {
+            return Empty;
+        }
+        return .{
+            .items = arr.items,
+            .capacity = arr.capacity,
+            .allocator = arr.allocator,
+        };
+    }
+
+    pub fn initOwnedSlice(allocator: Allocator, slice: []u8) String {
+        if (slice.len == 0) return Empty;
+        return .{
+            .items = slice,
+            .capacity = slice.len,
+            .allocator = allocator,
+        };
     }
 
     pub fn initBorrowed(str: []const u8) String {
-        return .{ .borrowed = str };
+        return .{ .items = str };
     }
 
-    pub fn deinit(self: *String) void {
-        switch (self.*) {
-            .owned => |*list| {
-                list.deinit();
-                self.* = Empty;
-            },
-            .borrowed => {},
+    pub fn dupe(allocator: Allocator, str: []const u8) !String {
+        if (str.len == 0) return Empty;
+        const buf = try allocator.dupe(u8, str);
+        return initOwnedSlice(allocator, buf);
+    }
+
+    pub fn deinit(self: String) void {
+        if (self.allocator) |allocator| {
+            if (self.capacity > 0) {
+                allocator.free(@constCast(self.items.ptr[0..self.capacity]));
+            }
         }
     }
 
     pub fn ensureOwned(self: *String, allocator: Allocator) !void {
-        switch (self.*) {
-            .owned => {
-                return;
-            },
-            .borrowed => |str| {
-                var arr = ArrayList(u8).init(allocator);
-                try arr.appendSlice(str);
-                self.* = .{ .owned = arr };
-            },
+        if (self.allocator != null) return;
+        if (self.items.len == 0) {
+            self.* = Empty;
+            return;
         }
+        const copy = try allocator.dupe(u8, self.items);
+        self.* = initOwnedSlice(allocator, copy);
     }
 
-    pub fn items(self: *const String) []const u8 {
-        switch (self.*) {
-            .owned => |list| {
-                return list.items;
-            },
-            .borrowed => |str| {
-                return str;
-            },
+    pub fn isOwned(self: String) bool {
+        return self.allocator != null;
+    }
+
+    pub fn isEmpty(self: String) bool {
+        return self.items.len == 0;
+    }
+
+    pub fn eql(self: String, other: String) bool {
+        return std.mem.eql(u8, self.items, other.items);
+    }
+
+    pub fn len(self: String) usize {
+        return self.items.len;
+    }
+
+    pub fn substring(self: String, start: usize, end: usize) String {
+        return initBorrowed(self.items[start..end]);
+    }
+
+    /// Converts to an owned `ArrayList(u8)`, transferring ownership without
+    /// copying when `self` already owns its buffer.
+    pub fn toArrayList(self: *String, allocator: Allocator) !ArrayList(u8) {
+        if (self.allocator) |own_alloc| {
+            var list = ArrayList(u8).init(own_alloc);
+            list.items = @constCast(self.items);
+            list.capacity = self.capacity;
+            self.* = Empty;
+            return list;
         }
+        var list = try ArrayList(u8).initCapacity(allocator, self.items.len);
+        list.appendSliceAssumeCapacity(self.items);
+        return list;
     }
 
-    fn isOwned(self: *const String) bool {
-        return switch (self.*) {
-            .owned => true,
-            .borrowed => false,
-        };
-    }
-
-    pub fn isEmpty(self: *const String) bool {
-        return switch (self.*) {
-            .owned => |list| list.items.len == 0,
-            .borrowed => |str| str.len == 0,
-        };
-    }
-
-    pub fn eql(self: *const String, other: String) bool {
-        return std.mem.eql(u8, self.items(), other.items());
-    }
-
-    pub fn len(self: *const String) usize {
-        return self.items().len;
-    }
-
-    pub fn substring(self: *const String, start: usize, end: usize) String {
-        return String.initBorrowed(self.items()[start..end]);
-    }
-
-    // transfer ownership to the caller
+    /// Transfers ownership to the caller and resets an owned source to `Empty`
+    /// so it cannot retain a dangling pointer or double-free.
     pub fn move(self: *String) String {
-        switch (self.*) {
-            .owned => |list| {
-                self.* = .initBorrowed(list.items);
-                return String.initOwned(list);
-            },
-            .borrowed => |str| {
-                return String.initBorrowed(str);
-            },
+        const moved = self.*;
+        if (self.allocator != null) {
+            self.* = Empty;
         }
+        return moved;
     }
 
-    pub fn isBasicASCII_(self: *const String) bool {
-        return isBasicASCII(self.items());
+    pub fn isBasicASCII_(self: String) bool {
+        return isBasicASCII(self.items);
     }
 
-    pub fn containsRTL_(self: *const String) bool {
-        return containsRTL(self.items());
+    pub fn containsRTL_(self: String) bool {
+        return containsRTL(self.items);
     }
 
-    pub fn containsUnusualLineTerminators_(self: *const String) bool {
-        return containsUnusualLineTerminators(self.items());
+    pub fn containsUnusualLineTerminators_(self: String) bool {
+        return containsUnusualLineTerminators(self.items);
     }
 };
 
 test "String.initBorrowed" {
-    var str = String.initBorrowed("Hello");
+    const str = String.initBorrowed("Hello");
     defer str.deinit();
-    try std.testing.expectEqualStrings("Hello", str.items());
+    try std.testing.expectEqualStrings("Hello", str.items);
 }
 
 test "String.initOwned" {
     const allocator = std.testing.allocator;
     var arr = ArrayList(u8).init(allocator);
     try arr.appendSlice("Hello");
-    var str = String.initOwned(arr);
+    const str = String.initOwned(arr);
     defer str.deinit();
-    try std.testing.expectEqualStrings("Hello", str.items());
+    try std.testing.expectEqualStrings("Hello", str.items);
 }
 
 test "String.allocPrint" {
     const allocator = std.testing.allocator;
-    var str = try String.allocPrint(allocator, "Hello {d}", .{123});
+    const str = try String.allocPrint(allocator, "Hello {d}", .{123});
     defer str.deinit();
-    try std.testing.expectEqualStrings("Hello 123", str.items());
+    try std.testing.expectEqualStrings("Hello 123", str.items);
 }
 
 test "String.ensureOwned" {
@@ -508,9 +529,9 @@ test "String.eql" {
     const allocator = std.testing.allocator;
     var arr = ArrayList(u8).init(allocator);
     try arr.appendSlice("Hello");
-    var str = String.initOwned(arr);
+    const str = String.initOwned(arr);
     defer str.deinit();
-    var str2 = String.initBorrowed("Hello");
+    const str2 = String.initBorrowed("Hello");
     defer str2.deinit();
 
     try std.testing.expectEqual(true, str.eql(str2));
@@ -522,7 +543,7 @@ test "String.len" {
     const allocator = std.testing.allocator;
     var arr = ArrayList(u8).init(allocator);
     try arr.appendSlice("Hello");
-    var str = String.initOwned(arr);
+    const str = String.initOwned(arr);
     defer str.deinit();
     try std.testing.expectEqual(5, str.len());
     try std.testing.expectEqual(0, String.Empty.len());
@@ -534,22 +555,23 @@ test "String.move" {
     try arr.appendSlice("Hello");
     var str = String.initOwned(arr);
 
-    var str2 = str.move();
+    const str2 = str.move();
     defer str2.deinit();
 
-    // str2 still owns the memory after str is deinitialized
+    // Source is reset to Empty and does not dangle or double-free.
+    try std.testing.expectEqualStrings("", str.items);
     str.deinit();
-    try std.testing.expectEqualStrings("Hello", str2.items());
+    try std.testing.expectEqualStrings("Hello", str2.items);
 }
 
 test "String.move borrowed" {
     var str = String.initBorrowed("Hello");
     defer str.deinit();
 
-    var str2 = str.move();
+    const str2 = str.move();
     defer str2.deinit();
 
-    try std.testing.expectEqualStrings("Hello", str2.items());
+    try std.testing.expectEqualStrings("Hello", str2.items);
 }
 
 pub fn getNextCodePoint(text: []const u8, len: usize, offset: usize) !u21 {

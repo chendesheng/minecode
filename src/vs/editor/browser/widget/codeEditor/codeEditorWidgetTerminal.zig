@@ -1727,7 +1727,7 @@ pub const Editor = struct {
                     .start_character = @intCast(position_converter.utf16OffsetForColumn(mirror.getLineContent(r.startLineNumber), r.startColumn) - 1),
                     .end_line = @intCast(r.endLineNumber - 1),
                     .end_character = @intCast(position_converter.utf16OffsetForColumn(mirror.getLineContent(r.endLineNumber), r.endColumn) - 1),
-                }, .text = change.text.items() });
+                }, .text = change.text.items });
             }
         }.before);
         try doc.json.client.?.didChangeContent(arena.allocator(), doc.json.uri.?, self.model.getVersionId(), edits.items);
@@ -1966,10 +1966,11 @@ pub const Editor = struct {
         const uri = self.document.json.uri orelse return null;
         try token.throwIfCancellationRequested();
         if (model.getVersionId() != self.document.json_version) try self.syncJsonDocument();
-        const line = try model.borrowLineContent(position.lineNumber);
+        const line = try model.getLineContent(position.lineNumber);
+        defer line.deinit();
         const request = try allocator.create(JsonCompletionRequest);
         request.* = .{ .allocator = allocator, .client = client };
-        request.id = try client.requestCompletion(allocator, uri, @intCast(position.lineNumber - 1), @intCast(position_converter.utf16OffsetForColumn(line, position.column) -| 1), .{ .context = request, .complete = JsonCompletionRequest.ready });
+        request.id = try client.requestCompletion(allocator, uri, @intCast(position.lineNumber - 1), @intCast(position_converter.utf16OffsetForColumn(line.items, position.column) -| 1), .{ .context = request, .complete = JsonCompletionRequest.ready });
         return .{ .context = request, .on_complete = JsonCompletionRequest.subscribe, .cancel = JsonCompletionRequest.cancel };
     }
 
@@ -2638,7 +2639,7 @@ pub const Editor = struct {
             for (self.last_content_changes.items) |old| self.allocator.free(old.text);
             self.last_content_changes.clearRetainingCapacity();
             for (event.contentChangedEvent.changes.items) |change| {
-                const text = self.allocator.dupe(u8, change.text.items()) catch continue;
+                const text = self.allocator.dupe(u8, change.text.items) catch continue;
                 self.last_content_changes.append(.{ .range = change.range, .text = text }) catch {
                     self.allocator.free(text);
                 };
@@ -2653,7 +2654,7 @@ pub const Editor = struct {
         };
         var has_line_changes = false;
         for (event.contentChangedEvent.changes.items) |change| {
-            if (change.range.endLineNumber != change.range.startLineNumber or countEOL(change.text.items()).eolCount != 0) {
+            if (change.range.endLineNumber != change.range.startLineNumber or countEOL(change.text.items).eolCount != 0) {
                 has_line_changes = true;
                 break;
             }
@@ -8627,22 +8628,23 @@ test "wrapped view lines retain immutable text through edits and undo" {
         editor.deinit();
         a.destroy(editor);
     }
-    const before = try editor.model.acquireLineContent(1);
-    defer before.release();
+    const before = try editor.model.getLineContent(1);
+    defer before.deinit();
+    try std.testing.expect(!before.isOwned());
     var tokens = try editor.model.tokenization().getLineTokens(1);
     defer tokens.deinit();
     var retained = try tokens.retainForView(a);
     defer retained.deinit();
-    try std.testing.expect(retained.shared_text == before);
+    try std.testing.expectEqual(before.items.ptr, retained.getLineContent().ptr);
     try editor.insertText("X");
-    const after = try editor.model.acquireLineContent(1);
-    defer after.release();
-    try std.testing.expect(after != before);
+    const after = try editor.model.getLineContent(1);
+    defer after.deinit();
+    try std.testing.expect(after.items.ptr != before.items.ptr);
     try std.testing.expectEqualStrings("abcdef0123456789", retained.getLineContent());
-    try std.testing.expectEqualStrings("Xabcdef0123456789", after.text.items);
+    try std.testing.expectEqualStrings("Xabcdef0123456789", after.items);
     try editor.undo();
-    const undone = try editor.model.acquireLineContent(1);
-    defer undone.release();
-    try std.testing.expectEqualStrings(before.text.items, undone.text.items);
-    try std.testing.expectEqualStrings("Xabcdef0123456789", after.text.items);
+    const undone = try editor.model.getLineContent(1);
+    defer undone.deinit();
+    try std.testing.expectEqualStrings(before.items, undone.items);
+    try std.testing.expectEqualStrings("Xabcdef0123456789", after.items);
 }

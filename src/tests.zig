@@ -895,4 +895,5 @@ comptime {
 }
 comptime {
     _ = @import("./vs/platform/instantiation/test/common/instantiationService.test.zig");
+    _ = @import("./vs/editor/test/common/model/textModelBenchmark.test.zig");
 }

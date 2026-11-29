@@ -36,13 +36,14 @@ pub const CodeActionOracle = struct {
         if (enabled == .off and !ignore_off) return null;
         if (enabled == .off or enabled == .on or !selection.isEmpty()) return selection;
         const position = selection.getPosition();
-        const contents = model.borrowLineContent(position.lineNumber) catch return null;
-        if (contents.len == 0) return null;
+        const contents = model.getLineContent(position.lineNumber) catch return null;
+        defer contents.deinit();
+        if (contents.items.len == 0) return null;
         if (position.column <= 1) {
-            if (std.ascii.isWhitespace(contents[0])) return null;
+            if (std.ascii.isWhitespace(contents.items[0])) return null;
         } else if (position.column >= model.getLineMaxColumn(position.lineNumber)) {
-            if (std.ascii.isWhitespace(contents[contents.len - 1])) return null;
-        } else if (std.ascii.isWhitespace(contents[position.column - 2]) and std.ascii.isWhitespace(contents[position.column - 1])) return null;
+            if (std.ascii.isWhitespace(contents.items[contents.items.len - 1])) return null;
+        } else if (std.ascii.isWhitespace(contents.items[position.column - 2]) and std.ascii.isWhitespace(contents.items[position.column - 1])) return null;
         return selection;
     }
 };

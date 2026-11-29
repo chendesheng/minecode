@@ -103,9 +103,8 @@ pub fn guessIndentation(source: *PieceTreeTextBuffer, defaultTabSize: usize, def
     var linesIndentedWithTabsCount: usize = 0; // number of lines that contain at least one tab in indentation
     var linesIndentedWithSpacesCount: usize = 0; // number of lines that contain only spaces in indentation
 
-    var previousLineStorage = std.array_list.Managed(u8).init(source.getAllocator());
-    defer previousLineStorage.deinit();
-    var previousLineText: []const u8 = ""; // content of latest line that contained non-whitespace chars
+    var previousLine = @import("../../../base/common/strings.zig").String.Empty;
+    defer previousLine.deinit();
     var previousLineIndentation: usize = 0; // index at which latest line contained the first non-whitespace char
 
     const ALLOWED_TAB_SIZE_GUESSES = [_]usize{ 2, 4, 6, 8, 3, 5, 7 }; // prefer even guesses for `tabSize`, limit to [2, 8].
@@ -115,8 +114,9 @@ pub fn guessIndentation(source: *PieceTreeTextBuffer, defaultTabSize: usize, def
     var tmp = SpacesDiffResult.init();
 
     for (1..linesCount + 1) |lineNumber| {
-        const currentLineText = try source.getLineContent(lineNumber);
-        defer currentLineText.deinit();
+        var currentLineText = try source.getLineContent(lineNumber);
+        var current_owned = true;
+        defer if (current_owned) currentLineText.deinit();
         const currentLineLength = currentLineText.items.len;
 
         var currentLineHasContent = false; // does `currentLineText` contain non-whitespace chars
@@ -149,7 +149,7 @@ pub fn guessIndentation(source: *PieceTreeTextBuffer, defaultTabSize: usize, def
             linesIndentedWithSpacesCount += 1;
         }
 
-        spacesDiff(previousLineText, previousLineIndentation, currentLineText.items, currentLineIndentation, &tmp);
+        spacesDiff(previousLine.items, previousLineIndentation, currentLineText.items, currentLineIndentation, &tmp);
 
         if (tmp.looksLikeAlignment) {
             // if defaultInsertSpaces === true && the spaces count == tabSize, we may want to count it as valid indentation
@@ -172,9 +172,9 @@ pub fn guessIndentation(source: *PieceTreeTextBuffer, defaultTabSize: usize, def
             spacesDiffCount[currentSpacesDiff] += 1;
         }
 
-        previousLineStorage.clearRetainingCapacity();
-        try previousLineStorage.appendSlice(currentLineText.items);
-        previousLineText = previousLineStorage.items;
+        previousLine.deinit();
+        previousLine = currentLineText;
+        current_owned = false;
         previousLineIndentation = currentLineIndentation;
     }
 

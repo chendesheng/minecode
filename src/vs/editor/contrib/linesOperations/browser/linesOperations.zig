@@ -16,6 +16,7 @@ const editor_common = @import("../../../common/editorCommon.zig");
 const ICommand = editor_common.ICommand;
 
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+const String = @import("../../../../base/common/strings.zig").String;
 const command_runner = @import("../../../common/commands/commandRunner.zig");
 
 const CopyLinesCommand = @import("./copyLinesCommand.zig").CopyLinesCommand;
@@ -225,9 +226,9 @@ pub fn duplicateSelection(
     var replacements = ArrayList(ReplaceCommandThatSelectsText).init(allocator);
     defer replacements.deinit();
     try replacements.ensureTotalCapacity(selections.len);
-    var texts = ArrayList([]u8).init(allocator);
+    var texts = ArrayList(String).init(allocator);
     defer {
-        for (texts.items) |text| allocator.free(text);
+        for (texts.items) |text| text.deinit();
         texts.deinit();
     }
 
@@ -239,12 +240,12 @@ pub fn duplicateSelection(
             try copies.append(CopyLinesCommand.init(allocator, selection, true, false));
             interfaces[index] = copies.items[copies.items.len - 1].interface();
         } else {
-            var value = try model.getValueInRange(Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn), null);
-            const text = try value.toOwnedSlice();
-            try texts.append(text);
+            const value = try model.getValueInRange(Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn), null);
+            errdefer value.deinit();
+            try texts.append(value);
             try replacements.append(ReplaceCommandThatSelectsText.init(
                 Range.init(selection.endLineNumber, selection.endColumn, selection.endLineNumber, selection.endColumn),
-                text,
+                value.items,
             ));
             interfaces[index] = replacements.items[replacements.items.len - 1].interface();
         }

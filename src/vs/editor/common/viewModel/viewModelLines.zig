@@ -147,15 +147,16 @@ pub const ProjectedViewModelLines = struct {
     }
 
     fn computeProjection(self: *ProjectedViewModelLines, line_number: usize, previous: ?ModelLineProjectionData, injected: []const LineInjectedText) !ModelLineProjection {
-        const line = try self.model.borrowLineContent(line_number);
+        const line = try self.model.getLineContent(line_number);
+        defer line.deinit();
         const data = if (injected.len > 0)
-            try monospace.computeLineBreaksWithInjections(self.allocator, &self.classifier, line, injected, self.tab_size, self.wrapping_column, self.wrapping_indent, self.word_break)
+            try monospace.computeLineBreaksWithInjections(self.allocator, &self.classifier, line.items, injected, self.tab_size, self.wrapping_column, self.wrapping_indent, self.word_break)
         else
             try monospace.computeLineBreaksWithPrevious(
                 previous,
                 self.allocator,
                 &self.classifier,
-                line,
+                line.items,
                 self.tab_size,
                 self.wrapping_column,
                 self.wrapping_indent,

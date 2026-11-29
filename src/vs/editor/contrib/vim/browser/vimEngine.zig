@@ -2698,21 +2698,23 @@ pub const VimEngine = struct {
     }
 
     fn prevColumn(self: *VimEngine, line_number: usize, column: usize) !usize {
-        const line = try self.editor.model.borrowLineContent(line_number);
+        const line = try self.editor.model.getLineContent(line_number);
+        defer line.deinit();
         var last: usize = 1;
         var index: usize = 0;
-        while (index < line.len and index + 1 < column) {
+        while (index < line.items.len and index + 1 < column) {
             last = index + 1;
-            index += std.unicode.utf8ByteSequenceLength(line[index]) catch 1;
+            index += std.unicode.utf8ByteSequenceLength(line.items[index]) catch 1;
         }
         return last;
     }
 
     fn nextColumn(self: *VimEngine, line_number: usize, column: usize) !usize {
-        const line = try self.editor.model.borrowLineContent(line_number);
-        if (column > line.len) return column;
-        const len = std.unicode.utf8ByteSequenceLength(line[column - 1]) catch 1;
-        return @min(column + len, line.len + 1);
+        const line = try self.editor.model.getLineContent(line_number);
+        defer line.deinit();
+        if (column > line.items.len) return column;
+        const len = std.unicode.utf8ByteSequenceLength(line.items[column - 1]) catch 1;
+        return @min(column + len, line.items.len + 1);
     }
 
     fn lineMaxColumn(self: *VimEngine, line_number: usize) usize {
@@ -2720,14 +2722,15 @@ pub const VimEngine = struct {
     }
 
     fn lineEndPosition(self: *VimEngine, line_number: usize, normal: bool) Position {
-        const line = self.editor.model.borrowLineContent(line_number) catch return Position.init(line_number, 1);
-        if (line.len == 0) return Position.init(line_number, 1);
-        if (!normal) return Position.init(line_number, line.len + 1);
+        const line = self.editor.model.getLineContent(line_number) catch return Position.init(line_number, 1);
+        defer line.deinit();
+        if (line.items.len == 0) return Position.init(line_number, 1);
+        if (!normal) return Position.init(line_number, line.items.len + 1);
         var last: usize = 1;
         var index: usize = 0;
-        while (index < line.len) {
+        while (index < line.items.len) {
             last = index + 1;
-            index += std.unicode.utf8ByteSequenceLength(line[index]) catch 1;
+            index += std.unicode.utf8ByteSequenceLength(line.items[index]) catch 1;
         }
         return Position.init(line_number, last);
     }

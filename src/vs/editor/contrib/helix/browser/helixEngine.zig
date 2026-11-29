@@ -9,6 +9,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const Position = @import("../../../common/core/position.zig").Position;
+const String = @import("../../../../base/common/strings.zig").String;
 const Range = @import("../../../common/core/range.zig").Range;
 const Selection = @import("../../../common/core/selection.zig").Selection;
 const helixSelection = @import("./helixSelection.zig");
@@ -758,7 +759,7 @@ pub const HelixEngine = struct {
         return self.allocator.dupe(u8, value.items);
     }
 
-    fn modelValue(self: *HelixEngine) !ArrayList(u8) {
+    fn modelValue(self: *HelixEngine) !String {
         return self.editor.model.getValue(.LF, false);
     }
 
@@ -2417,7 +2418,7 @@ pub const HelixEngine = struct {
                 changes[events.len - 1 - index] = .{
                     .start = change.rangeOffset,
                     .end = change.rangeOffset + change.rangeLength,
-                    .inserted_len = change.text.items().len,
+                    .inserted_len = change.text.items.len,
                 };
             }
             for (self.insert_ranges.items) |*range| {
@@ -2430,7 +2431,7 @@ pub const HelixEngine = struct {
         for (event.contentChangedEvent.changes.items) |change| {
             const start = change.rangeOffset;
             const end = start + change.rangeLength;
-            const text = change.text.items();
+            const text = change.text.items;
             if (end < segment.model_start) {
                 segment.model_start = segment.model_start - change.rangeLength + text.len;
                 continue;

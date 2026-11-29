@@ -3,8 +3,12 @@
 // The port uses UTF-8 byte offsets/columns instead of UTF-16 code units.
 // `getCharCode` returns the byte at the offset; the codepoint helpers are the
 // UTF-8-aware replacements used by the text model.
-// A synchronous line reader can borrow a single piece's substring. Only a
-// line spanning pieces needs scratch storage, as in getLineRawContent upstream.
+// Piece buffers are append-only and never reallocated once written (the active
+// change buffer rolls over to a new chunk before exceeding capacity), so
+// single-piece substrings returned as `String` from `getLineContent`,
+// `getLinesContent`, and `getValueInRange` borrow directly from `_buffers`
+// without heap allocation and stay valid across `insert`/`delete` (invalidated
+// only by `setEOL` or `deinit`). Multi-piece lines/ranges allocate owned bytes.
 const std = @import("std");
 const Io = std.Io;
 const rbt = @import("./rbTreeBase.zig");
@@ -16,6 +20,7 @@ const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const safeUtf8Prefix = @import("../../../../base/common/strings.zig").safeUtf8Prefix;
 const safeUtf8Range = @import("../../../../base/common/strings.zig").safeUtf8Range;
+const String = @import("../../../../base/common/strings.zig").String;
 const EOL = @import("../../core/misc/eolCounter.zig").EOL;
 const replaceEOL = @import("../../core/misc/eolCounter.zig").replaceEOL;
 const eolToString = @import("../../core/misc/eolCounter.zig").eolToString;
@@ -32,23 +37,28 @@ const re = @import("../../../../../support/regexp.zig");
 
 const AverageBufferSize = 65535;
 
-pub fn createLineStartsFast(allocator: Allocator, str: []const u8) !ArrayList(usize) {
-    var r = ArrayList(usize).init(allocator);
-    try r.append(0);
-
-    for (0.., str) |i, chr| {
+fn appendLineStarts(lineStarts: *ArrayList(usize), str: []const u8, base_offset: usize) !void {
+    var i: usize = 0;
+    while (i < str.len) : (i += 1) {
+        const chr = str[i];
         if (chr == '\r') {
             if (i + 1 < str.len and str[i + 1] == '\n') {
-                try r.append(i + 2);
+                try lineStarts.append(base_offset + i + 2);
+                i += 1;
             } else {
-                try r.append(i + 1);
+                try lineStarts.append(base_offset + i + 1);
             }
         } else if (chr == '\n') {
-            if (i == 0 or str[i - 1] != '\r') {
-                try r.append(i + 1);
-            }
+            try lineStarts.append(base_offset + i + 1);
         }
     }
+}
+
+pub fn createLineStartsFast(allocator: Allocator, str: []const u8) !ArrayList(usize) {
+    var r = ArrayList(usize).init(allocator);
+    errdefer r.deinit();
+    try r.append(0);
+    try appendLineStarts(&r, str, 0);
     return r;
 }
 
@@ -153,10 +163,26 @@ pub const StringBuffer = struct {
 
     pub fn init(allocator: Allocator, str: []const u8) !StringBuffer {
         var buffer = ArrayList(u8).init(allocator);
-        try buffer.appendSlice(str);
+        errdefer buffer.deinit();
+        if (str.len > 0) {
+            try buffer.ensureTotalCapacityPrecise(str.len);
+            buffer.appendSliceAssumeCapacity(str);
+        }
         return .{
             .buffer = buffer,
             .lineStarts = try createLineStartsFast(allocator, str),
+        };
+    }
+
+    pub fn initCapacity(allocator: Allocator, cap: usize) !StringBuffer {
+        var buffer = try ArrayList(u8).initCapacity(allocator, cap);
+        errdefer buffer.deinit();
+        var lineStarts = ArrayList(usize).init(allocator);
+        errdefer lineStarts.deinit();
+        try lineStarts.append(0);
+        return .{
+            .buffer = buffer,
+            .lineStarts = lineStarts,
         };
     }
 
@@ -369,38 +395,14 @@ const PieceTreeSearchCache = struct {
     }
 };
 
-/// Zig ownership of the immutable string returned by upstream getLineContent.
-/// The piece tree and retained view lines may refer to different generations.
-pub const LineContent = struct {
-    text: ArrayList(u8),
-    refs: usize = 1,
-    pub fn retain(self: *LineContent) *LineContent {
-        self.refs += 1;
-        return self;
-    }
-    pub fn release(self: *LineContent) void {
-        self.refs -= 1;
-        if (self.refs == 0) {
-            const allocator = self.text.allocator;
-            self.text.deinit();
-            allocator.destroy(self);
-        }
-    }
-};
-
 const LastVisitedLine = struct {
     lineNumber: usize = 0,
+    /// Borrowed directly from an immutable chunk in `_buffers`. Only single-piece
+    /// lines are cached here so overwriting `_lastVisitedLine` on a subsequent
+    /// `getLineContent` call never invalidates previously returned `String` values.
     bytes: []const u8 = "",
-    joined: ?ArrayList(u8) = null,
-    retained: ?*LineContent = null,
-
-    fn deinit(self: *const LastVisitedLine) void {
-        if (self.retained) |value| value.release();
-        if (self.joined) |joined| joined.deinit();
-    }
 
     fn reset(self: *LastVisitedLine) void {
-        self.deinit();
         self.* = .{};
     }
 };
@@ -409,6 +411,10 @@ pub const PieceTreeBase = struct {
     allocator: Allocator,
     root: *TreeNode,
     _buffers: ArrayList(StringBuffer),
+    /// Index of the current append-only change buffer in `_buffers`. When an
+    /// append would exceed its fixed capacity, a fresh chunk is pushed to
+    /// `_buffers` so already-written bytes never reallocate or move.
+    _changeBufferIndex: usize,
     _lineCnt: usize,
     _length: usize,
     _EOL: EOL,
@@ -425,6 +431,7 @@ pub const PieceTreeBase = struct {
             .allocator = allocator,
             .root = SENTINEL,
             ._buffers = ArrayList(StringBuffer).init(allocator),
+            ._changeBufferIndex = 0,
             ._lineCnt = 1,
             ._length = 0,
             ._EOL = eol,
@@ -459,7 +466,6 @@ pub const PieceTreeBase = struct {
         }
         self._buffers.deinit();
         self._searchCache.deinit();
-        self._lastVisitedLine.deinit();
     }
 
     fn resetBuffers(self: *PieceTreeBase, chunks: []const StringBuffer) !void {
@@ -470,6 +476,7 @@ pub const PieceTreeBase = struct {
             try self._buffers.resize(0);
         }
 
+        self._changeBufferIndex = 0;
         try self._buffers.append(try StringBuffer.init(self.allocator, ""));
 
         var lastNode: ?*TreeNode = null;
@@ -580,16 +587,39 @@ pub const PieceTreeBase = struct {
             }
 
             const str = self.getNodeContent(node);
+            if (str.len == 0) continue;
             const startPosition = other.nodeAt(offset) orelse return false;
-            const endPosition = other.nodeAt(offset + str.len) orelse return false;
-            const val = try other.getValueInRange2(startPosition, endPosition);
-            defer val.deinit();
-
-            offset += str.len;
-            if (!std.mem.eql(u8, str, val.items)) {
-                ret = false;
-                break;
+            var x = startPosition.node;
+            var rem = startPosition.remainder;
+            var remaining = str;
+            while (remaining.len > 0) {
+                if (x == SENTINEL) {
+                    ret = false;
+                    break;
+                }
+                const piece = x.piece.?;
+                const avail = piece.length - rem;
+                if (avail == 0) {
+                    x = x.next();
+                    rem = 0;
+                    continue;
+                }
+                const chunk_len = @min(remaining.len, avail);
+                const buf = other._buffers.items[piece.bufferIndex];
+                const stOffset = other.offsetInBuffer(piece.bufferIndex, piece.start) + rem;
+                if (!std.mem.eql(u8, remaining[0..chunk_len], buf.buffer.items[stOffset .. stOffset + chunk_len])) {
+                    ret = false;
+                    break;
+                }
+                remaining = remaining[chunk_len..];
+                rem += chunk_len;
+                if (rem == piece.length) {
+                    x = x.next();
+                    rem = 0;
+                }
             }
+            if (!ret) break;
+            offset += str.len;
         }
 
         return ret;
@@ -666,11 +696,11 @@ pub const PieceTreeBase = struct {
         return Position.create(1, 1);
     }
 
-    pub fn getValueInRange(self: *const PieceTreeBase, range: Range, eol_: ?EOL) !ArrayList(u8) {
+    pub fn getValueInRange(self: *const PieceTreeBase, range: Range, eol_: ?EOL) !String {
         self.log("getValueInRange({d}, {d}, {d}, {d}, {s})\n", .{ range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn, if (eol_) |eol| if (eol == .CRLF) ".CRLF" else ".LF" else "null" });
 
         if (range.startLineNumber == range.endLineNumber and range.startColumn == range.endColumn) {
-            return ArrayList(u8).init(self.allocator);
+            return String.Empty;
         }
 
         const startPosition = self.nodeAtPosition(range.startLineNumber, range.startColumn).?;
@@ -678,37 +708,48 @@ pub const PieceTreeBase = struct {
 
         var value = try self.getValueInRange2(startPosition, endPosition);
         if (eol_) |eol| {
-            if (eol != self._EOL or !self._EOLNormalized) {
-                try replaceEOL(&value, eol);
-                return value;
+            // Single-line ranges contain no line endings, so no EOL conversion is needed.
+            if (range.startLineNumber != range.endLineNumber and (eol != self._EOL or !self._EOLNormalized)) {
+                errdefer value.deinit();
+                var owned = try value.toArrayList(self.allocator);
+                errdefer owned.deinit();
+                try replaceEOL(&owned, eol);
+                return String.initOwned(owned);
             }
-
-            if (eol == self._EOL and self._EOLNormalized) {
-                // if (sts.mem.eql(eol, "\r\n")) {}
-                return value;
-            }
-            try replaceEOL(&value, eol);
-            return value;
         }
         return value;
     }
 
-    pub fn getValueInRange2(self: *const PieceTreeBase, startPosition: NodePosition, endPosition: NodePosition) !ArrayList(u8) {
+    pub fn getValueInRange2(self: *const PieceTreeBase, startPosition: NodePosition, endPosition: NodePosition) !String {
         if (startPosition.node == endPosition.node) {
             const node = startPosition.node;
             const buffer = self._buffers.items[node.piece.?.bufferIndex];
             const startOffset = self.offsetInBuffer(node.piece.?.bufferIndex, node.piece.?.start);
-            var ret = ArrayList(u8).init(self.allocator);
-            try ret.appendSlice(buffer.substring(startOffset + startPosition.remainder, startOffset + endPosition.remainder));
-            return ret;
+            return String.initBorrowed(buffer.substring(startOffset + startPosition.remainder, startOffset + endPosition.remainder));
         }
+
+        // Precompute exact byte length so the multi-piece join does a single allocation.
+        var total_len: usize = startPosition.node.piece.?.length - startPosition.remainder;
+        {
+            var scan = startPosition.node.next();
+            while (scan != SENTINEL) {
+                if (scan == endPosition.node) {
+                    total_len += endPosition.remainder;
+                    break;
+                }
+                total_len += scan.piece.?.length;
+                scan = scan.next();
+            }
+        }
+
+        var ret = try ArrayList(u8).initCapacity(self.allocator, total_len);
+        errdefer ret.deinit();
 
         var x = startPosition.node;
         var piece = x.piece.?;
         const buffer = self._buffers.items[piece.bufferIndex];
         const startOffset = self.offsetInBuffer(piece.bufferIndex, piece.start);
-        var ret = ArrayList(u8).init(self.allocator);
-        try ret.appendSlice(buffer.substring(startOffset + startPosition.remainder, startOffset + piece.length));
+        ret.appendSliceAssumeCapacity(buffer.substring(startOffset + startPosition.remainder, startOffset + piece.length));
 
         x = x.next();
         while (x != SENTINEL) {
@@ -717,22 +758,84 @@ pub const PieceTreeBase = struct {
             const stOffset = self.offsetInBuffer(piece.bufferIndex, piece.start);
 
             if (x == endPosition.node) {
-                try ret.appendSlice(buf.substring(stOffset, stOffset + endPosition.remainder));
+                ret.appendSliceAssumeCapacity(buf.substring(stOffset, stOffset + endPosition.remainder));
                 break;
             } else {
-                try ret.appendSlice(buf.substr(stOffset, piece.length));
+                ret.appendSliceAssumeCapacity(buf.substr(stOffset, piece.length));
             }
 
             x = x.next();
         }
 
-        return ret;
+        return String.initOwned(ret);
     }
 
-    pub fn getLinesContent(self: *PieceTreeBase) !ArrayList(ArrayList(u8)) {
-        var lines = ArrayList(ArrayList(u8)).init(self.allocator);
+    const PendingLine = struct {
+        allocator: Allocator,
+        borrowed: ?[]const u8 = null,
+        owned: ArrayList(u8),
 
-        var currentLine = ArrayList(u8).init(self.allocator);
+        fn init(allocator: Allocator) PendingLine {
+            return .{ .allocator = allocator, .owned = ArrayList(u8).init(allocator) };
+        }
+
+        fn deinit(self: *PendingLine) void {
+            self.owned.deinit();
+        }
+
+        fn append(self: *PendingLine, slice: []const u8) !void {
+            if (slice.len == 0) return;
+            if (self.owned.items.len > 0) {
+                try self.owned.appendSlice(slice);
+                return;
+            }
+            if (self.borrowed) |prev| {
+                try self.owned.ensureTotalCapacity(prev.len + slice.len);
+                self.owned.appendSliceAssumeCapacity(prev);
+                self.owned.appendSliceAssumeCapacity(slice);
+                self.borrowed = null;
+            } else {
+                self.borrowed = slice;
+            }
+        }
+
+        fn finish(self: *PendingLine) String {
+            if (self.owned.capacity > 0) {
+                const str = String.initOwned(self.owned);
+                self.owned = ArrayList(u8).init(self.allocator);
+                self.borrowed = null;
+                return str;
+            }
+            if (self.borrowed) |slice| {
+                self.borrowed = null;
+                return String.initBorrowed(slice);
+            }
+            return String.Empty;
+        }
+
+        fn restore(self: *PendingLine, str: String) void {
+            self.owned.deinit();
+            if (str.allocator) |alloc| {
+                self.owned = ArrayList(u8).init(alloc);
+                self.owned.items = @constCast(str.items);
+                self.owned.capacity = str.capacity;
+                self.borrowed = null;
+            } else {
+                self.owned = ArrayList(u8).init(self.allocator);
+                self.borrowed = if (str.items.len > 0) str.items else null;
+            }
+        }
+    };
+
+    pub fn getLinesContent(self: *const PieceTreeBase) !ArrayList(String) {
+        var lines = try ArrayList(String).initCapacity(self.allocator, self._lineCnt);
+        errdefer {
+            for (lines.items) |line| line.deinit();
+            lines.deinit();
+        }
+
+        var currentLine = PendingLine.init(self.allocator);
+        defer currentLine.deinit();
 
         var danglingCR = false;
 
@@ -761,8 +864,7 @@ pub const PieceTreeBase = struct {
                     pieceStartOffset += 1;
                     pieceLength -= 1;
                 }
-                try lines.append(currentLine);
-                currentLine = ArrayList(u8).init(self.allocator);
+                try lines.append(currentLine.finish());
                 danglingCR = false;
                 if (pieceLength == 0) {
                     continue;
@@ -770,48 +872,45 @@ pub const PieceTreeBase = struct {
             }
 
             if (pieceStartLine == pieceEndLine) {
-                // self piece has no new lines
+                // this piece has no new lines
                 if (!self._EOLNormalized and buffer.charCodeAt(pieceStartOffset + pieceLength - 1) == '\r') {
                     danglingCR = true;
-                    try currentLine.appendSlice(buffer.substr(pieceStartOffset, pieceLength - 1));
+                    try currentLine.append(buffer.substr(pieceStartOffset, pieceLength - 1));
                 } else {
-                    try currentLine.appendSlice(buffer.substr(pieceStartOffset, pieceLength));
+                    try currentLine.append(buffer.substr(pieceStartOffset, pieceLength));
                 }
                 continue;
             }
 
             // add the text before the first line start in this piece
-            try currentLine.appendSlice(if (self._EOLNormalized) buffer.substring(pieceStartOffset, @max(pieceStartOffset, lineStarts[pieceStartLine + 1] - self._EOLLength)) else sliceLineFeeds(buffer.substring(pieceStartOffset, lineStarts[pieceStartLine + 1])));
-            try lines.append(currentLine);
+            try currentLine.append(if (self._EOLNormalized) buffer.substring(pieceStartOffset, @max(pieceStartOffset, lineStarts[pieceStartLine + 1] - self._EOLLength)) else sliceLineFeeds(buffer.substring(pieceStartOffset, lineStarts[pieceStartLine + 1])));
+            try lines.append(currentLine.finish());
 
             for (pieceStartLine + 1..pieceEndLine) |line| {
-                currentLine = ArrayList(u8).init(self.allocator);
-                try currentLine.appendSlice(if (self._EOLNormalized) buffer.substring(lineStarts[line], lineStarts[line + 1] - self._EOLLength) else sliceLineFeeds(buffer.substring(lineStarts[line], lineStarts[line + 1])));
-
-                try lines.append(currentLine);
+                const slice = if (self._EOLNormalized) buffer.substring(lineStarts[line], lineStarts[line + 1] - self._EOLLength) else sliceLineFeeds(buffer.substring(lineStarts[line], lineStarts[line + 1]));
+                try lines.append(String.initBorrowed(slice));
             }
 
             if (!self._EOLNormalized and buffer.charCodeAt(lineStarts[pieceEndLine] + piece.end.column - 1) == '\r') {
                 danglingCR = true;
                 if (piece.end.column == 0) {
                     // The last line ended with a \r, let's undo the push, it will be pushed by next iteration
-                    _ = lines.pop();
+                    if (lines.pop()) |prev_line| {
+                        currentLine.restore(prev_line);
+                    }
                 } else {
-                    currentLine = ArrayList(u8).init(self.allocator);
-                    try currentLine.appendSlice(buffer.substr(lineStarts[pieceEndLine], piece.end.column - 1));
+                    try currentLine.append(buffer.substr(lineStarts[pieceEndLine], piece.end.column - 1));
                 }
             } else {
-                currentLine = ArrayList(u8).init(self.allocator);
-                try currentLine.appendSlice(buffer.substr(lineStarts[pieceEndLine], piece.end.column));
+                try currentLine.append(buffer.substr(lineStarts[pieceEndLine], piece.end.column));
             }
         }
 
         if (danglingCR) {
-            try lines.append(currentLine);
-            currentLine = ArrayList(u8).init(self.allocator);
+            try lines.append(currentLine.finish());
         }
 
-        try lines.append(currentLine);
+        try lines.append(currentLine.finish());
         return lines;
     }
 
@@ -823,49 +922,20 @@ pub const PieceTreeBase = struct {
         return self._lineCnt;
     }
 
-    pub fn getLineContent(self: *PieceTreeBase, lineNumber: usize) !ArrayList(u8) {
-        const bytes = try self.borrowLineContent(lineNumber);
-        var copy = try ArrayList(u8).initCapacity(self.allocator, bytes.len);
-        copy.appendSliceAssumeCapacity(bytes);
-        return copy;
-    }
-
-    pub fn acquireLineContent(self: *PieceTreeBase, lineNumber: usize) !*LineContent {
-        const bytes = try self.borrowLineContent(lineNumber);
-        const line = &self._lastVisitedLine;
-        if (line.retained) |value| return value.retain();
-        const value = try self.allocator.create(LineContent);
-        errdefer self.allocator.destroy(value);
-        if (line.joined) |joined| {
-            value.* = .{ .text = joined };
-            value.text.shrinkRetainingCapacity(bytes.len);
-            line.joined = null;
-        } else {
-            value.* = .{ .text = try ArrayList(u8).initCapacity(self.allocator, bytes.len) };
-            value.text.appendSliceAssumeCapacity(bytes);
+    pub fn getLineContent(self: *PieceTreeBase, lineNumber: usize) !String {
+        if (self._lastVisitedLine.lineNumber == lineNumber) {
+            return String.initBorrowed(self._lastVisitedLine.bytes);
         }
-        line.bytes = value.text.items;
-        line.retained = value;
-        return value.retain();
-    }
 
-    /// Common implementation of upstream getLineContent. Synchronous readers
-    /// borrow the last visited line until the next line read or model edit.
-    pub fn borrowLineContent(self: *PieceTreeBase, lineNumber: usize) ![]const u8 {
-        const line = &self._lastVisitedLine;
-        if (line.lineNumber == lineNumber) return line.bytes;
-
-        var joined = ArrayList(u8).init(self.allocator);
-        errdefer joined.deinit();
         const endOffset = if (self._EOLNormalized and lineNumber != self._lineCnt) self._EOLLength else 0;
-        const raw = try self.getLineRawContent(lineNumber, endOffset, &joined);
-        const bytes = if (!self._EOLNormalized and lineNumber != self._lineCnt)
-            raw[0 .. raw.len - getEOLLength(raw)]
-        else
-            raw;
-        line.reset();
-        line.* = .{ .lineNumber = lineNumber, .bytes = bytes, .joined = if (joined.capacity > 0) joined else null };
-        return bytes;
+        var raw = try self.getLineRawContent(lineNumber, endOffset);
+        if (!self._EOLNormalized and lineNumber != self._lineCnt) {
+            raw.items = raw.items[0 .. raw.items.len - getEOLLength(raw.items)];
+        }
+        if (!raw.isOwned()) {
+            self._lastVisitedLine = .{ .lineNumber = lineNumber, .bytes = raw.items };
+        }
+        return raw;
     }
 
     const BufferIndexOffset = struct {
@@ -1187,11 +1257,13 @@ pub const PieceTreeBase = struct {
 
             const bufferIndex = piece.bufferIndex;
             const insertPosInBuffer = self.positionInBuffer(node, remainder);
-            if (piece.bufferIndex == 0 and
+            const active_change_buf = &self._buffers.items[self._changeBufferIndex];
+            if (piece.bufferIndex == self._changeBufferIndex and
                 piece.end.line == self._lastChangeBufferPos.line and
                 piece.end.column == self._lastChangeBufferPos.column and
                 (nodeStartOffset + piece.length == offset) and
-                value.len < AverageBufferSize)
+                value.len < AverageBufferSize and
+                active_change_buf.length() + value.len + 1 <= active_change_buf.buffer.capacity)
             {
                 // changed buffer
                 try self.appendToNode(node, value);
@@ -1207,8 +1279,7 @@ pub const PieceTreeBase = struct {
                 var prependCR = false;
 
                 // we are inserting into the middle of a node.
-                var nodesToDel = ArrayList(*TreeNode).init(self.allocator);
-                defer nodesToDel.deinit();
+                var node_to_del: ?*TreeNode = null;
 
                 var newRightPiece: Piece = .{
                     .bufferIndex = piece.bufferIndex,
@@ -1245,7 +1316,7 @@ pub const PieceTreeBase = struct {
                         prependCR = true;
 
                         if (node.piece.?.length == 0) {
-                            try nodesToDel.append(node);
+                            node_to_del = node;
                         }
                     } else {
                         self.deleteNodeTail(node, insertPosInBuffer);
@@ -1273,29 +1344,39 @@ pub const PieceTreeBase = struct {
                     }
                 }
 
-                var newPieces: ArrayList(Piece) = try self.createNewPieces(val);
-                defer newPieces.deinit();
-
                 if (newRightPiece.length > 0) {
                     _ = try self.rbInsertRight(node, newRightPiece);
                 }
 
-                var tmpNode = node;
-                for (0..newPieces.items.len) |k| {
-                    tmpNode = try self.rbInsertRight(tmpNode, newPieces.items[k]);
+                if (val.len <= AverageBufferSize) {
+                    const newPiece = try self.createNewPiece(val);
+                    _ = try self.rbInsertRight(node, newPiece);
+                } else {
+                    var newPieces: ArrayList(Piece) = try self.createNewPieces(val);
+                    defer newPieces.deinit();
+
+                    var tmpNode = node;
+                    for (0..newPieces.items.len) |k| {
+                        tmpNode = try self.rbInsertRight(tmpNode, newPieces.items[k]);
+                    }
                 }
-                self.deleteNodes(nodesToDel.items);
+                if (node_to_del) |del| self.rbDelete(del);
             } else {
                 try self.insertContentToNodeRight(value, node);
             }
         } else {
             // insert new node
-            const pieces = try self.createNewPieces(value);
-            defer pieces.deinit();
-            var node = try self.rbInsertLeft(null, pieces.items[0]);
+            if (value.len <= AverageBufferSize) {
+                const piece = try self.createNewPiece(value);
+                _ = try self.rbInsertLeft(null, piece);
+            } else {
+                const pieces = try self.createNewPieces(value);
+                defer pieces.deinit();
+                var node = try self.rbInsertLeft(null, pieces.items[0]);
 
-            for (1..pieces.items.len) |k| {
-                node = try self.rbInsertRight(node, pieces.items[k]);
+                for (1..pieces.items.len) |k| {
+                    node = try self.rbInsertRight(node, pieces.items[k]);
+                }
             }
         }
 
@@ -1383,16 +1464,13 @@ pub const PieceTreeBase = struct {
 
     fn insertContentToNodeLeft(self: *PieceTreeBase, value: []const u8, node: *TreeNode) !void {
         // we are inserting content to the beginning of node
-        var nodesToDel = ArrayList(*TreeNode).init(self.allocator);
-        defer nodesToDel.deinit();
+        var node_to_del: ?*TreeNode = null;
+        var owned_val = ArrayList(u8).init(self.allocator);
+        defer owned_val.deinit();
+        var val: []const u8 = value;
 
-        var val = ArrayList(u8).init(self.allocator);
-        defer val.deinit();
-        try val.appendSlice(value);
-
-        if (self.shouldCheckCRLF() and strEndWithCR(val.items) and self.startWithLF(node)) {
+        if (self.shouldCheckCRLF() and strEndWithCR(value) and self.startWithLF(node)) {
             // move `\n` to new node.
-
             const piece = node.piece.?;
             const newStart: BufferCursor = .{ .line = piece.start.line + 1, .column = 0 };
             const nPiece: Piece = .{
@@ -1405,47 +1483,65 @@ pub const PieceTreeBase = struct {
 
             node.piece = nPiece;
 
-            try val.append('\n');
+            try owned_val.ensureTotalCapacityPrecise(value.len + 1);
+            owned_val.appendSliceAssumeCapacity(value);
+            owned_val.appendAssumeCapacity('\n');
+            val = owned_val.items;
             self.updateTreeMetadata(node, -1, -1);
 
             if (node.piece.?.length == 0) {
-                try nodesToDel.append(node);
+                node_to_del = node;
             }
         }
 
-        const newPieces = try self.createNewPieces(val.items);
-        defer newPieces.deinit();
+        var newNode: *TreeNode = undefined;
+        if (val.len <= AverageBufferSize) {
+            const newPiece = try self.createNewPiece(val);
+            newNode = try self.rbInsertLeft(node, newPiece);
+        } else {
+            const newPieces = try self.createNewPieces(val);
+            defer newPieces.deinit();
 
-        var newNode = try self.rbInsertLeft(node, newPieces.items[newPieces.items.len - 1]);
-        if (newPieces.items.len >= 2) {
-            for (0..newPieces.items.len - 1) |i| {
-                const k = newPieces.items.len - 1 - i - 1;
-                newNode = try self.rbInsertLeft(newNode, newPieces.items[k]);
+            newNode = try self.rbInsertLeft(node, newPieces.items[newPieces.items.len - 1]);
+            if (newPieces.items.len >= 2) {
+                for (0..newPieces.items.len - 1) |i| {
+                    const k = newPieces.items.len - 1 - i - 1;
+                    newNode = try self.rbInsertLeft(newNode, newPieces.items[k]);
+                }
             }
         }
         try self.validateCRLFWithPrevNode(newNode);
-        self.deleteNodes(nodesToDel.items);
+        if (node_to_del) |del| self.rbDelete(del);
     }
 
     fn insertContentToNodeRight(self: *PieceTreeBase, value: []const u8, node: *TreeNode) !void {
-        var val = ArrayList(u8).init(self.allocator);
-        defer val.deinit();
-        try val.appendSlice(value);
+        var owned_val = ArrayList(u8).init(self.allocator);
+        defer owned_val.deinit();
+        var val: []const u8 = value;
 
         // we are inserting to the right of this node.
-        if (self.adjustCarriageReturnFromNext(val.items, node)) {
+        if (self.adjustCarriageReturnFromNext(value, node)) {
             // move \n to the new node.
-            try val.append('\n');
+            try owned_val.ensureTotalCapacityPrecise(value.len + 1);
+            owned_val.appendSliceAssumeCapacity(value);
+            owned_val.appendAssumeCapacity('\n');
+            val = owned_val.items;
         }
 
-        const newPieces = try self.createNewPieces(val.items);
-        defer newPieces.deinit();
+        var newNode: *TreeNode = undefined;
+        if (val.len <= AverageBufferSize) {
+            const newPiece = try self.createNewPiece(val);
+            newNode = try self.rbInsertRight(node, newPiece);
+        } else {
+            const newPieces = try self.createNewPieces(val);
+            defer newPieces.deinit();
 
-        const newNode = try self.rbInsertRight(node, newPieces.items[0]);
-        var tmpNode = newNode;
+            newNode = try self.rbInsertRight(node, newPieces.items[0]);
+            var tmpNode = newNode;
 
-        for (1..newPieces.items.len) |k| {
-            tmpNode = try self.rbInsertRight(tmpNode, newPieces.items[k]);
+            for (1..newPieces.items.len) |k| {
+                tmpNode = try self.rbInsertRight(tmpNode, newPieces.items[k]);
+            }
         }
 
         try self.validateCRLFWithPrevNode(newNode);
@@ -1581,43 +1677,53 @@ pub const PieceTreeBase = struct {
         return newPieces;
     }
 
+    fn ensureChangeBufferSpace(self: *PieceTreeBase, needed: usize) !usize {
+        const current = &self._buffers.items[self._changeBufferIndex];
+        if (current.buffer.capacity == 0) {
+            // First write to this empty change buffer: reserve fixed chunk capacity
+            // so future appends never reallocate existing slices.
+            try current.buffer.ensureTotalCapacityPrecise(@max(AverageBufferSize, needed));
+            return self._changeBufferIndex;
+        }
+        if (current.length() + needed <= current.buffer.capacity) {
+            return self._changeBufferIndex;
+        }
+        var next_buf = try StringBuffer.initCapacity(self.allocator, @max(AverageBufferSize, needed));
+        errdefer next_buf.deinit();
+        try self._buffers.append(next_buf);
+        self._changeBufferIndex = self._buffers.items.len - 1;
+        self._lastChangeBufferPos = .{ .line = 0, .column = 0 };
+        return self._changeBufferIndex;
+    }
+
     fn createNewPiece(self: *PieceTreeBase, text: []const u8) !Piece {
-        var startOffset = self._buffers.items[0].length();
-        const lineStarts = try createLineStartsFast(self.allocator, text);
-        defer lineStarts.deinit();
+        const buf_idx = try self.ensureChangeBufferSpace(text.len + 1);
+        const buf = &self._buffers.items[buf_idx];
+        var startOffset = buf.length();
 
         var start = self._lastChangeBufferPos;
-        if (self._buffers.items[0].lineStarts.items[self._buffers.items[0].lineStarts.items.len - 1] == startOffset and startOffset != 0 and strStartWithLF(text) and strEndWithCR(self._buffers.items[0].buffer.items)) {
+        if (buf.lineStarts.items[buf.lineStarts.items.len - 1] == startOffset and startOffset != 0 and strStartWithLF(text) and strEndWithCR(buf.buffer.items)) {
             self._lastChangeBufferPos = .{ .line = self._lastChangeBufferPos.line, .column = self._lastChangeBufferPos.column + 1 };
             start = self._lastChangeBufferPos;
 
-            for (0.., lineStarts.items) |i, lineStart| {
-                lineStarts.items[i] = lineStart + startOffset + 1;
-            }
-
-            try self._buffers.items[0].lineStarts.appendSlice(lineStarts.items[1..]);
-            try self._buffers.items[0].append("_");
-            try self._buffers.items[0].append(text);
+            try appendLineStarts(&buf.lineStarts, text, startOffset + 1);
+            buf.buffer.appendSliceAssumeCapacity("_");
+            buf.buffer.appendSliceAssumeCapacity(text);
             startOffset += 1;
         } else {
-            if (startOffset != 0) {
-                for (0..lineStarts.items.len) |i| {
-                    lineStarts.items[i] += startOffset;
-                }
-            }
-            try self._buffers.items[0].lineStarts.appendSlice(lineStarts.items[1..]);
-            try self._buffers.items[0].append(text);
+            try appendLineStarts(&buf.lineStarts, text, startOffset);
+            buf.buffer.appendSliceAssumeCapacity(text);
         }
 
-        const endOffset = self._buffers.items[0].length();
-        const endIndex = self._buffers.items[0].lineStarts.items.len - 1;
-        const endColumn = endOffset - self._buffers.items[0].lineStarts.items[endIndex];
+        const endOffset = buf.length();
+        const endIndex = buf.lineStarts.items.len - 1;
+        const endColumn = endOffset - buf.lineStarts.items[endIndex];
         const endPos: BufferCursor = .{ .line = endIndex, .column = endColumn };
         const newPiece: Piece = .{
-            .bufferIndex = 0, // TODO
+            .bufferIndex = buf_idx,
             .start = start,
             .end = endPos,
-            .lineFeedCnt = self.getLineFeedCnt(0, start, endPos),
+            .lineFeedCnt = self.getLineFeedCnt(buf_idx, start, endPos),
             .length = endOffset - startOffset,
         };
         self._lastChangeBufferPos = endPos;
@@ -1629,8 +1735,9 @@ pub const PieceTreeBase = struct {
         return try self.getContentOfSubTree(self.root);
     }
 
-    fn getLineRawContent(self: *PieceTreeBase, lineNumber: usize, endOffset: usize, scratch: *ArrayList(u8)) ![]const u8 {
+    fn getLineRawContent(self: *PieceTreeBase, lineNumber: usize, endOffset: usize) !String {
         var x = self.root;
+        var first_slice: []const u8 = "";
 
         const cache_ = self._searchCache.get2(lineNumber);
         if (cache_ != null) {
@@ -1642,10 +1749,10 @@ pub const PieceTreeBase = struct {
             const buffer = self._buffers.items[piece.bufferIndex];
             const startOffset = self.offsetInBuffer(piece.bufferIndex, piece.start);
             if (nodeStartLineNumber + piece.lineFeedCnt == lineNumber) {
-                try scratch.appendSlice(buffer.substring(startOffset + prevAccumulatedValue, startOffset + piece.length));
+                first_slice = buffer.substring(startOffset + prevAccumulatedValue, startOffset + piece.length);
             } else {
                 const accumulatedValue = if (lineNumber < nodeStartLineNumber) 0 else self.getAccumulatedValue(x, lineNumber - nodeStartLineNumber);
-                return buffer.substring(startOffset + prevAccumulatedValue, startOffset + accumulatedValue - endOffset);
+                return String.initBorrowed(buffer.substring(startOffset + prevAccumulatedValue, startOffset + accumulatedValue - endOffset));
             }
         } else {
             var nodeStartOffset: usize = 0;
@@ -1667,13 +1774,13 @@ pub const PieceTreeBase = struct {
                         .nodeStartLineNumber = originalLineNumber - (line - 1 - x.lf_left),
                     });
 
-                    return buffer.substring(startOffset + prevAccumulatedValue, startOffset + accumulatedValue - endOffset);
+                    return String.initBorrowed(buffer.substring(startOffset + prevAccumulatedValue, startOffset + accumulatedValue - endOffset));
                 } else if (x.lf_left + piece.lineFeedCnt == line - 1) {
                     const prevAccumulatedValue = if (line < x.lf_left + 2) 0 else self.getAccumulatedValue(x, line - x.lf_left - 2);
                     const buffer = self._buffers.items[piece.bufferIndex];
                     const startOffset = self.offsetInBuffer(piece.bufferIndex, piece.start);
 
-                    try scratch.appendSlice(buffer.substring(startOffset + prevAccumulatedValue, startOffset + piece.length));
+                    first_slice = buffer.substring(startOffset + prevAccumulatedValue, startOffset + piece.length);
                     break;
                 } else {
                     line -= x.lf_left + piece.lineFeedCnt;
@@ -1683,8 +1790,17 @@ pub const PieceTreeBase = struct {
             }
         }
 
-        // search in order, to find the node contains end column
+        // search in order, to find the node containing end column
         x = x.next();
+        if (x == SENTINEL) {
+            return String.initBorrowed(first_slice);
+        }
+
+        // Only allocate when bytes come from 2+ pieces.
+        var scratch = ArrayList(u8).init(self.allocator);
+        errdefer scratch.deinit();
+        var pending: ?[]const u8 = if (first_slice.len > 0) first_slice else null;
+
         while (x != SENTINEL) {
             const piece = x.piece.?;
             const buffer = self._buffers.items[piece.bufferIndex];
@@ -1692,18 +1808,44 @@ pub const PieceTreeBase = struct {
             if (piece.lineFeedCnt > 0) {
                 const accumulatedValue = self.getAccumulatedValue(x, 0);
                 const startOffset = self.offsetInBuffer(piece.bufferIndex, piece.start);
-
-                try scratch.appendSlice(buffer.substring(startOffset, startOffset + accumulatedValue - endOffset));
-                return scratch.items;
+                const tail = buffer.substring(startOffset, startOffset + accumulatedValue - endOffset);
+                if (scratch.items.len == 0) {
+                    if (pending) |prev| {
+                        if (tail.len == 0) return String.initBorrowed(prev);
+                        try scratch.ensureTotalCapacityPrecise(prev.len + tail.len);
+                        scratch.appendSliceAssumeCapacity(prev);
+                        scratch.appendSliceAssumeCapacity(tail);
+                        return String.initOwned(scratch);
+                    } else {
+                        return String.initBorrowed(tail);
+                    }
+                }
+                try scratch.appendSlice(tail);
+                return String.initOwned(scratch);
             } else {
                 const startOffset = self.offsetInBuffer(piece.bufferIndex, piece.start);
-                try scratch.appendSlice(buffer.substr(startOffset, piece.length));
+                const chunk = buffer.substr(startOffset, piece.length);
+                if (chunk.len > 0) {
+                    if (scratch.items.len > 0) {
+                        try scratch.appendSlice(chunk);
+                    } else if (pending) |prev| {
+                        try scratch.ensureTotalCapacity(prev.len + chunk.len);
+                        scratch.appendSliceAssumeCapacity(prev);
+                        scratch.appendSliceAssumeCapacity(chunk);
+                        pending = null;
+                    } else {
+                        pending = chunk;
+                    }
+                }
             }
 
             x = x.next();
         }
 
-        return scratch.items;
+        if (scratch.items.len > 0) {
+            return String.initOwned(scratch);
+        }
+        return String.initBorrowed(pending orelse "");
     }
 
     fn computeBufferMetadata(self: *PieceTreeBase) void {
@@ -1840,28 +1982,25 @@ pub const PieceTreeBase = struct {
             val = try std.fmt.allocPrint(self.allocator, "{s}{s}", .{ val, "\n" });
         }
 
+        const buf_idx = self._changeBufferIndex;
+        const buf = &self._buffers.items[buf_idx];
         const hitCRLF = self.shouldCheckCRLF() and strStartWithLF(val) and self.endWithCR(node);
-        const startOffset = self._buffers.items[0].length();
-        try self._buffers.items[0].append(val);
-        const lineStarts = try createLineStartsFast(self.allocator, val);
-        defer lineStarts.deinit();
-        for (0.., lineStarts.items) |i, lineStart| {
-            lineStarts.items[i] = lineStart + startOffset;
-        }
+        const startOffset = buf.length();
+        buf.buffer.appendSliceAssumeCapacity(val);
         if (hitCRLF) {
-            const prevStartOffset = self._buffers.items[0].lineStarts.items[self._buffers.items[0].lineStarts.items.len - 2];
-            _ = self._buffers.items[0].lineStarts.pop();
+            const prevStartOffset = buf.lineStarts.items[buf.lineStarts.items.len - 2];
+            _ = buf.lineStarts.pop();
             self._lastChangeBufferPos = .{ .line = self._lastChangeBufferPos.line - 1, .column = startOffset - prevStartOffset };
         }
+        try appendLineStarts(&buf.lineStarts, val, startOffset);
 
-        try self._buffers.items[0].lineStarts.appendSlice(lineStarts.items[1..]);
-        const endIndex = self._buffers.items[0].lineStarts.items.len - 1;
-        const endColumn = self._buffers.items[0].length() - self._buffers.items[0].lineStarts.items[endIndex];
+        const endIndex = buf.lineStarts.items.len - 1;
+        const endColumn = buf.length() - buf.lineStarts.items[endIndex];
         const newEnd: BufferCursor = .{ .line = endIndex, .column = endColumn };
         const piece = node.piece.?;
         const newLength = piece.length + val.len;
         const oldLineFeedCnt = piece.lineFeedCnt;
-        const newLineFeedCnt = self.getLineFeedCnt(0, piece.start, newEnd);
+        const newLineFeedCnt = self.getLineFeedCnt(buf_idx, piece.start, newEnd);
         const lf_delta = usizeSub(newLineFeedCnt, oldLineFeedCnt);
 
         node.piece = .{
@@ -2889,21 +3028,56 @@ test "StringBuffer.substring clamps and swaps like JS" {
     try std.testing.expectEqualStrings("bc", buffer.substr(1, 2));
 }
 
-test "wrapping can borrow contiguous lines and join edited pieces across mixed EOLs" {
+test "getLineContent borrows contiguous lines and owns joined edited lines across mixed EOLs" {
     const allocator = std.testing.allocator;
     var buffers = [_]StringBuffer{try StringBuffer.init(allocator, "alpha\r\nbravo\nlast")};
     var tree = try PieceTreeBase.init(allocator, null, &buffers, .LF, false);
     defer tree.deinit();
-    const first = try tree.borrowLineContent(1);
-    try std.testing.expectEqualStrings("alpha", first);
-    try std.testing.expect(tree._lastVisitedLine.joined == null);
-    try std.testing.expectEqual(first.ptr, (try tree.borrowLineContent(1)).ptr);
+    const first = try tree.getLineContent(1);
+    defer first.deinit();
+    try std.testing.expectEqualStrings("alpha", first.items);
+    try std.testing.expect(!first.isOwned());
+    const first_again = try tree.getLineContent(1);
+    defer first_again.deinit();
+    try std.testing.expectEqual(first.items.ptr, first_again.items.ptr);
+
     try tree.insert(9, "XX", false);
-    try std.testing.expectEqualStrings("brXXavo", try tree.borrowLineContent(2));
-    const retained = try tree.acquireLineContent(2);
-    defer retained.release();
-    try std.testing.expectEqualStrings("last", try tree.borrowLineContent(3));
-    try std.testing.expectEqualStrings("brXXavo", retained.text.items);
+    const edited = try tree.getLineContent(2);
+    defer edited.deinit();
+    try std.testing.expectEqualStrings("brXXavo", edited.items);
+    try std.testing.expect(edited.isOwned());
+
+    const last = try tree.getLineContent(3);
+    defer last.deinit();
+    try std.testing.expectEqualStrings("last", last.items);
+    try std.testing.expect(!last.isOwned());
+    // Concurrent reads stay valid: reading line 3 did not invalidate line 1 or line 2.
+    try std.testing.expectEqualStrings("alpha", first.items);
+    try std.testing.expectEqualStrings("brXXavo", edited.items);
+}
+
+test "change buffer rolls over without invalidating borrowed slices from earlier edits" {
+    const allocator = std.testing.allocator;
+    var buffers = [_]StringBuffer{try StringBuffer.init(allocator, "seed\n")};
+    var tree = try PieceTreeBase.init(allocator, null, &buffers, .LF, true);
+    defer tree.deinit();
+
+    // Insert a whole line into the change buffer and borrow it.
+    try tree.insert(5, "first_edited_line\n", true);
+    const borrowed = try tree.getLineContent(2);
+    defer borrowed.deinit();
+    try std.testing.expect(!borrowed.isOwned());
+    try std.testing.expectEqualStrings("first_edited_line", borrowed.items);
+
+    // Push past AverageBufferSize (65535) to force a change-buffer chunk rollover.
+    const filler: [4096]u8 = @splat('x');
+    for (0..20) |_| {
+        try tree.insert(tree.getLength(), &filler, true);
+    }
+
+    // Earlier borrowed slice into the first change-buffer chunk remains valid.
+    try std.testing.expectEqualStrings("first_edited_line", borrowed.items);
+    try std.testing.expect(tree._buffers.items.len >= 3);
 }
 
 test "piece tree: out-of-range offsets are safe" {

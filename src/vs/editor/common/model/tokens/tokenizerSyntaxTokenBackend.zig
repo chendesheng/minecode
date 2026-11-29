@@ -327,7 +327,7 @@ pub const TokenizerSyntaxTokenBackend = struct {
         }
         if (!e.isEolChange) {
             for (e.changes.items) |c| {
-                const res = countEOL(c.text.items());
+                const res = countEOL(c.text.items);
                 self._tokens.acceptEdit(c.range, res.eolCount, res.firstLineLength) catch {};
                 if (self._debugBackgroundTokens) |*tokens| tokens.acceptEdit(c.range, res.eolCount, res.firstLineLength) catch {};
             }
@@ -449,9 +449,8 @@ pub const TokenizerSyntaxTokenBackend = struct {
     }
 
     pub fn getLineTokens(self: *TokenizerSyntaxTokenBackend, lineNumber: usize) !LineTokens {
-        const line = try self.textModel().acquireLineContent(lineNumber);
-        defer line.release();
-        const result = try self._tokens.getTokensForView(self.textModel().getLanguageId(), lineNumber - 1, line);
+        const lineText = try self.textModel().getLineContent(lineNumber);
+        const result = try self._tokens.getTokens(self.textModel().getLanguageId(), lineNumber - 1, lineText);
         errdefer {
             var owned = result;
             owned.deinit();
@@ -461,8 +460,7 @@ pub const TokenizerSyntaxTokenBackend = struct {
             const debugStates = &self._debugBackgroundStates.?;
             const tokenizer = self._tokenizer.?;
             if (debugStates.getFirstInvalidEndStateLineNumberOrMax() > lineNumber and tokenizer.getStore().getFirstInvalidEndStateLineNumberOrMax() > lineNumber) {
-                var debugText = try self.textModel().getLineContent(lineNumber);
-                errdefer debugText.deinit();
+                const debugText = try self.textModel().getLineContent(lineNumber);
                 var backgroundResult = try self._debugBackgroundTokens.?.getTokens(self.textModel().getLanguageId(), lineNumber - 1, debugText);
                 defer backgroundResult.deinit();
                 if (!result.equals(&backgroundResult)) {

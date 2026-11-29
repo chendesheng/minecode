@@ -254,27 +254,53 @@ pub const IntervalTree = struct {
     }
 
     pub fn intervalSearch(self: *IntervalTree, start: usize, end: usize, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool) !ArrayList(*IntervalNode) {
-        if (self.root == SENTINEL) {
-            return ArrayList(*IntervalNode).init(self.allocator);
-        }
-        return try _intervalSearch(self, start, end, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations);
+        var result = ArrayList(*IntervalNode).init(self.allocator);
+        errdefer result.deinit();
+        try self.intervalSearchInto(start, end, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, &result);
+        return result;
+    }
+
+    pub fn intervalSearchInto(self: *IntervalTree, start: usize, end: usize, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
+        if (self.root == SENTINEL) return;
+        try _intervalSearchInto(self, start, end, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, result);
     }
 
     pub fn search(self: *IntervalTree, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool) !ArrayList(*IntervalNode) {
-        if (self.root == SENTINEL) {
-            return ArrayList(*IntervalNode).init(self.allocator);
-        }
-        return try _search(self, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations);
+        var result = ArrayList(*IntervalNode).init(self.allocator);
+        errdefer result.deinit();
+        try self.searchInto(filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, &result);
+        return result;
+    }
+
+    pub fn searchInto(self: *IntervalTree, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
+        if (self.root == SENTINEL) return;
+        try _searchInto(self, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, result);
     }
 
     // Will not set `cachedAbsoluteStart` nor `cachedAbsoluteEnd` on the returned nodes!
     pub fn collectNodesFromOwner(self: *IntervalTree, ownerId: usize) !ArrayList(*IntervalNode) {
-        return try _collectNodesFromOwner(self, ownerId);
+        var result = ArrayList(*IntervalNode).init(self.allocator);
+        errdefer result.deinit();
+        try self.collectNodesFromOwnerInto(ownerId, &result);
+        return result;
+    }
+
+    pub fn collectNodesFromOwnerInto(self: *IntervalTree, ownerId: usize, result: *ArrayList(*IntervalNode)) !void {
+        if (self.root == SENTINEL) return;
+        try _collectNodesFromOwnerInto(self, ownerId, result);
     }
 
     // Will not set `cachedAbsoluteStart` nor `cachedAbsoluteEnd` on the returned nodes!
     pub fn collectNodesPostOrder(self: *IntervalTree) !ArrayList(*IntervalNode) {
-        return try _collectNodesPostOrder(self);
+        var result = ArrayList(*IntervalNode).init(self.allocator);
+        errdefer result.deinit();
+        try self.collectNodesPostOrderInto(&result);
+        return result;
+    }
+
+    pub fn collectNodesPostOrderInto(self: *IntervalTree, result: *ArrayList(*IntervalNode)) !void {
+        if (self.root == SENTINEL) return;
+        try _collectNodesPostOrderInto(self, result);
     }
 
     pub fn insert(self: *IntervalTree, node: *IntervalNode) void {
@@ -304,6 +330,7 @@ pub const IntervalTree = struct {
     }
 
     pub fn acceptReplace(self: *IntervalTree, offset: usize, length: usize, textLength: usize, forceMoveMarkers: bool) !void {
+        if (self.root == SENTINEL) return;
         // Our strategy is to remove all directly impacted nodes, and then add them back to the tree.
 
         // (1) collect all nodes that are intersecting this edit as nodes of interest
@@ -332,7 +359,7 @@ pub const IntervalTree = struct {
     }
 
     pub fn getAllInOrder(self: *IntervalTree) !ArrayList(*IntervalNode) {
-        return try _search(self, 0, false, 0, false);
+        return try self.search(0, false, 0, false);
     }
 
     fn _normalizeDeltaIfNecessary(self: *IntervalTree) void {
@@ -698,9 +725,8 @@ fn noOverlapReplace(T: *IntervalTree, start: usize, end: usize, textLength: usiz
 
 //#region Searching
 
-fn _collectNodesFromOwner(T: *IntervalTree, ownerId: usize) !ArrayList(*IntervalNode) {
+fn _collectNodesFromOwnerInto(T: *IntervalTree, ownerId: usize, result: *ArrayList(*IntervalNode)) !void {
     var node = T.root;
-    var result = ArrayList(*IntervalNode).init(T.allocator);
     while (node != SENTINEL) {
         if (getNodeIsVisited(node)) {
             // going up from this node
@@ -731,13 +757,10 @@ fn _collectNodesFromOwner(T: *IntervalTree, ownerId: usize) !ArrayList(*Interval
     }
 
     setNodeIsVisited(T.root, false);
-
-    return result;
 }
 
-fn _collectNodesPostOrder(T: *IntervalTree) !ArrayList(*IntervalNode) {
+fn _collectNodesPostOrderInto(T: *IntervalTree, result: *ArrayList(*IntervalNode)) !void {
     var node = T.root;
-    var result = ArrayList(*IntervalNode).init(T.allocator);
     while (node != SENTINEL) {
         if (getNodeIsVisited(node)) {
             // going up from this node
@@ -765,16 +788,13 @@ fn _collectNodesPostOrder(T: *IntervalTree) !ArrayList(*IntervalNode) {
     }
 
     setNodeIsVisited(T.root, false);
-
-    return result;
 }
 
-fn _search(T: *IntervalTree, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool) !ArrayList(*IntervalNode) {
+fn _searchInto(T: *IntervalTree, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
     var node = T.root;
     var delta: isize = 0;
     var nodeStart: usize = 0;
     var nodeEnd: usize = 0;
-    var result = ArrayList(*IntervalNode).init(T.allocator);
     while (node != SENTINEL) {
         if (getNodeIsVisited(node)) {
             // going up from this node
@@ -825,11 +845,9 @@ fn _search(T: *IntervalTree, filterOwnerId: usize, filterOutValidation: bool, ca
     }
 
     setNodeIsVisited(T.root, false);
-
-    return result;
 }
 
-fn _intervalSearch(T: *IntervalTree, intervalStart: usize, intervalEnd: usize, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool) !ArrayList(*IntervalNode) {
+fn _intervalSearchInto(T: *IntervalTree, intervalStart: usize, intervalEnd: usize, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
     // https://en.wikipedia.org/wiki/Interval_tree#Augmented_tree
     // Now, it is known that two intervals A and B overlap only when both
     // A.low <= B.high and A.high >= B.low. When searching the trees for
@@ -842,7 +860,6 @@ fn _intervalSearch(T: *IntervalTree, intervalStart: usize, intervalEnd: usize, f
     var nodeMaxEnd: usize = 0;
     var nodeStart: usize = 0;
     var nodeEnd: usize = 0;
-    var result = ArrayList(*IntervalNode).init(T.allocator);
     while (node != SENTINEL) {
         if (getNodeIsVisited(node)) {
             // going up from this node
@@ -914,8 +931,6 @@ fn _intervalSearch(T: *IntervalTree, intervalStart: usize, intervalEnd: usize, f
     }
 
     setNodeIsVisited(T.root, false);
-
-    return result;
 }
 
 //#endregion

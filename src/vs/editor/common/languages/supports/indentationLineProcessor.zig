@@ -103,10 +103,10 @@ pub fn fromTextModel(model: *TextModel) IVirtualModel {
         }.force,
         .getLineContentFn = struct {
             fn get(context: *anyopaque, allocator: Allocator, line_number: usize) anyerror![]u8 {
-                _ = allocator;
                 const model_: *TextModel = @ptrCast(@alignCast(context));
-                var content = try model_.getLineContent(line_number);
-                return content.toOwnedSlice();
+                const content = try model_.getLineContent(line_number);
+                defer content.deinit();
+                return allocator.dupe(u8, content.items);
             }
         }.get,
     };

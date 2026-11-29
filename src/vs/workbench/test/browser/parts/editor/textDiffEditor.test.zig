@@ -41,10 +41,18 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(file.interface(), view.diff_input.modified);
             try view.widget.revert(view.widget.state().?.mappings[0].line_range_mapping);
             try testing.expect(view.input().isDirty());
-            try testing.expectEqualStrings("original", try source.model.borrowLineContent(1));
+            {
+                const line = try source.model.getLineContent(1);
+                defer line.deinit();
+                try testing.expectEqualStrings("original", line.items);
+            }
             try view.replace("first\nend", "stale disk content\nend", 80, 8, .{});
             try testing.expectEqual(source.model, view.widget.modifiedModel());
-            try testing.expectEqualStrings("original", try source.model.borrowLineContent(1));
+            {
+                const line = try source.model.getLineContent(1);
+                defer line.deinit();
+                try testing.expectEqualStrings("original", line.items);
+            }
             try testing.expect(view.input().isDirty());
             view.swapSides();
             try testing.expect(view.widget.modified_editor.isReadOnly());

@@ -30,7 +30,15 @@ test "UntitledTextEditor: unique unnamed models preserve initial content and lan
         a.destroy(view);
     }
     try std.testing.expectEqualStrings("markdown", view.languageId());
-    try std.testing.expectEqualStrings("# Tool report", try first.object.textEditorModel.borrowLineContent(1));
+    {
+        const line = try first.object.textEditorModel.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("# Tool report", line.items);
+    }
     try std.testing.expect(Resolver.documentOf(first).isDirty());
-    try std.testing.expectEqualStrings("another report", try second.object.textEditorModel.borrowLineContent(1));
+    {
+        const line = try second.object.textEditorModel.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("another report", line.items);
+    }
 }

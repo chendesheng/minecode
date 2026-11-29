@@ -216,18 +216,30 @@ test "BulkEditPreview: the registered preview handler owns acceptance before app
     const listener: bulk.EditListener = .{ .context = &probe, .complete = Probe.applied };
     const pending = try api.apply(.{ .edits = &edits }, .{}, listener);
     try std.testing.expect(pending != null and probe.callback != null);
-    try std.testing.expectEqualStrings("old", try model.borrowLineContent(1));
+    {
+        const line = try model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("old", line.items);
+    }
     probe.accept(edits[0..1]);
     for (0..8) |_| _ = queue.dispatch(std.math.maxInt(i64));
     try std.testing.expect(probe.result.?.is_applied);
-    try std.testing.expectEqualStrings("bld", try model.borrowLineContent(1));
+    {
+        const line = try model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("bld", line.items);
+    }
     try std.testing.expectEqual(@as(usize, 1), probe.result.?.edit_count);
     probe.result = null;
     const discarded = try api.apply(.{ .edits = &edits }, .{ .show_preview = true }, listener);
     try std.testing.expect(discarded != null);
     probe.accept(&.{});
     try std.testing.expect(!probe.result.?.is_applied);
-    try std.testing.expectEqualStrings("bld", try model.borrowLineContent(1));
+    {
+        const line = try model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("bld", line.items);
+    }
     probe.result = null;
     const canceled = (try api.apply(.{ .edits = &edits }, .{ .show_preview = true }, listener)).?;
     canceled.dispose();
@@ -285,15 +297,31 @@ test "BulkEditPreview: checked changes update the same real preview model and le
     try std.testing.expectEqual(@as(usize, 1), resources.len);
     const preview = model_resolver.modelService().getModel(resources[0].modified.?).?;
     try std.testing.expect(preview.isReadonly());
-    try std.testing.expectEqualStrings("bad", try preview.textEditorModel.borrowLineContent(1));
-    try std.testing.expectEqualStrings("old", try model.borrowLineContent(1));
+    {
+        const line = try preview.textEditorModel.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("bad", line.items);
+    }
+    {
+        const line = try model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("old", line.items);
+    }
     operations.checked.updateChecked(1, false);
     for (0..16) |_| _ = queue.dispatch(std.math.maxInt(i64));
     try std.testing.expectEqual(preview.textEditorModel, model_resolver.modelService().getModel(resources[0].modified.?).?.textEditorModel);
-    try std.testing.expectEqualStrings("bld", try preview.textEditorModel.borrowLineContent(1));
+    {
+        const line = try preview.textEditorModel.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("bld", line.items);
+    }
     operations.checked.updateChecked(0, false);
     for (0..16) |_| _ = queue.dispatch(std.math.maxInt(i64));
-    try std.testing.expectEqualStrings("old", try preview.textEditorModel.borrowLineContent(1));
+    {
+        const line = try preview.textEditorModel.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("old", line.items);
+    }
     try std.testing.expect(!operations.conflicts.?.hasConflicts());
 }
 

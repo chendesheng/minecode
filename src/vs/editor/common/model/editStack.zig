@@ -254,19 +254,16 @@ fn freeSelections(allocator: Allocator, selections: ?[]Selection) void {
 }
 
 fn cloneTextChange(allocator: Allocator, change: TextChange) !TextChange {
-    var old_text = ArrayList(u8).init(allocator);
+    const old_text = try String.dupe(allocator, change.oldText.items);
     errdefer old_text.deinit();
-    try old_text.appendSlice(change.oldText.items());
-
-    var new_text = ArrayList(u8).init(allocator);
+    const new_text = try String.dupe(allocator, change.newText.items);
     errdefer new_text.deinit();
-    try new_text.appendSlice(change.newText.items());
 
     return TextChange.init(
         change.oldPosition,
-        String.initOwned(old_text),
+        old_text,
         change.newPosition,
-        String.initOwned(new_text),
+        new_text,
     );
 }
 
@@ -327,35 +324,42 @@ pub const SingleModelEditStackDataUnserialized = struct {
 
     pub fn append(self: *SingleModelEditStackDataUnserialized, textChanges: []const TextChange, afterEOL: EOL, afterVersionId: u32, afterCursorState: ?[]Selection) !void {
         if (textChanges.len > 0) {
-            // Consecutive edits use positions relative to different model
-            // states. Compress them into one change before serializing the
-            // group; replaying the originals as one batch can hit wrong ranges.
-            var arena = std.heap.ArenaAllocator.init(self.changes.allocator);
-            defer arena.deinit();
-            const temp_allocator = arena.allocator();
+            if (self.changes.items.len == 0) {
+                try self.changes.ensureTotalCapacity(textChanges.len);
+                for (textChanges) |change| {
+                    self.changes.appendAssumeCapacity(try cloneTextChange(self.changes.allocator, change));
+                }
+            } else {
+                // Consecutive edits use positions relative to different model
+                // states. Compress them into one change before serializing the
+                // group; replaying the originals as one batch can hit wrong ranges.
+                var arena = std.heap.ArenaAllocator.init(self.changes.allocator);
+                defer arena.deinit();
+                const temp_allocator = arena.allocator();
 
-            var prev = ArrayList(TextChange).init(temp_allocator);
-            for (self.changes.items) |*change| {
-                try prev.append(try cloneTextChange(temp_allocator, change.*));
-            }
-            var curr = ArrayList(TextChange).init(temp_allocator);
-            for (textChanges) |change| {
-                try curr.append(try cloneTextChange(temp_allocator, change));
-            }
+                var prev = try ArrayList(TextChange).initCapacity(temp_allocator, self.changes.items.len);
+                for (self.changes.items) |*change| {
+                    prev.appendAssumeCapacity(try cloneTextChange(temp_allocator, change.*));
+                }
+                var curr = try ArrayList(TextChange).initCapacity(temp_allocator, textChanges.len);
+                for (textChanges) |change| {
+                    curr.appendAssumeCapacity(try cloneTextChange(temp_allocator, change));
+                }
 
-            const compressed = try compressConsecutiveTextChanges(temp_allocator, prev, curr.items);
-            var owned = ArrayList(TextChange).init(self.changes.allocator);
-            errdefer {
-                for (owned.items) |*change| change.deinit();
-                owned.deinit();
-            }
-            for (compressed.items) |*change| {
-                try owned.append(try cloneTextChange(self.changes.allocator, change.*));
-            }
+                const compressed = try compressConsecutiveTextChanges(temp_allocator, prev, curr.items);
+                var owned = try ArrayList(TextChange).initCapacity(self.changes.allocator, compressed.items.len);
+                errdefer {
+                    for (owned.items) |*change| change.deinit();
+                    owned.deinit();
+                }
+                for (compressed.items) |*change| {
+                    owned.appendAssumeCapacity(try cloneTextChange(self.changes.allocator, change.*));
+                }
 
-            for (self.changes.items) |*change| change.deinit();
-            self.changes.deinit();
-            self.changes = owned;
+                for (self.changes.items) |*change| change.deinit();
+                self.changes.deinit();
+                self.changes = owned;
+            }
         }
         const newAfter = try dupeSelections(self.changes.allocator, afterCursorState);
         freeSelections(self.changes.allocator, self.afterCursorState);
@@ -471,8 +475,8 @@ test "SingleModelEditStackDataUnserialized" {
     defer serialized.deinit();
     var deserialized = try SingleModelEditStackDataUnserialized.deserialize(allocator, serialized.items);
     defer deserialized.deinit();
-    try std.testing.expectEqualStrings("a", deserialized.changes.items[0].oldText.items());
-    try std.testing.expectEqualStrings("b", deserialized.changes.items[0].newText.items());
+    try std.testing.expectEqualStrings("a", deserialized.changes.items[0].oldText.items);
+    try std.testing.expectEqualStrings("b", deserialized.changes.items[0].newText.items);
 }
 
 const TextModelOrUri = union(enum) {

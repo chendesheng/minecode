@@ -41,7 +41,11 @@ test "MainThreadDocumentContentProviders: events are processed properly" {
     var second: Completion = .{};
     _ = (try service.updateVirtualContent(uri, "1\n2", first.listener())).?;
     _ = (try service.updateVirtualContent(uri, "1\n2\n3", second.listener())).?;
-    try std.testing.expectEqualStrings("1", try model.borrowLineContent(1));
+    {
+        const line = try model.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("1", line.items);
+    }
     try std.testing.expectEqual(@as(usize, 1), first.calls);
     try std.testing.expectEqual(@as(usize, 0), second.calls);
     service.worker.?.stopWorker();
@@ -63,7 +67,11 @@ test "MainThreadDocumentContentProviders: model disposed during async operation"
     var first: Completion = .{};
     _ = (try service.updateVirtualContent(uri, "updated", first.listener())).?;
     service.worker.?.stopWorker();
-    try std.testing.expectEqualStrings("updated", try owner.object.textEditorModel.borrowLineContent(1));
+    {
+        const line = try owner.object.textEditorModel.getLineContent(1);
+        defer line.deinit();
+        try std.testing.expectEqualStrings("updated", line.items);
+    }
     try std.testing.expectEqual(@as(usize, 1), first.calls);
     var second: Completion = .{};
     // The disposal task is queued first: the update must not acquire a strong

@@ -62,13 +62,9 @@ pub const ContiguousTokensStore = struct {
     }
 
     /// Takes ownership of `lineText`.
-    pub fn getTokens(self: *ContiguousTokensStore, topLevelLanguageId: []const u8, lineIndex: usize, lineText: ArrayList(u8)) !LineTokens {
+    pub fn getTokens(self: *ContiguousTokensStore, topLevelLanguageId: []const u8, lineIndex: usize, lineText: @import("../../../base/common/strings.zig").String) !LineTokens {
         errdefer lineText.deinit();
-        return LineTokens.init(try self.tokensForLine(topLevelLanguageId, lineIndex, lineText.items.len), lineText, self._languageIdCodec);
-    }
-
-    pub fn getTokensForView(self: *ContiguousTokensStore, language: []const u8, index: usize, line: *@import("../model/pieceTreeTextBuffer/pieceTreeBase.zig").LineContent) !LineTokens {
-        return .{ ._tokens = try self.tokensForLine(language, index, line.text.items.len), ._text = .init(self._lineTokens.allocator), .shared_text = line.retain(), .languageIdCodec = self._languageIdCodec };
+        return LineTokens.initString(try self.tokensForLine(topLevelLanguageId, lineIndex, lineText.items.len), lineText, self._languageIdCodec);
     }
 
     fn tokensForLine(self: *ContiguousTokensStore, topLevelLanguageId: []const u8, lineIndex: usize, length: usize) !ArrayList(TokenPacked) {

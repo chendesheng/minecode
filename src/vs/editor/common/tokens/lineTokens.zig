@@ -4,11 +4,12 @@
 // rather than a flat `Uint32Array`; `IViewLineTokens` is a tagged union of
 // `LineTokens`/`SliceLineTokens`; and `withInserted` returns a deep copy
 // because Zig values do not have reference identity.
-const LineContent = @import("../model/pieceTreeTextBuffer/pieceTreeBase.zig").LineContent;
 const std = @import("std");
 const ArrayList = std.array_list.Managed;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
+
+const String = @import("../../../base/common/strings.zig").String;
 
 const LanguageIdCodec = @import("../languages.zig").LanguageIdCodec;
 const StandardTokenType = @import("../encodedTokenAttributes.zig").StandardTokenType;
@@ -31,8 +32,7 @@ pub const TokenPacked = packed struct(u64) {
 
 pub const LineTokens = struct {
     _tokens: ArrayList(TokenPacked),
-    _text: ArrayList(u8),
-    shared_text: ?*LineContent = null,
+    _text: String,
     languageIdCodec: *LanguageIdCodec,
 
     pub fn initTokenPacked(offset: usize, metadata: TokenMetadata) TokenPacked {
@@ -41,6 +41,11 @@ pub const LineTokens = struct {
 
     /// Takes ownership of both `tokens` and `text`.
     pub fn init(tokens: ArrayList(TokenPacked), text: ArrayList(u8), decoder: *LanguageIdCodec) LineTokens {
+        return initString(tokens, String.initOwned(text), decoder);
+    }
+
+    /// Takes ownership of `tokens` and `text` (borrowed or owned `String`).
+    pub fn initString(tokens: ArrayList(TokenPacked), text: String, decoder: *LanguageIdCodec) LineTokens {
         // Upstream reports this through `onUnexpectedError` and keeps going.
         // There is no global error reporter in the port, so print the same
         // message instead of failing the assertion.
@@ -57,35 +62,41 @@ pub const LineTokens = struct {
     pub fn deinit(self: *LineTokens) void {
         self._tokens.deinit();
         self._text.deinit();
-        if (self.shared_text) |line| line.release();
     }
 
     /// Deep copy of the tokens and the text, allocated with `allocator`.
     pub fn clone(self: *const LineTokens, allocator: Allocator) !LineTokens {
-        var tokens = ArrayList(TokenPacked).init(allocator);
+        var tokens = try ArrayList(TokenPacked).initCapacity(allocator, self._tokens.items.len);
         errdefer tokens.deinit();
-        try tokens.appendSlice(self._tokens.items);
+        tokens.appendSliceAssumeCapacity(self._tokens.items);
 
-        var text = ArrayList(u8).init(allocator);
-        errdefer text.deinit();
-        try text.appendSlice(self.getLineContent());
-
-        return LineTokens.init(tokens, text, self.languageIdCodec);
+        const text = try String.dupe(allocator, self.getLineContent());
+        return LineTokens.initString(tokens, text, self.languageIdCodec);
     }
 
-    /// A retained ViewLine owns a reference to the same immutable model line.
+    /// A retained ViewLine shares borrowed piece-table text without copying, or
+    /// copies an owned multi-piece line.
     pub fn retainForView(self: *const LineTokens, allocator: Allocator) !LineTokens {
-        const shared = self.shared_text orelse return self.clone(allocator);
-        var tokens = ArrayList(TokenPacked).init(allocator);
-        try tokens.appendSlice(self._tokens.items);
-        return .{ ._text = .init(allocator), .shared_text = shared.retain(), ._tokens = tokens, .languageIdCodec = self.languageIdCodec };
+        if (!self._text.isOwned()) {
+            var tokens = try ArrayList(TokenPacked).initCapacity(allocator, self._tokens.items.len);
+            tokens.appendSliceAssumeCapacity(self._tokens.items);
+            return .{ ._tokens = tokens, ._text = self._text, .languageIdCodec = self.languageIdCodec };
+        }
+        return self.clone(allocator);
     }
 
     pub fn createEmpty(allocator: Allocator, lineContent: ArrayList(u8), decoder: *LanguageIdCodec) !LineTokens {
-        var tokens = ArrayList(TokenPacked).init(allocator);
+        var tokens = try ArrayList(TokenPacked).initCapacity(allocator, 1);
         errdefer tokens.deinit();
-        try tokens.append(initTokenPacked(lineContent.items.len, TokenMetadata.default));
+        tokens.appendAssumeCapacity(initTokenPacked(lineContent.items.len, TokenMetadata.default));
         return LineTokens.init(tokens, lineContent, decoder);
+    }
+
+    pub fn createEmptyString(allocator: Allocator, lineContent: String, decoder: *LanguageIdCodec) !LineTokens {
+        var tokens = try ArrayList(TokenPacked).initCapacity(allocator, 1);
+        errdefer tokens.deinit();
+        tokens.appendAssumeCapacity(initTokenPacked(lineContent.items.len, TokenMetadata.default));
+        return LineTokens.initString(tokens, lineContent, decoder);
     }
 
     pub fn createFromTextAndMetadata(allocator: Allocator, data: []const TokenTextMetadata, decoder: *LanguageIdCodec) !LineTokens {
@@ -141,9 +152,9 @@ pub const LineTokens = struct {
 
     pub fn slicedEquals(self: *const LineTokens, other: *const LineTokens, sliceFromTokenIndex: usize, sliceTokenCount: usize) bool {
         // Upstream compares the whole text and token count first; `===` on
-        // strings is reference identity there, while the port compares the
-        // text content.
-        if ((self.shared_text == null or self.shared_text != other.shared_text) and !std.mem.eql(u8, self.getLineContent(), other.getLineContent())) return false;
+        // strings is reference identity there. Borrowed piece-table slices
+        // share the same pointer, so check pointer+len equality first.
+        if ((self._text.items.ptr != other._text.items.ptr or self._text.items.len != other._text.items.len) and !std.mem.eql(u8, self._text.items, other._text.items)) return false;
         if (self._tokens.items.len != other._tokens.items.len) return false;
         if (sliceFromTokenIndex > self._tokens.items.len) return false;
         if (sliceTokenCount > self._tokens.items.len - sliceFromTokenIndex) return false;
@@ -156,7 +167,7 @@ pub const LineTokens = struct {
     }
 
     pub fn getLineContent(self: *const LineTokens) []const u8 {
-        return if (self.shared_text) |line| line.text.items else self._text.items;
+        return self._text.items;
     }
 
     pub fn getCount(self: *const LineTokens) usize {
@@ -185,11 +196,11 @@ pub const LineTokens = struct {
     }
 
     pub fn getClassName(self: *const LineTokens, tokenIndex: usize) !ArrayList(u8) {
-        return try self.getMetadata(tokenIndex).getClassNameFromMetadata(self._text.allocator);
+        return try self.getMetadata(tokenIndex).getClassNameFromMetadata(self._tokens.allocator);
     }
 
     pub fn getInlineStyle(self: *const LineTokens, tokenIndex: usize, colorMap: []const []const u8) !ArrayList(u8) {
-        return try self.getMetadata(tokenIndex).getInlineStyleFromMetadata(self._text.allocator, colorMap);
+        return try self.getMetadata(tokenIndex).getInlineStyleFromMetadata(self._tokens.allocator, colorMap);
     }
 
     pub fn getPresentation(self: *const LineTokens, tokenIndex: usize) TokenPresentation {
@@ -220,12 +231,12 @@ pub const LineTokens = struct {
 
     pub fn withInserted(self: *const LineTokens, insertTokens: []const InsertedToken) !LineTokens {
         if (insertTokens.len == 0) {
-            return self.clone(self._text.allocator);
+            return self.clone(self._tokens.allocator);
         }
 
         var nextOriginalTokenIdx: usize = 0;
         var nextInsertTokenIdx: usize = 0;
-        var text = ArrayList(u8).init(self._text.allocator);
+        var text = ArrayList(u8).init(self._tokens.allocator);
         errdefer text.deinit();
         var newTokens = ArrayList(TokenPacked).init(self._tokens.allocator);
         errdefer newTokens.deinit();
@@ -286,14 +297,14 @@ pub const LineTokens = struct {
     }
 
     pub fn toString(self: *const LineTokens) !ArrayList(u8) {
-        var result: Io.Writer.Allocating = .init(self._text.allocator);
+        var result: Io.Writer.Allocating = .init(self._tokens.allocator);
         errdefer result.deinit();
         for (0..self.getCount()) |tokenIndex| {
             const className = try self.getClassName(tokenIndex);
             defer className.deinit();
             try result.writer.print("[{s}]{{{s}}}", .{ self.getTokenText(tokenIndex), className.items });
         }
-        return ArrayList(u8).fromOwnedSlice(self._text.allocator, try result.toOwnedSlice());
+        return ArrayList(u8).fromOwnedSlice(self._tokens.allocator, try result.toOwnedSlice());
     }
 };
 

@@ -115,8 +115,8 @@ pub const TokenizationTextModelPart = struct {
             self._semanticTokens.flush();
         } else if (!e.isEolChange) {
             for (e.changes.items) |c| {
-                const res = countEOL(c.text.items());
-                self._semanticTokens.acceptEdit(c.range, res.eolCount, res.firstLineLength, res.lastLineLength, if (c.text.len() > 0) c.text.items()[0] else 0);
+                const res = countEOL(c.text.items);
+                self._semanticTokens.acceptEdit(c.range, res.eolCount, res.firstLineLength, res.lastLineLength, if (c.text.len() > 0) c.text.items[0] else 0);
             }
         }
         self.tokens.handleDidChangeContent(e);

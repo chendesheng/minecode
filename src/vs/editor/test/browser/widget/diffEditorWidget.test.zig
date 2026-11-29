@@ -811,10 +811,18 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(widget.modified_editor != source);
             try testing.expectEqual(@as(usize, 1), widget.changeCount());
             try widget.revert(widget.state().?.mappings[0].line_range_mapping);
-            try testing.expectEqualStrings("old", try source.model.borrowLineContent(1));
+            {
+                const line = try source.model.getLineContent(1);
+                defer line.deinit();
+                try testing.expectEqualStrings("old", line.items);
+            }
             try testing.expect(source.isDirty());
             try source.undo();
-            try testing.expectEqualStrings("new", try widget.modifiedModel().borrowLineContent(1));
+            {
+                const line = try widget.modifiedModel().getLineContent(1);
+                defer line.deinit();
+                try testing.expectEqualStrings("new", line.items);
+            }
             try testing.expect(!source.isDirty());
             try testing.expectEqual(@as(usize, 1), widget.changeCount());
         }
@@ -850,7 +858,11 @@ pub fn Tests(comptime View: type) type {
                 const widget = try DiffEditorWidget.createWithModelSources(View.init, testing.allocator, testing.io, "old.txt", "working.txt", "", "", "Original", "Modified", 80, 8, .{}, sources, null);
                 defer widget.destroy();
                 try testing.expectEqual(&model, widget.view_model);
-                try testing.expectEqualStrings("end!", try widget.modifiedModel().borrowLineContent(2));
+                {
+                    const line = try widget.modifiedModel().getLineContent(2);
+                    defer line.deinit();
+                    try testing.expectEqualStrings("end!", line.items);
+                }
                 try testing.expectEqual(@as(usize, 2), widget.state().?.mappings[0].line_range_mapping.modified.length());
             }
         }
@@ -863,11 +875,21 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 2), widget.changeCount());
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
             try widget.interface().revertFocusedRangeMappings();
-            try testing.expectEqualStrings("old", try widget.modifiedModel().borrowLineContent(1));
-            try testing.expectEqualStrings("last-new", try widget.modifiedModel().borrowLineContent(9));
+            {
+                const line1 = try widget.modifiedModel().getLineContent(1);
+                defer line1.deinit();
+                try testing.expectEqualStrings("old", line1.items);
+                const line9 = try widget.modifiedModel().getLineContent(9);
+                defer line9.deinit();
+                try testing.expectEqualStrings("last-new", line9.items);
+            }
             try testing.expectEqual(@as(usize, 1), widget.changeCount());
             try widget.modified_editor.undo();
-            try testing.expectEqualStrings("new", try widget.modifiedModel().borrowLineContent(1));
+            {
+                const line1 = try widget.modifiedModel().getLineContent(1);
+                defer line1.deinit();
+                try testing.expectEqualStrings("new", line1.items);
+            }
             try testing.expectEqual(@as(usize, 2), widget.changeCount());
             widget.setFocus(.original);
             try widget.interface().revertFocusedRangeMappings();
@@ -880,7 +902,11 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(!widget.original_editor.isReadOnly());
             try testing.expect(widget.modified_editor.isReadOnly());
             try widget.revert(widget.state().?.mappings[0].line_range_mapping);
-            try testing.expectEqualStrings("new", try widget.modifiedModel().borrowLineContent(1));
+            {
+                const line1 = try widget.modifiedModel().getLineContent(1);
+                defer line1.deinit();
+                try testing.expectEqualStrings("new", line1.items);
+            }
         }
 
         test "diffEditorWidget: revert inner range does not revert other changes" {
@@ -889,9 +915,17 @@ pub fn Tests(comptime View: type) type {
             const mappings = widget.state().?.mappings[0].line_range_mapping.inner_changes.?;
             try testing.expectEqual(@as(usize, 2), mappings.len);
             try widget.revertRangeMappings(mappings[0..1]);
-            try testing.expectEqualStrings("one abc row uvw end", try widget.modifiedModel().borrowLineContent(1));
+            {
+                const line1 = try widget.modifiedModel().getLineContent(1);
+                defer line1.deinit();
+                try testing.expectEqualStrings("one abc row uvw end", line1.items);
+            }
             try widget.modified_editor.undo();
-            try testing.expectEqualStrings("two abc row uvw end", try widget.modifiedModel().borrowLineContent(1));
+            {
+                const line1 = try widget.modifiedModel().getLineContent(1);
+                defer line1.deinit();
+                try testing.expectEqualStrings("two abc row uvw end", line1.items);
+            }
         }
 
         test "diffEditorWidget: mouse drag resizes the split ratio" {
@@ -2115,9 +2149,17 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(try widget.dispatchMouse(&event));
             event.kind = .up;
             try testing.expect(try widget.dispatchMouse(&event));
-            try testing.expectEqualStrings("abc old def fresh", try widget.modifiedModel().borrowLineContent(2));
+            {
+                const line2 = try widget.modifiedModel().getLineContent(2);
+                defer line2.deinit();
+                try testing.expectEqualStrings("abc old def fresh", line2.items);
+            }
             try widget.modified_editor.undo();
-            try testing.expectEqualStrings("abc new def fresh", try widget.modifiedModel().borrowLineContent(2));
+            {
+                const line2 = try widget.modifiedModel().getLineContent(2);
+                defer line2.deinit();
+                try testing.expectEqualStrings("abc new def fresh", line2.items);
+            }
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 2, .column = 1 });
             try testing.expect(widget.revert_buttons.buttons.items[0].change == .hunk);
             try widget.paint(&frame, 0, 0, 80, 8);

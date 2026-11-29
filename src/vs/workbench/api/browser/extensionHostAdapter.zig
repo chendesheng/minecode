@@ -2918,6 +2918,26 @@ fn countListenerCall(context: *anyopaque) void {
 
 pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) type {
     return struct {
+        fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
+            const content = try model.getLineContent(line);
+            defer content.deinit();
+            try std.testing.expectEqualStrings(expected, content.items);
+        }
+        fn lineContains(model: anytype, line: usize, needle: []const u8) !bool {
+            const content = try model.getLineContent(line);
+            defer content.deinit();
+            return std.mem.indexOf(u8, content.items, needle) != null;
+        }
+        fn lineStartsWith(model: anytype, line: usize, prefix: []const u8) !bool {
+            const content = try model.getLineContent(line);
+            defer content.deinit();
+            return std.mem.startsWith(u8, content.items, prefix);
+        }
+        fn lineEquals(model: anytype, line: usize, expected: []const u8) !bool {
+            const content = try model.getLineContent(line);
+            defer content.deinit();
+            return std.mem.eql(u8, expected, content.items);
+        }
         const TestWindow = @import("../../test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
         const gallery_qualification = @import("../../../platform/extensionManagement/test/node/galleryQualification.zig");
         const gallery_service = @import("../../../platform/extensionManagement/common/extensionGalleryService.zig");
@@ -3760,15 +3780,15 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
-            try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(4), "tools.Twice(21)") != null);
-            try std.testing.expect(std.mem.indexOf(u8, try library.model.borrowLineContent(2), "Twice(n int)") != null);
+            try std.testing.expect(try lineContains(model, 4, "tools.Twice(21)"));
+            try std.testing.expect(try lineContains(library.model, 2, "Twice(n int)"));
             try editor.formatDocument();
             const format_deadline = time_compat.milliTimestamp(io) + 15_000;
-            while ((try model.borrowLineContent(2)).len != 0 and time_compat.milliTimestamp(io) < format_deadline) {
+            while (model.getLineLength(2) != 0 and time_compat.milliTimestamp(io) < format_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
-            try std.testing.expectEqualStrings("", try model.borrowLineContent(2));
+            try expectLine(model, 2, "");
             try wb.commands.execute("editor.action.organizeImports");
             const imports_deadline = time_compat.milliTimestamp(io) + 20_000;
             var imports_fixed = false;
@@ -4665,8 +4685,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         fn gallerySymbolPosition(model: *@import("../../../editor/common/model/textModel.zig").TextModel, line: usize, word: []const u8) !Position {
-            const text = try model.borrowLineContent(line);
-            const index = std.mem.indexOf(u8, text, word) orelse return error.GalleryFixtureSymbolMissing;
+            const text = try model.getLineContent(line);
+            defer text.deinit();
+            const index = std.mem.indexOf(u8, text.items, word) orelse return error.GalleryFixtureSymbolMissing;
             return Position.init(line, index + 1);
         }
 
@@ -4866,16 +4887,16 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
-            try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(4), "MathTools.DoubleValue(21)") != null);
-            try std.testing.expect(std.mem.indexOf(u8, try library.model.borrowLineContent(3), "DoubleValue(int value)") != null);
+            try std.testing.expect(try lineContains(model, 4, "MathTools.DoubleValue(21)"));
+            try std.testing.expect(try lineContains(library.model, 3, "DoubleValue(int value)"));
             // Formatting must edit the model, not merely register a provider.
             try editor.formatDocument();
             const format_deadline = time_compat.milliTimestamp(io) + 15_000;
-            while (!std.mem.startsWith(u8, try model.borrowLineContent(3), "    public static int") and time_compat.milliTimestamp(io) < format_deadline) {
+            while (!(try lineStartsWith(model, 3, "    public static int")) and time_compat.milliTimestamp(io) < format_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
-            try std.testing.expect(std.mem.startsWith(u8, try model.borrowLineContent(3), "    public static int"));
+            try std.testing.expect(try lineStartsWith(model, 3, "    public static int"));
             try editor.setCursorPosition(try gallerySymbolPosition(model, 6, "Concat"));
             try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
             // Roslyn can generate metadata source on the first request. The
@@ -4948,11 +4969,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(fixed);
             const apply_deadline = time_compat.milliTimestamp(io) + 15_000;
-            while (std.mem.indexOf(u8, try model.borrowLineContent(1), "using System.Collections.Generic;") == null and time_compat.milliTimestamp(io) < apply_deadline) {
+            while (!(try lineContains(model, 1, "using System.Collections.Generic;")) and time_compat.milliTimestamp(io) < apply_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
-            try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(1), "using System.Collections.Generic;") != null);
+            try std.testing.expect(try lineContains(model, 1, "using System.Collections.Generic;"));
         }
 
         test "Gallery workflow: C# extension publishes a real Roslyn type diagnostic" {
@@ -6180,7 +6201,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const inlay_view_position = selection_editor.viewPositionOfModelPosition(Position.init(2, 1));
             const injected_line = try selection_editor.viewLineData(inlay_view_position.lineNumber);
             try std.testing.expect(std.mem.indexOf(u8, injected_line.content, "fixtureHint") != null);
-            try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(2), "fixtureHint") == null);
+            try std.testing.expect(!(try lineContains(model, 2, "fixtureHint")));
             var hit_found = false;
             const hint_column = std.mem.indexOf(u8, injected_line.content, "fixtureHint").? + 2;
             if (try selection_editor.injectedTextAtViewPoint(inlay_view_position.lineNumber, hint_column)) |injection| {
@@ -6293,9 +6314,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             if (action_receiver.workspace_applied == null) workspace_request.dispose();
             try std.testing.expect(action_receiver.workspace_applied orelse false);
-            try std.testing.expectEqualStrings(" {", try model.borrowLineContent(1));
+            try expectLine(model, 1, " {");
             try workbench.activeTab().?.editor.undo();
-            try std.testing.expectEqualStrings("{", try model.borrowLineContent(1));
+            try expectLine(model, 1, "{");
 
             const completion_providers = try features.completion_provider.ordered(allocator, model, false);
             defer allocator.free(completion_providers);
@@ -6363,7 +6384,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(nested_done);
             try std.testing.expect(try nested.await(serial));
-            try std.testing.expectEqualStrings(" {", try model.borrowLineContent(1));
+            try expectLine(model, 1, " {");
             try workbench.activeTab().?.editor.undo();
 
             // The real onWillSave listener sends a nested workspace edit.
@@ -6380,7 +6401,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(std.testing.io, 1);
             }
             try std.testing.expect(save_editor.document.pending_save == null);
-            try std.testing.expectEqualStrings(" {", try model.borrowLineContent(1));
+            try expectLine(model, 1, " {");
             try std.testing.expect(!save_editor.isDirty());
             const saved_bytes = try tmp.dir.readFileAlloc(io, "fixture.json", allocator, .limited(1024));
             defer allocator.free(saved_bytes);
@@ -6406,7 +6427,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             if (saved_by_extension == null) save_request.dispose();
             try std.testing.expect(saved_by_extension orelse false);
-            try std.testing.expectEqualStrings(" {", try model.borrowLineContent(1));
+            try expectLine(model, 1, " {");
             try std.testing.expect(!save_editor.isDirty());
             try save_editor.undo();
 
@@ -6909,20 +6930,20 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             if (action_probe.applied == null and action_probe.failure == null) if (apply_request) |request| request.dispose();
             try std.testing.expect(action_probe.applied orelse false);
-            try std.testing.expectEqualStrings("fixed(1)", try model.borrowLineContent(1));
+            try expectLine(model, 1, "fixed(1)");
             try editor.undo();
-            try std.testing.expectEqualStrings("alpha(1)", try model.borrowLineContent(1));
+            try expectLine(model, 1, "alpha(1)");
 
             try editor.setCursorPosition(Position.init(1, 2));
             try editor.formatDocument();
             const format_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-            while (!std.mem.startsWith(u8, try model.borrowLineContent(2), "    beta") and time_compat.milliTimestamp(std.testing.io) < format_deadline) {
+            while (!(try lineStartsWith(model, 2, "    beta")) and time_compat.milliTimestamp(std.testing.io) < format_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
-            try std.testing.expectEqualStrings("    beta", try model.borrowLineContent(2));
+            try expectLine(model, 2, "    beta");
             try editor.undo();
-            try std.testing.expectEqualStrings("  beta", try model.borrowLineContent(2));
+            try expectLine(model, 2, "  beta");
             try editor.setCursorPosition(Position.init(1, 2));
             try workbench.commands.execute("editor.action.rename");
             const RenameController = @import("../../../editor/contrib/rename/browser/rename.zig").RenameController;
@@ -6940,9 +6961,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
-            try std.testing.expectEqualStrings("renamed(1)", try model.borrowLineContent(1));
+            try expectLine(model, 1, "renamed(1)");
             try editor.undo();
-            try std.testing.expectEqualStrings("alpha(1)", try model.borrowLineContent(1));
+            try expectLine(model, 1, "alpha(1)");
 
             // Saving calls the languageclient's onWillSave waitUntil listener;
             // its returned workspace edit must be applied before writing.
@@ -6961,7 +6982,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(saved);
             const applied = try MockCommand.call(a, workbench, extension_host, "fixture.lsp.applyEdit");
             try std.testing.expect(applied == .bool and applied.bool);
-            try std.testing.expectEqualStrings("// nested edit", try model.borrowLineContent(1));
+            try expectLine(model, 1, "// nested edit");
             const progress = try MockCommand.call(a, workbench, extension_host, "fixture.lsp.progress");
             try std.testing.expect(progress == .bool and progress.bool);
             const config_updated = try MockCommand.call(a, workbench, extension_host, "fixture.lsp.updateConfiguration");
@@ -7530,7 +7551,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 if (baseline) |document| try std.testing.expectEqual(document, original.original_document) else baseline = original.original_document;
             }
             const original = baseline.?;
-            try std.testing.expectEqualStrings("before", try original.model.borrowLineContent(1));
+            try expectLine(original.model, 1, "before");
             var scratch = std.heap.ArenaAllocator.init(a);
             defer scratch.deinit();
             const arena = scratch.allocator();
@@ -7560,10 +7581,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             while (time_compat.milliTimestamp(std.testing.io) < update_deadline) {
                 _ = extensions.pump();
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                if (std.mem.eql(u8, "after", try original.model.borrowLineContent(1))) break;
+                if (try lineEquals(original.model, 1, "after")) break;
                 time_compat.sleepMillis(std.testing.io, 10);
             }
-            try std.testing.expectEqualStrings("after", try original.model.borrowLineContent(1));
+            try expectLine(original.model, 1, "after");
             try Pump.settle(extensions, wb, model, 2);
             try std.testing.expectEqual(@as(usize, 0), model.all_changes.items.len);
             const updated = try commands.call(extensions, arena, command_id, "fixture.quickDiff.information", null);
@@ -7584,7 +7605,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("quickdiff-fixture", navigated.model.uri().scheme);
             try std.testing.expectEqualStrings("/baseline #?.txt", try std_uri.path(navigated.model.uri(), arena));
             try std.testing.expectEqualStrings("source=fixture#query", try std_uri.query(navigated.model.uri(), arena));
-            try std.testing.expectEqualStrings("second", try navigated.model.borrowLineContent(2));
+            try expectLine(navigated.model, 2, "second");
             try std.testing.expectEqual(@as(usize, 2), navigated.modelCursorPosition().lineNumber);
         }
 
@@ -8116,7 +8137,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         fn repositorySourcePosition(model: *TextModel, needle: []const u8) !Position {
             for (1..model.getLineCount() + 1) |line| {
-                if (std.mem.indexOf(u8, try model.borrowLineContent(line), needle)) |offset| return Position.init(line, offset + 1);
+                const content = try model.getLineContent(line);
+                defer content.deinit();
+                if (std.mem.indexOf(u8, content.items, needle)) |offset| return Position.init(line, offset + 1);
             }
             return error.RepositorySourceAnchorMissing;
         }
@@ -8264,7 +8287,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                             try waitNavigation(workbench);
                             try std.testing.expectEqual(@as(usize, 2), selection_editor.modelCursorPosition().lineNumber);
                         }
-                        const type_column = (std.mem.indexOf(u8, try model.borrowLineContent(12), "t.value") orelse return error.ZlsTypeFixtureMissing) + 1;
+                        const type_line = try model.getLineContent(12);
+                        defer type_line.deinit();
+                        const type_column = (std.mem.indexOf(u8, type_line.items, "t.value") orelse return error.ZlsTypeFixtureMissing) + 1;
                         try selection_editor.setCursorPosition(Position.init(12, type_column));
                         try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "editor.action.goToTypeDefinition"));
                         try waitNavigation(workbench);
@@ -8438,17 +8463,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                             time_compat.sleepMillis(std.testing.io, 10);
                         }
-                        try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(8), "fn sumValues(") != null);
-                        try std.testing.expect(std.mem.indexOf(u8, try model.borrowLineContent(9), "return sumValues(") != null);
+                        try std.testing.expect(try lineContains(model, 8, "fn sumValues("));
+                        try std.testing.expect(try lineContains(model, 9, "return sumValues("));
                         // The real server's formatting response must be applied
                         // before the save lifecycle writes the renamed document.
                         try selection_editor.formatDocument();
                         const format_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-                        while (std.mem.indexOf(u8, try model.borrowLineContent(2), "return 42") != null and time_compat.milliTimestamp(std.testing.io) < format_deadline) {
+                        while ((try lineContains(model, 2, "return 42")) and time_compat.milliTimestamp(std.testing.io) < format_deadline) {
                             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                             time_compat.sleepMillis(std.testing.io, 10);
                         }
-                        try std.testing.expectEqualStrings("pub fn answer() u32 {", try model.borrowLineContent(2));
+                        try expectLine(model, 2, "pub fn answer() u32 {");
                         try workbench.commands.execute("workbench.action.files.save");
                         const save_deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
                         var saved = false;
@@ -8518,8 +8543,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         }
                         if (action_probe.applied == null and action_probe.failure == null) if (apply_request) |request| request.dispose();
                         try std.testing.expect(action_probe.applied orelse false);
-                        try std.testing.expectEqualStrings("    _ = unused; // autofix", try model.borrowLineContent(last_line + 2));
-                        try std.testing.expectEqualStrings("}", try model.borrowLineContent(last_line + 3));
+                        try expectLine(model, last_line + 2, "    _ = unused; // autofix");
+                        try expectLine(model, last_line + 3, "}");
                         const diagnostic_clear_deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
                         var diagnostic_cleared = false;
                         while (!diagnostic_cleared and time_compat.milliTimestamp(std.testing.io) < diagnostic_clear_deadline) {
@@ -9064,16 +9089,16 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try editor.setCursorPosition(Position.init(1, 2));
             try editor.typeCharacter(";");
             try std.testing.expect(contribution.pending != null);
-            try std.testing.expectEqualStrings("{;}", try editor.model.borrowLineContent(1));
+            try expectLine(editor.model, 1, "{;}");
             const first_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (contribution.pending != null and time_compat.milliTimestamp(std.testing.io) < first_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 1);
             }
             try std.testing.expect(contribution.pending == null);
-            try std.testing.expectEqualStrings("{!}", try editor.model.borrowLineContent(1));
+            try expectLine(editor.model, 1, "{!}");
             try editor.undo();
-            try std.testing.expectEqualStrings("{;}", try editor.model.borrowLineContent(1));
+            try expectLine(editor.model, 1, "{;}");
 
             try editor.setCursorPosition(Position.init(1, 3));
             try editor.typeCharacter(";");
@@ -9086,7 +9111,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(std.testing.io, 1);
             }
             try std.testing.expect(contribution.pending == null);
-            try std.testing.expectEqualStrings("{;;x}", try editor.model.borrowLineContent(1));
+            try expectLine(editor.model, 1, "{;;x}");
         }
 
         test "Extensions: transport activates an extension and exchanges a large RPC" {

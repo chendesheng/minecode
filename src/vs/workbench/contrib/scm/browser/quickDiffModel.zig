@@ -74,7 +74,7 @@ const DiffRequest = struct {
     arena: std.heap.ArenaAllocator,
     originals: []QuickDiff,
     original_texts: [][]const u8,
-    modified: std.array_list.Managed(u8),
+    modified: []const u8,
     original_lines: [][][]const u8 = &.{},
     diffs: []?doc_diff.IDocumentDiff = &.{},
     options: QuickDiffModelOptions,
@@ -104,7 +104,7 @@ const DiffRequest = struct {
 
     fn compute(self: *DiffRequest) !void {
         const arena = self.arena.allocator();
-        const modified = try splitLines(arena, self.modified.items);
+        const modified = try splitLines(arena, self.modified);
         self.original_lines = try arena.alloc([][]const u8, self.originals.len);
         self.diffs = try arena.alloc(?doc_diff.IDocumentDiff, self.originals.len);
         @memset(self.diffs, null);
@@ -122,7 +122,6 @@ const DiffRequest = struct {
 
     fn destroy(self: *DiffRequest) void {
         for (self.diffs) |*result| if (result.*) |*diff| doc_diff.deinitDiff(self.allocator, diff);
-        self.modified.deinit();
         freeQuickDiffsArray(self.allocator, self.originals);
         self.arena.deinit();
         self.allocator.destroy(self);
@@ -726,6 +725,11 @@ pub const QuickDiffModel = struct {
             defer content.deinit();
             snapshot.* = try a.dupe(u8, content.items);
         }
+        const modified_snapshot: []const u8 = if (originals.len == 0) "" else blk: {
+            const content = try self.model.getValue(.LF, false);
+            defer content.deinit();
+            break :blk try a.dupe(u8, content.items);
+        };
         request.* = .{
             .io = if (self.worker) |worker| worker.io_state.io() else self.model.clockIo(),
             .allocator = self.allocator,
@@ -733,7 +737,7 @@ pub const QuickDiffModel = struct {
             .arena = arena,
             .originals = originals,
             .original_texts = snapshots,
-            .modified = if (originals.len == 0) std.array_list.Managed(u8).init(self.allocator) else try self.model.getValue(.LF, false),
+            .modified = modified_snapshot,
             .options = self.options,
             .ignore_trim_whitespace = self.ignore_trim_whitespace,
             .version = self.model.getVersionId(),

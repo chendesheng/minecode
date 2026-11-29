@@ -132,29 +132,31 @@ pub const TextModelSnapshot = struct {
         }
 
         const allocator = self._source.allocator;
-        var result: ArrayList(u8) = ArrayList(u8).init(allocator);
+        var result = ArrayList([]const u8).init(allocator);
         defer result.deinit();
+        var result_len: usize = 0;
 
         while (true) {
             const tmp = self._source.read();
             if (tmp == null) {
                 // end-of-stream
                 self._eos = true;
-                if (result.items.len == 0) {
+                if (result_len == 0) {
                     return null;
                 } else {
-                    return try std.mem.join(allocator, "", result.items);
+                    return try std.mem.concat(allocator, u8, result.items);
                 }
             }
 
             if (tmp) |_tmp| {
                 if (_tmp.len > 0) {
                     try result.append(_tmp);
+                    result_len += _tmp.len;
                 }
             }
 
-            if (result.items.len >= 64 * 1024) {
-                return try std.mem.join(allocator, "", result.items);
+            if (result_len >= 64 * 1024) {
+                return try std.mem.concat(allocator, u8, result.items);
             }
         }
     }
@@ -785,7 +787,7 @@ pub const TextModel = struct {
         self._initialUndoRedoSnapshot = snapshot;
     }
 
-    pub fn getValue(self: *TextModel, eol: ?EndOfLinePreference, preserveBOM: bool) !ArrayList(u8) {
+    pub fn getValue(self: *TextModel, eol: ?EndOfLinePreference, preserveBOM: bool) !String {
         if (self.isTooLargeForHeapOperation()) {
             return error.OperationWouldExceedHeapMemoryLimits;
         }
@@ -794,7 +796,15 @@ pub const TextModel = struct {
         var fullModelValue = try self.getValueInRange(fullModelRange, eol);
 
         if (preserveBOM) {
-            try fullModelValue.insertSlice(0, self._buffer.getBOM());
+            const bom = self._buffer.getBOM();
+            if (bom.len > 0) {
+                errdefer fullModelValue.deinit();
+                var with_bom = try ArrayList(u8).initCapacity(self.getAllocator(), bom.len + fullModelValue.items.len);
+                with_bom.appendSliceAssumeCapacity(bom);
+                with_bom.appendSliceAssumeCapacity(fullModelValue.items);
+                fullModelValue.deinit();
+                return String.initOwned(with_bom);
+            }
         }
 
         return fullModelValue;
@@ -815,7 +825,7 @@ pub const TextModel = struct {
         return fullModelValue;
     }
 
-    pub fn getValueInRange(self: *TextModel, rawRange: Range, eol: ?EndOfLinePreference) !ArrayList(u8) {
+    pub fn getValueInRange(self: *TextModel, rawRange: Range, eol: ?EndOfLinePreference) !String {
         return try self._buffer.getValueInRange(self.validateRange(rawRange), eol orelse EndOfLinePreference.TextDefined);
     }
 
@@ -831,17 +841,7 @@ pub const TextModel = struct {
         return self._buffer.getLineCount();
     }
 
-    pub fn acquireLineContent(self: *TextModel, lineNumber: usize) !*@import("pieceTreeTextBuffer/pieceTreeBase.zig").LineContent {
-        if (lineNumber < 1 or lineNumber > self.getLineCount()) return error.IllegalValueForLineNumber;
-        return self._buffer._pieceTree.acquireLineContent(lineNumber);
-    }
-
-    pub fn borrowLineContent(self: *TextModel, lineNumber: usize) ![]const u8 {
-        if (lineNumber < 1 or lineNumber > self.getLineCount()) return error.IllegalValueForLineNumber;
-        return self._buffer._pieceTree.borrowLineContent(lineNumber);
-    }
-
-    pub fn getLineContent(self: *TextModel, lineNumber: usize) !ArrayList(u8) {
+    pub fn getLineContent(self: *TextModel, lineNumber: usize) !String {
         if (lineNumber < 1 or lineNumber > self.getLineCount()) {
             return error.IllegalValueForLineNumber;
         }
@@ -858,7 +858,7 @@ pub const TextModel = struct {
         return self._buffer.getLineLength(lineNumber);
     }
 
-    pub fn getLinesContent(self: *const TextModel) !ArrayList(ArrayList(u8)) {
+    pub fn getLinesContent(self: *const TextModel) !ArrayList(String) {
         if (self.isTooLargeForHeapOperation()) {
             return error.OperationWouldExceedHeapMemoryLimits;
         }
@@ -1106,27 +1106,34 @@ pub const TextModel = struct {
 
     pub fn findMatches(self: *TextModel, searchString: []const u8, rawSearchScope: ?[]Range, isRegex: bool, matchCase: bool, wordSeparators: ?[]u8, captureMatches: bool, limitResultCount: usize) !ArrayList(FindMatch) {
         const allocator = self.getAllocator();
-        var searchRanges = ArrayList(Range).init(allocator);
+        if (rawSearchScope == null or rawSearchScope.?.len == 0) {
+            const full_range = self.getFullModelRange();
+            if (!isRegex and !strings.containsLF(searchString)) {
+                var searchParams = SearchParams.init(searchString, isRegex, matchCase, wordSeparators);
+                const search_data = (try searchParams.parseSearchRequest(allocator)) orelse return ArrayList(FindMatch).init(allocator);
+                defer search_data.regex.deinit();
+                return try self.findMatchesLineByLine(full_range, search_data, captureMatches, limitResultCount);
+            }
+            const searchParams = SearchParams.init(searchString, isRegex, matchCase, wordSeparators);
+            return try TextModelSearch.findMatches(self, searchParams, full_range, captureMatches, limitResultCount);
+        }
+
+        var searchRanges = try ArrayList(Range).initCapacity(allocator, rawSearchScope.?.len);
         defer searchRanges.deinit();
 
-        if (rawSearchScope) |rawSearchRanges| {
-            for (rawSearchRanges) |rawSearchRange| {
-                const searchRange = self.validateRange(rawSearchRange);
-                try searchRanges.append(searchRange);
-            }
+        for (rawSearchScope.?) |rawSearchRange| {
+            searchRanges.appendAssumeCapacity(self.validateRange(rawSearchRange));
         }
 
-        if (searchRanges.items.len == 0) {
-            try searchRanges.append(self.getFullModelRange());
+        if (searchRanges.items.len > 1) {
+            std.sort.heap(Range, searchRanges.items, {}, struct {
+                fn lessThan(_: void, d1: Range, d2: Range) bool {
+                    return d1.lessThan(&d2);
+                }
+            }.lessThan);
         }
 
-        std.sort.heap(Range, searchRanges.items, {}, struct {
-            fn lessThan(_: void, d1: Range, d2: Range) bool {
-                return d1.lessThan(&d2);
-            }
-        }.lessThan);
-
-        var uniqueSearchRanges = ArrayList(Range).init(allocator);
+        var uniqueSearchRanges = try ArrayList(Range).initCapacity(allocator, searchRanges.items.len);
         defer uniqueSearchRanges.deinit();
 
         for (searchRanges.items) |searchRange| {
@@ -1138,7 +1145,19 @@ pub const TextModel = struct {
                 }
             }
 
-            try uniqueSearchRanges.append(searchRange);
+            uniqueSearchRanges.appendAssumeCapacity(searchRange);
+        }
+
+        if (uniqueSearchRanges.items.len == 1) {
+            const searchRange = uniqueSearchRanges.items[0];
+            if (!isRegex and !strings.containsLF(searchString)) {
+                var searchParams = SearchParams.init(searchString, isRegex, matchCase, wordSeparators);
+                const search_data = (try searchParams.parseSearchRequest(allocator)) orelse return ArrayList(FindMatch).init(allocator);
+                defer search_data.regex.deinit();
+                return try self.findMatchesLineByLine(searchRange, search_data, captureMatches, limitResultCount);
+            }
+            const searchParams = SearchParams.init(searchString, isRegex, matchCase, wordSeparators);
+            return try TextModelSearch.findMatches(self, searchParams, searchRange, captureMatches, limitResultCount);
         }
 
         var result = ArrayList(FindMatch).init(allocator);
@@ -1247,17 +1266,10 @@ pub const TextModel = struct {
         if (opText) |*text| {
             // Normalize edit when replacement text ends with lone CR and the
             // range ends right before a CRLF in the buffer.
-            const endsWithLoneCR = text.len() > 0 and text.items()[text.len() - 1] == '\r';
+            const endsWithLoneCR = text.items.len > 0 and text.items[text.items.len - 1] == '\r';
             const removeTrailingCR = self.getEOL() == .CRLF and endsWithLoneCR and validatedRange.endColumn == self.getLineMaxColumn(validatedRange.endLineNumber);
             if (removeTrailingCR) {
-                switch (text.*) {
-                    .owned => |*list| {
-                        _ = list.pop();
-                    },
-                    .borrowed => |str| {
-                        text.* = String.initBorrowed(str[0 .. str.len - 1]);
-                    },
-                }
+                text.items = text.items[0 .. text.items.len - 1];
             }
         }
 
@@ -1273,9 +1285,9 @@ pub const TextModel = struct {
 
     fn _validateEditOperations(self: *TextModel, rawOperations: []IdentifiedSingleEditOperation) !ArrayList(ValidAnnotatedEditOperation) {
         const allocator = self.getAllocator();
-        var result = ArrayList(ValidAnnotatedEditOperation).init(allocator);
+        var result = try ArrayList(ValidAnnotatedEditOperation).initCapacity(allocator, rawOperations.len);
         for (rawOperations) |*rawOperation| {
-            try result.append(self._validateEditOperation(rawOperation));
+            result.appendAssumeCapacity(self._validateEditOperation(rawOperation));
         }
         return result;
     }
@@ -1286,6 +1298,12 @@ pub const TextModel = struct {
 
         self._eventEmitter.beginDeferredEmit();
         defer self._eventEmitter.endDeferredEmit(null);
+
+        if (editOperations.len == 1 and !(self._options.trimAutoWhitespace and self._trimAutoWhitespaceLines != null)) {
+            var single = [_]ValidAnnotatedEditOperation{self._validateEditOperation(&editOperations[0])};
+            try self.ensureInitialUndoRedoSnapshot();
+            return try self._commandManager.pushEditOperation(beforeCursorState, &single, cursorStateComputer, group);
+        }
 
         const ops = try self._validateEditOperations(editOperations);
         defer ops.deinit();
@@ -1305,10 +1323,10 @@ pub const TextModel = struct {
             }).init(allocator);
             defer incomingEdits.deinit();
 
-            for (editOperations.items) |*op| {
+            for (editOperations.items) |op| {
                 try incomingEdits.append(.{
                     .range = self.validateRange(op.range),
-                    .text = if (op.text) |*text| text.items() else null,
+                    .text = if (op.text) |text| text.items else null,
                 });
             }
 
@@ -1380,10 +1398,7 @@ pub const TextModel = struct {
     }
 
     fn cloneTextForEdit(allocator: Allocator, text: String) !String {
-        var buffer = ArrayList(u8).init(allocator);
-        errdefer buffer.deinit();
-        try buffer.appendSlice(text.items());
-        return String.initOwned(buffer);
+        return try String.dupe(allocator, text.items);
     }
 
     pub fn _applyUndo(self: *TextModel, changes: ArrayList(TextChange), eol: EOL, resultingAlternativeVersionId: u32, resultingSelection: ?[]Selection) !void {
@@ -1509,12 +1524,15 @@ pub const TextModel = struct {
         defer rawChanges.deinit();
         try rawChanges.append(.{ .eolChanged = ModelRawEOLChanged.init() });
 
+        var eol_value = try self.getValue(null, false);
+        errdefer eol_value.deinit();
+        try eol_value.ensureOwned(self.getAllocator());
         const contentChanged = try self._createContentChanged2(
             Range.init(1, 1, endLineNumber, endColumn),
             0,
             oldModelValueLength,
             Position.init(endLineNumber, endColumn),
-            String.initOwned(try self.getValue(null, false)),
+            eol_value,
             false,
             false,
             false,
@@ -1575,6 +1593,12 @@ pub const TextModel = struct {
         self._eventEmitter.beginDeferredEmit();
         defer self._eventEmitter.endDeferredEmit(null);
 
+        if (rawOperations.len == 1) {
+            var single = [_]ValidAnnotatedEditOperation{self._validateEditOperation(&rawOperations[0])};
+            const result = try self._doApplyEdits(&single, computeUndoEdits);
+            return if (computeUndoEdits) result else null;
+        }
+
         const operations = try self._validateEditOperations(rawOperations);
         defer operations.deinit();
         const result = try self._doApplyEdits(operations.items, computeUndoEdits);
@@ -1602,164 +1626,198 @@ pub const TextModel = struct {
                 try self._decorationsTree.acceptReplace(change.modelContentChange.rangeOffset, change.modelContentChange.rangeLength, change.modelContentChange.text.len(), change.forceMoveMarkers);
             }
 
-            if (self._last_raw_changes) |*previous| {
-                for (previous.items) |*change| change.deinit();
-                previous.deinit();
-                self._last_raw_changes = null;
-            }
-
-            var rawContentChanges = ArrayList(ModelRawChange).init(allocator);
-            var raw_changes_owned = true;
-            defer if (raw_changes_owned) {
-                for (rawContentChanges.items) |*change| change.deinit();
-                rawContentChanges.deinit();
-            };
-
             self._increaseVersionId();
 
-            const newLineCountI: isize = @intCast(newLineCount);
-            var lineCount: isize = @intCast(oldLineCount);
-            for (contentChanges) |change| {
-                const res = countEOL(change.modelContentChange.text.items());
-                const eolCount = res.eolCount;
-                self._onDidChangeDecorations.fire();
+            const has_content_listeners = self._eventEmitter.hasListeners();
 
-                const startLineNumber = change.modelContentChange.range.startLineNumber;
-                const endLineNumber = change.modelContentChange.range.endLineNumber;
-
-                const deletingLinesCnt: usize = endLineNumber - startLineNumber;
-                const insertingLinesCnt = eolCount;
-                const editingLinesCnt: usize = @min(deletingLinesCnt, insertingLinesCnt);
-
-                const changeLineCountDelta: isize = @as(isize, @intCast(insertingLinesCnt)) - @as(isize, @intCast(deletingLinesCnt));
-
-                const currentEditStartLineNumber: usize = @intCast(newLineCountI - lineCount - changeLineCountDelta + @as(isize, @intCast(startLineNumber)));
-                const firstEditLineNumber: usize = currentEditStartLineNumber;
-                const lastInsertedLineNumber: usize = currentEditStartLineNumber + insertingLinesCnt;
-                const line_count_now = self.getLineCount();
-                const first_valid_line = @max(@as(usize, 1), @min(firstEditLineNumber, line_count_now));
-                const last_valid_line = @max(@as(usize, 1), @min(lastInsertedLineNumber, line_count_now));
-
-                const decorationsWithInjectedTextInEditedRange = try self._decorationsTree.getInjectedTextInInterval(self, self.getOffsetAt(Position.init(first_valid_line, 1)), self.getOffsetAt(Position.init(last_valid_line, self.getLineMaxColumn(last_valid_line))), 0);
-                defer decorationsWithInjectedTextInEditedRange.deinit();
-
-                const injectedTextInEditedRange = try LineInjectedText.fromDecorations(allocator, decorationsWithInjectedTextInEditedRange.items);
-                defer injectedTextInEditedRange.deinit();
-
-                {
-                    var injectedTextInEditedRangeQueue = ArrayQueue(LineInjectedText).init(injectedTextInEditedRange.items);
-
-                    var j: usize = editingLinesCnt;
-                    while (j >= 0) {
-                        const editLineNumber = startLineNumber + j;
-                        const currentEditLineNumber = currentEditStartLineNumber + j;
-
-                        _ = injectedTextInEditedRangeQueue.takeFromEndWhile(usize, currentEditLineNumber, struct {
-                            fn predicate(ctx: usize, r: LineInjectedText) bool {
-                                return r.lineNumber > ctx;
-                            }
-                        }.predicate);
-                        const decorationsInCurrentLine = injectedTextInEditedRangeQueue.takeFromEndWhile(usize, currentEditLineNumber, struct {
-                            fn predicate(ctx: usize, r: LineInjectedText) bool {
-                                return r.lineNumber == ctx;
-                            }
-                        }.predicate);
-
-                        const copied_injected: ?[]const LineInjectedText = if (decorationsInCurrentLine) |slice|
-                            try allocator.dupe(LineInjectedText, slice)
-                        else
-                            null;
-                        var line_changed = ModelRawLineChanged.init(
-                            editLineNumber,
-                            try self.getLineContent(currentEditLineNumber),
-                            copied_injected,
-                        );
-                        line_changed.owns_injected_text = true;
-                        errdefer line_changed.deinit();
-                        try rawContentChanges.append(.{ .lineChanged = line_changed });
-
-                        if (j == 0) break;
-                        j -= 1;
+            if (!has_content_listeners) {
+                for (contentChanges) |_| {
+                    self._onDidChangeDecorations.fire();
+                }
+                if (!self.__isDisposing) {
+                    var changes_fallback = StackFallbackAllocator(4 * @sizeOf(ModelContentChange)).init(allocator);
+                    var changes = try ArrayList(ModelContentChange).initCapacity(changes_fallback.get(), contentChanges.len);
+                    defer {
+                        for (changes.items) |*change| change.deinit();
+                        changes.deinit();
                     }
+                    for (contentChanges) |*change| {
+                        var copy = change.modelContentChange;
+                        copy.text = change.modelContentChange.text.move();
+                        changes.appendAssumeCapacity(copy);
+                    }
+                    const changedEvent = ModelContentChangedEvent{
+                        .changes = changes,
+                        .eol = self._buffer.getEOL(),
+                        .isEolChange = false,
+                        .versionId = self.getVersionId(),
+                        .isUndoing = self._isUndoing,
+                        .isRedoing = self._isRedoing,
+                        .isFlush = false,
+                    };
+                    self._tokenizationTextModelPart.handleDidChangeContent(changedEvent);
+                    self._bracketPairs.handleDidChangeContent(changedEvent);
+                }
+            } else {
+                if (self._last_raw_changes) |*previous| {
+                    for (previous.items) |*change| change.deinit();
+                    previous.deinit();
+                    self._last_raw_changes = null;
                 }
 
-                if (editingLinesCnt < deletingLinesCnt) {
-                    // Must delete some lines
-                    const spliceStartLineNumber = startLineNumber + editingLinesCnt;
-                    try rawContentChanges.append(.{ .linesDeleted = ModelRawLinesDeleted.init(spliceStartLineNumber + 1, endLineNumber) });
-                }
+                var rawContentChanges = ArrayList(ModelRawChange).init(allocator);
+                var raw_changes_owned = true;
+                defer if (raw_changes_owned) {
+                    for (rawContentChanges.items) |*change| change.deinit();
+                    rawContentChanges.deinit();
+                };
 
-                if (editingLinesCnt < insertingLinesCnt) {
-                    var injectedTextInEditedRangeQueue = ArrayQueue(LineInjectedText).init(injectedTextInEditedRange.items);
-                    // Must insert some lines
-                    const spliceLineNumber = startLineNumber + editingLinesCnt;
-                    const cnt = insertingLinesCnt - editingLinesCnt;
-                    const fromLineNumber: usize = @intCast(newLineCountI - lineCount - @as(isize, @intCast(cnt)) + @as(isize, @intCast(spliceLineNumber)) + 1);
-                    var injectedTexts = ArrayList(?[]const LineInjectedText).init(allocator);
-                    var newLines = ArrayList(ArrayList(u8)).init(allocator);
-                    var i: usize = 0;
-                    while (i < cnt) : (i += 1) {
-                        const lineNumber = fromLineNumber + i;
-                        try newLines.append(try self.getLineContent(lineNumber));
+                const has_injected_decorations = self._decorationsTree._injectedTextDecorationsTree.root != @import("intervalTree.zig").SENTINEL;
+                const newLineCountI: isize = @intCast(newLineCount);
+                var lineCount: isize = @intCast(oldLineCount);
+                for (contentChanges) |change| {
+                    const res = countEOL(change.modelContentChange.text.items);
+                    const eolCount = res.eolCount;
+                    self._onDidChangeDecorations.fire();
 
-                        _ = injectedTextInEditedRangeQueue.takeWhile(usize, lineNumber, struct {
-                            fn predicate(ctx: usize, r: LineInjectedText) bool {
-                                return r.lineNumber < ctx;
-                            }
-                        }.predicate);
-                        const line_injected = injectedTextInEditedRangeQueue.takeWhile(usize, lineNumber, struct {
-                            fn predicate(ctx: usize, r: LineInjectedText) bool {
-                                return r.lineNumber == ctx;
-                            }
-                        }.predicate);
-                        const copied_injected: ?[]const LineInjectedText = if (line_injected) |slice|
-                            try allocator.dupe(LineInjectedText, slice)
-                        else
-                            null;
-                        try injectedTexts.append(copied_injected);
+                    const startLineNumber = change.modelContentChange.range.startLineNumber;
+                    const endLineNumber = change.modelContentChange.range.endLineNumber;
+
+                    const deletingLinesCnt: usize = endLineNumber - startLineNumber;
+                    const insertingLinesCnt = eolCount;
+                    const editingLinesCnt: usize = @min(deletingLinesCnt, insertingLinesCnt);
+
+                    const changeLineCountDelta: isize = @as(isize, @intCast(insertingLinesCnt)) - @as(isize, @intCast(deletingLinesCnt));
+
+                    const currentEditStartLineNumber: usize = @intCast(newLineCountI - lineCount - changeLineCountDelta + @as(isize, @intCast(startLineNumber)));
+                    const firstEditLineNumber: usize = currentEditStartLineNumber;
+                    const lastInsertedLineNumber: usize = currentEditStartLineNumber + insertingLinesCnt;
+                    const line_count_now = self.getLineCount();
+                    const first_valid_line = @max(@as(usize, 1), @min(firstEditLineNumber, line_count_now));
+                    const last_valid_line = @max(@as(usize, 1), @min(lastInsertedLineNumber, line_count_now));
+
+                    var injectedTextInEditedRange = ArrayList(LineInjectedText).init(allocator);
+                    defer injectedTextInEditedRange.deinit();
+                    if (has_injected_decorations) {
+                        const decorationsWithInjectedTextInEditedRange = try self._decorationsTree.getInjectedTextInInterval(self, self.getOffsetAt(Position.init(first_valid_line, 1)), self.getOffsetAt(Position.init(last_valid_line, self.getLineMaxColumn(last_valid_line))), 0);
+                        defer decorationsWithInjectedTextInEditedRange.deinit();
+                        if (decorationsWithInjectedTextInEditedRange.items.len > 0) {
+                            injectedTextInEditedRange.deinit();
+                            injectedTextInEditedRange = try LineInjectedText.fromDecorations(allocator, decorationsWithInjectedTextInEditedRange.items);
+                        }
                     }
 
-                    var inserted_event = ModelRawLinesInserted.init(spliceLineNumber + 1, startLineNumber + insertingLinesCnt, newLines, injectedTexts);
-                    errdefer inserted_event.deinit();
-                    try rawContentChanges.append(.{ .linesInserted = inserted_event });
+                    {
+                        var injectedTextInEditedRangeQueue = ArrayQueue(LineInjectedText).init(injectedTextInEditedRange.items);
+
+                        var j: usize = editingLinesCnt;
+                        while (j >= 0) {
+                            const editLineNumber = startLineNumber + j;
+                            const currentEditLineNumber = currentEditStartLineNumber + j;
+
+                            const copied_injected: ?[]const LineInjectedText = if (injectedTextInEditedRange.items.len > 0) blk: {
+                                _ = injectedTextInEditedRangeQueue.takeFromEndWhile(usize, currentEditLineNumber, struct {
+                                    fn predicate(ctx: usize, r: LineInjectedText) bool {
+                                        return r.lineNumber > ctx;
+                                    }
+                                }.predicate);
+                                const decorationsInCurrentLine = injectedTextInEditedRangeQueue.takeFromEndWhile(usize, currentEditLineNumber, struct {
+                                    fn predicate(ctx: usize, r: LineInjectedText) bool {
+                                        return r.lineNumber == ctx;
+                                    }
+                                }.predicate);
+                                break :blk if (decorationsInCurrentLine) |slice| try allocator.dupe(LineInjectedText, slice) else null;
+                            } else null;
+                            var line_changed = ModelRawLineChanged.init(
+                                editLineNumber,
+                                try self.getLineContent(currentEditLineNumber),
+                                copied_injected,
+                            );
+                            line_changed.injected_text_allocator = if (copied_injected != null) allocator else null;
+                            errdefer line_changed.deinit();
+                            try rawContentChanges.append(.{ .lineChanged = line_changed });
+
+                            if (j == 0) break;
+                            j -= 1;
+                        }
+                    }
+
+                    if (editingLinesCnt < deletingLinesCnt) {
+                        // Must delete some lines
+                        const spliceStartLineNumber = startLineNumber + editingLinesCnt;
+                        try rawContentChanges.append(.{ .linesDeleted = ModelRawLinesDeleted.init(spliceStartLineNumber + 1, endLineNumber) });
+                    }
+
+                    if (editingLinesCnt < insertingLinesCnt) {
+                        var injectedTextInEditedRangeQueue = ArrayQueue(LineInjectedText).init(injectedTextInEditedRange.items);
+                        // Must insert some lines
+                        const spliceLineNumber = startLineNumber + editingLinesCnt;
+                        const cnt = insertingLinesCnt - editingLinesCnt;
+                        const fromLineNumber: usize = @intCast(newLineCountI - lineCount - @as(isize, @intCast(cnt)) + @as(isize, @intCast(spliceLineNumber)) + 1);
+                        var injectedTexts = try ArrayList(?[]const LineInjectedText).initCapacity(allocator, cnt);
+                        var newLines = try ArrayList(String).initCapacity(allocator, cnt);
+                        var i: usize = 0;
+                        while (i < cnt) : (i += 1) {
+                            const lineNumber = fromLineNumber + i;
+                            newLines.appendAssumeCapacity(try self.getLineContent(lineNumber));
+
+                            const copied_injected: ?[]const LineInjectedText = if (injectedTextInEditedRange.items.len > 0) blk: {
+                                _ = injectedTextInEditedRangeQueue.takeWhile(usize, lineNumber, struct {
+                                    fn predicate(ctx: usize, r: LineInjectedText) bool {
+                                        return r.lineNumber < ctx;
+                                    }
+                                }.predicate);
+                                const line_injected = injectedTextInEditedRangeQueue.takeWhile(usize, lineNumber, struct {
+                                    fn predicate(ctx: usize, r: LineInjectedText) bool {
+                                        return r.lineNumber == ctx;
+                                    }
+                                }.predicate);
+                                break :blk if (line_injected) |slice| try allocator.dupe(LineInjectedText, slice) else null;
+                            } else null;
+                            injectedTexts.appendAssumeCapacity(copied_injected);
+                        }
+
+                        var inserted_event = ModelRawLinesInserted.init(spliceLineNumber + 1, startLineNumber + insertingLinesCnt, newLines, injectedTexts);
+                        errdefer inserted_event.deinit();
+                        try rawContentChanges.append(.{ .linesInserted = inserted_event });
+                    }
+
+                    lineCount += changeLineCountDelta;
                 }
 
-                lineCount += changeLineCountDelta;
-            }
+                var changes = try ArrayList(ModelContentChange).initCapacity(allocator, contentChanges.len);
+                errdefer {
+                    for (changes.items) |*change| change.deinit();
+                    changes.deinit();
+                }
+                for (contentChanges) |*change| {
+                    var copy = change.modelContentChange;
+                    // The deferred emitter owns the change list until it dispatches
+                    // the event, so the text must not stay borrowed from the
+                    // `ApplyEditsResult` that lives only for this call.
+                    copy.text = change.modelContentChange.text.move();
+                    try copy.text.ensureOwned(allocator);
+                    changes.appendAssumeCapacity(copy);
+                }
 
-            var changes = ArrayList(ModelContentChange).init(allocator);
-            errdefer {
-                for (changes.items) |*change| change.deinit();
-                changes.deinit();
+                const changedEvent = ModelContentChangedEvent{
+                    .changes = changes,
+                    .eol = self._buffer.getEOL(),
+                    .isEolChange = false,
+                    .versionId = self.getVersionId(),
+                    .isUndoing = self._isUndoing,
+                    .isRedoing = self._isRedoing,
+                    .isFlush = false,
+                };
+                // Ownership of `changedEvent` transfers to the emitter, which
+                // releases it after the (possibly deferred) listeners run.
+                self._emitContentChangedEvent(
+                    ModelRawContentChangedEvent.init(rawContentChanges, self.getVersionId(), self._isUndoing, self._isRedoing),
+                    changedEvent,
+                );
+                self._last_raw_changes = rawContentChanges;
+                raw_changes_owned = false;
             }
-            try changes.ensureTotalCapacity(contentChanges.len);
-            for (contentChanges) |*change| {
-                var copy = change.modelContentChange;
-                // The deferred emitter owns the change list until it dispatches
-                // the event, so the text must not stay borrowed from the
-                // `ApplyEditsResult` that lives only for this call.
-                copy.text = change.modelContentChange.text.move();
-                try copy.text.ensureOwned(allocator);
-                changes.appendAssumeCapacity(copy);
-            }
-
-            const changedEvent = ModelContentChangedEvent{
-                .changes = changes,
-                .eol = self._buffer.getEOL(),
-                .isEolChange = false,
-                .versionId = self.getVersionId(),
-                .isUndoing = self._isUndoing,
-                .isRedoing = self._isRedoing,
-                .isFlush = false,
-            };
-            // Ownership of `changedEvent` transfers to the emitter, which
-            // releases it after the (possibly deferred) listeners run.
-            self._emitContentChangedEvent(
-                ModelRawContentChangedEvent.init(rawContentChanges, self.getVersionId(), self._isUndoing, self._isRedoing),
-                changedEvent,
-            );
-            self._last_raw_changes = rawContentChanges;
-            raw_changes_owned = false;
         }
 
         const reverseEdits = result.reverseEdits;
@@ -1800,7 +1858,7 @@ pub const TextModel = struct {
 
                 for (affectedLines.items) |lineNumber| {
                     var event = ModelRawLineChanged.init(lineNumber, try self.getLineContent(lineNumber), try self.getInjectedTextInLine(lineNumber));
-                    event.owns_injected_text = true;
+                    event.injected_text_allocator = self.getAllocator();
                     try lineChangeEvents.append(event);
                 }
                 try self._onDidChangeInjectedText.fire(ModelInjectedTextChangedEvent.init(lineChangeEvents.items));
@@ -1964,9 +2022,14 @@ pub const TextModel = struct {
         const range = Range.init(startLineNumber_, 1, endLineNumber_, endColumn);
 
         var decorations = try self._getDecorationsInRange(range, ownerId, filterOutValidation, onlyMarginDecorations);
-        var providerDecorations = try self._decorationProvider.getDecorationsInRange(range, ownerId, filterOutValidation, false);
-        defer providerDecorations.deinit();
-        try decorations.appendSlice(providerDecorations.items);
+        errdefer decorations.deinit();
+        if (self._options.bracketPairColorizationOptions.enabled) {
+            var providerDecorations = try self._decorationProvider.getDecorationsInRange(range, ownerId, filterOutValidation, false);
+            defer providerDecorations.deinit();
+            if (providerDecorations.items.len > 0) {
+                try decorations.appendSlice(providerDecorations.items);
+            }
+        }
         return decorations.toOwnedSlice();
     }
 
@@ -1974,9 +2037,14 @@ pub const TextModel = struct {
         const validatedRange = self.validateRange(range);
 
         var decorations = try self._getDecorationsInRange(validatedRange, ownerId, filterOutValidation, onlyMarginDecorations);
-        var providerDecorations = try self._decorationProvider.getDecorationsInRange(validatedRange, ownerId, filterOutValidation, onlyMinimapDecorations);
-        defer providerDecorations.deinit();
-        try decorations.appendSlice(providerDecorations.items);
+        errdefer decorations.deinit();
+        if (self._options.bracketPairColorizationOptions.enabled and !onlyMinimapDecorations) {
+            var providerDecorations = try self._decorationProvider.getDecorationsInRange(validatedRange, ownerId, filterOutValidation, onlyMinimapDecorations);
+            defer providerDecorations.deinit();
+            if (providerDecorations.items.len > 0) {
+                try decorations.appendSlice(providerDecorations.items);
+            }
+        }
         return decorations.toOwnedSlice();
     }
 
@@ -2019,15 +2087,21 @@ pub const TextModel = struct {
     }
 
     pub fn getInjectedTextInLine(self: *TextModel, lineNumber: usize) ![]LineInjectedText {
+        if (self._decorationsTree._injectedTextDecorationsTree.root == @import("intervalTree.zig").SENTINEL) {
+            return &[_]LineInjectedText{};
+        }
         const startOffset = self._buffer.getOffsetAt(lineNumber, 1);
         const endOffset = startOffset + self._buffer.getLineLength(lineNumber);
 
         const result = try self._decorationsTree.getInjectedTextInInterval(self, startOffset, endOffset, 0);
         defer result.deinit();
-        var visible = ArrayList(ModelDecoration).init(self.getAllocator());
+        if (result.items.len == 0) {
+            return &[_]LineInjectedText{};
+        }
+        var visible = try ArrayList(ModelDecoration).initCapacity(self.getAllocator(), result.items.len);
         defer visible.deinit();
         for (result.items) |decoration| {
-            if ((decoration.options.showIfCollapsed orelse false) or !decoration.range.isEmpty()) try visible.append(decoration);
+            if ((decoration.options.showIfCollapsed orelse false) or !decoration.range.isEmpty()) visible.appendAssumeCapacity(decoration);
         }
         var res = try LineInjectedText.fromDecorations(self.getAllocator(), visible.items);
         var count: usize = 0;
@@ -2043,9 +2117,14 @@ pub const TextModel = struct {
 
     pub fn getAllDecorations(self: *TextModel, ownerId: usize, filterOutValidation: bool) ![]ModelDecoration {
         var result = try self._decorationsTree.getAll(self, ownerId, filterOutValidation, false, false);
-        var providerDecorations = try self._decorationProvider.getAllDecorations(ownerId, filterOutValidation);
-        defer providerDecorations.deinit();
-        try result.appendSlice(providerDecorations.items);
+        errdefer result.deinit();
+        if (self._options.bracketPairColorizationOptions.enabled) {
+            var providerDecorations = try self._decorationProvider.getAllDecorations(ownerId, filterOutValidation);
+            defer providerDecorations.deinit();
+            if (providerDecorations.items.len > 0) {
+                try result.appendSlice(providerDecorations.items);
+            }
+        }
         return result.toOwnedSlice();
     }
 
@@ -2587,7 +2666,7 @@ test "TextModel content change text survives deferred emit" {
         fn onDidChangeContent(event: InternalModelContentChangeEvent, ctx: void) !void {
             _ = ctx;
             try std.testing.expectEqual(@as(usize, 1), event.contentChangedEvent.changes.items.len);
-            try std.testing.expectEqualStrings("yo", event.contentChangedEvent.changes.items[0].text.items());
+            try std.testing.expectEqualStrings("yo", event.contentChangedEvent.changes.items[0].text.items);
             seen = true;
         }
     };
@@ -2611,8 +2690,8 @@ test "DidChangeContentEmitter merges deferred content changes" {
         fn onDidChangeContent(event: InternalModelContentChangeEvent, ctx: void) !void {
             _ = ctx;
             try std.testing.expectEqual(@as(usize, 2), event.contentChangedEvent.changes.items.len);
-            try std.testing.expectEqualStrings("a", event.contentChangedEvent.changes.items[0].text.items());
-            try std.testing.expectEqualStrings("b", event.contentChangedEvent.changes.items[1].text.items());
+            try std.testing.expectEqualStrings("a", event.contentChangedEvent.changes.items[0].text.items);
+            try std.testing.expectEqualStrings("b", event.contentChangedEvent.changes.items[1].text.items);
         }
     };
     try emitter.slowEvent({}, Listener.onDidChangeContent);
@@ -2818,6 +2897,74 @@ fn isNodeInjectedText(node: *IntervalNode) bool {
     return node.options.after != null or node.options.before != null;
 }
 
+fn StackFallbackAllocator(comptime size: usize) type {
+    return struct {
+        buffer: [size]u8 align(16) = undefined,
+        fba: std.heap.FixedBufferAllocator = undefined,
+        fallback: Allocator,
+        initialized: bool = false,
+
+        const Self = @This();
+
+        fn init(fallback: Allocator) Self {
+            return .{ .fallback = fallback };
+        }
+
+        fn get(self: *Self) Allocator {
+            if (!self.initialized) {
+                self.fba = std.heap.FixedBufferAllocator.init(&self.buffer);
+                self.initialized = true;
+            }
+            return .{
+                .ptr = self,
+                .vtable = &.{
+                    .alloc = alloc,
+                    .resize = resize,
+                    .remap = remap,
+                    .free = free,
+                },
+            };
+        }
+
+        fn owns(self: *Self, ptr: [*]u8) bool {
+            const start = @intFromPtr(&self.buffer[0]);
+            const addr = @intFromPtr(ptr);
+            return addr >= start and addr < start + size;
+        }
+
+        fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+            const self: *Self = @ptrCast(@alignCast(ctx));
+            return self.fba.allocator().rawAlloc(len, alignment, ret_addr) orelse
+                self.fallback.rawAlloc(len, alignment, ret_addr);
+        }
+
+        fn resize(ctx: *anyopaque, buf: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+            const self: *Self = @ptrCast(@alignCast(ctx));
+            if (self.owns(buf.ptr)) {
+                return self.fba.allocator().rawResize(buf, alignment, new_len, ret_addr);
+            }
+            return self.fallback.rawResize(buf, alignment, new_len, ret_addr);
+        }
+
+        fn remap(ctx: *anyopaque, buf: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+            const self: *Self = @ptrCast(@alignCast(ctx));
+            if (self.owns(buf.ptr)) {
+                return self.fba.allocator().rawRemap(buf, alignment, new_len, ret_addr);
+            }
+            return self.fallback.rawRemap(buf, alignment, new_len, ret_addr);
+        }
+
+        fn free(ctx: *anyopaque, buf: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+            const self: *Self = @ptrCast(@alignCast(ctx));
+            if (self.owns(buf.ptr)) {
+                self.fba.allocator().rawFree(buf, alignment, ret_addr);
+                return;
+            }
+            self.fallback.rawFree(buf, alignment, ret_addr);
+        }
+    };
+}
+
 pub const DecorationsTrees = struct {
 
     // This tree holds decorations that do not show up in the overview ruler.
@@ -2845,16 +2992,16 @@ pub const DecorationsTrees = struct {
         all.deinit();
     }
 
-    fn _ensureNodesHaveRanges(host: *TextModel, nodes: ArrayList(*IntervalNode)) !ArrayList(ModelDecoration) {
-        for (nodes.items) |node| {
+    fn _ensureNodesHaveRanges(host: *TextModel, allocator: Allocator, nodes: []const *IntervalNode) !ArrayList(ModelDecoration) {
+        if (nodes.len == 0) {
+            return ArrayList(ModelDecoration).init(allocator);
+        }
+        var result = try ArrayList(ModelDecoration).initCapacity(allocator, nodes.len);
+        for (nodes) |node| {
             if (node.range == null) {
                 node.range = host.getRangeAt(node.cachedAbsoluteStart, node.cachedAbsoluteEnd);
             }
-        }
-
-        var result = ArrayList(ModelDecoration).init(nodes.allocator);
-        for (nodes.items) |node| {
-            try result.append(ModelDecoration{
+            result.appendAssumeCapacity(ModelDecoration{
                 .id = node.id,
                 .ownerId = node.ownerId,
                 .range = node.range.?,
@@ -2866,39 +3013,35 @@ pub const DecorationsTrees = struct {
 
     pub fn getAllInInterval(self: *DecorationsTrees, host: *TextModel, start: usize, end: usize, filterOwnerId: usize, filterOutValidation: bool, onlyMarginDecorations: bool) !ArrayList(ModelDecoration) {
         const versionId = host.getVersionId();
-        var result = try self._intervalSearch(start, end, filterOwnerId, filterOutValidation, versionId, onlyMarginDecorations);
+        var fallback = StackFallbackAllocator(64 * @sizeOf(*IntervalNode)).init(self.allocator);
+        var result = ArrayList(*IntervalNode).init(fallback.get());
         defer result.deinit();
-        return try _ensureNodesHaveRanges(host, result);
-    }
-
-    fn _intervalSearch(self: *DecorationsTrees, start: usize, end: usize, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: usize, onlyMarginDecorations: bool) !ArrayList(*IntervalNode) {
-        const r0 = try self._decorationsTree0.intervalSearch(start, end, filterOwnerId, filterOutValidation, @intCast(cachedVersionId), onlyMarginDecorations);
-        defer r0.deinit();
-        const r1 = try self._decorationsTree1.intervalSearch(start, end, filterOwnerId, filterOutValidation, @intCast(cachedVersionId), onlyMarginDecorations);
-        defer r1.deinit();
-        const r2 = try self._injectedTextDecorationsTree.intervalSearch(start, end, filterOwnerId, filterOutValidation, @intCast(cachedVersionId), onlyMarginDecorations);
-        defer r2.deinit();
-
-        var result = ArrayList(*IntervalNode).init(self.allocator);
-        errdefer result.deinit();
-        try result.appendSlice(r0.items);
-        try result.appendSlice(r1.items);
-        try result.appendSlice(r2.items);
-        return result;
+        try self._decorationsTree0.intervalSearchInto(start, end, filterOwnerId, filterOutValidation, @intCast(versionId), onlyMarginDecorations, &result);
+        try self._decorationsTree1.intervalSearchInto(start, end, filterOwnerId, filterOutValidation, @intCast(versionId), onlyMarginDecorations, &result);
+        try self._injectedTextDecorationsTree.intervalSearchInto(start, end, filterOwnerId, filterOutValidation, @intCast(versionId), onlyMarginDecorations, &result);
+        return try _ensureNodesHaveRanges(host, self.allocator, result.items);
     }
 
     pub fn getInjectedTextInInterval(self: *DecorationsTrees, host: *TextModel, start: usize, end: usize, filterOwnerId: usize) !ArrayList(ModelDecoration) {
+        if (self._injectedTextDecorationsTree.root == @import("intervalTree.zig").SENTINEL) {
+            return ArrayList(ModelDecoration).init(self.allocator);
+        }
         const versionId = host.getVersionId();
-        var result = try self._injectedTextDecorationsTree.intervalSearch(start, end, filterOwnerId, false, versionId, false);
+        var fallback = StackFallbackAllocator(32 * @sizeOf(*IntervalNode)).init(self.allocator);
+        var result = ArrayList(*IntervalNode).init(fallback.get());
         defer result.deinit();
-        return try _ensureNodesHaveRanges(host, result);
+        try self._injectedTextDecorationsTree.intervalSearchInto(start, end, filterOwnerId, false, @intCast(versionId), false, &result);
+        return try _ensureNodesHaveRanges(host, self.allocator, result.items);
     }
 
     pub fn getAllInjectedText(self: *DecorationsTrees, host: *TextModel, filterOwnerId: usize) !ArrayList(ModelDecoration) {
+        if (self._injectedTextDecorationsTree.root == @import("intervalTree.zig").SENTINEL) {
+            return ArrayList(ModelDecoration).init(self.allocator);
+        }
         const versionId = host.getVersionId();
         var searchResult = try self._injectedTextDecorationsTree.search(filterOwnerId, false, versionId, false);
         defer searchResult.deinit();
-        var result = try _ensureNodesHaveRanges(host, searchResult);
+        var result = try _ensureNodesHaveRanges(host, self.allocator, searchResult.items);
         var write_index: usize = 0;
         for (result.items) |i| {
             if ((i.options.showIfCollapsed orelse false) or !i.range.isEmpty()) {
@@ -2914,7 +3057,7 @@ pub const DecorationsTrees = struct {
         const versionId = host.getVersionId();
         var searchResult = try self._search(filterOwnerId, false, false, versionId, false);
         defer searchResult.deinit();
-        const result = try _ensureNodesHaveRanges(host, searchResult);
+        var result = try _ensureNodesHaveRanges(host, self.allocator, searchResult.items);
         var write_index: usize = 0;
         for (result.items) |node| {
             if (node.options.lineHeight != null) {
@@ -2922,7 +3065,7 @@ pub const DecorationsTrees = struct {
                 write_index += 1;
             }
         }
-        result.resize(write_index);
+        result.shrinkRetainingCapacity(write_index);
         return result;
     }
 
@@ -2930,58 +3073,37 @@ pub const DecorationsTrees = struct {
         const versionId = host.getVersionId();
         var result = try self._search(filterOwnerId, filterOutValidation, overviewRulerOnly, versionId, onlyMarginDecorations);
         defer result.deinit();
-        return try _ensureNodesHaveRanges(host, result);
+        return try _ensureNodesHaveRanges(host, self.allocator, result.items);
     }
 
     fn _search(self: *DecorationsTrees, filterOwnerId: usize, filterOutValidation: bool, overviewRulerOnly: bool, cachedVersionId: u32, onlyMarginDecorations: bool) !ArrayList(*IntervalNode) {
+        var result = ArrayList(*IntervalNode).init(self.allocator);
+        errdefer result.deinit();
         if (overviewRulerOnly) {
-            return try self._decorationsTree1.search(filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations);
+            try self._decorationsTree1.searchInto(filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, &result);
         } else {
-            const r0 = try self._decorationsTree0.search(filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations);
-            defer r0.deinit();
-            const r1 = try self._decorationsTree1.search(filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations);
-            defer r1.deinit();
-            const r2 = try self._injectedTextDecorationsTree.search(filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations);
-            defer r2.deinit();
-
-            var result = ArrayList(*IntervalNode).init(self.allocator);
-            errdefer result.deinit();
-            try result.appendSlice(r0.items);
-            try result.appendSlice(r1.items);
-            try result.appendSlice(r2.items);
-            return result;
+            try self._decorationsTree0.searchInto(filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, &result);
+            try self._decorationsTree1.searchInto(filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, &result);
+            try self._injectedTextDecorationsTree.searchInto(filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, &result);
         }
+        return result;
     }
 
     pub fn collectNodesFromOwner(self: *DecorationsTrees, ownerId: usize) !ArrayList(*IntervalNode) {
-        const r0 = try self._decorationsTree0.collectNodesFromOwner(ownerId);
-        defer r0.deinit();
-        const r1 = try self._decorationsTree1.collectNodesFromOwner(ownerId);
-        defer r1.deinit();
-        const r2 = try self._injectedTextDecorationsTree.collectNodesFromOwner(ownerId);
-        defer r2.deinit();
-
         var result = ArrayList(*IntervalNode).init(self.allocator);
         errdefer result.deinit();
-        try result.appendSlice(r0.items);
-        try result.appendSlice(r1.items);
-        try result.appendSlice(r2.items);
+        try self._decorationsTree0.collectNodesFromOwnerInto(ownerId, &result);
+        try self._decorationsTree1.collectNodesFromOwnerInto(ownerId, &result);
+        try self._injectedTextDecorationsTree.collectNodesFromOwnerInto(ownerId, &result);
         return result;
     }
 
     pub fn collectNodesPostOrder(self: *DecorationsTrees) !ArrayList(*IntervalNode) {
-        const r0 = try self._decorationsTree0.collectNodesPostOrder();
-        defer r0.deinit();
-        const r1 = try self._decorationsTree1.collectNodesPostOrder();
-        defer r1.deinit();
-        const r2 = try self._injectedTextDecorationsTree.collectNodesPostOrder();
-        defer r2.deinit();
-
         var result = ArrayList(*IntervalNode).init(self.allocator);
         errdefer result.deinit();
-        try result.appendSlice(r0.items);
-        try result.appendSlice(r1.items);
-        try result.appendSlice(r2.items);
+        try self._decorationsTree0.collectNodesPostOrderInto(&result);
+        try self._decorationsTree1.collectNodesPostOrderInto(&result);
+        try self._injectedTextDecorationsTree.collectNodesPostOrderInto(&result);
         return result;
     }
 
@@ -3253,9 +3375,8 @@ pub const DidChangeContentEmitter = struct {
     }
 
     fn cloneRawChangeList(allocator: Allocator, changes: []const ModelRawChange) !ArrayList(ModelRawChange) {
-        var copy = ArrayList(ModelRawChange).init(allocator);
-        errdefer copy.deinit();
-        try copy.appendSlice(changes);
+        var copy = try ArrayList(ModelRawChange).initCapacity(allocator, changes.len);
+        copy.appendSliceAssumeCapacity(changes);
         return copy;
     }
 

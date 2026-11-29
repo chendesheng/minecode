@@ -122,7 +122,9 @@ pub fn toMultilineTokens2(a: std.mem.Allocator, data: []const u32, styling: *Sem
         if (indexed_line != line) {
             if (line_index) |*index| index.deinit(a);
             line_index = null;
-            line_index = try positions.LineIndex.init(a, try model.borrowLineContent(line));
+            const line_text = try model.getLineContent(line);
+            defer line_text.deinit();
+            line_index = try positions.LineIndex.init(a, line_text.items);
             indexed_line = line;
         }
         const byte_start = line_index.?.column(start) - 1;

@@ -111,8 +111,9 @@ pub const MenuController = struct {
             .label = if (deletion) (if (multiple) "Copy deleted lines" else "Copy deleted line") else (if (multiple) "Copy changed lines" else "Copy changed line"),
         });
         if (multiple) {
-            const content = try original.borrowLineContent(line);
-            context.copy_line = try arena.dupe(u8, if (content.len == 0) (if (original.getEOL() == .LF) "\n" else "\r\n") else content);
+            const content = try original.getLineContent(line);
+            defer content.deinit();
+            context.copy_line = try arena.dupe(u8, if (content.items.len == 0) (if (original.getEOL() == .LF) "\n" else "\r\n") else content.items);
             try menu.add("diff.clipboard.copyDeletedLineContent", .{
                 .label = if (deletion) try std.fmt.allocPrint(arena, "Copy deleted line ({d})", .{line}) else try std.fmt.allocPrint(arena, "Copy changed line ({d})", .{line}),
             });

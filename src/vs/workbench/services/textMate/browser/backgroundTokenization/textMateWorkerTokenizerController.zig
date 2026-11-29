@@ -38,7 +38,7 @@ const PendingChange = struct {
             for (changes[0..built]) |*change| change.text.deinit();
         }
         for (event.changes.items, 0..) |change, i| {
-            const text = try allocator.dupe(u8, change.text.items());
+            const text = try allocator.dupe(u8, change.text.items);
             changes[i] = .{
                 .range = change.range,
                 .rangeOffset = change.rangeOffset,
@@ -196,7 +196,7 @@ pub const Controller = struct {
             for (self.pending_changes.items) |*pending| {
                 for (pending.changes) |*change| {
                     for (filtered_blocks) |*block| {
-                        block.applyEdit(change.range, change.text.items()) catch {};
+                        block.applyEdit(change.range, change.text.items) catch {};
                     }
                 }
             }
@@ -299,7 +299,7 @@ pub const Controller = struct {
         const changes = self.allocator.alloc(protocol.Change, event.changes.items.len) catch return;
         var built: usize = 0;
         for (event.changes.items, 0..) |change, i| {
-            const text = self.allocator.dupe(u8, change.text.items()) catch break;
+            const text = self.allocator.dupe(u8, change.text.items) catch break;
             changes[i] = .{ .range = change.range, .text = text };
             built += 1;
         }
