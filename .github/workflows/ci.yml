@@ -269,7 +269,14 @@ jobs:
           & $tar -xzf $archive -C $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Join-Path $env:RUNNER_TEMP 'apache-maven-3.9.11/bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          "MAVEN_OPTS=-Dmaven.repo.local=$(Join-Path $env:RUNNER_TEMP 'gallery-maven-repo')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "MAVEN_OPTS=-Dmaven.repo.local=$(Join-Path $env:RUNNER_TEMP 'gallery-maven-repo') -Daether.connector.http.retryHandler.count=5" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Cache Maven gallery dependencies
+        if: ${{ !cancelled() && steps.gallery_maven_toolchain.outcome == 'success' }}
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/gallery-maven-repo
+          key: gallery-maven-3.9.11-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/vs/workbench/api/browser/extensionHostAdapter.zig') }}
+          restore-keys: gallery-maven-3.9.11-${{ runner.os }}-${{ runner.arch }}-
       - name: Provision checksum-verified Gradle
         if: ${{ !cancelled() && steps.gallery_java_toolchain.outcome == 'success' }}
         id: gallery_gradle_toolchain
@@ -285,6 +292,10 @@ jobs:
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && steps.gallery_python_toolchain.outcome == 'success' && steps.gallery_toolchain.outcome == 'success' && steps.gallery_elm_toolchain.outcome == 'success' && steps.gallery_clangd_toolchain.outcome == 'success' && steps.gallery_gopls_toolchain.outcome == 'success' && steps.gallery_swift_toolchain.outcome == 'success' && steps.gallery_rust_toolchain.outcome == 'success' && steps.gallery_haskell_toolchain.outcome == 'success' && steps.gallery_dotnet_toolchain.outcome == 'success' && steps.gallery_composer_toolchain.outcome == 'success' && steps.gallery_ruby_toolchain.outcome == 'success' && steps.gallery_maven_toolchain.outcome == 'success' && steps.gallery_gradle_toolchain.outcome == 'success' }}
         timeout-minutes: 45
         shell: pwsh
+        env:
+          # The $msCompile problem matcher consumes compiler lines. MSBuild
+          # 9+ otherwise redraws an interactive progress display in a PTY.
+          MSBUILDTERMINALLOGGER: 'off'
         # The Zig maker reuses the environment from an earlier build when
         # its cached configuration is reused. All the freshly provisioned
         # toolchains (PATH, Composer PHAR, etc.) must reach the real tests.

@@ -3092,17 +3092,30 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
             defer inventory.deinit(allocator);
             const extension = inventory.find("esbenp.prettier-vscode") orelse return error.MissingInstalledExtension;
+            // Like the shared gallery fixture, load the installed language
+            // catalog before opening the document. A previous grammar test
+            // can reset its temporary catalog; Prettier registers selectors
+            // based on the host's actual languages.getLanguages() result.
+            var declarative_inventory = try gallery_scanner.scanAllExtensions(allocator, io, "zig-out/share/minecode/extensions", location);
+            defer declarative_inventory.deinit(allocator);
+            var catalog = try declarative_registry.scanDescriptions(allocator, io, declarative_inventory.all);
+            defer catalog.deinit();
+            const tokenizer = @import("../../../editor/common/model/tokens/textMateTokenizer.zig");
+            tokenizer.setGrammarCatalog(catalog.grammars);
+            defer tokenizer.setGrammarCatalog(&.{});
             try tmp.dir.writeFile(io, .{ .sub_path = "workspace/example.js", .data = "const  obj={a:1,b:'é'}\n" });
             const file = try tmp.dir.realPathFileAlloc(io, "workspace/example.js", allocator);
             defer allocator.free(file);
             const window = try TestWindow.init(allocator, io, &.{}, 100, 30);
             defer window.deinit();
             const workbench = window.workbench;
+            workbench.setDeclarativeExtensions(&catalog);
             try workbench.setWorkspaceFolders(&.{workspace});
             try workbench.openPath(file);
             try workbench.enableLanguageFeatures();
             const editor = workbench.activeTab().?.editor;
             const model = editor.model;
+            try std.testing.expectEqualStrings("javascript", model.getLanguageId());
             const features = workbench.language_features.?;
             const ProviderEvent = struct {
                 registered: bool = false,
@@ -3118,7 +3131,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const activation_deadline = time_compat.milliTimestamp(io) + 30_000;
             // Registration can precede the completion of the extension's
             // asynchronous activation and initialization on slower runners.
-            while ((!registered.registered or !host.activation_times.contains("esbenp.prettier-vscode")) and time_compat.milliTimestamp(io) < activation_deadline) {
+            while ((!registered.registered or !host.activation_times.contains("esbenp.prettier-vscode") or !features.document_formatting_edit_provider.has(model)) and time_compat.milliTimestamp(io) < activation_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
@@ -3537,7 +3550,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Gallery workflow: Python selects a real venv, runs a file and executes pytest" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryWorkflowWithPaths("ms-python.python", "test_probe.py", "import pathlib\nimport sys\n\ndef test_pass():\n    assert 1 == 1\n\ndef test_fail():\n    assert 1 == 2\n\nif __name__ == '__main__':\n    pathlib.Path(__file__).with_name('gallery-python-run.txt').write_text(sys.prefix)\n", null, "{\"python.defaultInterpreterPath\":\"${workspaceFolder}/.venv\",\"python.testing.unittestEnabled\":false,\"python.testing.pytestEnabled\":true,\"python.useEnvironmentsExtension\":true}", .{ .enabled_extensions = &.{ "ms-python.python", "ms-python.vscode-python-envs" } }, &.{}, verifyPythonPytest, &.{}, preparePythonPytestWorkspace);
+            try verifyGalleryWorkflowWithPaths("ms-python.python", "test_probe.py", "import pathlib\nimport sys\n\ndef test_pass():\n    assert 1 == 1\n\ndef test_fail():\n    assert 1 == 2\n\nif __name__ == '__main__':\n    pathlib.Path(__file__).with_name('gallery-python-run.txt').write_text(sys.prefix)\n", null, "{\"python.defaultInterpreterPath\":\"${workspaceFolder}/.venv\",\"python.testing.unittestEnabled\":false,\"python.testing.pytestEnabled\":true,\"python.useEnvironmentsExtension\":true}", .{ .enabled_extensions = &.{ "ms-python.python", "ms-python.vscode-python-envs" } }, &.{
+                // Interpreter selection persists workspace settings. Creating
+                // the settings file during pytest caused the extension to
+                // rediscover and replace the very IDs being reported by the
+                // running process, leaving real results marked skipped. Use
+                // an existing settings file and the explicit Refresh action.
+                .{ .path = ".vscode/settings.json", .contents = "{\"python.testing.autoTestDiscoverOnSaveEnabled\":false}\n" },
+            }, verifyPythonPytest, &.{}, preparePythonPytestWorkspace);
         }
 
         test "Gallery workflow: Gleam language server publishes a real type diagnostic" {
@@ -5071,14 +5091,31 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const io = std.testing.io;
             const picker = wb.quick_access.inputService().pickerRef();
             const TaskResult = struct {
+                workbench: *terminal_window_type,
+                output: std.ArrayList(u8) = .empty,
+                output_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
                 started: bool = false,
                 exit_code: ?i32 = null,
+                fn data(bytes: []const u8, self: *@This()) !void {
+                    try self.output.appendSlice(std.testing.allocator, bytes);
+                }
                 fn changed(event: @import("../../contrib/tasks/common/taskService.zig").TaskEvent, self: *@This()) !void {
-                    if (event.kind == .process_started) self.started = true;
-                    if (event.kind == .process_ended) self.exit_code = event.exit_code;
+                    if (event.kind == .process_started) {
+                        self.started = true;
+                        if (self.workbench.terminal_service) |service| if (service.getInstanceFromId(event.terminal_id)) |terminal| if (terminal.onData) |*output| {
+                            self.output_listener = try output.listenDisposable(self, data);
+                        };
+                    }
+                    if (event.kind == .process_ended) {
+                        self.exit_code = event.exit_code;
+                        if (self.output_listener) |listener| listener.dispose();
+                        self.output_listener = null;
+                    }
                 }
             };
-            var result: TaskResult = .{};
+            var result: TaskResult = .{ .workbench = wb };
+            defer result.output.deinit(std.testing.allocator);
+            defer if (result.output_listener) |listener| listener.dispose();
             const listener = try host.task_service.on_did_state_change.listen(&result, TaskResult.changed);
             defer host.task_service.on_did_state_change.unlisten(listener);
             try wb.commands.execute("workbench.action.tasks.runTask");
@@ -5106,7 +5143,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(io, 10);
             }
             try std.testing.expect(result.started);
-            return result.exit_code orelse error.CSharpBuildTimedOut;
+            const exit_code = result.exit_code orelse return error.CSharpBuildTimedOut;
+            if (exit_code != 0) std.log.warn("C# generated build task output (exit {d}): {s}", .{ exit_code, result.output.items });
+            return exit_code;
         }
 
         test "Gallery workflow: C# extension generates source, switches contexts and restarts Roslyn" {
@@ -5131,8 +5170,28 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         fn verifyCSharpTestCommand(host: *Extensions, wb: *terminal_window_type) !void {
             const a = std.testing.allocator;
+            const io = std.testing.io;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
+            // Hover can succeed on a miscellaneous file before Roslyn has
+            // associated it with its solution. Running xUnit requires the
+            // real project context, so wait for the extension's language
+            // status rather than inferring readiness from hover alone.
+            const project_deadline = time_compat.milliTimestamp(io) + 90_000;
+            var project_ready = false;
+            while (!project_ready and time_compat.milliTimestamp(io) < project_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                const statuses = try host.services.language_status.getLanguageStatus(a, model);
+                defer a.free(statuses);
+                for (statuses) |status| {
+                    if (std.mem.endsWith(u8, status.id, "csharp.projectContextStatus") and std.mem.indexOf(u8, status.label, "ProbeTests") != null) {
+                        project_ready = true;
+                        break;
+                    }
+                }
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(project_ready);
             try expectGalleryHover(wb, try gallerySymbolPosition(model, 6, "Assert"), "Assert");
             var arena = std.heap.ArenaAllocator.init(a);
             defer arena.deinit();
