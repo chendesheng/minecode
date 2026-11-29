@@ -853,7 +853,8 @@ current medians with that file and fails when a measurement regresses:
 - median timing above the baseline by more than 50 %, after a 10 µs absolute
   floor (tiny scenarios are dominated by scheduling noise);
 - requested bytes above the baseline by more than 5 % (the counting allocator
-  is deterministic; a baseline of 0 bytes fails on any new allocation);
+  is deterministic on the recorded host; a baseline of 0 bytes fails on any new
+  allocation);
 - a baseline measurement that is missing from the run (a removed or renamed
   benchmark must update the baseline). Measurements that are new in the run
   are listed but not gated until the baseline is refreshed.
