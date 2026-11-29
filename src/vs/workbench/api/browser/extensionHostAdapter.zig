@@ -5175,6 +5175,44 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, null);
         }
 
+        fn verifyHaskellGb(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            const position = try gallerySymbolPosition(editor.model, 49, "initialRegisters");
+            wb.layoutAll();
+            expectGalleryHover(wb, position, ":: Registers") catch |err| {
+                for (host.services.output_service.channels.items) |channel| {
+                    if (std.ascii.findIgnoreCase(channel.descriptor.id, "haskell.haskell") == null) continue;
+                    channel.model.update(.Append, null) catch continue;
+                    const output = channel.model.content;
+                    if (output.len > 0) std.log.warn("Haskell output: {s}", .{output[output.len -| 8192..]});
+                }
+                return err;
+            };
+            try expectGalleryCompletion(wb, Position.init(position.lineNumber, position.column + 10), "initialRegisters");
+            try expectGalleryDefinition(wb, position, "/src/Registers.hs");
+            try wb.openPath(editor.path);
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            var command: ExtensionCommandProbe = .{ .allocator = arena.allocator() };
+            const restart_request = try command.start(host, wb, "haskell.commands.restartServer");
+            defer if (!command.done) host.host.rpc.cancel(restart_request);
+            try command.wait(wb, 90_000);
+            // Allow the real restart to unregister and publish fresh providers.
+            const deadline = time_compat.milliTimestamp(io) + 1000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try expectGalleryHover(wb, position, ":: Registers");
+        }
+
+        test "Haskell local workspace: gb completion, navigation and server restart" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const path = std.c.getenv("MINECODE_GB_WORKSPACE") orelse return error.SkipZigTest;
+            try verifyGalleryWorkflowInWorkspace("haskell.haskell", "src/CPU.hs", "", null, "{\"haskell.manageHLS\":\"PATH\",\"haskell.serverExecutablePath\":\"haskell-language-server-wrapper\"}", .{}, &.{}, verifyHaskellGb, &.{}, null, std.mem.span(path));
+        }
+
         test "Gallery workflow: Rust Analyzer reports a real Cargo type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifyGalleryWorkflow("rust-lang.rust-analyzer", "src/lib.rs", "pub fn answer() -> i32 { \"bad\" }\n", "expected i32", "{}", .{}, &.{
@@ -5214,6 +5252,55 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, verifySwiftPackageTasks);
         }
 
+        // Ask the registered extension provider at an existing prefix without
+        // modifying the source of real local workspaces.
+        fn expectGalleryCompletion(wb: *terminal_window_type, position: Position, expected: []const u8) !void {
+            const io = std.testing.io;
+            const editor = wb.activeTab().?.editor;
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const CompletionProbe = struct {
+                expected: []const u8,
+                complete: bool = false,
+                found: bool = false,
+                fn ready(context: *anyopaque, _: *anyopaque, result: anyerror!@import("../../../editor/common/languages/completion.zig").CompletionList) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.complete = true;
+                    if (result) |list| {
+                        for (list.items) |item| {
+                            if (std.mem.startsWith(u8, item.label, self.expected)) self.found = true;
+                        }
+                    } else |_| {}
+                }
+            };
+            var probe: CompletionProbe = .{ .expected = expected };
+            // Native word/snippet providers can match before the extension
+            // language client has registered its deferred provider.
+            const registration_deadline = time_compat.milliTimestamp(io) + 60_000;
+            const registry = &wb.language_features.?.completion_provider;
+            var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
+            while (time_compat.milliTimestamp(io) < registration_deadline) {
+                const providers = try registry.ordered(std.testing.allocator, editor.model, false);
+                defer std.testing.allocator.free(providers);
+                for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
+                    pending = try request(provider.context, arena.allocator(), editor.model, position, .{}, .None);
+                    if (pending != null) break;
+                };
+                if (pending != null) break;
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const request = pending orelse return error.GalleryCompletionMissing;
+            defer request.cancel(request.context);
+            request.on_complete(request.context, &probe, CompletionProbe.ready);
+            const completion_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (!probe.complete and time_compat.milliTimestamp(io) < completion_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(probe.complete and probe.found);
+        }
+
         fn verifyAgentConsoleMobile(host: *Extensions, wb: *terminal_window_type) !void {
             const a = std.testing.allocator;
             const io = std.testing.io;
@@ -5229,39 +5316,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
                 return err;
             };
-            // Request completion at the existing member prefix without
-            // modifying the user's source file.
             var arena = std.heap.ArenaAllocator.init(a);
             defer arena.deinit();
-            const CompletionProbe = struct {
-                complete: bool = false,
-                found: bool = false,
-                fn ready(context: *anyopaque, _: *anyopaque, result: anyerror!@import("../../../editor/common/languages/completion.zig").CompletionList) void {
-                    const self: *@This() = @ptrCast(@alignCast(context));
-                    self.complete = true;
-                    if (result) |list| {
-                        for (list.items) |item| {
-                            if (std.mem.startsWith(u8, item.label, "asInt")) self.found = true;
-                        }
-                    } else |_| {}
-                }
-            };
-            var probe: CompletionProbe = .{};
-            const providers = try wb.language_features.?.completion_provider.ordered(arena.allocator(), editor.model, false);
-            var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
-            for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
-                pending = try request(provider.context, arena.allocator(), editor.model, Position.init(position.lineNumber, position.column + 2), .{}, .None);
-                if (pending != null) break;
-            };
-            const request = pending orelse return error.SwiftCompletionMissing;
-            defer request.cancel(request.context);
-            request.on_complete(request.context, &probe, CompletionProbe.ready);
-            const completion_deadline = time_compat.milliTimestamp(io) + 30_000;
-            while (!probe.complete and time_compat.milliTimestamp(io) < completion_deadline) {
-                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                time_compat.sleepMillis(io, 10);
-            }
-            try std.testing.expect(probe.complete and probe.found);
+            try expectGalleryCompletion(wb, Position.init(position.lineNumber, position.column + 2), "asInt");
             const deadline = time_compat.milliTimestamp(io) + 90_000;
             var navigated = false;
             while (time_compat.milliTimestamp(io) < deadline) {
