@@ -3116,11 +3116,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = extension.location }}, profile, "host/dist");
             defer host.deinit();
             const activation_deadline = time_compat.milliTimestamp(io) + 30_000;
-            while (!registered.registered and time_compat.milliTimestamp(io) < activation_deadline) {
+            // Registration can precede the completion of the extension's
+            // asynchronous activation and initialization on slower runners.
+            while ((!registered.registered or !host.activation_times.contains("esbenp.prettier-vscode")) and time_compat.milliTimestamp(io) < activation_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
             }
             try std.testing.expect(registered.registered);
+            try std.testing.expect(host.activation_times.contains("esbenp.prettier-vscode"));
             try std.testing.expect(features.document_formatting_edit_provider.has(model));
 
             const ContentEvent = struct {
@@ -3133,7 +3136,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const content_listener = try model.onDidChangeContentWithContextId(&content, ContentEvent.onChanged);
             defer model.removeDidChangeContentListener(content_listener);
             try editor.formatDocument();
-            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            const deadline = time_compat.milliTimestamp(io) + 30_000;
             while (!content.changed and time_compat.milliTimestamp(io) < deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
@@ -3315,11 +3318,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         fn verifyPythonTests(host: *Extensions, wb: *terminal_window_type) !void {
-            try verifyPythonTestRun(host, wb);
+            try verifyPythonTestRun(host, wb, false);
             try verifyPythonEnvironmentViews(host, wb);
         }
 
-        fn verifyPythonTestRun(host: *Extensions, wb: *terminal_window_type) !void {
+        fn verifyPythonTestRun(host: *Extensions, wb: *terminal_window_type, select_module: bool) !void {
             const io = std.testing.io;
             const service = &wb.testing_service;
             const discovery_deadline = time_compat.milliTimestamp(io) + 45_000;
@@ -3358,7 +3361,27 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(opened);
             try std.testing.expect(pass_id != null and fail_id != null);
             try std.testing.expect(service.profiles.profiles.items.len > 0);
-            try wb.commands.execute("testing.runAll");
+            if (select_module) {
+                // pytest's project adapter can replace its root during the
+                // interpreter change. Run the discovered module through the
+                // real Test Explorer action rather than requesting the
+                // synthetic controller root. The unittest fixture separately
+                // exercises Run All, and both require real pass/fail states.
+                const parent = @import("../../contrib/testing/common/testId.zig").parent(pass_id.?) orelse return error.MissingPythonTestModule;
+                try std.testing.expectEqualStrings(parent, @import("../../contrib/testing/common/testId.zig").parent(fail_id.?) orelse return error.MissingPythonTestModule);
+                const view = wb.testing_contribution.view;
+                const node = view.projection.nodes.get(parent) orelse return error.MissingPythonTestModule;
+                var ancestor = @import("../../contrib/testing/common/testId.zig").parent(parent);
+                while (ancestor) |id| : (ancestor = @import("../../contrib/testing/common/testId.zig").parent(id)) {
+                    const branch = view.projection.nodes.get(id) orelse return error.MissingPythonTestModule;
+                    _ = try view.tree.setCollapsed(branch, false, false);
+                }
+                view.tree.view.setSelectionNode(try view.tree.model.getNode(node));
+                try std.testing.expectEqual(node, view.tree.view.selectedElement().?);
+                try wb.commands.execute("testing.runSelected");
+            } else {
+                try wb.commands.execute("testing.runAll");
+            }
             const run_deadline = time_compat.milliTimestamp(io) + 45_000;
             while (time_compat.milliTimestamp(io) < run_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -3509,7 +3532,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const prefix = try std.Io.Dir.cwd().readFileAlloc(io, output_path, a, .limited(4096));
             defer a.free(prefix);
             try std.testing.expect(std.mem.endsWith(u8, prefix, ".venv"));
-            try verifyPythonTestRun(host, wb);
+            try verifyPythonTestRun(host, wb, true);
         }
 
         test "Gallery workflow: Python selects a real venv, runs a file and executes pytest" {
@@ -4606,8 +4629,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }, null, &.{typescript}, null);
         }
 
+        fn writeCSharpSolution(io: Io, workspace: []const u8, name: []const u8) !void {
+            var dir = try std.Io.Dir.cwd().openDir(io, workspace, .{});
+            defer dir.close(io);
+            // Keep the traditional solution format independent of the SDK's
+            // installed `dotnet new` template versions and default format.
+            // The real `dotnet sln add` command populates the projects.
+            try dir.writeFile(io, .{ .sub_path = name, .data = "Microsoft Visual Studio Solution File, Format Version 12.00\n# Visual Studio Version 17\nGlobal\nEndGlobal\n" });
+        }
+
         fn prepareCSharpWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
-            try runGalleryTool(a, io, workspace, &.{ "dotnet", "new", "sln", "--name", "Probe", "--format", "sln" });
+            try writeCSharpSolution(io, workspace, "Probe.sln");
             try runGalleryTool(a, io, workspace, &.{ "dotnet", "sln", "Probe.sln", "add", "App/Probe.csproj", "Library/Library.csproj" });
             try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "Probe.sln", "--ignore-failed-sources" });
         }
@@ -4826,7 +4858,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(std.mem.startsWith(u8, try model.borrowLineContent(3), "    public static int"));
             try editor.setCursorPosition(try gallerySymbolPosition(model, 6, "Concat"));
             try std.testing.expect(runLspCommand(wb.extensionHostServices(), "editor.action.revealDefinition"));
-            try waitNavigation(wb);
+            // Roslyn can generate metadata source on the first request. The
+            // actual edit/navigation assertions below still have to pass.
+            try waitNavigationFor(wb, 30_000);
             const metadata_deadline = time_compat.milliTimestamp(io) + 15_000;
             while (wb.activeTab().?.editor.model == model and time_compat.milliTimestamp(io) < metadata_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -5087,7 +5121,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         fn prepareCSharpTestWorkspace(a: Allocator, io: Io, workspace: []const u8) !void {
-            try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "--ignore-failed-sources" });
+            // Roslyn can classify a loose .cs file as Miscellaneous Files
+            // before its project is loaded. Give the extension the same
+            // explicit solution entry point used by the language fixtures.
+            try writeCSharpSolution(io, workspace, "ProbeTests.sln");
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "sln", "ProbeTests.sln", "add", "ProbeTests.csproj" });
+            try runGalleryTool(a, io, workspace, &.{ "dotnet", "restore", "ProbeTests.sln", "--ignore-failed-sources" });
         }
 
         fn verifyCSharpTestCommand(host: *Extensions, wb: *terminal_window_type) !void {
@@ -5627,7 +5666,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         fn waitNavigation(workbench: *terminal_window_type) !void {
-            const deadline = time_compat.milliTimestamp(std.testing.io) + 5_000;
+            return waitNavigationFor(workbench, 5_000);
+        }
+
+        fn waitNavigationFor(workbench: *terminal_window_type, timeout_ms: i64) !void {
+            const deadline = time_compat.milliTimestamp(std.testing.io) + timeout_ms;
             while (workbench.symbol_navigation.pending_navigation != null and time_compat.milliTimestamp(std.testing.io) < deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 1);

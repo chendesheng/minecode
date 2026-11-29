@@ -240,6 +240,13 @@ jobs:
         with:
           ruby-version: '3.4.7'
           bundler: '2.7.2'
+      - name: Configure the active macOS SDK for native Ruby gems
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.gallery_ruby_toolchain.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $sdk = (xcrun --sdk macosx --show-sdk-path).Trim()
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $sdk -PathType Container)) { throw 'Active macOS SDK not found' }
+          "SDKROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Provision pinned JDK for Java build integrations
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
         id: gallery_java_toolchain
