@@ -308,7 +308,7 @@ jobs:
   cassette-conformance:
     name: Helix cassette conformance
     runs-on: ubuntu-latest
-    # The Helix lane replays all 207 recorded cassettes and asserts every
+    # The Helix lane replays all 210 recorded cassettes and asserts every
     # recorded field (text, mode, selection count, selections, cursors and
     # viewport scroll).
     # It is expected to stay green, so this job gates the main CI.
@@ -327,7 +327,7 @@ jobs:
   vim-cassette-conformance:
     name: Vim cassette conformance
     runs-on: ubuntu-latest
-    # The Vim lane replays all 343 recorded cassettes and asserts every
+    # The Vim lane replays all 346 recorded cassettes and asserts every
     # recorded field (text, mode, cursor and viewport scroll). It is expected
     # to stay green, so this job gates the main CI.
     steps:

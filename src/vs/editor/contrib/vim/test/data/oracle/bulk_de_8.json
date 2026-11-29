@@ -1,15 +1,20 @@
 {
-  "schema": 1,
+  "schema": 2,
   "engine": "vim",
   "reference": "neovim",
   "reference_version": "NVIM v0.10.4",
   "case": "bulk_de_8",
   "width": 60,
   "seed": {
-    "text": "quick brown fox\n",
-    "cursor": [
-      1,
-      7
+    "active": 0,
+    "buffers": [
+      {
+        "text": "quick brown fox\n",
+        "cursor": [
+          1,
+          7
+        ]
+      }
     ]
   },
   "keys": [
@@ -18,17 +23,23 @@
   ],
   "states": [
     {
-      "text": "quick  fox\n",
-      "cursor": [
-        1,
-        7
-      ],
-      "mode": "normal",
-      "scroll": {
-        "top_line": 1,
-        "left": 0
-      }
+      "active": 0,
+      "buffers": [
+        {
+          "text": "quick  fox\n",
+          "cursor": [
+            1,
+            7
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
     }
   ],
-  "height": 12
+  "height": 12,
+  "kind": "editor"
 }

@@ -229,7 +229,7 @@ Run the focused suites with:
 
 ```sh
 zig build test-helix          # native engine unit tests
-zig build test-oracle-helix   # strict reference cassettes (207/207)
+zig build test-oracle-helix   # strict reference cassettes (210/210)
 ```
 
 ## Reference cassettes
@@ -266,13 +266,14 @@ The corpus covers the reference's bracket/quote/word text objects, surround
 add/delete/replace, multiple cursors, and scrolling (`Ctrl-d`/`Ctrl-u`,
 `Ctrl-f`/`Ctrl-b`, view-only `z` scrolling, alignment and seed reveals).
 
-Three additional `windows/` cases cover vertical splits and buffer switching
-(`C-w v`, `g n`). They replay through the terminal workbench
-with the Helix extension active as part of the full `zig build test` suite and the focused
+Three additional workbench cases cover vertical splits and buffer switching
+(`C-w v`, `g n`). They use the same buffer-array schema with
+`kind: "workbench"` and replay through the terminal workbench with the Helix
+extension active as part of the full `zig build test` suite and the focused
 `zig build test-window-cassettes` lane.
 
-The Helix lane is green (207/207) and is gated in CI by the
-`cassette-conformance` job; the Vim lane is also green (343/343) and gated by
+The Helix lane is green (210/210) and is gated in CI by the
+`cassette-conformance` job; the Vim lane is also green (346/346) and gated by
 `vim-cassette-conformance`. No cases or assertions are excluded from either
 lane. See
 [scripts/oracle/README.md](../scripts/oracle/README.md) for the

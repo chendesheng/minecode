@@ -33,7 +33,7 @@ diff --git a/helix-term/tests/test/record.rs b/helix-term/tests/test/record.rs
 new file mode 100644
 --- /dev/null
 +++ b/helix-term/tests/test/record.rs
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,394 @@
 +// CI-only cassette recorder for the minecode Helix oracle.
 +//
 +// This file is added by scripts/oracle/helix/record.patch and is never part of
@@ -186,7 +186,7 @@ new file mode 100644
 +fn write_state(app: &Application, case: &Value, out_path: &Path) {
 +    let mut recorded = case.clone();
 +    recorded["reference_version"] = json!("helix 25.07.1");
-+    recorded["states"] = json!([state_of(app)]);
++    recorded["states"] = json!([{ "active": 0, "buffers": [state_of(app)] }]);
 +    let bytes = serde_json::to_string_pretty(&recorded).expect("serialize cassette");
 +    fs::write(out_path, bytes + "\n").expect("write cassette");
 +}
@@ -238,10 +238,15 @@ new file mode 100644
 +        .position(|(_, focused)| *focused)
 +        .unwrap_or(0);
 +
++    let active_index = buffers
++        .iter()
++        .position(|buffer| buffer["name"].as_str() == Some(active_file.as_str()))
++        .unwrap_or(0);
++    if let Some(buffer) = buffers.get_mut(active_index) {
++        buffer["cursor"] = position_of(text, cursor);
++    }
 +    json!({
-+        "active_file": active_file,
-+        "active_text": text.to_string(),
-+        "active_cursor": position_of(text, cursor),
++        "active": active_index,
 +        "buffers": buffers,
 +        "windows": views.len(),
 +        "active_window": active_window,
@@ -258,14 +263,9 @@ new file mode 100644
 +}
 +
 +async fn record_window_cassettes(input_dir: &Path, output_dir: &Path) -> Result<()> {
-+    let windows_dir = input_dir.join("windows");
-+    if !windows_dir.is_dir() {
-+        return Ok(());
-+    }
-+    let output_windows = output_dir.join("windows");
-+    fs::create_dir_all(&output_windows)?;
++    fs::create_dir_all(output_dir)?;
 +
-+    let mut paths: Vec<_> = fs::read_dir(&windows_dir)?
++    let mut paths: Vec<_> = fs::read_dir(input_dir)?
 +        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
 +        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
 +        .collect();
@@ -273,6 +273,9 @@ new file mode 100644
 +
 +    for path in paths {
 +        let mut case: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
++        if case["kind"].as_str().unwrap_or("editor") != "workbench" {
++            continue;
++        }
 +        let case_name = case["case"].as_str().context("window cassette is missing 'case'")?.to_owned();
 +        let width = case["width"].as_u64().unwrap_or(80) as u16;
 +        let height = case["height"].as_u64().unwrap_or(24) as u16;
@@ -327,7 +330,7 @@ new file mode 100644
 +        set_seed_cursor(&mut app, line, column)?;
 +        app.set_test_terminal_size(width, height.saturating_add(2));
 +        app.editor.resize(Rect::new(0, 0, width, height.saturating_add(1)));
-+        let out_path = output_windows.join(path.file_name().context("cassette has no filename")?);
++        let out_path = output_dir.join(path.file_name().context("cassette has no filename")?);
 +        let quit = "<esc>:qa!<ret>";
 +        test_key_sequences(
 +            &mut app,
@@ -367,15 +370,21 @@ new file mode 100644
 +
 +    for path in paths {
 +        let mut case: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
++        if case["kind"].as_str().unwrap_or("editor") == "workbench" {
++            continue;
++        }
 +        let case_name = case["case"].as_str().context("cassette is missing 'case'")?.to_owned();
 +        let width = case["width"].as_u64().unwrap_or(60) as u16;
 +        let height = case["height"].as_u64().unwrap_or(12) as u16;
 +        case["height"] = json!(height);
-+        let text = case["seed"]["text"].as_str().context("cassette is missing seed.text")?;
-+        let cursor = case["seed"]["cursor"].as_array().context("cassette is missing seed.cursor")?;
++        let seed_buffers = case["seed"]["buffers"].as_array().context("cassette is missing seed.buffers")?;
++        let active = case["seed"]["active"].as_u64().unwrap_or(0) as usize;
++        let seed = seed_buffers.get(active).context("seed.active is past the buffer list")?;
++        let text = seed["text"].as_str().context("cassette seed buffer is missing text")?;
++        let cursor = seed["cursor"].as_array().context("cassette seed buffer is missing cursor")?;
 +        let line = cursor.first().and_then(Value::as_u64).context("invalid seed.cursor line")? as usize;
 +        let column = cursor.get(1).and_then(Value::as_u64).context("invalid seed.cursor column")? as usize;
-+        let cursors: Vec<(usize, usize)> = if let Some(values) = case["seed"]["cursors"].as_array() {
++        let cursors: Vec<(usize, usize)> = if let Some(values) = seed["cursors"].as_array() {
 +            values
 +                .iter()
 +                .map(|value| {

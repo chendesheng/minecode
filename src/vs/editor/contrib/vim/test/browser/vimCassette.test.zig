@@ -26,6 +26,7 @@ test "Vim cassette: reference corpus" {
             return err;
         };
         const case = item.case;
+        if (case.kind != .editor) continue;
         if (!std.mem.eql(u8, case.engine, "vim")) {
             std.debug.print("cassette {s}: expected engine \"vim\", found \"{s}\"\n", .{ item.name, case.engine });
             return error.InvalidCassette;
@@ -62,29 +63,39 @@ fn runCase(case: oracle.Case) !void {
     // whole key list as one `:normal!` batch. The seed change therefore stays
     // in the same undo block as the replayed commands, and the batch stops at
     // the first failed motion (`j`/`k` past the buffer edge).
+    const seed = case.seed.buffers[case.seed.active];
     const harness = try Harness.initWithSize(std.testing.allocator, "", case.width, case.height);
     defer harness.deinit();
 
     harness.editor.beginUndoGroup();
-    try harness.editor.replaceRange(harness.editor.model.getFullModelRange(), case.seed.text);
-    try harness.editor.setCursorPosition(Position.init(case.seed.cursor[0], case.seed.cursor[1]));
+    try harness.editor.replaceRange(harness.editor.model.getFullModelRange(), seed.text);
+    try harness.editor.setCursorPosition(Position.init(seed.cursor[0], seed.cursor[1]));
 
     for (case.keys) |token| {
         const event = oracle.keyEvent(token) catch |err| {
-            printContext(case, null, "invalid key token");
+            printContext(case, "invalid key token");
             return err;
         };
         harness.sendEvent(event) catch |err| {
-            printContext(case, null, "key handling failed");
+            printContext(case, "key handling failed");
             return err;
         };
         if (harness.engine.motion_failed) break;
     }
 
-    const state = case.states[case.states.len - 1];
-    const expected_mode = vimMode(state.mode) catch {
-        printContext(case, null, "unsupported recorded mode");
+    const snapshot = case.states[case.states.len - 1];
+    const state = snapshot.buffers[snapshot.active];
+    const mode_text = state.mode orelse {
+        printContext(case, "missing recorded mode");
         return error.UnsupportedCassetteMode;
+    };
+    const expected_mode = vimMode(mode_text) catch {
+        printContext(case, "unsupported recorded mode");
+        return error.UnsupportedCassetteMode;
+    };
+    const expected_cursor = state.cursor orelse {
+        printContext(case, "missing recorded cursor");
+        return error.MissingCursor;
     };
 
     const actual_text = try harness.value();
@@ -98,8 +109,8 @@ fn runCase(case: oracle.Case) !void {
     };
 
     if (!std.mem.eql(u8, actual_text, state.text) or
-        actual_cursor.lineNumber != state.cursor[0] or
-        actual_cursor.column != state.cursor[1] or
+        actual_cursor.lineNumber != expected_cursor[0] or
+        actual_cursor.column != expected_cursor[1] or
         actual_mode != expected_mode or
         actual_scroll.top_line != expected_scroll.top_line or
         actual_scroll.left != expected_scroll.left)
@@ -115,11 +126,11 @@ fn runCase(case: oracle.Case) !void {
         , .{
             case.case,
             case.reference_version,
-            case.seed.text,
+            seed.text,
             state.text,
-            state.cursor[0],
-            state.cursor[1],
-            state.mode,
+            expected_cursor[0],
+            expected_cursor[1],
+            mode_text,
             expected_scroll.top_line,
             expected_scroll.left,
             actual_text,
@@ -143,15 +154,12 @@ fn vimMode(name: []const u8) !Mode {
     return error.UnsupportedCassetteMode;
 }
 
-fn printContext(case: oracle.Case, state: ?oracle.State, message: []const u8) void {
+fn printContext(case: oracle.Case, message: []const u8) void {
     std.debug.print(
-        "Vim cassette {s}: {s} (reference {s}, seed {s})\n",
-        .{ case.case, message, case.reference_version, case.seed.text },
+        "Vim cassette {s}: {s} (reference {s})\n",
+        .{ case.case, message, case.reference_version },
     );
     std.debug.print("  keys:", .{});
     for (case.keys) |token| std.debug.print(" {s}", .{token});
     std.debug.print("\n", .{});
-    if (state) |s| {
-        std.debug.print("  recorded state: text={s} cursor={d}:{d}\n", .{ s.text, s.cursor[0], s.cursor[1] });
-    }
 }

@@ -163,12 +163,13 @@ via `zig build test-oracle` (both lanes) or `zig build test-oracle-vim` (this
 lane only).
 
 The corpus covers ASCII documents, one seeded cursor, and final normal, insert
-and replace modes; the 343 cases are green and gate CI. Every cassette also
+and replace modes; the 346 cases are green and gate CI. Every cassette also
 records `height` and the viewport `scroll.top_line`/`scroll.left` (captured
 from `winsaveview()` after a redraw), and the replay asserts them. Three
-additional `windows/` cases cover vertical splits and buffer switching
-(`:vsp`, `C-w` navigation, `:bn`); they replay through the terminal workbench
-with the Vim extension active as part of the full `zig build test` suite and the focused
+additional workbench cases cover vertical splits and buffer switching
+(`:vsp`, `C-w` navigation, `:bn`); they use the same buffer-array schema with
+`kind: "workbench"` and replay through the terminal workbench with the Vim
+extension active as part of the full `zig build test` suite and the focused
 `zig build test-window-cassettes` lane.
 Visual
 selections are not a recorded final mode, and register contents are checked

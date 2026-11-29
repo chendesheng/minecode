@@ -8,47 +8,58 @@
     "x",
     "d"
   ],
+  "kind": "editor",
   "reference": "helix",
   "reference_version": "helix 25.07.1",
-  "schema": 1,
+  "schema": 2,
   "seed": {
-    "cursor": [
-      1,
-      1
-    ],
-    "text": "one\ntwo\nthree\n"
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "one\ntwo\nthree\n"
+      }
+    ]
   },
   "states": [
     {
-      "cursor": [
-        3,
-        1
-      ],
-      "cursors": [
-        [
-          3,
-          1
-        ]
-      ],
-      "mode": "normal",
-      "scroll": {
-        "left": 0,
-        "top_line": 1
-      },
-      "selection_count": 1,
-      "selections": [
+      "active": 0,
+      "buffers": [
         {
-          "anchor": [
+          "cursor": [
             3,
             1
           ],
-          "head": [
-            3,
-            1
-          ]
+          "cursors": [
+            [
+              3,
+              1
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                3,
+                1
+              ],
+              "head": [
+                3,
+                1
+              ]
+            }
+          ],
+          "text": "one\ntwo\n"
         }
-      ],
-      "text": "one\ntwo\n"
+      ]
     }
   ],
   "width": 60
