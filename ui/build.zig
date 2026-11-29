@@ -6,6 +6,8 @@ pub fn build(b: *std.Build) void {
 
     const ui = b.addModule("ui", .{
         .root_source_file = b.path("src/ui.zig"),
+        // Window fibers use libc's mprotect for the guarded stack on POSIX.
+        .link_libc = true,
         .target = target,
         .optimize = optimize,
     });
