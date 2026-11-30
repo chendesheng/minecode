@@ -45,11 +45,24 @@ browser at the edge. It is a native app, not a web wrapper.
 
 ## Quick start
 
-**Prebuilt binaries.** Tagged releases ship Linux (x86_64 and aarch64 musl),
-macOS (Apple Silicon) and Windows (x86_64) archives. Download one from
-[Releases](https://github.com/chendesheng/minecode/releases), extract it and run
-`bin/minecode <folder>`. Keep the sibling `bin/`, `share/` and `lib/`
-directories together; see [docs/usage.md](docs/usage.md#install-layout).
+**macOS and Linux.** On Apple Silicon Macs, x86_64 Linux, or ARM64 Linux
+(using the musl build), install or update to the latest release with:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/chendesheng/minecode/main/scripts/install.sh | sh
+```
+
+The installer verifies the archive’s SHA-256 checksum, extracts the release
+under `~/.local/opt/minecode/`, and links `~/.local/bin/minecode` to the
+executable. Run `~/.local/bin/minecode .` to open the current folder. To run
+`minecode .` from any directory, add `export PATH="$HOME/.local/bin:$PATH"`
+to your shell profile.
+
+**Windows (x86_64).** Download the Windows ZIP from
+[Releases](https://github.com/chendesheng/minecode/releases), extract the
+whole archive, and run `.\bin\minecode.exe .` from the extracted folder.
+Keep the sibling `bin/`, `share/` and `lib/` directories together.
+See [install layout](docs/usage.md#install-layout).
 
 **From source.** Requires Zig 0.17 or newer; Oniguruma is built from its pinned submodule.
 
