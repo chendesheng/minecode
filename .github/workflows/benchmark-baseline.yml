@@ -36,8 +36,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      - name: Initialize libwcwidth submodule
-        run: git submodule update --init --depth 1 ui/third_party/libwcwidth
+      - name: Initialize native UI submodules
+        run: git submodule update --init --depth 1 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1

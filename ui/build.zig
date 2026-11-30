@@ -1,4 +1,5 @@
 const std = @import("std");
+const magickwand = @import("native/magickwand.zig");
 
 /// Shared by the editor and standalone UI builds, including their tests.
 pub fn windowTarget(b: *std.Build) std.Build.ResolvedTarget {
@@ -24,8 +25,8 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    const zigimg = b.dependency("zigimg", .{ .target = target, .optimize = optimize });
-    ui.addImport("zigimg", zigimg.module("zigimg"));
+    const magickwand_binding = magickwand.addBinding(b, target, optimize);
+    ui.addImport("magickwand", magickwand_binding);
     const libwcwidth = wcwidthLibrary(b, target, optimize);
     const libwcwidth_c = wcwidthModule(b, target, optimize, libwcwidth);
     ui.addImport("libwcwidth", libwcwidth_c);
@@ -37,6 +38,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     test_module.addImport("ui", ui);
+    test_module.addImport("magickwand", magickwand_binding);
     test_module.addAnonymousImport("bench_harness", .{ .root_source_file = b.path("bench/harness.zig") });
     test_module.addAnonymousImport("bench_baseline", .{ .root_source_file = b.path("bench/baseline.zig") });
     const tests = b.addTest(.{ .root_module = test_module });
@@ -44,6 +46,13 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run the ui library tests");
     test_step.dependOn(&run_tests.step);
+
+    // Cross-target validation cannot execute the test binary. This step builds
+    // the tests, benchmarks, examples and gallery so every native dependency is
+    // compiled and linked for the requested target.
+    const check_step = b.step("check", "Compile tests and examples without running them");
+    check_step.dependOn(&tests.step);
+    b.step("check-magickwand", "Compile the native image path without running it").dependOn(&tests.step);
 
     const fiber_tests = b.addTest(.{
         .root_module = test_module,
@@ -84,6 +93,7 @@ pub fn build(b: *std.Build) void {
     bench_step.dependOn(&run_bench.step);
     // Compile the benchmark as part of `test` so it cannot rot; do not run it.
     test_step.dependOn(&bench_exe.step);
+    check_step.dependOn(&bench_exe.step);
 
     const example_url = b.option(
         []const u8,
@@ -146,6 +156,7 @@ pub fn build(b: *std.Build) void {
 
         // Compile the examples as part of `test` so they cannot rot.
         test_step.dependOn(&exe.step);
+        check_step.dependOn(&exe.step);
     }
 
     // `zig build examples` opens the fullscreen gallery; the individual
@@ -162,6 +173,7 @@ pub fn build(b: *std.Build) void {
     const run_gallery = b.addRunArtifact(gallery_exe);
     all_examples.dependOn(&run_gallery.step);
     test_step.dependOn(&gallery_exe.step);
+    check_step.dependOn(&gallery_exe.step);
 }
 
 /// The pinned `jquast/wcwidth` submodule; `libwcwidth/` inside it is the C

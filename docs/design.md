@@ -255,7 +255,7 @@ tip at depth 1; that tip is not checked out.
 git clone <repo-url>
 cd minecode
 # Run in a new or existing checkout (normal development):
-git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma
+git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
 ```
 
 `helix/` is a third, shallow submodule pinned to Helix **25.07.1** at commit
@@ -2004,7 +2004,8 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   blocks.
 - Local raster images render as image blocks through the same kitty
   Unicode-placeholder path as the image preview: PNG is sent unchanged and
-  JPEG/GIF/BMP/TIFF are decoded by `zigimg`. The decode and load pipeline now
+  JPEG/GIF/BMP/TIFF are decoded by the pinned ImageMagick MagickWand static
+  build. The decode and load pipeline now
   lives in the standalone `ui` package (`ui/src/image/decode.zig` and
   `ui/src/image/loader.zig`), so the preview follows the browser split: the
   preview only sets `img` sources and reserves rows. `ui` resolves the source
@@ -2048,8 +2049,9 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   recognized, using the 0.50+ feature query when available. Terminals without
   placeholder support keep a message and an **Open in Text Editor** button.
 - PNG is transmitted as-is. JPEG, GIF (first frame), BMP and TIFF are decoded by
-  the pinned `zigimg` package (commit `bbdbb86`, MIT) and re-encoded as PNG;
-  WebP, AVIF and ICO report an unsupported format, LFS pointer files report the
+  the pinned ImageMagick 7 MagickWand static build (Q8, HDRI disabled, with
+  pinned libjpeg-turbo, libpng, zlib and libtiff) and re-encoded as PNG; WebP,
+  AVIF and ICO report an unsupported format, LFS pointer files report the
   upstream message, and remote/`data:` resources are not fetched. Local image
   reads and decodes run on the async Io; the loading placeholder is replaced on
   the completion tick.

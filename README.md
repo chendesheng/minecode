@@ -52,7 +52,7 @@ ZIP from [Releases](https://github.com/chendesheng/minecode/releases) and run
 ```sh
 git clone https://github.com/chendesheng/minecode.git
 cd minecode
-git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma
+git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
 zig build -Doptimize=ReleaseSmall
 zig build run -- ~/code/project
 ```

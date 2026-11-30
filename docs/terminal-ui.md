@@ -966,8 +966,8 @@ The document's image store (`ui/src/image/loader.zig`) resolves the source
 against the document base path, handles file paths, `file://`, `data:` URLs and
 `http(s)` (the host may replace the remote fetch with the ported request
 service for proxy and deadline policy), decodes with `ui/src/image/decode.zig`
-(the pinned `zigimg` package, shared with the media preview) and caches the
-result per document. Loads run on the passed `ui.WorkerIo` as
+(the pinned static MagickWand build, shared with the media preview) and caches
+the result per document. Loads run on the passed `ui.WorkerIo` as
 fibers: blocking I/O suspends to the worker and the completion resumes on the
 window thread, where it updates the cache and invalidates the layout; a plain
 `std.Io` performs the load inline. Paint uploads lazily and declares the
@@ -1025,8 +1025,9 @@ unsupported or not yet loaded keeps its alt text.
 The pane/view split mirrors the Markdown contribution: `mediaPreview/common`
 validates the path pattern and LFS pointers, the `ui` image decoder
 (`ui/src/image/decode.zig`, re-exported by `mediaPreview/common/mediaImage.zig`)
-decodes with the pinned `zigimg` package (PNG passes through; JPEG/GIF/BMP/TIFF
-are converted to RGBA and encoded as PNG for the terminal), `imageViewer.zig`
+decodes with the pinned MagickWand static build (PNG passes through;
+JPEG/GIF/BMP/TIFF are encoded as PNG, or RGBA when that encoder fails),
+`imageViewer.zig`
 and `imagePreviewEditor.zig` hold fit/zoom/scroll/load state, and
 `src/vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig` paints the message chrome through a `Surface` and the
 image through placeholder cells. Browser-only behavior (clipboard image copy,

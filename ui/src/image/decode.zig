@@ -1,27 +1,38 @@
 //! Image decoding for the terminal image loader and media preview.
 //!
 //! Port of the image branch of `src/vs/workbench/contrib/mediaPreview/` where
-//! the browser's `HTMLImageElement` decoder is replaced by the pinned `zigimg`
-//! package. The terminal speaks either PNG (`f=100`) or raw RGBA (`f=32`):
+//! the browser's `HTMLImageElement` decoder is replaced by the pinned
+//! MagickWand static libraries. The terminal speaks either PNG (`f=100`) or
+//! raw RGBA (`f=32`):
 //!
 //!  * a PNG file is passed through unchanged (its IHDR gives the dimensions);
-//!  * JPEG/GIF/BMP/TIFF are decoded by zigimg, converted to RGBA and encoded as
-//!    PNG for a compact upload, with a raw-RGBA fallback when the encoder does
-//!    not support the pixel data;
+//!  * BMP/GIF/JPEG/TIFF are decoded by MagickWand, converted to PNG for a
+//!    compact upload, with a raw-RGBA fallback when the PNG encoder fails for
+//!    a recoverable reason;
 //!  * SVG, WebP, AVIF and ICO are not decodable here. SVG is a text format and
 //!    opens in the text editor; the other formats report an unsupported-format
 //!    message.
 //!
-//! Animated GIFs show their first frame. This module only decodes bytes; the
-//! image loader in `ui/src/image/loader.zig` decides where they come from.
+//! Animated GIFs and multi-page TIFFs show their first frame. This module only
+//! decodes bytes; the image loader in `ui/src/image/loader.zig` decides where
+//! they come from.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const zigimg = @import("zigimg");
+const c = @import("magickwand");
 
 pub const max_file_bytes: usize = 32 * 1024 * 1024;
 pub const max_pixels: usize = 16 * 1024 * 1024;
 pub const max_dimension: usize = 16384;
+
+/// ImageMagick keeps a process-wide pixel cache. Reserve enough for one
+/// near-limit RGBA image plus decode overhead, but never let the cache fall
+/// back to disk for this in-memory preview path. The explicit Zig dimension
+/// checks remain the authority; these values only bound native work.
+const native_memory_limit: c.MagickSizeType = 512 * 1024 * 1024;
+const native_map_limit: c.MagickSizeType = 512 * 1024 * 1024;
+const native_area_limit: c.MagickSizeType = max_pixels + 1;
+const native_dimension_limit: c.MagickSizeType = max_dimension + 1;
 
 pub const DecodeError = error{
     UnsupportedFormat,
@@ -93,9 +104,78 @@ fn looksLikeSvg(bytes: []const u8) bool {
         std.mem.startsWith(u8, trimmed, "<?xml") and std.mem.indexOf(u8, trimmed, "<svg") != null;
 }
 
+const Format = enum { bmp, gif, jpeg, png, tiff };
+
+/// Restricts the decoder to the formats this build registered. MagickWand's
+/// generic blob autodetection is wider, so an arbitrary byte string reaches
+/// `CorruptImage` without invoking an unrelated coder.
+fn formatOf(bytes: []const u8) ?Format {
+    if (bytes.len >= 2 and bytes[0] == 'B' and bytes[1] == 'M') return .bmp;
+    if (bytes.len >= 6 and (std.mem.eql(u8, bytes[0..6], "GIF87a") or std.mem.eql(u8, bytes[0..6], "GIF89a"))) return .gif;
+    if (bytes.len >= 3 and bytes[0] == 0xFF and bytes[1] == 0xD8 and bytes[2] == 0xFF) return .jpeg;
+    if (isPng(bytes)) return .png;
+    if (bytes.len >= 4) {
+        if (std.mem.eql(u8, bytes[0..4], "II*\x00") or std.mem.eql(u8, bytes[0..4], "MM\x00*")) return .tiff;
+        if (std.mem.eql(u8, bytes[0..4], "II+\x00") or std.mem.eql(u8, bytes[0..4], "MM\x00+")) return .tiff;
+    }
+    return null;
+}
+
 fn checkSize(width: usize, height: usize) DecodeError!void {
     if (width == 0 or height == 0 or width > max_dimension or height > max_dimension) return error.ImageTooLarge;
     if (width > max_pixels / height) return error.ImageTooLarge;
+}
+
+var init_lock: std.atomic.Mutex = .unlocked;
+var initialized = false;
+
+/// ImageMagick's resource policy is process-wide. Initialize it before any
+/// concurrent wand is created, and never tear it down while decoding workers
+/// may still be alive.
+fn ensureInitialized() void {
+    while (!init_lock.tryLock()) std.atomic.spinLoopHint();
+    defer init_lock.unlock();
+    if (initialized) return;
+    c.MagickWandGenesis();
+    _ = c.MagickSetResourceLimit(c.MemoryResource, native_memory_limit);
+    _ = c.MagickSetResourceLimit(c.MapResource, native_map_limit);
+    _ = c.MagickSetResourceLimit(c.DiskResource, 0);
+    _ = c.MagickSetResourceLimit(c.AreaResource, native_area_limit);
+    _ = c.MagickSetResourceLimit(c.WidthResource, native_dimension_limit);
+    _ = c.MagickSetResourceLimit(c.HeightResource, native_dimension_limit);
+    initialized = true;
+}
+
+fn isAllocationFailure(description: [*c]u8) bool {
+    if (description == null) return false;
+    const text = std.mem.span(description);
+    return std.mem.indexOf(u8, text, "memory") != null or
+        std.mem.indexOf(u8, text, "allocation") != null or
+        std.mem.indexOf(u8, text, "cache resources exhausted") != null;
+}
+
+fn mapException(wand: *c.MagickWand) (Allocator.Error || DecodeError) {
+    var severity: c.ExceptionType = c.UndefinedException;
+    const description = c.MagickGetException(wand, &severity);
+    defer {
+        if (description != null) _ = c.MagickRelinquishMemory(@ptrCast(description));
+    }
+    if (severity == c.ResourceLimitError or severity == c.ResourceLimitFatalError or
+        severity == c.CacheError or severity == c.CacheFatalError)
+    {
+        return if (isAllocationFailure(description)) error.OutOfMemory else error.ImageTooLarge;
+    }
+    return error.CorruptImage;
+}
+
+fn isResourceFailure(wand: *c.MagickWand) bool {
+    var severity: c.ExceptionType = c.UndefinedException;
+    const description = c.MagickGetException(wand, &severity);
+    defer {
+        if (description != null) _ = c.MagickRelinquishMemory(@ptrCast(description));
+    }
+    return severity == c.ResourceLimitError or severity == c.ResourceLimitFatalError or
+        severity == c.CacheError or severity == c.CacheFatalError;
 }
 
 /// Decodes `bytes` (a complete local file) into a terminal-uploadable payload.
@@ -110,113 +190,44 @@ pub fn decode(allocator: Allocator, bytes: []const u8) (Allocator.Error || Decod
         return .{ .width = size.width, .height = size.height, .payload = .{ .png = copy } };
     }
     if (unsupportedFormat(bytes)) return error.UnsupportedFormat;
+    if (formatOf(bytes) == null) return error.CorruptImage;
 
-    // zigimg reads BITMAPV4/V5 headers only. Normalise the common Windows 3.x
-    // header (and top-down pixel order) into a V4 buffer so ordinary BMP files
-    // work too.
-    const bmp = try normalizeBmp(allocator, bytes);
-    defer if (bmp) |owned| allocator.free(owned);
-    const image_bytes = bmp orelse bytes;
+    ensureInitialized();
+    const wand = c.NewMagickWand() orelse return error.OutOfMemory;
+    defer _ = c.DestroyMagickWand(wand);
+    c.MinecodeMagickSetFirstFrame(wand);
 
-    var image = zigimg.Image.fromMemory(allocator, image_bytes) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => return error.CorruptImage,
-    };
-    defer image.deinit(allocator);
-
-    try checkSize(image.width, image.height);
-    image.convert(allocator, .rgba32) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => return error.CorruptImage,
-    };
-
-    const rgba = std.mem.sliceAsBytes(image.pixels.rgba32);
-    if (encodePng(allocator, &image)) |png| {
-        return .{ .width = image.width, .height = image.height, .payload = .{ .png = png } };
-    } else |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => {},
+    if (c.MagickReadImageBlob(wand, bytes.ptr, bytes.len) == c.MagickFalse) {
+        return mapException(wand);
     }
 
-    // The encoder rejected the pixel storage: upload the RGBA pixels directly.
-    const copy = try allocator.dupe(u8, rgba);
-    return .{ .width = image.width, .height = image.height, .payload = .{ .rgba = copy } };
-}
+    c.MagickSetFirstIterator(wand);
+    const width: usize = @intCast(c.MagickGetImageWidth(wand));
+    const height: usize = @intCast(c.MagickGetImageHeight(wand));
+    try checkSize(width, height);
 
-/// Converts a Windows 3.x `BITMAPINFOHEADER` BMP with uncompressed 24/32-bit
-/// pixels into a `BITMAPV4HEADER` buffer (and flips top-down rows to the
-/// bottom-up order zigimg expects). Other BMP variants are returned as-is.
-fn normalizeBmp(allocator: Allocator, bytes: []const u8) (Allocator.Error || DecodeError)!?[]u8 {
-    if (bytes.len < 54 or !std.mem.eql(u8, bytes[0..2], "BM")) return null;
-    const pixel_offset = std.mem.readInt(u32, bytes[10..14], .little);
-    const dib_size = std.mem.readInt(u32, bytes[14..18], .little);
-    if (dib_size != 40) return null;
-
-    const width_bits = std.mem.readInt(i32, bytes[18..22], .little);
-    const height_bits = std.mem.readInt(i32, bytes[22..26], .little);
-    const bit_count = std.mem.readInt(u16, bytes[28..30], .little);
-    const compression = std.mem.readInt(u32, bytes[30..34], .little);
-    if (width_bits <= 0 or height_bits == 0 or height_bits == std.math.minInt(i32) or compression != 0) return null;
-    if (bit_count != 24 and bit_count != 32) return error.UnsupportedFormat;
-
-    const width: usize = @intCast(width_bits);
-    const height: usize = @intCast(if (height_bits < 0) -height_bits else height_bits);
-    const top_down = height_bits < 0;
-    const bytes_per_pixel: usize = bit_count / 8;
-    const row_size = std.mem.alignForward(usize, width * bytes_per_pixel, 4);
-    const pixel_size = std.math.mul(usize, row_size, height) catch return error.ImageTooLarge;
-    const offset: usize = pixel_offset;
-    if (offset > bytes.len or pixel_size > bytes.len - offset) return error.CorruptImage;
-
-    const new_offset: usize = 14 + 108;
-    const total = std.math.add(usize, new_offset, pixel_size) catch return error.ImageTooLarge;
-    const output = try allocator.alloc(u8, total);
-    errdefer allocator.free(output);
-    @memset(output, 0);
-
-    // File header: keep the magic, rewrite the size and pixel-data offset.
-    @memcpy(output[0..2], bytes[0..2]);
-    std.mem.writeInt(u32, output[2..6], @intCast(total), .little);
-    std.mem.writeInt(u32, output[10..14], @intCast(new_offset), .little);
-
-    // BITMAPV4HEADER: copy the 40-byte core, set the size and the positive
-    // height, and add the 32-bit channel masks that zigimg expects.
-    @memcpy(output[14 .. 14 + 40], bytes[14 .. 14 + 40]);
-    std.mem.writeInt(u32, output[14..18], 108, .little);
-    std.mem.writeInt(i32, output[22..26], @intCast(height), .little);
-    if (bit_count == 32) {
-        std.mem.writeInt(u32, output[30..34], 3, .little); // BI_BITFIELDS
-        std.mem.writeInt(u32, output[54..58], 0x00FF0000, .little);
-        std.mem.writeInt(u32, output[58..62], 0x0000FF00, .little);
-        std.mem.writeInt(u32, output[62..66], 0x000000FF, .little);
-        std.mem.writeInt(u32, output[66..70], 0xFF000000, .little);
+    if (c.MagickSetImageFormat(wand, "PNG") == c.MagickFalse and isResourceFailure(wand)) {
+        return mapException(wand);
     }
 
-    const source = bytes[offset .. offset + pixel_size];
-    const destination = output[new_offset..];
-    if (top_down) {
-        var row: usize = 0;
-        while (row < height) : (row += 1) {
-            @memcpy(
-                destination[row * row_size ..][0..row_size],
-                source[(height - 1 - row) * row_size ..][0..row_size],
-            );
-        }
-    } else {
-        @memcpy(destination, source);
+    var png_length: usize = 0;
+    const blob = c.MagickGetImageBlob(wand, &png_length);
+    if (blob != null) {
+        defer _ = c.MagickRelinquishMemory(@ptrCast(blob));
+        const copy = allocator.dupe(u8, blob[0..png_length]) catch |err| {
+            return err;
+        };
+        return .{ .width = width, .height = height, .payload = .{ .png = copy } };
     }
-    return output;
-}
+    if (isResourceFailure(wand)) return mapException(wand);
 
-fn encodePng(allocator: Allocator, image: *const zigimg.Image) (Allocator.Error || zigimg.Image.WriteError)![]u8 {
-    // Filtered scanlines + zlib/PNG framing; deflate worst-case expansion is
-    // tiny, so this bound is comfortably above the compressed size.
-    const filtered = std.math.mul(usize, image.height, 1 + image.width * 4) catch return error.OutOfMemory;
-    const bound = std.math.add(usize, filtered + filtered / 1000, 65536) catch return error.OutOfMemory;
-    const buffer = try allocator.alloc(u8, bound);
-    errdefer allocator.free(buffer);
-    const written = try image.writeToMemory(allocator, buffer, .{ .png = .{} });
-    if (written.len == 0) return error.InvalidData;
-    if (written.len == buffer.len) return buffer;
-    return try allocator.realloc(buffer, written.len);
+    // The PNG encoder failed for a recoverable reason: upload RGBA directly.
+    const rgba_len = std.math.mul(usize, width, height) catch return error.ImageTooLarge;
+    const byte_len = std.math.mul(usize, rgba_len, 4) catch return error.ImageTooLarge;
+    const rgba = try allocator.alloc(u8, byte_len);
+    errdefer allocator.free(rgba);
+    if (c.MagickExportImagePixels(wand, 0, 0, width, height, "RGBA", c.CharPixel, rgba.ptr) == c.MagickFalse) {
+        return mapException(wand);
+    }
+    return .{ .width = width, .height = height, .payload = .{ .rgba = rgba } };
 }

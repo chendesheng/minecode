@@ -57,8 +57,6 @@ pub fn build(b: *std.Build) void {
         const vscode_textmate = vscode_textmate_dep.module("vscode_textmate");
         const ui_dep = b.dependency("ui", .{ .target = target, .optimize = optimize });
         const ui = ui_dep.module("ui");
-        const zigimg_dep = b.dependency("zigimg", .{ .target = target, .optimize = optimize });
-        const zigimg = zigimg_dep.module("zigimg");
         const markdown = markdownModule(b, target, optimize);
         const vscode_syntax = vscodeSyntaxAssets(b, target, optimize);
         const ghostty_vt = ghosttyVtModule(b, target);
@@ -81,7 +79,6 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("oniguruma", onig);
         exe.root_module.addImport("vscode_textmate", vscode_textmate);
         exe.root_module.addImport("ui", ui);
-        exe.root_module.addImport("zigimg", zigimg);
         exe.root_module.addImport("markdown", markdown);
         exe.root_module.addImport("vscode-syntax", vscode_syntax);
         exe.root_module.addImport("ghostty-vt", ghostty_vt);
@@ -823,8 +820,6 @@ fn createTestRootModule(
     module.addImport("oniguruma", onig);
     module.addImport("vscode_textmate", vscode_textmate);
     module.addImport("ui", ui);
-    const zigimg_dep = b.dependency("zigimg", .{ .target = target, .optimize = optimize });
-    module.addImport("zigimg", zigimg_dep.module("zigimg"));
     module.addImport("markdown", markdown);
     module.addImport("vscode-syntax", vscode_syntax);
     module.addImport("ghostty-vt", ghostty_vt);
@@ -876,6 +871,17 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 
     const run_tests = b.addRunArtifact(tests);
     test_step.dependOn(&run_tests.step);
+
+    // Focused parity runner for the terminal image decoder and its MagickWand
+    // fixtures. It avoids the unrelated long-running search suites.
+    const media_image_tests = b.addTest(.{
+        .name = "media_image_tests",
+        .root_module = tests.root_module,
+        .filters = &.{"mediaImage"},
+    });
+    const run_media_image_tests = b.addRunArtifact(media_image_tests);
+    const media_image_step = b.step("test-media-image", "Run terminal image decoder parity tests");
+    media_image_step.dependOn(&run_media_image_tests.step);
 
     // Focused runner for the editor core (`src/vs/editor/common/core`).
     const core_tests = b.addTest(.{

@@ -18,3 +18,23 @@
 	path = ui/third_party/libwcwidth
 	url = https://github.com/jquast/wcwidth.git
 	shallow = true
+[submodule "ui/third_party/ImageMagick"]
+	path = ui/third_party/ImageMagick
+	url = https://github.com/ImageMagick/ImageMagick.git
+	shallow = true
+[submodule "ui/third_party/zlib"]
+	path = ui/third_party/zlib
+	url = https://github.com/madler/zlib.git
+	shallow = true
+[submodule "ui/third_party/libpng"]
+	path = ui/third_party/libpng
+	url = https://github.com/pnggroup/libpng.git
+	shallow = true
+[submodule "ui/third_party/libjpeg-turbo"]
+	path = ui/third_party/libjpeg-turbo
+	url = https://github.com/libjpeg-turbo/libjpeg-turbo.git
+	shallow = true
+[submodule "ui/third_party/libtiff"]
+	path = ui/third_party/libtiff
+	url = https://gitlab.com/libtiff/libtiff.git
+	shallow = true

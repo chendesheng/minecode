@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const mediaImage = @import("../../common/mediaImage.zig");
+const png_reader = @import("png_reader.zig");
 const decode = mediaImage.decode;
 const pngSize = mediaImage.pngSize;
 const unsupportedFormat = mediaImage.unsupportedFormat;
@@ -42,8 +43,8 @@ test "mediaImage: PNG dimensions are read from IHDR and the bytes pass through" 
 }
 
 test "mediaImage: BMP is decoded and re-encoded as PNG" {
-    // zigimg reads the Windows V4/V5 bitmap headers; 14-byte file header + a
-    // 108-byte V4 info header + 16 bytes of bottom-up 24-bit pixels.
+    // 14-byte file header + a 108-byte V4 info header + 16 bytes of bottom-up
+    // 24-bit pixels.
     var bmp: [138]u8 = @splat(0);
     bmp[0] = 'B';
     bmp[1] = 'M';
@@ -85,7 +86,7 @@ test "mediaImage: oversized dimensions are rejected before decoding pixels" {
     try std.testing.expectError(error.ImageTooLarge, decode(std.testing.allocator, &png));
 }
 
-test "mediaImage: Windows 3.x top-down BMP is normalised" {
+test "mediaImage: Windows 3.x top-down BMP decodes" {
     var bmp: [70]u8 = @splat(0);
     bmp[0] = 'B';
     bmp[1] = 'M';
@@ -106,4 +107,146 @@ test "mediaImage: Windows 3.x top-down BMP is normalised" {
     try std.testing.expectEqual(@as(usize, 2), decoded.width);
     try std.testing.expectEqual(@as(usize, 2), decoded.height);
     try std.testing.expect(decoded.payload == .png);
+}
+
+fn pngPixels(allocator: std.mem.Allocator, decoded: *const mediaImage.Decoded) !png_reader.Image {
+    try std.testing.expect(decoded.payload == .png);
+    return png_reader.decode(allocator, decoded.payload.bytes());
+}
+
+fn expectApproxRgba(expected: []const u8, actual: []const u8, tolerance: u8) !void {
+    try std.testing.expectEqual(expected.len, actual.len);
+    for (expected, actual) |want, got| {
+        const diff = if (want > got) want - got else got - want;
+        if (diff > tolerance) return error.PixelMismatch;
+    }
+}
+
+test "mediaImage: PNG passthrough keeps ancillary chunks and known pixels" {
+    const fixture = @embedFile("fixtures/rgba.png");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u8, fixture, decoded.payload.bytes());
+
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), image.width);
+    try std.testing.expectEqual(@as(usize, 2), image.height);
+    try std.testing.expectEqualSlices(u8, &.{
+        255, 0,   0,   255,
+        0,   255, 0,   255,
+        0,   0,   255, 255,
+        255, 255, 255, 128,
+    }, image.rgba);
+}
+
+test "mediaImage: top-down 32-bit BMP keeps row order and alpha" {
+    const fixture = @embedFile("fixtures/top-down-32.bmp");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u8, &.{
+        255, 0,   0,   255,
+        0,   255, 0,   255,
+        0,   0,   255, 255,
+        255, 255, 255, 128,
+    }, image.rgba);
+}
+
+test "mediaImage: Windows 3.x 24-bit BMP row order" {
+    const fixture = @embedFile("fixtures/windows3-24.bmp");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u8, &.{
+        255, 0,   0,   255,
+        255, 255, 255, 255,
+        0,   0,   255, 255,
+        0,   255, 0,   255,
+    }, image.rgba);
+}
+
+test "mediaImage: animated GIF selects the first frame" {
+    const fixture = @embedFile("fixtures/two-frame.gif");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), decoded.width);
+    try std.testing.expectEqual(@as(usize, 2), decoded.height);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u8, &.{
+        255, 0,   0,   255,
+        0,   255, 0,   255,
+        0,   0,   255, 255,
+        255, 255, 255, 255,
+    }, image.rgba);
+}
+
+test "mediaImage: TIFF decodes its first page" {
+    const fixture = @embedFile("fixtures/one-page.tiff");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), decoded.width);
+    try std.testing.expectEqual(@as(usize, 2), decoded.height);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u8, &.{
+        255, 0,   0,   255,
+        0,   255, 0,   255,
+        0,   0,   255, 255,
+        255, 255, 255, 128,
+    }, image.rgba);
+}
+
+test "mediaImage: JPEG decodes with orientation and tolerant color" {
+    const fixture = @embedFile("fixtures/photo.jpg");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), decoded.width);
+    try std.testing.expectEqual(@as(usize, 2), decoded.height);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try expectApproxRgba(&.{
+        255, 0,   0,   255,
+        0,   255, 0,   255,
+        0,   0,   255, 255,
+        255, 255, 255, 255,
+    }, image.rgba, 24);
+}
+
+test "mediaImage: two-page TIFF returns the first page" {
+    const fixture = @embedFile("fixtures/two-pages.tiff");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), decoded.width);
+    try std.testing.expectEqual(@as(usize, 2), decoded.height);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u8, &.{
+        0,   0,   0,   255,
+        64,  64,  64,  255,
+        128, 128, 128, 255,
+        255, 255, 255, 255,
+    }, image.rgba);
+}
+
+test "mediaImage: allocation failure while copying decoded output is OutOfMemory" {
+    const fixture = @embedFile("fixtures/photo.jpg");
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    try std.testing.expectError(error.OutOfMemory, decode(failing.allocator(), fixture));
+}
+
+test "mediaImage: truncated and unrecognized data are CorruptImage" {
+    const jpeg = @embedFile("fixtures/photo.jpg");
+    try std.testing.expectError(error.CorruptImage, decode(std.testing.allocator, jpeg[0..16]));
+    try std.testing.expectError(error.CorruptImage, decode(std.testing.allocator, "BMnot a bitmap"));
+    try std.testing.expectError(error.CorruptImage, decode(std.testing.allocator, "GIF89a"));
+    try std.testing.expectError(error.CorruptImage, decode(std.testing.allocator, ""));
+
+    const oversized = try std.testing.allocator.alloc(u8, mediaImage.max_file_bytes + 1);
+    defer std.testing.allocator.free(oversized);
+    @memset(oversized, 0);
+    try std.testing.expectError(error.ImageTooLarge, decode(std.testing.allocator, oversized));
 }

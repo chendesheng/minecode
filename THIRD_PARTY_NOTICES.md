@@ -59,6 +59,46 @@ provides them.
 - Use: regular-expression engine linked statically into release binaries when
   they are built with `-Donig-static=true`.
 
+## ImageMagick (MagickWand)
+
+- Project: <https://github.com/ImageMagick/ImageMagick>
+- License: ImageMagick License (see `licenses/ImageMagick-LICENSE`)
+- Use: pinned git submodule (`ui/third_party/ImageMagick`) providing the
+  MagickWand/MagickCore image decoder. Version 7.1.2-36, commit `dcec873`,
+  built as Q8 with HDRI disabled and only the BMP, GIF, JPEG, PNG and TIFF
+  coders registered. Initialize with
+  `git submodule update --init --depth 1 ui/third_party/ImageMagick`.
+
+## libjpeg-turbo
+
+- Project: <https://github.com/libjpeg-turbo/libjpeg-turbo>
+- License: BSD-3-Clause and IJG (see `licenses/libjpeg-turbo-LICENSE.md`)
+- Use: pinned git submodule (`ui/third_party/libjpeg-turbo`) providing the JPEG
+  codec for MagickWand. Version 3.2.1, commit `7b49937`, built without SIMD.
+
+## libpng
+
+- Project: <https://github.com/pnggroup/libpng>
+- License: libpng-2.0 (see `licenses/libpng-LICENSE`)
+- Use: pinned git submodule (`ui/third_party/libpng`) providing the PNG codec
+  for MagickWand. Version 1.6.59, commit `cd952f4`.
+
+## libtiff
+
+- Project: <https://gitlab.com/libtiff/libtiff>
+- License: libtiff (see `licenses/libtiff-LICENSE.md`)
+- Use: pinned git submodule (`ui/third_party/libtiff`) providing the TIFF codec
+  for MagickWand. Version 4.7.2, commit `d01a94b`, built against the pinned zlib
+  and libjpeg-turbo without optional codecs.
+
+## zlib
+
+- Project: <https://github.com/madler/zlib>
+- License: zlib (see `licenses/zlib-LICENSE`)
+- Use: pinned git submodule (`ui/third_party/zlib`) providing the deflate
+  implementation shared by MagickWand, libpng and libtiff. Version 1.3.1,
+  commit `51b7f2a`.
+
 ## Ghostty / libghostty-vt
 
 - Project: <https://github.com/ghostty-org/ghostty>

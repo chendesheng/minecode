@@ -53,12 +53,20 @@ const test_png = [_]u8{
     78,  68,  174, 66,  96,  130,
 };
 
+const test_jpeg = @embedFile("testdata/photo.jpg").*;
+
 const test_png_base64 = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAgCAYAAAAbifjMAAACPUlEQVR4nBXMEaAgJgAA0I+Hh8PwMDwMh+FheBgehsNwGA7Dw3AYHobDcLa94On7+Pho/30mEElkCpVGZzBZbA6Xj49PAgKRRKZQaXQGk8XmcD+94LOAQCSRKVQancFksTnczy/4TUAgksgUKo3OYLLYHO5vLwgCApFEplBpdAaTxeZwwwu+CAhEEplCpdEZTBabw/3ygiggEElkCpVGZzBZbA43vuCrgEAkkSlUGp3BZLE53K8vSAICkUSmUGl0BpPF5nDTC34XEIgkMoVKozOYLDaH+/sLsoBAJJEpVBqdwWSxOdz8gm8CApFEplBpdAaTxeZwv72gCAhEEplCpdEZTBabwy0v+C4gEElkCpVGZzBZbA73+wuqgEAkkSlUGp3BZLE53PqCHwICkUSmUGl0BpPF5nB/vKAJCEQSmUKl0RlMFpvDbS/4Q0AgksgUKo3OYLLYHO4fL+gCApFEplBpdAaTxeZw+wv+FBCIJDKFSqMzmCw2h/vnC4aAQCSRKVQancFksTnc8YK/BAQiiUyh0ugMJovN4f71gikgEElkCpVGZzBZbA53vuCngEAkkSlUGp3BZLE53J8vWAICkUSmUGl0BpPF5nDXC/4WEIgkMoVKozOYLDaH+/cLtoBAJJEpVBqdwWSxOdz9gl8CApFEplBpdAaTxeZwf73gCAhEEplCpdEZTBabwz0v+EdAIJLIFCqNzmCy2BzuPy+4AgKRRKZQaXQGk8XmcO8L/hUQiCQyhUqjM5gsNofL//Cg5j0uUHVfAAAAAElFTkSuQmCC";
 
 fn writeTestPng(dir: std.Io.Dir, io: std.Io, path: []const u8) !void {
     var file = try dir.createFile(io, path, .{});
     defer file.close(io);
     try file.writeStreamingAll(io, &test_png);
+}
+
+fn writeTestJpeg(dir: std.Io.Dir, io: std.Io, path: []const u8) !void {
+    var file = try dir.createFile(io, path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, &test_jpeg);
 }
 
 fn dirPath(dir: std.Io.Dir, io: std.Io, buffer: []u8) ![]const u8 {
@@ -255,4 +263,50 @@ test "image loader: a window Io loads asynchronously and invalidates layout" {
     const rect = img.asElement().rect;
     try std.testing.expectEqual(@as(f64, 2), rect.w);
     try std.testing.expectEqual(@as(f64, 2), rect.h);
+}
+
+test "image loader: a JPEG file is decoded by MagickWand and uploaded" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeTestJpeg(tmp.dir, io, "photo.jpg");
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const base = try dirPath(tmp.dir, io, &path_buffer);
+
+    var runtime = ui.image.Runtime.init(allocator);
+    defer runtime.deinit();
+    runtime.setProtocol(.unicode_placeholders);
+
+    var surface = try Surface.init(allocator, .{
+        .cols = 8,
+        .rows = 4,
+        .image_runtime = &runtime,
+        .image_base_path = base,
+    });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const img = try doc.createElement(.img);
+    try img.setAttribute("alt", "photo");
+    try img.setSrc("photo.jpg", io);
+    _ = try root.appendChild(img);
+    try surface.paintFrame();
+
+    const entry = doc.images.entryForSrc("photo.jpg") orelse return error.TestExpectedImageEntry;
+    try std.testing.expectEqual(@as(usize, 2), entry.width_px);
+    try std.testing.expectEqual(@as(usize, 2), entry.height_px);
+    try std.testing.expect(entry.uploaded);
+    const rect = img.asElement().rect;
+    try std.testing.expectEqual(@as(f64, 1), rect.w);
+    try std.testing.expectEqual(@as(f64, 1), rect.h);
+    const grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, placeholder_codepoint), grid.cluster[grid.index(0, 0)]);
 }

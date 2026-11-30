@@ -42,7 +42,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/oracle/generate_cassette_index.py --check
       - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth
+        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -189,7 +189,7 @@ jobs:
         with:
           fetch-depth: 1
       - name: Initialize libwcwidth submodule
-        run: git submodule update --init --depth 1 ui/third_party/libwcwidth
+        run: git submodule update --init --depth 1 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -214,7 +214,7 @@ jobs:
           # The recorded baseline's commit identifies the reference code.
           fetch-depth: 0
       - name: Initialize libwcwidth submodule
-        run: git submodule update --init --depth 1 ui/third_party/libwcwidth
+        run: git submodule update --init --depth 1 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -234,9 +234,11 @@ jobs:
           # submodule pinned by that revision, which git archive omits.
           git clone --shared --no-checkout . "$reference"
           git -C "$reference" checkout --detach "$revision"
-          if git -C "$reference" ls-tree HEAD ui/third_party/libwcwidth | grep -q '^160000 '; then
-            git -C "$reference" submodule update --init --depth 1 ui/third_party/libwcwidth
-          fi
+          for path in ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff; do
+            if git -C "$reference" ls-tree HEAD "$path" | grep -q '^160000 '; then
+              git -C "$reference" submodule update --init --depth 1 "$path"
+            fi
+          done
           echo "$revision" | tee "$out/reference-revision.txt"
           "$reference/scripts/bench-baseline.sh" "$out/reference-baseline.jsonl"
       - name: Check the UI benchmarks against the same-runner baseline
@@ -316,7 +318,7 @@ jobs:
         with:
           version: 0.17.1
       - name: Initialize Oniguruma submodule
-        run: git submodule update --init --depth 1 third_party/oniguruma ui/third_party/libwcwidth
+        run: git submodule update --init --depth 1 third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - name: Strict Helix cassette suite
         run: zig build test-oracle-helix
 
@@ -331,7 +333,7 @@ jobs:
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth
+        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1

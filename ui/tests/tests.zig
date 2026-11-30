@@ -21,6 +21,7 @@ comptime {
     _ = @import("layout.zig");
     _ = @import("message_channel.zig");
     _ = @import("linebreak.zig");
+    _ = @import("magickwand.zig");
     _ = @import("paint.zig");
     _ = @import("pointer.zig");
     _ = @import("probe.zig");

@@ -6,6 +6,16 @@ the editor.
 
 The public module starts at [src/ui.zig](src/ui.zig). [tests/](tests/) holds the unit and stress suites and their fixtures. Runnable scenes live in [examples/](examples/) and benchmarks in [bench/](bench/).
 
+The image path builds ImageMagick 7's MagickWand and pinned JPEG/PNG/TIFF/zlib
+sources from git submodules. Initialize them before building:
+
+```sh
+git submodule update --init --depth 1 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+```
+
+Versions, generated configuration headers and the cross-target checks are
+documented in [native/README.md](native/README.md).
+
 ## Used by minecode
 
 The workbench builds its window, editor chrome, side bar, panel, status bar,
@@ -105,7 +115,7 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   frame diff, clipping and scrolling need no special image layer.
 - An image pipeline for the DOM: `Node.setSrc(uri, io)` resolves the source
   against the document's base path, reads or fetches it (file, `data:` and
-  `http(s)`), decodes it with the pinned `zigimg` package
+  `http(s)`), decodes it with the pinned ImageMagick MagickWand static build
   (`ui/src/image/decode.zig`, shared with the workbench media preview) and
   caches the result per document. Loads run as `ui.WorkerIo` fibers: blocking
   I/O suspends to the worker and the completion resumes on the window thread,
