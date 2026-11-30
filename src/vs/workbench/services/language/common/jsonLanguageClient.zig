@@ -5,20 +5,22 @@
 // the workbench's existing `worker_io`.
 //
 // Threading & ownership invariants:
-// - `WorkerIo.Thread` creates, uses, and destroys a thread-local `WorkerIo` at
-//   a stable address on the server OS thread. Main NEVER schedules on
-//   `server_io`.
-// - Main enqueues typed commands onto a mutex-guarded inbox (`worker_io` mutex)
-//   and signals a manual-reset `Io.Event`. The server pump fiber awaits that
-//   event on `server_io` and resets it only while holding `inbox_mutex` with an
-//   empty inbox so wakeups are never lost.
+// - `ui.Worker(ServerCommand, Response)` creates and destroys a thread-local
+//   `WorkerIo` at a stable address on the server OS thread. Main NEVER
+//   schedules on `server_io`.
+// - Main posts typed commands over the worker's message channel (non-blocking
+//   ring buffer plus strict-FIFO overflow) and waits for results in
+//   `deferred_responses`. The server pump blocks in `receiveBatch` on
+//   `server_io`, so wakeups are never lost.
+// - Full document buffers cross as `ui.Transfer(OwnedTextBuffer)` and detach
+//   the sender, so `ServerCommand.deinit` is safe before and after the handoff.
 // - All blocking file/HTTP schema fetches execute via `WorkerIo.workerCall` on
 //   `worker_io`, suspending only their request fiber while the pump fiber keeps
 //   applying document edits, cancellations, and configuration updates.
-// - Shutdown uses `WorkerIo.Thread.stop`: main enqueues `.shutdown`, the pump
-//   cancels/joins all tracked request and timer fibers on the server thread,
-//   teardown frees server state, `WorkerIo.deinit()` runs on the server thread
-//   root, and main joins the OS thread.
+// - Shutdown posts `.shutdown` and calls `worker.terminate(worker_io)`: the
+//   pump cancels/joins all tracked request and timer fibers on the server
+//   thread, teardown frees server state, `WorkerIo.deinit()` runs on the server
+//   thread root, and main joins the OS thread.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -185,6 +187,11 @@ pub const ResponsePayload = union(enum) {
 const Response = struct {
     id: u32,
     payload: ResponsePayload,
+
+    pub fn deinit(self: *Response, allocator: Allocator) void {
+        self.payload.deinit(allocator);
+        self.* = undefined;
+    }
 };
 
 const PendingHandler = union(enum) {
@@ -331,7 +338,7 @@ const ServerCommand = union(enum) {
         uri: []u8,
         language_id: []u8,
         version: i64,
-        buffer: OwnedTextBuffer,
+        buffer: ui.Transfer(OwnedTextBuffer),
     },
     change_document: struct {
         uri: []u8,
@@ -341,7 +348,7 @@ const ServerCommand = union(enum) {
     replace_document: struct {
         uri: []u8,
         version: i64,
-        buffer: OwnedTextBuffer,
+        buffer: ui.Transfer(OwnedTextBuffer),
     },
     close_document: []u8,
     configure: struct {
@@ -367,7 +374,7 @@ const ServerCommand = union(enum) {
             .open_document => |*v| {
                 allocator.free(v.uri);
                 allocator.free(v.language_id);
-                v.buffer.deinit();
+                v.buffer.deinitSelf();
             },
             .change_document => |*v| {
                 allocator.free(v.uri);
@@ -376,7 +383,7 @@ const ServerCommand = union(enum) {
             },
             .replace_document => |*v| {
                 allocator.free(v.uri);
-                v.buffer.deinit();
+                v.buffer.deinitSelf();
             },
             .close_document => |u| allocator.free(u),
             .configure => |*v| {
@@ -401,21 +408,18 @@ const ServerCommand = union(enum) {
     }
 };
 
+const JsonWorker = ui.Worker(ServerCommand, Response, .{ .capacity = 128 });
+
 pub const Client = struct {
     allocator: Allocator,
     worker_io: Io,
-    worker_thread: WorkerIo.Thread = .{},
+    worker: *JsonWorker,
 
-    // Main -> Server inbox (synchronized with `worker_io`)
-    inbox_mutex: Io.Mutex = .init,
-    inbox: std.ArrayListUnmanaged(ServerCommand) = .empty,
-    inbox_event: Io.Event = .unset,
-
-    // Server -> Main result queue (synchronized with `worker_io`)
-    results_mutex: Io.Mutex = .init,
-    results: std.ArrayListUnmanaged(Response) = .empty,
-    results_cond: Io.Condition = .init,
-    closed: bool = false,
+    /// Responses received out of order while `nextResponse` waits for a
+    /// specific id. Main-thread-only.
+    deferred_responses: std.ArrayListUnmanaged(Response) = .empty,
+    /// Main-thread-only: the worker channel reached EOF.
+    worker_closed: bool = false,
 
     // Main-thread state
     next_id: u32 = 1,
@@ -425,11 +429,15 @@ pub const Client = struct {
     pub fn start(allocator: Allocator, worker_io: Io) !*Client {
         const self = try allocator.create(Client);
         errdefer allocator.destroy(self);
-        self.* = .{
-            .allocator = allocator,
-            .worker_io = worker_io,
-        };
-        self.worker_thread = WorkerIo.Thread.start(ServerThreadHooks, allocator, worker_io, self) catch {
+        self.* = undefined;
+        self.allocator = allocator;
+        self.worker_io = worker_io;
+        self.deferred_responses = .empty;
+        self.worker_closed = false;
+        self.next_id = 1;
+        self.handlers = .empty;
+        self.dispatch_task = .{};
+        self.worker = JsonWorker.start(ServerThreadHooks, allocator, worker_io, self) catch {
             return Error.ServerUnavailable;
         };
         return self;
@@ -437,31 +445,33 @@ pub const Client = struct {
 
     pub fn deinit(self: *Client) void {
         self.attachWindow(null);
-        // Enqueue shutdown and join the worker thread so all fibers are
-        // canceled/joined and `WorkerIo.deinit()` completes on the server thread.
-        self.worker_thread.stop(self, requestShutdown);
-        for (self.inbox.items) |*cmd| cmd.deinit(self.allocator);
-        self.inbox.deinit(self.allocator);
-        for (self.results.items) |*resp| resp.payload.deinit(self.allocator);
-        self.results.deinit(self.allocator);
+        // Ask the server pump to cancel/join its fibers, then join the OS
+        // thread. `terminate` also drains unread responses.
+        _ = self.worker.postMessageOrDrop(self.worker_io, .shutdown);
+        self.worker.terminate(self.worker_io);
+        for (self.deferred_responses.items) |*resp| resp.deinit(self.allocator);
+        self.deferred_responses.deinit(self.allocator);
         self.handlers.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
-    fn requestShutdown(self: *Client) void {
-        self.enqueueCommand(.shutdown) catch {};
+    pub fn serverThreadId(self: *const Client) u64 {
+        return self.worker.threadId();
     }
 
-    pub fn serverThreadId(self: *const Client) u64 {
-        return self.worker_thread.threadId();
+    fn onWorkerWake(context: *anyopaque) void {
+        const self: *Client = @ptrCast(@alignCast(context));
+        self.dispatch_task.post();
     }
 
     pub fn attachWindow(self: *Client, window: ?*Window.Queue) void {
-        self.results_mutex.lockUncancelable(self.worker_io);
-        defer self.results_mutex.unlock(self.worker_io);
         self.dispatch_task.schedule(null);
         self.dispatch_task = .{ .queue = window, .context = self, .run = dispatchReady, .progress = true };
-        if (self.results.items.len != 0 or self.closed) self.dispatch_task.post();
+        self.worker.setWake(self.worker_io, if (window == null) null else .{
+            .context = self,
+            .notify = onWorkerWake,
+        });
+        if (window != null and (self.worker.hasPending() or self.worker.isClosed())) self.dispatch_task.post();
     }
 
     pub fn hasWindow(self: *const Client) bool {
@@ -473,11 +483,11 @@ pub const Client = struct {
         return self.dispatchResponses(false);
     }
 
-    fn enqueueCommand(self: *Client, cmd: ServerCommand) Allocator.Error!void {
-        self.inbox_mutex.lockUncancelable(self.worker_io);
-        defer self.inbox_mutex.unlock(self.worker_io);
-        try self.inbox.append(self.allocator, cmd);
-        self.inbox_event.set(self.worker_io);
+    fn enqueueCommand(self: *Client, cmd: ServerCommand) !void {
+        self.worker.postMessage(self.worker_io, cmd) catch |err| switch (err) {
+            error.Closed => return Error.ServerUnavailable,
+            error.OutOfMemory => return error.OutOfMemory,
+        };
     }
 
     fn allocRequestId(self: *Client) u32 {
@@ -500,7 +510,7 @@ pub const Client = struct {
             .uri = uri_copy,
             .language_id = lang_copy,
             .version = version,
-            .buffer = buf,
+            .buffer = ui.Transfer(OwnedTextBuffer).init(buf),
         } });
     }
 
@@ -548,7 +558,7 @@ pub const Client = struct {
         try self.enqueueCommand(.{ .replace_document = .{
             .uri = uri_copy,
             .version = version,
-            .buffer = buf,
+            .buffer = ui.Transfer(OwnedTextBuffer).init(buf),
         } });
     }
 
@@ -1019,18 +1029,54 @@ pub const Client = struct {
         return resp.payload;
     }
 
-    fn nextResponse(self: *Client, id: ?u32, wait: bool) !?Response {
-        self.results_mutex.lockUncancelable(self.worker_io);
-        defer self.results_mutex.unlock(self.worker_io);
-        while (true) {
-            for (self.results.items, 0..) |resp, i| {
-                if (id == null or resp.id == id.?) {
-                    return self.results.orderedRemove(i);
-                }
+    fn takeDeferredResponse(self: *Client, id: ?u32) ?Response {
+        for (self.deferred_responses.items, 0..) |resp, index| {
+            if (id == null or resp.id == id.?) {
+                return self.deferred_responses.orderedRemove(index);
             }
-            if (self.closed) return Error.ServerUnavailable;
-            if (!wait) return null;
-            self.results_cond.waitUncancelable(self.worker_io, &self.results_mutex);
+        }
+        return null;
+    }
+
+    fn stashResponse(self: *Client, response: Response) !void {
+        self.deferred_responses.append(self.allocator, response) catch |err| {
+            var owned = response;
+            owned.deinit(self.allocator);
+            return err;
+        };
+    }
+
+    /// Non-blocking drain of every result currently in the channel.
+    fn drainResponses(self: *Client) void {
+        while (true) {
+            const maybe_response = self.worker.tryReceive(self.worker_io) catch |err| switch (err) {
+                error.Closed => {
+                    self.worker_closed = true;
+                    return;
+                },
+            };
+            const response = maybe_response orelse return;
+            self.stashResponse(response) catch return;
+        }
+    }
+
+    fn nextResponse(self: *Client, id: ?u32, wait: bool) !?Response {
+        if (self.takeDeferredResponse(id)) |response| return response;
+        self.drainResponses();
+        if (self.takeDeferredResponse(id)) |response| return response;
+        if (self.worker_closed) return Error.ServerUnavailable;
+        if (!wait) return null;
+
+        while (true) {
+            const response = self.worker.receive(self.worker_io) catch |err| switch (err) {
+                error.Closed => {
+                    self.worker_closed = true;
+                    return Error.ServerUnavailable;
+                },
+                error.Canceled => return error.Canceled,
+            };
+            if (id == null or response.id == id.?) return response;
+            try self.stashResponse(response);
         }
     }
 
@@ -1097,19 +1143,6 @@ pub const Client = struct {
         }
     }
 
-    fn postResult(self: *Client, id: u32, payload_in: ResponsePayload) void {
-        var payload = payload_in;
-        self.results_mutex.lockUncancelable(self.worker_io);
-        self.results.append(self.allocator, .{ .id = id, .payload = payload }) catch {
-            self.results_mutex.unlock(self.worker_io);
-            payload.deinit(self.allocator);
-            return;
-        };
-        self.results_cond.broadcast(self.worker_io);
-        self.dispatch_task.post();
-        self.results_mutex.unlock(self.worker_io);
-    }
-
     // --- Server OS Thread & Server-Local WorkerIo Runtime ---
 
     const ActiveRequest = struct {
@@ -1123,12 +1156,20 @@ pub const Client = struct {
     const ServerRuntime = struct {
         client: *Client,
         server_io: Io,
+        parent_port: JsonWorker.ParentPort,
         schema_req: *schema_req_mod.JsonSchemaRequestService,
         service: *service_mod.JsonService,
         active_requests: std.ArrayListUnmanaged(*ActiveRequest) = .empty,
         done_head: ?*ActiveRequest = null,
         reaper_group: Io.Group = .init,
         shutting_down: bool = false,
+
+        fn postResult(self: *ServerRuntime, id: u32, payload: ResponsePayload) void {
+            _ = self.parent_port.postMessageOrDrop(Window.backingIo(self.server_io), .{
+                .id = id,
+                .payload = payload,
+            });
+        }
 
         fn nowMs(self: *const ServerRuntime) i64 {
             return std.Io.Timestamp.now(self.client.worker_io, .awake).toMilliseconds();
@@ -1192,7 +1233,7 @@ pub const Client = struct {
                 p.deinit(self.client.allocator);
                 return;
             }
-            self.client.postResult(req.id, payload);
+            self.postResult(req.id, payload);
         }
 
         fn computeRequest(self: *ServerRuntime, kind: *const RequestKind) ResponsePayload {
@@ -1286,15 +1327,15 @@ pub const Client = struct {
             const alloc = self.client.allocator;
             switch (cmd.*) {
                 .open_document => |*v| {
-                    const buf = v.buffer;
-                    // Ownership transfers to JsonService (or freed on error)
+                    // The transferable detaches here; JsonService takes the
+                    // buffer on success (or we free it on error). The remaining
+                    // owned strings are released by `cmd.deinit` below.
+                    const buf = v.buffer.take();
                     self.service.openDocument(v.uri, v.language_id, v.version, buf.allocator, buf.list) catch {
                         var b = buf;
                         b.deinit();
                     };
-                    alloc.free(v.uri);
-                    alloc.free(v.language_id);
-                    cmd.* = .shutdown; // prevent double free
+                    cmd.deinit(alloc);
                 },
                 .change_document => |*v| {
                     var changes_buf = alloc.alloc(ContentChange, v.changes.len) catch {
@@ -1314,10 +1355,9 @@ pub const Client = struct {
                     cmd.deinit(alloc);
                 },
                 .replace_document => |*v| {
-                    const buf = v.buffer;
+                    const buf = v.buffer.take();
                     _ = self.service.replaceDocument(v.uri, v.version, buf.allocator, buf.list) catch {};
-                    alloc.free(v.uri);
-                    cmd.* = .shutdown; // buffer transferred
+                    cmd.deinit(alloc);
                 },
                 .close_document => |u| {
                     self.service.closeDocument(u);
@@ -1410,14 +1450,14 @@ pub const Client = struct {
                 .request => |*r| {
                     const req = alloc.create(ActiveRequest) catch {
                         r.kind.deinit(alloc);
-                        self.client.postResult(r.id, .err);
+                        self.postResult(r.id, .err);
                         return false;
                     };
                     req.* = .{ .id = r.id, .kind = r.kind };
                     self.active_requests.append(alloc, req) catch {
                         req.kind.deinit(alloc);
                         alloc.destroy(req);
-                        self.client.postResult(r.id, .err);
+                        self.postResult(r.id, .err);
                         return false;
                     };
                     req.future = self.server_io.concurrent(ServerRuntime.executeRequestFiber, .{ self, req }) catch {
@@ -1449,39 +1489,27 @@ pub const Client = struct {
     }
 
     fn pumpLoop(server: *ServerRuntime) void {
-        const client = server.client;
-        var batch: std.ArrayListUnmanaged(ServerCommand) = .empty;
-        defer batch.deinit(client.allocator);
+        const allocator = server.client.allocator;
+        var buffer: [64]ServerCommand = undefined;
 
         var cleanup_future = server.server_io.concurrent(cacheCleanupFiber, .{server}) catch null;
 
         while (true) {
             server.reapDone();
 
-            client.inbox_mutex.lockUncancelable(client.worker_io);
-            if (client.inbox.items.len == 0) {
-                // Reset ONLY while holding `inbox_mutex` with an empty inbox
-                // so a concurrent main-thread enqueue can never lose a wakeup.
-                client.inbox_event.reset();
-                client.inbox_mutex.unlock(client.worker_io);
-                client.inbox_event.wait(server.server_io) catch break;
-                continue;
-            }
-            // Swap inbox into local batch so we release the mutex immediately.
-            std.mem.swap(std.ArrayListUnmanaged(ServerCommand), &client.inbox, &batch);
-            client.inbox_mutex.unlock(client.worker_io);
+            // Block for the first command, then drain the rest of the batch
+            // immediately so notifications/cancellations that arrived together
+            // apply before newly spawned request fibers execute.
+            const count = server.parent_port.receiveBatch(server.server_io, &buffer) catch break;
 
             var should_stop = false;
-            for (batch.items) |*cmd| {
+            for (buffer[0..count]) |*cmd| {
                 if (should_stop) {
-                    cmd.deinit(client.allocator);
+                    cmd.deinit(allocator);
                     continue;
                 }
-                if (server.applyCommand(cmd)) {
-                    should_stop = true;
-                }
+                if (server.applyCommand(cmd)) should_stop = true;
             }
-            batch.clearRetainingCapacity();
 
             if (should_stop) break;
         }
@@ -1502,13 +1530,14 @@ pub const Client = struct {
             runtime: ServerRuntime,
         };
 
-        pub fn setup(state: *State, client: *Client, server_io: Io) !void {
+        pub fn setup(state: *State, client: *Client, server_io: Io, parent_port: JsonWorker.ParentPort) !void {
             state.schema_req = schema_req_mod.JsonSchemaRequestService.init(client.allocator, server_io);
             errdefer state.schema_req.deinit();
             const service = try service_mod.JsonService.init(client.allocator, state.schema_req.interface(), .{});
             state.runtime = .{
                 .client = client,
                 .server_io = server_io,
+                .parent_port = parent_port,
                 .schema_req = &state.schema_req,
                 .service = service,
             };
@@ -1522,15 +1551,6 @@ pub const Client = struct {
             state.runtime.service.deinit();
             state.schema_req.deinit();
             state.runtime.active_requests.deinit(state.runtime.client.allocator);
-            state.runtime.client.markClosed();
         }
     };
-
-    fn markClosed(self: *Client) void {
-        self.results_mutex.lockUncancelable(self.worker_io);
-        self.closed = true;
-        self.results_cond.broadcast(self.worker_io);
-        self.dispatch_task.post();
-        self.results_mutex.unlock(self.worker_io);
-    }
 };

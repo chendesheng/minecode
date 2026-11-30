@@ -378,3 +378,37 @@ test "jsonLanguageClient: rapid concurrent enqueue/drain has no lost wakeups" {
     }
     try std.testing.expectEqual(N, counter.done);
 }
+
+test "jsonLanguageClient: bursty two-way traffic beyond ring capacity completes without deadlock" {
+    const allocator = std.testing.allocator;
+    const client = try Client.start(allocator, std.testing.io);
+    defer client.deinit();
+
+    const uri = "file:///overflow.json";
+    try client.didOpen(uri, "json", "{\"a\":1}");
+
+    const Counter = struct {
+        done: usize = 0,
+        fn cb(ctx: *anyopaque, _: ?[]const json_language.Diagnostic) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.done += 1;
+        }
+    };
+    var counter = Counter{};
+
+    // More than twice the 128-message ring capacity in both directions: the
+    // non-blocking postMessage path must spill into strict FIFO overflow
+    // without deadlocking or losing a command/result.
+    const N: usize = 300;
+    for (0..N) |i| {
+        const text = try std.fmt.allocPrint(allocator, "{{\"n\": {d}}}", .{i});
+        defer allocator.free(text);
+        try client.didChange(uri, @intCast(i + 2), text);
+        _ = try client.requestDiagnostics(uri, .{ .context = &counter, .complete = Counter.cb });
+    }
+    const deadline = std.Io.Timestamp.now(std.testing.io, .awake).toMilliseconds() + 30_000;
+    while (counter.done < N and std.Io.Timestamp.now(std.testing.io, .awake).toMilliseconds() < deadline) {
+        _ = client.dispatchResponses(true);
+    }
+    try std.testing.expectEqual(N, counter.done);
+}
