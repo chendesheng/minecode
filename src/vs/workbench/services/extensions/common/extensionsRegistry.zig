@@ -228,17 +228,6 @@ fn collectContributions(
     defer parse_arena.deinit();
     const temporary = parse_arena.allocator();
 
-    // VS Code manifests store theme labels as `%nlsKey%`; resolve the default
-    // `package.nls.json` so the scanner exposes the same label a user sees.
-    var nls: ?std.json.ObjectMap = null;
-    const nls_path = try std.fs.path.join(allocator, &.{ absolute, "package.nls.json" });
-    defer allocator.free(nls_path);
-    if (std.Io.Dir.cwd().readFileAlloc(io, nls_path, temporary, .unlimited)) |nls_text| {
-        if (std.json.parseFromSliceLeaky(std.json.Value, temporary, nls_text, .{})) |nls_value| {
-            if (nls_value == .object) nls = nls_value.object;
-        } else |_| {}
-    } else |_| {}
-
     if (points.get("languages")) |items| {
         if (items == .array) {
             for (items.array.items) |item| {
@@ -281,7 +270,28 @@ fn collectContributions(
     }
 
     if (points.get("themes")) |items| {
-        if (items == .array) {
+        if (items == .array and items.array.items.len > 0) {
+            // VS Code manifests store theme labels as `%nlsKey%`; load the
+            // default `package.nls.json` only when a contributed theme label
+            // actually references an NLS key.
+            var needs_nls = false;
+            for (items.array.items) |item| {
+                if (item != .object) continue;
+                const raw_label = stringField(item.object, "label") orelse continue;
+                if (raw_label.len >= 3 and raw_label[0] == '%' and raw_label[raw_label.len - 1] == '%') {
+                    needs_nls = true;
+                    break;
+                }
+            }
+            var nls: ?std.json.ObjectMap = null;
+            if (needs_nls) {
+                const nls_path = try std.fs.path.join(temporary, &.{ absolute, "package.nls.json" });
+                if (std.Io.Dir.cwd().readFileAlloc(io, nls_path, temporary, .unlimited)) |nls_text| {
+                    if (std.json.parseFromSliceLeaky(std.json.Value, temporary, nls_text, .{})) |nls_value| {
+                        if (nls_value == .object) nls = nls_value.object;
+                    } else |_| {}
+                } else |_| {}
+            }
             for (items.array.items) |item| {
                 if (item != .object) continue;
                 const theme = item.object;
@@ -308,8 +318,8 @@ fn collectContributions(
             const relative = stringField(item.object, "path") orelse continue;
             const path = try std.fs.path.join(temporary, &.{ root_copy, relative });
             const raw = std.Io.Dir.cwd().readFileAlloc(io, path, temporary, .limited(8 * 1024 * 1024)) catch continue;
-            const json = configuration_models.stripJsonc(temporary, raw) catch continue;
-            const data = std.json.parseFromSliceLeaky(std.json.Value, scratch, json, .{ .allocate = .alloc_always }) catch continue;
+            const json = configuration_models.stripJsoncCow(temporary, raw) catch continue;
+            const data = std.json.parseFromSliceLeaky(std.json.Value, scratch, json.slice, .{ .allocate = .alloc_always }) catch continue;
             if (data == .object) try contributions.icon_themes.append(.{ .id = try scratch.dupe(u8, id), .data = data });
         };
     }

@@ -593,6 +593,29 @@ pub const ProbeResult = struct {
     }
 };
 
+/// Writes the cell-border capability query without DA1 or flushing, so a host
+/// can pipeline it alongside other startup queries under a single DA1 sentinel.
+pub fn writeQuery(out: *std.Io.Writer) !void {
+    try out.writeAll(query);
+}
+
+/// Writes the Primary Device Attributes sentinel without flushing.
+pub fn writeDa1(out: *std.Io.Writer) !void {
+    try out.writeAll(da1);
+}
+
+/// Parses cell-border capability support from a raw terminal reply buffer
+/// without duplicating `leftover`.
+pub fn parseProbeReply(input: []const u8) ProbeResult {
+    const capabilities = parseReply(input);
+    const supported = if (capabilities) |value| value.has(.pen) else false;
+    return .{
+        .supported = supported,
+        .capabilities = capabilities orelse .{},
+        .leftover = null,
+    };
+}
+
 /// Sends the capability query followed by Primary Device Attributes and reads
 /// replies in order: a cell-border answer before DA1 means support, DA1 without
 /// one means the terminal (or multiplexer) discarded the unknown DCS. A short
@@ -603,16 +626,16 @@ pub fn probe(
     out: *std.Io.Writer,
     host: ProbeHost,
 ) !ProbeResult {
-    try out.writeAll(query);
-    try out.writeAll(da1);
+    try writeQuery(out);
+    try writeDa1(out);
     try out.flush();
 
     var buffer: std.ArrayList(u8) = .empty;
     defer buffer.deinit(allocator);
 
-    const deadline = std.Io.Timestamp.now(io, .real).toMilliseconds() + probe_timeout_ms;
+    const deadline = std.Io.Timestamp.now(io, .awake).toMilliseconds() + probe_timeout_ms;
     while (true) {
-        const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
+        const now = std.Io.Timestamp.now(io, .awake).toMilliseconds();
         if (now >= deadline) break;
         const remaining: i32 = @intCast(@min(deadline - now, probe_timeout_ms));
         if (!try host.poll(host.context, remaining)) break;
@@ -624,13 +647,7 @@ pub fn probe(
         if (containsDa1(buffer.items)) break;
     }
 
-    const capabilities = parseReply(buffer.items);
-    const supported = if (capabilities) |value| value.has(.pen) else false;
-    const leftover = if (buffer.items.len == 0) null else try allocator.dupe(u8, buffer.items);
-
-    return .{
-        .supported = supported,
-        .capabilities = capabilities orelse .{},
-        .leftover = leftover,
-    };
+    var result = parseProbeReply(buffer.items);
+    result.leftover = if (buffer.items.len == 0) null else try allocator.dupe(u8, buffer.items);
+    return result;
 }

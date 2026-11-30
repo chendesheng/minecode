@@ -475,6 +475,9 @@ pub const TerminalWorkbench = struct {
     hovered_sash: ?union(enum) { workbench: WorkbenchGrid.Sash, editor: *LayoutNode } = null,
     declarative: ?*const extensions_registry.Registry = null,
     json_client: ?*json_language.Client = null,
+    json_server_path: ?[]u8 = null,
+    owned_json_client: bool = false,
+    json_server_start: ?*JsonServerStart = null,
     language_features: ?*LanguageFeaturesService = null,
     document_semantic_tokens: ?*@import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
     marker_service: ?*MarkerService = null,
@@ -650,8 +653,11 @@ pub const TerminalWorkbench = struct {
         self.clipboard_api = self.clipboard_service.interface();
         self.hovered_tab = null;
         self.hovered_pane = null;
-        self.declarative = null;
+        self.declarative = options.initial_declarative;
         self.json_client = null;
+        self.json_server_path = null;
+        self.owned_json_client = false;
+        self.json_server_start = null;
         self.language_features = null;
         self.document_semantic_tokens = null;
         self.marker_service = null;
@@ -659,13 +665,17 @@ pub const TerminalWorkbench = struct {
         self.marker_navigation = null;
         self.marker_navigation_api = null;
         self.snippet_provider = SnippetCompletionProvider.init(allocator, io);
+        if (self.declarative) |catalog| self.snippet_provider.setCatalog(catalog);
         self.snippet_registration = null;
         self.word_completion_provider = null;
         self.word_completion_registration = null;
         self.textual_highlight_feature = null;
         self.outline_creator = null;
         self.outline_view = null;
-        self.workspace = try WorkspaceContextService.initEmpty(allocator, "workspace");
+        self.workspace = if (options.initial_workspace_folders.len > 0)
+            try WorkspaceContextService.initWithFolders(allocator, "workspace", options.initial_workspace_folders)
+        else
+            try WorkspaceContextService.initEmpty(allocator, "workspace");
         errdefer self.workspace.deinit();
         self.label_service = .{ .workspace = self.workspace };
         self.label_api = self.label_service.interface();
@@ -980,6 +990,7 @@ pub const TerminalWorkbench = struct {
                         editor.attachCodeEditorService(host.code_editor_api, &host.word_highlight_session) catch {};
                         host.configured_languages.applyToEditor(editor);
                         if (host.language_features) |features| editor.attachLanguageServices(features, host.marker_service, host.marker_decorations);
+                        host.maybeStartJsonLanguageServer(editor);
                     }
                 }.configure,
                 .configure_tab = struct {
@@ -1908,7 +1919,22 @@ pub const TerminalWorkbench = struct {
     pub fn deinit(self: *TerminalWorkbench) void {
         if (self.language_status_contribution) |contribution| contribution.deinit();
         self.language_status_contribution = null;
-        if (self.json_client) |client| client.attachWindow(null);
+        self.cancelJsonServerStart();
+        if (self.json_server_path) |path| {
+            self.allocator.free(path);
+            self.json_server_path = null;
+        }
+        if (self.json_client) |client| {
+            client.attachWindow(null);
+            if (self.owned_json_client) {
+                for (self.part.group_views.items) |pane| {
+                    for (pane.tabs.items) |tab| tab.editor.setJsonLanguageClient(null);
+                }
+                client.deinit();
+                self.json_client = null;
+                self.owned_json_client = false;
+            }
+        }
         if (self.configuration) |configuration| configuration.cancelUpdates();
         self.text_model_resolver.cancelPendingSaves();
         self.deinitBulkEditPreview();
@@ -2298,6 +2324,8 @@ pub const TerminalWorkbench = struct {
                     zen_mode_contribution.defaults_json,
                     @import("../vs/workbench/contrib/accessibility/browser/accessibilityConfiguration.zig").defaults_json,
                 },
+                .extra_register_context = if (self.declarative) |catalog| catalog else null,
+                .extra_register = if (self.declarative != null) registerDeclarativeDefaults else null,
             },
         );
         self.configuration.?.attachWindow(&self.window_events);
@@ -2311,7 +2339,6 @@ pub const TerminalWorkbench = struct {
         if (self.core.notification_controller) |controller| try controller.attachConfiguration(self.configuration);
         try self.configuration.?.onDidChangeConfiguration(self, onWorkbenchConfigurationChange);
         try self.tab_focus.setTabFocusMode(self.configuration.?.getBool("editor.tabFocusMode", false));
-        if (self.declarative) |catalog| try self.applyExtensionDefaults(catalog);
         if (self.terminal_service) |service| service.options.configuration = self.configuration;
         self.settings_watcher = SettingsWatcher.init(self.allocator, self.io, self.configuration.?, try self.ensureFileService(), &self.window_events) catch null;
         if (self.settings_watcher) |watcher| {
@@ -3178,13 +3205,18 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    fn applyExtensionDefaults(self: *TerminalWorkbench, catalog: *const extensions_registry.Registry) !void {
-        const config = self.configuration orelse return;
+    fn registerDeclarativeDefaults(context: *const anyopaque, registry: *@import("../vs/platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
+        const catalog: *const extensions_registry.Registry = @ptrCast(@alignCast(context));
         for (catalog.extensions) |extension| {
             if (extension.configuration_defaults) |defaults| {
-                try configuration_extension_point.registerConfigurationDefaults(config.registry, defaults);
+                try configuration_extension_point.registerConfigurationDefaults(registry, defaults);
             }
         }
+    }
+
+    fn applyExtensionDefaults(self: *TerminalWorkbench, catalog: *const extensions_registry.Registry) !void {
+        const config = self.configuration orelse return;
+        try registerDeclarativeDefaults(catalog, config.registry);
         try config.reload();
     }
 
@@ -3249,9 +3281,123 @@ pub const TerminalWorkbench = struct {
         return config.getValue("json.schemas", .{});
     }
 
+    const JsonServerStart = struct {
+        owner: *TerminalWorkbench,
+        server_path: []u8,
+        result: ?*json_language.Client = null,
+        failed: bool = false,
+        completion: @import("../vs/base/common/windowDispatch.zig").Task,
+        future: Io.Future(void) = undefined,
+
+        fn run(self: *JsonServerStart) void {
+            defer self.completion.post();
+            const dispatch = @import("../vs/base/common/windowDispatch.zig");
+            self.result = dispatch.workerCall(self.completion.queue.?.io, json_language.Client.start, .{ self.owner.allocator, "node", self.server_path }) catch {
+                self.failed = true;
+                return;
+            };
+        }
+
+        fn complete(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *JsonServerStart = @ptrCast(@alignCast(context));
+            const owner = self.owner;
+            self.future.await(self.completion.queue.?.io);
+            owner.json_server_start = null;
+            const client = self.result;
+            const failed = self.failed;
+            owner.allocator.free(self.server_path);
+            owner.allocator.destroy(self);
+            if (client) |started| {
+                if (owner.json_client != null) {
+                    started.deinit();
+                    return false;
+                }
+                owner.owned_json_client = true;
+                owner.setJsonLanguageClient(started);
+                owner.configureJsonLanguage();
+                owner.requestFrame();
+                return true;
+            }
+            if (failed) {
+                if (owner.json_server_path) |path| {
+                    owner.allocator.free(path);
+                    owner.json_server_path = null;
+                }
+            }
+            return false;
+        }
+
+        fn cancel(self: *JsonServerStart) void {
+            self.future.cancel(self.completion.queue.?.io);
+            self.completion.schedule(null);
+            if (self.result) |client| client.deinit();
+            self.owner.allocator.free(self.server_path);
+            self.owner.allocator.destroy(self);
+        }
+    };
+
+    /// Configures the bundled JSON language server script path for lazy,
+    /// asynchronous activation matching upstream `json-language-features`
+    /// (`onLanguage:json`, `onLanguage:jsonc`, `onLanguage:snippets`).
+    pub fn setJsonLanguageServerPath(self: *TerminalWorkbench, path: ?[]const u8) !void {
+        if (self.json_server_path) |old| {
+            self.allocator.free(old);
+            self.json_server_path = null;
+        }
+        if (path) |value| {
+            self.json_server_path = try self.allocator.dupe(u8, value);
+            for (self.part.group_views.items) |pane| {
+                for (pane.tabs.items) |tab| self.maybeStartJsonLanguageServer(tab.editor);
+            }
+        }
+    }
+
+    fn isJsonLanguage(language_id: []const u8) bool {
+        return std.mem.eql(u8, language_id, "json") or
+            std.mem.eql(u8, language_id, "jsonc") or
+            std.mem.eql(u8, language_id, "snippets");
+    }
+
+    fn maybeStartJsonLanguageServer(self: *TerminalWorkbench, editor: *Editor) void {
+        if (self.json_client != null or self.json_server_start != null) return;
+        const path = self.json_server_path orelse return;
+        if (!isJsonLanguage(editor.languageId())) return;
+        const job = self.allocator.create(JsonServerStart) catch return;
+        const path_copy = self.allocator.dupe(u8, path) catch {
+            self.allocator.destroy(job);
+            return;
+        };
+        job.* = .{
+            .owner = self,
+            .server_path = path_copy,
+            .completion = .{ .queue = &self.window_events, .context = job, .run = JsonServerStart.complete, .progress = true },
+        };
+        job.future = self.window_events.io.concurrent(JsonServerStart.run, .{job}) catch {
+            self.allocator.free(path_copy);
+            self.allocator.destroy(job);
+            return;
+        };
+        self.json_server_start = job;
+    }
+
+    fn cancelJsonServerStart(self: *TerminalWorkbench) void {
+        const job = self.json_server_start orelse return;
+        self.json_server_start = null;
+        job.cancel();
+    }
+
     pub fn setJsonLanguageClient(self: *TerminalWorkbench, client: ?*json_language.Client) void {
         if (self.json_client != client) {
-            if (self.json_client) |previous| previous.attachWindow(null);
+            if (self.json_client) |previous| {
+                previous.attachWindow(null);
+                if (self.owned_json_client) {
+                    for (self.part.group_views.items) |pane| {
+                        for (pane.tabs.items) |tab| tab.editor.setJsonLanguageClient(null);
+                    }
+                    previous.deinit();
+                    self.owned_json_client = false;
+                }
+            }
             if (client) |value| value.attachWindow(&self.window_events);
         }
         self.json_client = client;
@@ -3281,6 +3427,16 @@ pub const TerminalWorkbench = struct {
         try self.git_model.bindWorkspace(self.workspace, self.editor_api, .{ .context = self, .open_repository = scanGitRepository, .close_repository = closeGitRepository });
         for (self.workspace.getWorkspace().folders.items) |folder| {
             try self.openGitRepository(folder.resource);
+        }
+    }
+
+    /// Asynchronous startup counterpart of `initGit`: binds workspace folder
+    /// listeners and launches Git discovery/status on `worker_io` so startup
+    /// never blocks the first frame on Git CLI latency.
+    pub fn initGitAsync(self: *TerminalWorkbench) !void {
+        try self.git_model.bindWorkspace(self.workspace, self.editor_api, .{ .context = self, .open_repository = scanGitRepository, .close_repository = closeGitRepository });
+        for (self.workspace.getWorkspace().folders.items) |folder| {
+            try scanGitRepository(self, folder.resource);
         }
     }
 
@@ -3350,6 +3506,7 @@ pub const TerminalWorkbench = struct {
         if (!first) {
             try self.scm.registerProvider(provider.interface(), &quick_providers);
             if (self.file_watcher_service) |files_service| provider.watch(files_service) catch {};
+            self.requestFrame();
             return;
         }
         try self.scm.attachProvider(provider.interface(), &quick_providers, .{
@@ -3401,6 +3558,7 @@ pub const TerminalWorkbench = struct {
         try self.scm.attachContainer(&self.sidebar_part, &self.view_descriptor_service, self.explorer_panes.?, provider.historyProvider() != null);
 
         if (self.file_watcher_service) |files_service| provider.watch(files_service) catch {};
+        self.requestFrame();
     }
 
     /// Re-reads git status, the SCM rows, the quick-diff baselines, the

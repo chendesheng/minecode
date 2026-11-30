@@ -57,6 +57,24 @@ pub const Server = struct {
         return .{ .stream = try self.listener.accept(io) };
     }
 
+    /// Accepts a connection like `accept`, polling in short slices so an async
+    /// startup worker can observe cancellation without waiting for the full
+    /// startup timeout.
+    pub fn acceptCancelable(self: *Server, io: Io, timeout_ms: u32, canceled: *const std.atomic.Value(bool)) !Connection {
+        const start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
+        const deadline_ms = start_ms + @as(i64, timeout_ms);
+        while (true) {
+            if (canceled.load(.acquire)) return error.Canceled;
+            const now_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
+            if (now_ms >= deadline_ms) return error.Timeout;
+            const remaining: u32 = @intCast(@min(deadline_ms - now_ms, 25));
+            return self.accept(io, remaining) catch |err| switch (err) {
+                error.Timeout => continue,
+                else => return err,
+            };
+        }
+    }
+
     pub fn deinit(self: *Server, io: Io) void {
         if (windows) self.listener.close() else {
             self.listener.deinit(io);

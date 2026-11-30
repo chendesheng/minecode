@@ -14657,3 +14657,72 @@ test "Workbench: Restart Extensions applies active removal without closing edito
     try std.testing.expect(workbench.activeTab().? == tab);
     try std.testing.expect(service.runtimeState("fixture.active") == null);
 }
+
+test "Workbench: initGitAsync discovers repository without blocking and attaches SCM on dispatch" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(io, &root_buf)];
+    if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+    _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Async Git Test" });
+    _ = try runGitTest(allocator, root, &.{ "config", "user.email", "async@example.invalid" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "note.txt", .data = "hello\n" });
+    _ = try runGitTest(allocator, root, &.{ "add", "note.txt" });
+    _ = try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" });
+
+    var surface: ui.Surface = undefined;
+    try terminal_workbench.initWindowSurface(&surface, allocator, 100, 30);
+    defer surface.deinit();
+    const workbench = try @import("app.zig").startWorkbenchWithOptions(allocator, io, &surface, &.{}, null, .{
+        .initial_workspace_folders = &.{root},
+    });
+    defer workbench.deinit();
+
+    try workbench.initGitAsync();
+    const deadline = time_compat.milliTimestamp(io) + 10_000;
+    while (workbench.git_model.repository == null and time_compat.milliTimestamp(io) < deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (workbench.git_model.repository == null) std.Io.sleep(workbench.async_io, .fromMilliseconds(5), .awake) catch {};
+    }
+    try std.testing.expect(workbench.git_model.repository != null);
+    try std.testing.expect(workbench.scm.changes != null);
+}
+
+test "Workbench: ExtensionHostRuntime.startAsync fails fast when extensionHost.mjs is missing" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(io, &root_buf)];
+
+    const window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const enablement = try @import("../vs/workbench/services/extensionManagement/browser/extensionEnablementService.zig").ExtensionEnablementService.init(allocator, null);
+    defer enablement.deinit();
+    const service = try extensions_service_mod.ExtensionsWorkbenchService.init(allocator, io, .{ .enablement = enablement });
+    defer service.deinit();
+
+    const Extensions = @import("../vs/workbench/api/browser/extensionHostAdapter.zig").Extensions;
+    var host: ?*Extensions = null;
+    defer if (host) |ext| ext.deinit();
+    var runtime: @import("extensionHostRuntime.zig").ExtensionHostRuntime = .{
+        .workbench = workbench,
+        .service = service,
+        .host = &host,
+        .user_data_dir = root,
+        .runtime_dir = root,
+    };
+    try runtime.attach();
+    defer runtime.detach();
+
+    try std.testing.expectError(
+        error.ExtensionHostBundleMissing,
+        runtime.startAsync(&.{.{ .path = root }}, null, null),
+    );
+    try std.testing.expect(host == null);
+    try std.testing.expect(runtime.pending_start == null);
+}

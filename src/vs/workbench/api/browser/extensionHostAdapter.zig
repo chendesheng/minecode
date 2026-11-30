@@ -231,19 +231,359 @@ pub const Extensions = struct {
         const self = try create(allocator, io, services, extension_paths, user_data_dir, runtime_dir, policy);
         errdefer self.deinit();
         try self.boot(runtime_dir);
-        try self.registerEditorListeners();
-        self.workspace_listener = try services.workspace.on_did_change_workspace_folders.listen(self, onWorkspaceChanged);
-        self.save_participant = .{
-            .allocator = allocator,
-            .host = self.host,
-            .window = services.window,
-            .models = .{ .context = self, .synchronize = synchronizeSaveModel },
-        };
-        try services.text_files.addDocumentSaveParticipant(self.save_participant.interface());
-        self.save_participant_registered = true;
-        self.host.attachReadyTask(&self.rpc_task);
+        try self.attachWindowListeners();
         return self;
     }
+
+    fn attachWindowListeners(self: *Extensions) !void {
+        try self.registerEditorListeners();
+        self.workspace_listener = try self.services.workspace.on_did_change_workspace_folders.listen(self, onWorkspaceChanged);
+        self.save_participant = .{
+            .allocator = self.allocator,
+            .host = self.host,
+            .window = self.services.window,
+            .models = .{ .context = self, .synchronize = synchronizeSaveModel },
+        };
+        try self.services.text_files.addDocumentSaveParticipant(self.save_participant.interface());
+        self.save_participant_registered = true;
+        self.host.attachReadyTask(&self.rpc_task);
+    }
+
+    /// Non-blocking startup handle for interactive workbench launches: runs
+    /// manifest loading, `globalStorage` setup, Node process spawn, socket
+    /// accept, and `Ready` handshake on `worker_io`, then completes the RPC
+    /// initialization handshake in a cancelable `WindowIo` fiber without
+    /// blocking the first rendered frame.
+    pub const AsyncStart = struct {
+        pub const Callback = *const fn (context: *anyopaque, host: ?*Extensions, err: ?anyerror) void;
+
+        const dispatch = @import("../../../base/common/windowDispatch.zig");
+
+        allocator: Allocator,
+        io: Io,
+        services: Services,
+        paths: []ExtensionPath,
+        user_data_dir: []u8,
+        runtime_dir: []u8,
+        enabled_proposals: [][]u8,
+        policy: manager.ProposalPolicy,
+        context: *anyopaque,
+        callback: Callback,
+        canceled: std.atomic.Value(bool) = .init(false),
+
+        // Worker-prepared outputs transferred to the window thread.
+        descriptions: ?[]manager.ExtensionDescription = null,
+        extension_ptrs: ?[]const *const manager.ExtensionDescription = null,
+        product_config: ?std.json.Parsed(std.json.Value) = null,
+        resolved_data_dir: ?[]u8 = null,
+        host: ?*manager.HostManager = null,
+        worker_err: ?anyerror = null,
+
+        phase: enum { worker, fiber, done } = .worker,
+        worker_completion: Task,
+        boot_completion: Task,
+        worker_future: Io.Future(void) = undefined,
+        boot_group: Io.Group = .init,
+        booting_ext: ?*Extensions = null,
+        boot_err: ?anyerror = null,
+
+        pub fn start(
+            allocator: Allocator,
+            io: Io,
+            services: Services,
+            extension_paths: []const ExtensionPath,
+            user_data_dir: []const u8,
+            runtime_dir: []const u8,
+            policy: manager.ProposalPolicy,
+            context: *anyopaque,
+            callback: Callback,
+        ) !*AsyncStart {
+            const host_script = try std.fs.path.join(allocator, &.{ runtime_dir, "extensionHost.mjs" });
+            defer allocator.free(host_script);
+            std.Io.Dir.cwd().access(io, host_script, .{}) catch return error.ExtensionHostBundleMissing;
+
+            const self = try allocator.create(AsyncStart);
+            errdefer allocator.destroy(self);
+
+            const owned_paths = try allocator.alloc(ExtensionPath, extension_paths.len);
+            var copied_paths: usize = 0;
+            errdefer {
+                for (owned_paths[0..copied_paths]) |entry| allocator.free(entry.path);
+                allocator.free(owned_paths);
+            }
+            for (extension_paths, 0..) |entry, i| {
+                owned_paths[i] = .{
+                    .path = try allocator.dupe(u8, entry.path),
+                    .is_builtin = entry.is_builtin,
+                    .is_under_development = entry.is_under_development,
+                    .explicit_proposed_api = entry.explicit_proposed_api,
+                };
+                copied_paths = i + 1;
+            }
+
+            const owned_data = try allocator.dupe(u8, user_data_dir);
+            errdefer allocator.free(owned_data);
+            const owned_runtime = try allocator.dupe(u8, runtime_dir);
+            errdefer allocator.free(owned_runtime);
+
+            const owned_proposals = try allocator.alloc([]u8, policy.enabled_extensions.len);
+            var copied_proposals: usize = 0;
+            errdefer {
+                for (owned_proposals[0..copied_proposals]) |id| allocator.free(id);
+                allocator.free(owned_proposals);
+            }
+            for (policy.enabled_extensions, 0..) |id, i| {
+                owned_proposals[i] = try allocator.dupe(u8, id);
+                copied_proposals = i + 1;
+            }
+
+            var effective_policy = policy;
+            effective_policy.enabled_extensions = owned_proposals;
+            effective_policy.product = .null;
+
+            self.* = .{
+                .allocator = allocator,
+                .io = io,
+                .services = services,
+                .paths = owned_paths,
+                .user_data_dir = owned_data,
+                .runtime_dir = owned_runtime,
+                .enabled_proposals = owned_proposals,
+                .policy = effective_policy,
+                .context = context,
+                .callback = callback,
+                .worker_completion = .{ .queue = services.window, .context = self, .run = onWorkerComplete, .progress = true },
+                .boot_completion = .{ .queue = services.window, .context = self, .run = onBootComplete, .progress = true },
+            };
+
+            self.worker_future = try services.window.io.concurrent(workerRun, .{self});
+            return self;
+        }
+
+        fn workerRun(self: *AsyncStart) void {
+            defer self.worker_completion.post();
+            dispatch.workerCall(self.services.window.io, prepareWorker, .{self}) catch |err| {
+                self.worker_err = err;
+            };
+        }
+
+        fn prepareWorker(self: *AsyncStart) !void {
+            const worker_io = self.services.window.workerIo();
+            if (self.canceled.load(.acquire)) return error.Canceled;
+
+            const owned_descriptions = try extension_service.readExtensions(self.allocator, worker_io, self.paths);
+            errdefer {
+                for (owned_descriptions) |*description| description.deinit(self.allocator);
+                self.allocator.free(owned_descriptions);
+            }
+            if (self.canceled.load(.acquire)) return error.Canceled;
+
+            const extension_ptrs = try self.allocator.alloc(*const manager.ExtensionDescription, owned_descriptions.len);
+            errdefer self.allocator.free(extension_ptrs);
+            for (owned_descriptions, 0..) |*description, index| extension_ptrs[index] = description;
+
+            const cwd = try std.Io.Dir.cwd().realPathFileAlloc(worker_io, ".", self.allocator);
+            defer self.allocator.free(cwd);
+            const data = try std.fs.path.resolve(self.allocator, &.{ cwd, self.user_data_dir });
+            errdefer self.allocator.free(data);
+
+            var product_config: ?std.json.Parsed(std.json.Value) = null;
+            errdefer if (product_config) |config| config.deinit();
+            const product_path = try std.fs.path.join(self.allocator, &.{ self.runtime_dir, "product.json" });
+            defer self.allocator.free(product_path);
+            const product_bytes = std.Io.Dir.cwd().readFileAlloc(worker_io, product_path, self.allocator, .limited(16 * 1024 * 1024)) catch |err| switch (err) {
+                error.FileNotFound => null,
+                else => return err,
+            };
+            if (product_bytes) |bytes| {
+                defer self.allocator.free(bytes);
+                product_config = try std.json.parseFromSlice(std.json.Value, self.allocator, bytes, .{ .allocate = .alloc_always });
+            }
+
+            if (self.canceled.load(.acquire)) return error.Canceled;
+            const host_script = try std.fs.path.join(self.allocator, &.{ self.runtime_dir, "extensionHost.mjs" });
+            defer self.allocator.free(host_script);
+            const host = try manager.HostManager.startCancelable(self.allocator, .{
+                .host_script = host_script,
+                .extensions = extension_ptrs,
+                .workspace_name = "workspace",
+                .user_data_dir = data,
+                .app_root = self.runtime_dir,
+                .parent_pid = @intCast(manager.currentProcessId()),
+            }, &self.canceled);
+            errdefer host.deinit();
+
+            try host.expectControlCancelable(2, manager.startup_timeout_ms, &self.canceled);
+
+            self.descriptions = owned_descriptions;
+            self.extension_ptrs = extension_ptrs;
+            self.product_config = product_config;
+            self.resolved_data_dir = data;
+            self.host = host;
+        }
+
+        fn onWorkerComplete(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *AsyncStart = @ptrCast(@alignCast(context));
+            self.worker_future.await(self.services.window.io);
+            if (self.canceled.load(.acquire)) {
+                self.freePrepared();
+                self.destroy();
+                return false;
+            }
+            if (self.worker_err) |err| {
+                const cb = self.callback;
+                const ctx = self.context;
+                self.freePrepared();
+                self.destroy();
+                cb(ctx, null, err);
+                return false;
+            }
+
+            const owned_descriptions = self.descriptions.?;
+            const extension_ptrs = self.extension_ptrs.?;
+            const product_config = self.product_config;
+            const data = self.resolved_data_dir.?;
+            const host = self.host.?;
+            self.descriptions = null;
+            self.extension_ptrs = null;
+            self.product_config = null;
+            self.resolved_data_dir = null;
+            self.host = null;
+
+            var effective_policy = self.policy;
+            if (product_config) |config| effective_policy.product = config.value;
+
+            const ext = Extensions.createFromPrepared(
+                self.allocator,
+                self.io,
+                self.services,
+                owned_descriptions,
+                extension_ptrs,
+                product_config,
+                data,
+                effective_policy,
+                host,
+            ) catch |err| {
+                host.deinit();
+                if (product_config) |config| config.deinit();
+                self.allocator.free(data);
+                self.allocator.free(extension_ptrs);
+                for (owned_descriptions) |*description| description.deinit(self.allocator);
+                self.allocator.free(owned_descriptions);
+                const cb = self.callback;
+                const ctx = self.context;
+                self.destroy();
+                cb(ctx, null, err);
+                return false;
+            };
+            ext.attachWindowListeners() catch |err| {
+                ext.deinit();
+                const cb = self.callback;
+                const ctx = self.context;
+                self.destroy();
+                cb(ctx, null, err);
+                return false;
+            };
+
+            self.booting_ext = ext;
+            self.phase = .fiber;
+            self.boot_group.async(self.services.window.io, bootFiber, .{self});
+            return false;
+        }
+
+        fn bootFiber(self: *AsyncStart) void {
+            defer self.boot_completion.post();
+            const ext = self.booting_ext orelse return;
+            ext.bootAsync(self.runtime_dir) catch |err| {
+                self.boot_err = err;
+            };
+        }
+
+        fn onBootComplete(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *AsyncStart = @ptrCast(@alignCast(context));
+            self.boot_group.await(self.services.window.io) catch {};
+            self.phase = .done;
+            const ext = self.booting_ext;
+            self.booting_ext = null;
+            const err = self.boot_err;
+            const cb = self.callback;
+            const ctx = self.context;
+            const canceled = self.canceled.load(.acquire);
+            self.destroy();
+            if (canceled) {
+                if (ext) |value| value.deinit();
+                return false;
+            }
+            if (err) |boot_err| {
+                if (ext) |value| value.deinit();
+                cb(ctx, null, boot_err);
+                return false;
+            }
+            cb(ctx, ext, null);
+            return ext != null;
+        }
+
+        pub fn cancel(self: *AsyncStart) void {
+            self.canceled.store(true, .release);
+            self.worker_completion.schedule(null);
+            self.boot_completion.schedule(null);
+            switch (self.phase) {
+                .worker => {
+                    self.worker_future.cancel(self.services.window.io);
+                    self.freePrepared();
+                },
+                .fiber => {
+                    self.boot_group.cancel(self.services.window.io);
+                    if (self.booting_ext) |ext| {
+                        ext.deinit();
+                        self.booting_ext = null;
+                    }
+                },
+                .done => {
+                    self.boot_group.await(self.services.window.io) catch {};
+                    if (self.booting_ext) |ext| {
+                        ext.deinit();
+                        self.booting_ext = null;
+                    }
+                },
+            }
+            self.destroy();
+        }
+
+        fn freePrepared(self: *AsyncStart) void {
+            if (self.host) |host| {
+                host.deinit();
+                self.host = null;
+            }
+            if (self.product_config) |config| {
+                config.deinit();
+                self.product_config = null;
+            }
+            if (self.resolved_data_dir) |data| {
+                self.allocator.free(data);
+                self.resolved_data_dir = null;
+            }
+            if (self.extension_ptrs) |ptrs| {
+                self.allocator.free(ptrs);
+                self.extension_ptrs = null;
+            }
+            if (self.descriptions) |descriptions| {
+                for (descriptions) |*description| description.deinit(self.allocator);
+                self.allocator.free(descriptions);
+                self.descriptions = null;
+            }
+        }
+
+        fn destroy(self: *AsyncStart) void {
+            for (self.paths) |entry| self.allocator.free(entry.path);
+            self.allocator.free(self.paths);
+            self.allocator.free(self.user_data_dir);
+            self.allocator.free(self.runtime_dir);
+            for (self.enabled_proposals) |id| self.allocator.free(id);
+            self.allocator.free(self.enabled_proposals);
+            self.allocator.destroy(self);
+        }
+    };
 
     fn create(
         allocator: Allocator,
@@ -254,8 +594,12 @@ pub const Extensions = struct {
         runtime_dir: []const u8,
         policy: manager.ProposalPolicy,
     ) !*Extensions {
-        const self = try allocator.create(Extensions);
-        errdefer allocator.destroy(self);
+        const host_script = try std.fs.path.join(allocator, &.{ runtime_dir, "extensionHost.mjs" });
+        defer allocator.free(host_script);
+        // Fail before reading manifests or spawning node: without the bundle
+        // the host can never connect, and reading all 87+ manifests first
+        // would waste ~80ms at startup.
+        std.Io.Dir.cwd().access(io, host_script, .{}) catch return error.ExtensionHostBundleMissing;
 
         const owned_descriptions = try extension_service.readExtensions(allocator, io, extension_paths);
         errdefer {
@@ -265,10 +609,6 @@ pub const Extensions = struct {
         const extension_ptrs = try allocator.alloc(*const manager.ExtensionDescription, owned_descriptions.len);
         errdefer allocator.free(extension_ptrs);
         for (owned_descriptions, 0..) |*description, index| extension_ptrs[index] = description;
-        // Upstream configurationExtensionPoint applies one registry delta for
-        // all added extensions. Rebuild the effective configuration once,
-        // before `$initializeConfiguration`, not after each manifest.
-        services.register_extension_configurations(services.common.context, owned_descriptions);
 
         const cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
         defer allocator.free(cwd);
@@ -292,13 +632,48 @@ pub const Extensions = struct {
         var effective_policy = policy;
         if (product_config) |config| effective_policy.product = config.value;
 
+        const host = try manager.HostManager.start(allocator, .{
+            .host_script = host_script,
+            .extensions = extension_ptrs,
+            .workspace_name = "workspace",
+            .user_data_dir = data,
+            .app_root = runtime_dir,
+            .parent_pid = @intCast(manager.currentProcessId()),
+        });
+        errdefer host.deinit();
+
+        return createFromPrepared(allocator, io, services, owned_descriptions, extension_ptrs, product_config, data, effective_policy, host);
+    }
+
+    /// Takes ownership of `owned_descriptions`, `extension_ptrs`,
+    /// `product_config`, `data`, and `host` on success. On error, the caller
+    /// retains ownership of those prepared resources and cleans them up.
+    fn createFromPrepared(
+        allocator: Allocator,
+        io: Io,
+        services: Services,
+        owned_descriptions: []manager.ExtensionDescription,
+        extension_ptrs: []const *const manager.ExtensionDescription,
+        product_config: ?std.json.Parsed(std.json.Value),
+        data: []u8,
+        effective_policy: manager.ProposalPolicy,
+        host: *manager.HostManager,
+    ) !*Extensions {
+        const self = try allocator.create(Extensions);
+        errdefer allocator.destroy(self);
+
+        // Upstream configurationExtensionPoint applies one registry delta for
+        // all added extensions. Rebuild the effective configuration once,
+        // before `$initializeConfiguration`, not after each manifest.
+        services.register_extension_configurations(services.common.context, owned_descriptions);
+
         self.* = .{
             .allocator = allocator,
             .io = io,
             .services = services,
             .file_system_actor = .{ .service = services.file_service, .allocator = allocator, .window = services.window },
             .editor_service = services.common.editors,
-            .host = undefined,
+            .host = host,
             .descriptions = owned_descriptions,
             .extension_ptrs = extension_ptrs,
             .user_data_dir = data,
@@ -318,20 +693,6 @@ pub const Extensions = struct {
         self.models_task = .{ .queue = services.window, .context = self, .run = updateModels, .progress = true };
         self.tabs_task = .{ .queue = services.window, .context = self, .run = updateTabs, .progress = true };
         self.visible_ranges_task = .{ .queue = services.window, .context = self, .run = updateVisibleRanges, .progress = true };
-        const host_script = try std.fs.path.join(allocator, &.{ runtime_dir, "extensionHost.mjs" });
-        defer allocator.free(host_script);
-        // Fail before spawning node: without the bundle the host can never
-        // connect, and the manager would otherwise wait for its socket timeout.
-        std.Io.Dir.cwd().access(io, host_script, .{}) catch return error.ExtensionHostBundleMissing;
-        self.host = try manager.HostManager.start(allocator, .{
-            .host_script = host_script,
-            .extensions = self.extension_ptrs,
-            .workspace_name = "workspace",
-            .user_data_dir = data,
-            .app_root = runtime_dir,
-            .parent_pid = @intCast(manager.currentProcessId()),
-        });
-        errdefer self.host.deinit();
         errdefer self.models.deinit();
         self.inline_completions = .{
             .editors = services.common.editors,
@@ -1689,6 +2050,89 @@ pub const Extensions = struct {
         // the host itself schedules onStartupFinished after eager activation
         // or its 10-second grace period. Providers can register while other
         // extensions are still activating, so keep the window responsive.
+        if (self.terminal_actor) |*actor| try actor.attach();
+        self.eager_start_request = try self.host.call(
+            proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
+            "$startExtensionHost",
+            &start_args,
+            null,
+            .{ .context = self, .callback = onEagerStartComplete },
+        );
+
+        try self.syncActiveDocument();
+        try self.syncTabs();
+        if (self.views_extension_point) |*point| point.enableActivation();
+    }
+
+    /// Cooperative WindowIo fiber version of `boot`: expects that the worker
+    /// already consumed `Ready (2)` and yields through `expectControlAwait` /
+    /// `requestAwait` so the TUI event loop stays responsive while the host
+    /// finishes initializing.
+    fn bootAsync(self: *Extensions, runtime_dir: []const u8) !void {
+        var arena_instance = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_instance.deinit();
+        const arena = arena_instance.allocator();
+        const cwd = try std.Io.Dir.cwd().realPathFileAlloc(self.io, ".", arena);
+        const workspace = try @import("mainThreadWorkspace.zig").workspaceData(arena, self.io, self.services.workspace);
+        const init_data = try manager.buildInitData(arena, .{
+            .host_script = "",
+            .extensions = self.extension_ptrs,
+            .proposal_policy = self.proposal_policy,
+            .workspace_data = workspace,
+            .workspace_name = "workspace",
+            .user_data_dir = self.user_data_dir,
+            .app_root = try std.fs.path.resolve(arena, &.{ cwd, runtime_dir }),
+            .parent_pid = @intCast(manager.currentProcessId()),
+        });
+        try self.host.sendInitData(init_data);
+        try self.host.expectControlAwait(self.services.window, 1, manager.startup_timeout_ms);
+
+        const file_resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = "/dummy" } };
+        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemInfo), "$acceptProviderInfos", &.{
+            .{ .json = try std_uri.jsonComponents(arena, file_resource) },
+            .{ .json = .{ .integer = self.services.file_service.getCapabilities(file_resource) } },
+        });
+
+        const workspace_args = [_]rpc.Arg{ .{ .json = workspace }, .{ .json = .{ .bool = @import("mainThreadWorkspace.zig").workspaceTrusted(self.io, self.services.workspace) } } };
+        _ = self.host.requestAwait(
+            self.services.window,
+            arena,
+            proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace),
+            "$initializeWorkspace",
+            &workspace_args,
+            null,
+            5_000,
+        ) catch |err| switch (err) {
+            error.RequestFailed => return error.InitializeWorkspaceRejected,
+            else => return err,
+        };
+
+        const configuration_data = try self.services.configuration_data(self.services.common.context, arena);
+        var config_args = [_]rpc.Arg{.{ .json = if (configuration_data == .null) try emptyConfig(arena) else configuration_data }};
+        _ = self.host.requestAwait(
+            self.services.window,
+            arena,
+            proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration),
+            "$initializeConfiguration",
+            &config_args,
+            null,
+            5_000,
+        ) catch |err| switch (err) {
+            error.RequestFailed => return error.InitializeConfigurationRejected,
+            else => return err,
+        };
+
+        if (self.configuration_actor) |*actor| try actor.bindConfiguration(self.services.configuration, self.services.workspace);
+        try self.syncDocumentModels();
+
+        var delta: std.json.ObjectMap = .empty;
+        try delta.put(arena, "versionId", .{ .integer = 1 });
+        try delta.put(arena, "toRemove", .{ .array = std.json.Array.init(arena) });
+        try delta.put(arena, "toAdd", .{ .array = std.json.Array.init(arena) });
+        try delta.put(arena, "addActivationEvents", .{ .object = .empty });
+        try delta.put(arena, "myToRemove", .{ .array = std.json.Array.init(arena) });
+        try delta.put(arena, "myToAdd", .{ .array = std.json.Array.init(arena) });
+        var start_args = [_]rpc.Arg{.{ .json = .{ .object = delta } }};
         if (self.terminal_actor) |*actor| try actor.attach();
         self.eager_start_request = try self.host.call(
             proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),

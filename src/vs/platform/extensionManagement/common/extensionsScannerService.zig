@@ -75,10 +75,10 @@ pub fn scanExtensionsFromLocation(
     };
     defer dir.close(io);
 
-    var extensions: std.array_list.Managed(ScannedExtension) = .init(allocator);
-    errdefer {
-        for (extensions.items) |*extension| extension.deinit(allocator);
-        extensions.deinit();
+    var candidates: std.array_list.Managed([]u8) = .init(allocator);
+    defer {
+        for (candidates.items) |path| allocator.free(path);
+        candidates.deinit();
     }
 
     var iterator = dir.iterate();
@@ -86,17 +86,70 @@ pub fn scanExtensionsFromLocation(
         // Do not consider user extension folders starting with `.`.
         if (extension_type == .user and entry.name.len > 0 and entry.name[0] == '.') continue;
         // Follow symlinks like `IFileService.resolve` does: linked extension
-        // folders are supported by VS Code's scanner.
-        const stat = dir.statFile(io, entry.name, .{}) catch continue;
-        if (stat.kind != .directory) continue;
-
+        // folders are supported by VS Code's scanner. Avoid an extra stat
+        // syscall when the directory iterator already reports a directory or
+        // regular file.
+        switch (entry.kind) {
+            .directory => {},
+            .sym_link, .unknown => {
+                const stat = dir.statFile(io, entry.name, .{}) catch continue;
+                if (stat.kind != .directory) continue;
+            },
+            else => continue,
+        }
         const child = try std.fs.path.join(allocator, &.{ location, entry.name });
-        defer allocator.free(child);
-        var extension = (try scanExtension(allocator, io, child, extension_type)) orelse continue;
-        extensions.append(extension) catch |err| {
-            extension.deinit(allocator);
-            return err;
+        errdefer allocator.free(child);
+        try candidates.append(child);
+    }
+
+    var extensions: std.array_list.Managed(ScannedExtension) = .init(allocator);
+    errdefer {
+        for (extensions.items) |*extension| extension.deinit(allocator);
+        extensions.deinit();
+    }
+    try extensions.ensureTotalCapacity(candidates.items.len);
+
+    if (candidates.items.len >= 4) {
+        const Slot = struct {
+            path: []const u8,
+            result: ?ScannedExtension = null,
+            err: ?anyerror = null,
         };
+        const Worker = struct {
+            fn run(alloc: Allocator, worker_io: std.Io, ext_type: ExtensionType, slot: *Slot) void {
+                slot.result = scanExtension(alloc, worker_io, slot.path, ext_type) catch |err| {
+                    slot.err = err;
+                    return;
+                };
+            }
+        };
+        const slots = try allocator.alloc(Slot, candidates.items.len);
+        defer {
+            for (slots) |*slot| {
+                if (slot.result) |*ext| ext.deinit(allocator);
+            }
+            allocator.free(slots);
+        }
+        for (candidates.items, slots) |path, *slot| {
+            slot.* = .{ .path = path };
+        }
+        var group: std.Io.Group = .init;
+        for (slots) |*slot| {
+            group.async(io, Worker.run, .{ allocator, io, extension_type, slot });
+        }
+        group.await(io) catch {};
+        for (slots) |*slot| {
+            if (slot.err) |err| return err;
+            if (slot.result) |extension| {
+                slot.result = null;
+                extensions.appendAssumeCapacity(extension);
+            }
+        }
+    } else {
+        for (candidates.items) |child| {
+            const extension = (try scanExtension(allocator, io, child, extension_type)) orelse continue;
+            extensions.appendAssumeCapacity(extension);
+        }
     }
 
     // Make sure extensions are in the same order always, like upstream.
@@ -267,9 +320,9 @@ fn scanExtension(
     const content = std.Io.Dir.cwd().readFileAlloc(io, manifest_path, allocator, .unlimited) catch return null;
     defer allocator.free(content);
 
-    const sanitized = configuration_models.stripJsonc(allocator, content) catch return null;
-    defer allocator.free(sanitized);
-    var manifest = std.json.parseFromSlice(std.json.Value, allocator, sanitized, .{}) catch return null;
+    const sanitized = configuration_models.stripJsoncCow(allocator, content) catch return null;
+    defer sanitized.deinit(allocator);
+    var manifest = std.json.parseFromSlice(std.json.Value, allocator, sanitized.slice, .{}) catch return null;
     var keep_manifest = false;
     defer if (!keep_manifest) manifest.deinit();
 

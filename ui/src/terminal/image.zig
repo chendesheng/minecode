@@ -225,6 +225,34 @@ pub const ProbeResult = struct {
     }
 };
 
+/// Writes the kitty graphics and feature queries without DA1 or flushing, so a
+/// host can pipeline them with other startup queries under one DA1 sentinel.
+pub fn writeQueries(out: *std.Io.Writer) !void {
+    try out.writeAll(graphics_query);
+    try out.writeAll(feature_query);
+}
+
+/// Parses kitty graphics capability replies from a raw terminal reply buffer
+/// without duplicating `leftover`.
+pub fn parseProbeReply(input: []const u8, placeholders_hint: bool) ProbeResult {
+    const graphics_ok = kittyReplyOk(input, 31);
+    const feature_ok = kittyReplyOk(input, 32);
+    const feature_placeholders = feature_ok and featureReplyHasPlaceholders(input, 32);
+    const capability: Capability = if (!graphics_ok)
+        .none
+    else if (feature_placeholders or placeholders_hint)
+        .unicode_placeholders
+    else
+        .none;
+
+    return .{
+        .capability = capability,
+        .graphics_ok = graphics_ok,
+        .feature_ok = feature_ok,
+        .leftover = null,
+    };
+}
+
 /// Sends the graphics query, the feature query and DA1, then reads replies
 /// until DA1 (or the timeout). `placeholders_hint` lets the host enable
 /// Unicode placeholders for terminals known to implement them but too old for
@@ -237,17 +265,16 @@ pub fn probe(
     host: ProbeHost,
     placeholders_hint: bool,
 ) !ProbeResult {
-    try out.writeAll(graphics_query);
-    try out.writeAll(feature_query);
+    try writeQueries(out);
     try out.writeAll(da1);
     try out.flush();
 
     var buffer: std.ArrayList(u8) = .empty;
     defer buffer.deinit(allocator);
 
-    const deadline = std.Io.Timestamp.now(io, .real).toMilliseconds() + probe_timeout_ms;
+    const deadline = std.Io.Timestamp.now(io, .awake).toMilliseconds() + probe_timeout_ms;
     while (true) {
-        const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
+        const now = std.Io.Timestamp.now(io, .awake).toMilliseconds();
         if (now >= deadline) break;
         const remaining: i32 = @intCast(@min(deadline - now, probe_timeout_ms));
         if (!try host.poll(host.context, remaining)) break;
@@ -257,22 +284,9 @@ pub fn probe(
         if (cell_border.containsDa1(buffer.items)) break;
     }
 
-    const graphics_ok = kittyReplyOk(buffer.items, 31);
-    const feature_ok = kittyReplyOk(buffer.items, 32);
-    const feature_placeholders = feature_ok and featureReplyHasPlaceholders(buffer.items, 32);
-    const capability: Capability = if (!graphics_ok)
-        .none
-    else if (feature_placeholders or placeholders_hint)
-        .unicode_placeholders
-    else
-        .none;
-
-    return .{
-        .capability = capability,
-        .graphics_ok = graphics_ok,
-        .feature_ok = feature_ok,
-        .leftover = if (buffer.items.len == 0) null else try allocator.dupe(u8, buffer.items),
-    };
+    var result = parseProbeReply(buffer.items, placeholders_hint);
+    result.leftover = if (buffer.items.len == 0) null else try allocator.dupe(u8, buffer.items);
+    return result;
 }
 
 /// Finds an APC graphics reply `ESC _ G...` with `i=<id>` whose message is

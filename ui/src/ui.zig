@@ -30,6 +30,7 @@ pub const layout = @import("layout/layout.zig");
 pub const linebreak = @import("layout/linebreak.zig");
 pub const paint = @import("render/paint.zig");
 pub const pointer = @import("terminal/pointer.zig");
+pub const probe = @import("terminal/probe.zig");
 pub const screen = @import("terminal/screen.zig");
 pub const scroll = @import("widgets/scroll.zig");
 pub const scroll_view = @import("widgets/scroll_view.zig");
