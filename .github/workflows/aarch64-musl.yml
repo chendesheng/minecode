@@ -25,7 +25,7 @@ jobs:
           version: 0.17.1
       - name: Build minecode
         run: |
-          zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
+          zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseFast -Donig-static=true
       - name: Inspect binary
         run: |
           file zig-out/bin/minecode
