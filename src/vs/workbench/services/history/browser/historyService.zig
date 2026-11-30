@@ -24,7 +24,8 @@ pub const EditorNavigationStackEntry = struct {
 pub const EditorNavigationStack = struct {
     allocator: Allocator,
     entries: std.array_list.Managed(*EditorNavigationStackEntry),
-    index: isize = -1,
+    // Number of entries through the current entry, including it.
+    cursor: usize = 0,
     max: usize = 50,
 
     pub fn init(allocator: Allocator) EditorNavigationStack {
@@ -37,32 +38,32 @@ pub const EditorNavigationStack = struct {
 
     pub fn clear(self: *EditorNavigationStack) void {
         self.entries.clearRetainingCapacity();
-        self.index = -1;
+        self.cursor = 0;
     }
 
     pub fn canGoBack(self: *const EditorNavigationStack) bool {
-        return self.index > 0;
+        return self.cursor > 1;
     }
 
     pub fn canGoForward(self: *const EditorNavigationStack) bool {
-        return self.index >= 0 and @as(usize, @intCast(self.index)) + 1 < self.entries.items.len;
+        return self.cursor > 0 and self.cursor < self.entries.items.len;
     }
 
     pub fn goBack(self: *EditorNavigationStack) ?*EditorNavigationStackEntry {
         if (!self.canGoBack()) return null;
-        self.index -= 1;
-        return self.entries.items[@intCast(self.index)];
+        self.cursor -= 1;
+        return self.current();
     }
 
     pub fn goForward(self: *EditorNavigationStack) ?*EditorNavigationStackEntry {
         if (!self.canGoForward()) return null;
-        self.index += 1;
-        return self.entries.items[@intCast(self.index)];
+        self.cursor += 1;
+        return self.current();
     }
 
     pub fn current(self: *const EditorNavigationStack) ?*EditorNavigationStackEntry {
-        if (self.index < 0) return null;
-        return self.entries.items[@intCast(self.index)];
+        if (self.cursor == 0) return null;
+        return self.entries.items[self.cursor - 1];
     }
 
     fn sameEntry(a: *const EditorNavigationStackEntry, path: []const u8, group_id: editor_common.GroupIdentifier, selection: ?editor_common.IEditorPaneSelection) bool {
@@ -73,8 +74,7 @@ pub const EditorNavigationStack = struct {
     }
 
     pub fn record(self: *EditorNavigationStack, entry: *EditorNavigationStackEntry) void {
-        if (self.index >= 0) {
-            const current_entry = self.entries.items[@intCast(self.index)];
+        if (self.current()) |current_entry| {
             if (sameEntry(current_entry, entry.path, entry.group_id, entry.selection)) {
                 current_entry.top_view_line = entry.top_view_line;
                 if (current_entry.selection) |old| old.dispose();
@@ -83,14 +83,13 @@ pub const EditorNavigationStack = struct {
                 return;
             }
         }
-        const keep = if (self.index < 0) 0 else @as(usize, @intCast(self.index)) + 1;
-        while (self.entries.items.len > keep) _ = self.entries.pop();
+        self.entries.shrinkRetainingCapacity(self.cursor);
         if (self.entries.items.len >= self.max) {
             _ = self.entries.orderedRemove(0);
-            if (self.index >= 0) self.index -= 1;
+            self.cursor -|= 1;
         }
         self.entries.append(entry) catch return;
-        self.index = @intCast(self.entries.items.len - 1);
+        self.cursor = self.entries.items.len;
     }
 
     pub fn removePath(self: *EditorNavigationStack, path: []const u8) void {
@@ -98,7 +97,7 @@ pub const EditorNavigationStack = struct {
         while (index < self.entries.items.len) {
             if (std.mem.eql(u8, self.entries.items[index].path, path)) {
                 _ = self.entries.orderedRemove(index);
-                if (self.index >= @as(isize, @intCast(index))) self.index -= 1;
+                if (index < self.cursor) self.cursor -= 1;
             } else index += 1;
         }
     }

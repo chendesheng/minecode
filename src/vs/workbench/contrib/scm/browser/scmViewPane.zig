@@ -1326,11 +1326,9 @@ pub const SCMViewPane = struct {
 
     fn scrollBy(self: *SCMViewPane, delta: i32, list_height: usize) bool {
         if (delta == 0 or self.contentRowCount() <= list_height) return false;
-        const max_scroll: isize = @intCast(self.contentRowCount() - list_height);
-        const current: isize = @intCast(self.scroll);
-        const next = std.math.clamp(current + delta, 0, max_scroll);
-        if (next == current) return false;
-        self.scroll = @intCast(next);
+        const next = offsetClamped(self.scroll, delta, self.contentRowCount() - list_height);
+        if (next == self.scroll) return false;
+        self.scroll = next;
         return true;
     }
 

@@ -172,7 +172,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         sticky_height: f64 = 0,
         sticky_delegate: ?StickyDelegate = null,
         sticky_focused: bool = false,
-        sticky_focused_index: isize = -1,
+        sticky_focused_index: ?usize = null,
         sticky_hovered_index: ?usize = null,
         /// List rectangle used by the last sticky paint; hit testing and
         /// painting must agree on the clipped row geometry.
@@ -274,8 +274,8 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
 
         /// Port of `StickyScrollFocus.getFocus`.
         pub fn stickyScrollFocus(self: *const AbstractTreeForModel(T, Model)) ?*const Node {
-            if (!self.sticky_focused or self.sticky_focused_index < 0) return null;
-            const index: usize = @intCast(self.sticky_focused_index);
+            if (!self.sticky_focused) return null;
+            const index = self.sticky_focused_index orelse return null;
             if (index >= self.sticky_nodes.items.len) return null;
             return self.sticky_nodes.items[index].node;
         }
@@ -302,14 +302,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             if (self.sticky_nodes.items.len == 0) return false;
             if (!self.sticky_focused) {
                 self.sticky_focused = true;
-                if (self.sticky_focused_index < 0) {
-                    self.sticky_focused_index = 0;
-                } else {
-                    self.sticky_focused_index = @min(
-                        self.sticky_focused_index,
-                        @as(isize, @intCast(self.sticky_nodes.items.len - 1)),
-                    );
-                }
+                self.sticky_focused_index = @min(self.sticky_focused_index orelse 0, self.sticky_nodes.items.len - 1);
             }
             self.widget.setFocus(true);
             return true;
@@ -380,21 +373,20 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         fn invalidateStickyScroll(self: *AbstractTreeForModel(T, Model)) void {
             self.resetStickyState();
             self.sticky_focused = false;
-            self.sticky_focused_index = -1;
+            self.sticky_focused_index = null;
             self.sticky_hovered_index = null;
         }
 
         fn clampStickyScrollFocus(self: *AbstractTreeForModel(T, Model)) void {
             if (self.sticky_nodes.items.len == 0) {
                 self.sticky_focused = false;
-                self.sticky_focused_index = -1;
+                self.sticky_focused_index = null;
                 self.sticky_hovered_index = null;
                 return;
             }
-            if (self.sticky_focused_index >= @as(isize, @intCast(self.sticky_nodes.items.len))) {
-                self.sticky_focused_index = @as(isize, @intCast(self.sticky_nodes.items.len - 1));
-            }
-            if (self.sticky_focused and self.sticky_focused_index < 0) {
+            if (self.sticky_focused_index) |index| {
+                self.sticky_focused_index = @min(index, self.sticky_nodes.items.len - 1);
+            } else if (self.sticky_focused) {
                 self.sticky_focused_index = 0;
             }
             if (self.sticky_hovered_index) |hovered| {
@@ -697,7 +689,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
 
         fn setStickyFocusedElement(self: *AbstractTreeForModel(T, Model), sticky_index: usize) void {
             if (sticky_index >= self.sticky_nodes.items.len) return;
-            self.sticky_focused_index = @intCast(sticky_index);
+            self.sticky_focused_index = sticky_index;
             self.sticky_focused = true;
 
             if (sticky_index + 1 == self.sticky_nodes.items.len and self.lastStickyNodePartiallyVisible()) {
@@ -756,17 +748,17 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             }
 
             const sticky_count = self.sticky_nodes.items.len;
-            const current: isize = @max(0, self.sticky_focused_index);
+            const current = self.sticky_focused_index orelse 0;
             switch (event.key) {
                 .up => {
-                    self.setStickyFocusedElement(@intCast(@max(0, current - 1)));
+                    self.setStickyFocusedElement(current -| 1);
                     return true;
                 },
                 .down, .right => {
-                    if (current >= @as(isize, @intCast(sticky_count - 1))) {
+                    if (current >= sticky_count - 1) {
                         self.moveStickyFocusIntoTree();
                     } else {
-                        self.setStickyFocusedElement(@intCast(current + 1));
+                        self.setStickyFocusedElement(current + 1);
                     }
                     return true;
                 },
@@ -1002,7 +994,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                     .hovered = self.sticky_hovered_index != null and self.sticky_hovered_index.? == index,
                     .list_hovered = self.sticky_hovered_index != null,
                     .sticky = true,
-                    .sticky_focused = self.sticky_focused and self.sticky_focused_index == @as(isize, @intCast(index)),
+                    .sticky_focused = self.sticky_focused and self.sticky_focused_index == index,
                     .sticky_hovered = self.sticky_hovered_index != null and self.sticky_hovered_index.? == index,
                     .sticky_last = last_painted != null and last_painted.? == index,
                 };

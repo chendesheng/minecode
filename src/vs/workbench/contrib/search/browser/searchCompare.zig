@@ -72,20 +72,20 @@ pub fn searchComparer(a: Node, b: Node, sort_order: SearchSortOrder) i32 {
     const a_parents = createParentList(allocator.allocator(), a) catch return 0;
     const b_parents = createParentList(allocator.allocator(), b) catch return 0;
 
-    var i: isize = @as(isize, @intCast(a_parents.len)) - 1;
-    var j: isize = @as(isize, @intCast(b_parents.len)) - 1;
-    while (i >= 0 and j >= 0) {
-        const a_node = a_parents[@intCast(i)];
-        const b_node = b_parents[@intCast(j)];
+    var i = a_parents.len;
+    var j = b_parents.len;
+    while (i > 0 and j > 0) {
+        i -= 1;
+        j -= 1;
+        const a_node = a_parents[i];
+        const b_node = b_parents[j];
         if (!std.mem.eql(u8, nodeId(a_node), nodeId(b_node))) {
             return searchMatchComparer(a_node, b_node, sort_order);
         }
-        i -= 1;
-        j -= 1;
     }
 
-    const a_at_end = i == 0;
-    const b_at_end = j == 0;
+    const a_at_end = i == 1;
+    const b_at_end = j == 1;
     if (a_at_end and !b_at_end) return 1;
     if (!a_at_end and b_at_end) return -1;
     return 0;

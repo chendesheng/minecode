@@ -325,11 +325,7 @@ pub const MarkersView = struct {
 
     pub fn scrollBy(self: *MarkersView, delta: isize, height: usize) void {
         const max_scroll = self.rows.items.len -| height;
-        const current: isize = @intCast(self.scroll);
-        var next = current + delta;
-        if (next < 0) next = 0;
-        if (next > @as(isize, @intCast(max_scroll))) next = @intCast(max_scroll);
-        self.scroll = @intCast(next);
+        self.scroll = offsetClamped(self.scroll, delta, max_scroll);
     }
 
     pub fn scrollbarThumb(self: *const MarkersView, height: usize) Thumb {

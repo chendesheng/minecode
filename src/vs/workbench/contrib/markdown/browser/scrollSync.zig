@@ -52,26 +52,24 @@ pub fn getLineElementsAtPageOffset(document: *const Document, offset: f64, scrol
     const lines = document.elements;
     if (lines.len == 0) return .{ .previous = null };
     const position = offset - scroll_y;
-    var lo: isize = -1;
-    var hi: isize = @intCast(lines.len - 1);
-    while (lo + 1 < hi) {
-        const mid: usize = @intCast(@divTrunc(lo + hi, 2));
+    var lo: usize = 0;
+    var hi = lines.len - 1;
+    while (lo < hi) {
+        const mid = lo + (hi - lo - 1) / 2;
         const bounds = getElementBounds(&lines[mid], scroll_y);
         if (bounds.top + bounds.height >= position) {
-            hi = @intCast(mid);
+            hi = mid;
         } else {
-            lo = @intCast(mid);
+            lo = mid + 1;
         }
     }
-    const hi_index: usize = @intCast(hi);
-    const hi_element = &lines[hi_index];
+    const hi_element = &lines[hi];
     const hi_bounds = getElementBounds(hi_element, scroll_y);
     if (hi >= 1 and hi_bounds.top > position) {
-        const lo_index: usize = @intCast(lo);
-        return .{ .previous = &lines[lo_index], .next = hi_element };
+        return .{ .previous = &lines[hi - 1], .next = hi_element };
     }
-    if (hi > 1 and hi_index + 1 < lines.len and hi_bounds.top + hi_bounds.height > position) {
-        return .{ .previous = hi_element, .next = &lines[hi_index + 1] };
+    if (hi > 1 and hi + 1 < lines.len and hi_bounds.top + hi_bounds.height > position) {
+        return .{ .previous = hi_element, .next = &lines[hi + 1] };
     }
     return .{ .previous = hi_element };
 }

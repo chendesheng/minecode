@@ -5,6 +5,7 @@
 // draws a windowed list of rows with a one-cell scrollbar, selection
 // background and mouse listeners, plus a plain-text documentation pane.
 
+const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
@@ -107,9 +108,7 @@ pub const SuggestWidget = struct {
         const count = self.itemCount();
         const visible = self.visibleRows();
         const max_top = count -| visible;
-        const current: isize = @intCast(self.scroll_top);
-        const wanted = @max(0, @min(@as(isize, @intCast(max_top)), current + delta));
-        self.scroll_top = @intCast(wanted);
+        self.scroll_top = offsetClamped(self.scroll_top, delta, max_top);
         self.host.request_frame(self.host.context);
     }
 

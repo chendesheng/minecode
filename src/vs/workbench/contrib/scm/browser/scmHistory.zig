@@ -739,23 +739,20 @@ const GraphCanvas = struct {
     /// the endpoint cells.
     fn addHorizontal(self: *GraphCanvas, from: usize, to: usize, color: ?[]const u8) void {
         if (from == to) return;
-        const step: isize = if (to > from) 1 else -1;
         const from_cell = self.laneCell(from);
-        if (step > 0) {
+        if (to > from) {
             if (from_cell) |cell| cell.addRight(color);
         } else {
             if (from_cell) |cell| cell.addLeft(color);
         }
         const to_cell = self.laneCell(to);
-        if (step > 0) {
+        if (to > from) {
             if (to_cell) |cell| cell.addLeft(color);
         } else {
             if (to_cell) |cell| cell.addRight(color);
         }
-        var lane: isize = @as(isize, @intCast(from)) + step;
-        const target: isize = @intCast(to);
-        while (lane != target) : (lane += step) {
-            if (self.laneCell(@as(usize, @intCast(lane)))) |cell| {
+        for (@min(from, to) + 1..@max(from, to)) |lane| {
+            if (self.laneCell(lane)) |cell| {
                 cell.addLeft(color);
                 cell.addRight(color);
             }

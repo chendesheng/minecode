@@ -5,6 +5,7 @@
 // word-distance/snippet ranking. Items are ordered by preselect, score,
 // sortText and label. Strings are borrowed from the suggest session's arena.
 
+const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const completion = @import("../../../common/languages/completion.zig");
@@ -64,14 +65,13 @@ pub const CompletionModel = struct {
             self.selection = 0;
             return;
         }
-        const len: isize = @intCast(self.filtered.items.len);
-        const current: isize = @intCast(self.selection);
-        self.selection = @intCast(@max(0, @min(len - 1, current + delta)));
+        self.selection = offsetClamped(self.selection, delta, self.filtered.items.len - 1);
     }
 
     pub fn page(self: *CompletionModel, rows: usize, down: bool) void {
-        const amount: isize = @intCast(@max(rows, 1));
-        self.move(if (down) amount else -amount);
+        const amount = @max(rows, 1);
+        const target = if (down) self.selection +| amount else self.selection -| amount;
+        self.selection = @min(target, self.filtered.items.len -| 1);
     }
 
     pub fn first(self: *CompletionModel) void {
