@@ -431,6 +431,14 @@ fn isWordStart(target: []const u8, index: usize) bool {
     return std.ascii.isLower(previous) and std.ascii.isUpper(target[index]);
 }
 
+test "filters: a leading separator or tab has no preceding boundary" {
+    var strong = false;
+    for ([_][]const u8{ " ", "\t", "_" }) |word| {
+        try std.testing.expectEqual(2, FuzzyScorer.doScore(word, word, 0, 0, word, word, 0, 1, 0, false, &strong));
+    }
+    try std.testing.expectEqual(-1, FuzzyScorer.doScore("a", "a", 0, 0, "\ta", "\ta", 1, 2, 0, false, &strong));
+}
+
 test "filters: fuzzy subsequence and boundaries" {
     try std.testing.expect((fuzzyScore("al", "alpha") orelse -999) > 0);
     try std.testing.expect(fuzzyScore("al", "beta") == null);
@@ -504,15 +512,15 @@ fn isUpperCode(code: u8) bool {
     return code >= 'A' and code <= 'Z';
 }
 
-fn isWhitespaceAtPos(value: []const u8, index: isize) bool {
-    if (index < 0 or index >= @as(isize, @intCast(value.len))) return false;
-    const code = value[@intCast(index)];
+fn isWhitespaceAtPos(value: []const u8, index: usize) bool {
+    if (index >= value.len) return false;
+    const code = value[index];
     return code == ' ' or code == '\t';
 }
 
-fn isSeparatorAtPos(value: []const u8, index: isize) bool {
-    if (index < 0 or index >= @as(isize, @intCast(value.len))) return false;
-    const code = value[@intCast(index)];
+fn isSeparatorAtPos(value: []const u8, index: usize) bool {
+    if (index >= value.len) return false;
+    const code = value[index];
     // Terminal adaptation: non-ASCII characters (including emoji) act as word
     // boundaries for fuzzy highlighting, matching the expected #113404
     // alignment instead of scoring them as mid-word characters.
@@ -621,6 +629,8 @@ pub const FuzzyScorer = struct {
     ) i32 {
         if (pattern_low[pattern_pos] != word_low[word_pos]) return MIN_SAFE_INTEGER;
 
+        const previous_is_separator = word_pos > 0 and isSeparatorAtPos(word_low, word_pos - 1);
+        const follows_boundary = previous_is_separator or (word_pos > 0 and isWhitespaceAtPos(word_low, word_pos - 1));
         var char_score: i32 = 1;
         var is_gap_location = false;
         if (word_pos == pattern_pos - pattern_start) {
@@ -628,9 +638,9 @@ pub const FuzzyScorer = struct {
         } else if (isUpperCaseAtPos(word_pos, word, word_low) and (word_pos == 0 or !isUpperCaseAtPos(word_pos - 1, word, word_low))) {
             char_score = if (pattern[pattern_pos] == word[word_pos]) 7 else 5;
             is_gap_location = true;
-        } else if (isSeparatorAtPos(word_low, @intCast(word_pos)) and (word_pos == 0 or !isSeparatorAtPos(word_low, @as(isize, @intCast(word_pos)) - 1))) {
+        } else if (isSeparatorAtPos(word_low, word_pos) and !previous_is_separator) {
             char_score = 5;
-        } else if (isSeparatorAtPos(word_low, @as(isize, @intCast(word_pos)) - 1) or isWhitespaceAtPos(word_low, @as(isize, @intCast(word_pos)) - 1)) {
+        } else if (follows_boundary) {
             char_score = 5;
             is_gap_location = true;
         }
@@ -638,9 +648,7 @@ pub const FuzzyScorer = struct {
         if (char_score > 1 and pattern_pos == pattern_start) out_first_match_strong.* = true;
 
         if (!is_gap_location) {
-            is_gap_location = isUpperCaseAtPos(word_pos, word, word_low) or
-                isSeparatorAtPos(word_low, @as(isize, @intCast(word_pos)) - 1) or
-                isWhitespaceAtPos(word_low, @as(isize, @intCast(word_pos)) - 1);
+            is_gap_location = isUpperCaseAtPos(word_pos, word, word_low) or follows_boundary;
         }
 
         if (pattern_pos == pattern_start) {
