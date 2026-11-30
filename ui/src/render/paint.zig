@@ -553,11 +553,26 @@ fn drawTextUnicode(
 ) void {
     const clip_left: i64 = @intCast(clip_left_usize);
     const clip_right: i64 = @intCast(clip_right_usize);
-    var iterator = terminal_width.iterator(text) orelse return;
+    var iterator = terminal_width.iterator(text);
     defer iterator.deinit();
 
     var column = start_column;
-    while (iterator.next()) |cluster| {
+    while (true) {
+        const run = iterator.takeAsciiRun();
+        if (run.len > 0) {
+            if (column >= clip_right) break;
+            const run_end = column + @as(i64, @intCast(run.len));
+            const write_start = @max(column, clip_left);
+            const write_end = @min(run_end, clip_right);
+            if (write_start < write_end) {
+                const skip: usize = @intCast(write_start - column);
+                const length: usize = @intCast(write_end - write_start);
+                grid.putAsciiSpan(row_base + @as(usize, @intCast(write_start)), run[skip .. skip + length], paint, keep_background);
+            }
+            column = run_end;
+            continue;
+        }
+        const cluster = (iterator.next() catch return) orelse break;
         const bytes = cluster.bytes;
         if (bytes.len == 1 and bytes[0] == '\t') {
             const tab_size: i64 = @intCast(@max(doc.tab_size, 1));

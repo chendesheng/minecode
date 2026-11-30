@@ -31,12 +31,26 @@ test "text: default document measure follows the same cell policy" {
     try testing.expectEqual(@as(u2, 0), ui.dom.defaultMeasureWidth(0x0301)); // combining acute
 }
 
+test "text: ASCII runs preserve adjacent combining and emoji clusters" {
+    var grid = try ui.CellGrid.init(testing.allocator, 24, 1);
+    defer grid.deinit();
+
+    const value = "abe\u{0301}cd👩\u{200D}💻ef🇬🇷gh";
+    const result = ui.text.drawEllipsis(&grid, 0, 0, 24, value, white);
+    try testing.expect(!result.truncated);
+    try testing.expectEqual(ui.text.width(value), result.used);
+    try testing.expectEqualStrings("e\u{0301}", grid.graphemeAt(2, 0));
+    try testing.expectEqualStrings("👩\u{200D}💻", grid.graphemeAt(5, 0));
+    try testing.expectEqualStrings("🇬🇷", grid.graphemeAt(9, 0));
+}
+
 test "text: document measureText is grapheme-cluster aware" {
     var doc = try ui.Document.init(testing.allocator, .{ .cols = 20, .rows = 2, .tab_size = 4 });
     defer doc.deinit();
     try testing.expectEqual(@as(usize, 6), doc.measureText("可视化"));
     try testing.expectEqual(@as(usize, 2), doc.measureText("👨\u{200D}👩\u{200D}👧"));
     try testing.expectEqual(@as(usize, 4), doc.measureText("\t"));
+    try testing.expectEqual(@as(usize, 5), doc.measureText("ab\tc"));
 }
 
 test "text: ellipsis clips CJK inside the requested width" {

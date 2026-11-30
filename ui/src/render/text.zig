@@ -55,13 +55,13 @@ pub fn drawEllipsis(
     }
     if (!text_width.hasNonAscii(text)) return drawAsciiEllipsis(grid, x, y, max_width, text, paint);
 
-    var iterator = text_width.iterator(text) orelse return .{ .used = 0, .truncated = true };
+    var iterator = text_width.iterator(text);
     defer iterator.deinit();
 
     var column: usize = 0;
     var last_start: usize = 0;
     var last_width: usize = 1;
-    while (iterator.next()) |cluster| {
+    while (iterator.next() catch return .{ .used = column, .truncated = true }) |cluster| {
         if (cluster.bytes.len == 1 and (cluster.bytes[0] < 0x20 or cluster.bytes[0] == 0x7f)) {
             // Controls are not glyphs; the cell primitive paints a space for
             // them, as the ASCII path does.

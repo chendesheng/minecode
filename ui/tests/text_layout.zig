@@ -867,3 +867,18 @@ test "text_layout: default measure counts a combining sequence as one column" {
     try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
     try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].width);
 }
+
+test "text_layout: mixed ASCII and Unicode preserve whitespace collapsing" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 30, .rows = 4 });
+    defer doc.deinit();
+    var tables = try linebreak.LineBreakTables.init(allocator);
+    defer tables.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const wrapped = try testWrap(arena.allocator(), &doc, &tables, "ab  e\u{0301}  中  cd", .{}, 30, .left);
+    try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
+    try std.testing.expectEqualStrings("ab e\u{0301} 中 cd", wrapped.lines[0].segments[0].text);
+    try std.testing.expectEqual(@as(f64, 10), wrapped.lines[0].width);
+}

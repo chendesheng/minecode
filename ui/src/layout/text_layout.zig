@@ -423,11 +423,29 @@ fn renderLeafUnicode(
     const pre_line = text_style.white_space == .pre_line;
     const space_width: u8 = @intCast(doc.measure_width(' '));
 
-    var iterator = terminal_width.iterator(data) orelse return error.OutOfMemory;
+    var iterator = terminal_width.iterator(data);
     defer iterator.deinit();
 
     var collapsed = false;
-    while (iterator.next()) |cluster| {
+    while (true) {
+        const run = iterator.takeAsciiRun();
+        if (run.len > 0) {
+            if (preserving or ((!collapsed or run[0] != ' ') and std.mem.indexOf(u8, run, "  ") == null)) {
+                try processing.text.appendSlice(allocator, run);
+                try processing.widths.appendNTimes(allocator, 1, run.len);
+                processing.column += @floatFromInt(run.len);
+                collapsed = !preserving and run[run.len - 1] == ' ';
+            } else {
+                for (run) |byte| {
+                    if (byte == ' ' and collapsed) continue;
+                    try appendByte(processing, allocator, byte, 1);
+                    processing.column += 1;
+                    collapsed = byte == ' ';
+                }
+            }
+            continue;
+        }
+        const cluster = (try iterator.next()) orelse break;
         const bytes = cluster.bytes;
         if (bytes.len == 1 and bytes[0] < 0x80) {
             const byte = bytes[0];
