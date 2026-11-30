@@ -22,6 +22,8 @@ const dom = @import("../dom/dom.zig");
 const image_mod = @import("../terminal/image.zig");
 const layout = @import("../layout/layout.zig");
 const style_mod = @import("../style/style.zig");
+const text_render = @import("text.zig");
+const terminal_width = @import("../text_width.zig");
 
 const CellGrid = cell.CellGrid;
 const LayoutBox = box.LayoutBox;
@@ -533,6 +535,74 @@ fn keepBackground(grid: *const CellGrid, col: usize, row: usize, paint: PaintSty
     return result;
 }
 
+/// Cluster-aware counterpart of the loop in `drawText` for the default terminal
+/// measure. The ASCII fast path above remains allocation-free; runs containing
+/// non-ASCII text use libwcwidth's grapheme iterator so wide CJK glyphs and
+/// multi-scalar emoji occupy the cells the terminal draws.
+fn drawTextUnicode(
+    doc: *const dom.Document,
+    grid: *CellGrid,
+    text: []const u8,
+    start_column: i64,
+    row: usize,
+    row_base: usize,
+    paint: PaintStyle,
+    keep_background: bool,
+    clip_left_usize: usize,
+    clip_right_usize: usize,
+) void {
+    const clip_left: i64 = @intCast(clip_left_usize);
+    const clip_right: i64 = @intCast(clip_right_usize);
+    var iterator = terminal_width.iterator(text) orelse return;
+    defer iterator.deinit();
+
+    var column = start_column;
+    while (iterator.next()) |cluster| {
+        const bytes = cluster.bytes;
+        if (bytes.len == 1 and bytes[0] == '\t') {
+            const tab_size: i64 = @intCast(@max(doc.tab_size, 1));
+            const next: i64 = if (column < 0)
+                @divFloor(column, tab_size) * tab_size + tab_size
+            else
+                @intCast(dom.nextTabStop(@intCast(column), doc.tab_size));
+            const write_start = @max(column, clip_left);
+            const write_end = @min(next, clip_right);
+            if (write_start < write_end) {
+                grid.fillGlyphSpan(
+                    row_base + @as(usize, @intCast(write_start)),
+                    @intCast(write_end - write_start),
+                    ' ',
+                    1,
+                    paint,
+                    keep_background,
+                );
+            }
+            column = next;
+            continue;
+        }
+        if (bytes.len == 1 and (bytes[0] < 0x20 or bytes[0] == 0x7f)) continue;
+
+        const width: i64 = cluster.columns;
+        if (width == 0) {
+            // A base-less combining cluster joins the glyph drawn before it,
+            // including a glyph from an earlier text fragment.
+            if (column > 0 and column >= clip_left and column <= clip_right) {
+                const base_col: usize = @intCast(column - 1);
+                const mark_paint = if (keep_background) keepBackground(grid, base_col, row, paint) else paint;
+                text_render.appendCluster(grid, @intCast(column), row, bytes, mark_paint);
+            }
+            continue;
+        }
+        if (column >= clip_right) break;
+        if (column + width > clip_right) break;
+        if (column >= clip_left) {
+            const cell_paint = if (keep_background) keepBackground(grid, @intCast(column), row, paint) else paint;
+            text_render.drawCluster(grid, @intCast(column), row, bytes, @intCast(width), cell_paint);
+        }
+        column += width;
+    }
+}
+
 pub fn drawText(
     doc: *const dom.Document,
     grid: *CellGrid,
@@ -559,6 +629,10 @@ pub fn drawText(
     // measured width instead of collapsing to column zero.
     const row_base = row * grid.cols;
     var column: i64 = @intFromFloat(@round(x));
+    if (doc.measure_width == dom.defaultMeasureWidth and terminal_width.hasNonAscii(text)) {
+        drawTextUnicode(doc, grid, text, column, row, row_base, paint, keep_background, clip_left, clip_right);
+        return;
+    }
     var offset: usize = 0;
     while (offset < text.len) {
         // Fast path for printable ASCII, which is the overwhelming case for

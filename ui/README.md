@@ -51,9 +51,10 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   border box and `overflow: hidden` clips to the padding box.
 - CSS-style text flow: UAX #14 line breaking (Unicode 17 data), the
   `white-space` family, `word-break`/`overflow-wrap`, per-line `text-align`,
-  hanging spaces, tabs and wide cells. Text boxes carry painted line fragments;
-  non-atomic inline elements fragment across lines and paint their background
-  and border per fragment. See “Text wrapping” below.
+  hanging spaces, tabs, and display-cell-aware wide text and grapheme
+  clusters. Text boxes carry painted line fragments; non-atomic inline elements
+  fragment across lines and paint their background and border per fragment.
+  See “Text wrapping” below.
 - Flex containers support `flex_direction`, `flex_wrap`, `justify_content`,
   `align_items`/`align_self`/`align_content`, `flex_grow`, `flex_shrink`,
   `flex_basis`, `order`, `gap`, auto margins and content-derived auto sizes.
@@ -144,6 +145,7 @@ zig build example-flex-reverse # row-reverse, column-reverse, wrap-reverse
 zig build example-width-bounds # block min/max width, wrapping and auto margins
 zig build example-flex-bounds  # flex grow/shrink/basis and column-stretch bounds
 zig build example-overflow # visible vs hidden/clip for text and absolute children
+zig build example-cjk     # CJK/emoji wrapping, clipping and ui.text ellipsis
 zig build example-wrap    # normal/nowrap/pre text flow, alignment and overflow
 zig build example-borders  # margin, padding and border boxes, nested absolute child
 zig build example-table    # bordered table with aligned columns
@@ -592,6 +594,27 @@ unbreakable word may be split; the defaults let it overflow, matching CSS. A
 word with no break opportunity is never silently truncated by the layout pass;
 `overflow: hidden`/`clip` does the clipping.
 
+### Display width and grapheme clusters
+
+Terminal cells are measured by the vendored C11 `libwcwidth` library
+(`ui/third_party/libwcwidth`, MIT). The policy is the reference `wcwidth` one:
+East Asian Wide and Fullwidth scalars take two cells, East Asian ambiguous
+scalars stay narrow, combining and format scalars take none, and printable
+scalars take one. Text is segmented into UAX #29 extended grapheme clusters, so
+an accented letter, a regional-indicator flag, a variation-selector sequence and
+an emoji ZWJ sequence each measure as one glyph with the width a terminal draws.
+
+`ui.dom.defaultMeasureWidth`, `ui.text.width`, `Document.measureText`, layout,
+paint and `ui.text.drawEllipsis` all use that measurement, so a document needs
+no host callback for CJK or emoji. `Surface.Options.measure_width` remains an
+override for a host that must paint with a different column rule; the code
+editor passes its VS Code visible-column rule so cursor columns and painted
+cells stay aligned. The default follows the reference library: ambiguous
+scalars are narrow. A terminal configured to render them wide will disagree,
+which is the same `wcwidth` ambiguity every terminal application faces.
+`zig build example-cjk` exercises wrapping, clipping and ellipsis with CJK,
+combining marks, flags and emoji.
+
 Auto widths use rendered max-content width; block auto height grows by the
 number of lines. Wrapped continuation lines are aligned independently by
 `text_align`, trailing spaces hang, and tabs expand to the document tab size.
@@ -607,10 +630,12 @@ use `white_space = .pre` so the already-wrapped code text preserves spaces and
 is not wrapped a second time. Single-line chrome (gutter, status bar, find,
 suggest and hover rows, input boxes) uses `pre` explicitly.
 
-Remaining text limits: no bidi reordering, grapheme-cluster segmentation,
-CSS `line-height`, `text-indent`, `vertical-align` beyond the baseline
-approximation, or `<br>`; forced breaks come from newlines under preserving
-modes. The UAX #14 tables cover Unicode 17.0.0.
+Text measurement and painting are grapheme-cluster aware; line-break
+opportunities still come from the UAX #14 tables rather than from the cluster
+iterator. Remaining text limits: no bidi reordering, CSS `line-height`,
+`text-indent`, `vertical-align` beyond the baseline approximation, or `<br>`;
+forced breaks come from newlines under preserving modes. The UAX #14 tables
+cover Unicode 17.0.0.
 
 ## Input boxes and rebuilt trees
 

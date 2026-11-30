@@ -182,6 +182,10 @@ fn wideMeasurer(cp: u21) u2 {
     return if (cp == 0x4e2d) 2 else 1;
 }
 
+fn flatMeasurer(_: u21) u2 {
+    return 1;
+}
+
 test "text_layout: CJK opportunities break before a wide glyph" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{
@@ -450,6 +454,12 @@ test "text_layout: single line fast path measures wide glyphs from captured widt
     defer wide_doc.deinit();
     var default_doc = try dom.Document.init(allocator, .{ .cols = 20, .rows = 4 });
     defer default_doc.deinit();
+    var flat_doc = try dom.Document.init(allocator, .{
+        .cols = 20,
+        .rows = 4,
+        .measure_width = flatMeasurer,
+    });
+    defer flat_doc.deinit();
     var tables = try linebreak.LineBreakTables.init(allocator);
     defer tables.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
@@ -476,8 +486,9 @@ test "text_layout: single line fast path measures wide glyphs from captured widt
     try std.testing.expectEqual(@as(f64, 4), wide.lines[0].segments[0].width);
     try std.testing.expectEqual(@as(f64, 4), wide.lines[0].width);
 
-    // The default measurer sees the same bytes as two one-cell codepoints.
-    const narrow = try testRun(
+    // The default terminal policy measures both glyphs as wide too; the fast
+    // path must use the widths captured for the document, not re-measure.
+    const default_result = try testRun(
         arena.allocator(),
         &default_doc,
         &tables,
@@ -486,8 +497,21 @@ test "text_layout: single line fast path measures wide glyphs from captured widt
         2,
         .left,
     );
-    try std.testing.expectEqual(@as(usize, 1), narrow.lines.len);
-    try std.testing.expectEqual(@as(f64, 2), narrow.lines[0].width);
+    try std.testing.expectEqual(@as(usize, 1), default_result.lines.len);
+    try std.testing.expectEqual(@as(f64, 4), default_result.lines[0].width);
+
+    // A host measurer that treats the glyphs as narrow is honored as-is.
+    const flat = try testRun(
+        arena.allocator(),
+        &flat_doc,
+        &tables,
+        &leaves,
+        .{ .white_space = .pre },
+        2,
+        .left,
+    );
+    try std.testing.expectEqual(@as(usize, 1), flat.lines.len);
+    try std.testing.expectEqual(@as(f64, 2), flat.lines[0].width);
 }
 
 test "text_layout: preserving tabs expand and keep the run column across leaves" {
@@ -795,4 +819,51 @@ test "text_layout: a single pre line has bounded allocations" {
     // The count does not grow with the run length: buffers are sized up front
     // and the single line is placed without per-line break or prefix lists.
     try std.testing.expectEqual(short, long);
+}
+
+test "text_layout: default measure wraps CJK at wide-glyph boundaries" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 20, .rows = 4 });
+    defer doc.deinit();
+    var tables = try linebreak.LineBreakTables.init(allocator);
+    defer tables.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const wrapped = try testWrap(arena.allocator(), &doc, &tables, "中中中", .{}, 4, .left);
+    try std.testing.expectEqual(@as(usize, 2), wrapped.lines.len);
+    try std.testing.expectEqualStrings("中中", wrapped.lines[0].segments[0].text);
+    try std.testing.expectEqual(@as(f64, 4), wrapped.lines[0].width);
+    try std.testing.expectEqualStrings("中", wrapped.lines[1].segments[0].text);
+    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[1].width);
+}
+
+test "text_layout: default measure keeps emoji clusters unbroken" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 20, .rows = 4 });
+    defer doc.deinit();
+    var tables = try linebreak.LineBreakTables.init(allocator);
+    defer tables.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const family = "👨\u{200D}👩\u{200D}👧";
+    const wrapped = try testWrap(arena.allocator(), &doc, &tables, family, .{}, 2, .left);
+    try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
+    try std.testing.expectEqualStrings(family, wrapped.lines[0].segments[0].text);
+    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].width);
+}
+
+test "text_layout: default measure counts a combining sequence as one column" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 20, .rows = 4 });
+    defer doc.deinit();
+    var tables = try linebreak.LineBreakTables.init(allocator);
+    defer tables.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const wrapped = try testWrap(arena.allocator(), &doc, &tables, "e\u{0301}e\u{0301}", .{}, 2, .left);
+    try std.testing.expectEqual(@as(usize, 1), wrapped.lines.len);
+    try std.testing.expectEqual(@as(f64, 2), wrapped.lines[0].width);
 }

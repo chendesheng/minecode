@@ -23,6 +23,7 @@ const box = @import("box.zig");
 const dom = @import("../dom/dom.zig");
 const linebreak = @import("linebreak.zig");
 const style = @import("../style/style.zig");
+const terminal_width = @import("../text_width.zig");
 
 pub const Error = std.mem.Allocator.Error;
 
@@ -406,6 +407,95 @@ fn removeByte(list: *std.ArrayList(u8), index: usize) void {
     list.shrinkRetainingCapacity(len - 1);
 }
 
+/// Default-measure counterpart of the loop below for runs containing non-ASCII
+/// text. One measured grapheme cluster is appended at a time; its columns are
+/// recorded on the cluster's first byte and zero on the remaining bytes, so
+/// the per-byte width prefix keeps summing terminal cells.
+fn renderLeafUnicode(
+    allocator: std.mem.Allocator,
+    doc: *const dom.Document,
+    data: []const u8,
+    text_style: style.TextStyle,
+    tab_size: usize,
+    processing: *Processing,
+) Error!void {
+    const preserving = text_style.preservesSpaces();
+    const pre_line = text_style.white_space == .pre_line;
+    const space_width: u8 = @intCast(doc.measure_width(' '));
+
+    var iterator = terminal_width.iterator(data) orelse return error.OutOfMemory;
+    defer iterator.deinit();
+
+    var collapsed = false;
+    while (iterator.next()) |cluster| {
+        const bytes = cluster.bytes;
+        if (bytes.len == 1 and bytes[0] < 0x80) {
+            const byte = bytes[0];
+            if (byte == '\n') {
+                if (preserving or pre_line) {
+                    try appendByte(processing, allocator, '\n', 0);
+                    processing.column = 0;
+                    collapsed = false;
+                } else {
+                    if (!collapsed) {
+                        try appendByte(processing, allocator, ' ', space_width);
+                        processing.column += 1;
+                    }
+                    collapsed = true;
+                }
+                continue;
+            }
+            if (byte == '\t') {
+                if (preserving) {
+                    const column: usize = @intFromFloat(@max(0, processing.column));
+                    const next = dom.nextTabStop(column, tab_size);
+                    const cells = @max(1, next - column);
+                    try appendSpaces(processing, allocator, cells, space_width);
+                    processing.column += @floatFromInt(cells);
+                    collapsed = false;
+                } else {
+                    if (!collapsed) {
+                        try appendByte(processing, allocator, ' ', space_width);
+                        processing.column += 1;
+                    }
+                    collapsed = true;
+                }
+                continue;
+            }
+            if (byte == ' ' or byte == '\r' or byte == 0x0c) {
+                if (preserving) {
+                    try appendByte(processing, allocator, byte, if (byte == ' ') space_width else 0);
+                    processing.column += 1;
+                    collapsed = false;
+                } else {
+                    if (!collapsed) {
+                        try appendByte(processing, allocator, ' ', space_width);
+                        processing.column += 1;
+                    }
+                    collapsed = true;
+                }
+                continue;
+            }
+            if (byte < 0x20 or byte == 0x7f) {
+                try appendByte(processing, allocator, byte, 0);
+                processing.column += 1;
+                collapsed = false;
+                continue;
+            }
+            try appendByte(processing, allocator, byte, 1);
+            processing.column += 1;
+            collapsed = false;
+            continue;
+        }
+
+        try processing.text.appendSlice(allocator, bytes);
+        try processing.widths.append(allocator, cluster.columns);
+        if (bytes.len > 1) try processing.widths.appendNTimes(allocator, 0, bytes.len - 1);
+        processing.column += @floatFromInt(cluster.columns);
+        collapsed = false;
+    }
+}
+
 fn renderLeaf(
     allocator: std.mem.Allocator,
     doc: *const dom.Document,
@@ -414,6 +504,14 @@ fn renderLeaf(
     tab_size: usize,
     processing: *Processing,
 ) Error!void {
+    // Non-ASCII runs measured by the default terminal policy go through the
+    // grapheme-cluster path so a two-column CJK glyph, a combining sequence or
+    // an emoji ZWJ sequence contributes exactly its terminal width. Custom
+    // measurers keep the historical per-codepoint path below.
+    if (doc.measure_width == dom.defaultMeasureWidth and terminal_width.hasNonAscii(data)) {
+        return renderLeafUnicode(allocator, doc, data, text_style, tab_size, processing);
+    }
+
     const preserving = text_style.preservesSpaces();
     const pre_line = text_style.white_space == .pre_line;
     const space_width: u8 = @intCast(doc.measure_width(' '));

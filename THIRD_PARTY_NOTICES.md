@@ -42,6 +42,14 @@ provides them.
 - Use: vendored official JSON Schema conformance test fixtures (draft-04 through
   draft 2020-12) run under `zig build test`.
 
+## libwcwidth
+
+- Project: <https://github.com/jquast/wcwidth> (`libwcwidth/`)
+- License: MIT (see `ui/third_party/libwcwidth/LICENSE`)
+- Use: vendored C11 Unicode 18 display-width, grapheme-cluster and
+  `wcswidth` tables behind `ui.text` and the ui document layout. Version
+  0.9.5, commit `9991855`.
+
 ## Oniguruma
 
 - Project: <https://github.com/kkos/oniguruma>

@@ -22,6 +22,7 @@ const event = @import("event.zig");
 const image_loader = @import("../image/loader.zig");
 const kitty = @import("../terminal/image.zig");
 const style_mod = @import("../style/style.zig");
+const text_width = @import("../text_width.zig");
 
 pub const Style = style_mod.Style;
 pub const HoverStyle = style_mod.HoverStyle;
@@ -503,25 +504,12 @@ pub const Document = struct {
 
     pub fn measureText(self: *const Document, text: []const u8) usize {
         var width: usize = 0;
-        var offset: usize = 0;
         if (self.measure_width == defaultMeasureWidth) {
-            while (offset < text.len) {
-                const byte = text[offset];
-                if (byte < 0x80) {
-                    if (byte == '\t') {
-                        width = nextTabStop(width, self.tab_size);
-                    } else {
-                        width += 1;
-                    }
-                    offset += 1;
-                    continue;
-                }
-                const decoded = decodeAt(text, offset);
-                width += 1;
-                offset += decoded.len;
-            }
-            return width;
+            // libwcwidth parses tab stops and folds combining marks, flags and
+            // emoji ZWJ sequences into one grapheme cluster.
+            return text_width.textWithTabSize(text, self.tab_size);
         }
+        var offset: usize = 0;
         while (offset < text.len) {
             const decoded = decodeAt(text, offset);
             if (decoded.cp == '\t') {
@@ -1094,9 +1082,15 @@ fn isAncestorOf(ancestor: *Node, node: *Node) bool {
     return false;
 }
 
+/// Terminal display width of one codepoint in isolation.
+///
+/// This is libwcwidth's `wcwidth` policy: East Asian Wide/Fullwidth scalars are
+/// two cells, ambiguous scalars are narrow, combining and format scalars are
+/// zero, and everything printable is one. Text is measured through
+/// `ui.text.width`, which also folds combining marks and multi-codepoint emoji
+/// into their grapheme cluster.
 pub fn defaultMeasureWidth(cp: u21) u2 {
-    _ = cp;
-    return 1;
+    return text_width.codepoint(cp);
 }
 
 const Decoded = struct { cp: u21, len: usize };

@@ -29,6 +29,7 @@ comptime {
     _ = @import("stress.zig");
     _ = @import("style.zig");
     _ = @import("surface.zig");
+    _ = @import("text.zig");
     _ = @import("text_layout.zig");
     _ = @import("worker_io.zig");
 }

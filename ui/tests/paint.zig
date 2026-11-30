@@ -1051,3 +1051,113 @@ test "paint: an out-of-flow child of an empty box still paints" {
     try std.testing.expectEqual(filled, grid.bg[grid.index(2, 0)]);
     try std.testing.expectEqual(@as(u32, 0), grid.bg[grid.index(3, 0)]);
 }
+
+test "paint: default measure paints a CJK glyph as a wide cell" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 6, .rows = 1 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+    _ = try root.appendChild(try doc.createText("中x"));
+
+    var grid = try CellGrid.init(allocator, 6, 1);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    try std.testing.expectEqual(@as(u32, 0x4e2d), grid.cluster[0]);
+    try std.testing.expectEqual(@as(usize, 2), grid.widthAt(0, 0));
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[1]);
+    try std.testing.expectEqual(@as(u32, 'x'), grid.cluster[2]);
+}
+
+test "paint: default measure keeps a ZWJ emoji cluster in one glyph" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 8, .rows = 1 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+    const family = "👨\u{200D}👩\u{200D}👧";
+    _ = try root.appendChild(try doc.createText(family ++ "x"));
+
+    var grid = try CellGrid.init(allocator, 8, 1);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    try std.testing.expectEqual(@as(u32, 0x1f468), grid.cluster[0]);
+    try std.testing.expectEqual(@as(usize, 2), grid.widthAt(0, 0));
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[1]);
+    try std.testing.expectEqualStrings(family, grid.graphemeAt(0, 0));
+    try std.testing.expectEqual(@as(u32, 'x'), grid.cluster[2]);
+}
+
+test "paint: default measure composes a combining mark into its base cell" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 8, .rows = 1 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+    _ = try root.appendChild(try doc.createText("e\u{0301}x"));
+
+    var grid = try CellGrid.init(allocator, 8, 1);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    try std.testing.expectEqual(@as(u32, 'e'), grid.cluster[0]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(0, 0));
+    try std.testing.expectEqualStrings("e\u{0301}", grid.graphemeAt(0, 0));
+    try std.testing.expectEqual(@as(u32, 'x'), grid.cluster[1]);
+}
+
+test "paint: default measure does not split a wide glyph at the clip edge" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 6, .rows = 2 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const line = try doc.createElement(.div);
+    line.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 2 },
+        .height = .{ .cells = 1 },
+        .overflow = .hidden,
+    });
+    _ = try root.appendChild(line);
+    const text = try doc.createText("中中中");
+    text.setStyle(.{ .white_space = .nowrap });
+    _ = try line.appendChild(text);
+
+    var grid = try CellGrid.init(allocator, 6, 2);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    try std.testing.expectEqual(@as(u32, 0x4e2d), grid.cluster[0]);
+    try std.testing.expectEqual(@as(usize, 2), grid.widthAt(0, 0));
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[2]);
+}

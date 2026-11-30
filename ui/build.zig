@@ -26,6 +26,9 @@ pub fn build(b: *std.Build) void {
     });
     const zigimg = b.dependency("zigimg", .{ .target = target, .optimize = optimize });
     ui.addImport("zigimg", zigimg.module("zigimg"));
+    const libwcwidth = wcwidthLibrary(b, target, optimize);
+    const libwcwidth_c = wcwidthModule(b, target, optimize, libwcwidth);
+    ui.addImport("libwcwidth", libwcwidth_c);
 
     const test_module = b.addModule("ui_tests", .{
         .root_source_file = b.path("tests/tests.zig"),
@@ -104,6 +107,7 @@ pub fn build(b: *std.Build) void {
         .{ .step = "example-width-bounds", .path = "examples/width_bounds.zig", .description = "Run the block width-bounds example" },
         .{ .step = "example-flex-bounds", .path = "examples/flex_bounds.zig", .description = "Run the flex width-bounds example" },
         .{ .step = "example-overflow", .path = "examples/overflow.zig", .description = "Run the overflow example" },
+        .{ .step = "example-cjk", .path = "examples/cjk.zig", .description = "Run the CJK and emoji text layout example" },
         .{ .step = "example-wrap", .path = "examples/wrap.zig", .description = "Run the text wrapping example" },
         .{ .step = "example-borders", .path = "examples/borders.zig", .description = "Run the borders example" },
         .{ .step = "example-table", .path = "examples/table.zig", .description = "Run the table example" },
@@ -158,4 +162,75 @@ pub fn build(b: *std.Build) void {
     const run_gallery = b.addRunArtifact(gallery_exe);
     all_examples.dependOn(&run_gallery.step);
     test_step.dependOn(&gallery_exe.step);
+}
+
+/// Vendored libwcwidth C11 sources (see third_party/libwcwidth/VENDORED.md).
+const libwcwidth_sources = [_][]const u8{
+    "src/align.c",
+    "src/bisearch.c",
+    "src/clip.c",
+    "src/escape.c",
+    "src/grapheme.c",
+    "src/linebreak.c",
+    "src/sgr.c",
+    "src/terminal_override.c",
+    "src/text_sizing.c",
+    "src/textwrap.c",
+    "src/utf8.c",
+    "src/wcstwidth.c",
+    "src/wcswidth.c",
+    "src/wcwidth.c",
+    "src/wcwidth_assert.c",
+    "src/width.c",
+    "src/tables/bitset_tables.c",
+    "src/tables/table_ambiguous.c",
+    "src/tables/table_gcb_class.c",
+    "src/tables/table_grapheme.c",
+    "src/tables/table_linebreak.c",
+    "src/tables/table_mc.c",
+    "src/tables/table_term_programs.c",
+    "src/tables/table_terminal_overrides.c",
+    "src/tables/table_vs15.c",
+    "src/tables/table_vs16.c",
+    "src/tables/table_wide.c",
+    "src/tables/table_zero.c",
+};
+
+fn wcwidthLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Step.Compile {
+    const library = b.addLibrary(.{
+        .name = "wcwidth",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    library.root_module.addCSourceFiles(.{
+        .root = b.path("third_party/libwcwidth"),
+        .files = &libwcwidth_sources,
+        .flags = &.{"-std=c11"},
+    });
+    library.root_module.addIncludePath(b.path("third_party/libwcwidth/include"));
+    return library;
+}
+
+/// Translates the public libwcwidth headers into a Zig module. Zig 0.17
+/// removed `@cImport`, so headers are translated by the build system.
+fn wcwidthModule(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.Optimize,
+    library: *std.Build.Step.Compile,
+) *std.Build.Module {
+    const translate = b.addTranslateC(.{
+        .root_source_file = b.path("third_party/libwcwidth/wcwidth_c.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    translate.addIncludePath(b.path("third_party/libwcwidth/include"));
+    const module = translate.createModule();
+    module.addIncludePath(b.path("third_party/libwcwidth/include"));
+    module.linkLibrary(library);
+    return module;
 }

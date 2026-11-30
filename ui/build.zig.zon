@@ -16,5 +16,6 @@
         "tests",
         "examples",
         "bench",
+        "third_party",
     },
 }
