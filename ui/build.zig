@@ -1,7 +1,20 @@
 const std = @import("std");
 
+/// Shared by the editor and standalone UI builds, including their tests.
+pub fn windowTarget(b: *std.Build) std.Build.ResolvedTarget {
+    var query = b.standardTargetOptionsQueryOnly(.{});
+    const host = b.graph.host.result;
+    if ((query.cpu_arch orelse host.cpu.arch) == .aarch64 and (query.os_tag orelse host.os.tag) == .macos) {
+        // Zig 0.17.1's fiber switch declares x30 clobbered, but LLVM can keep
+        // live pointers in LR across the switch. Reserve it for return addresses.
+        const lr = @backingInt(std.Target.aarch64.Feature.reserve_lr_for_ra);
+        if (!query.cpu_features_sub.isEnabled(lr)) query.cpu_features_add.addFeature(lr);
+    }
+    return b.resolveTargetQuery(query);
+}
+
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+    const target = windowTarget(b);
     const optimize = b.standardOptimizeOption(.{});
 
     const ui = b.addModule("ui", .{
@@ -28,6 +41,12 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run the ui library tests");
     test_step.dependOn(&run_tests.step);
+
+    const fiber_tests = b.addTest(.{
+        .root_module = test_module,
+        .filters = &.{"WindowIo"},
+    });
+    b.step("test-window-io", "Run the window fiber regression tests").dependOn(&b.addRunArtifact(fiber_tests).step);
 
     // Filtered stress-only run for CI reports. The full suite also includes
     // these cases; this step just gives the report a small, named workload.

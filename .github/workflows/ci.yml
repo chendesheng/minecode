@@ -70,6 +70,13 @@ jobs:
       - name: Build
         shell: pwsh
         run: zig build
+      - name: Test optimized window fibers on Apple Silicon
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        working-directory: ui
+        shell: bash
+        run: |
+          zig build test-window-io -Doptimize=ReleaseFast
+          zig build test-window-io -Doptimize=ReleaseSmall
       - name: Install Node host dependencies
         working-directory: host
         # esbuild and the pinned node-pty prebuilds do not need native
