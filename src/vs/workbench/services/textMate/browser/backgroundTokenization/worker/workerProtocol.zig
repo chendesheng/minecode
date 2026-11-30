@@ -2,13 +2,13 @@
 // `textMateTokenizationWorker.worker.ts` and `textMateWorkerHost.ts`.
 //
 // Upstream sends these values through the browser `postMessage` boundary.
-// Here one dedicated thread owns the worker side and the renderer thread
-// drains results through two `std.Io.Queue` channels; all transferred buffers
-// use the page allocator so either side can release them.
+// Here one `ui.Worker` thread owns the worker side and the renderer drains
+// results over the same non-blocking message channel. Edit text is shared as
+// `ui.SharedBytes`, full-document and token buffers move as `ui.Transfer`, and
+// themes are atomically refcounted snapshots.
 const std = @import("std");
-const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ui = @import("ui");
 const Range = @import("../../../../../../editor/common/core/range.zig").Range;
 const EOL = @import("../../../../../../editor/common/core/misc/eolCounter.zig").EOL;
 const tm_main = @import("vscode_textmate").main;
@@ -16,10 +16,12 @@ const textMateTokenizer = @import("../../../../../../editor/common/model/tokens/
 
 pub const Change = struct {
     range: Range,
-    text: []u8,
+    /// Immutable text shared with the controller's `PendingChange`.
+    text: ui.SharedBytes,
 
     pub fn deinit(self: *Change, allocator: Allocator) void {
-        allocator.free(self.text);
+        _ = allocator;
+        self.text.release();
         self.* = undefined;
     }
 };
@@ -40,14 +42,15 @@ pub const ModelChanged = struct {
 pub const RawModelData = struct {
     controller_id: u64,
     version_id: i64,
-    text: []u8,
+    /// Transferred directly from `TextModel.getValue` without a second copy.
+    text: ui.Transfer(ui.OwnedBytes),
     eol: EOL,
     language_id: []u8,
     encoded_language_id: u8,
     max_tokenization_line_length: usize,
 
     pub fn deinit(self: *RawModelData, allocator: Allocator) void {
-        allocator.free(self.text);
+        self.text.deinit(allocator);
         allocator.free(self.language_id);
         self.* = undefined;
     }
@@ -73,11 +76,11 @@ pub const StateDeltas = struct {
 pub const TokensAndStates = struct {
     controller_id: u64,
     version_id: i64,
-    token_bytes: []u8,
+    token_bytes: ui.Transfer(ui.OwnedBytes),
     state_deltas: []StateDeltas,
 
     pub fn deinit(self: *TokensAndStates, allocator: Allocator) void {
-        allocator.free(self.token_bytes);
+        self.token_bytes.deinit(allocator);
         for (self.state_deltas) |*deltas| deltas.deinit(allocator);
         allocator.free(self.state_deltas);
         self.* = undefined;
@@ -102,86 +105,25 @@ pub const Command = union(enum) {
         controller_id: u64,
         value: usize,
     },
-    accept_theme: ?*textMateTokenizer.ThemeSnapshot,
+    accept_theme: ?textMateTokenizer.SharedThemeSnapshot,
     pub fn deinit(self: *Command, allocator: Allocator) void {
         switch (self.*) {
             .accept_new_model => |*data| data.deinit(allocator),
             .accept_model_changed => |*event| event.deinit(allocator),
             .accept_language_changed => |*event| allocator.free(event.language_id),
-            .accept_theme => |maybe_snapshot| if (maybe_snapshot) |snapshot| snapshot.destroy(),
+            .accept_theme => |maybe_snapshot| if (maybe_snapshot) |snapshot| {
+                var owned = snapshot;
+                owned.release();
+            },
             else => {},
         }
         self.* = undefined;
     }
 };
 
-/// Renderer/worker postMessage channels. `std.Io.Queue` supplies the
-/// cross-thread hand-off; the atomics only let the renderer decide whether it
-/// needs to keep polling while the worker is still tokenizing.
-pub const Context = struct {
-    /// Shared, thread-safe allocator for commands, results and the worker.
-    /// Their ownership crosses the queue, so both ends must use this heap.
-    allocator: Allocator,
-    io: Io,
-    commands: *CommandQueue,
-    results: *ResultQueue,
-    delivery: @import("../../../../../../base/common/windowDispatch.zig").Task = .{},
-    command_count: std.atomic.Value(usize) = .init(0),
-    working: std.atomic.Value(bool) = .init(false),
-    results_pending: std.atomic.Value(usize) = .init(0),
-
-    pub fn enqueue(self: *Context, command: Command) void {
-        _ = self.command_count.fetchAdd(1, .seq_cst);
-        self.commands.putOneUncancelable(self.io, command) catch {
-            _ = self.command_count.fetchSub(1, .seq_cst);
-            var owned = command;
-            owned.deinit(self.allocator);
-        };
-    }
-
-    /// Non-blocking worker-side command poll. Returns null when the queue is
-    /// empty; `closed` is set when the renderer closed the channel.
-    pub fn popCommand(self: *Context, closed: *bool) ?Command {
-        var buffer: [1]Command = undefined;
-        const count = self.commands.getUncancelable(self.io, &buffer, 0) catch {
-            closed.* = true;
-            return null;
-        };
-        if (count == 0) return null;
-        self.working.store(true, .seq_cst);
-        _ = self.command_count.fetchSub(1, .seq_cst);
-        return buffer[0];
-    }
-
-    pub fn waitForCommand(self: *Context) ?Command {
-        const command = self.commands.getOneUncancelable(self.io) catch return null;
-        self.working.store(true, .seq_cst);
-        _ = self.command_count.fetchSub(1, .seq_cst);
-        return command;
-    }
-
-    pub fn pushResult(self: *Context, result: TokensAndStates) void {
-        _ = self.results_pending.fetchAdd(1, .seq_cst);
-        const count = self.results.putUncancelable(self.io, &.{result}, 0) catch 0;
-        if (count == 0) {
-            _ = self.results_pending.fetchSub(1, .seq_cst);
-            var owned = result;
-            owned.deinit(self.allocator);
-        } else self.delivery.post();
-    }
-
-    pub fn getResults(self: *Context, buffer: []TokensAndStates) usize {
-        const count = self.results.getUncancelable(self.io, buffer, 0) catch 0;
-        if (count > 0) _ = self.results_pending.fetchSub(count, .seq_cst);
-        return count;
-    }
-
-    pub fn hasPendingWork(self: *Context) bool {
-        return self.command_count.load(.acquire) > 0 or
-            self.results_pending.load(.acquire) > 0 or
-            self.working.load(.acquire);
-    }
-};
-
-pub const CommandQueue = std.Io.Queue(Command);
-pub const ResultQueue = std.Io.Queue(TokensAndStates);
+/// Message channel between the renderer and the dedicated tokenization
+/// worker. Commands carry shared/transferred buffers; results carry a
+/// transferred serialized token buffer.
+pub const Worker = ui.Worker(Command, TokensAndStates, .{ .capacity = 1024 });
+pub const Port = Worker.MainPort;
+pub const ParentPort = Worker.ParentPort;

@@ -106,3 +106,51 @@ test "threaded textmate tokenizer: worker applies host theme via tokenizeLine2" 
     try std.testing.expect(saw_const);
     try std.testing.expect(saw_comment);
 }
+
+test "threaded textmate tokenizer: theme replacement while running shares snapshots with zero leaks" {
+    const SyntaxTheme = @import("../../../../../editor/standalone/browser/standaloneThemeService.zig").SyntaxTheme;
+    const tm_theme = @import("vscode_textmate").theme;
+    const allocator = std.testing.allocator;
+    var theme: SyntaxTheme = undefined;
+    try theme.init(allocator, std.testing.io);
+    defer theme.deinit();
+
+    textMateTokenizer.ensureTokenizer(std.testing.io, "zig");
+
+    var factory = try Factory.init(allocator);
+    defer factory.deinit();
+    var window = @import("../../../../../base/common/windowDispatch.zig").Queue{ .io = std.testing.io };
+    factory.attachWindow(&window);
+    TokenizationRegistry.instance.setBackgroundTokenizerFactory(factory.interface());
+    defer TokenizationRegistry.instance.setBackgroundTokenizerFactory(null);
+
+    var ctx = try TestModel.init(allocator, "const x = 1; // hi\n", "zig");
+    defer ctx.deinit();
+    const view = try ctx.model.onBeforeAttached();
+    defer {
+        ctx.model.onBeforeDetached(view) catch {};
+        ctx.allocator.destroy(view);
+    }
+    try waitForWorker(factory, &window);
+
+    const raw = tm_theme.RawTheme{};
+    const snapshot = try textMateTokenizer.SharedThemeSnapshot.init(
+        allocator,
+        try textMateTokenizer.ThemeSnapshot.init(allocator, &raw, &.{}),
+    );
+    defer {
+        var owned = snapshot;
+        owned.release();
+    }
+
+    // Two live replacements share the same snapshot by refcount; the factory
+    // must release each superseded handle and the worker must consume both
+    // forwarded retains without leaking or blocking tokenization.
+    factory.acceptTheme(snapshot);
+    factory.acceptTheme(snapshot);
+    try waitForWorker(factory, &window);
+
+    var tokens = try ctx.model.tokenization().getLineTokens(1);
+    defer tokens.deinit();
+    try std.testing.expect(tokens.getCount() > 0);
+}

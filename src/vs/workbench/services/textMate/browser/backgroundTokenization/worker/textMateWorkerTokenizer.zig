@@ -25,6 +25,7 @@ const nullTokenizeEncoded = @import("../../../../../../editor/common/languages/n
 const textMateTokenizer = @import("../../../../../../editor/common/model/tokens/textMateTokenizer.zig");
 const tm_main = @import("vscode_textmate").main;
 const protocol = @import("./workerProtocol.zig");
+const ui = @import("ui");
 const time_compat = @import("../../../../../../base/common/timeCompat.zig");
 
 const tokenize_debounce_ms: i64 = 10;
@@ -51,9 +52,9 @@ pub const Tokenizer = struct {
         allocator: Allocator,
         registry: *textMateTokenizer.WorkerRegistry,
         io: std.Io,
-        data: protocol.RawModelData,
+        data: *const protocol.RawModelData,
     ) !*Tokenizer {
-        var line_list = try strings.splitLines(allocator, data.text);
+        var line_list = try strings.splitLines(allocator, data.text.get().?.items());
         defer line_list.deinit();
 
         const self = try allocator.create(Tokenizer);
@@ -107,7 +108,7 @@ pub const Tokenizer = struct {
                 .range = change.range,
                 .rangeOffset = 0,
                 .rangeLength = 0,
-                .text = String.initBorrowed(change.text),
+                .text = String.initBorrowed(change.text.slice()),
             }) catch return;
         }
         var model_event = ModelContentChangedEvent{
@@ -264,7 +265,7 @@ pub const Tokenizer = struct {
         return .{
             .controller_id = 0,
             .version_id = self.mirror.version(),
-            .token_bytes = token_bytes,
+            .token_bytes = ui.Transfer(ui.OwnedBytes).init(ui.OwnedBytes.fromOwnedSlice(self.allocator, token_bytes)),
             .state_deltas = state_deltas,
         };
     }

@@ -2,17 +2,20 @@
 // `src/vs/workbench/services/textMate/browser/backgroundTokenization/threadedBackgroundTokenizerFactory.ts`.
 //
 // Upstream creates a web worker and talks to it through `postMessage`. The
-// terminal creates one dedicated thread for the whole process; commands and
-// results cross through `std.Io.Queue`; each worker result wakes the window.
+// terminal creates one dedicated `ui.Worker` thread; commands and results cross
+// through its zero-copy message channel, and each worker result wakes the
+// window through the registered wake callback.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const AutoHashMap = std.AutoHashMap;
 const Io = std.Io;
+const ui = @import("ui");
 const IBackgroundTokenizer = @import("../../../../../editor/common/languages.zig").IBackgroundTokenizer;
 const IBackgroundTokenizerFactory = @import("../../../../../editor/common/languages.zig").IBackgroundTokenizerFactory;
 const IBackgroundTokenizationStore = @import("../../../../../editor/common/languages.zig").IBackgroundTokenizationStore;
 const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
 const textMateTokenizer = @import("../../../../../editor/common/model/tokens/textMateTokenizer.zig");
+const dispatch = @import("../../../../../base/common/windowDispatch.zig");
 const protocol = @import("./worker/workerProtocol.zig");
 const Controller = @import("./textMateWorkerTokenizerController.zig").Controller;
 const workerMain = @import("./worker/textMateTokenizationWorker.workerMain.zig");
@@ -21,14 +24,12 @@ pub const Factory = struct {
     allocator: Allocator,
     io_state: std.Io.Threaded,
     io: Io,
-    command_buffer: [1024]protocol.Command,
-    result_buffer: [1024]protocol.TokensAndStates,
-    command_queue: protocol.CommandQueue,
-    result_queue: protocol.ResultQueue,
-    context: protocol.Context,
-    thread: ?std.Thread = null,
+    worker: ?*protocol.Worker = null,
+    /// Written by the worker while it applies commands or tokenizes.
+    working: std.atomic.Value(bool) = .init(false),
+    delivery: dispatch.Task = .{},
     controllers: AutoHashMap(u64, *Controller),
-    current_theme: ?*textMateTokenizer.ThemeSnapshot = null,
+    current_theme: ?textMateTokenizer.SharedThemeSnapshot = null,
     next_id: u64 = 1,
     disabled: bool = false,
 
@@ -38,46 +39,49 @@ pub const Factory = struct {
         self.allocator = allocator;
         self.io_state = std.Io.Threaded.init(allocator, .{});
         self.io = self.io_state.io();
-        self.command_buffer = undefined;
-        self.result_buffer = undefined;
-        self.command_queue = protocol.CommandQueue.init(&self.command_buffer);
-        self.result_queue = protocol.ResultQueue.init(&self.result_buffer);
-        self.context = .{
-            .allocator = allocator,
-            .io = self.io,
-            .commands = &self.command_queue,
-            .results = &self.result_queue,
-        };
         self.controllers = AutoHashMap(u64, *Controller).init(allocator);
-        self.current_theme = if (textMateTokenizer.currentTheme()) |snapshot| try snapshot.clone(allocator) else null;
-        errdefer if (self.current_theme) |snapshot| snapshot.destroy();
-        self.thread = null;
+        self.current_theme = textMateTokenizer.currentTheme();
+        errdefer if (self.current_theme) |*snapshot| snapshot.release();
+        self.worker = null;
         self.next_id = 1;
         self.disabled = false;
         try textMateTokenizer.addThemeListener(.{ .context = self, .accept_theme = onThemeChanged });
         return self;
     }
 
-    fn onThemeChanged(context: *anyopaque, snapshot: ?*const textMateTokenizer.ThemeSnapshot) void {
+    fn onThemeChanged(context: *anyopaque, snapshot: ?textMateTokenizer.SharedThemeSnapshot) void {
         const self: *Factory = @ptrCast(@alignCast(context));
         self.acceptTheme(snapshot);
     }
 
     /// Port of `ThreadedBackgroundTokenizerFactory.acceptTheme`: remembers the
-    /// latest theme for lazy worker startup and forwards it immediately when a
-    /// worker thread is already running.
-    pub fn acceptTheme(self: *Factory, snapshot: ?*const textMateTokenizer.ThemeSnapshot) void {
-        const owned = if (snapshot) |active| active.clone(self.allocator) catch return else null;
-        if (self.current_theme) |previous| previous.destroy();
+    /// latest theme for lazy worker startup and forwards a retained handle to a
+    /// running worker (zero allocations, zero copies).
+    pub fn acceptTheme(self: *Factory, snapshot: ?textMateTokenizer.SharedThemeSnapshot) void {
+        const owned: ?textMateTokenizer.SharedThemeSnapshot = if (snapshot) |active| active.retain() else null;
+        if (self.current_theme) |*previous| previous.release();
         self.current_theme = owned;
-        if (self.thread != null and !self.disabled) {
-            const forwarded = if (owned) |active| active.clone(self.allocator) catch return else null;
-            self.context.enqueue(.{ .accept_theme = forwarded });
+        if (self.worker != null and !self.disabled) {
+            const forwarded: ?textMateTokenizer.SharedThemeSnapshot = if (owned) |active| active.retain() else null;
+            _ = self.worker.?.postMessageOrDrop(self.io, .{ .accept_theme = forwarded });
         }
     }
 
-    pub fn attachWindow(self: *Factory, window: *@import("../../../../../base/common/windowDispatch.zig").Queue) void {
-        self.context.delivery = .{ .queue = window, .context = self, .run = onResults, .progress = true };
+    fn workerWake(self: *Factory) ui.WorkerIo.Wake {
+        return .{ .context = self, .notify = onWorkerWake };
+    }
+
+    fn onWorkerWake(context: *anyopaque) void {
+        const self: *Factory = @ptrCast(@alignCast(context));
+        self.delivery.post();
+    }
+
+    pub fn attachWindow(self: *Factory, window: *dispatch.Queue) void {
+        self.delivery = .{ .queue = window, .context = self, .run = onResults, .progress = true };
+        if (self.worker) |worker| {
+            worker.setWake(self.io, self.workerWake());
+            if (worker.hasPending()) self.delivery.post();
+        }
     }
 
     fn onResults(context: *anyopaque, _: i64, _: bool) bool {
@@ -101,35 +105,17 @@ pub const Factory = struct {
     pub fn shutdown(self: *Factory) void {
         if (self.disabled) return;
         self.disabled = true;
-        self.command_queue.close(self.io);
-        if (self.thread) |thread| {
-            thread.join();
-            self.thread = null;
+        if (self.worker) |worker| {
+            worker.terminate(self.io);
+            self.worker = null;
         }
-        self.context.delivery.schedule(null);
-        self.result_queue.close(self.io);
-        self.drainQueues();
-    }
-
-    fn drainQueues(self: *Factory) void {
-        var commands: [32]protocol.Command = undefined;
-        while (true) {
-            const count = self.command_queue.getUncancelable(self.io, &commands, 0) catch break;
-            if (count == 0) break;
-            for (commands[0..count]) |*command| command.deinit(self.allocator);
-        }
-        var results: [32]protocol.TokensAndStates = undefined;
-        while (true) {
-            const count = self.result_queue.getUncancelable(self.io, &results, 0) catch break;
-            if (count == 0) break;
-            for (results[0..count]) |*result| result.deinit(self.allocator);
-        }
+        self.delivery.schedule(null);
     }
 
     pub fn deinit(self: *Factory) void {
         textMateTokenizer.removeThemeListener(self);
         self.shutdown();
-        if (self.current_theme) |snapshot| snapshot.destroy();
+        if (self.current_theme) |*snapshot| snapshot.release();
         self.current_theme = null;
         var iterator = self.controllers.valueIterator();
         while (iterator.next()) |controller| controller.*.deinit();
@@ -139,12 +125,17 @@ pub const Factory = struct {
     }
 
     fn startWorker(self: *Factory) !void {
-        if (self.thread != null) return;
+        if (self.worker != null) return;
+        const context: workerMain.Context = .{
+            .allocator = self.allocator,
+            .working = &self.working,
+        };
+        const worker = try protocol.Worker.start(workerMain.Hooks, self.allocator, self.io, context);
+        self.worker = worker;
+        if (self.delivery.queue != null) worker.setWake(self.io, self.workerWake());
         if (self.current_theme) |snapshot| {
-            const forwarded = try snapshot.clone(self.allocator);
-            self.context.enqueue(.{ .accept_theme = forwarded });
+            _ = worker.postMessageOrDrop(self.io, .{ .accept_theme = snapshot.retain() });
         }
-        self.thread = try std.Thread.spawn(.{}, workerMain.run, .{&self.context});
     }
 
     fn create(context: *anyopaque, model: *TextModel, store: IBackgroundTokenizationStore) ?IBackgroundTokenizer {
@@ -177,13 +168,20 @@ pub const Factory = struct {
             owned.deinit(self.allocator);
             return;
         }
-        self.context.enqueue(command);
+        const worker = self.worker orelse {
+            var owned = command;
+            owned.deinit(self.allocator);
+            return;
+        };
+        _ = worker.postMessageOrDrop(self.io, command);
     }
 
     fn remove(context: *anyopaque, controller_id: u64) void {
         const self: *Factory = @ptrCast(@alignCast(context));
         if (!self.disabled) {
-            self.context.enqueue(.{ .accept_removed_model = controller_id });
+            if (self.worker) |worker| {
+                _ = worker.postMessageOrDrop(self.io, .{ .accept_removed_model = controller_id });
+            }
         }
         if (self.controllers.fetchRemove(controller_id)) |entry| {
             entry.value.deinit();
@@ -192,10 +190,17 @@ pub const Factory = struct {
 
     fn pump(context: *anyopaque) bool {
         const self: *Factory = @ptrCast(@alignCast(context));
+        const worker = self.worker orelse return false;
         var buffer: [64]protocol.TokensAndStates = undefined;
         var changed = false;
         while (true) {
-            const count = self.context.getResults(&buffer);
+            var count: usize = 0;
+            while (count < buffer.len) {
+                const maybe_result = worker.tryReceive(self.io) catch break;
+                const result = maybe_result orelse break;
+                buffer[count] = result;
+                count += 1;
+            }
             if (count == 0) break;
             for (buffer[0..count]) |*result| {
                 if (self.controllers.get(result.controller_id)) |controller| {
@@ -211,6 +216,8 @@ pub const Factory = struct {
 
     fn isPending(context: *anyopaque) bool {
         const self: *Factory = @ptrCast(@alignCast(context));
-        return self.context.hasPendingWork();
+        if (self.working.load(.acquire)) return true;
+        const worker = self.worker orelse return false;
+        return worker.outgoingPendingCount() > 0 or worker.hasPending();
     }
 };

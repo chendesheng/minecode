@@ -22,6 +22,7 @@
 //    (`metadataForScope`) or the shared editor `TokenTheme`.
 const std = @import("std");
 const builtin = @import("builtin");
+const ui = @import("ui");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const tm = @import("vscode_textmate");
@@ -121,7 +122,7 @@ fn ensureInitialized() !void {
     });
     initialized = true;
     if (current_theme) |snapshot| {
-        registry.?.setTheme(&snapshot.raw, snapshot.color_map) catch {
+        registry.?.setTheme(&snapshot.get().raw, snapshot.get().color_map) catch {
             main_theme_target.has_theme = false;
         };
     }
@@ -150,10 +151,12 @@ pub const ThemeSnapshot = struct {
     raw: tm_theme.RawTheme,
     color_map: []const []const u8,
 
-    pub fn create(allocator: Allocator, raw: *const tm_theme.RawTheme, color_map: []const []const u8) !*ThemeSnapshot {
-        const self = try allocator.create(ThemeSnapshot);
-        errdefer allocator.destroy(self);
-        self.arena = std.heap.ArenaAllocator.init(allocator);
+    pub fn init(allocator: Allocator, raw: *const tm_theme.RawTheme, color_map: []const []const u8) !ThemeSnapshot {
+        var self = ThemeSnapshot{
+            .arena = std.heap.ArenaAllocator.init(allocator),
+            .raw = undefined,
+            .color_map = &.{},
+        };
         errdefer self.arena.deinit();
         const arena = self.arena.allocator();
         self.raw = try tm_theme.cloneRawTheme(arena, raw);
@@ -163,26 +166,25 @@ pub const ThemeSnapshot = struct {
         return self;
     }
 
-    pub fn clone(self: *const ThemeSnapshot, allocator: Allocator) !*ThemeSnapshot {
-        return ThemeSnapshot.create(allocator, &self.raw, self.color_map);
-    }
-
-    pub fn destroy(self: *ThemeSnapshot) void {
-        const allocator = self.arena.child_allocator;
+    pub fn deinit(self: *ThemeSnapshot) void {
         self.arena.deinit();
-        allocator.destroy(self);
     }
 };
 
+/// Immutable, atomically refcounted theme shared with the background worker.
+/// One `retain()` forwards the same snapshot to another thread.
+pub const SharedThemeSnapshot = ui.Shared(ThemeSnapshot);
+
 /// Upstream `TextMateTokenizationFeature._currentTheme` /
 /// `_currentTokenColorMap`.
-var current_theme: ?*ThemeSnapshot = null;
+var current_theme: ?SharedThemeSnapshot = null;
 
 /// Receives theme changes; the background tokenizer factory forwards them to
 /// its worker like upstream `ThreadedBackgroundTokenizerFactory.acceptTheme`.
+/// The snapshot is borrowed: listeners that store it must `retain()` it.
 pub const ThemeListener = struct {
     context: *anyopaque,
-    accept_theme: *const fn (context: *anyopaque, snapshot: ?*const ThemeSnapshot) void,
+    accept_theme: *const fn (context: *anyopaque, snapshot: ?SharedThemeSnapshot) void,
 };
 
 var theme_listeners: std.ArrayList(ThemeListener) = .empty;
@@ -200,8 +202,10 @@ pub fn removeThemeListener(context: *anyopaque) void {
     }
 }
 
-pub fn currentTheme() ?*const ThemeSnapshot {
-    return current_theme;
+/// Returns an owned reference; the caller must `release()` it.
+pub fn currentTheme() ?SharedThemeSnapshot {
+    if (current_theme) |snapshot| return snapshot.retain();
+    return null;
 }
 
 /// Port of the TextMate half of `TextMateTokenizationFeature._updateTheme`:
@@ -210,10 +214,16 @@ pub fn currentTheme() ?*const ThemeSnapshot {
 /// `color_map[i]` must be the `#RRGGBB` color of the editor color id `i`
 /// (index 0 unused), i.e. the map published to `TokenizationRegistry`.
 pub fn setTheme(raw: *const tm_theme.RawTheme, color_map: []const []const u8) !void {
-    const snapshot = try ThemeSnapshot.create(registry_allocator, raw, color_map);
-    errdefer snapshot.destroy();
-    if (initialized) try registry.?.setTheme(&snapshot.raw, snapshot.color_map);
-    if (current_theme) |previous| previous.destroy();
+    const snapshot = try SharedThemeSnapshot.init(
+        registry_allocator,
+        try ThemeSnapshot.init(registry_allocator, raw, color_map),
+    );
+    errdefer {
+        var owned = snapshot;
+        owned.release();
+    }
+    if (initialized) try registry.?.setTheme(&snapshot.get().raw, snapshot.get().color_map);
+    if (current_theme) |*previous| previous.release();
     current_theme = snapshot;
     main_theme_target.has_theme = true;
     for (theme_listeners.items) |listener| listener.accept_theme(listener.context, snapshot);
@@ -222,7 +232,7 @@ pub fn setTheme(raw: *const tm_theme.RawTheme, color_map: []const []const u8) !v
 /// Removes the host theme (theme service disposal); tokenization returns to
 /// the fallback palette.
 pub fn clearTheme() void {
-    if (current_theme) |previous| previous.destroy();
+    if (current_theme) |*previous| previous.release();
     current_theme = null;
     main_theme_target.has_theme = false;
     if (initialized) {

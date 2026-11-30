@@ -8,6 +8,7 @@
 // blob through `$init`; the terminal worker builds the same per-worker
 // registry from the bundled `vscode_syntax` data in `textMateTokenizer`.
 const std = @import("std");
+const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const AutoHashMap = std.AutoHashMap;
 const textMateTokenizer = @import("../../../../../../editor/common/model/tokens/textMateTokenizer.zig");
@@ -17,16 +18,14 @@ const time_compat = @import("../../../../../../base/common/timeCompat.zig");
 
 pub const Worker = struct {
     allocator: Allocator,
-    context: *protocol.Context,
     registry: ?textMateTokenizer.WorkerRegistry = null,
     tokenizers: AutoHashMap(u64, *Tokenizer),
 
-    pub fn init(allocator: Allocator, context: *protocol.Context) !*Worker {
+    pub fn init(allocator: Allocator) !*Worker {
         const self = try allocator.create(Worker);
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
-            .context = context,
             .tokenizers = AutoHashMap(u64, *Tokenizer).init(allocator),
         };
         self.registry = textMateTokenizer.WorkerRegistry.init(allocator) catch null;
@@ -41,18 +40,33 @@ pub const Worker = struct {
         self.allocator.destroy(self);
     }
 
-    pub fn run(self: *Worker) void {
-        while (true) {
-            var closed = false;
-            while (self.context.popCommand(&closed)) |command| {
-                self.context.working.store(true, .seq_cst);
-                var owned = command;
-                defer owned.deinit(self.allocator);
-                self.handleCommand(&owned);
-            }
-            if (closed) return;
+    fn processCommand(self: *Worker, command: protocol.Command, io: Io) void {
+        var owned = command;
+        defer owned.deinit(self.allocator);
+        self.handleCommand(&owned, io);
+    }
 
-            const now = time_compat.milliTimestamp(self.context.io);
+    pub fn run(
+        self: *Worker,
+        io: Io,
+        parent_port: protocol.ParentPort,
+        working: *std.atomic.Value(bool),
+    ) void {
+        var port = parent_port;
+        var buffer: [64]protocol.Command = undefined;
+        while (true) {
+            // Drain everything currently queued before deciding whether the
+            // worker is idle or has tokenization work to do.
+            while (true) {
+                const maybe_command = port.tryReceive(io) catch |err| switch (err) {
+                    error.Closed => return,
+                };
+                const command = maybe_command orelse break;
+                working.store(true, .release);
+                self.processCommand(command, io);
+            }
+
+            const now = time_compat.milliTimestamp(io);
             var next_deadline: ?i64 = null;
             var ids = self.tokenizers.keyIterator();
             while (ids.next()) |id| {
@@ -63,7 +77,7 @@ pub const Worker = struct {
                     if (tokenizer.tokenizeBatch()) |result| {
                         var owned = result;
                         owned.controller_id = id.*;
-                        self.context.pushResult(owned);
+                        _ = port.postMessageOrDrop(io, owned);
                     }
                 }
                 if (tokenizer.hasPendingWork()) {
@@ -72,30 +86,33 @@ pub const Worker = struct {
                 }
             }
 
-            if (next_deadline == null) {
-                self.context.working.store(false, .seq_cst);
-                if (self.context.waitForCommand()) |command| {
-                    var owned = command;
-                    defer owned.deinit(self.allocator);
-                    self.handleCommand(&owned);
-                    self.context.working.store(true, .seq_cst);
-                    continue;
+            if (next_deadline) |deadline| {
+                // Pending tokenization: wait for the debounce deadline, but
+                // wake immediately when the renderer posts an edit.
+                working.store(true, .release);
+                const remaining = deadline - time_compat.milliTimestamp(io);
+                const wait_ms = @max(@min(remaining, 20), 0);
+                if (wait_ms > 0) {
+                    const maybe_command = port.receiveTimeout(io, .fromMilliseconds(wait_ms)) catch |err| switch (err) {
+                        error.Timeout => null,
+                        error.Closed, error.Canceled => return,
+                    };
+                    if (maybe_command) |command| self.processCommand(command, io);
                 }
-                return;
+                continue;
             }
 
-            self.context.working.store(true, .seq_cst);
-            const remaining = next_deadline.? - time_compat.milliTimestamp(self.context.io);
-            const wait_ms = @max(@min(remaining, 20), 0);
-            if (wait_ms > 0) {
-                std.Io.sleep(self.context.io, .fromMilliseconds(wait_ms), .awake) catch {};
-            }
+            // Idle: block until the renderer posts another command.
+            working.store(false, .release);
+            const count = port.receiveBatch(io, &buffer) catch return;
+            working.store(true, .release);
+            for (buffer[0..count]) |*command| self.processCommand(command.*, io);
         }
     }
 
-    fn handleCommand(self: *Worker, command: *protocol.Command) void {
+    fn handleCommand(self: *Worker, command: *protocol.Command, io: Io) void {
         switch (command.*) {
-            .accept_new_model => |data| self.acceptNewModel(data),
+            .accept_new_model => |*data| self.acceptNewModel(data, io),
             .accept_model_changed => |*event| {
                 if (self.tokenizers.get(event.controller_id)) |tokenizer| tokenizer.acceptChange(event);
             },
@@ -117,7 +134,11 @@ pub const Worker = struct {
             },
             .accept_theme => |snapshot| {
                 if (self.registry) |*registry| {
-                    registry.setTheme(snapshot) catch return;
+                    if (snapshot) |active| {
+                        registry.setTheme(active.get()) catch return;
+                    } else {
+                        registry.setTheme(null) catch return;
+                    }
                     var iter = self.tokenizers.valueIterator();
                     while (iter.next()) |tokenizer| tokenizer.*.onDidChangeTheme();
                 }
@@ -125,11 +146,11 @@ pub const Worker = struct {
         }
     }
 
-    fn acceptNewModel(self: *Worker, data: protocol.RawModelData) void {
+    fn acceptNewModel(self: *Worker, data: *const protocol.RawModelData, io: Io) void {
         const registry = if (self.registry) |*value| value else return;
         self.removeModel(data.controller_id);
 
-        const tokenizer = Tokenizer.init(self.allocator, registry, self.context.io, data) catch return;
+        const tokenizer = Tokenizer.init(self.allocator, registry, io, data) catch return;
         self.tokenizers.put(data.controller_id, tokenizer) catch {
             tokenizer.deinit();
             return;
