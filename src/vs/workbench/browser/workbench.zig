@@ -34,6 +34,8 @@ pub const IWorkbenchOptions = struct {
     extra_classes: []const u16 = &.{},
     reset_layout: bool = false,
     initial_user_settings_paths: []const []const u8 = &.{},
+    initial_workspace_folders: []const []const u8 = &.{},
+    initial_declarative: ?*const @import("../services/extensions/common/extensionsRegistry.zig").Registry = null,
     profile_storage_path: ?[]const u8 = null,
     application_storage_path: ?[]const u8 = null,
 };

@@ -192,12 +192,20 @@ pub const HostManager = struct {
     reader: ?std.Thread = null,
     ready_task: ?*@import("../../../../base/common/windowDispatch.zig").Task = null,
     awaiting: ?*AwaitSlot = null,
+    control_waiter: ?*ControlWaiter = null,
+    pending_control: ?u8 = null,
     eof: bool = false,
     started: bool = false,
     stopped: bool = false,
     requested_activation_events: std.StringHashMapUnmanaged(void) = .empty,
 
     pub fn start(allocator: Allocator, options: Options) !*HostManager {
+        var never_canceled = std.atomic.Value(bool).init(false);
+        return startCancelable(allocator, options, &never_canceled);
+    }
+
+    pub fn startCancelable(allocator: Allocator, options: Options, canceled: *const std.atomic.Value(bool)) !*HostManager {
+        if (canceled.load(.acquire)) return error.Canceled;
         const self = try allocator.create(HostManager);
         errdefer allocator.destroy(self);
         self.* = .{
@@ -218,11 +226,13 @@ pub const HostManager = struct {
         errdefer self.queue.deinit();
 
         for (options.extensions) |extension| {
+            if (canceled.load(.acquire)) return error.Canceled;
             const extension_storage = try std.fs.path.join(allocator, &.{ options.user_data_dir, "User", "globalStorage", extension.identifier });
             defer allocator.free(extension_storage);
             std.Io.Dir.cwd().createDirPath(self.io, extension_storage) catch {};
         }
 
+        if (canceled.load(.acquire)) return error.Canceled;
         self.server = ipc.Server.listen(allocator, self.io, processEnviron()) catch return ExtensionHostError.SocketSetupFailed;
         errdefer self.server.deinit(self.io);
 
@@ -230,7 +240,8 @@ pub const HostManager = struct {
         errdefer if (self.child.id != null) self.child.kill(self.io);
 
         // A dead or stalled child cannot hold the workbench at startup.
-        self.stream = self.server.accept(self.io, startup_timeout_ms) catch |err| switch (err) {
+        self.stream = self.server.acceptCancelable(self.io, startup_timeout_ms, canceled) catch |err| switch (err) {
+            error.Canceled => return error.Canceled,
             error.Timeout => return ExtensionHostError.HostTimeout,
             else => return ExtensionHostError.HostExited,
         };
@@ -362,11 +373,26 @@ pub const HostManager = struct {
         var worked = false;
         while (self.popFrame()) |frame| {
             defer self.allocator.free(frame);
-            self.rpc.receive(frame);
+            if (frame.len == 1) {
+                self.deliverControl(frame[0]);
+            } else {
+                self.rpc.receive(frame);
+            }
             worked = true;
         }
         if (self.hasEof()) self.failAwaiters();
         return worked;
+    }
+
+    fn deliverControl(self: *HostManager, byte: u8) void {
+        if (self.control_waiter) |waiter| {
+            waiter.value = byte;
+            waiter.done = true;
+            self.control_waiter = null;
+            waiter.event.set(waiter.io);
+        } else {
+            self.pending_control = byte;
+        }
     }
 
     /// Pumps until `done` is set or the deadline expires. Used during boot;
@@ -396,20 +422,63 @@ pub const HostManager = struct {
     }
 
     pub fn expectControl(self: *HostManager, value: u8, timeout_ms: u32) !void {
+        var never_canceled = std.atomic.Value(bool).init(false);
+        return self.expectControlCancelable(value, timeout_ms, &never_canceled);
+    }
+
+    pub fn expectControlCancelable(self: *HostManager, value: u8, timeout_ms: u32, canceled: *const std.atomic.Value(bool)) !void {
         const deadline = time_compat.milliTimestamp(self.io) + timeout_ms;
         while (true) {
-            const frame = try self.waitForRawFrame(timeout_ms);
-            if (frame.len == 1) {
-                defer self.allocator.free(frame);
-                if (frame[0] != value) return ExtensionHostError.HandshakeFailed;
-                return;
+            if (canceled.load(.acquire)) return error.Canceled;
+            if (self.popFrame()) |frame| {
+                if (frame.len == 1) {
+                    defer self.allocator.free(frame);
+                    if (frame[0] != value) return ExtensionHostError.HandshakeFailed;
+                    return;
+                }
+                // Requests can arrive before Initialized; dispatch them while
+                // waiting for the control byte.
+                self.rpc.receive(frame);
+                self.allocator.free(frame);
+                continue;
             }
-            // Requests can arrive before Initialized; dispatch them while
-            // waiting for the control byte.
-            self.rpc.receive(frame);
-            self.allocator.free(frame);
+            if (self.hasEof()) return ExtensionHostError.HostExited;
             if (time_compat.milliTimestamp(self.io) > deadline) return ExtensionHostError.HostTimeout;
+            self.io.sleep(.fromMilliseconds(1), .awake) catch {};
         }
+    }
+
+    /// Awaits a 1-byte protocol control frame from a WindowIo fiber while
+    /// letting the normal window queue dispatch interleaved RPC messages.
+    pub fn expectControlAwait(
+        self: *HostManager,
+        window: *@import("../../../../base/common/windowDispatch.zig").Queue,
+        expected: u8,
+        timeout_ms: u32,
+    ) !void {
+        if (!@import("ui").WindowIo.inFiber(window.io)) return error.NotInWindowFiber;
+        if (self.pending_control) |byte| {
+            self.pending_control = null;
+            if (byte != expected) return ExtensionHostError.HandshakeFailed;
+            return;
+        }
+        if (self.hasEof()) return ExtensionHostError.HostExited;
+        var waiter: ControlWaiter = .{ .io = window.io };
+        self.control_waiter = &waiter;
+        defer if (self.control_waiter == &waiter) {
+            self.control_waiter = null;
+        };
+        const deadline = std.Io.Clock.Timestamp.fromNow(window.io, .{ .clock = .awake, .raw = .fromMilliseconds(timeout_ms) });
+        while (!waiter.event.isSet()) {
+            waiter.event.waitTimeout(window.io, .{ .deadline = deadline }) catch |err| switch (err) {
+                error.Timeout => {
+                    if (std.Io.Timestamp.now(window.io, .awake).nanoseconds >= deadline.raw.nanoseconds) return ExtensionHostError.HostTimeout;
+                },
+                error.Canceled => return err,
+            };
+        }
+        if (waiter.exited) return ExtensionHostError.HostExited;
+        if (!waiter.done or waiter.value != expected) return ExtensionHostError.HandshakeFailed;
     }
 
     /// Sends init data as the first unframed-type payload after `Ready`.
@@ -484,6 +553,11 @@ pub const HostManager = struct {
     }
 
     fn failAwaiters(self: *HostManager) void {
+        if (self.control_waiter) |waiter| {
+            self.control_waiter = null;
+            if (!waiter.done) waiter.exited = true;
+            waiter.event.set(waiter.io);
+        }
         while (self.awaiting) |slot| {
             slot.detach();
             if (!slot.done) slot.exited = true;
@@ -571,6 +645,14 @@ pub const HostManager = struct {
             noop_callback,
         );
     }
+};
+
+const ControlWaiter = struct {
+    io: std.Io,
+    event: std.Io.Event = .unset,
+    value: u8 = 0,
+    done: bool = false,
+    exited: bool = false,
 };
 
 const AwaitSlot = struct {
@@ -808,9 +890,9 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
     defer allocator.free(manifest_path);
     const text = try std.Io.Dir.cwd().readFileAlloc(io, manifest_path, allocator, .unlimited);
     defer allocator.free(text);
-    const sanitized = try @import("../../../../platform/configuration/common/configurationModels.zig").stripJsonc(allocator, text);
-    defer allocator.free(sanitized);
-    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, sanitized, .{ .allocate = .alloc_always });
+    const sanitized = try @import("../../../../platform/configuration/common/configurationModels.zig").stripJsoncCow(allocator, text);
+    defer sanitized.deinit(allocator);
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, sanitized.slice, .{ .allocate = .alloc_always });
     errdefer parsed.deinit();
     try @import("../../../../platform/extensionManagement/common/extensionNls.zig").localizeDefaultManifest(parsed.arena.allocator(), io, extension_path, &parsed.value);
     const value = parsed.value;

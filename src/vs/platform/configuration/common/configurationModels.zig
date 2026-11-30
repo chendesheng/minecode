@@ -662,6 +662,56 @@ fn findSchema(key: []const u8, schemas: []const PropertySchemaEntry) ?PropertySc
     return null;
 }
 
+pub const StrippedJsonc = struct {
+    slice: []const u8,
+    owned: bool,
+
+    pub fn deinit(self: StrippedJsonc, allocator: Allocator) void {
+        if (self.owned) allocator.free(self.slice);
+    }
+};
+
+/// Returns true if `text` contains JSONC comments (`//` or `/*`) or trailing
+/// commas before `}` / `]` outside string literals.
+pub fn needsJsoncStrip(text: []const u8) bool {
+    var in_string = false;
+    var escaped = false;
+    var index: usize = 0;
+    while (index < text.len) : (index += 1) {
+        const ch = text[index];
+        if (in_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (ch == '\\') {
+                escaped = true;
+            } else if (ch == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        if (ch == '"') {
+            in_string = true;
+            continue;
+        }
+        if (ch == '/' and index + 1 < text.len and (text[index + 1] == '/' or text[index + 1] == '*')) {
+            return true;
+        }
+        if (ch == ',') {
+            var next = index + 1;
+            while (next < text.len and std.ascii.isWhitespace(text[next])) : (next += 1) {}
+            if (next < text.len and (text[next] == '}' or text[next] == ']')) return true;
+        }
+    }
+    return false;
+}
+
+/// Borrows `text` directly when it is already strict JSON (no comments or
+/// trailing commas), avoiding an allocation and double pass on the hot path.
+pub fn stripJsoncCow(allocator: Allocator, text: []const u8) !StrippedJsonc {
+    if (!needsJsoncStrip(text)) return .{ .slice = text, .owned = false };
+    return .{ .slice = try stripJsonc(allocator, text), .owned = true };
+}
+
 pub fn stripJsonc(allocator: Allocator, text: []const u8) ![]u8 {
     const output = try allocator.dupe(u8, text);
 
@@ -808,4 +858,21 @@ test "ConfigurationModel: malformed json yields an empty model" {
     var model = try ConfigurationModel.fromJson(allocator, "{ nope");
     defer model.deinit();
     try std.testing.expect(model.isEmpty());
+}
+
+test "stripJsoncCow borrows strict JSON and strips comments/trailing commas" {
+    const allocator = std.testing.allocator;
+    const strict = "{\"url\":\"https://example.com/*ok*/\",\"arr\":[1,2]}";
+    const borrowed = try stripJsoncCow(allocator, strict);
+    defer borrowed.deinit(allocator);
+    try std.testing.expect(!borrowed.owned);
+    try std.testing.expectEqual(strict.ptr, borrowed.slice.ptr);
+
+    const commented = "{\"a\": 1, // c\n}";
+    const stripped = try stripJsoncCow(allocator, commented);
+    defer stripped.deinit(allocator);
+    try std.testing.expect(stripped.owned);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, stripped.slice, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqual(@as(i64, 1), parsed.value.object.get("a").?.integer);
 }

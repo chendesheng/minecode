@@ -51,6 +51,10 @@ pub const Options = struct {
     /// after the generic terminal defaults (later defaults win).
     defaults_json: []const []const u8 = &.{},
     register_configuration: ?*const fn (*ConfigurationRegistry) anyerror!void = null,
+    /// Optional hook run after `defaults_json` and before the initial `load()`,
+    /// so declarative extension defaults are folded into the first model build.
+    extra_register_context: ?*const anyopaque = null,
+    extra_register: ?*const fn (*const anyopaque, *ConfigurationRegistry) anyerror!void = null,
 };
 
 pub const ConfigurationService = struct {
@@ -95,6 +99,9 @@ pub const ConfigurationService = struct {
         try registry.registerDefaultsJson(registry_mod.tui_defaults_json);
         for (options.defaults_json) |defaults| {
             try registry.registerDefaultsJson(defaults);
+        }
+        if (options.extra_register) |register| {
+            if (options.extra_register_context) |ctx| try register(ctx, registry);
         }
 
         self.* = .{

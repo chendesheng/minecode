@@ -22,6 +22,7 @@ comptime {
     _ = @import("linebreak.zig");
     _ = @import("paint.zig");
     _ = @import("pointer.zig");
+    _ = @import("probe.zig");
     _ = @import("screen.zig");
     _ = @import("scroll.zig");
     _ = @import("scroll_view.zig");

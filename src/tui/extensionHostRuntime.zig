@@ -9,6 +9,8 @@ const SignalSubscription = @import("../vs/base/common/event.zig").SignalSubscrip
 const Workbench = @import("workbenchWindow.zig").TerminalWorkbench;
 
 pub const ExtensionHostRuntime = struct {
+    pub const StatusCallback = *const fn (context: ?*anyopaque, started: bool, err: ?anyerror) void;
+
     workbench: *Workbench,
     service: *Service,
     host: *?*Extensions,
@@ -18,6 +20,9 @@ pub const ExtensionHostRuntime = struct {
     description_listener: ?SignalSubscription = null,
     reconcile_task: dispatch.Task = .{},
     pending_snapshot: ?abstract.RuntimeInventory = null,
+    pending_start: ?*Extensions.AsyncStart = null,
+    on_start_context: ?*anyopaque = null,
+    on_start: ?StatusCallback = null,
     queued: bool = false,
 
     pub fn attach(self: *ExtensionHostRuntime) !void {
@@ -28,7 +33,53 @@ pub const ExtensionHostRuntime = struct {
         self.description_listener = try self.service.on_did_change_enabled_descriptions.listenSignal(self, descriptionsChanged);
     }
 
+    /// Launches the local Node extension host asynchronously without blocking
+    /// workbench startup or the first rendered frame. Fails fast synchronously
+    /// with `error.ExtensionHostBundleMissing` if `extensionHost.mjs` is absent.
+    pub fn startAsync(
+        self: *ExtensionHostRuntime,
+        paths: []const abstract.ExtensionPath,
+        callback_context: ?*anyopaque,
+        callback: ?StatusCallback,
+    ) !void {
+        if (self.pending_start != null or self.host.* != null or paths.len == 0) return;
+        self.on_start_context = callback_context;
+        self.on_start = callback;
+        self.pending_start = try Extensions.AsyncStart.start(
+            self.workbench.allocator,
+            self.workbench.io,
+            self.workbench.extensionHostServices(),
+            paths,
+            self.user_data_dir,
+            self.runtime_dir,
+            self.proposal_policy,
+            self,
+            onAsyncStartComplete,
+        );
+    }
+
+    fn onAsyncStartComplete(context: *anyopaque, started: ?*Extensions, err: ?anyerror) void {
+        const self: *ExtensionHostRuntime = @ptrCast(@alignCast(context));
+        self.pending_start = null;
+        if (started) |host| {
+            self.host.* = host;
+            self.service.setRuntimeStatusService(host.interface()) catch {};
+            self.workbench.requestFrame();
+            if (self.queued) {
+                self.queued = false;
+                self.reconcile_task.post();
+            }
+            if (self.on_start) |cb| cb(self.on_start_context, true, null);
+        } else {
+            if (self.on_start) |cb| cb(self.on_start_context, false, err);
+        }
+    }
+
     pub fn detach(self: *ExtensionHostRuntime) void {
+        if (self.pending_start) |pending| {
+            self.pending_start = null;
+            pending.cancel();
+        }
         self.service.restart_host = null;
         self.service.setRuntimeStatusService(null) catch {};
         if (self.description_listener) |listener| listener.dispose();
@@ -45,7 +96,7 @@ pub const ExtensionHostRuntime = struct {
 
     fn reconcile(context: *anyopaque, _: i64, _: bool) bool {
         const self: *ExtensionHostRuntime = @ptrCast(@alignCast(context));
-        if (self.pending_snapshot != null) {
+        if (self.pending_snapshot != null or self.pending_start != null) {
             self.queued = true;
             return false;
         }
@@ -82,6 +133,10 @@ pub const ExtensionHostRuntime = struct {
     fn restart(context: *anyopaque) !void {
         const self: *ExtensionHostRuntime = @ptrCast(@alignCast(context));
         if (self.pending_snapshot != null) return error.ExtensionOperationInProgress;
+        if (self.pending_start) |pending| {
+            self.pending_start = null;
+            pending.cancel();
+        }
         self.reconcile_task.schedule(null);
         const allocator = self.workbench.allocator;
         const io = self.workbench.io;

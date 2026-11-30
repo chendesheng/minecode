@@ -96,7 +96,7 @@ pub fn startWorkbench(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Sur
     return startWorkbenchWithOptions(allocator, io, surface, paths, previous, .{});
 }
 
-fn startWorkbenchWithOptions(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Surface, paths: []const []const u8, previous: ?Workbench.PreviousState, options: @import("./workbenchWindow.zig").IWorkbenchOptions) !*Workbench {
+pub fn startWorkbenchWithOptions(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Surface, paths: []const []const u8, previous: ?Workbench.PreviousState, options: @import("./workbenchWindow.zig").IWorkbenchOptions) !*Workbench {
     var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(allocator);
     defer services.deinit();
     const workbench = try Workbench.init(allocator, io, @import("./editorView.zig").View.createHandle, surface, &services, options, previous);
@@ -434,12 +434,13 @@ pub fn main(init: std.process.Init) !void {
     }
     defer if (extension_service) |service| service.deinit();
     if (extension_service) |service| {
-        infoLog(log_service, "extensions: system={d} user={d} total={d} enabled={d} disabled={d}", .{
+        infoLog(log_service, "extensions: system={d} user={d} total={d} enabled={d} disabled={d} ({d}ms)", .{
             service.systemExtensions().len,
             service.userExtensions().len,
             service.queryLocal().len,
             service.enabledDescriptions().len,
             service.queryLocal().len - service.enabledDescriptions().len,
+            std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
         });
     }
 
@@ -457,19 +458,15 @@ pub fn main(init: std.process.Init) !void {
     const tokenizer = @import("../vs/editor/common/model/tokens/textMateTokenizer.zig");
     if (declarative) |*registry| tokenizer.setGrammarCatalog(registry.grammars);
     defer tokenizer.setGrammarCatalog(&.{});
+    infoLog(log_service, "startup: declarative-scan={d}ms", .{
+        std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
+    });
 
     const runtime_dir = try std.fs.path.resolveAlloc(allocator, &.{ executable_dir, "../lib/minecode" });
     defer allocator.free(runtime_dir);
     const json_server = try std.fs.path.join(allocator, &.{ runtime_dir, "jsonServer.mjs" });
     defer allocator.free(json_server);
-    var json_client: ?*json_language.Client = null;
-    if (std.Io.Dir.cwd().access(io, json_server, .{})) |_| {
-        json_client = json_language.Client.start(allocator, "node", json_server) catch |err| blk: {
-            infoLog(log_service, "JSON language server unavailable: {s}", .{@errorName(err)});
-            break :blk null;
-        };
-    } else |_| {}
-    defer if (json_client) |client| client.deinit();
+    const json_server_available = if (std.Io.Dir.cwd().access(io, json_server, .{})) |_| true else |_| false;
 
     // The whole-word search classifier cache is process-lifetime by design;
     // release it before the safe allocator checks for leaks on exit.
@@ -508,6 +505,14 @@ pub fn main(init: std.process.Init) !void {
     const size = try tui.getTerminalSize();
 
     if (args.preview) {
+        var json_client: ?*json_language.Client = null;
+        if (json_server_available and isJsonPath(paths.items[0])) {
+            json_client = json_language.Client.start(allocator, "node", json_server) catch |err| blk: {
+                infoLog(log_service, "JSON language server unavailable: {s}", .{@errorName(err)});
+                break :blk null;
+            };
+        }
+        defer if (json_client) |client| client.deinit();
         var editor = try Editor.createWithExtensions(allocator, io, paths.items[0], size.width, size.height, if (declarative) |*registry| registry else null, json_client);
         defer {
             editor.deinit();
@@ -517,41 +522,10 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    // Probe once, inside the alternate screen, before the first frame: the
-    // answer decides whether borders reserve cells or paint on cell edges.
+    // Pipeline both capability queries under a single DA1 sentinel and overlap
+    // the terminal round-trip with local workbench initialization below.
     var probe_host = ProbeHost{ .io = io };
-    const border_probe = try ui.cell_border.probe(allocator, io, out, .{
-        .context = &probe_host,
-        .poll = ProbeHost.poll,
-        .read = ProbeHost.read,
-    });
-    defer border_probe.deinit(allocator);
-    infoLog(log_service, "cell borders: supported={} version={d} features=0x{x}", .{
-        border_probe.supported,
-        border_probe.capabilities.version,
-        border_probe.capabilities.features,
-    });
-
-    // The kitty graphics probe is separate because its replies are APC
-    // strings rather than the cell-border DCS. Known placeholder-capable
-    // terminals that predate the 0.50 feature query are recognized through
-    // their environment; the query wins when the terminal answers it.
-    const image_probe = ui.image.probe(
-        allocator,
-        io,
-        out,
-        .{ .context = &probe_host, .poll = ProbeHost.poll, .read = ProbeHost.read },
-        terminalPlaceholderHint(init.environ_map),
-    ) catch |err| blk: {
-        infoLog(log_service, "image protocol probe failed: {s}", .{@errorName(err)});
-        break :blk ui.image.ProbeResult{};
-    };
-    defer image_probe.deinit(allocator);
-    infoLog(log_service, "image protocol: {s} (graphics={} feature={})", .{
-        @tagName(image_probe.capability),
-        image_probe.graphics_ok,
-        image_probe.feature_ok,
-    });
+    const probe_session = try ui.probe.Session.start(io, out);
 
     var file_serializer: ?FileEditorSerializer = null;
     defer if (file_serializer) |*value| value.deinit();
@@ -583,6 +557,8 @@ pub fn main(init: std.process.Init) !void {
     defer if (application_storage_path) |path| allocator.free(path);
     const startup_options: @import("./workbenchWindow.zig").IWorkbenchOptions = .{
         .initial_user_settings_paths = profile.settings_paths,
+        .initial_workspace_folders = folders.items,
+        .initial_declarative = if (declarative) |*decl_ext| decl_ext else null,
         .profile_storage_path = profile_storage_path,
         .application_storage_path = application_storage_path,
     };
@@ -628,20 +604,48 @@ pub fn main(init: std.process.Init) !void {
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
     defer workbench.deinit();
+
+    const probe_result = probe_session.finish(
+        allocator,
+        io,
+        .{ .context = &probe_host, .poll = ProbeHost.poll, .read = ProbeHost.read },
+        terminalPlaceholderHint(init.environ_map),
+    ) catch |err| blk: {
+        infoLog(log_service, "terminal capability probe failed: {s}", .{@errorName(err)});
+        break :blk ui.probe.Result{};
+    };
+    defer probe_result.deinit(allocator);
+    const border_probe = probe_result.border;
+    const image_probe = probe_result.image;
+    infoLog(log_service, "cell borders: supported={} version={d} features=0x{x}", .{
+        border_probe.supported,
+        border_probe.capabilities.version,
+        border_probe.capabilities.features,
+    });
+    infoLog(log_service, "image protocol: {s} (graphics={} feature={})", .{
+        @tagName(image_probe.capability),
+        image_probe.graphics_ok,
+        image_probe.feature_ok,
+    });
+    infoLog(log_service, "startup: probes={d}ms", .{
+        std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
+    });
+
     workbench.setCellBorderCapabilities(if (border_probe.supported) border_probe.capabilities else null);
     terminal_workbench.setImageProtocol(workbench, image_probe.capability);
     terminal_workbench.setCellPixelSize(workbench, size.cell_width_px, size.cell_height_px);
     // OSC 22 needs no probe: a terminal without pointer-shape support ignores
     // the sequence and the frame is unaffected.
     workbench.setPointerShapes(true);
-    if (declarative) |*decl_ext| workbench.setDeclarativeExtensions(decl_ext);
     if (extension_service) |service| {
         workbench.setExtensionsService(service);
         try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.storage_api);
     }
     workbench.enableAsyncTokenization();
     workbench.enableLanguageFeatures() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
-    workbench.setJsonLanguageClient(json_client);
+    if (json_server_available) {
+        workbench.setJsonLanguageServerPath(json_server) catch |err| infoLog(log_service, "JSON language server path unavailable: {s}", .{@errorName(err)});
+    }
 
     try workbench.setKeybindingsPaths(profile.keybindings_paths);
     const HistoryStorage = @import("historyStorage.zig").HistoryStorage;
@@ -656,9 +660,6 @@ pub fn main(init: std.process.Init) !void {
         _ = try workbench.storage_api.on_will_save_state.listen(&history_storage, HistoryStorage.onWillSaveState);
     }
 
-    if (folders.items.len > 0) {
-        try workbench.setWorkspaceFolders(folders.items);
-    }
     try workbench.initSidebarFromWorkspace();
     if (!restored) {
         for (files.items) |path| try workbench.openPath(path);
@@ -710,7 +711,6 @@ pub fn main(init: std.process.Init) !void {
     infoLog(log_service, "startup: themes={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
-    workbench.configureJsonLanguage();
 
     var session_writer: SessionOnShutdown = undefined;
     if (args.session) |session_path| {
@@ -719,7 +719,7 @@ pub fn main(init: std.process.Init) !void {
         _ = try workbench.storage_api.on_will_save_state.listen(&session_writer, SessionOnShutdown.onWillSaveState);
     }
 
-    workbench.initGit() catch {};
+    workbench.initGitAsync() catch {};
     if (profile.user_data_dir) |user_data| workbench.setSidebarViewStorage(user_data) catch {};
     const LayoutStorage = @import("layoutStorage.zig").LayoutStorage;
     var layout_storage: ?LayoutStorage = if (profile.user_data_dir) |dir| try .init(workbench.allocator, workbench.io, workbench.layout, workbench.workspace.getWorkspace().folders.items, dir, args.session) else null;
@@ -747,46 +747,106 @@ pub fn main(init: std.process.Init) !void {
     };
     var extension_host: ?*extensions.Extensions = null;
     defer if (extension_host) |ext| ext.deinit();
-    const abstract_extensions = @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig");
-    const extension_paths = if (extension_service) |service|
-        try abstract_extensions.resolveEnabledPaths(allocator, io, service.enabledDescriptions(), runtime_dir)
-    else if (declarative) |*catalog|
-        try abstract_extensions.resolveCatalogPaths(allocator, io, catalog.extensions, runtime_dir)
-    else
-        try allocator.alloc(abstract_extensions.ExtensionPath, 0);
-    defer abstract_extensions.freePaths(allocator, extension_paths);
-    if (extension_paths.len > 0) {
-        if (profile.user_data_dir) |user_data_dir| {
-            std.Io.Dir.cwd().createDirPath(io, user_data_dir) catch {};
-            extension_host = extensions.Extensions.initWithProposalPolicy(allocator, io, workbench.extensionHostServices(), extension_paths, user_data_dir, runtime_dir, proposal_policy) catch |err| blk: {
-                if (err == error.ExtensionHostBundleMissing) {
-                    report(log_service, "extension host disabled: installed extensionHost.mjs is missing; run `zig build host` (details in README)", .{});
-                } else {
-                    report(log_service, "extension host disabled: {s}", .{@errorName(err)});
-                }
-                break :blk null;
-            };
-        } else {
-            infoLog(log_service, "extension host disabled: no user data directory", .{});
-        }
-    } else {
-        infoLog(log_service, "extension host disabled: no enabled extensions installed", .{});
-    }
+    var fallback_ext_start: ?*extensions.Extensions.AsyncStart = null;
+    defer if (fallback_ext_start) |pending| pending.cancel();
     const HostRuntime = @import("extensionHostRuntime.zig").ExtensionHostRuntime;
     var extension_runtime: ?HostRuntime = null;
-    if (extension_service) |service| if (profile.user_data_dir) |data_dir| {
-        if (extension_host != null or extension_paths.len == 0) {
-            extension_runtime = .{ .workbench = workbench, .service = service, .host = &extension_host, .user_data_dir = data_dir, .runtime_dir = runtime_dir, .proposal_policy = proposal_policy };
-            try extension_runtime.?.attach();
+    defer if (extension_runtime) |*runtime| runtime.detach();
+    const ExtStartLog = struct {
+        log: ?log_module.ILogger,
+        io: Io,
+        start_ms: i64,
+        host_slot: *?*extensions.Extensions,
+        fallback_slot: *?*extensions.Extensions.AsyncStart,
+        fn onRuntimeStatus(ctx: ?*anyopaque, started: bool, err: ?anyerror) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
+            if (started) {
+                infoLog(self.log, "startup: extension-host-ready={d}ms", .{
+                    std.Io.Timestamp.now(self.io, .awake).toMilliseconds() - self.start_ms,
+                });
+            } else if (err) |e| {
+                report(self.log, "extension host disabled: {s}", .{@errorName(e)});
+            }
+        }
+        fn onFallbackComplete(ctx: *anyopaque, started: ?*extensions.Extensions, err: ?anyerror) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.fallback_slot.* = null;
+            if (started) |host| {
+                self.host_slot.* = host;
+                infoLog(self.log, "startup: extension-host-ready={d}ms", .{
+                    std.Io.Timestamp.now(self.io, .awake).toMilliseconds() - self.start_ms,
+                });
+            } else if (err) |e| {
+                report(self.log, "extension host disabled: {s}", .{@errorName(e)});
+            }
         }
     };
-    defer if (extension_runtime) |*runtime| runtime.detach();
+    var ext_start_log: ExtStartLog = .{
+        .log = log_service,
+        .io = io,
+        .start_ms = startup_start_ms,
+        .host_slot = &extension_host,
+        .fallback_slot = &fallback_ext_start,
+    };
+
+    const has_enabled_extensions = if (extension_service) |service|
+        service.enabledDescriptions().len > 0
+    else if (declarative) |*catalog|
+        catalog.extensions.len > 0
+    else
+        false;
+    const host_script_path = try std.fs.path.join(allocator, &.{ runtime_dir, "extensionHost.mjs" });
+    defer allocator.free(host_script_path);
+    const host_bundle_exists = if (std.Io.Dir.cwd().access(io, host_script_path, .{})) |_| true else |_| false;
+
+    if (!has_enabled_extensions) {
+        infoLog(log_service, "extension host disabled: no enabled extensions installed", .{});
+        if (extension_service) |service| if (profile.user_data_dir) |data_dir| {
+            extension_runtime = .{ .workbench = workbench, .service = service, .host = &extension_host, .user_data_dir = data_dir, .runtime_dir = runtime_dir, .proposal_policy = proposal_policy };
+            try extension_runtime.?.attach();
+        };
+    } else if (profile.user_data_dir == null) {
+        infoLog(log_service, "extension host disabled: no user data directory", .{});
+    } else if (!host_bundle_exists) {
+        report(log_service, "extension host disabled: installed extensionHost.mjs is missing; run `zig build host` (details in README)", .{});
+    } else {
+        const user_data_dir = profile.user_data_dir.?;
+        std.Io.Dir.cwd().createDirPath(io, user_data_dir) catch {};
+        const abstract_extensions = @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig");
+        const extension_paths = if (extension_service) |service|
+            try abstract_extensions.resolveEnabledPaths(allocator, io, service.enabledDescriptions(), runtime_dir)
+        else
+            try abstract_extensions.resolveCatalogPaths(allocator, io, declarative.?.extensions, runtime_dir);
+        defer abstract_extensions.freePaths(allocator, extension_paths);
+        if (extension_service) |service| {
+            extension_runtime = .{ .workbench = workbench, .service = service, .host = &extension_host, .user_data_dir = user_data_dir, .runtime_dir = runtime_dir, .proposal_policy = proposal_policy };
+            try extension_runtime.?.attach();
+            extension_runtime.?.startAsync(extension_paths, &ext_start_log, ExtStartLog.onRuntimeStatus) catch |err| {
+                report(log_service, "extension host disabled: {s}", .{@errorName(err)});
+            };
+        } else {
+            fallback_ext_start = extensions.Extensions.AsyncStart.start(
+                allocator,
+                io,
+                workbench.extensionHostServices(),
+                extension_paths,
+                user_data_dir,
+                runtime_dir,
+                proposal_policy,
+                &ext_start_log,
+                ExtStartLog.onFallbackComplete,
+            ) catch |err| blk: {
+                report(log_service, "extension host disabled: {s}", .{@errorName(err)});
+                break :blk null;
+            };
+        }
+    }
     infoLog(log_service, "startup: extension-host={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
 
     var needs_render = false;
-    var terminal_host = try TerminalHostLoop.init(workbench, out, border_probe.leftover, image_probe.leftover);
+    var terminal_host = try TerminalHostLoop.init(workbench, out, probe_result.leftover, null);
     defer terminal_host.deinit();
     terminal_host.scheduleFrames(&needs_render);
 
@@ -1203,6 +1263,12 @@ fn syncCursor(out: *Io.Writer, view: *View) !void {
     } else {
         try tui.hideCursor(out);
     }
+}
+
+fn isJsonPath(path: []const u8) bool {
+    return std.ascii.endsWithIgnoreCase(path, ".json") or
+        std.ascii.endsWithIgnoreCase(path, ".jsonc") or
+        std.ascii.endsWithIgnoreCase(path, ".code-snippets");
 }
 
 fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Editor, initial_size: tui.Size, json_client: ?*json_language.Client) !void {

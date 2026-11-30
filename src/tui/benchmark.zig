@@ -1094,3 +1094,82 @@ fn benchmarkModalEngine(comptime Harness: type, comptime name: []const u8) !void
     }
     try std.testing.expectEqual(@as(usize, 0), counter.snapshot().live);
 }
+
+test "benchmark: startup" {
+    if (!enabled()) return error.SkipZigTest;
+    const io = std.testing.io;
+    const path = benchFile();
+    try std.Io.Dir.cwd().access(io, path, .{});
+
+    const scanner = @import("../vs/platform/extensionManagement/common/extensionsScannerService.zig");
+    const extensions_registry = @import("../vs/workbench/services/extensions/common/extensionsRegistry.zig");
+
+    var backing: std.heap.DebugAllocator(.{ .stack_trace_frames = 0 }) = .{};
+    defer _ = backing.deinit();
+    var counter = AllocationCounter{ .child = backing.allocator() };
+    const allocator = counter.allocator();
+
+    // Pick staged built-in extensions if present, otherwise vscode/extensions.
+    const ext_root: ?[]const u8 = if (std.Io.Dir.cwd().access(io, "zig-out/share/minecode/extensions", .{})) |_|
+        "zig-out/share/minecode/extensions"
+    else |_| if (std.Io.Dir.cwd().access(io, "vscode/extensions", .{})) |_|
+        "vscode/extensions"
+    else |_|
+        null;
+
+    const total_before = counter.snapshot();
+    {
+        var scan_result: ?scanner.ScanResult = null;
+        defer if (scan_result) |*r| r.deinit(allocator);
+        var declarative: ?extensions_registry.Registry = null;
+        defer if (declarative) |*r| r.deinit();
+
+        const t_scan = counter.snapshot();
+        if (ext_root) |root| {
+            scan_result = try scanner.scanAllExtensions(allocator, io, root, null);
+        }
+        counter.report("startup-extensions-scan", t_scan);
+
+        const t_decl = counter.snapshot();
+        if (scan_result) |*r| {
+            declarative = try extensions_registry.scanDescriptions(allocator, io, r.all);
+        }
+        counter.report("startup-declarative-scan", t_decl);
+
+        var cwd_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const cwd_len = try std.Io.Dir.cwd().realPath(io, &cwd_buf);
+        const workspace_root = cwd_buf[0..cwd_len];
+
+        var surface: ui.Surface = undefined;
+        try terminal_workbench.initWindowSurface(&surface, allocator, 140, 44);
+        defer surface.deinit();
+
+        const t_wb = counter.snapshot();
+        const workbench = try @import("app.zig").startWorkbenchWithOptions(allocator, io, &surface, &.{}, null, .{
+            .initial_workspace_folders = &.{workspace_root},
+            .initial_declarative = if (declarative) |*d| d else null,
+        });
+        defer workbench.deinit();
+        try workbench.enableLanguageFeatures();
+        try workbench.initSidebarFromWorkspace();
+        try workbench.openPath(path);
+        if (declarative) |*d| workbench.registerThemeSources(d.themes) catch {};
+        workbench.applyThemeSettings();
+        if (workbench.activeTab()) |active| try active.ensureControllers();
+        counter.report("startup-workbench-and-open", t_wb);
+
+        const t_git = counter.snapshot();
+        workbench.initGitAsync() catch {};
+        counter.report("startup-git-kickoff", t_git);
+
+        const t_frame = counter.snapshot();
+        var out: std.Io.Writer.Allocating = .init(allocator);
+        defer out.deinit();
+        if (workbench.activeTab()) |active| try active.view.refresh();
+        try renderFrame(workbench, &out.writer);
+        counter.report("startup-first-frame", t_frame);
+        counter.report("startup-time-to-first-frame", total_before);
+    }
+    counter.report("startup-total-through-disposal", total_before);
+    try std.testing.expectEqual(total_before.live, counter.snapshot().live);
+}
