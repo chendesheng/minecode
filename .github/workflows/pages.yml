@@ -24,7 +24,7 @@ jobs:
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma
+        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1

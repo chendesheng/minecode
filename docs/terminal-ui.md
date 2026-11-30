@@ -621,9 +621,9 @@ supported) and secondary cursors should be cell runs; this keeps IME viable.
 
 ### 6.7 Width and capability contract
 
-Terminal cells are measured by the `ui` package itself. It vendors the C11
-`libwcwidth` library (MIT, `ui/third_party/libwcwidth`, Unicode 18 data) and
-uses the reference `wcwidth` policy: Wide/Fullwidth scalars are two cells,
+Terminal cells are measured by the `ui` package itself. It builds the C11
+`libwcwidth` library from the pinned `ui/third_party/libwcwidth` submodule (MIT,
+Unicode 18 data) and uses the reference `wcwidth` policy: Wide/Fullwidth scalars are two cells,
 ambiguous scalars are narrow, combining/format scalars are zero, and UAX #29
 grapheme clusters (combining sequences, flags, VS16 and emoji ZWJ sequences)
 are one glyph. Layout, paint, `Document.measureText` and `ui.text` use it by

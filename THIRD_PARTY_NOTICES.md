@@ -45,10 +45,12 @@ provides them.
 ## libwcwidth
 
 - Project: <https://github.com/jquast/wcwidth> (`libwcwidth/`)
-- License: MIT (see `ui/third_party/libwcwidth/LICENSE`)
-- Use: vendored C11 Unicode 18 display-width, grapheme-cluster and
-  `wcswidth` tables behind `ui.text` and the ui document layout. Version
-  0.9.5, commit `9991855`.
+- License: MIT (see `ui/third_party/libwcwidth/libwcwidth/LICENSE`)
+- Use: pinned git submodule (`ui/third_party/libwcwidth`, C11 `libwcwidth/`)
+  providing the Unicode 18 display-width, grapheme-cluster and `wcswidth`
+  tables behind `ui.text` and the ui document layout. Version 0.9.5, commit
+  `9991855`. Initialize with
+  `git submodule update --init --depth 1 ui/third_party/libwcwidth`.
 
 ## Oniguruma
 

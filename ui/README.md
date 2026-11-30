@@ -596,8 +596,10 @@ word with no break opportunity is never silently truncated by the layout pass;
 
 ### Display width and grapheme clusters
 
-Terminal cells are measured by the vendored C11 `libwcwidth` library
-(`ui/third_party/libwcwidth`, MIT). The policy is the reference `wcwidth` one:
+Terminal cells are measured by the C11 `libwcwidth` library from the pinned
+`ui/third_party/libwcwidth` submodule (MIT, initialize with
+`git submodule update --init --depth 1 ui/third_party/libwcwidth`). The policy
+is the reference `wcwidth` one:
 East Asian Wide and Fullwidth scalars take two cells, East Asian ambiguous
 scalars stay narrow, combining and format scalars take none, and printable
 scalars take one. Text is segmented into UAX #29 extended grapheme clusters, so

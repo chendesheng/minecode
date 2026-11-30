@@ -164,7 +164,12 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&gallery_exe.step);
 }
 
-/// Vendored libwcwidth C11 sources (see third_party/libwcwidth/VENDORED.md).
+/// The pinned `jquast/wcwidth` submodule; `libwcwidth/` inside it is the C
+/// library. Initialize with
+/// `git submodule update --init --depth 1 ui/third_party/libwcwidth`.
+const libwcwidth_root = "third_party/libwcwidth/libwcwidth";
+
+/// libwcwidth C11 sources.
 const libwcwidth_sources = [_][]const u8{
     "src/align.c",
     "src/bisearch.c",
@@ -207,11 +212,11 @@ fn wcwidthLibrary(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
         }),
     });
     library.root_module.addCSourceFiles(.{
-        .root = b.path("third_party/libwcwidth"),
+        .root = b.path(libwcwidth_root),
         .files = &libwcwidth_sources,
         .flags = &.{"-std=c11"},
     });
-    library.root_module.addIncludePath(b.path("third_party/libwcwidth/include"));
+    library.root_module.addIncludePath(b.path(libwcwidth_root ++ "/include"));
     return library;
 }
 
@@ -224,13 +229,13 @@ fn wcwidthModule(
     library: *std.Build.Step.Compile,
 ) *std.Build.Module {
     const translate = b.addTranslateC(.{
-        .root_source_file = b.path("third_party/libwcwidth/wcwidth_c.h"),
+        .root_source_file = b.path("src/text_width.h"),
         .target = target,
         .optimize = optimize,
     });
-    translate.addIncludePath(b.path("third_party/libwcwidth/include"));
+    translate.addIncludePath(b.path(libwcwidth_root ++ "/include"));
     const module = translate.createModule();
-    module.addIncludePath(b.path("third_party/libwcwidth/include"));
+    module.addIncludePath(b.path(libwcwidth_root ++ "/include"));
     module.linkLibrary(library);
     return module;
 }
