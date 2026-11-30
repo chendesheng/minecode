@@ -258,7 +258,7 @@ test "quickDiffModel publishes the captured version before running a queued diff
     try std.testing.expect(!harness.quick_model.runScheduledDiff(&worker, 1200));
     try harness.resolveOriginals();
     try std.testing.expect(harness.quick_model.pending != null);
-    const first_thread = worker.thread.?.getHandle();
+    const first_thread = worker.worker.?.threadId();
     const first_version = harness.model.model.getVersionId();
     try harness.model.applyEdit(@import("../../../../../editor/common/core/range.zig").Range.init(1, 1, 1, 2), "b");
     harness.quick_model.triggerDiff(1250);
@@ -271,7 +271,7 @@ test "quickDiffModel publishes the captured version before running a queued diff
     try std.testing.expect(!harness.quick_model.runScheduledDiff(&worker, 1450));
     try harness.resolveOriginals();
     try std.testing.expect(harness.quick_model.pending != null);
-    try std.testing.expectEqual(first_thread, worker.thread.?.getHandle());
+    try std.testing.expectEqual(first_thread, worker.worker.?.threadId());
     worker.waitForReply();
     try std.testing.expect(worker.dispatchReplies());
     try std.testing.expectEqual(harness.model.model.getVersionId(), harness.quick_model.changes_version_id);
@@ -286,7 +286,7 @@ test "quickDiffModel publishes an empty result without starting the editor worke
     defer worker.deinit();
     _ = harness.quick_model.runScheduledDiff(&worker, 200);
     try harness.resolveOriginals();
-    try std.testing.expect(worker.thread == null);
+    try std.testing.expect(worker.worker == null);
     try std.testing.expect(harness.quick_model.pending == null);
     try std.testing.expectEqual(harness.model.model.getVersionId(), harness.quick_model.changes_version_id);
 }
@@ -306,10 +306,10 @@ test "quickDiffModel detaches the reply for a closed file while the shared worke
         _ = try closing.addProvider("git.primary", .primary, "b");
         try std.testing.expect(!closing.quick_model.runScheduledDiff(&worker, 200));
         try closing.resolveOriginals();
-        const thread = worker.thread.?.getHandle();
+        const thread = worker.worker.?.threadId();
         try std.testing.expect(!open.quick_model.runScheduledDiff(&worker, 200));
         try open.resolveOriginals();
-        try std.testing.expectEqual(thread, worker.thread.?.getHandle());
+        try std.testing.expectEqual(thread, worker.worker.?.threadId());
     }
 
     // The replies may arrive together or in separate UI turns.
@@ -319,7 +319,7 @@ test "quickDiffModel detaches the reply for a closed file while the shared worke
     }
     try std.testing.expectEqual(@as(usize, 1), open.quick_model.changes.items.len);
     worker.checkStopIdleWorker(worker.last_used + 5 * 60 * 1000 + 1);
-    try std.testing.expect(worker.thread == null);
+    try std.testing.expect(worker.worker == null);
 }
 
 test "quickDiffModel: primary/secondary overlap suppression" {

@@ -1,9 +1,11 @@
 // Port of the diff worker lifecycle in `src/vs/editor/browser/services/editorWorkerService.ts`.
-// A native thread and two message queues replace the Web Worker and its message
-// port. The terminal dispatches replies on its UI thread. Callers own the input
-// until the reply callback runs, including when the originating editor closes.
+// A `ui.Worker` channel replaces the Web Worker and its message port. The
+// terminal dispatches replies on its UI thread. Callers own the input until the
+// reply callback runs, including when the originating editor closes.
 const std = @import("std");
-
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const ui = @import("ui");
 const dispatch = @import("../../../base/common/windowDispatch.zig");
 
 pub const Request = struct {
@@ -12,28 +14,73 @@ pub const Request = struct {
     reply: *const fn (*Request) bool,
 };
 
+const new_worker_capacity = 64;
+const DiffWorker = ui.Worker(ui.Transfer(*Request), ui.Transfer(*Request), .{ .capacity = new_worker_capacity });
+
+const Hooks = struct {
+    pub const State = struct {
+        port: DiffWorker.ParentPort = undefined,
+        io: Io = undefined,
+        computing: *std.atomic.Value(bool) = undefined,
+    };
+
+    pub fn setup(state: *State, computing: *std.atomic.Value(bool), io: Io, port: DiffWorker.ParentPort) void {
+        state.port = port;
+        state.io = io;
+        state.computing = computing;
+    }
+
+    pub fn run(state: *State) void {
+        while (true) {
+            var message = state.port.receive(state.io) catch return;
+            const request = message.take();
+            state.computing.store(true, .release);
+            request.compute(request);
+            state.computing.store(false, .release);
+            _ = state.port.postMessageOrDrop(state.io, ui.Transfer(*Request).init(request));
+        }
+    }
+};
+
 pub const EditorWorkerService = struct {
     const idle_timeout_ms = 5 * 60 * 1000;
+    allocator: Allocator = std.heap.page_allocator,
     io_state: std.Io.Threaded,
-    mutex: std.Io.Mutex = .init,
-    condition: std.Io.Condition = .init,
-    thread: ?std.Thread = null,
-    requests: std.DoublyLinkedList = .{},
-    replies: std.DoublyLinkedList = .{},
-    stopping: bool = false,
-    computing: bool = false,
+    worker: ?*DiffWorker = null,
+    computing: std.atomic.Value(bool) = .init(false),
+    /// The reply `waitForReply` pulled out of the channel for `dispatchReplies`.
+    peeked_reply: ?*Request = null,
+    /// Requests posted or computed locally and not yet dispatched to their
+    /// reply callbacks. Main-thread-only.
+    pending_requests: usize = 0,
+    /// Local fallback results when the worker thread cannot be started or the
+    /// request port is closed. Preserves `EditorWorkerClient`'s behavior.
+    fallback_replies: std.ArrayListUnmanaged(*Request) = .empty,
     last_used: i64 = 0,
     next_idle_check: i64 = 0,
     replies_ready: dispatch.Task = .{},
     idle_check: dispatch.Task = .{},
 
     pub fn init() EditorWorkerService {
-        return .{ .io_state = std.Io.Threaded.init(std.heap.page_allocator, .{}) };
+        return .{
+            .io_state = std.Io.Threaded.init(std.heap.page_allocator, .{}),
+            .fallback_replies = .empty,
+        };
+    }
+
+    fn workerWake(self: *EditorWorkerService) ui.WorkerIo.Wake {
+        return .{ .context = self, .notify = onWorkerWake };
+    }
+
+    fn onWorkerWake(context: *anyopaque) void {
+        const self: *EditorWorkerService = @ptrCast(@alignCast(context));
+        self.replies_ready.post();
     }
 
     pub fn attachWindow(self: *EditorWorkerService, window: *dispatch.Queue) void {
         self.replies_ready = .{ .queue = window, .context = self, .run = onReplies, .progress = true };
         self.idle_check = .{ .queue = window, .context = self, .run = onIdleCheck };
+        if (self.worker) |worker| worker.setWake(self.io_state.io(), self.workerWake());
     }
 
     fn onReplies(context: *anyopaque, _: i64, _: bool) bool {
@@ -44,102 +91,121 @@ pub const EditorWorkerService = struct {
     fn onIdleCheck(context: *anyopaque, now: i64, _: bool) bool {
         const self: *EditorWorkerService = @ptrCast(@alignCast(context));
         self.checkStopIdleWorker(now);
-        if (self.thread != null) self.idle_check.schedule(self.next_idle_check);
+        if (self.worker != null) self.idle_check.schedule(self.next_idle_check);
         return false;
     }
 
     pub fn deinit(self: *EditorWorkerService) void {
         self.stopWorker();
+        self.fallback_replies.deinit(self.allocator);
         self.io_state.deinit();
+    }
+
+    fn startWorker(self: *EditorWorkerService) bool {
+        if (self.worker != null) return true;
+        const worker = DiffWorker.start(Hooks, self.allocator, self.io_state.io(), &self.computing) catch return false;
+        self.worker = worker;
+        if (self.replies_ready.queue != null) worker.setWake(self.io_state.io(), self.workerWake());
+        return true;
+    }
+
+    /// Runs the request locally when the worker transport is unavailable.
+    fn fallback(self: *EditorWorkerService, request: *Request) void {
+        request.compute(request);
+        self.fallback_replies.append(self.allocator, request) catch {
+            if (self.pending_requests > 0) self.pending_requests -= 1;
+            _ = request.reply(request);
+            return;
+        };
+        self.replies_ready.post();
     }
 
     pub fn computeDiff(self: *EditorWorkerService, request: *Request, now_ms: i64) void {
         self.last_used = now_ms;
-        const io = self.io_state.io();
-        if (self.thread == null) {
+        if (self.worker == null) {
             self.next_idle_check = now_ms + idle_timeout_ms / 2;
-            self.thread = std.Thread.spawn(.{}, run, .{self}) catch {
-                // EditorWorkerClient falls back to a local worker when creation fails.
-                request.compute(request);
-                self.replies.append(&request.node);
-                self.replies_ready.post();
+            if (!self.startWorker()) {
+                // EditorWorkerClient falls back to a local worker when
+                // creation fails.
+                self.pending_requests += 1;
+                self.fallback(request);
                 return;
-            };
+            }
             self.idle_check.schedule(self.next_idle_check);
         }
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-        self.requests.append(&request.node);
-        self.condition.signal(io);
+        const worker = self.worker.?;
+        self.pending_requests += 1;
+        worker.postMessage(self.io_state.io(), ui.Transfer(*Request).init(request)) catch {
+            self.fallback(request);
+        };
     }
 
-    fn run(self: *EditorWorkerService) void {
-        const io = self.io_state.io();
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-        while (true) {
-            while (self.requests.first == null) {
-                if (self.stopping) return;
-                self.condition.waitUncancelable(io, &self.mutex);
-            }
-            const node = self.requests.popFirst().?;
-            const request: *Request = @fieldParentPtr("node", node);
-            self.computing = true;
-            self.mutex.unlock(io);
-            request.compute(request);
-            self.mutex.lockUncancelable(io);
-            self.computing = false;
-            self.replies.append(node);
-            self.replies_ready.post();
-            self.condition.broadcast(io);
-        }
+    fn takeReply(self: *EditorWorkerService, transfer: ui.Transfer(*Request)) bool {
+        var message = transfer;
+        const request = message.take();
+        if (self.pending_requests > 0) self.pending_requests -= 1;
+        return request.reply(request);
     }
 
     pub fn dispatchReplies(self: *EditorWorkerService) bool {
-        const io = self.io_state.io();
-        self.mutex.lockUncancelable(io);
-        var replies = self.replies;
-        self.replies = .{};
-        self.mutex.unlock(io);
         var changed = false;
-        while (replies.popFirst()) |node| {
-            const request: *Request = @fieldParentPtr("node", node);
+        if (self.peeked_reply) |request| {
+            self.peeked_reply = null;
+            if (self.pending_requests > 0) self.pending_requests -= 1;
             if (request.reply(request)) changed = true;
         }
+        if (self.worker) |worker| {
+            while (true) {
+                const maybe_message = worker.tryReceive(self.io_state.io()) catch break;
+                const message = maybe_message orelse break;
+                if (self.takeReply(message)) changed = true;
+            }
+        }
+        for (self.fallback_replies.items) |request| {
+            if (self.pending_requests > 0) self.pending_requests -= 1;
+            if (request.reply(request)) changed = true;
+        }
+        self.fallback_replies.clearRetainingCapacity();
         return changed;
     }
 
+    /// Blocks until a reply is available without consuming it, so
+    /// `dispatchReplies` remains the single callback boundary.
     pub fn waitForReply(self: *EditorWorkerService) void {
-        const io = self.io_state.io();
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-        while (self.replies.first == null) self.condition.waitUncancelable(io, &self.mutex);
+        if (self.peeked_reply != null) return;
+        const worker = self.worker orelse return;
+        if (self.pending_requests == 0) return;
+        const message = worker.receive(self.io_state.io()) catch return;
+        var transfer = message;
+        self.peeked_reply = transfer.take();
     }
 
     pub fn checkStopIdleWorker(self: *EditorWorkerService, now_ms: i64) void {
-        if (self.thread == null or now_ms < self.next_idle_check) return;
+        if (self.worker == null or now_ms < self.next_idle_check) return;
         self.next_idle_check = now_ms + idle_timeout_ms / 2;
         if (now_ms - self.last_used <= idle_timeout_ms) return;
         // Browser worker termination is nonblocking. Native worker shutdown
         // joins the thread, so an idle check must not stop a worker that is
-        // still computing (including an unlimited-duration diff).
-        const io = self.io_state.io();
-        self.mutex.lockUncancelable(io);
-        const busy = self.computing or self.requests.first != null;
-        self.mutex.unlock(io);
-        if (!busy) self.stopWorker();
+        // still computing (including an unlimited-duration diff) or has
+        // outstanding requests/replies.
+        if (self.computing.load(.acquire)) return;
+        if (self.pending_requests != 0) return;
+        const worker = self.worker.?;
+        if (worker.outgoingPendingCount() != 0 or worker.hasPending()) return;
+        self.stopWorker();
     }
 
     pub fn stopWorker(self: *EditorWorkerService) void {
-        if (self.thread) |thread| {
+        if (self.worker) |worker| {
             const io = self.io_state.io();
-            self.mutex.lockUncancelable(io);
-            self.stopping = true;
-            self.condition.signal(io);
-            self.mutex.unlock(io);
-            thread.join();
-            self.thread = null;
-            self.stopping = false;
+            // Closing the request port lets the worker drain every buffered
+            // request before exiting, so outstanding replies are not lost.
+            worker.close(io);
+            worker.thread.join();
+            _ = self.dispatchReplies();
+            worker.terminate(io);
+            self.worker = null;
+            self.pending_requests = 0;
         }
         self.idle_check.schedule(null);
         self.replies_ready.schedule(null);
@@ -183,5 +249,5 @@ test "editorWorkerService: idle check does not join an in-flight computation" {
     }
     try std.testing.expect(probe.started.load(.acquire));
     service.checkStopIdleWorker(5 * 60 * 1000 + 1);
-    try std.testing.expect(service.thread != null);
+    try std.testing.expect(service.worker != null);
 }
