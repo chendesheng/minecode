@@ -97,26 +97,24 @@ pub fn renderVisibleLineDecorations(
     std.mem.sort(DecorationToRender, decorations, {}, lessThan);
 
     var previous_class_name: ?[]const u8 = null;
-    var previous_end_line_index: isize = 0;
-    const start_line: isize = @intCast(visible_start_line_number);
-    const end_line: isize = @intCast(visible_end_line_number);
+    var previous_end: usize = 0;
     for (decorations) |decoration| {
-        var start_line_index = @max(@as(isize, @intCast(decoration.start_line_number)), start_line) - start_line;
-        const end_line_index = @min(@as(isize, @intCast(decoration.end_line_number)), end_line) - start_line;
+        const first = @max(decoration.start_line_number, visible_start_line_number);
+        const last = @min(decoration.end_line_number, visible_end_line_number);
+        if (first > last) continue;
+        var start_index = first - visible_start_line_number;
+        const end = last - visible_start_line_number + 1;
 
-        if (previous_class_name != null and std.mem.eql(u8, previous_class_name.?, decoration.class_name)) {
-            // Avoid rendering the same class name multiple times on the same line.
-            start_line_index = @max(previous_end_line_index + 1, start_line_index);
-            previous_end_line_index = @max(previous_end_line_index, end_line_index);
-        } else {
-            previous_class_name = decoration.class_name;
-            previous_end_line_index = end_line_index;
+        if (previous_class_name) |name| {
+            if (std.mem.eql(u8, name, decoration.class_name)) {
+                start_index = @max(previous_end, start_index);
+                if (start_index >= end) continue;
+            }
         }
-
-        var line_index = start_line_index;
-        while (line_index <= previous_end_line_index) : (line_index += 1) {
-            if (line_index < 0 or line_index >= @as(isize, @intCast(line_count))) continue;
-            try output[@intCast(line_index)].add(.{
+        previous_class_name = decoration.class_name;
+        previous_end = end;
+        for (output[start_index..end]) |*line| {
+            try line.add(.{
                 .class_name = decoration.class_name,
                 .z_index = decoration.z_index,
                 .tooltip = decoration.tooltip,

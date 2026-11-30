@@ -7,6 +7,7 @@
 // `EditorDocument` (shared model, undo, language services, saved/dirty state)
 // plus `Editor` (one independent view: wrapping, cursors, folding, scroll).
 // Split editor groups create a second `Editor` over the same document.
+const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -4094,10 +4095,7 @@ pub const Editor = struct {
 
     /// Scrolls horizontally by `delta` cells without moving the cursor.
     pub fn scrollColumns(self: *Editor, delta: isize) bool {
-        const current: isize = @intCast(self.scrollLeft());
-        const max: isize = @intCast(self.maxScrollLeft());
-        const wanted: usize = @intCast(@max(0, @min(max, current + delta)));
-        return self.setScrollLeft(wanted);
+        return self.setScrollLeft(offsetClamped(self.scrollLeft(), delta, self.maxScrollLeft()));
     }
 
     /// Brings the primary caret column into the text viewport. This is the
@@ -4124,9 +4122,7 @@ pub const Editor = struct {
 
     /// Scroll the viewport by terminal cells (including whitespace zones).
     pub fn scrollViewLines(self: *Editor, delta: isize) bool {
-        const current: isize = @intCast(self.scrollTop());
-        const maximum: isize = @intCast(self.scrollHeight() -| self.textHeight());
-        return self.setScrollTop(@intCast(std.math.clamp(current + delta, 0, maximum)));
+        return self.setScrollTop(offsetClamped(self.scrollTop(), delta, self.scrollHeight() -| self.textHeight()));
     }
 
     /// Sets the first visible view line without moving the cursor.
@@ -4166,33 +4162,21 @@ pub const Editor = struct {
         switch (unit) {
             .line => {
                 const top_model_line = self.modelLineNumber(self.topViewLine());
-                const signed: isize = if (direction == .up)
-                    -@as(isize, @intCast(steps))
-                else
-                    @as(isize, @intCast(steps));
-                const target_model = std.math.clamp(
-                    @as(isize, @intCast(top_model_line)) + signed,
-                    1,
-                    @as(isize, @intCast(self.model.getLineCount())),
-                );
-                const view_position = self.viewPositionOfModelPosition(Position.init(@intCast(target_model), 1));
+                const target = if (direction == .up) top_model_line -| steps else top_model_line +| steps;
+                const view_position = self.viewPositionOfModelPosition(Position.init(std.math.clamp(target, 1, self.model.getLineCount()), 1));
                 changed = self.setTopViewLine(view_position.lineNumber);
             },
-            .wrapped_line => {
-                const delta: isize = if (direction == .up)
-                    -@as(isize, @intCast(steps))
-                else
-                    @as(isize, @intCast(steps));
-                changed = self.scrollViewLines(delta);
-            },
-            .page, .half_page => {
-                const base = if (unit == .page) height else @max(@as(usize, 1), (height + 1) / 2);
-                const lines = base * steps;
-                const delta: isize = if (direction == .up)
-                    -@as(isize, @intCast(lines))
-                else
-                    @as(isize, @intCast(lines));
-                changed = self.scrollViewLines(delta);
+            .wrapped_line, .page, .half_page => {
+                const base: usize = switch (unit) {
+                    .wrapped_line => 1,
+                    .page => height,
+                    .half_page => @max(1, height / 2 + height % 2),
+                    else => unreachable,
+                };
+                const lines = base *| steps;
+                const top = self.scrollTop();
+                const target = if (direction == .up) top -| lines else top +| lines;
+                changed = self.setScrollTop(@min(target, self.scrollHeight() -| self.textHeight()));
             },
             .editor => {
                 changed = switch (direction) {
@@ -4219,24 +4203,24 @@ pub const Editor = struct {
         const start = std.math.clamp(start_view_line, 1, count);
         const end = std.math.clamp(end_view_line, start, count);
         const height = self.textHeight();
-        const top0: isize = @intCast(self.scrollTop());
-        const box_start: isize = @intFromFloat(self.view_layout.getVerticalOffsetForLineNumber(start, false));
-        const box_end: isize = @intFromFloat(self.view_layout.getVerticalOffsetAfterLineNumber(end, false));
+        const top0 = self.scrollTop();
+        const box_start: usize = @intFromFloat(self.view_layout.getVerticalOffsetForLineNumber(start, false));
+        const box_end: usize = @intFromFloat(self.view_layout.getVerticalOffsetAfterLineNumber(end, false));
         const box_length = box_end - box_start;
-        const viewport_end = top0 + @as(isize, @intCast(height));
+        const viewport_end = top0 +| height;
 
-        var desired: isize = top0;
+        var desired: usize = top0;
         switch (vertical_type) {
             .Top => desired = box_start,
             .Bottom => {
-                const padded_end = box_end + 1;
-                desired = @max(0, padded_end - @as(isize, @intCast(height)));
+                const padded_end = box_end +| 1;
+                desired = padded_end -| height;
             },
             .Center, .CenterIfOutsideViewport => {
                 const fully_visible = box_start >= top0 and box_end <= viewport_end;
                 if (vertical_type == .CenterIfOutsideViewport and fully_visible) {
                     desired = top0;
-                } else if (box_length > @as(isize, @intCast(height))) {
+                } else if (box_length > height) {
                     desired = box_start;
                 } else {
                     const middle = (@as(f64, @floatFromInt(box_start)) + @as(f64, @floatFromInt(box_end))) / 2.0;
@@ -4248,30 +4232,29 @@ pub const Editor = struct {
                 if (vertical_type == .NearTopIfOutsideViewport and fully_visible) {
                     desired = top0;
                 } else {
-                    const gap = @max(@as(isize, 5), @as(isize, @intCast((height + 4) / 5)));
-                    const desired_gap = box_start - gap;
-                    const min_top = box_end - @as(isize, @intCast(height));
+                    const gap = @max(5, height / 5 + @intFromBool(height % 5 != 0));
+                    const desired_gap = box_start -| gap;
+                    const min_top = box_end -| height;
                     desired = @max(min_top, desired_gap);
-                    if (desired < 0) desired = 0;
                 }
             },
             .Simple => {
                 // Upstream's `_computeMinimumScrolling`; `Simple` includes one
                 // extra line below so revealing a line does not leave it under
                 // the scrollbar.
-                const padded_end = box_end + 1;
-                if (padded_end - box_start >= @as(isize, @intCast(height))) {
+                const padded_end = box_end +| 1;
+                if (padded_end - box_start >= height) {
                     desired = box_start;
                 } else if (box_start < top0) {
                     desired = box_start;
                 } else if (padded_end > viewport_end) {
-                    desired = @max(0, padded_end - @as(isize, @intCast(height)));
+                    desired = padded_end -| height;
                 } else {
                     desired = top0;
                 }
             },
         }
-        return self.setScrollTop(@intCast(desired));
+        return self.setScrollTop(desired);
     }
 
     /// Converts a model range to view lines, matching

@@ -60,11 +60,9 @@ pub const LineDecoration = struct {
             if (dec.endColumn <= startColumn or dec.startColumn >= endColumn) {
                 continue;
             }
-            const start_value: isize = @as(isize, @intCast(dec.startColumn)) - @as(isize, @intCast(startColumn)) + 1;
-            const end_value: isize = @as(isize, @intCast(dec.endColumn)) - @as(isize, @intCast(startColumn)) + 1;
             try result.append(LineDecoration.init(
-                @intCast(@max(1, start_value)),
-                @intCast(@min(@as(isize, @intCast(lineLength + 1)), end_value)),
+                (dec.startColumn -| startColumn) + 1,
+                @min(lineLength, dec.endColumn - startColumn) + 1,
                 dec.className,
                 dec.type,
             ));

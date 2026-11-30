@@ -126,37 +126,33 @@ pub const ContiguousMultilineTokens = struct {
         if (range.startLineNumber == range.endLineNumber and range.startColumn == range.endColumn) return;
 
         const start = self._startLineNumber;
-        const first_rel: isize = @as(isize, @intCast(range.startLineNumber)) - @as(isize, @intCast(start));
-        const last_rel: isize = @as(isize, @intCast(range.endLineNumber)) - @as(isize, @intCast(start));
-        const count: isize = @intCast(self._tokens.items.len);
-
-        if (last_rel < 0) {
-            const deletedLinesCount = last_rel - first_rel;
-            self._startLineNumber = @intCast(@as(isize, @intCast(self._startLineNumber)) - deletedLinesCount);
+        if (range.endLineNumber < start) {
+            self._startLineNumber -= range.endLineNumber - range.startLineNumber;
             return;
         }
 
-        if (first_rel >= count) return;
+        const count = self._tokens.items.len;
+        const last = range.endLineNumber - start;
+        if (range.startLineNumber >= start and range.startLineNumber - start >= count) return;
 
-        if (first_rel < 0 and last_rel >= count) {
+        if (range.startLineNumber < start and last >= count) {
             for (self._tokens.items) |*entry| deinitEntry(entry);
             self._startLineNumber = 0;
             self._tokens.clearRetainingCapacity();
             return;
         }
 
-        if (first_rel == last_rel) {
-            const index: usize = @intCast(first_rel);
+        if (range.startLineNumber == range.endLineNumber) {
+            const index = range.startLineNumber - start;
             try ContiguousTokensEditing.delete(&self._tokens.items[index], range.startColumn - 1, range.endColumn - 1);
             return;
         }
 
-        if (first_rel >= 0) {
-            const first: usize = @intCast(first_rel);
+        if (range.startLineNumber >= start) {
+            const first = range.startLineNumber - start;
             try ContiguousTokensEditing.deleteEnding(&self._tokens.items[first], range.startColumn - 1);
 
-            if (last_rel < count) {
-                const last: usize = @intCast(last_rel);
+            if (last < count) {
                 try ContiguousTokensEditing.deleteBeginning(&self._tokens.items[last], range.endColumn - 1);
                 try ContiguousTokensEditing.append(&self._tokens.items[first], &self._tokens.items[last]);
                 // The last line is merged into the first line.
@@ -172,9 +168,7 @@ pub const ContiguousMultilineTokens = struct {
             }
         } else {
             // The first line does not survive.
-            const deletedBefore: usize = @intCast(-first_rel);
-            self._startLineNumber -= deletedBefore;
-            const last: usize = @intCast(last_rel);
+            self._startLineNumber = range.startLineNumber;
             try ContiguousTokensEditing.deleteBeginning(&self._tokens.items[last], range.endColumn - 1);
             var i: usize = 0;
             while (i < last) : (i += 1) deinitEntry(&self._tokens.items[i]);
