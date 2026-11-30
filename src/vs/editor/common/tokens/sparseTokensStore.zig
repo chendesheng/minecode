@@ -120,15 +120,17 @@ pub const SparseTokensStore = struct {
                 continue;
             }
 
-            // Reserve before dropping the original so a failing allocation
-            // cannot leave the store without the piece.
-            try self._pieces.ensureUnusedCapacity(2);
-            piece.deinit();
-            _ = self._pieces.orderedRemove(i);
-            try self._pieces.insertSlice(i, split[0..]);
-            i += 2;
+            // Replacing one piece with two can move the backing array.
+            var original = piece.*;
+            self._pieces.replaceRange(i, 1, &split) catch |err| {
+                split[0].deinit();
+                split[1].deinit();
+                return err;
+            };
+            original.deinit();
             // Insert the new pieces between the two split halves.
-            insertPosition = insertPosition orelse (i - 1);
+            insertPosition = insertPosition orelse (i + 1);
+            i += 2;
         }
 
         const index = insertPosition orelse self._pieces.items.len;
@@ -229,7 +231,8 @@ pub const SparseTokensStore = struct {
             if (pieces[mid].getEndLineNumber() < lineNumber) {
                 low = mid + 1;
             } else if (pieces[mid].getStartLineNumber() > lineNumber) {
-                high = mid - 1;
+                // Upstream can use -1 to end the search. Zero ends it for usize.
+                high = mid -| 1;
             } else {
                 while (mid > low and pieces[mid - 1].getStartLineNumber() <= lineNumber and lineNumber <= pieces[mid - 1].getEndLineNumber()) {
                     mid -= 1;

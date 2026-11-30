@@ -74,7 +74,7 @@ pub const PrefixSumComputer = struct {
     }
 
     pub fn getPrefixSum(self: *PrefixSumComputer, index: isize) usize {
-        if (index < 0) return 0;
+        if (index < 0 or self.values.items.len == 0) return 0;
         return self._getPrefixSum(@intCast(index));
     }
 
@@ -257,6 +257,16 @@ test "prefix sum: set, insert, and remove" {
     try std.testing.expectEqual(@as(usize, 13), computer.getTotalSum());
     try std.testing.expect(computer.removeValues(1, 2));
     try std.testing.expectEqual(@as(usize, 11), computer.getTotalSum());
+}
+
+test "prefix sum: empty prefixes before insertion and after removal" {
+    var computer = try PrefixSumComputer.init(std.testing.allocator, &.{});
+    defer computer.deinit();
+    try std.testing.expectEqual(0, computer.getPrefixSum(0));
+    try std.testing.expect(try computer.insertValues(0, &.{4}));
+    try std.testing.expectEqual(4, computer.getPrefixSum(0));
+    try std.testing.expect(computer.removeValues(0, 1));
+    try std.testing.expectEqual(0, computer.getPrefixSum(0));
 }
 
 test "constant prefix sum: basic operations" {

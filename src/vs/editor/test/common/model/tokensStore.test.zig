@@ -175,6 +175,27 @@ test "tokensStore: deleting a newline 2" {
     });
 }
 
+test "tokensStore: render lines before, within and between sparse semantic token pieces" {
+    const allocator = std.testing.allocator;
+    var ctx = try TestModel.init(allocator, "top\nleading\none two\ngap\nlast\nend", "plaintext");
+    defer ctx.deinit();
+
+    var pieces = [_]SparseMultilineTokens{
+        try createSparseTokens(allocator, 2, &.{ 1, 0, 3, metadata(), 1, 4, 7, metadata() }),
+        try createSparseTokens(allocator, 5, &.{ 0, 0, 4, metadata() }),
+    };
+    try ctx.model.setSemanticTokens(&pieces, true);
+
+    var rendered = try extractState(allocator, ctx.model);
+    defer {
+        for (rendered.items) |*line| line.deinit();
+        rendered.deinit();
+    }
+    const expected = [_][]const u8{ "top", "leading", "|one| |two|", "gap", "|last|", "end" };
+    try std.testing.expectEqual(expected.len, rendered.items.len);
+    for (expected, rendered.items) |want, got| try std.testing.expectEqualStrings(want, got.items);
+}
+
 test "tokensStore: partial tokens 1" {
     const allocator = std.testing.allocator;
     var codec = try @import("../../../common/languages.zig").LanguageIdCodec.init(allocator);
@@ -441,6 +462,8 @@ test "tokensStore: partial tokens 3" {
     defer codec.deinit();
     var store = SparseTokensStore.init(allocator, &codec);
     defer store.deinit();
+    // The first update fills the store. Splitting that piece must grow it.
+    try store._pieces.ensureTotalCapacityPrecise(1);
 
     var p1 = try createSparseTokens(allocator, 5, &[_]u32{
         0,  5, 10, 1,
@@ -459,6 +482,10 @@ test "tokensStore: partial tokens 3" {
     });
     var pieces2 = [_]SparseMultilineTokens{p1};
     _ = try store.setPartial(Range.init(11, 1, 16, 2), &pieces2);
+    try std.testing.expectEqual(3, store._pieces.items.len);
+    try std.testing.expect(store._pieces.items[0].getLineTokens(5) != null);
+    try std.testing.expect(store._pieces.items[1].getLineTokens(10) != null);
+    try std.testing.expect(store._pieces.items[2].getLineTokens(30) != null);
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("enum Enum1 {");
