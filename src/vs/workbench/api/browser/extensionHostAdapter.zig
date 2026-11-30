@@ -232,6 +232,7 @@ pub const Extensions = struct {
         errdefer self.deinit();
         try self.boot(runtime_dir);
         try self.attachWindowListeners();
+        self.host.attachReadyTask(&self.rpc_task);
         return self;
     }
 
@@ -246,7 +247,6 @@ pub const Extensions = struct {
         };
         try self.services.text_files.addDocumentSaveParticipant(self.save_participant.interface());
         self.save_participant_registered = true;
-        self.host.attachReadyTask(&self.rpc_task);
     }
 
     /// Non-blocking startup handle for interactive workbench launches: runs
@@ -476,15 +476,9 @@ pub const Extensions = struct {
                 cb(ctx, null, err);
                 return false;
             };
-            ext.attachWindowListeners() catch |err| {
-                ext.deinit();
-                const cb = self.callback;
-                const ctx = self.context;
-                self.destroy();
-                cb(ctx, null, err);
-                return false;
-            };
-
+            // Only the transport needs to wake the boot fiber. Registering
+            // editor listeners here would send existing documents before init data.
+            ext.host.attachReadyTask(&ext.rpc_task);
             self.booting_ext = ext;
             self.phase = .fiber;
             self.boot_group.async(self.services.window.io, bootFiber, .{self});
@@ -2086,6 +2080,7 @@ pub const Extensions = struct {
         });
         try self.host.sendInitData(init_data);
         try self.host.expectControlAwait(self.services.window, 1, manager.startup_timeout_ms);
+        try self.attachWindowListeners();
 
         const file_resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = "/dummy" } };
         try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemInfo), "$acceptProviderInfos", &.{
@@ -2093,7 +2088,9 @@ pub const Extensions = struct {
             .{ .json = .{ .integer = self.services.file_service.getCapabilities(file_resource) } },
         });
 
-        const workspace_args = [_]rpc.Arg{ .{ .json = workspace }, .{ .json = .{ .bool = @import("mainThreadWorkspace.zig").workspaceTrusted(self.io, self.services.workspace) } } };
+        // Workspace folders may have changed while the window awaited Initialized.
+        const current_workspace = try @import("mainThreadWorkspace.zig").workspaceData(arena, self.io, self.services.workspace);
+        const workspace_args = [_]rpc.Arg{ .{ .json = current_workspace }, .{ .json = .{ .bool = @import("mainThreadWorkspace.zig").workspaceTrusted(self.io, self.services.workspace) } } };
         _ = self.host.requestAwait(
             self.services.window,
             arena,
@@ -7083,7 +7080,30 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try workbench.enableLanguageFeatures();
             try workbench.registerThemeSources(&.{.{ .root = root, .id = "Mock LSP Semantic Theme", .settings_id = "Mock LSP Semantic Theme", .label = "Mock LSP Semantic Theme", .ui_theme = "vs-dark", .path = "theme.json" }});
             workbench.applyThemeSettings();
-            const extension_host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/lsp-language-features", .is_under_development = true }}, ".cache-ext/mock-languageclient", "host/dist");
+            // Start with the document already open, as on an interactive restart.
+            // Registering editor listeners sends the existing model to the host.
+            const Startup = struct {
+                host: ?*Extensions = null,
+                err: ?anyerror = null,
+
+                fn complete(context: *anyopaque, host: ?*Extensions, err: ?anyerror) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.host = host;
+                    self.err = err;
+                }
+            };
+            var startup_result = Startup{};
+            const pending = try Extensions.AsyncStart.start(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/lsp-language-features", .is_under_development = true }}, ".cache-ext/mock-languageclient", "host/dist", .{}, &startup_result, Startup.complete);
+            const boot_deadline = time_compat.milliTimestamp(io) + manager.startup_timeout_ms;
+            while (startup_result.host == null and startup_result.err == null and time_compat.milliTimestamp(io) < boot_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            if (startup_result.err) |err| return err;
+            const extension_host = startup_result.host orelse {
+                pending.cancel();
+                return error.HostTimeout;
+            };
             defer extension_host.deinit();
             const model = workbench.activeTab().?.editor.model;
             const editor = workbench.activeTab().?.editor;
