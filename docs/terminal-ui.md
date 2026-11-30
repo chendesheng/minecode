@@ -2039,6 +2039,34 @@ has no editor or workbench dependencies.
   `WorkerIo.run`, then runs `Hooks.teardown` and `WorkerIo.deinit` on that
   thread before `stop`/`join` returns.
 
+On top of that executor, `ui/src/runtime/message_channel.zig` supplies the
+Node.js-style worker messaging layer used by every in-process background worker:
+
+- `ui.Shared(T)` is an atomically refcounted immutable handle. `retain()` is one
+  atomic increment and no allocation or copy; the last `release()` runs the
+  value's `deinit`. `ui.SharedSlice(T)` / `ui.SharedBytes` store the refcount
+  header and the immutable payload in one allocation, and `ui.Shared(T)` also
+  exposes `tryMut()`/`tryIntoOwned()` while uniquely owned.
+- `ui.Transfer(T)` mirrors a JavaScript transferable: `move()`/`take()` detach
+  the sender so `defer`/`errdefer` cleanup stays leak-free after ownership
+  crosses the channel. `ui.OwnedBuffer(T)` / `ui.OwnedBytes` compose with it so
+  a mutable buffer allocated on one thread can be mutated and freed on another
+  without copying.
+- `ui.MessageChannel`, `ui.MessagePort` and `ui.Worker` are built on
+  `std.Io.Queue`. `postMessage` is non-blocking like Node.js: the queue ring
+  buffer is the zero-allocation fast path, and messages that do not fit spill
+  into a strict-FIFO overflow deque instead of blocking the sender, so two-way
+  workers cannot deadlock. `postMessageBlocking` opts into the queue's bounded
+  backpressure for streaming producers. `receive`, `tryReceive`,
+  `receiveBatch` and `receiveTimeout` suspend `WorkerIo` fibers cooperatively
+  and also work on plain `std.Io.Threaded` OS threads. `setWake` integrates the
+  receiver with `windowDispatch.Queue` without polling.
+- `ui.Worker(MainToWorker, WorkerToMain, options)` combines the channel with a
+  `WorkerIo.Thread`: hooks provide `State`, `setup(state, context, io,
+  parent_port)`, `run(state)` and optional `teardown(state)`. Closing the main
+  port drains buffered commands before `error.Closed`; `terminate` detaches the
+  wake callback, joins the thread, and destroys every unread message.
+
 The workbench owns one `WorkerIo` and a separate concurrent `Io.Threaded`
 backing pool. `windowDispatch.Queue` (`Queue.initWithWorkerIo` /
 `Queue.initWithWorkerIoAndEvents`) links the runtime's native wake callback

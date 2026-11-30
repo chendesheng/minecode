@@ -26,6 +26,23 @@ into one frame and writes the ANSI diff.
   with the editor suite. The `UI stress + report` CI job runs the stress
   scenarios and publishes the benchmark report.
 
+## Cross-worker messaging
+
+`ui/src/runtime/message_channel.zig` is a standalone, Node.js
+`worker_threads`-inspired layer over Zig 0.17's `std.Io.Queue`:
+
+- `Shared(T)`, `SharedSlice(T)` and `SharedBytes` are atomically refcounted
+  immutable handles. Sharing is one atomic increment with no allocation or
+  copy; the last release destroys the value.
+- `Transfer(T)`, `OwnedBuffer(T)` and `OwnedBytes` move mutable ownership
+  across threads without copying. `move()`/`take()` detach the sender so
+  `defer` cleanup cannot double-free.
+- `MessageChannel`, `MessagePort` and `Worker` provide non-blocking
+  `postMessage` (inline ring buffer plus strict-FIFO overflow),
+  `postMessageBlocking` for bounded backpressure, cooperative
+  `receive`/`receiveBatch`/`receiveTimeout` on `WorkerIo` fibers, and
+  `setWake` for event-loop integration.
+
 See also: [root README](../README.md), [design notes](../docs/design.md).
 
 - A DOM-like retained tree (`Node` is an element or text) with authored

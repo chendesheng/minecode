@@ -19,6 +19,7 @@ comptime {
     _ = @import("input.zig");
     _ = @import("inputbox.zig");
     _ = @import("layout.zig");
+    _ = @import("message_channel.zig");
     _ = @import("linebreak.zig");
     _ = @import("paint.zig");
     _ = @import("pointer.zig");
