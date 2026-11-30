@@ -1,38 +1,38 @@
 # ui-bench baseline v1 mode=fast host=linux-x86_64 zig=0.17.1 runs=7 iterations=20 allocated=true
-{"label":"startup: scene to first frame","first_ns":376001,"median_ns":264789,"alloc_bytes":682832}
-{"label":"dom: 5000 spans build, solve and remove","first_ns":10189065,"median_ns":7600459,"alloc_bytes":25865682}
-{"label":"toggle: class change plus full repaint","first_ns":595525,"median_ns":230273,"alloc_bytes":0}
-{"label":"scroll: one retained row","first_ns":19396,"median_ns":14022,"alloc_bytes":0}
-{"label":"editor: edit one retained line","first_ns":10455,"median_ns":10840,"alloc_bytes":0}
-{"label":"wrap: edit one paragraph","first_ns":21335,"median_ns":22261,"alloc_bytes":0}
-{"label":"wrap: full solve and paint","first_ns":692163,"median_ns":453143,"alloc_bytes":0}
-{"label":"flex: full solve and paint","first_ns":380476,"median_ns":167847,"alloc_bytes":0}
-{"label":"borders: full solve and paint","first_ns":108759,"median_ns":44504,"alloc_bytes":0}
-{"label":"borders: changed render","first_ns":61549,"median_ns":35294,"alloc_bytes":0}
-{"label":"borders: unchanged render","first_ns":22227,"median_ns":21891,"alloc_bytes":0}
-{"label":"ansi: full frame (all depths)","first_ns":179773,"median_ns":158000,"alloc_bytes":96095}
-{"label":"ansi: one-row delta","first_ns":11153,"median_ns":10615,"alloc_bytes":3488}
-{"label":"ansi: unchanged frame","first_ns":5876,"median_ns":5509,"alloc_bytes":0}
-{"label":"interaction: tab traversal","first_ns":8725,"median_ns":3554,"alloc_bytes":0}
-{"label":"interaction: hover and hit test","first_ns":6011,"median_ns":4985,"alloc_bytes":0}
-{"label":"interaction: click and paint","first_ns":17294,"median_ns":15629,"alloc_bytes":0}
-{"label":"mouse: move, hover and hit test","first_ns":32789,"median_ns":28720,"alloc_bytes":0}
-{"label":"mouse: press, release and click dispatch","first_ns":22698,"median_ns":19321,"alloc_bytes":0}
-{"label":"drag_drop: arm, move over targets and drop","first_ns":1135,"median_ns":392,"alloc_bytes":0}
-{"label":"drag_drop: capture image, tint target and paint","first_ns":153970,"median_ns":145280,"alloc_bytes":81983}
-{"label":"scroll_view: vertical wheel and paint","first_ns":258855,"median_ns":92139,"alloc_bytes":0}
-{"label":"scroll_view: two-axis scroll, resize and paint","first_ns":270987,"median_ns":88856,"alloc_bytes":0}
-{"label":"inputbox: type, edit and build","first_ns":25653,"median_ns":9579,"alloc_bytes":365}
-{"label":"inputbox: mouse click, drag select and wheel","first_ns":4536,"median_ns":4052,"alloc_bytes":0}
-{"label":"image: decode bmp and transmit kitty","first_ns":235076,"median_ns":112009,"alloc_bytes":108064}
-{"label":"image: paint placeholders and render","first_ns":51562,"median_ns":38380,"alloc_bytes":0}
-{"label":"http_cache: fresh hit (200 entries)","first_ns":166576,"median_ns":168831,"alloc_bytes":10480}
-{"label":"http_cache: vary hit and 304 revalidate","first_ns":83694,"median_ns":140457,"alloc_bytes":11151}
-{"label":"http_cache: store and lru eviction","first_ns":274496,"median_ns":244849,"alloc_bytes":11848}
-{"label":"input: typing and escape burst","first_ns":49697,"median_ns":22760,"alloc_bytes":43080}
-{"label":"input: sgr mouse motion stream","first_ns":16352,"median_ns":14224,"alloc_bytes":18720}
-{"label":"composite: blit panes and render delta","first_ns":11473,"median_ns":7417,"alloc_bytes":3344}
-{"label":"composite: multi-class cascade rebuild","first_ns":749102,"median_ns":259259,"alloc_bytes":0}
-{"label":"overlays: context menu navigate and render","first_ns":12427,"median_ns":6428,"alloc_bytes":0}
-{"label":"overlays: modal dialog layout and render","first_ns":7619,"median_ns":4686,"alloc_bytes":0}
-{"label":"calibration: fixed integer workload","first_ns":2108220,"median_ns":2074463,"alloc_bytes":0}
+{"label":"startup: scene to first frame","first_ns":611577,"median_ns":519100,"alloc_bytes":682832}
+{"label":"dom: 5000 spans build, solve and remove","first_ns":12668133,"median_ns":11713631,"alloc_bytes":25865682}
+{"label":"toggle: class change plus full repaint","first_ns":947691,"median_ns":213202,"alloc_bytes":0}
+{"label":"scroll: one retained row","first_ns":26781,"median_ns":15864,"alloc_bytes":0}
+{"label":"editor: edit one retained line","first_ns":10937,"median_ns":12058,"alloc_bytes":0}
+{"label":"wrap: edit one paragraph","first_ns":38628,"median_ns":43285,"alloc_bytes":0}
+{"label":"wrap: full solve and paint","first_ns":1047732,"median_ns":570517,"alloc_bytes":0}
+{"label":"flex: full solve and paint","first_ns":617146,"median_ns":167559,"alloc_bytes":0}
+{"label":"borders: full solve and paint","first_ns":182020,"median_ns":42143,"alloc_bytes":0}
+{"label":"borders: changed render","first_ns":154009,"median_ns":116383,"alloc_bytes":0}
+{"label":"borders: unchanged render","first_ns":107149,"median_ns":106929,"alloc_bytes":0}
+{"label":"ansi: full frame (all depths)","first_ns":287376,"median_ns":226866,"alloc_bytes":96095}
+{"label":"ansi: one-row delta","first_ns":117094,"median_ns":115441,"alloc_bytes":3488}
+{"label":"ansi: unchanged frame","first_ns":123693,"median_ns":106808,"alloc_bytes":0}
+{"label":"interaction: tab traversal","first_ns":8432,"median_ns":4156,"alloc_bytes":0}
+{"label":"interaction: hover and hit test","first_ns":7872,"median_ns":5909,"alloc_bytes":0}
+{"label":"interaction: click and paint","first_ns":23255,"median_ns":19418,"alloc_bytes":0}
+{"label":"mouse: move, hover and hit test","first_ns":39669,"median_ns":34702,"alloc_bytes":0}
+{"label":"mouse: press, release and click dispatch","first_ns":25899,"median_ns":23915,"alloc_bytes":0}
+{"label":"drag_drop: arm, move over targets and drop","first_ns":721,"median_ns":470,"alloc_bytes":0}
+{"label":"drag_drop: capture image, tint target and paint","first_ns":820297,"median_ns":814969,"alloc_bytes":81983}
+{"label":"scroll_view: vertical wheel and paint","first_ns":425171,"median_ns":89623,"alloc_bytes":0}
+{"label":"scroll_view: two-axis scroll, resize and paint","first_ns":414255,"median_ns":84526,"alloc_bytes":0}
+{"label":"inputbox: type, edit and build","first_ns":49974,"median_ns":19769,"alloc_bytes":365}
+{"label":"inputbox: mouse click, drag select and wheel","first_ns":4627,"median_ns":4116,"alloc_bytes":0}
+{"label":"image: decode bmp and transmit kitty","first_ns":323169,"median_ns":157875,"alloc_bytes":108064}
+{"label":"image: paint placeholders and render","first_ns":99498,"median_ns":98106,"alloc_bytes":0}
+{"label":"http_cache: fresh hit (200 entries)","first_ns":378872,"median_ns":396208,"alloc_bytes":10480}
+{"label":"http_cache: vary hit and 304 revalidate","first_ns":201669,"median_ns":345523,"alloc_bytes":11151}
+{"label":"http_cache: store and lru eviction","first_ns":606419,"median_ns":592540,"alloc_bytes":11848}
+{"label":"input: typing and escape burst","first_ns":67661,"median_ns":46038,"alloc_bytes":43080}
+{"label":"input: sgr mouse motion stream","first_ns":30415,"median_ns":28512,"alloc_bytes":18720}
+{"label":"composite: blit panes and render delta","first_ns":105316,"median_ns":101661,"alloc_bytes":3344}
+{"label":"composite: multi-class cascade rebuild","first_ns":999062,"median_ns":232896,"alloc_bytes":0}
+{"label":"overlays: context menu navigate and render","first_ns":12748,"median_ns":8613,"alloc_bytes":0}
+{"label":"overlays: modal dialog layout and render","first_ns":7792,"median_ns":4817,"alloc_bytes":0}
+{"label":"calibration: fixed integer workload","first_ns":2193945,"median_ns":2178642,"alloc_bytes":0}
