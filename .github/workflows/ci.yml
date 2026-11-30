@@ -79,9 +79,6 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: host
         run: npm exec --yes --package=node-gyp@12.2.0 -- node-gyp rebuild --directory node_modules/@vscode/fs-copyfile
-      - name: Bundle the JSON language server
-        working-directory: host
-        run: npm run build:json
       - name: Bundle the pinned Node extension host
         working-directory: host
         run: npm run build
@@ -94,7 +91,6 @@ jobs:
         shell: pwsh
         run: |
           $requiredAssets = @(
-            'dist/jsonServer.mjs',
             'dist/extensionHost.mjs',
             'dist/extensions/typescript-language-features/dist/extension.js',
             'dist/extensions/typescript-language-features/package.json',

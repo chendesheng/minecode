@@ -76,10 +76,10 @@ zig build run -- ~/code/project
 ```
 
 `zig build` produces a Debug build with statically linked vendored Oniguruma
-on Linux, macOS and Windows. To use a system library instead, pass
-`-Donig-static=false` (and `-Donig-include`/`-Donig-lib` if needed). The optional Node
-host and language servers are built with `zig build host` and
-`zig build json-server`; see
+on Linux, macOS and Windows. JSON/JSONC/snippets language intelligence is built
+into the native binary with no Node dependency. To use a system library instead,
+pass `-Donig-static=false` (and `-Donig-include`/`-Donig-lib` if needed). The
+optional Node extension host is built with `zig build host`; see
 [docs/usage.md](docs/usage.md#node-extension-host). Gallery extensions are
 installed to `~/.minecode/extensions` by default, independently of VS Code.
 Release archives leave TypeScript/JavaScript IntelliSense, HTML and CSS

@@ -498,28 +498,33 @@ for the contributions currently connected to the editor. The markdown language
 therefore gets its upstream `<!-- -->` comment rule, bracket pairs, auto-closing
 pairs and off-side folding even when the built-in grammar was already bundled.
 
-JSON and JSONC editors use the bundled VS Code JSON language server when
-the installed `lib/minecode/jsonServer.mjs` is present. Syntax diagnostics are pulled after
-edits and shown as severity-colored squiggle underlines over their ranges in
-the editor, in the `Problems` panel view and in the status-bar counts; `Ctrl-Space` completion
-comes from the same server. Without the server bundle the editor keeps the
-bundled grammar and reports no diagnostics. Hover, formatting and document
-symbols are forwarded to the same server, and the `json.schemas` setting is
-passed through so configured schemas drive validation, completion and hover.
-The client sends incremental edits in pre-edit UTF-16 coordinates. Breadcrumbs
-and the Outline pane share a cancellable outline request for a document version.
-Sticky Scroll requests ordered provider groups asynchronously. The terminal
-dispatches completed JSON diagnostics and outlines on its event loop.
-The server receives the configured `json.maxItemsComputed` limit plus one,
-matching the extension’s default of 5,000 items and its overflow check.
-`Go to Symbol in Editor` opens the picker while awaiting the same shared outline.
-The pinned JSON server does not advertise definition or references, so those
-navigation actions stay unavailable for JSON. Indentation does not come from the
-language server: `json-language-features` contributes only the client/server,
-while the indent rules live in the separate built-in `extensions/json`
-language configuration. The build embeds that upstream
-`language-configuration.json`, so JSON/JSONC `Enter` auto-indent and
-closing-bracket outdent also work without `host/dist/jsonServer.mjs`.
+JSON, JSONC and snippets editors use the built-in native Zig port of
+`jsonc-parser`, `vscode-json-languageservice` and `json-language-features`
+(`src/vs/workbench/services/language/common/jsonLanguageService/`), linked
+directly into the `minecode` binary with no Node process or `lib/minecode`
+asset. The service activates lazily on the first `json`, `jsonc` or `snippets`
+document, running on one dedicated OS thread with a server-local `ui.WindowIo`
+backed by the workbench's `worker_io`. Edited document buffers are transferred
+in-process as owned UTF-8 text on open/resync and incremental UTF-8 byte deltas
+on edits; the service never reads edited documents from disk. Syntax and schema
+diagnostics are pulled after edits and shown as severity-colored squiggle
+underlines over their ranges in the editor, in the `Problems` panel view and in
+the status-bar counts; `Ctrl-Space` completion (with `textEdit` ranges, kinds
+and snippets), hover, formatting, document symbols and breadcrumbs come from
+the same in-process service. User settings (`json.validate.enable`,
+`json.format.enable`, `json.format.keepLines`, `json.maxItemsComputed` plus one,
+language-scoped `editor.foldingMaximumRegions` and `editor.colorDecoratorsLimit`
+plus one, `json.schemas`, `json.schemaDownload.enable`,
+`json.schemaDownload.trustedDomains`, `http.proxy` and `http.proxyAuthorization`)
+are mapped into `JsonServiceOptions` and the trust-gated schema request service
+(`http.proxyStrictSSL`, unsaved open schema document lookup and extension-contributed
+JSON language participants remain documented gaps). Breadcrumbs and the Outline
+pane share a cancellable outline request for a document version. Sticky Scroll
+requests ordered provider groups asynchronously. The terminal dispatches
+completed JSON diagnostics and outlines on its event loop. `Go to Symbol in Editor`
+opens the picker while awaiting the same shared outline. Indentation comes from
+the separate built-in `extensions/json` `language-configuration.json` embedded
+at build time.
 
 TypeScript and JavaScript editors use VS Code's real
 `typescript-language-features` extension when the runtime has been
@@ -729,10 +734,10 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the same native build,
 (kqueue) and Windows (`ReadDirectoryChangesW`) using a shared matrix. Every
 platform initializes the pinned `vscode/`, `vscode-textmate/` and
 `third_party/oniguruma` submodules,
-bundles the JSON language server, Node extension host, built-in extensions and
+bundles the Node extension host, built-in extensions and
 TypeScript SDK, and checks that the required assets exist before testing.
-This covers real TypeScript/JavaScript tsserver behavior, JSON and other
-language servers, and native extension-host IPC on every platform. Only
+This covers real TypeScript/JavaScript tsserver behavior, native JSON and other
+language services, and native extension-host IPC on every platform. Only
 system dependency installation (ripgrep) differs. The terminal layer uses the
 Windows console API for raw mode, sizing and input polling, and Unicode
 console output; the host converts ANSI/UTF-8 frames to UTF-16 for real console
@@ -764,12 +769,13 @@ sibling directories relative to its own location:
   (manifests, language configurations, grammars, snippets, themes, icons).
   Without it the editor still opens files with the embedded fallbacks, but the
   full built-in language/theme catalog and its contributions are missing.
-- `lib/minecode` — the optional Node extension host, JSON language server,
-  and retained executable extensions. Default releases omit TypeScript, HTML,
-  CSS and Emmet language-feature packages and their shared SDK; install them
-  from Open VSX as user extensions. Full development builds retain the pinned
-  fixtures. Without the host, Node-backed features stay disabled; Node must
-  also be on `PATH` when this directory is present.
+- `lib/minecode` — the optional Node extension host and retained executable
+  extensions. Default releases omit TypeScript, HTML, CSS and Emmet
+  language-feature packages and their shared SDK; install them from Open VSX
+  as user extensions. Full development builds retain the pinned fixtures.
+  Without the host, Node-backed features stay disabled (native JSON/JSONC/snippets
+  support remains built into the binary); Node must also be on `PATH` when this
+  directory is present.
 
 `share/minecode/extensions` and `lib/minecode/extensions` are not duplicates of
 the same layer. The workbench scans `share` for declarative contributions
@@ -837,11 +843,13 @@ Regular face is downloaded/cached in CI rather than checked in.
   task and terminal-completion RPCs no longer recursively pump the transport.
   The resource-aware `editor.formatOnType` setting triggers the registered
   formatter on typing, with canceled stale results and detached minimal edits.
-  The optional JSON language server also delivers readiness through the same
-  dispatcher, including deferred completion and cancellable formatting.
-  Both transports queue owned outbound frames for an ordered native writer,
-  so pipe/socket backpressure does not block the window. Disposal interrupts
-  blocked transport operations and joins its readers and writers. Snippet
+  The built-in in-process JSON language service also delivers results through
+  the same window dispatcher, including deferred completion and window-fiber
+  cancellable formatting, using typed native UTF-8 queues rather than pipes or
+  LSP framing. The extension-host transport queues owned outbound frames for an
+  ordered native writer, so pipe/socket backpressure does not block the window.
+  Disposal interrupts blocked transport operations and joins its readers and
+  writers. Snippet
   `RELATIVE_FILEPATH` obtains its label from the current workspace through
   the local-file subset of `ILabelService`, without reading the current
   directory. Custom/remote label formatters are not yet ported.

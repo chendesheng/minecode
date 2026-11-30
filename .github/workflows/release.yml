@@ -77,9 +77,6 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: host
         run: npm exec --yes --package=node-gyp@12.2.0 -- node-gyp rebuild --directory node_modules/@vscode/fs-copyfile
-      - name: Bundle the JSON language server
-        working-directory: host
-        run: npm run build:json
       - name: Bundle the pinned Node extension host
         working-directory: host
         run: npm run build
@@ -107,7 +104,7 @@ jobs:
       - name: Install the Node host runtime
         shell: bash
         run: |
-          zig build host json-server -Dgallery-extensions=true -Doptimize=ReleaseSmall -Donig-static=true ${{ matrix.target_arg }}
+          zig build host -Dgallery-extensions=true -Doptimize=ReleaseSmall -Donig-static=true ${{ matrix.target_arg }}
       - name: Verify the binary and runtime assets
         shell: bash
         run: |
@@ -117,7 +114,6 @@ jobs:
           test -f "$bin"
           test -d zig-out/share/minecode/extensions
           test -f zig-out/lib/minecode/extensionHost.mjs
-          test -f zig-out/lib/minecode/jsonServer.mjs
           while IFS= read -r name; do
             test ! -e "zig-out/share/minecode/extensions/$name"
             test ! -e "zig-out/lib/minecode/extensions/$name"

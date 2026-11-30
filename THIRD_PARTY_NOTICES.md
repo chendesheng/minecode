@@ -20,6 +20,28 @@ provides them.
 - Use: upstream grammar/tokenization test fixtures and behavior reference.
   The Zig port itself lives in `textmate/`.
 
+## node-jsonc-parser
+
+- Project: <https://github.com/microsoft/node-jsonc-parser>
+- License: MIT (see `licenses/node-jsonc-parser-LICENSE.md`)
+- Use: behavior reference and test suite for the native Zig JSONC parser in
+  `src/vs/workbench/services/language/common/jsonLanguageService/jsonc-parser/`.
+
+## vscode-json-languageservice
+
+- Project: <https://github.com/microsoft/vscode-json-languageservice>
+- License: MIT (see `licenses/vscode-json-languageservice-LICENSE.md`)
+- Use: behavior reference, embedded meta-schemas and test fixtures for the
+  native Zig JSON language service in
+  `src/vs/workbench/services/language/common/jsonLanguageService/vscode-json-languageservice/`.
+
+## JSON Schema Test Suite
+
+- Project: <https://github.com/json-schema-org/JSON-Schema-Test-Suite>
+- License: MIT (see `licenses/json-schema-test-suite-LICENSE`)
+- Use: vendored official JSON Schema conformance test fixtures (draft-04 through
+  draft 2020-12) run under `zig build test`.
+
 ## Oniguruma
 
 - Project: <https://github.com/kkos/oniguruma>

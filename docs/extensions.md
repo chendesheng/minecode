@@ -1937,32 +1937,38 @@ Constraints:
   `vscode/extensions/package.json` is the extensions workspace manifest;
   scan the child directories only.
 
-### 15.6 JSON/JSONC language features
+### 15.6 JSON/JSONC/snippets language features
 
-`json-language-features` is a code extension, not a declarative one, so it is
-not activated through the extension host. Instead the pinned server is bundled
-separately with `host/build-json-server.js` and driven by
-`src/vs/workbench/services/language/common/jsonLanguageClient.zig`, a small
-synchronous LSP client. The client initializes with pull-diagnostics
-capabilities, opens JSON/JSONC documents, sends full-text changes, pulls
-syntax diagnostics, forwards completion requests, and requests hierarchical
-document symbols.
+`json-language-features` is ported natively into the editor binary under
+`src/vs/workbench/services/language/common/jsonLanguageService/` (covering
+`jsonc-parser`, `vscode-json-languageservice`, and the server/client state in
+`jsonLanguageService/server/jsonService.zig`, `jsonSchemaRequestService.zig`,
+`jsonLanguageSettings.zig`, and `jsonLanguageClient.zig`). It is not run through
+the Node extension host or a separate child process: the in-process client
+starts lazily on a dedicated OS thread with a server-local `ui.WindowIo` on the
+first `json`, `jsonc` or `snippets` document, using native UTF-8 byte offsets
+and typed callbacks with no LSP/JSON-RPC framing.
 
-The TUI polls only the active editor, publishes JSON diagnostics into
-`MarkerService` so the Problems panel view and `Problems` workspace counts
-include them, registers the server completion provider on JSON/JSONC tabs, forwards
-mouse hover through `TuiHoverProvider` (schemas referenced by `$schema` are
-resolved by the server), applies `textDocument/formatting` edits through
+The editor hands owned UTF-8 buffers on open/resync and incremental UTF-8 deltas
+on edits (never reading edited documents from disk), publishes JSON diagnostics
+into `MarkerService` so the Problems panel view and `Problems` workspace counts
+include them, registers the completion provider on JSON/JSONC/snippets tabs,
+forwards hover through `TuiHoverProvider`, applies formatting edits through
 `Editor.formatJson` (command `editor.action.formatDocument`), and registers the
-server's document-symbol provider for breadcrumbs/outline and the
-`workbench.action.gotoSymbol` picker. The `json.schemas` setting is forwarded to
-the server so configured schema associations participate in validation,
-completion and hover. The server bundle is optional: `zig build json-server`
-produces it (after `npm ci` in `host/`), and without it the editor keeps the
-bundled grammar and no JSON language features are attached. The JSON client
-integration tests in `zig build test` run when the bundle is present and skip
-otherwise. The pinned server does not advertise definition
-or references; code actions and workspace diagnostics also remain unwired.
+document-symbol provider for breadcrumbs/outline and the
+`workbench.action.gotoSymbol` picker. Configured settings (`json.schemas`,
+`json.validate.enable`, `json.format.enable`, `json.format.keepLines`,
+`json.maxItemsComputed`, `json.schemaDownload.enable`,
+`json.schemaDownload.trustedDomains`, `editor.foldingMaximumRegions`,
+`editor.colorDecoratorsLimit`, `http.proxy`, `http.proxyAuthorization`) are
+mapped and refreshed on configuration or watched schema file changes. Schema
+HTTP fetches are gated on `json.schemaDownload.enable`, workspace trust and
+trusted domains. The full upstream test suites (including the vendored JSON
+Schema Test Suite) run unconditionally under `zig build test` without Node or
+external bundles. Folding, document colors, links, selection ranges, sort and
+code actions are implemented and unit-tested in the service for future TUI
+wiring; `http.proxyStrictSSL`, unsaved open-schema text lookup and
+extension-contributed JSON language participants remain documented gaps.
 
 Indentation is independent of the language server. It comes from the built-in
 `extensions/json/language-configuration.json` (bracket pairs and

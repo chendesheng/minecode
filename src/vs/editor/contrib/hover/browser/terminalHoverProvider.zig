@@ -23,7 +23,6 @@ const IMarkdownString = languages.IMarkdownString;
 const token_utils = @import("../../../common/tokens/lineTokens.zig");
 const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
 const json_language = @import("../../../../workbench/services/language/common/jsonLanguageClient.zig");
-const position_converter = @import("../../../../workbench/api/common/positionConverter.zig");
 const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 
 pub const TuiHoverProvider = struct {
@@ -55,31 +54,28 @@ pub const TuiHoverProvider = struct {
         return self.model == null or self.model.? == model;
     }
 
-    fn utf16Column(model: *TextModel, position: Position) usize {
-        const line = model.getLineContent(position.lineNumber) catch return position.column;
-        defer line.deinit();
-        return position_converter.utf16OffsetForColumn(line.items, position.column);
-    }
-
-    fn modelColumn(model: *TextModel, line: usize, column: usize) usize {
-        const content = model.getLineContent(line) catch return column;
-        defer content.deinit();
-        return position_converter.columnForUtf16Offset(content.items, column);
-    }
-
-    fn jsonResult(allocator: Allocator, model: *TextModel, position: Position, result: json_language.Hover) !?Hover {
-        if (result.text.len == 0) return null;
-        const range = if (result.range) |lsp| blk: {
-            const start = @as(usize, lsp.start_line) + 1;
-            const end = @as(usize, lsp.end_line) + 1;
-            break :blk Range.init(start, modelColumn(model, start, @as(usize, lsp.start_character) + 1), end, modelColumn(model, end, @as(usize, lsp.end_character) + 1));
-        } else if (model.getWordAtPosition(position)) |word_value| blk: {
+    fn jsonResult(allocator: Allocator, model: *TextModel, position: Position, result: *const json_language.Hover) !?Hover {
+        if (result.contents.len == 0) return null;
+        var text_buf = std.array_list.Managed(u8).init(allocator);
+        errdefer text_buf.deinit();
+        for (result.contents) |c| {
+            if (c.value.len == 0) continue;
+            if (text_buf.items.len > 0) try text_buf.appendSlice("\n\n");
+            try text_buf.appendSlice(c.value);
+        }
+        if (text_buf.items.len == 0) {
+            text_buf.deinit();
+            return null;
+        }
+        const range = if (result.range) |r|
+            Range.init(@as(usize, r.start.line) + 1, @as(usize, r.start.character) + 1, @as(usize, r.end.line) + 1, @as(usize, r.end.character) + 1)
+        else if (model.getWordAtPosition(position)) |word_value| blk: {
             var word = word_value;
             defer word.deinit();
             break :blk Range.init(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
         } else null;
         const contents = try allocator.alloc(IMarkdownString, 1);
-        contents[0] = .{ .value = result.text };
+        contents[0] = .{ .value = try text_buf.toOwnedSlice() };
         return .{ .contents = contents, .range = range };
     }
 
@@ -89,8 +85,10 @@ pub const TuiHoverProvider = struct {
         _ = self.scratch.reset(.retain_capacity);
         const allocator = self.scratch.allocator();
         if (self.json_document) |document| if (document.uri) |uri| if (document.client) |client| {
-            if (client.hover(allocator, uri, @intCast(position.lineNumber - 1), @intCast(utf16Column(model, position) -| 1)) catch null) |result| {
-                if (try jsonResult(allocator, model, position, result)) |hover| return hover;
+            if (client.hover(uri, @intCast(position.lineNumber - 1), @intCast(position.column -| 1)) catch null) |result| {
+                var owned = result;
+                defer owned.deinit(client.allocator);
+                if (try jsonResult(allocator, model, position, &owned)) |hover| return hover;
             }
         };
         return fallback(allocator, model, position);
@@ -104,10 +102,10 @@ pub const TuiHoverProvider = struct {
         id: u32 = 0,
         callback: languages.HoverCallback,
 
-        fn ready(context: *anyopaque, value: std.json.Value) void {
+        fn ready(context: *anyopaque, result: ?*const json_language.Hover) void {
             const self: *JsonHoverRequest = @ptrCast(@alignCast(context));
-            if (json_language.parseHover(self.allocator, value) catch null) |result| {
-                if (jsonResult(self.allocator, self.model, self.position, result) catch null) |hover| {
+            if (result) |h| {
+                if (jsonResult(self.allocator, self.model, self.position, h) catch null) |hover| {
                     self.callback.complete(self.callback.context, hover);
                     return;
                 }
@@ -130,7 +128,7 @@ pub const TuiHoverProvider = struct {
         if (self.json_document) |document| if (document.uri) |uri| if (document.client) |client| {
             const pending = try allocator.create(JsonHoverRequest);
             pending.* = .{ .allocator = allocator, .model = model, .position = position, .client = client, .callback = callback };
-            pending.id = client.requestHover(allocator, uri, @intCast(position.lineNumber - 1), @intCast(utf16Column(model, position) -| 1), .{ .context = pending, .complete = JsonHoverRequest.ready }) catch {
+            pending.id = client.requestHover(uri, @intCast(position.lineNumber - 1), @intCast(position.column -| 1), .{ .context = pending, .complete = JsonHoverRequest.ready }) catch {
                 callback.complete(callback.context, fallback(allocator, model, position));
                 return null;
             };
@@ -184,10 +182,9 @@ test "tui hover provider: reports the word under the cursor" {
 }
 
 test "tui hover provider: forwards JSON hover from a local schema" {
-    std.Io.Dir.cwd().access(std.testing.io, "host/dist/jsonServer.mjs", .{}) catch return error.SkipZigTest;
     const testing = std.testing;
     const allocator = testing.allocator;
-    const client = try json_language.Client.start(allocator, "node", "host/dist/jsonServer.mjs");
+    const client = try json_language.Client.start(allocator, std.testing.io);
     defer client.deinit();
 
     var tmp = testing.tmpDir(.{});
@@ -208,9 +205,7 @@ test "tui hover provider: forwards JSON hover from a local schema" {
     defer allocator.free(text);
 
     const uri = "file:///tmp/json-hover-provider.json";
-    var doc_arena = std.heap.ArenaAllocator.init(allocator);
-    defer doc_arena.deinit();
-    try client.didOpen(doc_arena.allocator(), uri, "json", text);
+    try client.didOpen(uri, "json", text);
 
     const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
     var ctx = try TestModel.init(allocator, text, "json");
