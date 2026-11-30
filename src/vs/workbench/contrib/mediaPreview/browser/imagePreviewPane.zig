@@ -653,16 +653,15 @@ test "imagePreview: async load reads and decodes off the caller thread" {
     const length = try tmp.dir.realPathFile(io, "image.png", &path_buffer);
     const path = path_buffer[0..length];
 
-    var io_state = try ui.WindowIo.init(allocator, std.testing.io);
+    var io_state = try ui.WorkerIo.init(allocator, std.testing.io, .{});
     defer io_state.deinit();
-    const async_io = io_state.io();
 
     var runtime = ui.image.Runtime.init(allocator);
     defer runtime.deinit();
     runtime.setProtocol(.unicode_placeholders);
     runtime.setCellSize(8, 16);
 
-    var window = dispatch.Queue{ .io = async_io, .scheduler = &io_state };
+    var window = dispatch.Queue.initWithWorkerIo(&io_state);
     const pane = try ImagePreviewPane.initAsync(allocator, io, &window, &runtime, path);
     defer pane.deinit();
     try std.testing.expect(pane.hasPendingLoad());

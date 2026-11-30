@@ -82,10 +82,12 @@ pub fn main(init: std.process.Init) !void {
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
-    var window_io = try ui.WindowIo.init(allocator, init.io);
-    defer window_io.deinit();
     var wake = try common.WakePipe.init();
     defer wake.deinit(init.io);
+    var worker_io = try ui.WorkerIo.init(allocator, init.io, .{
+        .wake = .{ .context = &wake, .notify = common.WakePipe.notify },
+    });
+    defer worker_io.deinit();
 
     var surface = try common.fullscreenSurface(allocator);
     defer surface.deinit();
@@ -93,12 +95,11 @@ pub fn main(init: std.process.Init) !void {
     var app = Gallery{
         .allocator = allocator,
         .surface = &surface,
-        .window_io = &window_io,
+        .worker_io = &worker_io,
         .wake = &wake,
         .placeholder_hint = common.terminalPlaceholderHint(init.environ_map),
     };
     defer app.deinit();
-    window_io.setWake(.{ .context = &wake, .notify = common.WakePipe.notify });
 
     try app.openSelected();
     try app.present(init.io);
@@ -107,9 +108,9 @@ pub fn main(init: std.process.Init) !void {
 const Gallery = struct {
     allocator: Allocator,
     surface: *ui.Surface,
-    /// Window-owned Io for scene image loads (`Example.provide_io`) and its
+    /// Owner-thread WorkerIo for scene image loads (`Example.provide_io`) and its
     /// wake pipe, so a download never blocks the gallery loop.
-    window_io: *ui.WindowIo,
+    worker_io: *ui.WorkerIo,
     wake: *common.WakePipe,
     selected: usize = 0,
     scroll: usize = 0,
@@ -153,7 +154,7 @@ const Gallery = struct {
         self.scene = null;
         self.scene = try entries[self.selected].open(self.allocator);
         if (self.scene) |scene| {
-            if (scene.provide_io) |provide| provide(scene.context, self.window_io.io());
+            if (scene.provide_io) |provide| provide(scene.context, self.worker_io.io());
         }
         try self.prepareScene();
         self.ensureVisible();
@@ -550,7 +551,7 @@ const Gallery = struct {
 
             if ((fds[2].revents & std.posix.POLL.IN) != 0) {
                 self.wake.drain();
-                while (self.window_io.dispatch()) {}
+                while (self.worker_io.dispatch()) {}
                 // Image loads complete on the window thread; rebuild the scene
                 // so captions follow the load state and repaint.
                 try self.rebuild();

@@ -156,7 +156,7 @@ pub const Accounts = struct {
     }
 
     pub fn requestRpc(self: *Accounts, arena: Allocator, target: @import("../../services/extensions/common/proxyIdentifier.zig").ProxyIdentifier, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, timeout: u32) !std.json.Value {
-        if (@import("ui").WindowIo.inFiber(self.window.io))
+        if (@import("ui").WorkerIo.inFiber(self.window.io))
             return self.host.requestAwait(self.window, arena, target, method, args, token, timeout);
         return self.host.requestSync(arena, target, method, args, token, timeout);
     }

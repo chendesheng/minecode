@@ -923,9 +923,9 @@ test "Model disposal cancels in-flight repository discovery before publishing" {
         }
     };
     var probe = Probe{};
-    var scheduler = try @import("ui").WindowIo.init(testing.allocator, io);
+    var scheduler = try @import("ui").WorkerIo.init(testing.allocator, io, .{});
     defer scheduler.deinit();
-    var window = WindowQueue{ .io = scheduler.io(), .scheduler = &scheduler };
+    var window = WindowQueue.initWithWorkerIo(&scheduler);
     const cli = try Git.init(testing.allocator, .{ .io = io });
     defer cli.deinit();
     var model = Model.init(testing.allocator);

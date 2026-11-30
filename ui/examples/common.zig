@@ -148,7 +148,7 @@ pub const Example = struct {
     /// host flush it with the runtime.
     shutdown: ?*const fn (context: ?*anyopaque) void = null,
     /// Supplies the host `Io` before the first build. Scenes use it for
-    /// `Node.setSrc`: the runner passes its window-owned `ui.WindowIo` so
+    /// `Node.setSrc`: the runner passes its `ui.WorkerIo` so
     /// network loads run asynchronously; the gallery passes its blocking Io.
     provide_io: ?*const fn (context: ?*anyopaque, io: Io) void = null,
 };
@@ -242,9 +242,9 @@ pub fn drainResizeWatcher(fd: std.posix.fd_t) void {
     }
 }
 
-/// A per-runner self-pipe. `ui.WindowIo` calls `notify` from a worker thread
-/// when a fiber becomes runnable; the event loop drains the pipe and dispatches
-/// the ready fiber, the same wake path the workbench uses.
+/// A per-runner self-pipe. `ui.WorkerIo` calls `notify` from a backing worker
+/// thread when a fiber becomes runnable; the event loop drains the pipe and
+/// dispatches the ready fiber, the same wake path the workbench uses.
 pub const WakePipe = struct {
     read_fd: std.posix.fd_t,
     write_fd: std.posix.fd_t,
@@ -277,14 +277,9 @@ pub const WakePipe = struct {
 /// runs the static presenter (wait for `q`). The scene is rebuilt when the
 /// terminal resizes.
 pub fn runStatic(allocator: std.mem.Allocator, io: std.Io, example: Example) !void {
-    var runner = try Runner.init(allocator, io, example);
+    var runner: Runner = undefined;
+    try runner.initInPlace(allocator, io, example);
     defer runner.deinit();
-    runner.attachWindowIo();
-    runner.attachImages();
-    runner.provideIo();
-    // Build after the runner reached its final address: nodes keep a
-    // `*Document` back-pointer, so building inside `init` would leave them
-    // pointing at the returned stack copy.
     try runner.rebuildScene();
     try runner.runStatic(io);
 }
@@ -292,12 +287,9 @@ pub fn runStatic(allocator: std.mem.Allocator, io: std.Io, example: Example) !vo
 /// Same setup, but runs the interactive loop (keys, mouse, hover). The scene is
 /// rebuilt when the terminal resizes, with the pointer gesture state reset.
 pub fn runInteractive(allocator: std.mem.Allocator, io: std.Io, example: Example) !void {
-    var runner = try Runner.init(allocator, io, example);
+    var runner: Runner = undefined;
+    try runner.initInPlace(allocator, io, example);
     defer runner.deinit();
-    runner.attachWindowIo();
-    runner.attachImages();
-    runner.provideIo();
-    // See `runStatic`: build only once the runner is at its final address.
     try runner.rebuildScene();
     try runner.runInteractive(io);
 }
@@ -307,41 +299,41 @@ const Runner = struct {
     io: std.Io,
     example: Example,
     surface: ui.Surface,
-    window_io: ui.WindowIo,
+    worker_io: ui.WorkerIo,
     wake: WakePipe,
 
-    fn init(allocator: std.mem.Allocator, io: Io, example: Example) !Runner {
-        var window_io = try ui.WindowIo.init(allocator, io);
-        errdefer window_io.deinit();
-        var wake = try WakePipe.init();
-        errdefer wake.deinit(io);
-        var surface = try fullscreenSurface(allocator);
-        errdefer surface.deinit();
-        return .{
+    fn initInPlace(self: *Runner, allocator: std.mem.Allocator, io: Io, example: Example) !void {
+        self.* = .{
             .allocator = allocator,
             .io = io,
             .example = example,
-            .surface = surface,
-            .window_io = window_io,
-            .wake = wake,
+            .surface = undefined,
+            .worker_io = undefined,
+            .wake = undefined,
         };
+        self.wake = try WakePipe.init();
+        errdefer self.wake.deinit(io);
+        try self.worker_io.initInPlace(allocator, io, .{
+            .wake = .{ .context = &self.wake, .notify = WakePipe.notify },
+        });
+        errdefer self.worker_io.deinit();
+        self.surface = try fullscreenSurface(allocator);
+        errdefer self.surface.deinit();
+        self.attachImages();
+        self.provideIo();
     }
 
     fn deinit(self: *Runner) void {
         // The surface store cancels in-flight image loads, which needs the
-        // window scheduler alive.
+        // worker scheduler alive. `WorkerIo.deinit` clears the wake callback
+        // before `self.wake.deinit` closes the pipe.
         self.surface.deinit();
-        self.window_io.setWake(null);
-        self.window_io.deinit();
+        self.worker_io.deinit();
         self.wake.deinit(self.io);
     }
 
-    fn attachWindowIo(self: *Runner) void {
-        self.window_io.setWake(.{ .context = &self.wake, .notify = WakePipe.notify });
-    }
-
     fn provideIo(self: *Runner) void {
-        if (self.example.provide_io) |provide| provide(self.example.context, self.window_io.io());
+        if (self.example.provide_io) |provide| provide(self.example.context, self.worker_io.io());
     }
 
     /// Points the surface image store at the scene's runtime so `Node.setSrc`
@@ -351,10 +343,10 @@ const Runner = struct {
         if (self.example.images) |images| self.surface.setImageRuntime(images);
     }
 
-    /// Runs every window-thread fiber that is ready after a wake. A completed
+    /// Runs every owner-thread fiber that is ready after a wake. A completed
     /// image load invalidates the box tree; the caller rebuilds and repaints.
     fn dispatchWindow(self: *Runner) void {
-        while (self.window_io.dispatch()) {}
+        while (self.worker_io.dispatch()) {}
     }
 
     /// Renders the scene and, when the example has one, its native overlay.

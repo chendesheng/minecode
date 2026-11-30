@@ -61,7 +61,7 @@ pub const MarkdownPreview = struct {
     /// Sizes of the images the surface's image store has resolved. The row
     /// projection reserves rows for these; unresolved sources keep alt text.
     image_specs: std.array_list.Managed(preview_doc.ImageSpec),
-    /// The window queue and its WindowIo. `Node.setSrc` loads images on the
+    /// The window queue and its WorkerIo. `Node.setSrc` loads images on the
     /// window thread and the store's completion rebuilds the row projection.
     window: ?*dispatch.Queue = null,
     image_changed: bool = false,
@@ -161,7 +161,7 @@ pub const MarkdownPreview = struct {
         }
     }
 
-    /// The window-owned Io (`ui.WindowIo`). Image sources load as fibers on the
+    /// The window-owned Io (`ui.WorkerIo`). Image sources load as fibers on the
     /// window thread; previews without a window (unit tests) keep alt text.
     fn imageIo(self: *const MarkdownPreview) ?Io {
         const window = self.window orelse return null;
@@ -929,10 +929,9 @@ test "markdownPreview: image sources load through the surface store" {
     const image_path = try std.fs.path.resolve(allocator, &.{ base, "image.png" });
     defer allocator.free(image_path);
 
-    var io_state = try ui.WindowIo.init(allocator, io);
+    var io_state = try ui.WorkerIo.init(allocator, io, .{});
     defer io_state.deinit();
-    const window_io = io_state.io();
-    var window = dispatch.Queue{ .io = window_io, .scheduler = &io_state };
+    var window = dispatch.Queue.initWithWorkerIo(&io_state);
 
     var runtime = ui.image.Runtime.init(allocator);
     defer runtime.deinit();
@@ -947,7 +946,7 @@ test "markdownPreview: image sources load through the surface store" {
     const preview = try MarkdownPreview.init(allocator, editor, &window);
     defer preview.deinit();
     preview.setImageRuntime(&runtime);
-    preview.setAsyncIo(window_io);
+    preview.setAsyncIo(window.io);
     try preview.resize(40, 10);
     try preview.open(null);
 

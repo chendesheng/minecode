@@ -1,7 +1,7 @@
 //! Terminal images as a replaced `img` element.
 //!
 //! The block image is downloaded from the internet by the ui image store:
-//! `Node.setSrc(url, io)` runs the fetch and decode as a `ui.WindowIo` fiber
+//! `Node.setSrc(url, io)` runs the fetch and decode as a `ui.WorkerIo` fiber
 //! while the element paints its `alt` text, then the terminal substitutes the
 //! picture. One `img` is inline in a text line to show the atomic inline
 //! baseline, and one has no image data so it paints its `alt` text — the

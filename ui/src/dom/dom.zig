@@ -718,7 +718,7 @@ pub const Node = struct {
     /// Loads an `img` element's source the way a browser does: the document's
     /// image store resolves `src` against the base path, reads or fetches it
     /// with `io`, decodes it, and the element paints it once ready. `io` is the
-    /// window-owned `ui.WindowIo` for asynchronous loads; a plain `std.Io`
+    /// owner-thread `ui.WorkerIo` for asynchronous loads; a plain `std.Io`
     /// performs the load inline. Unsupported or failed sources keep the `alt`
     /// text.
     pub fn setSrc(self: *Node, src: []const u8, io: std.Io) !void {

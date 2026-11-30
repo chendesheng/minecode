@@ -183,7 +183,7 @@ contribution points, TUI wiring) to Zig.**
 6. **The editor loop stays on its owning thread.** A reader thread drains
    the local IPC stream into a frame queue and posts the window's readiness
    task. The normal dispatcher calls `pump()` for messages and host EOF;
-   a waiting WindowIo fiber resumes there. User-input requests stay pending
+   a waiting WorkerIo fiber resumes there. User-input requests stay pending
    until the TUI answers.
 
 7. **JSON is the type system.** Message arguments are `std.json.Value`;
@@ -1945,7 +1945,7 @@ Constraints:
 `jsonLanguageService/server/jsonService.zig`, `jsonSchemaRequestService.zig`,
 `jsonLanguageSettings.zig`, and `jsonLanguageClient.zig`). It is not run through
 the Node extension host or a separate child process: the in-process client
-starts lazily on a dedicated OS thread with a server-local `ui.WindowIo` on the
+starts lazily on a dedicated `ui.WorkerIo.Thread` with a server-local `ui.WorkerIo` on the
 first `json`, `jsonc` or `snippets` document, using native UTF-8 byte offsets
 and typed callbacks with no LSP/JSON-RPC framing.
 

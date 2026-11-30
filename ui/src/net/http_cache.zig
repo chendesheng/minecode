@@ -25,7 +25,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const WindowIo = @import("../runtime/window_io.zig").WindowIo;
+const WorkerIo = @import("../runtime/worker_io.zig").WorkerIo;
 
 pub const default_max_bytes: usize = 64 * 1024 * 1024;
 pub const default_max_entries: usize = 256;
@@ -1128,7 +1128,7 @@ fn hasHeader(headers: []const Header, name: []const u8) bool {
 }
 
 fn callFetch(impl: Fetch, caller: Allocator, io: Io, request: Request) !Response {
-    return WindowIo.workerCall(io, fetchOnWorker, .{ impl, caller, WindowIo.backingIo(io), request });
+    return WorkerIo.workerCall(io, fetchOnWorker, .{ impl, caller, WorkerIo.backingIo(io), request });
 }
 
 fn fetchOnWorker(impl: Fetch, caller: Allocator, io: Io, request: Request) anyerror!Response {

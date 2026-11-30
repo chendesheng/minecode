@@ -36,7 +36,7 @@ pub const MainThreadSaveParticipant = struct {
             .{ .json = try std_uri.jsonComponents(a, model.uri()) },
             .{ .json = .{ .integer = 1 } }, // SaveReason.EXPLICIT
         };
-        const reply = if (@import("ui").WindowIo.inFiber(executor))
+        const reply = if (@import("ui").WorkerIo.inFiber(executor))
             try self.host.requestAwait(self.window, a, identifier, "$participateInSave", &args, null, 1750)
         else
             try self.host.requestSync(a, identifier, "$participateInSave", &args, null, 1750);

@@ -13,7 +13,7 @@ This directory contains the native in-process Zig port of VS Code's JSON languag
 2. **UTF-8 everywhere:** All offsets, lengths, and character columns are 0-based UTF-8 byte counts (editor 1-based columns convert with `+1` at the boundary). Unpaired surrogate escapes (`\uD800`..`\uDFFF`) decode to `U+FFFD` (`0xEF 0xBF 0xBD`). Invalid raw UTF-8 produces a syntax/schema diagnostic rather than panicking.
 3. **No document file reads:** `JsonService` operates exclusively on editor-handed owned UTF-8 buffers and incremental UTF-8 deltas. Only referenced `$schema` / `json.schemas` resources are loaded through the injected `SchemaRequestService`.
 4. **Trust-gated schema fetching:** HTTP(S) schema requests are gated on `json.schemaDownload.enable`, workspace trust, and `json.schemaDownload.trustedDomains` (with upstream defaults). `http.proxy` and `http.proxyAuthorization` are forwarded; `http.proxyStrictSSL` is unsupported by `RequestService`. Unsaved open schema documents are not intercepted for `file:` schema reads.
-5. **Runtime model:** Runs on one lazily-started server OS thread owning a server-local `WindowIo` backed by the workbench's shared `worker_io`. Blocking schema I/O uses `WindowIo.workerCall`.
+5. **Runtime model:** Runs on one lazily-started `WorkerIo.Thread` owning a server-local `WorkerIo` backed by the workbench's shared `worker_io`. Blocking schema I/O uses `WorkerIo.workerCall`.
 
 ## Source Map
 
@@ -38,7 +38,7 @@ This directory contains the native in-process Zig port of VS Code's JSON languag
 | `server/jsonService.zig` | `vscode/extensions/json-language-features/server/src/jsonServer.ts` |
 | `server/languageModelCache.zig` | `vscode/extensions/json-language-features/server/src/languageModelCache.ts` |
 | `../jsonSchemaRequestService.zig` | `vscode/extensions/json-language-features/client/src/jsonClient.ts` (schema I/O + trust) |
-| `../jsonLanguageClient.zig` | In-process worker client (`WindowIo` server thread + typed queues) |
+| `../jsonLanguageClient.zig` | In-process worker client (`WorkerIo.Thread` server thread + typed queues) |
 
 ## Licenses
 

@@ -1,4 +1,4 @@
-// Terminal adaptation: stackful, thread-affine contexts for WindowIo. On POSIX
+// Terminal adaptation: stackful, thread-affine contexts for WorkerIo. On POSIX
 // use Zig's standard fiber context switch and a guarded stack; on Windows use
 // native fibers, which also maintain the thread's stack bounds.
 const std = @import("std");
@@ -22,8 +22,8 @@ extern "kernel32" fn DeleteFiber(*anyopaque) callconv(.winapi) void;
 pub const Context = if (windows) *anyopaque else std.Io.fiber.Context;
 
 pub fn initRoot() !Context {
-    // Windows converts only around a dispatch, not for the entire window
-    // lifetime. Multiple windows can therefore share a native thread.
+    // Windows converts only around a dispatch, not for the entire owner
+    // lifetime. Multiple runtimes can therefore share a native thread.
     if (windows) return undefined;
     return std.mem.zeroes(Context);
 }
@@ -36,13 +36,13 @@ pub fn enterRoot(context: *Context) bool {
         context.* = std.os.windows.teb().NtTib.DUMMYUNIONNAME.FiberData;
         return false;
     }
-    context.* = ConvertThreadToFiberEx(null, fiber_flag_float_switch) orelse @panic("Could not convert the window thread to a fiber");
+    context.* = ConvertThreadToFiberEx(null, fiber_flag_float_switch) orelse @panic("Could not convert the owner thread to a fiber");
     return true;
 }
 
 pub fn leaveRoot(owns_conversion: bool) void {
     if (windows and owns_conversion) {
-        if (ConvertFiberToThread() == .FALSE) @panic("Could not convert the window fiber back to a thread");
+        if (ConvertFiberToThread() == .FALSE) @panic("Could not convert the owner fiber back to a thread");
     }
 }
 
@@ -84,7 +84,7 @@ pub const Fiber = struct {
         self.context = switch (builtin.cpu.arch) {
             .aarch64, .riscv64 => .{ .sp = top, .fp = @intFromPtr(self), .pc = @intFromPtr(&posixEntry) },
             .x86_64 => .{ .rsp = top - 8, .rbp = @intFromPtr(self), .rip = @intFromPtr(&posixEntry) },
-            else => @compileError("WindowIo fiber architecture is not implemented"),
+            else => @compileError("WorkerIo fiber architecture is not implemented"),
         };
     }
 

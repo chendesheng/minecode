@@ -463,9 +463,9 @@ test "ConfigurationService: queued window updates preserve order and publish aft
     const io = std.testing.io;
     const Window = @import("../../../../../base/common/windowDispatch.zig");
     const configuration = @import("../../../../../platform/configuration/common/configuration.zig");
-    var scheduler = try @import("ui").WindowIo.init(a, io);
+    var scheduler = try @import("ui").WorkerIo.init(a, io, .{});
     defer scheduler.deinit();
-    var window = Window.Queue{ .io = scheduler.io(), .scheduler = &scheduler };
+    var window = Window.Queue.initWithWorkerIo(&scheduler);
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try writeFile(&tmp, io, "settings.json", "{}");

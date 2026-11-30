@@ -51,9 +51,9 @@ test "Run Task activates its type, requests contributed tasks and runs the selec
         }
     };
     const allocator = std.testing.allocator;
-    var runtime = try @import("ui").WindowIo.init(allocator, std.testing.io);
+    var runtime = try @import("ui").WorkerIo.init(allocator, std.testing.io, .{});
     defer runtime.deinit();
-    var window: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = runtime.io(), .scheduler = &runtime };
+    var window = @import("../../../../../base/common/windowDispatch.zig").Queue.initWithWorkerIo(&runtime);
     for ([_]bool{ false, true }) |deferred| {
         var host: Host = .{ .serial = if (deferred) window.io else null, .owner_thread = std.Thread.getCurrentId() };
         var commands = CommandRegistry.init(allocator);
