@@ -45,11 +45,9 @@ pub const WordOperations = struct {
 
     fn doFindPreviousWordOnLine(lineContent: []const u8, wordSeparators: *const WordCharacterClassifier, position: Position) ?IFindWordResult {
         var word_type: WordType = .None;
-        var ch_index: isize = @as(isize, @intCast(position.column)) - 2;
-
-        while (ch_index >= 0) : (ch_index -= 1) {
-            const index: usize = @intCast(ch_index);
-            if (index >= lineContent.len) continue;
+        var index = @min(position.column -| 1, lineContent.len);
+        while (index > 0) {
+            index -= 1;
             const ch_class = wordSeparators.get(lineContent[index]);
 
             if (ch_class == .Regular) {

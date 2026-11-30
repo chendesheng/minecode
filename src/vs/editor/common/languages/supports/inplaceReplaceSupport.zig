@@ -96,14 +96,8 @@ pub const BasicInplaceReplace = struct {
         for (value_set, 0..) |candidate, index| {
             if (std.mem.eql(u8, candidate, value)) {
                 const len = value_set.len;
-                var next_index: isize = @intCast(index);
-                next_index += if (up) 1 else -1;
-                if (next_index < 0) {
-                    next_index = @intCast(len - 1);
-                } else {
-                    next_index = @mod(next_index, @as(isize, @intCast(len)));
-                }
-                return try allocator.dupe(u8, value_set[@intCast(next_index)]);
+                const next_index = if (up) (index + 1) % len else if (index == 0) len - 1 else index - 1;
+                return try allocator.dupe(u8, value_set[next_index]);
             }
         }
         return null;

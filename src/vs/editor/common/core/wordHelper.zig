@@ -82,16 +82,14 @@ pub fn getWordAtTextWithConfig(io: std.Io, column: usize, wordDefinition: ?RegEx
     if (pos > text.len) return null;
 
     const t1 = timeCompat.milliTimestamp(io);
-    var prev_regex_index: isize = -1;
+    var previous_start: usize = 0;
     var match: ?Match = null;
     var i: usize = 1;
     while (true) : (i += 1) {
         if (timeCompat.milliTimestamp(io) - t1 >= config.timeBudget) break;
 
-        const window_offset = @min(config.windowSize *| i, @as(usize, @intCast(std.math.maxInt(isize))));
-        const regex_index = @as(isize, @intCast(pos)) - @as(isize, @intCast(window_offset));
-        const start: usize = @intCast(@max(0, regex_index));
-        const this_match = findRegexMatchEnclosingPosition(regex, text, @intCast(pos), prev_regex_index, start);
+        const start = pos -| (config.windowSize *| i);
+        const this_match = findRegexMatchEnclosingPosition(regex, text, pos, previous_start, start);
 
         if (this_match == null and match != null) {
             // Stop: we already have a match from a previous window.
@@ -99,8 +97,8 @@ pub fn getWordAtTextWithConfig(io: std.Io, column: usize, wordDefinition: ?RegEx
         }
         match = this_match;
 
-        if (regex_index <= 0) break;
-        prev_regex_index = regex_index;
+        if (start == 0) break;
+        previous_start = start;
     }
 
     if (match) |found| {
@@ -118,16 +116,16 @@ const Match = struct {
     len: usize,
 };
 
-fn findRegexMatchEnclosingPosition(regex: RegExp, text: []const u8, pos: isize, stop_pos: isize, start: usize) ?Match {
+fn findRegexMatchEnclosingPosition(regex: RegExp, text: []const u8, pos: usize, stop_pos: usize, start: usize) ?Match {
     var iterator = regex.searchIterator(text, start);
     while (iterator.next()) |result| {
         defer result.deinit();
         const index = result.index();
         const len = result.length();
         const end = index + len;
-        if (@as(isize, @intCast(index)) <= pos and @as(isize, @intCast(end)) >= pos) {
+        if (index <= pos and end >= pos) {
             return .{ .index = index, .len = len };
-        } else if (stop_pos > 0 and @as(isize, @intCast(index)) > stop_pos) {
+        } else if (stop_pos > 0 and index > stop_pos) {
             return null;
         }
     }
