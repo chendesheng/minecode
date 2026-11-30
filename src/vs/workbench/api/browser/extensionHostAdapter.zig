@@ -7872,7 +7872,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 fn settle(host: *Extensions, controller: *HoverController) !void {
                     const limit = time_compat.milliTimestamp(std.testing.io) + 10_000;
                     while (time_compat.milliTimestamp(std.testing.io) < limit) {
-                        _ = host.pump();
+                        // Both the native JSON provider and extension RPC deliver replies on this queue.
+                        _ = host.services.window.dispatch(time_compat.milliTimestamp(std.testing.io));
                         if (controller.wrapper.operation.isIdle()) return;
                         time_compat.sleepMillis(std.testing.io, 5);
                     }
