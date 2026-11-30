@@ -182,7 +182,15 @@ const Command = union(enum) {
     pub fn deinit(self: *Command, allocator: Allocator) void {
         _ = allocator;
         switch (self.*) {
-            .begin_session => |*value| value.session.deinitSelf(),
+            .begin_session => |*value| {
+                // `Transfer(*Session).deinitSelf()` cannot see through the
+                // pointer type; free the session explicitly when the command
+                // is dropped before the worker consumes it.
+                if (value.session.value) |session| {
+                    session.deinit();
+                    value.session.value = null;
+                }
+            },
             .filter => |*value| value.filter.release(),
             .end_session => {},
         }
@@ -199,10 +207,18 @@ const SearchEvent = union(enum) {
     },
 
     pub fn deinit(self: *SearchEvent, allocator: Allocator) void {
-        _ = allocator;
         switch (self.*) {
             .listing_ready => {},
-            .result => |*value| value.result.deinitSelf(),
+            .result => |*value| {
+                // The transfer holds a pointer to a heap Result; free both the
+                // result contents and its allocation when the event is
+                // discarded unread.
+                if (value.result.value) |result| {
+                    result.deinit();
+                    allocator.destroy(result);
+                    value.result.value = null;
+                }
+            },
         }
         self.* = undefined;
     }

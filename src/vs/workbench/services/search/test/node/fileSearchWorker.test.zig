@@ -271,3 +271,18 @@ test "FileSearchWorker: materializes only the top MAX_RESULTS records" {
     defer result.deinit();
     try std.testing.expectEqual(worker_mod.MAX_RESULTS, result.matches.len);
 }
+
+test "FileSearchWorker: dropping queued sessions and results is leak-free" {
+    const allocator = std.testing.allocator;
+    const worker = try FileSearchWorker.init(allocator, .{
+        .rg_path = "definitely-not-a-real-ripgrep-binary",
+    });
+    defer worker.deinit();
+
+    // Queue more sessions than the channel ring holds so teardown has to
+    // destroy unread transferable commands (and their sessions) itself.
+    for (0..96) |_| {
+        try worker.beginSession(&.{}, &.{}, .{});
+    }
+    try worker.request("file");
+}
