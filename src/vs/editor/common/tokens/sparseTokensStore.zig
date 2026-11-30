@@ -229,7 +229,8 @@ pub const SparseTokensStore = struct {
             if (pieces[mid].getEndLineNumber() < lineNumber) {
                 low = mid + 1;
             } else if (pieces[mid].getStartLineNumber() > lineNumber) {
-                high = mid - 1;
+                // Upstream can use -1 to end the search. Zero ends it for usize.
+                high = mid -| 1;
             } else {
                 while (mid > low and pieces[mid - 1].getStartLineNumber() <= lineNumber and lineNumber <= pieces[mid - 1].getEndLineNumber()) {
                     mid -= 1;

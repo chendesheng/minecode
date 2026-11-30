@@ -308,7 +308,7 @@ pub const SparseMultilineTokensStorage = struct {
             if (midDeltaLine < deltaLine) {
                 low = mid + 1;
             } else if (midDeltaLine > deltaLine) {
-                high = mid - 1;
+                high = mid -| 1;
             } else {
                 var min = mid;
                 while (min > low and self._getDeltaLine(min - 1) == deltaLine) {

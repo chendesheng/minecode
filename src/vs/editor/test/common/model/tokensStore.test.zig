@@ -175,6 +175,27 @@ test "tokensStore: deleting a newline 2" {
     });
 }
 
+test "tokensStore: render lines before, within and between sparse semantic token pieces" {
+    const allocator = std.testing.allocator;
+    var ctx = try TestModel.init(allocator, "top\nleading\none two\ngap\nlast\nend", "plaintext");
+    defer ctx.deinit();
+
+    var pieces = [_]SparseMultilineTokens{
+        try createSparseTokens(allocator, 2, &.{ 1, 0, 3, metadata(), 1, 4, 7, metadata() }),
+        try createSparseTokens(allocator, 5, &.{ 0, 0, 4, metadata() }),
+    };
+    try ctx.model.setSemanticTokens(&pieces, true);
+
+    var rendered = try extractState(allocator, ctx.model);
+    defer {
+        for (rendered.items) |*line| line.deinit();
+        rendered.deinit();
+    }
+    const expected = [_][]const u8{ "top", "leading", "|one| |two|", "gap", "|last|", "end" };
+    try std.testing.expectEqual(expected.len, rendered.items.len);
+    for (expected, rendered.items) |want, got| try std.testing.expectEqualStrings(want, got.items);
+}
+
 test "tokensStore: partial tokens 1" {
     const allocator = std.testing.allocator;
     var codec = try @import("../../../common/languages.zig").LanguageIdCodec.init(allocator);
