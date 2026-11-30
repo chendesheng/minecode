@@ -66,7 +66,12 @@ jobs:
 
       - name: Check workbench boundaries
         shell: pwsh
-        run: zig build check-workbench
+        run: |
+          zig build check-workbench 2>&1 | Tee-Object -FilePath check-workbench.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content -Path check-workbench.log -Tail 20 | ForEach-Object { "::error::$_" }
+            exit 1
+          }
       - name: Build
         shell: pwsh
         run: zig build
