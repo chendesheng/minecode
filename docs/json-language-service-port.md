@@ -8,22 +8,29 @@
 - **No `std.json` for the core.** `std.json` is strict RFC 8259: no comments, trailing commas, fault-tolerant recovery, source spans, JSONC formatting or schema-node metadata. It stays limited to existing strict-JSON configuration inputs. The document/schema parser is a port of `jsonc-parser`.
 - **No document file reads.** The service receives document text from the editor. It never opens the document URI. Only schema resources referenced by configuration/`$schema` are read from file/HTTP through an injected request service, and they are cached/invalidated.
 - **Non-blocking command queue.** Open/change/close/configure are FIFO commands enqueued without waiting for the worker. Queries return through the async result queue and window dispatcher; production editor calls never block the terminal thread on the worker.
-- **Lazy activation.** Start the in-process client on the first participating document (`json`, `jsonc`, `snippets`), or on the preview file, not at application startup. No worker thread, HTTP cache or schema state is paid for when JSON is never opened.
+- **Lazy activation.** Start the in-process client on the first participating document (`json`, `jsonc`, `snippets`), or on the preview file, not at application startup. No server OS thread, HTTP cache or schema state is paid for when JSON is never opened.
 - **Injected schema I/O.** `jsonLanguageService` is I/O-agnostic. A client/host-provided `SchemaRequestService` implements file and HTTP loading, including download/trust gating and proxy settings.
 
 ## Goal
 
-Replace the Node `jsonServer.mjs` and the child-process/LSP transport with a native Zig JSON language service linked into the editor binary. The service runs on an owned worker, exposes typed synchronous/asynchronous APIs, and preserves upstream feature behavior without the server process.
+Replace the Node `jsonServer.mjs` and the child-process/LSP transport with a native Zig JSON language service linked into the editor binary. The service runs on one server OS thread with a server-local `WindowIo`, exposes typed direct/asynchronous APIs, and preserves upstream feature behavior without the server process.
 
 ## Runtime and scheduling model
 
-- `Client` owns one dedicated `std.Thread` worker. The worker runs a FIFO command/result loop guarded by `std.Io.Mutex` and `std.Io.Condition.waitTimeout`; it is not a `std.Io.Threaded` thread-pool worker and does not poll editor state.
-- The client receives an explicit `std.Io` (the application/window Io or `std.testing.io` for tests) and uses it for file/HTTP I/O, timers, cancellation and condition waits. No global or singleton Io is introduced.
-- `openDocument`, `changeDocument`, `replaceDocument`, `closeDocument` and `configure` enqueue and return without waiting. FIFO ordering guarantees that a later diagnostics/completion/hover/symbol request observes earlier document edits. Ownership of a full-text buffer transfers with the command.
-- Queries use request ids: the worker posts typed results to a client result queue; `dispatchResponses` invokes callbacks on the terminal thread. Late results after cancellation/disposal are dropped.
+The server reuses the workbench's existing backing `Io.Threaded` (`worker_io`, already configured with `.async_limit = .unlimited`); it does not create another thread pool per JSON server. The one new OS thread is the server thread, which owns a server-local `WindowIo`.
+
+- On the server thread, create `server_window_io = try WindowIo.init(allocator, worker_io)` at a stable address and keep it there until the thread exits. All server fibers run on `server_io = server_window_io.io()`.
+- The main thread must never schedule on `server_io`: `WindowIo` enforces owner-thread affinity and `server_io.async(...)`/`concurrent(...)` would assert. Main-thread communication is a mutex-guarded typed inbox plus a manual-reset `Io.Event`.
+- Main enqueues commands/requests under the inbox mutex and calls `event.set(worker_io)`. The inbox mutex uses the backing `worker_io` on both sides and is held only for queue operations. Main never touches `server_io` or server state.
+- On the server thread, a pump fiber awaits the event with `server_io`, drains the inbox under the mutex, resets the event while still holding the mutex (so a concurrent enqueue cannot lose its wake), applies document/configuration/cancellation notifications immediately, and spawns tracked fibers for asynchronous requests and debounced validation.
+- Queries use request ids. Request fibers post typed results to the client result queue; the client invokes callbacks on the terminal thread through the window dispatcher. Late results after cancellation/disposal are dropped.
+- Fibers are cooperatively scheduled on the one server thread. Shared service state is only touched on that thread, and suspension happens only at explicit Io/`workerCall` points, matching upstream's single-threaded JavaScript event loop. Document/configuration changes are applied by the pump before subsequent queued requests; version checks discard stale results.
+- Document buffers are immutable once published. The pump installs a new immutable document version for each edit and a new schema/config generation for configuration changes; a request fiber retains the version it started with, and old versions are retired when their last request finishes. This prevents a suspended request from observing a freed/mutated document buffer.
+- Wrap complete blocking operations in one `WindowIo.workerCall(server_io, fn, .{ ..., WindowIo.backingIo(server_io) })`: a full HTTP fetch (DNS, TLS, body read/decompression) or a directory/file walk. Do not hop threads for each read/write syscall; the calling server fiber suspends cleanly and cancellation propagates.
+- Document changes schedule the upstream 500 ms validation debounce as a tracked server fiber/deadline, caching diagnostics for the document version. The existing pull diagnostics path may reuse that cache; no LSP push protocol is introduced.
 - Production call sites do not block an OS thread. Providers use the existing deferred `request*` path. The formatting command and other fiber-callable queries await a `WindowIo` event while the window dispatcher remains live, preserving the current `formattingWithToken` fiber behavior. A blocking await exists only in tests or a non-window harness.
-- `deinit` signals shutdown, cancels pending requests and in-flight schema futures, then joins the worker. Schema fetches have a bounded deadline so shutdown cannot wait forever on a stalled network call.
-- Cache cleanup uses the worker loop's timed wait, not a UI or host-loop scan.
+- Shutdown is ordered: main enqueues a shutdown command and signals the event; the pump cancels request/validation fibers and in-flight `workerCall` futures, then returns. The server-thread root coordinator joins the pump and every tracked fiber, then calls `server_window_io.deinit()` from the root (never from inside a live fiber), signals completion, and exits. Main joins the OS thread afterwards. `WindowIo.deinit()` is never called from main.
+- Schema requests use a bounded deadline so shutdown cannot wait forever; cache cleanup uses a server-owned deadline, not a UI/host polling scan.
 
 ## Document handoff and editor snapshots
 
@@ -31,10 +38,10 @@ Replace the Node `jsonServer.mjs` and the child-process/LSP transport with a nat
 
 - **On open / full resync:** the editor calls `TextModel.getValue(.TextDefined, false)`, which returns a `String` that may be borrowed (single-piece file or empty text; `allocator == null`, `capacity == 0`) or owned (`allocator != null`).
   - Use `String.toArrayList(client_allocator)`: an owned `String` transfers its existing buffer and allocator without copying; a borrowed `String` is copied once into the client/worker allocator.
-  - Enqueue `openDocument(uri, languageId, version, ownedText)` and transfer ownership. The service adopts and later frees the buffer exactly once.
+  - Enqueue `openDocument(uri, languageId, version, ownedText)` and transfer ownership. The service publishes it as an immutable document version and later frees it when that version is retired and no request retains it.
   - If `getValue` fails with `error.OperationWouldExceedHeapMemoryLimits`, do not start JSON for that document; report the condition. Do not fall back to a non-shareable snapshot.
 - **On incremental change:** the editor sends `ModelContentChangedEvent.changes` directly. They are already ordered end-to-beginning, carry 1-based line/UTF-8 byte columns, `rangeOffset`/`rangeLength` and inserted text, and are safe to apply in sequence. The service applies them to its owned buffer and updates line starts. Only inserted text is copied.
-- **On close:** the service frees the document buffer and caches.
+- **On close:** the service retires the current version and its caches; live request fibers retain their own versions until they finish.
 - **On flush/EOL change, version mismatch or allocation failure:** enqueue a `replaceDocument` command with a newly materialized owned buffer. A failed incremental sync must not leave a stale document silently.
 - The editor model and the service document are never accessed by both threads at once.
 
@@ -69,7 +76,7 @@ The schema request service still loads schema documents referenced by `json.sche
   - `http:`/`https:`: gate on `json.schemaDownload.enable` (default true), workspace trust (`WorkspaceTrustManagementService`; currently always trusted in this tree), and `json.schemaDownload.trustedDomains` with the upstream defaults. Known schema associations may be trusted as upstream does. A disabled or untrusted request returns a schema-resolve diagnostic and makes no network call. Do not introduce an ungated fetcher.
   - HTTP uses `RequestService` with `json.schemaDownload.*`/`http.proxy` settings and the existing transport seam for tests. `http.proxyAuthorization` is supported by `RequestService`; `http.proxyStrictSSL` is deliberately unsupported there and is documented as a gap.
   - Only `file`/`http`/`https` are supported; other schemes produce a schema-resolve diagnostic.
-- Schema requests run as cancellable futures with a bounded deadline (initially 30 seconds) in the worker loop. Shutdown cancels them before joining. File reads are also performed on the worker using the explicit `Io`.
+- The schema provider is constructed on the server thread with `server_io`. File reads and complete HTTP fetches run through `WindowIo.workerCall(server_io, ...)` with `WindowIo.backingIo(server_io)`; do not perform individual read/write syscalls on the server fiber. Each request has a 30-second deadline, and shutdown cancels/joins in-flight worker calls before `WindowIo.deinit()`.
 - Cache invalidation is driven by configuration changes and watched schema files, not a polling scan.
 
 ## Settings and diagnostic behavior
@@ -222,16 +229,17 @@ Port and test validation, completion, hover, document symbols, colors/color pres
   - all commands enqueue without blocking; no `TextModelSnapshot` cross-thread use.
 - `JsonService` receives explicit options: snippet support, hierarchical symbols, formatter enable, result/folding/color/edit limits, keepLines and defaults. No capability handshake.
 - Rewrite `jsonLanguageClient.zig` as the in-process client:
-  - `Client.start(allocator, io)` creates the dedicated worker and the `JsonService`; no child process, reader thread or framing.
-  - FIFO command queue; typed result queue; window dispatcher (`attachWindow`, `dispatchResponses`); cancellation flags.
-  - File/HTTP schema provider on the worker via the injected `SchemaRequestService`; settings/trust/proxy updates.
-  - `deinit` cancels pending work and in-flight schema futures, then joins.
+  - `Client.start(allocator, worker_io)` starts one server OS thread. On that thread, `WindowIo.init(allocator, worker_io)` creates the server-local serializer; main keeps only shared inbox/event/result state and never schedules on `server_io`.
+  - Main-thread inbox plus `Io.Event`; server pump fiber awaits the event on `server_io`, applies notifications/cancellations, and spawns tracked request/validation fibers. A single event loop drains/reset ordering prevents lost wakeups.
+  - Typed result queue; window dispatcher (`attachWindow`, `dispatchResponses`); cancellable request fibers.
+  - File/HTTP schema provider on the server thread via the injected `SchemaRequestService`; full fetches/directory walks use `WindowIo.workerCall`, settings/trust/proxy updates.
+  - `deinit` enqueues shutdown; the server-thread root coordinator cancels/joins fibers and worker calls, calls `WindowIo.deinit()` after the pump/fibers are gone, then the main thread joins the OS thread.
 - Remove UTF-16 conversion from the JSON path:
   - incremental changes use `ModelContentChangedEvent.changes` (already end-to-beginning, 1-based line/UTF-8 byte columns, `rangeOffset`/`rangeLength`);
   - delete `MirrorTextModel`/`json_mirror`, `SymbolPositions`, `jsonColumnToEditorColumn` and `position_converter` from JSON editor, symbol, hover and formatting paths;
   - diagnostics, completion edits, hover ranges, symbols and formatting edits use columns directly.
 - Convert editor/TUI call sites from raw `std.json.Value` results to typed callbacks; keep TUI-facing value structs and conversions in the adapter.
-- Add service/client tests: document lifecycle, owned/borrowed handoff, non-blocking commands during a stalled schema fetch, document file never opened, diagnostics, each provider, schema trust/settings, refresh, limits, ordering, cancellation, dispatcher thread, fiber formatting await, Unicode ranges, disposal/leaks.
+- Add service/client tests: document lifecycle, owned/borrowed handoff, non-blocking commands during a stalled schema fetch, document change while a request fiber is suspended in schema I/O (old version stays valid, result stale-checked), document file never opened, diagnostics, each provider, schema trust/settings, refresh, limits, ordering, cancellation, dispatcher thread, fiber formatting await, Unicode ranges, disposal/leaks.
 
 ### Stage 7 — Workbench settings and refresh
 
@@ -242,7 +250,7 @@ Port and test validation, completion, hover, document symbols, colors/color pres
 ### Stage 8 — Activation, build, release, CI, docs
 
 - Replace the current path-based lazy Node activation with lazy in-process activation:
-  - the workbench starts `Client.start(allocator, io)` on the first `json`/`jsonc`/`snippets` document, keeping the existing `maybeStartJsonLanguageServer` activation point;
+  - the workbench starts `Client.start(allocator, worker_io)` on the first `json`/`jsonc`/`snippets` document, keeping the existing `maybeStartJsonLanguageServer` activation point but running initialization on the window-fiber/window-dispatcher path and awaiting a server-ready event (no terminal-thread block);
   - preview starts the in-process client on demand for its file;
   - remove `json_server_available`, `json_server_path`, `JsonServerStart`, `owned_json_client`, the `.mjs` availability check and the `Client.start(..., "node", ...)` preview path;
   - fix the editor's current json/jsonc-only attach to include `snippets` (comments allowed for jsonc/snippets);
@@ -255,14 +263,14 @@ Port and test validation, completion, hover, document symbols, colors/color pres
 
 ## Native API and data flow
 
-- `Client.start` changes from `(allocator, node_path, script)` to `(allocator, io)`; process helpers/fields are deleted.
+- `Client.start` changes from `(allocator, node_path, script)` to `(allocator, worker_io)`; process helpers/fields are deleted. `worker_io` is the existing workbench `Io.Threaded` (or `std.testing.io` in tests).
 - Document commands take an owned UTF-8 buffer on open/replace, deltas on change, and never wait; the service never reads the document URI.
 - Async request APIs become typed (`requestDiagnostics`, `requestDocumentSymbols`, completion/hover handlers); raw JSON `ResponseHandler` and `parse*` methods are removed or replaced by conversions.
 - `configure` takes native settings/schema values and enqueues without waiting.
 - No LSP wire, DTO compatibility, capability handshake, install artifact or JSON-path UTF-16 conversion.
 - Flow: editor (UTF-8 byte positions, owned text buffer/deltas) -> FIFO command/request queue -> worker `JsonService` -> language service -> typed result queue -> window dispatcher -> editor callback.
-- Ownership: worker thread/Io, injected schema request service, document buffers and schema caches are worker-owned. Full text transfers on open/replace; delta text is copied. Async results are client-owned until the callback; pending work is canceled before teardown. Client handler maps and window task state remain main-thread-owned. No global mutable state; the schema id counter and validateContent counter are service fields.
-- No polling: results are event/queue-driven; cache cleanup uses an owned deadline in the worker loop.
+- Ownership: the server thread owns `server_window_io`, the pump, request fibers, injected schema request service, document buffers and schema caches. Main owns the inbox/event/result queues, handler maps and window task state. Full text transfers on open/replace; delta text is copied. Async results are client-owned until the callback; pending work is canceled/joined before `WindowIo.deinit()` and the OS-thread join. No global mutable state; the schema id counter and validateContent counter are service fields.
+- No polling: results are event/queue-driven; debounce/cache cleanup use server-owned deadlines.
 
 ## Edge cases and failure modes
 
@@ -271,7 +279,7 @@ Port and test validation, completion, hover, document symbols, colors/color pres
 - BOM, CRLF, empty documents, comments/trailing commas in JSON vs JSONC vs snippets, duplicate keys, deep nesting.
 - Deleted/renamed backing file after open, unsaved/dirty content, untitled documents: service behavior depends only on handed text.
 - `getValue` borrowed vs owned `String`, empty `String`, model-allocator ownership, `OperationWouldExceedHeapMemoryLimits`; full resync after flush/EOL change or version mismatch.
-- Non-blocking commands behind a slow schema fetch; cancellation and bounded shutdown; no terminal-thread wait.
+- Non-blocking commands behind a slow schema fetch; document updates while request fibers are suspended; cancellation and bounded shutdown; no terminal-thread wait.
 - JS number semantics for integer checks, `multipleOf`, enum/deep equality, `-0` and large values; insertion-order properties.
 - `$schema`, folder associations, glob include/exclude, multiple/inline schemas, relative/circular/missing/unreadable/remote refs, draft-03 unsupported.
 - HTTP schema download disabled/untrusted/untrusted-domain, workspace trust, trusted-domain defaults, proxy forwarding, unsupported `proxyStrictSSL`; no ungated network request.
@@ -299,8 +307,9 @@ Port and test validation, completion, hover, document symbols, colors/color pres
 - Add schema-request tests: file URI mapping (Windows/UNC/percent), HTTP disabled/untrusted/untrusted-domain/allowed-domain, default trusted domains, proxy forwarding, cancellation/deadline and shutdown with an in-flight fetch.
 - Add `JsonService` tests for documents, configuration, diagnostics, model cache, each feature, completion textEdit/kind, `validateContent` isolation and schema refresh.
 - Add client/worker tests for FIFO ordering, async dispatch, cancellation, window-thread delivery, lazy activation, snippets selector, shutdown/leaks and no process dependency.
+- Add WindowIo server tests: main cannot schedule on `server_io`; inbox/event wake and reset has no lost wakeup; pump applies notifications/cancellations before spawned requests; request fibers are tracked; full HTTP/file work runs through `WindowIo.workerCall` on the backing Io; lazy `Client.start` does not block the terminal; shutdown cancels/joins before `WindowIo.deinit()`; the server-thread root owns deinit and main joins afterwards.
 - Add regex compatibility tests for JS anchors and ASCII character classes against the official suite.
-- Update editor/hover/workbench/client integration tests to `Client.start(allocator, io)`, typed callbacks, owned text handoff and UTF-8 positions; remove every `.mjs` skip and JSON-path UTF-16 conversion.
+- Update editor/hover/workbench/client integration tests to `Client.start(allocator, worker_io)`, typed callbacks, owned text handoff and UTF-8 positions; remove every `.mjs` skip and JSON-path UTF-16 conversion.
 - Register all new test files in `src/tests.zig`.
 - Verification includes a static check that `TextModelSnapshot` is not used in the JSON path; it is not a unit test.
 - Run the shared Linux/macOS/Windows matrix with no JSON-specific skips.
@@ -311,6 +320,7 @@ Port and test validation, completion, hover, document symbols, colors/color pres
 - [ ] The service never reads the edited JSON document from disk; deleted/renamed/unsaved documents still work.
 - [ ] Full text is handed once at open/resync using the correct borrowed/owned `String` rule; changes are applied as UTF-8 deltas; `TextModelSnapshot` is not shared across threads.
 - [ ] Open/change/close/configure and production queries never block the terminal thread; formatting uses the window-fiber await.
+- [ ] The JSON server reuses `worker_io`, runs a server-local `WindowIo` on its own OS thread, and main never schedules on `server_io`; shutdown cancels/joins fibers, then calls `WindowIo.deinit()` from the server-thread root before the OS-thread join.
 - [ ] JSON starts lazily on `json`/`jsonc`/`snippets` and works in a build with no `lib/minecode` and no Node.
 - [ ] Diagnostics (syntax + schema), completion (including textEdit ranges), hover, formatting, symbols, folding, selection, links, colors, code actions, sort and status behave as ported, with UTF-8 byte ranges matching editor columns.
 - [ ] Incremental UTF-8 sync, settings mapping, schema associations, download/trust gating, limits, refresh, cancellation and disposal behave as upstream.
@@ -331,7 +341,9 @@ Port and test validation, completion, hover, document symbols, colors/color pres
 - Transferred buffers keep their originating thread-safe allocator; tests use `std.testing.allocator`.
 - Schema HTTP requests are gated and cancellable with a bounded deadline. If a transport ignores cancellation, shutdown waits only to that deadline and reports the failure; no terminal-thread block occurs.
 - `http.proxyStrictSSL` and unsaved open-schema text are known gaps, documented rather than silently ignored.
-- A single owned worker serializes JSON operations. Slow schema fetches delay other JSON requests but never the terminal.
+- The server's `WindowIo` is owner-thread confined: it must be initialized, used, and deinitialized on the server thread, at a stable address, with all fibers joined first. Main-thread use of `server_io` would assert.
+- The server reuses the workbench's `worker_io`, so its lifetime must outlive the joined JSON server; lazy activation creates the server only on first use.
+- Slow schema fetches suspend their request fiber but not the server thread or terminal; CPU work runs on the server fiber.
 - Extension-contributed JSON language participants are not ported; only json/jsonc/snippets are wired.
 - Native typed calls replace LSP; protocol-only behavior is intentionally absent.
 - Local verification must respect the machine limits: check free disk and memory with platform-appropriate tools, avoid parallel heavy builds, and use CI for the full matrix.
