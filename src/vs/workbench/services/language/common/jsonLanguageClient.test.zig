@@ -412,3 +412,25 @@ test "jsonLanguageClient: bursty two-way traffic beyond ring capacity completes 
     }
     try std.testing.expectEqual(N, counter.done);
 }
+
+test "jsonLanguageClient: non-window-fiber request errors free their owned arguments once" {
+    const allocator = std.testing.allocator;
+    var runtime = try WorkerIo.init(allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    var queue = Window.Queue.initWithWorkerIo(&runtime);
+
+    const client = try Client.start(allocator, std.testing.io);
+    defer client.deinit();
+    client.attachWindow(&queue);
+    defer client.attachWindow(null);
+
+    const uri = "file:///non-fiber.json";
+    try client.didOpen(uri, "json", "{\"a\":1}");
+
+    // The client has a window, so synchronous requests from an OS thread are
+    // rejected. `requestBlocking` owns the postable arguments on that error
+    // path; the caller must free each allocation exactly once.
+    try std.testing.expectError(error.NotInWindowFiber, client.completion(uri, 1, 2));
+    const positions = [_]json_language.Position{json_language.Position.create(1, 1)};
+    try std.testing.expectError(error.NotInWindowFiber, client.selectionRanges(uri, &positions));
+}

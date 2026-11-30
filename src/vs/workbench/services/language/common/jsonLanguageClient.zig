@@ -768,9 +768,7 @@ pub const Client = struct {
     // --- Synchronous / fiber-awaitable typed request APIs ---
 
     pub fn pullDiagnostics(self: *Client, uri: []const u8) ![]Diagnostic {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .diagnostics = uri_copy }, .None);
+        var payload = try self.requestBlocking(.{ .diagnostics = try self.allocator.dupe(u8, uri) }, .None);
         switch (payload) {
             .diagnostics => |list| return list,
             else => {
@@ -781,9 +779,7 @@ pub const Client = struct {
     }
 
     pub fn completion(self: *Client, uri: []const u8, line: u32, character: u32) !CompletionList {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .completion = .{ .uri = uri_copy, .pos = Position.create(line, character) } }, .None);
+        var payload = try self.requestBlocking(.{ .completion = .{ .uri = try self.allocator.dupe(u8, uri), .pos = Position.create(line, character) } }, .None);
         switch (payload) {
             .completion => |cl| return cl,
             else => {
@@ -794,9 +790,7 @@ pub const Client = struct {
     }
 
     pub fn hover(self: *Client, uri: []const u8, line: u32, character: u32) !?Hover {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .hover = .{ .uri = uri_copy, .pos = Position.create(line, character) } }, .None);
+        var payload = try self.requestBlocking(.{ .hover = .{ .uri = try self.allocator.dupe(u8, uri), .pos = Position.create(line, character) } }, .None);
         switch (payload) {
             .hover => |h| return h,
             else => {
@@ -807,9 +801,7 @@ pub const Client = struct {
     }
 
     pub fn documentSymbols(self: *Client, uri: []const u8) ![]DocumentSymbol {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .document_symbols = uri_copy }, .None);
+        var payload = try self.requestBlocking(.{ .document_symbols = try self.allocator.dupe(u8, uri) }, .None);
         switch (payload) {
             .document_symbols => |list| return list,
             else => {
@@ -820,9 +812,7 @@ pub const Client = struct {
     }
 
     pub fn documentSymbolsFlat(self: *Client, uri: []const u8) ![]SymbolInformation {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .document_symbols_flat = uri_copy }, .None);
+        var payload = try self.requestBlocking(.{ .document_symbols_flat = try self.allocator.dupe(u8, uri) }, .None);
         switch (payload) {
             .document_symbols_flat => |list| return list,
             else => {
@@ -837,10 +827,8 @@ pub const Client = struct {
     }
 
     pub fn formattingWithToken(self: *Client, uri: []const u8, tab_size: u32, insert_spaces: bool, token: Cancellation.CancellationToken) ![]TextEdit {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
         var payload = try self.requestBlocking(.{ .formatting = .{
-            .uri = uri_copy,
+            .uri = try self.allocator.dupe(u8, uri),
             .range = null,
             .options = .{ .tab_size = tab_size, .insert_spaces = insert_spaces },
         } }, token);
@@ -854,9 +842,11 @@ pub const Client = struct {
     }
 
     pub fn rangeFormatting(self: *Client, uri: []const u8, range: ?Range, options: FormattingOptions, token: Cancellation.CancellationToken) ![]TextEdit {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .formatting = .{ .uri = uri_copy, .range = range, .options = options } }, token);
+        var payload = try self.requestBlocking(.{ .formatting = .{
+            .uri = try self.allocator.dupe(u8, uri),
+            .range = range,
+            .options = options,
+        } }, token);
         switch (payload) {
             .formatting => |list| return list,
             else => {
@@ -867,9 +857,10 @@ pub const Client = struct {
     }
 
     pub fn sortDocument(self: *Client, uri: []const u8, options: SortOptions) ![]TextEdit {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .sort = .{ .uri = uri_copy, .options = options } }, .None);
+        var payload = try self.requestBlocking(.{ .sort = .{
+            .uri = try self.allocator.dupe(u8, uri),
+            .options = options,
+        } }, .None);
         switch (payload) {
             .sort => |list| return list,
             else => {
@@ -880,9 +871,7 @@ pub const Client = struct {
     }
 
     pub fn foldingRanges(self: *Client, uri: []const u8) ![]FoldingRange {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .folding_ranges = uri_copy }, .None);
+        var payload = try self.requestBlocking(.{ .folding_ranges = try self.allocator.dupe(u8, uri) }, .None);
         switch (payload) {
             .folding_ranges => |list| return list,
             else => {
@@ -894,9 +883,10 @@ pub const Client = struct {
 
     pub fn selectionRanges(self: *Client, uri: []const u8, positions: []const Position) ![]SelectionRange {
         const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        const pos_copy = try self.allocator.dupe(Position, positions);
-        errdefer self.allocator.free(pos_copy);
+        const pos_copy = self.allocator.dupe(Position, positions) catch |err| {
+            self.allocator.free(uri_copy);
+            return err;
+        };
         var payload = try self.requestBlocking(.{ .selection_ranges = .{ .uri = uri_copy, .positions = pos_copy } }, .None);
         switch (payload) {
             .selection_ranges => |list| return list,
@@ -908,9 +898,7 @@ pub const Client = struct {
     }
 
     pub fn documentLinks(self: *Client, uri: []const u8) ![]DocumentLink {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .document_links = uri_copy }, .None);
+        var payload = try self.requestBlocking(.{ .document_links = try self.allocator.dupe(u8, uri) }, .None);
         switch (payload) {
             .document_links => |list| return list,
             else => {
@@ -921,9 +909,7 @@ pub const Client = struct {
     }
 
     pub fn documentColors(self: *Client, uri: []const u8) ![]ColorInformation {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .document_colors = uri_copy }, .None);
+        var payload = try self.requestBlocking(.{ .document_colors = try self.allocator.dupe(u8, uri) }, .None);
         switch (payload) {
             .document_colors => |list| return list,
             else => {
@@ -945,9 +931,7 @@ pub const Client = struct {
     }
 
     pub fn codeActions(self: *Client, uri: []const u8) ![]CodeAction {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .code_actions = uri_copy }, .None);
+        var payload = try self.requestBlocking(.{ .code_actions = try self.allocator.dupe(u8, uri) }, .None);
         switch (payload) {
             .code_actions => |list| return list,
             else => {
@@ -958,9 +942,7 @@ pub const Client = struct {
     }
 
     pub fn languageStatus(self: *Client, uri: []const u8) !JSONLanguageStatus {
-        const uri_copy = try self.allocator.dupe(u8, uri);
-        errdefer self.allocator.free(uri_copy);
-        var payload = try self.requestBlocking(.{ .language_status = uri_copy }, .None);
+        var payload = try self.requestBlocking(.{ .language_status = try self.allocator.dupe(u8, uri) }, .None);
         switch (payload) {
             .language_status => |st| return st,
             else => {
@@ -972,9 +954,10 @@ pub const Client = struct {
 
     pub fn validateContent(self: *Client, schema_uri: []const u8, content: []const u8) ![]Diagnostic {
         const s_copy = try self.allocator.dupe(u8, schema_uri);
-        errdefer self.allocator.free(s_copy);
-        const c_copy = try self.allocator.dupe(u8, content);
-        errdefer self.allocator.free(c_copy);
+        const c_copy = self.allocator.dupe(u8, content) catch |err| {
+            self.allocator.free(s_copy);
+            return err;
+        };
         var payload = try self.requestBlocking(.{ .validate_content = .{ .schema_uri = s_copy, .content = c_copy } }, .None);
         switch (payload) {
             .diagnostics => |list| return list,
@@ -985,27 +968,25 @@ pub const Client = struct {
         }
     }
 
+    /// Takes ownership of `kind` on every path: errors before the request is
+    /// posted destroy it here, and after posting the server owns it. Callers
+    /// therefore must not free the kind's allocations afterwards.
     fn requestBlocking(self: *Client, kind_in: RequestKind, token: Cancellation.CancellationToken) !ResponsePayload {
         var kind = kind_in;
+        var owns_kind = true;
+        defer if (owns_kind) kind.deinit(self.allocator);
         if (self.dispatch_task.queue) |window| {
-            if (!WorkerIo.inFiber(window.io)) {
-                kind.deinit(self.allocator);
-                return error.NotInWindowFiber;
-            }
-            token.throwIfCancellationRequested() catch |err| {
-                kind.deinit(self.allocator);
-                return err;
-            };
+            if (!WorkerIo.inFiber(window.io)) return error.NotInWindowFiber;
+            try token.throwIfCancellationRequested();
             var awaiter = AwaitResponse{ .io = window.io, .allocator = self.allocator };
             defer awaiter.deinitPayload();
             const subscription = try token.onCancellationRequested(Cancellation.CancellationListener.from(AwaitResponse, &awaiter, AwaitResponse.canceled));
             defer subscription.dispose();
             try self.handlers.ensureUnusedCapacity(self.allocator, 1);
             const id = self.allocRequestId();
-            self.enqueueCommand(.{ .request = .{ .id = id, .kind = kind } }) catch |err| {
-                kind.deinit(self.allocator);
-                return err;
-            };
+            try self.enqueueCommand(.{ .request = .{ .id = id, .kind = kind } });
+            // The server owns the request kind from here on.
+            owns_kind = false;
             self.handlers.putAssumeCapacity(id, .{ .awaiter = &awaiter });
             defer self.cancel(id);
             try awaiter.event.wait(window.io);
@@ -1016,15 +997,11 @@ pub const Client = struct {
         }
 
         // Non-window blocking wait (tests / preview)
-        token.throwIfCancellationRequested() catch |err| {
-            kind.deinit(self.allocator);
-            return err;
-        };
+        try token.throwIfCancellationRequested();
         const id = self.allocRequestId();
-        self.enqueueCommand(.{ .request = .{ .id = id, .kind = kind } }) catch |err| {
-            kind.deinit(self.allocator);
-            return err;
-        };
+        try self.enqueueCommand(.{ .request = .{ .id = id, .kind = kind } });
+        // The server owns the request kind from here on.
+        owns_kind = false;
         const resp = (try self.nextResponse(id, true)) orelse return Error.ServerUnavailable;
         return resp.payload;
     }
