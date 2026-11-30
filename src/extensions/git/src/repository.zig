@@ -1253,9 +1253,9 @@ test "repository: automatic status publishes detached reads on the window and co
     defer git.deinit();
     _ = (try git.openRepository(root)) orelse return error.SkipZigTest;
     const repository = git.repositoryForRoot(root).?;
-    var scheduler = try @import("ui").WindowIo.init(allocator, io);
+    var scheduler = try @import("ui").WorkerIo.init(allocator, io, .{});
     defer scheduler.deinit();
-    var window = dispatch.Queue{ .io = scheduler.io(), .scheduler = &scheduler };
+    var window = dispatch.Queue.initWithWorkerIo(&scheduler);
     const HostState = struct {
         refs_changed: bool = false,
         owner: std.Thread.Id,

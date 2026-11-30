@@ -95,7 +95,7 @@ pub const DiskFileSystemProvider = struct {
             }
         };
         if (self.window) |window| {
-            if (@import("ui").WindowIo.inFiber(window.io))
+            if (@import("ui").WorkerIo.inFiber(window.io))
                 return dispatch.workerCall(window.io, Runner.run, .{ self.allocator, self.io, args });
         }
         return Runner.run(self.allocator, self.io, args);

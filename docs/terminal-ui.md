@@ -959,7 +959,7 @@ against the document base path, handles file paths, `file://`, `data:` URLs and
 `http(s)` (the host may replace the remote fetch with the ported request
 service for proxy and deadline policy), decodes with `ui/src/image/decode.zig`
 (the pinned `zigimg` package, shared with the media preview) and caches the
-result per document. Loads run on the passed window-owned `ui.WindowIo` as
+result per document. Loads run on the passed `ui.WorkerIo` as
 fibers: blocking I/O suspends to the worker and the completion resumes on the
 window thread, where it updates the cache and invalidates the layout; a plain
 `std.Io` performs the load inline. Paint uploads lazily and declares the
@@ -2006,9 +2006,10 @@ approximated by the cursor position and block/inverse paint.
 
 ### 8.1.1 Async I/O and the event loop
 
-The standalone UI library provides `ui.WindowIo`, the native workbench async executor
-(`ui/src/runtime/window_io.zig`). It implements Zig 0.17's `std.Io` vtable, so
-window-owned tasks can use ordinary `io.async`, `io.concurrent`, futures and
+The standalone UI library provides `ui.WorkerIo`, the native cooperative fiber
+executor (`ui/src/runtime/worker_io.zig`). It implements Zig 0.17's `std.Io` vtable, so
+owner-thread tasks (both window event loops and dedicated worker threads) can
+use ordinary `io.async`, `io.concurrent`, futures and
 `Io.Group` without splitting their call stack into application callbacks. Each
 fiber is confined to the thread that initialized the runtime: Unix uses Zig's
 fiber context switch with a guarded stack, and Windows uses native Windows
@@ -2017,23 +2018,37 @@ committed as used; this accommodates nested service calls and Windows's larger
 native path buffers. Other application work can still run on other threads. The UI library
 has no editor or workbench dependencies.
 
-The workbench owns one `WindowIo` and a separate concurrent `Io.Threaded`
-backing pool. `windowDispatch.Queue` links the runtime's native wake callback
+`WorkerIo` provides a unified setup/teardown lifecycle for both host modes:
+- **Current-thread event loop / structured root:** `WorkerIo.init` or
+  `WorkerIo.initInPlace` accepts `Options{ .wake = ... }` and binds the runtime
+  to the calling thread; `WorkerIo.run` executes a root fiber and awaits it to
+  completion; `WorkerIo.deinit` detaches any wake callback under lock, asserts
+  all fibers are joined, and releases the native root context.
+- **Dedicated worker thread:** `WorkerIo.Thread.start(Hooks, allocator, backing,
+  context)` spawns an OS thread, initializes a thread-local `WorkerIo` at a
+  stable stack address, runs `Hooks.setup`, signals readiness (or tears down
+  and propagates any setup error), runs `Hooks.run` inside a root fiber via
+  `WorkerIo.run`, then runs `Hooks.teardown` and `WorkerIo.deinit` on that
+  thread before `stop`/`join` returns.
+
+The workbench owns one `WorkerIo` and a separate concurrent `Io.Threaded`
+backing pool. `windowDispatch.Queue` (`Queue.initWithWorkerIo` /
+`Queue.initWithWorkerIoAndEvents`) links the runtime's native wake callback
 and dispatches one ready fiber per event-loop turn. This shares the existing
 POSIX pipe or Windows event; no additional polling loop or scheduler thread
 is required. The terminal input/paint loop stays on its original thread.
-Blocking I/O, timers and futex waits within a fiber are forwarded to the worker
-backend; completion schedules the waiting fiber and wakes the native input
+Blocking I/O, timers and futex waits within a fiber are forwarded to the backing
+pool; completion schedules the waiting fiber and wakes the native input
 wait. Cancellation joins the underlying worker before releasing the fiber's
 stack or its borrowed buffers. Root-level blocking waits (including
-`Future.await` and `Io.Select.await`) can drain the runtime for standalone
-structured scopes, but interactive event handling spawns window fibers and
-returns to the host loop, rather than awaiting from the root. The host
+`Future.await`, `WorkerIo.run`, and `Io.Select.await`) can drain the runtime
+for standalone structured scopes, but interactive event handling spawns fibers
+and returns to the host loop, rather than awaiting from the root. The host
 must join/cancel every outstanding future/group before destroying the runtime.
 
-`WindowIo` is intentionally a window-thread handle, not an unrestricted shared
-scheduler: worker jobs receive the separate worker Io, use detached data, and
-must not access editor/UI state concurrently. As with JavaScript `await`, the
+`WorkerIo` is intentionally an owner-thread handle, not an unrestricted shared
+scheduler: detached jobs receive the separate backing Io, use detached data, and
+must not access owner-thread state concurrently. As with JavaScript `await`, the
 owner must leave state consistent at suspension points. The wake callback may
 run on a worker and must only signal readiness. Immediate/thread-affine OS
 operations (e.g. stderr locks) are still synchronous; if
@@ -2063,10 +2078,10 @@ interrupts and joins pending transport I/O after a bounded best-effort flush.
 The local extension-host transport uses Windows named pipes or Unix domain
 sockets, independently of the window executor.
 
-`Workbench.async_io` is now `WindowIo`. Its existing service-owned jobs keep
+`Workbench.async_io` is now `WorkerIo`. Its existing service-owned jobs keep
 their completion/cancellation contracts, but execute the continuation on the
 window thread. `windowDispatch.workerCall` suspends that fiber while the
-whole detached operation runs on `WindowIo.backingIo`, including CPU-heavy
+whole detached operation runs on `WorkerIo.backingIo`, including CPU-heavy
 text/image decoding and JSON/theme preparation. The native disk provider,
 Git snapshot source, and independently spawned workers use the backing Io
 directly, as does the thread-safe completion queue's lock. The terminal and
@@ -2086,7 +2101,7 @@ synchronous startup paths retain their original host Io. Workflows include:
   never touch the TUI thread. Remote jobs have a 30 s deadline scheduled by
   the preview.
 - SCM history pagination retains prior commits and captures only the next
-  page of Git history in a detached reader. The existing WindowIo worker
+  page of Git history in a detached reader. The existing WorkerIo executor
   returns the page to the owning view through the dispatcher; reload and
   disposal cancel the pending request. Initial graph pages use the same
   executor; ref resolution and cursor reveal remain synchronous.
@@ -2099,7 +2114,7 @@ callback to the window queue. A POSIX pipe or Windows event wakes terminal
 input waiting on another thread. The window thread consumes the completed
 future. Explorer listings and workspace file changes also wake the window.
 Markdown image, math and diagram completions wake the window as well; the preview schedules its scroll and refresh deadlines.
-Shutdown cancels and joins every owner job before destroying `WindowIo`, then
+Shutdown cancels and joins every owner job before destroying `WorkerIo`, then
 joins its backing `Io.Threaded` pool. Services/panes release their data only
 after the job and its detached worker have finished. Background workers (search,
 watcher JSON server, extension host) continue to use dedicated threads, which
@@ -2117,7 +2132,7 @@ the worker and `applyReloadedContent` on window delivery. The tab is resolved by
 path again at completion, so closing it during the read is safe.
 
 Native path-based disk-provider operations invoked by a dispatched
-`WindowIo` fiber await detached disk work. File-provider events remain
+`WorkerIo` fiber await detached disk work. File-provider events remain
 window-owned, and recursive file operations take independent directory-name
 snapshots before awaiting child operations. The extension filesystem RPC actor
 owns requests until their deferred replies, and bulk file edits retain their

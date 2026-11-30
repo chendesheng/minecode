@@ -107,7 +107,7 @@ keeps its immutable text while edits invalidate the tree’s reference.
   ports. `main.log`
   records `startup:` stage timings (`workbench-init`, `themes`,
   `workspace-git`, `first-frame`, `after-restored`) for diagnosing them.
-- Interactive file and directory workflows use the window-owned `ui.WindowIo`
+- Interactive file and directory workflows use the window-owned `ui.WorkerIo`
   instance (`async_io`) and start with `Io.async`. The fiber stays on the
   window thread and awaits detached work on the backing `Io.Threaded` pool:
   opening a file (read + BOM decode +
@@ -398,7 +398,7 @@ extension host itself is reused, not vendored: the launcher in
 tree's `src/vs/workbench/api/common/extensionHostMain.ts` with esbuild, so a
 full VS Code `out/` build is not required.
 The local transport follows VS Code's IPC endpoint contract: Unix domain sockets
-on macOS/Linux and native named pipes on Windows. The Node launcher and WindowIo
+on macOS/Linux and native named pipes on Windows. The Node launcher and WorkerIo
 RPC dispatch are shared. Windows CI includes a pinned Node-host startup and
 extension activation/RPC interop test. The integrated terminal's Windows
 ConPTY backend delivers readiness and exit through the window dispatcher;
@@ -503,7 +503,7 @@ JSON, JSONC and snippets editors use the built-in native Zig port of
 (`src/vs/workbench/services/language/common/jsonLanguageService/`), linked
 directly into the `minecode` binary with no Node process or `lib/minecode`
 asset. The service activates lazily on the first `json`, `jsonc` or `snippets`
-document, running on one dedicated OS thread with a server-local `ui.WindowIo`
+document, running on one dedicated `ui.WorkerIo.Thread` with a server-local `ui.WorkerIo`
 backed by the workbench's `worker_io`. Edited document buffers are transferred
 in-process as owned UTF-8 text on open/resync and incremental UTF-8 byte deltas
 on edits; the service never reads edited documents from disk. Syntax and schema
@@ -827,9 +827,10 @@ Regular face is downloaded/cached in CI rather than checked in.
 
 ## Terminal host and window I/O
 
-- `ui.WindowIo` is the workbench's thread-affine implementation of Zig 0.17's
-  `std.Io` for window-owned async tasks. Its fibers yield on waits and resume
-  on the window thread; detached reads, decodes and process work use its
+- `ui.WorkerIo` is the thread-affine implementation of Zig 0.17's
+  `std.Io` for owner-thread async tasks (both the window thread and dedicated
+  worker threads via `ui.WorkerIo.Thread`). Its fibers yield on waits and resume
+  on their owner thread; detached reads, decodes and process work use its
   concurrent backing pool. Clock reads use the injected window I/O without
   starting a worker or suspending a fiber; independent workers and standalone
   packages receive their own I/O explicitly. Tests use the test runner's I/O.
@@ -1361,7 +1362,7 @@ in [terminal-ui.md](terminal-ui.md).
   the inline Open Changes action opens the file diff or a picker for multiple files.
   `Enter` opens a parent↔commit diff and clicking the `Load More…` row pages
   older commits in. Pagination keeps loaded commits and requests only the next
-  page (`skip` and `limit`), using the existing WindowIo executor for a detached
+  page (`skip` and `limit`), using the existing WorkerIo executor for a detached
   Git read; completion publishes on the window. Growing the list preserves
   the current scroll offset independently of the selected commit, clamping it
   only when the viewport or content bounds require it. Initial history pages
@@ -1994,7 +1995,7 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   `ui/src/image/loader.zig`), so the preview follows the browser split: the
   preview only sets `img` sources and reserves rows. `ui` resolves the source
   (file, `data:` or `http(s)`), reads/fetches and decodes it on the window
-  `ui.WindowIo` (blocking I/O goes to the worker, the completion resumes on the
+  `ui.WorkerIo` (blocking I/O goes to the worker, the completion resumes on the
   window thread), caches it per document and uploads it lazily at paint. Remote
   responses additionally pass through a runtime-shared HTTP response cache in
   `ui/src/net/http_cache.zig`, whose freshness/validation/store policy is ported

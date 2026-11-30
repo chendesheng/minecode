@@ -321,14 +321,14 @@ test "SCM history view pane: pagination keeps the scrolled viewport independent 
     try testing.expectEqual(@as(usize, 0), view.scroll);
 }
 
-test "SCM history view pane: WindowIo pagination publishes on completion and cancels on reload" {
+test "SCM history view pane: WorkerIo pagination publishes on completion and cancels on reload" {
     const allocator = testing.allocator;
     const io = testing.io;
     const dispatch = @import("../../../../../base/common/windowDispatch.zig");
     const time = @import("../../../../../base/common/timeCompat.zig");
-    var scheduler = try ui.WindowIo.init(allocator, io);
+    var scheduler = try ui.WorkerIo.init(allocator, io, .{});
     defer scheduler.deinit();
-    var window = dispatch.Queue{ .io = scheduler.io(), .scheduler = &scheduler };
+    var window = dispatch.Queue.initWithWorkerIo(&scheduler);
     var host = TestHost{};
     var provider: TestHistoryProvider = undefined;
     try provider.init(allocator, 6);

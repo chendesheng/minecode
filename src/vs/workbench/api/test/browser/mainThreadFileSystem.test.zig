@@ -59,9 +59,9 @@ test "MainThreadFileSystem: deferred file RPC owns its arguments and publishes c
     const allocation = std.testing.allocator;
     const io = std.testing.io;
     const Window = @import("../../../../base/common/windowDispatch.zig");
-    var scheduler = try @import("ui").WindowIo.init(allocation, io);
+    var scheduler = try @import("ui").WorkerIo.init(allocation, io, .{});
     defer scheduler.deinit();
-    var window = Window.Queue{ .io = scheduler.io(), .scheduler = &scheduler };
+    var window = Window.Queue.initWithWorkerIo(&scheduler);
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var provider = disk.DiskFileSystemProvider.init(allocation, io);

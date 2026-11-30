@@ -89,7 +89,7 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   against the document's base path, reads or fetches it (file, `data:` and
   `http(s)`), decodes it with the pinned `zigimg` package
   (`ui/src/image/decode.zig`, shared with the workbench media preview) and
-  caches the result per document. Loads run as `ui.WindowIo` fibers: blocking
+  caches the result per document. Loads run as `ui.WorkerIo` fibers: blocking
   I/O suspends to the worker and the completion resumes on the window thread,
   so the cache, terminal upload and layout are touched safely; a plain
   `std.Io` loads inline. The painter uploads lazily and declares the kitty
@@ -185,7 +185,7 @@ press `m`, navigate with the arrows, open `View & Sort` with Right/Enter, and
 dismiss with Escape or a click outside.
 `example-image` demonstrates the DOM `img` element. The block image is
 downloaded from the internet by the ui image store (`Node.setSrc` with the
-runner's window-owned `ui.WindowIo`); the caption reports the decoded size, and
+runner's `ui.WorkerIo`); the caption reports the decoded size, and
 a failed download keeps the alt text. An atomic inline image shows the explicit
 `Node.setImage` path, and a third `img` with no data paints its `alt` text. The
 default URL is `https://httpbin.org/image/png`; `-Durl=https://…` selects

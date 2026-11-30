@@ -30,5 +30,5 @@ comptime {
     _ = @import("style.zig");
     _ = @import("surface.zig");
     _ = @import("text_layout.zig");
-    _ = @import("window_io.zig");
+    _ = @import("worker_io.zig");
 }

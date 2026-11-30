@@ -1,16 +1,17 @@
 // Worker completion and timer delivery for the terminal window. This adapts
 // the browser event loop used by promises and RunOnceScheduler.
 const std = @import("std");
-const WindowIo = @import("ui").WindowIo;
+const WorkerIo = @import("ui").WorkerIo;
 
 /// Window tasks may await detached work without moving their continuation or
-/// editor state to the worker thread. Standalone owners keep their supplied Io.
+/// editor state to the backing worker thread. Standalone owners keep their
+/// supplied Io.
 pub fn workerCall(io: std.Io, comptime function: anytype, args: std.meta.ArgsTuple(@TypeOf(function))) @typeInfo(@TypeOf(function)).@"fn".return_type.? {
-    return WindowIo.workerCall(io, function, args);
+    return WorkerIo.workerCall(io, function, args);
 }
 
 pub fn backingIo(io: std.Io) std.Io {
-    return WindowIo.backingIo(io);
+    return WorkerIo.backingIo(io);
 }
 
 pub const Wake = struct {
@@ -38,9 +39,9 @@ pub const PointerCapture = struct {
 
 pub const Queue = struct {
     io: std.Io,
-    /// The native window supplies its serial executor. Standalone callers
-    /// retain their original Io and callback-only dispatch.
-    scheduler: ?*WindowIo = null,
+    /// The native window supplies its serial `WorkerIo` executor. Standalone
+    /// callers retain their original Io and callback-only dispatch.
+    scheduler: ?*WorkerIo = null,
     mutex: std.Io.Mutex = .init,
     scheduled: std.DoublyLinkedList = .{},
     idle: std.DoublyLinkedList = .{},
@@ -48,6 +49,14 @@ pub const Queue = struct {
     window_events: ?WindowEventEmitter = null,
     current_pointer_input: ?PointerInput = null,
     pointer_capture: ?PointerCapture = null,
+
+    pub fn initWithWorkerIo(scheduler: *WorkerIo) Queue {
+        return .{ .io = scheduler.io(), .scheduler = scheduler };
+    }
+
+    pub fn initWithWorkerIoAndEvents(allocator: std.mem.Allocator, scheduler: *WorkerIo) Queue {
+        return .{ .io = scheduler.io(), .scheduler = scheduler, .window_events = .init(allocator) };
+    }
 
     pub fn fireWindowEvent(self: *Queue, event: WindowEvent) void {
         if (self.window_events) |*emitter| emitter.fire(event) catch {};
@@ -103,9 +112,9 @@ pub const Queue = struct {
     }
 
     /// Queue synchronization is also called from true background workers;
-    /// it must never suspend a window fiber while holding the queue lock.
+    /// it must never suspend a fiber while holding the queue lock.
     pub fn workerIo(self: *const Queue) std.Io {
-        return if (self.scheduler) |scheduler| scheduler.worker else self.io;
+        return if (self.scheduler) |scheduler| scheduler.backing else self.io;
     }
 
     pub fn setWake(self: *Queue, wake: ?Wake) void {

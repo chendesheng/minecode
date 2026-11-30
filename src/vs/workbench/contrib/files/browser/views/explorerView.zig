@@ -1496,9 +1496,9 @@ test "explorer tree sidebar: expansion reads directories on the async Io" {
     const configuration = try ConfigurationService.init(allocator, io, context, .{});
     defer configuration.deinit();
 
-    var async_state = try ui.WindowIo.init(allocator, std.testing.io);
+    var async_state = try ui.WorkerIo.init(allocator, std.testing.io, .{});
     defer async_state.deinit();
-    var window = @import("../../../../../base/common/windowDispatch.zig").Queue{ .io = async_state.io(), .scheduler = &async_state };
+    var window = @import("../../../../../base/common/windowDispatch.zig").Queue.initWithWorkerIo(&async_state);
 
     const sidebar = try Sidebar.initWithAsyncIo(allocator, io, window.io, context, configuration, &window);
     defer sidebar.deinit();
@@ -1543,9 +1543,9 @@ test "explorer tree sidebar: async expansion resolves a symbolic link directory"
     const configuration = try ConfigurationService.init(allocator, io, context, .{});
     defer configuration.deinit();
 
-    var async_state = try ui.WindowIo.init(allocator, std.testing.io);
+    var async_state = try ui.WorkerIo.init(allocator, std.testing.io, .{});
     defer async_state.deinit();
-    var window = @import("../../../../../base/common/windowDispatch.zig").Queue{ .io = async_state.io(), .scheduler = &async_state };
+    var window = @import("../../../../../base/common/windowDispatch.zig").Queue.initWithWorkerIo(&async_state);
 
     const sidebar = try Sidebar.initWithAsyncIo(allocator, io, window.io, context, configuration, &window);
     defer sidebar.deinit();

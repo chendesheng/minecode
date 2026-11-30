@@ -1,9 +1,9 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
-const WindowIo = @import("ui").WindowIo;
+const WorkerIo = @import("ui").WorkerIo;
 
-test "WindowIo clocks use the injected backend without scheduling work" {
+test "WorkerIo clocks use the injected backend without scheduling work" {
     const Backend = struct {
         fn now(_: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
             return .fromNanoseconds(switch (clock) {
@@ -16,7 +16,7 @@ test "WindowIo clocks use the injected backend without scheduling work" {
     var vtable = std.testing.io.vtable.*;
     vtable.now = Backend.now;
     const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
-    var runtime = try WindowIo.init(std.testing.allocator, backend);
+    var runtime = try WorkerIo.init(std.testing.allocator, backend, .{});
     defer runtime.deinit();
 
     const io = runtime.io();
@@ -25,8 +25,8 @@ test "WindowIo clocks use the injected backend without scheduling work" {
     try std.testing.expect(!runtime.hasReady());
 }
 
-test "WindowIo nested save RPC and timer keep the same window thread" {
-    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
+test "WorkerIo nested save RPC and timer keep the same owner thread" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();
     const io = runtime.io();
     const Model = struct {
@@ -64,8 +64,8 @@ test "WindowIo nested save RPC and timer keep the same window thread" {
     try std.testing.expectEqual(@as(u8, 3), model.phase);
 }
 
-test "WindowIo cancellation interrupts a suspended timer and groups join" {
-    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
+test "WorkerIo cancellation interrupts a suspended timer and groups join" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();
     const io = runtime.io();
     const Probe = struct {
@@ -89,8 +89,8 @@ test "WindowIo cancellation interrupts a suspended timer and groups join" {
     try std.testing.expectEqual(@as(usize, 2), counter);
 }
 
-test "WindowIo group cancellation after completion but before resumption is safe" {
-    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
+test "WorkerIo group cancellation after completion but before resumption is safe" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();
     const io = runtime.io();
     const Probe = struct {
@@ -111,10 +111,10 @@ test "WindowIo group cancellation after completion but before resumption is safe
     try std.testing.expectError(error.Canceled, parent.cancel(io));
 }
 
-test "WindowIo awaits a nested future and joins worker file I/O" {
+test "WorkerIo awaits a nested future and joins worker file I/O" {
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
-    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();
     const io = runtime.io();
     const Probe = struct {
@@ -130,18 +130,13 @@ test "WindowIo awaits a nested future and joins worker file I/O" {
             try std.testing.expectEqual(thread, std.Thread.getCurrentId());
         }
     };
-    var future = try io.concurrent(Probe.parent, .{ io, temp.dir, std.Thread.getCurrentId() });
-    defer future.cancel(io) catch {};
-    try future.await(io);
+    try runtime.run(Probe.parent, .{ io, temp.dir, std.Thread.getCurrentId() });
     const value = try temp.dir.readFileAlloc(std.testing.io, "edit.txt", std.testing.allocator, .limited(64));
     defer std.testing.allocator.free(value);
     try std.testing.expectEqualStrings("modified", value);
 }
 
-test "WindowIo native wake remains ready when dispatching one task at a time" {
-    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
-    defer runtime.deinit();
-    const io = runtime.io();
+test "WorkerIo native wake remains ready when dispatching one task at a time" {
     const WakeProbe = struct {
         signals: std.atomic.Value(usize) = .init(0),
         fn notify(context: *anyopaque) void {
@@ -153,8 +148,12 @@ test "WindowIo native wake remains ready when dispatching one task at a time" {
         }
     };
     var wake: WakeProbe = .{};
-    runtime.setWake(.{ .context = &wake, .notify = WakeProbe.notify });
-    defer runtime.setWake(null);
+    var runtime: WorkerIo = undefined;
+    try runtime.initInPlace(std.testing.allocator, std.testing.io, .{
+        .wake = .{ .context = &wake, .notify = WakeProbe.notify },
+    });
+    defer runtime.deinit();
+    const io = runtime.io();
     var count: usize = 0;
     var first = try io.concurrent(WakeProbe.task, .{&count});
     defer first.cancel(io);
@@ -171,8 +170,8 @@ test "WindowIo native wake remains ready when dispatching one task at a time" {
     second.await(io);
 }
 
-test "WindowIo accepts a worker completion without moving editor execution" {
-    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
+test "WorkerIo accepts a worker completion without moving owner execution" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();
     const io = runtime.io();
     const Probe = struct {
@@ -198,14 +197,12 @@ test "WindowIo accepts a worker completion without moving editor execution" {
     var probe: Probe = .{ .editor_thread = std.Thread.getCurrentId() };
     var worker = try std.testing.io.concurrent(Probe.worker, .{ &probe, std.testing.io });
     defer worker.cancel(std.testing.io) catch {};
-    var editor = try io.concurrent(Probe.editor, .{ &probe, io });
-    defer editor.cancel(io) catch {};
-    try editor.await(io);
+    try runtime.run(Probe.editor, .{ &probe, io });
     try worker.await(std.testing.io);
 }
 
-test "WindowIo root can select a result while sibling fibers are pending" {
-    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
+test "WorkerIo root can select a result while sibling fibers are pending" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();
     const io = runtime.io();
     const Result = union(enum) { fast: Io.Cancelable!u32, slow: Io.Cancelable!u32 };
@@ -226,10 +223,10 @@ test "WindowIo root can select a result while sibling fibers are pending" {
     }
 }
 
-test "WindowIo detached jobs run on the worker and resume the owning window" {
-    var first = try WindowIo.init(std.testing.allocator, std.testing.io);
+test "WorkerIo detached jobs run on the backing pool and resume the owner" {
+    var first = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer first.deinit();
-    var second = try WindowIo.init(std.testing.allocator, std.testing.io);
+    var second = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer second.deinit();
     const Probe = struct {
         fn detached(worker: Io) !std.Thread.Id {
@@ -238,9 +235,9 @@ test "WindowIo detached jobs run on the worker and resume the owning window" {
         }
         fn editor(serial: Io) !std.Thread.Id {
             const owner = std.Thread.getCurrentId();
-            const worker = WindowIo.backingIo(serial);
+            const worker = WorkerIo.backingIo(serial);
             try std.testing.expect(worker.vtable != serial.vtable);
-            const id = try WindowIo.workerCall(serial, detached, .{worker});
+            const id = try WorkerIo.workerCall(serial, detached, .{worker});
             try std.testing.expect(owner != id);
             try std.testing.expectEqual(owner, std.Thread.getCurrentId());
             return owner;
@@ -258,7 +255,7 @@ test "WindowIo detached jobs run on the worker and resume the owning window" {
     try std.testing.expectEqual(std.Thread.getCurrentId(), try g.await(b));
 }
 
-test "WindowIo fibers support allocator stack tracing" {
+test "WorkerIo fibers support allocator stack tracing" {
     const Probe = struct {
         fn allocate(allocator: std.mem.Allocator) !void {
             const memory = try allocator.alloc(u8, 33);
@@ -267,14 +264,12 @@ test "WindowIo fibers support allocator stack tracing" {
             try std.testing.expectEqual(@as(u8, 42), memory[0]);
         }
     };
-    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();
-    const serial = runtime.io();
-    var job = try serial.concurrent(Probe.allocate, .{std.testing.allocator});
-    try job.await(serial);
+    try runtime.run(Probe.allocate, .{std.testing.allocator});
 }
 
-test "WindowIo fibers have native-thread stack capacity across suspension" {
+test "WorkerIo fibers have native-thread stack capacity across suspension" {
     const Probe = struct {
         noinline fn run(serial: Io) !void {
             // Model a service call chain exceeding the old 1 MiB reserve,
@@ -289,14 +284,12 @@ test "WindowIo fibers have native-thread stack capacity across suspension" {
             try std.testing.expectEqual(@as(u8, 0x5a), buffer[buffer.len - 1]);
         }
     };
-    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();
-    const serial = runtime.io();
-    var job = try serial.concurrent(Probe.run, .{serial});
-    try job.await(serial);
+    try runtime.run(Probe.run, .{runtime.io()});
 }
 
-test "WindowIo resumes a fiber with its callee-saved registers intact" {
+test "WorkerIo resumes a fiber with its callee-saved registers intact" {
     // The context switch clobbers the callee-saved register set. It must run
     // at the switch site so the compiler spills the owning fiber's live values
     // to that fiber's stack; a noinline wrapper hides the clobbers and resumes
@@ -307,7 +300,7 @@ test "WindowIo resumes a fiber with its callee-saved registers intact" {
             try worker.sleep(.fromMilliseconds(1), .awake);
         }
         fn editor(serial: Io) !void {
-            const worker = WindowIo.backingIo(serial);
+            const worker = WorkerIo.backingIo(serial);
             const canary: u64 = 0x5a5a_1234_dead_beef;
             var observed: u64 = 0;
             switch (builtin.cpu.arch) {
@@ -316,7 +309,7 @@ test "WindowIo resumes a fiber with its callee-saved registers intact" {
                         :
                         : [value] "r" (canary),
                         : .{ .x24 = true });
-                    try WindowIo.workerCall(serial, detached, .{worker});
+                    try WorkerIo.workerCall(serial, detached, .{worker});
                     asm volatile ("mov %[result], x24"
                         : [result] "=r" (observed),
                         :
@@ -327,7 +320,7 @@ test "WindowIo resumes a fiber with its callee-saved registers intact" {
                         :
                         : [value] "r" (canary),
                         : .{ .r12 = true });
-                    try WindowIo.workerCall(serial, detached, .{worker});
+                    try WorkerIo.workerCall(serial, detached, .{worker});
                     asm volatile ("movq %%r12, %[result]"
                         : [result] "=r" (observed),
                         :
@@ -338,9 +331,94 @@ test "WindowIo resumes a fiber with its callee-saved registers intact" {
             try std.testing.expectEqual(canary, observed);
         }
     };
-    var runtime = try WindowIo.init(std.testing.allocator, std.testing.io);
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();
-    const serial = runtime.io();
-    var job = try serial.concurrent(Probe.editor, .{serial});
-    try job.await(serial);
+    try runtime.run(Probe.editor, .{runtime.io()});
+}
+
+test "WorkerIo.Thread runs setup, root fiber, and teardown on a dedicated OS thread" {
+    const Context = struct {
+        backing: Io,
+        stop_event: Io.Event = .unset,
+        setup_thread: u64 = 0,
+        run_thread: u64 = 0,
+        teardown_thread: u64 = 0,
+        was_worker_io: bool = false,
+        was_in_fiber: bool = false,
+        detached_thread: u64 = 0,
+
+        fn requestStop(self: *@This()) void {
+            self.stop_event.set(self.backing);
+        }
+    };
+    const Hooks = struct {
+        pub const State = struct {
+            ctx: *Context,
+            io: Io,
+            scratch: []u8,
+        };
+
+        pub fn setup(state: *State, ctx: *Context, io: Io) !void {
+            const scratch = try std.testing.allocator.alloc(u8, 16);
+            state.* = .{ .ctx = ctx, .io = io, .scratch = scratch };
+            ctx.setup_thread = @intCast(std.Thread.getCurrentId());
+            ctx.was_worker_io = WorkerIo.isWorkerIo(io);
+        }
+
+        fn detached() u64 {
+            return @intCast(std.Thread.getCurrentId());
+        }
+
+        pub fn run(state: *State) void {
+            state.ctx.run_thread = @intCast(std.Thread.getCurrentId());
+            state.ctx.was_in_fiber = WorkerIo.inFiber(state.io);
+            state.ctx.detached_thread = WorkerIo.workerCall(state.io, detached, .{});
+            state.ctx.stop_event.wait(state.io) catch {};
+        }
+
+        pub fn teardown(state: *State) void {
+            state.ctx.teardown_thread = @intCast(std.Thread.getCurrentId());
+            std.testing.allocator.free(state.scratch);
+        }
+    };
+
+    var ctx: Context = .{ .backing = std.testing.io };
+    var thread = try WorkerIo.Thread.start(Hooks, std.testing.allocator, std.testing.io, &ctx);
+    try std.testing.expect(thread.isRunning());
+    const main_tid: u64 = @intCast(std.Thread.getCurrentId());
+    try std.testing.expect(thread.threadId() != 0);
+    try std.testing.expect(thread.threadId() != main_tid);
+    try std.testing.expectEqual(thread.threadId(), ctx.setup_thread);
+    try std.testing.expect(ctx.was_worker_io);
+
+    thread.stop(&ctx, Context.requestStop);
+    try std.testing.expect(!thread.isRunning());
+    try std.testing.expectEqual(thread.threadId(), ctx.run_thread);
+    try std.testing.expectEqual(thread.threadId(), ctx.teardown_thread);
+    try std.testing.expect(ctx.was_in_fiber);
+    try std.testing.expect(ctx.detached_thread != 0);
+    try std.testing.expect(ctx.detached_thread != thread.threadId());
+}
+
+test "WorkerIo.Thread cleans up and propagates setup errors" {
+    const Hooks = struct {
+        pub const State = struct {};
+
+        pub fn setup(_: *State, _: void, _: Io) error{SetupBoom}!void {
+            return error.SetupBoom;
+        }
+
+        pub fn run(_: *State) void {
+            unreachable;
+        }
+
+        pub fn teardown(_: *State) void {
+            unreachable;
+        }
+    };
+
+    try std.testing.expectError(
+        error.SetupBoom,
+        WorkerIo.Thread.start(Hooks, std.testing.allocator, std.testing.io, {}),
+    );
 }

@@ -5,8 +5,8 @@
 // Implements `SchemaRequestService` for `file:` (via `stdUri.zig` / `uri.zig`)
 // and `http:`/`https:` (via `RequestService` with download gating, workspace
 // trust, trusted-domain matching, proxy forwarding, and bounded cancellation).
-// All blocking file and HTTP work runs inside `WindowIo.workerCall` on the
-// backing `worker_io` so the server's `WindowIo` thread stays responsive.
+// All blocking file and HTTP work runs inside `WorkerIo.workerCall` on the
+// backing `worker_io` so the server's `WorkerIo` thread stays responsive.
 //
 // Known gaps documented in `docs/json-language-service-port.md`:
 // - `http.proxyStrictSSL` is not yet wired in `RequestService` (TLS uses system CA).
@@ -16,7 +16,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ui = @import("ui");
-const WindowIo = ui.WindowIo;
+const WorkerIo = ui.WorkerIo;
 const RequestService = @import("../../../../platform/request/node/requestService.zig").RequestService;
 const IRequestOptions = @import("../../../../base/parts/request/common/request.zig").IRequestOptions;
 const ls_mod = @import("jsonLanguageService/vscode-json-languageservice/src/jsonLanguageService.zig");
@@ -91,7 +91,7 @@ pub const JsonSchemaRequestService = struct {
         return .{
             .allocator = allocator,
             .server_io = server_io,
-            .request_service = RequestService.init(allocator, WindowIo.backingIo(server_io)),
+            .request_service = RequestService.init(allocator, WorkerIo.backingIo(server_io)),
         };
     }
 
@@ -173,8 +173,8 @@ pub const JsonSchemaRequestService = struct {
         };
         defer allocator.free(fs_path);
 
-        const backing = WindowIo.backingIo(self.server_io);
-        const bytes = WindowIo.workerCall(self.server_io, readFileWorker, .{ backing, allocator, fs_path }) catch |err| {
+        const backing = WorkerIo.backingIo(self.server_io);
+        const bytes = WorkerIo.workerCall(self.server_io, readFileWorker, .{ backing, allocator, fs_path }) catch |err| {
             if (err == error.Canceled) {
                 return makeError(allocator, null, "Request canceled", .{});
             }
@@ -223,8 +223,8 @@ pub const JsonSchemaRequestService = struct {
             );
         }
 
-        const backing = WindowIo.backingIo(self.server_io);
-        const bytes = WindowIo.workerCall(self.server_io, fetchHttpWorker, .{
+        const backing = WorkerIo.backingIo(self.server_io);
+        const bytes = WorkerIo.workerCall(self.server_io, fetchHttpWorker, .{
             backing,
             &self.request_service,
             allocator,

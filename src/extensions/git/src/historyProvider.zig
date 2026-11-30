@@ -4,7 +4,7 @@
 // - The provider is backed by the mirrored `Repository`/`git.zig` instead of
 //   the extension host RPC and `Repository.log`/`getMergeBase`/... are
 //   synchronous for standalone callers; live pagination captures a detached
-//   Git reader for the existing WindowIo executor.
+//   Git reader for the existing WorkerIo executor.
 // - File decorations, avatars, emoji expansion, markdown tooltips and the
 //   chat-context methods are not ported; the Graph pane builds its own plain
 //   hover content from the returned history items.

@@ -44,9 +44,9 @@ pub fn build(b: *std.Build) void {
 
     const fiber_tests = b.addTest(.{
         .root_module = test_module,
-        .filters = &.{"WindowIo"},
+        .filters = &.{"WorkerIo"},
     });
-    b.step("test-window-io", "Run the window fiber regression tests").dependOn(&b.addRunArtifact(fiber_tests).step);
+    b.step("test-worker-io", "Run the WorkerIo fiber regression tests").dependOn(&b.addRunArtifact(fiber_tests).step);
 
     // Filtered stress-only run for CI reports. The full suite also includes
     // these cases; this step just gives the report a small, named workload.

@@ -1,17 +1,28 @@
-// Terminal adaptation of the browser event loop: std.Io tasks run as fibers
-// confined to the window thread. Blocking system I/O uses a separate Threaded
-// Io. The host may dispatch one runnable fiber per event-loop turn, or await
-// from the root when running a standalone structured scope.
+// Thread-affine cooperative fiber executor implementing Zig's `std.Io` vtable.
+// Any owner thread (window event loop or dedicated worker thread) can own a
+// `WorkerIo`. Fibers run cooperatively on that owner thread, while blocking
+// system I/O and detached calls delegate to a separate concurrent backing `Io`
+// (e.g. `std.Io.Threaded`).
+//
+// Unified setup/teardown:
+// - Current thread: `init`/`initInPlace` (with optional `Options.wake`),
+//   `dispatch()` or `run()` from the root, then `deinit()` on the owner thread
+//   after all fibers and groups are joined (`deinit` also clears `wake`).
+// - Dedicated worker thread: `WorkerIo.Thread.start(Hooks, allocator, backing,
+//   context)` initializes `WorkerIo` at a stable stack address on the spawned
+//   thread, runs `Hooks.setup`, signals readiness, runs `Hooks.run` inside a
+//   root fiber, then runs `Hooks.teardown` and `WorkerIo.deinit` on that
+//   thread before `stop`/`join` returns.
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
-const native = @import("window_fiber.zig");
+const native = @import("worker_fiber.zig");
 
-pub const WindowIo = struct {
+pub const WorkerIo = struct {
     const Self = @This();
     allocator: Allocator,
-    worker: Io,
+    backing: Io,
     owner: std.Thread.Id,
     root: native.Context,
     current: ?*Task = null,
@@ -27,43 +38,219 @@ pub const WindowIo = struct {
         notify: *const fn (*anyopaque) void,
     };
 
-    /// The owner must keep this object at a stable address until all futures
-    /// and groups are joined. The editor Io is only used from this thread;
-    /// background jobs use the separately supplied worker Io, which must
-    /// support concurrency (e.g. Io.Threaded).
-    pub fn init(allocator: Allocator, worker: Io) !Self {
-        return .{ .allocator = allocator, .worker = worker, .owner = std.Thread.getCurrentId(), .root = try native.initRoot() };
+    pub const Options = struct {
+        wake: ?Wake = null,
+    };
+
+    /// Creates a `WorkerIo` bound to the current thread. The owner must keep
+    /// this object at a stable address before calling `io()`, `setWake()`, or
+    /// scheduling tasks, and must call `deinit()` on the same thread after all
+    /// futures and groups are joined. Blocking operations delegate to
+    /// `backing`, which must support concurrency (e.g. `std.Io.Threaded`).
+    pub fn init(allocator: Allocator, backing: Io, options: Options) !Self {
+        return .{
+            .allocator = allocator,
+            .backing = backing,
+            .owner = std.Thread.getCurrentId(),
+            .root = try native.initRoot(),
+            .wake = options.wake,
+        };
     }
 
+    /// Initializes a `WorkerIo` directly at its final, stable address on the
+    /// current thread.
+    pub fn initInPlace(self: *Self, allocator: Allocator, backing: Io, options: Options) !void {
+        self.* = try init(allocator, backing, options);
+    }
+
+    /// Tears down the `WorkerIo` on its owner thread. Detaches any registered
+    /// wake callback under lock, asserts that no fibers remain live or queued,
+    /// and releases the native root context.
     pub fn deinit(self: *Self) void {
         self.assertOwner();
+        self.setWake(null);
         std.debug.assert(self.current == null and self.live == 0 and self.head == null);
         native.deinitRoot(&self.root);
+        self.* = undefined;
     }
 
     pub fn io(self: *Self) Io {
         return .{ .userdata = self, .vtable = &vtable };
     }
 
+    /// Runs `entry` as a root fiber on `self.io()` and awaits it to completion
+    /// from the owner thread's root context. Falls back to calling `entry`
+    /// directly if fiber creation is unavailable.
+    pub fn run(self: *Self, comptime entry: anytype, args: std.meta.ArgsTuple(@TypeOf(entry))) @typeInfo(@TypeOf(entry)).@"fn".return_type.? {
+        self.assertOwner();
+        std.debug.assert(self.current == null);
+        const serial = self.io();
+        var future = serial.concurrent(entry, args) catch return @call(.auto, entry, args);
+        return future.await(serial);
+    }
+
+    /// A dedicated OS thread owning a thread-local `WorkerIo` at a stable
+    /// stack address for the thread's full lifetime.
+    pub const Thread = struct {
+        handle: ?std.Thread = null,
+        thread_id: u64 = 0,
+
+        pub fn threadId(self: *const Thread) u64 {
+            return self.thread_id;
+        }
+
+        pub fn isRunning(self: *const Thread) bool {
+            return self.handle != null;
+        }
+
+        fn StartErrorFor(comptime Hooks: type) type {
+            const SetupReturn = @typeInfo(@TypeOf(Hooks.setup)).@"fn".return_type.?;
+            const SetupError = switch (@typeInfo(SetupReturn)) {
+                .error_union => |info| info.error_set,
+                else => error{},
+            };
+            const InitReturn = @typeInfo(@TypeOf(WorkerIo.init)).@"fn".return_type.?;
+            const InitError = switch (@typeInfo(InitReturn)) {
+                .error_union => |info| info.error_set,
+                else => error{},
+            };
+            return std.Thread.SpawnError || Allocator.Error || InitError || SetupError;
+        }
+
+        /// Spawns an OS thread that creates a thread-local `WorkerIo`, invokes
+        /// `Hooks.setup(&state, context, io)`, signals readiness, runs
+        /// `Hooks.run(&state)` in a root fiber, then runs `Hooks.teardown(&state)`
+        /// (if declared) and `WorkerIo.deinit()` on that thread.
+        ///
+        /// `Hooks` must declare:
+        /// - `pub const State: type`
+        /// - `pub fn setup(state: *State, context: Context, io: Io) !void` (or `void`)
+        /// - `pub fn run(state: *State) void`
+        /// Optional:
+        /// - `pub fn teardown(state: *State) void`
+        ///
+        /// Blocks until `setup` finishes. If `WorkerIo.init` or `setup` fails,
+        /// the spawned thread is joined before returning the error.
+        pub fn start(
+            comptime Hooks: type,
+            allocator: Allocator,
+            backing: Io,
+            context: anytype,
+        ) StartErrorFor(Hooks)!Thread {
+            const Context = @TypeOf(context);
+            const StartError = StartErrorFor(Hooks);
+            const SetupReturn = @typeInfo(@TypeOf(Hooks.setup)).@"fn".return_type.?;
+
+            const Startup = struct {
+                allocator: Allocator,
+                backing: Io,
+                context: Context,
+                thread_id: u64 = 0,
+                ready: Io.Event = .unset,
+                err: ?StartError = null,
+                // Two owners (spawner and worker thread) keep `ready` alive
+                // until `ready.set`'s futex wake has returned on the worker.
+                refs: std.atomic.Value(u8) = .init(2),
+
+                fn release(s: *@This(), alloc: Allocator) void {
+                    if (s.refs.fetchSub(1, .acq_rel) == 1) alloc.destroy(s);
+                }
+
+                fn main(s: *@This()) void {
+                    const alloc = s.allocator;
+                    const backing_io = s.backing;
+                    const ctx = s.context;
+
+                    s.thread_id = @intCast(std.Thread.getCurrentId());
+
+                    var worker_io = WorkerIo.init(alloc, backing_io, .{}) catch |err| {
+                        s.err = err;
+                        s.ready.set(backing_io);
+                        s.release(alloc);
+                        return;
+                    };
+                    defer worker_io.deinit();
+
+                    const serial = worker_io.io();
+                    var state: Hooks.State = undefined;
+                    if (comptime @typeInfo(SetupReturn) == .error_union) {
+                        Hooks.setup(&state, ctx, serial) catch |err| {
+                            s.err = err;
+                            s.ready.set(backing_io);
+                            s.release(alloc);
+                            return;
+                        };
+                    } else {
+                        Hooks.setup(&state, ctx, serial);
+                    }
+                    defer if (@hasDecl(Hooks, "teardown")) Hooks.teardown(&state);
+
+                    s.ready.set(backing_io);
+                    s.release(alloc);
+
+                    worker_io.run(Hooks.run, .{&state});
+                }
+            };
+
+            const startup = try allocator.create(Startup);
+            startup.* = .{
+                .allocator = allocator,
+                .backing = backing,
+                .context = context,
+            };
+            const handle = std.Thread.spawn(.{}, Startup.main, .{startup}) catch |err| {
+                allocator.destroy(startup);
+                return err;
+            };
+
+            startup.ready.waitUncancelable(backing);
+            const thread_id = startup.thread_id;
+            const start_err = startup.err;
+            startup.release(allocator);
+
+            if (start_err) |err| {
+                handle.join();
+                return err;
+            }
+            return .{ .handle = handle, .thread_id = thread_id };
+        }
+
+        /// Signals the worker to stop via `requestStop(context)` and joins the
+        /// OS thread. Safe to call when not running or already joined.
+        pub fn stop(self: *Thread, context: anytype, comptime requestStop: fn (@TypeOf(context)) void) void {
+            if (self.handle == null) return;
+            requestStop(context);
+            self.join();
+        }
+
+        /// Joins the worker OS thread if still running.
+        pub fn join(self: *Thread) void {
+            if (self.handle) |t| {
+                t.join();
+                self.handle = null;
+            }
+        }
+    };
+
     /// Whether an event-loop turn can run a fiber without blocking.
     pub fn hasReady(self: *Self) bool {
-        self.mutex.lockUncancelable(self.worker);
-        defer self.mutex.unlock(self.worker);
+        self.mutex.lockUncancelable(self.backing);
+        defer self.mutex.unlock(self.backing);
         return self.head != null;
     }
 
-    /// The callback may be invoked on a worker thread and must only signal
-    /// readiness; it must not dispatch work or call back into WindowIo.
+    /// The callback may be invoked on a backing worker thread and must only
+    /// signal readiness; it must not dispatch work or call back into WorkerIo.
     pub fn setWake(self: *Self, wake: ?Wake) void {
         self.assertOwner();
-        self.mutex.lockUncancelable(self.worker);
-        defer self.mutex.unlock(self.worker);
+        self.mutex.lockUncancelable(self.backing);
+        defer self.mutex.unlock(self.backing);
         self.wake = wake;
         if (self.head != null) if (wake) |w| w.notify(w.context);
     }
 
     fn assertOwner(self: *Self) void {
-        if (self.owner != std.Thread.getCurrentId()) @panic("WindowIo task scheduling requires the window thread");
+        if (self.owner != std.Thread.getCurrentId()) @panic("WorkerIo task scheduling requires its owner thread");
     }
 
     fn fromOpaque(context: ?*anyopaque) *Self {
@@ -76,22 +263,22 @@ pub const WindowIo = struct {
         task.queued = true;
         if (self.tail) |tail| tail.next = task else self.head = task;
         self.tail = task;
-        self.ready.signal(self.worker);
+        self.ready.signal(self.backing);
         if (self.wake) |wake| wake.notify(wake.context);
     }
 
     fn enqueue(self: *Self, task: *Task) void {
-        self.mutex.lockUncancelable(self.worker);
-        defer self.mutex.unlock(self.worker);
+        self.mutex.lockUncancelable(self.backing);
+        defer self.mutex.unlock(self.backing);
         self.enqueueLocked(task);
     }
 
     fn next(self: *Self, wait: bool) ?*Task {
-        self.mutex.lockUncancelable(self.worker);
-        defer self.mutex.unlock(self.worker);
+        self.mutex.lockUncancelable(self.backing);
+        defer self.mutex.unlock(self.backing);
         while (self.head == null) {
             if (!wait) return null;
-            self.ready.waitUncancelable(self.worker, &self.mutex);
+            self.ready.waitUncancelable(self.backing, &self.mutex);
         }
         const task = self.head.?;
         self.head = task.next;
@@ -376,8 +563,8 @@ pub const WindowIo = struct {
         return old;
     }
 
-    /// A window RPC can suspend only from a dispatched fiber: a root-level
-    /// await does not dispatch the native window's event queue.
+    /// A cooperative RPC can suspend only from a dispatched fiber: a root-level
+    /// await does not dispatch an event-loop host's queue.
     pub fn inFiber(serial: Io) bool {
         if (serial.vtable != &vtable) return false;
         const self = fromOpaque(serial.userdata);
@@ -385,35 +572,37 @@ pub const WindowIo = struct {
         return self.current != null;
     }
 
-    /// Whether `io` is the window-owned fiber scheduler. Image loads use it to
-    /// keep blocking I/O off the window thread and resume on it.
-    pub fn isWindowIo(serial: Io) bool {
+    /// Whether `serial` is a `WorkerIo` fiber scheduler. Image loads use it to
+    /// keep blocking I/O off the owner thread and resume on it.
+    pub fn isWorkerIo(serial: Io) bool {
         return serial.vtable == &vtable;
     }
 
-    /// Returns the detached I/O backend for work that must run off-window.
-    /// Non-WindowIo callers (standalone services/tests) retain their supplied Io.
+    /// Returns the detached concurrent I/O backend for work that must run off
+    /// the owner thread. Non-WorkerIo callers (standalone services/tests)
+    /// retain their supplied Io.
     pub fn backingIo(serial: Io) Io {
-        if (serial.vtable == &vtable) return fromOpaque(serial.userdata).worker;
+        if (serial.vtable == &vtable) return fromOpaque(serial.userdata).backing;
         return serial;
     }
 
-    /// Run a detached operation while suspending the calling window fiber.
-    /// The function must only touch its owned/captured data and the backing Io;
-    /// callers install results on the window after this returns. On ordinary
-    /// Io this runs inline (the caller may already be a background job).
+    /// Run a detached operation while suspending the calling fiber. The
+    /// function must only touch its owned/captured data and the backing Io;
+    /// callers install results on the owner thread after this returns. On
+    /// ordinary Io this runs inline (the caller may already be a background
+    /// job).
     pub fn workerCall(serial: Io, comptime function: anytype, args: std.meta.ArgsTuple(@TypeOf(function))) @typeInfo(@TypeOf(function)).@"fn".return_type.? {
         if (serial.vtable != &vtable) return @call(.auto, function, args);
         return fromOpaque(serial.userdata).executeWorker(@TypeOf(function), function, args);
     }
 
-    /// Use the worker backend for blocking operations. A fiber retains its
-    /// arguments/results until the worker has fully joined.
+    /// Use the backing backend for blocking operations. A fiber retains its
+    /// arguments/results until the backing worker has fully joined.
     fn forward(self: *Self, comptime name: []const u8, args: std.meta.ArgsTuple(@typeInfo(@FieldType(Io.VTable, name)).pointer.child)) @typeInfo(@typeInfo(@FieldType(Io.VTable, name)).pointer.child).@"fn".return_type.? {
         const Fn = @typeInfo(@FieldType(Io.VTable, name)).pointer.child;
         var worker_args = args;
-        worker_args[0] = self.worker.userdata;
-        const function = @field(self.worker.vtable.*, name);
+        worker_args[0] = self.backing.userdata;
+        const function = @field(self.backing.vtable.*, name);
         // Some operations are immediate, or rely on the calling thread.
         if (comptime immediate(name)) return @call(.auto, function, worker_args);
         return self.executeWorker(Fn, function, worker_args);
@@ -451,44 +640,44 @@ pub const WindowIo = struct {
             fn run(work: *@This()) void {
                 work.result = @call(.auto, work.function, work.args);
                 const scheduler = work.scheduler;
-                scheduler.mutex.lockUncancelable(scheduler.worker);
+                scheduler.mutex.lockUncancelable(scheduler.backing);
                 work.done = true;
                 if (!work.canceling) scheduler.enqueueLocked(work.task);
-                scheduler.mutex.unlock(scheduler.worker);
+                scheduler.mutex.unlock(scheduler.backing);
             }
 
             fn cancelRun(work: *@This()) void {
                 const scheduler = work.scheduler;
-                work.future.cancel(scheduler.worker);
+                work.future.cancel(scheduler.backing);
                 scheduler.enqueue(work.task);
             }
 
             fn cancel(opaque_context: *anyopaque) void {
                 const work: *@This() = @ptrCast(@alignCast(opaque_context));
                 const scheduler = work.scheduler;
-                scheduler.mutex.lockUncancelable(scheduler.worker);
+                scheduler.mutex.lockUncancelable(scheduler.backing);
                 if (work.done or work.canceling) {
-                    scheduler.mutex.unlock(scheduler.worker);
+                    scheduler.mutex.unlock(scheduler.backing);
                     return;
                 }
                 work.canceling = true;
-                scheduler.mutex.unlock(scheduler.worker);
-                work.cancellation = scheduler.worker.concurrent(cancelRun, .{work}) catch {
+                scheduler.mutex.unlock(scheduler.backing);
+                work.cancellation = scheduler.backing.concurrent(cancelRun, .{work}) catch {
                     cancelRun(work);
                     return;
                 };
             }
         };
         var work: Work = .{ .scheduler = self, .task = current, .function = function, .args = args };
-        work.future = self.worker.concurrent(Work.run, .{&work}) catch return @call(.auto, function, args);
+        work.future = self.backing.concurrent(Work.run, .{&work}) catch return @call(.auto, function, args);
         current.waiting = .{ .worker = .{ .context = &work, .cancel = Work.cancel } };
         if (current.canceled and current.cancel_protection == .unblocked) Work.cancel(&work);
         self.suspendFiber();
         current.waiting = .none;
         if (work.cancellation) |*cancellation| {
-            cancellation.await(self.worker);
+            cancellation.await(self.backing);
         } else {
-            work.future.await(self.worker);
+            work.future.await(self.backing);
         }
         if (comptime canCancel(Result)) {
             if (work.result) |_| {} else |err| {

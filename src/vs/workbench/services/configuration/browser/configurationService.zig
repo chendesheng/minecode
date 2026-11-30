@@ -708,7 +708,7 @@ pub const ConfigurationService = struct {
     }
 
     fn writeSettings(self: *ConfigurationService, path: []const u8, is_workspace_file: bool, key: []const u8, value: ?Value, language: ?[]const u8) !void {
-        if (self.window) |window| if (@import("ui").WindowIo.inFiber(window.io)) {
+        if (self.window) |window| if (@import("ui").WorkerIo.inFiber(window.io)) {
             try dispatch.workerCall(window.io, writeSettingsFile, .{ self.allocator, self.io, path, is_workspace_file, key, value, language });
             var sources = try dispatch.workerCall(window.io, readSources, .{ self, self.allocator, self.io });
             defer sources.deinit();

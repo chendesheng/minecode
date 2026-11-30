@@ -1,28 +1,30 @@
 // Native in-process JSON language client and worker runtime.
 //
 // Replaces the Node child-process LSP client with an in-process UTF-8 Zig
-// `JsonService` running on a single lazily-started OS thread that owns a
-// server-local `WindowIo` backed by the workbench's existing `worker_io`.
+// `JsonService` running on a single lazily-started `WorkerIo.Thread` backed by
+// the workbench's existing `worker_io`.
 //
 // Threading & ownership invariants:
-// - The server OS thread creates, uses, and destroys `server_window_io` at a
-//   stable address on its own stack. Main NEVER schedules on `server_io`.
+// - `WorkerIo.Thread` creates, uses, and destroys a thread-local `WorkerIo` at
+//   a stable address on the server OS thread. Main NEVER schedules on
+//   `server_io`.
 // - Main enqueues typed commands onto a mutex-guarded inbox (`worker_io` mutex)
 //   and signals a manual-reset `Io.Event`. The server pump fiber awaits that
 //   event on `server_io` and resets it only while holding `inbox_mutex` with an
 //   empty inbox so wakeups are never lost.
-// - All blocking file/HTTP schema fetches execute via `WindowIo.workerCall` on
+// - All blocking file/HTTP schema fetches execute via `WorkerIo.workerCall` on
 //   `worker_io`, suspending only their request fiber while the pump fiber keeps
 //   applying document edits, cancellations, and configuration updates.
-// - Shutdown enqueues `.shutdown`, cancels/joins all tracked request and timer
-//   fibers on the server thread, calls `server_window_io.deinit()` on the
-//   server thread root, and then main joins the OS thread.
+// - Shutdown uses `WorkerIo.Thread.stop`: main enqueues `.shutdown`, the pump
+//   cancels/joins all tracked request and timer fibers on the server thread,
+//   teardown frees server state, `WorkerIo.deinit()` runs on the server thread
+//   root, and main joins the OS thread.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ui = @import("ui");
-const WindowIo = ui.WindowIo;
+const WorkerIo = ui.WorkerIo;
 const Window = @import("../../../../base/common/windowDispatch.zig");
 const Cancellation = @import("../../../../base/common/cancellation.zig");
 const strings = @import("../../../../base/common/strings.zig");
@@ -402,10 +404,7 @@ const ServerCommand = union(enum) {
 pub const Client = struct {
     allocator: Allocator,
     worker_io: Io,
-    server_thread: ?std.Thread = null,
-    server_thread_id: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    ready_event: Io.Event = .unset,
-    start_failed: bool = false,
+    worker_thread: WorkerIo.Thread = .{},
 
     // Main -> Server inbox (synchronized with `worker_io`)
     inbox_mutex: Io.Mutex = .init,
@@ -430,24 +429,17 @@ pub const Client = struct {
             .allocator = allocator,
             .worker_io = worker_io,
         };
-        self.server_thread = try std.Thread.spawn(.{}, serverThreadMain, .{self});
-        self.ready_event.waitUncancelable(worker_io);
-        if (self.start_failed) {
-            if (self.server_thread) |t| t.join();
-            self.server_thread = null;
+        self.worker_thread = WorkerIo.Thread.start(ServerThreadHooks, allocator, worker_io, self) catch {
             return Error.ServerUnavailable;
-        }
+        };
         return self;
     }
 
     pub fn deinit(self: *Client) void {
         self.attachWindow(null);
-        // Enqueue shutdown so server thread cancels/joins all fibers and calls WindowIo.deinit()
-        self.enqueueCommand(.shutdown) catch {};
-        if (self.server_thread) |t| {
-            t.join();
-            self.server_thread = null;
-        }
+        // Enqueue shutdown and join the worker thread so all fibers are
+        // canceled/joined and `WorkerIo.deinit()` completes on the server thread.
+        self.worker_thread.stop(self, requestShutdown);
         for (self.inbox.items) |*cmd| cmd.deinit(self.allocator);
         self.inbox.deinit(self.allocator);
         for (self.results.items) |*resp| resp.payload.deinit(self.allocator);
@@ -456,8 +448,12 @@ pub const Client = struct {
         self.allocator.destroy(self);
     }
 
+    fn requestShutdown(self: *Client) void {
+        self.enqueueCommand(.shutdown) catch {};
+    }
+
     pub fn serverThreadId(self: *const Client) u64 {
-        return self.server_thread_id.load(.acquire);
+        return self.worker_thread.threadId();
     }
 
     pub fn attachWindow(self: *Client, window: ?*Window.Queue) void {
@@ -982,7 +978,7 @@ pub const Client = struct {
     fn requestBlocking(self: *Client, kind_in: RequestKind, token: Cancellation.CancellationToken) !ResponsePayload {
         var kind = kind_in;
         if (self.dispatch_task.queue) |window| {
-            if (!WindowIo.inFiber(window.io)) {
+            if (!WorkerIo.inFiber(window.io)) {
                 kind.deinit(self.allocator);
                 return error.NotInWindowFiber;
             }
@@ -1114,7 +1110,7 @@ pub const Client = struct {
         self.results_mutex.unlock(self.worker_io);
     }
 
-    // --- Server OS Thread & Server-Local WindowIo Runtime ---
+    // --- Server OS Thread & Server-Local WorkerIo Runtime ---
 
     const ActiveRequest = struct {
         id: u32,
@@ -1491,7 +1487,8 @@ pub const Client = struct {
         }
 
         // Ordered shutdown on the server thread: cancel & join all fibers
-        // before returning to the server root which calls `WindowIo.deinit()`.
+        // before returning to the server root which runs teardown and
+        // `WorkerIo.deinit()`.
         server.shutting_down = true;
         if (cleanup_future) |*cf| cf.cancel(server.server_io);
         server.cancelAllActive();
@@ -1499,55 +1496,35 @@ pub const Client = struct {
         server.reapDone();
     }
 
-    fn serverThreadMain(self: *Client) void {
-        self.server_thread_id.store(@intCast(std.Thread.getCurrentId()), .release);
-
-        var server_window_io = WindowIo.init(self.allocator, self.worker_io) catch {
-            self.start_failed = true;
-            self.ready_event.set(self.worker_io);
-            return;
-        };
-        const server_io = server_window_io.io();
-
-        var schema_req = schema_req_mod.JsonSchemaRequestService.init(self.allocator, server_io);
-        const service = service_mod.JsonService.init(self.allocator, schema_req.interface(), .{}) catch {
-            schema_req.deinit();
-            server_window_io.deinit();
-            self.start_failed = true;
-            self.ready_event.set(self.worker_io);
-            return;
+    const ServerThreadHooks = struct {
+        pub const State = struct {
+            schema_req: schema_req_mod.JsonSchemaRequestService,
+            runtime: ServerRuntime,
         };
 
-        var runtime = ServerRuntime{
-            .client = self,
-            .server_io = server_io,
-            .schema_req = &schema_req,
-            .service = service,
-        };
+        pub fn setup(state: *State, client: *Client, server_io: Io) !void {
+            state.schema_req = schema_req_mod.JsonSchemaRequestService.init(client.allocator, server_io);
+            errdefer state.schema_req.deinit();
+            const service = try service_mod.JsonService.init(client.allocator, state.schema_req.interface(), .{});
+            state.runtime = .{
+                .client = client,
+                .server_io = server_io,
+                .schema_req = &state.schema_req,
+                .service = service,
+            };
+        }
 
-        self.ready_event.set(self.worker_io);
+        pub fn run(state: *State) void {
+            pumpLoop(&state.runtime);
+        }
 
-        // Run pump fiber on server_io and await completion on server thread root.
-        var pump_future = server_io.concurrent(pumpLoop, .{&runtime}) catch {
-            pumpLoop(&runtime);
-            // Fall through to cleanup
-            service.deinit();
-            schema_req.deinit();
-            runtime.active_requests.deinit(self.allocator);
-            server_window_io.deinit();
-            self.markClosed();
-            return;
-        };
-        pump_future.await(server_io);
-
-        // All fibers are now joined; tear down service and server-local WindowIo
-        // on the server thread before exiting so main can join the OS thread.
-        service.deinit();
-        schema_req.deinit();
-        runtime.active_requests.deinit(self.allocator);
-        server_window_io.deinit();
-        self.markClosed();
-    }
+        pub fn teardown(state: *State) void {
+            state.runtime.service.deinit();
+            state.schema_req.deinit();
+            state.runtime.active_requests.deinit(state.runtime.client.allocator);
+            state.runtime.client.markClosed();
+        }
+    };
 
     fn markClosed(self: *Client) void {
         self.results_mutex.lockUncancelable(self.worker_io);

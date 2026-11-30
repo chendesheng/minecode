@@ -5,7 +5,7 @@ const ui = @import("ui");
 const dom = ui.dom;
 const cell = ui.cell;
 const Surface = ui.Surface;
-const WindowIo = ui.WindowIo;
+const WorkerIo = ui.WorkerIo;
 const placeholder_codepoint = ui.image.placeholder_codepoint;
 
 /// A 16x32 RGBA PNG: two cells by two cells with the default 8x16 cell size,
@@ -210,9 +210,9 @@ test "image loader: a window Io loads asynchronously and invalidates layout" {
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const base = try dirPath(tmp.dir, io, &path_buffer);
 
-    var window = try WindowIo.init(allocator, io);
-    defer window.deinit();
-    const window_io = window.io();
+    var runtime_io = try WorkerIo.init(allocator, io, .{});
+    defer runtime_io.deinit();
+    const worker_io = runtime_io.io();
 
     var runtime = ui.image.Runtime.init(allocator);
     defer runtime.deinit();
@@ -231,7 +231,7 @@ test "image loader: a window Io loads asynchronously and invalidates layout" {
     doc.setRoot(root);
     const img = try doc.createElement(.img);
     try img.setAttribute("alt", "logo");
-    try img.setSrc("pic.png", window_io);
+    try img.setSrc("pic.png", worker_io);
     _ = try root.appendChild(img);
 
     // Until the fiber finishes, the element keeps its alt text.
@@ -244,7 +244,7 @@ test "image loader: a window Io loads asynchronously and invalidates layout" {
 
     var attempts: usize = 0;
     while (doc.images.entryForSrc("pic.png") == null and attempts < 5000) : (attempts += 1) {
-        _ = window.dispatch();
+        _ = runtime_io.dispatch();
         if (doc.images.entryForSrc("pic.png") == null) io.sleep(.fromMilliseconds(1), .awake) catch {};
     }
     try std.testing.expect(doc.images.entryForSrc("pic.png") != null);

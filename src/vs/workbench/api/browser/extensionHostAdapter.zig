@@ -252,7 +252,7 @@ pub const Extensions = struct {
     /// Non-blocking startup handle for interactive workbench launches: runs
     /// manifest loading, `globalStorage` setup, Node process spawn, socket
     /// accept, and `Ready` handshake on `worker_io`, then completes the RPC
-    /// initialization handshake in a cancelable `WindowIo` fiber without
+    /// initialization handshake in a cancelable `WorkerIo` fiber without
     /// blocking the first rendered frame.
     pub const AsyncStart = struct {
         pub const Callback = *const fn (context: *anyopaque, host: ?*Extensions, err: ?anyerror) void;
@@ -1125,7 +1125,7 @@ pub const Extensions = struct {
     fn languageFeaturesRequest(context: *anyopaque, allocator: Allocator, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, timeout_ms: u32) anyerror!std.json.Value {
         const self: *Extensions = @ptrCast(@alignCast(context));
         const actor = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguageFeatures);
-        if (@import("ui").WindowIo.inFiber(self.services.window.io))
+        if (@import("ui").WorkerIo.inFiber(self.services.window.io))
             return self.host.requestAwait(self.services.window, allocator, actor, method, args, token, timeout_ms);
         return self.host.requestSync(allocator, actor, method, args, token, timeout_ms);
     }
@@ -2064,7 +2064,7 @@ pub const Extensions = struct {
         if (self.views_extension_point) |*point| point.enableActivation();
     }
 
-    /// Cooperative WindowIo fiber version of `boot`: expects that the worker
+    /// Cooperative WorkerIo fiber version of `boot`: expects that the worker
     /// already consumed `Ready (2)` and yields through `expectControlAwait` /
     /// `requestAwait` so the TUI event loop stays responsive while the host
     /// finishes initializing.

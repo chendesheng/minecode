@@ -1,10 +1,10 @@
 // Integration tests for the native in-process `jsonLanguageClient.zig` and
 // `jsonSchemaRequestService.zig`:
-// - Separate server OS thread & server-local `WindowIo` ownership
+// - Separate server OS thread & server-local `WorkerIo` ownership
 // - Document handoff (owned buffer, incremental deltas, deleted/nonexistent
 //   backing file never opened)
 // - Non-blocking commands and concurrent edits while a request fiber is
-//   suspended in a stalled HTTP schema fetch (`WindowIo.workerCall`)
+//   suspended in a stalled HTTP schema fetch (`WorkerIo.workerCall`)
 // - Schema download gating: disabled, untrusted workspace, untrusted domain,
 //   default trusted domains, custom trusted domains, proxy forwarding, timeout
 // - Async window dispatcher delivery, cancellation, window-fiber formatting
@@ -12,7 +12,7 @@
 
 const std = @import("std");
 const ui = @import("ui");
-const WindowIo = ui.WindowIo;
+const WorkerIo = ui.WorkerIo;
 const Window = @import("../../../../base/common/windowDispatch.zig");
 const Cancellation = @import("../../../../base/common/cancellation.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
@@ -285,7 +285,7 @@ test "jsonLanguageClient: stalled schema fetch does not block edits or other req
     var slow_rec = DiagRec{};
     const slow_id = try client.requestDiagnostics(slow_uri, .{ .context = &slow_rec, .complete = DiagRec.cb });
 
-    // Wait until the slow request fiber is suspended inside `WindowIo.workerCall`
+    // Wait until the slow request fiber is suspended inside `WorkerIo.workerCall`
     slow.started.waitUncancelable(std.testing.io);
 
     // While slow request is suspended: edit the SAME document (copy-on-write) AND run a fast request on another document!
@@ -309,9 +309,9 @@ test "jsonLanguageClient: stalled schema fetch does not block edits or other req
 
 test "jsonLanguageClient: window-fiber formatting await and async window dispatcher delivery" {
     const allocator = std.testing.allocator;
-    var window_io = try WindowIo.init(allocator, std.testing.io);
-    defer window_io.deinit();
-    var queue = Window.Queue{ .io = window_io.io(), .scheduler = &window_io };
+    var runtime = try WorkerIo.init(allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    var queue = Window.Queue.initWithWorkerIo(&runtime);
 
     const client = try Client.start(allocator, std.testing.io);
     defer client.deinit();
@@ -334,18 +334,18 @@ test "jsonLanguageClient: window-fiber formatting await and async window dispatc
         }
     };
     var fctx = FiberCtx{ .client = client, .allocator = allocator };
-    var future = try window_io.io().concurrent(FiberCtx.run, .{&fctx});
+    var future = try runtime.io().concurrent(FiberCtx.run, .{&fctx});
 
-    // Pump both WindowIo fibers and Window.Queue tasks until formatting finishes
+    // Pump both WorkerIo fibers and Window.Queue tasks until formatting finishes
     var spins: usize = 0;
     while (fctx.edit_count == 0 and spins < 5000) : (spins += 1) {
-        _ = window_io.dispatch();
+        _ = runtime.dispatch();
         _ = queue.dispatch(std.math.maxInt(i64));
         if (fctx.edit_count == 0) {
             std.testing.io.sleep(.fromMilliseconds(1), .awake) catch {};
         }
     }
-    try future.await(window_io.io());
+    try future.await(runtime.io());
     try std.testing.expect(fctx.edit_count > 0);
 }
 

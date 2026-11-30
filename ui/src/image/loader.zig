@@ -6,7 +6,7 @@
 //! upload and placement. The painter then writes placeholder cells, exactly as
 //! a browser resolves `<img src>` and paints the decoded bitmap.
 //!
-//! `setSrc` takes the window-owned `ui.WindowIo`: the load runs as a fiber,
+//! `setSrc` takes a `ui.WorkerIo`: the load runs as a fiber,
 //! blocking file/network I/O suspends to the worker while the completion
 //! resumes on the window thread, so the cache, terminal runtime and layout can
 //! be touched safely. A plain `std.Io` performs the load inline on the caller's
@@ -27,7 +27,7 @@ const Allocator = std.mem.Allocator;
 const decode = @import("decode.zig");
 const http_cache = @import("../net/http_cache.zig");
 const kitty = @import("../terminal/image.zig");
-const WindowIo = @import("../runtime/window_io.zig").WindowIo;
+const WorkerIo = @import("../runtime/worker_io.zig").WorkerIo;
 
 pub const Wake = struct {
     context: *anyopaque,
@@ -205,7 +205,7 @@ pub const Store = struct {
             return .failed;
         };
 
-        if (WindowIo.isWindowIo(io)) {
+        if (WorkerIo.isWorkerIo(io)) {
             self.group_io = io;
             self.group.concurrent(io, runAsyncLoad, .{ self, owned_key, io }) catch {
                 _ = self.loading.fetchRemove(owned_key);
@@ -418,7 +418,7 @@ pub const Store = struct {
         defer allocator.free(bytes);
         if (bytes.len == 0) return error.Empty;
         if (bytes.len > decode.max_file_bytes) return error.ImageTooLarge;
-        return WindowIo.workerCall(io, decodeBytes, .{ allocator, bytes });
+        return WorkerIo.workerCall(io, decodeBytes, .{ allocator, bytes });
     }
 
     fn decodeBytes(allocator: Allocator, bytes: []const u8) (Allocator.Error || decode.DecodeError)!decode.Decoded {
@@ -440,10 +440,10 @@ pub const Store = struct {
             }
             // No runtime, so no shared cache: still keep the blocking transport
             // on the worker.
-            var response = try WindowIo.workerCall(io, callFetch, .{
+            var response = try WorkerIo.workerCall(io, callFetch, .{
                 transport,
                 allocator,
-                WindowIo.backingIo(io),
+                WorkerIo.backingIo(io),
                 FetchRequest{ .url = key, .headers = &.{} },
             });
             defer response.deinit(allocator);

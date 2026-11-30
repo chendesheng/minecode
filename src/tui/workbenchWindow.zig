@@ -296,12 +296,12 @@ pub const TerminalWorkbench = struct {
     allocator: Allocator,
     view_factory: @import("../vs/workbench/browser/parts/editor/editorPane.zig").EditorViewFactory,
     io: Io,
-    /// Window-owned async workflows suspend on the serial WindowIo runtime.
+    /// Window-owned async workflows suspend on the serial WorkerIo runtime.
     /// Its separate threaded backend handles detached file/process/CPU work;
     /// the terminal's synchronous/startup Io is borrowed from the host.
     worker_io_state: Io.Threaded,
     worker_io: Io,
-    async_io_state: ui.WindowIo,
+    async_io_state: ui.WorkerIo,
     async_io: Io,
     external_opener: @import("../vs/platform/opener/common/opener.zig").ExternalOpener,
     disk_files: @import("../vs/platform/files/common/fileService.zig").DiskFileService,
@@ -534,7 +534,7 @@ pub const TerminalWorkbench = struct {
         });
         errdefer self.worker_io_state.deinit();
         self.worker_io = self.worker_io_state.io();
-        self.async_io_state = try ui.WindowIo.init(allocator, self.worker_io);
+        try self.async_io_state.initInPlace(allocator, self.worker_io, .{});
         errdefer self.async_io_state.deinit();
         self.async_io = self.async_io_state.io();
         self.disk_files = .init(allocator, self.worker_io);
@@ -579,7 +579,7 @@ pub const TerminalWorkbench = struct {
         self.extensions_service = null;
         self.extensions_view = null;
         self.extensions_list = null;
-        self.window_events = .{ .io = self.async_io, .scheduler = &self.async_io_state, .window_events = .init(allocator) };
+        self.window_events = @import("../vs/base/common/windowDispatch.zig").Queue.initWithWorkerIoAndEvents(allocator, &self.async_io_state);
         self.external_opener = .{ .allocator = allocator, .window = &self.window_events, .io = self.worker_io };
         errdefer self.window_events.deinitWindowEvents();
         self.resource_file_service = .init(allocator);

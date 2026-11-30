@@ -107,8 +107,8 @@ pub const WhiteSpace = style.WhiteSpace;
 pub const WordBreak = style.WordBreak;
 pub const Surface = surface.Surface;
 
-/// Thread-affine async execution for window event loops.
-pub const WindowIo = @import("runtime/window_io.zig").WindowIo;
+/// Thread-affine cooperative fiber executor for event loops and worker threads.
+pub const WorkerIo = @import("runtime/worker_io.zig").WorkerIo;
 
 /// HTTP response cache used by remote image sources (WebKit-derived policy).
 pub const http_cache = @import("net/http_cache.zig");

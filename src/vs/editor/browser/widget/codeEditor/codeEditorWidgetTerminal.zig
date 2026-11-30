@@ -6587,9 +6587,9 @@ test "Editor: cancellation of a suspended save participant does not write the sn
     try tmp.dir.writeFile(io, .{ .sub_path = "save.txt", .data = "hello" });
     const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/save.txt", .{tmp.sub_path});
     defer allocator.free(path);
-    var runtime = try @import("ui").WindowIo.init(allocator, io);
+    var runtime = try @import("ui").WorkerIo.init(allocator, io, .{});
     defer runtime.deinit();
-    var queue: window_dispatch.Queue = .{ .io = runtime.io(), .scheduler = &runtime };
+    var queue = window_dispatch.Queue.initWithWorkerIo(&runtime);
     var disk = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
     defer disk.deinit();
     var files = text_files.TextFileService.init(allocator, &disk);

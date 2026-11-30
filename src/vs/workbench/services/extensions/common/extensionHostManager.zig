@@ -448,7 +448,7 @@ pub const HostManager = struct {
         }
     }
 
-    /// Awaits a 1-byte protocol control frame from a WindowIo fiber while
+    /// Awaits a 1-byte protocol control frame from a WorkerIo fiber while
     /// letting the normal window queue dispatch interleaved RPC messages.
     pub fn expectControlAwait(
         self: *HostManager,
@@ -456,7 +456,7 @@ pub const HostManager = struct {
         expected: u8,
         timeout_ms: u32,
     ) !void {
-        if (!@import("ui").WindowIo.inFiber(window.io)) return error.NotInWindowFiber;
+        if (!@import("ui").WorkerIo.inFiber(window.io)) return error.NotInWindowFiber;
         if (self.pending_control) |byte| {
             self.pending_control = null;
             if (byte != expected) return ExtensionHostError.HandshakeFailed;
@@ -506,7 +506,7 @@ pub const HostManager = struct {
         self.rpc.set(identifier, handler);
     }
 
-    /// Runs from a WindowIo fiber. Incoming frames are dispatched by the
+    /// Runs from a WorkerIo fiber. Incoming frames are dispatched by the
     /// normal window queue, including requests nested inside this RPC.
     /// No recursive pump and no blocking wait on the window thread.
     pub fn requestAwait(
@@ -520,7 +520,7 @@ pub const HostManager = struct {
         timeout_ms: u32,
     ) !std.json.Value {
         const cancellation = @import("../../../../base/common/cancellation.zig");
-        if (!@import("ui").WindowIo.inFiber(window.io)) return error.NotInWindowFiber;
+        if (!@import("ui").WorkerIo.inFiber(window.io)) return error.NotInWindowFiber;
         if (self.hasEof()) return ExtensionHostError.HostExited;
         const effective_token = token orelse cancellation.CancellationToken.None;
         try effective_token.throwIfCancellationRequested();
