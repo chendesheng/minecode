@@ -1,9 +1,10 @@
 // Terminal adaptation of the ripgrep text-search process boundary for the
 // Search view. Upstream runs `RipgrepTextSearchEngine` in the search process
-// and streams results to the workbench. The TUI owns one worker thread here:
+// and streams results to the workbench. The TUI owns one `ui.Worker` here:
 // it spawns rg per workspace folder, streams JSON through
-// `ripgrepTextSearchEngine.Parser`, and queues raw per-file results for the
-// main thread to filter and publish.
+// `ripgrepTextSearchEngine.Parser`, and sends raw per-file results with
+// bounded `postMessageBlocking` backpressure for the main thread to filter and
+// publish.
 //
 // Filtering, open-editor results and result trimming live in `SearchService`;
 // this worker only handles process lifetime, parsing, folder traversal and
@@ -11,6 +12,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const ui = @import("ui");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const search = @import("../common/search.zig");
@@ -62,6 +64,21 @@ const StderrDrain = struct {
     }
 };
 
+pub const WorkerEvent = union(enum) {
+    file: ui.Transfer(Item),
+    message: search.SearchMessage,
+
+    pub fn deinit(self: *WorkerEvent, allocator: Allocator) void {
+        switch (self.*) {
+            .file => |*transfer| transfer.deinitSelf(),
+            .message => |message| allocator.free(message.text),
+        }
+        self.* = undefined;
+    }
+};
+
+const TextSearch = ui.Worker(void, WorkerEvent, .{ .capacity = queue_limit });
+
 pub const TextSearchWorker = struct {
     allocator: Allocator,
     query: *const search.TextQuery,
@@ -70,14 +87,15 @@ pub const TextSearchWorker = struct {
 
     io_state: std.Io.Threaded,
     io: Io,
-    mutex: Io.Mutex = .init,
-    condition: Io.Condition = .init,
-    thread: ?std.Thread = null,
-    finished: bool = false,
+    worker: *TextSearch,
+    finished: std.atomic.Value(bool) = .init(false),
     progress: ?search.SearchProgressListener = null,
 
-    queue: std.array_list.Managed(Item),
-    messages: std.array_list.Managed(search.SearchMessage),
+    /// Main-thread-owned messages routed out of `.message` events.
+    messages: std.ArrayListUnmanaged(search.SearchMessage) = .empty,
+    /// Files displaced while routing messages / waiting for work.
+    pending_files: std.ArrayListUnmanaged(Item) = .empty,
+    stash: ?WorkerEvent = null,
     cancelled: std.atomic.Value(bool) = .init(false),
     child_mutex: Io.Mutex = .init,
     active_child: ?*RunningChild = null,
@@ -86,47 +104,61 @@ pub const TextSearchWorker = struct {
     pub fn init(allocator: Allocator, query: *const search.TextQuery, rg_path: []const u8) !*TextSearchWorker {
         const self = try allocator.create(TextSearchWorker);
         errdefer allocator.destroy(self);
-        self.* = .{
-            .allocator = allocator,
-            .query = query,
-            .rg_path = try allocator.dupe(u8, rg_path),
-            .threads = null,
-            .io_state = undefined,
-            .io = undefined,
-            .queue = std.array_list.Managed(Item).init(allocator),
-            .messages = std.array_list.Managed(search.SearchMessage).init(allocator),
-        };
+        self.* = undefined;
+        self.allocator = allocator;
+        self.query = query;
+        self.rg_path = try allocator.dupe(u8, rg_path);
         errdefer allocator.free(self.rg_path);
+        self.threads = null;
         self.io_state = std.Io.Threaded.init(std.heap.page_allocator, .{ .environ = processEnviron() });
-        self.io = self.io_state.io();
         errdefer self.io_state.deinit();
-        self.thread = try std.Thread.spawn(.{}, run, .{self});
+        self.io = self.io_state.io();
+        self.finished = .init(false);
+        self.progress = null;
+        self.messages = .empty;
+        self.pending_files = .empty;
+        self.stash = null;
+        self.cancelled = .init(false);
+        self.child_mutex = .init;
+        self.active_child = null;
+        self.failure = .init(false);
+        self.worker = TextSearch.start(WorkerHooks, allocator, self.io, self) catch {
+            return error.ThreadSpawnFailed;
+        };
+        errdefer self.worker.terminate(self.io);
         return self;
     }
 
     pub fn deinit(self: *TextSearchWorker) void {
         self.cancel();
-        if (self.thread) |thread| {
-            thread.join();
-            self.thread = null;
-        }
-        self.mutex.lockUncancelable(self.io);
-        for (self.queue.items) |*item| item.deinit();
-        self.queue.deinit();
+        self.worker.terminate(self.io);
+        if (self.stash) |*event| event.deinit(self.allocator);
+        self.stash = null;
+        for (self.pending_files.items) |*item| item.deinit();
+        self.pending_files.deinit(self.allocator);
         for (self.messages.items) |message| self.allocator.free(message.text);
-        self.messages.deinit();
-        self.mutex.unlock(self.io);
+        self.messages.deinit(self.allocator);
         self.io_state.deinit();
         self.allocator.free(self.rg_path);
         self.allocator.destroy(self);
     }
 
+    fn workerWake(self: *TextSearchWorker) ui.WorkerIo.Wake {
+        return .{ .context = self, .notify = onWorkerWake };
+    }
+
+    fn onWorkerWake(context: *anyopaque) void {
+        const self: *TextSearchWorker = @ptrCast(@alignCast(context));
+        if (self.progress) |listener| listener.notify(listener.context);
+    }
+
     pub fn cancel(self: *TextSearchWorker) void {
         self.cancelled.store(true, .release);
         self.killActive();
-        self.mutex.lockUncancelable(self.io);
-        self.condition.broadcast(self.io);
-        self.mutex.unlock(self.io);
+        // Closing the worker->main direction immediately wakes a worker
+        // blocked in `postMessageBlocking` with `error.Closed`.
+        var port = self.worker.port();
+        port.closeIncoming(self.io);
     }
 
     /// Transfers up to `max_files` queued files to the caller. Returns an
@@ -134,89 +166,130 @@ pub const TextSearchWorker = struct {
     pub fn takeBatch(self: *TextSearchWorker, allocator: Allocator, max_files: usize) ![]Item {
         var result = std.array_list.Managed(Item).init(allocator);
         errdefer result.deinit();
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        const count = @min(max_files, self.queue.items.len);
-        for (self.queue.items[0..count]) |item| try result.append(item);
-        if (count > 0) {
-            const remaining = self.queue.items.len - count;
-            if (remaining > 0) {
-                std.mem.copyForwards(Item, self.queue.items[0..remaining], self.queue.items[count..]);
-            }
-            self.queue.items.len = remaining;
-            self.condition.broadcast(self.io);
+        if (max_files == 0) return result.toOwnedSlice();
+
+        if (self.stash) |event| {
+            self.stash = null;
+            self.routeEvent(event, &result, max_files);
+        }
+        while (self.pending_files.items.len > 0 and result.items.len < max_files) {
+            const item = self.pending_files.orderedRemove(0);
+            try result.append(item);
+        }
+        while (result.items.len < max_files) {
+            const maybe_event = self.worker.tryReceive(self.io) catch break;
+            const event = maybe_event orelse break;
+            self.routeEvent(event, &result, max_files);
+            if (self.stash != null) break;
         }
         return result.toOwnedSlice();
     }
 
+    fn routeEvent(self: *TextSearchWorker, event: WorkerEvent, result: *std.array_list.Managed(Item), max_files: usize) void {
+        const owned = event;
+        switch (owned) {
+            .file => |transfer| {
+                var mutable = transfer;
+                const item = mutable.take();
+                if (result.items.len < max_files) {
+                    result.append(item) catch {
+                        self.stash = .{ .file = ui.Transfer(Item).init(item) };
+                    };
+                } else {
+                    self.stash = .{ .file = ui.Transfer(Item).init(item) };
+                }
+            },
+            .message => |message| {
+                self.messages.append(self.allocator, message) catch self.allocator.free(message.text);
+            },
+        }
+    }
+
     pub fn setProgressListener(self: *TextSearchWorker, listener: search.SearchProgressListener) void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
         self.progress = listener;
-        if (self.finished or self.queue.items.len > 0) listener.notify(listener.context);
+        self.worker.setWake(self.io, self.workerWake());
+        if (self.finished.load(.acquire) or self.hasQueued()) listener.notify(listener.context);
     }
 
     pub fn isFinished(self: *TextSearchWorker) bool {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        return self.finished;
+        return self.finished.load(.acquire) or self.worker.isClosed();
     }
 
     pub fn hasQueued(self: *TextSearchWorker) bool {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        return self.queue.items.len > 0;
+        if (self.stash != null or self.pending_files.items.len > 0) return true;
+        return self.worker.hasPending();
     }
 
     /// Waits up to `timeout_ms` for work or completion.
     pub fn waitForWork(self: *TextSearchWorker, timeout_ms: i64) bool {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        if (self.queue.items.len > 0 or self.finished or self.failure.load(.acquire)) return true;
+        if (self.hasQueued() or self.isFinished()) return true;
         if (timeout_ms <= 0) return false;
-        const deadline = time_compat.milliTimestamp(self.io) + timeout_ms;
-        while (!self.finished and !self.failure.load(.acquire) and self.queue.items.len == 0) {
-            const now = time_compat.milliTimestamp(self.io);
-            if (now >= deadline) break;
-            self.condition.waitTimeout(self.io, &self.mutex, .{
-                .duration = .{ .raw = std.Io.Duration.fromMilliseconds(@max(deadline - now, 1)), .clock = .awake },
-            }) catch |err| switch (err) {
-                error.Timeout => {},
-                else => break,
-            };
+        const maybe_event = self.worker.receiveTimeout(self.io, .fromMilliseconds(timeout_ms)) catch |err| switch (err) {
+            error.Timeout => null,
+            error.Closed => return true,
+            error.Canceled => return false,
+        };
+        if (maybe_event) |event| {
+            self.stash = event;
+            return true;
         }
-        return self.queue.items.len > 0 or self.finished or self.failure.load(.acquire);
+        return false;
     }
 
     /// Takes runtime messages accumulated by the worker.
     pub fn takeMessages(self: *TextSearchWorker, allocator: Allocator) ![]search.SearchMessage {
         _ = allocator;
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        return self.messages.toOwnedSlice();
+        if (self.stash) |event| {
+            self.stash = null;
+            switch (event) {
+                .message => |message| self.messages.append(self.allocator, message) catch self.allocator.free(message.text),
+                .file => |transfer| {
+                    var mutable = transfer;
+                    var item = mutable.take();
+                    self.pending_files.append(self.allocator, item) catch |err| {
+                        item.deinit();
+                        return err;
+                    };
+                },
+            }
+        }
+        while (true) {
+            const maybe_event = self.worker.tryReceive(self.io) catch break;
+            const event = maybe_event orelse break;
+            switch (event) {
+                .message => |message| self.messages.append(self.allocator, message) catch self.allocator.free(message.text),
+                .file => |transfer| {
+                    var mutable = transfer;
+                    var item = mutable.take();
+                    self.pending_files.append(self.allocator, item) catch |err| {
+                        item.deinit();
+                        return err;
+                    };
+                },
+            }
+        }
+        return self.messages.toOwnedSlice(self.allocator);
     }
 
-    fn run(self: *TextSearchWorker) void {
-        self.work() catch |err| {
-            self.addMessageFmt("Text search failed: {s}", .{@errorName(err)}) catch {};
-            self.failure.store(true, .release);
+    fn runWorker(self: *TextSearchWorker, port: *TextSearch.ParentPort, serial: Io) void {
+        self.work(port, serial) catch |err| {
+            if (!self.cancelled.load(.acquire)) {
+                self.addMessageFmt("Text search failed: {s}", .{@errorName(err)}, port, serial);
+                self.failure.store(true, .release);
+            }
         };
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        self.finished = true;
-        self.condition.broadcast(self.io);
-        if (self.progress) |listener| listener.notify(listener.context);
+        self.finished.store(true, .release);
     }
 
-    fn work(self: *TextSearchWorker) !void {
+    fn work(self: *TextSearchWorker, port: *TextSearch.ParentPort, serial: Io) !void {
         for (self.query.folder_queries, 0..) |folder_query, folder_index| {
             if (self.cancelled.load(.acquire)) return;
-            try self.runFolder(folder_query, folder_index);
+            try self.runFolder(folder_query, folder_index, port, serial);
             if (self.failure.load(.acquire)) return;
         }
     }
 
-    fn runFolder(self: *TextSearchWorker, folder_query: search.FolderQuery, folder_index: usize) !void {
+    fn runFolder(self: *TextSearchWorker, folder_query: search.FolderQuery, folder_index: usize, port: *TextSearch.ParentPort, serial: Io) !void {
         var exclude_globs = try collectExcludeGlobs(self.allocator, self.query, folder_query);
         defer freeStrings(self.allocator, exclude_globs);
         const exceptions = try collectExceptionGlobs(self.allocator, self.query);
@@ -229,14 +302,14 @@ pub const TextSearchWorker = struct {
             reported.deinit();
         }
 
-        const first = try self.runFolderMode(folder_query, folder_index, false, &exclude_globs, &reported, null, null, false);
+        const first = try self.runFolderMode(folder_query, folder_index, false, &exclude_globs, &reported, null, null, false, port, serial);
         if (self.cancelled.load(.acquire) or self.failure.load(.acquire)) return;
         if (first.retry) {
-            _ = self.runFolderMode(folder_query, folder_index, false, &exclude_globs, null, &reported, null, true) catch .{};
+            _ = self.runFolderMode(folder_query, folder_index, false, &exclude_globs, null, &reported, null, true, port, serial) catch .{};
             if (self.cancelled.load(.acquire) or self.failure.load(.acquire)) return;
         }
         if (exceptions.len > 0) {
-            _ = self.runFolderMode(folder_query, folder_index, true, &exclude_globs, null, null, exceptions, false) catch .{};
+            _ = self.runFolderMode(folder_query, folder_index, true, &exclude_globs, null, null, exceptions, false, port, serial) catch .{};
             if (self.cancelled.load(.acquire) or self.failure.load(.acquire)) return;
         }
     }
@@ -253,6 +326,8 @@ pub const TextSearchWorker = struct {
         paths_to_skip: ?*const std.StringHashMap(usize),
         exceptions: ?[]const []const u8,
         ignore_symlinks: bool,
+        port: *TextSearch.ParentPort,
+        serial: Io,
     ) !ModeResult {
         var args = try engine.buildArgs(self.allocator, self.query, folder_query, .{
             .threads = self.threads,
@@ -282,7 +357,7 @@ pub const TextSearchWorker = struct {
             .create_no_window = builtin.os.tag == .windows,
         }) catch |err| switch (err) {
             error.FileNotFound => {
-                try self.addMessage(MISSING_RIPGREP_MESSAGE);
+                self.addMessage(MISSING_RIPGREP_MESSAGE, port, serial);
                 self.failure.store(true, .release);
                 return .{};
             },
@@ -309,6 +384,8 @@ pub const TextSearchWorker = struct {
 
         var sink = RunSink{
             .worker = self,
+            .port = port,
+            .serial = serial,
             .folder_index = folder_index,
             .exception_run = exception_run,
             .track_paths = track_paths,
@@ -370,7 +447,7 @@ pub const TextSearchWorker = struct {
         }
 
         if (parser.malformed and !exception_run) {
-            self.addMessageFmt("Text search returned malformed ripgrep output", .{}) catch {};
+            self.addMessageFmt("Text search returned malformed ripgrep output", .{}, port, serial);
         }
         if (self.cancelled.load(.acquire)) return .{};
         if (read_error) |err| return err;
@@ -379,7 +456,9 @@ pub const TextSearchWorker = struct {
             self.addMessageFmt(
                 "Symbolic links in '{s}' were not followed because they form too many loops, so results may be incomplete.",
                 .{root_path},
-            ) catch {};
+                port,
+                serial,
+            );
             return .{ .retry = true };
         }
 
@@ -391,35 +470,31 @@ pub const TextSearchWorker = struct {
             if (engine.errorMessageForDisplay(self.allocator, drain.capture.value())) |display| {
                 const text = display.text;
                 const is_loop_warning = std.mem.indexOf(u8, text, "File system loop found") != null;
-                self.addOwnedMessage(text, if (is_loop_warning) .warning else display.kind) catch self.allocator.free(text);
+                self.sendOwnedMessage(text, if (is_loop_warning) .warning else display.kind, port, serial);
                 if (!is_loop_warning and display.kind == .err) self.failure.store(true, .release);
             }
         }
         return .{};
     }
 
-    fn queueFile(self: *TextSearchWorker, file: engine.ParsedFile, folder_index: usize, exception_run: bool) !void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        while (self.queue.items.len >= queue_limit and !self.cancelled.load(.acquire)) {
-            self.condition.waitUncancelable(self.io, &self.mutex);
-        }
-        if (self.cancelled.load(.acquire)) {
-            var mutable = file;
-            mutable.deinit();
-            return;
-        }
-        self.queue.append(.{
+    fn queueFile(
+        self: *TextSearchWorker,
+        file: engine.ParsedFile,
+        folder_index: usize,
+        exception_run: bool,
+        port: *TextSearch.ParentPort,
+        serial: Io,
+    ) !void {
+        var item = Item{
             .folder_index = folder_index,
             .exception_run = exception_run,
             .file = file,
-        }) catch {
-            var mutable = file;
-            mutable.deinit();
-            return error.OutOfMemory;
         };
-        if (self.progress) |listener| listener.notify(listener.context);
-        self.condition.broadcast(self.io);
+        port.postMessageBlocking(serial, .{ .file = ui.Transfer(Item).init(item) }) catch |err| {
+            item.deinit();
+            if (err == error.Closed and self.cancelled.load(.acquire)) return;
+            return err;
+        };
     }
 
     fn kill(self: *TextSearchWorker, running: *RunningChild) void {
@@ -461,32 +536,43 @@ pub const TextSearchWorker = struct {
         return term;
     }
 
-    fn addMessage(self: *TextSearchWorker, text: []const u8) !void {
-        const copy = try self.allocator.dupe(u8, text);
-        self.addOwnedMessage(copy, .err) catch |err| {
-            self.allocator.free(copy);
-            return err;
-        };
+    fn addMessage(self: *TextSearchWorker, text: []const u8, port: *TextSearch.ParentPort, serial: Io) void {
+        const copy = self.allocator.dupe(u8, text) catch return;
+        self.sendOwnedMessage(copy, .err, port, serial);
     }
 
-    fn addMessageFmt(self: *TextSearchWorker, comptime fmt: []const u8, args: anytype) !void {
-        const text = try std.fmt.allocPrint(self.allocator, fmt, args);
-        self.addOwnedMessage(text, .warning) catch |err| {
-            self.allocator.free(text);
-            return err;
-        };
+    fn addMessageFmt(self: *TextSearchWorker, comptime fmt: []const u8, args: anytype, port: *TextSearch.ParentPort, serial: Io) void {
+        const text = std.fmt.allocPrint(self.allocator, fmt, args) catch return;
+        self.sendOwnedMessage(text, .warning, port, serial);
     }
 
-    fn addOwnedMessage(self: *TextSearchWorker, text: []u8, kind: search.SearchMessageKind) !void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        try self.messages.append(.{ .text = text, .kind = kind });
-        self.condition.broadcast(self.io);
+    fn sendOwnedMessage(self: *TextSearchWorker, text: []u8, kind: search.SearchMessageKind, port: *TextSearch.ParentPort, serial: Io) void {
+        _ = self;
+        _ = port.postMessageOrDrop(serial, .{ .message = .{ .text = text, .kind = kind } });
+    }
+};
+
+const WorkerHooks = struct {
+    pub const State = struct {
+        client: *TextSearchWorker,
+        io: Io,
+        port: TextSearch.ParentPort,
+    };
+
+    pub fn setup(state: *State, client: *TextSearchWorker, io: Io, port: TextSearch.ParentPort) void {
+        state.* = .{ .client = client, .io = io, .port = port };
+    }
+
+    pub fn run(state: *State) void {
+        var port = state.port;
+        state.client.runWorker(&port, state.io);
     }
 };
 
 const RunSink = struct {
     worker: *TextSearchWorker,
+    port: *TextSearch.ParentPort,
+    serial: Io,
     folder_index: usize,
     exception_run: bool,
     track_paths: ?*std.StringHashMap(usize),
@@ -512,7 +598,7 @@ const RunSink = struct {
                 try track.put(key, 1);
             }
         }
-        try self.worker.queueFile(owned, self.folder_index, self.exception_run);
+        try self.worker.queueFile(owned, self.folder_index, self.exception_run, self.port, self.serial);
     }
 };
 
