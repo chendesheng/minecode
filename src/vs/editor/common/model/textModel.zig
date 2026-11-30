@@ -1673,8 +1673,7 @@ pub const TextModel = struct {
                 };
 
                 const has_injected_decorations = self._decorationsTree._injectedTextDecorationsTree.root != @import("intervalTree.zig").SENTINEL;
-                const newLineCountI: isize = @intCast(newLineCount);
-                var lineCount: isize = @intCast(oldLineCount);
+                var lineCount = oldLineCount;
                 for (contentChanges) |change| {
                     const res = countEOL(change.modelContentChange.text.items);
                     const eolCount = res.eolCount;
@@ -1687,9 +1686,11 @@ pub const TextModel = struct {
                     const insertingLinesCnt = eolCount;
                     const editingLinesCnt: usize = @min(deletingLinesCnt, insertingLinesCnt);
 
-                    const changeLineCountDelta: isize = @as(isize, @intCast(insertingLinesCnt)) - @as(isize, @intCast(deletingLinesCnt));
-
-                    const currentEditStartLineNumber: usize = @intCast(newLineCountI - lineCount - changeLineCountDelta + @as(isize, @intCast(startLineNumber)));
+                    lineCount = lineCount - deletingLinesCnt + insertingLinesCnt;
+                    // Edits run bottom to top. The lines below this edit's start
+                    // have their final count, even if earlier edits shift them.
+                    const linesBelowStart = lineCount - startLineNumber;
+                    const currentEditStartLineNumber = newLineCount - linesBelowStart;
                     const firstEditLineNumber: usize = currentEditStartLineNumber;
                     const lastInsertedLineNumber: usize = currentEditStartLineNumber + insertingLinesCnt;
                     const line_count_now = self.getLineCount();
@@ -1753,7 +1754,7 @@ pub const TextModel = struct {
                         // Must insert some lines
                         const spliceLineNumber = startLineNumber + editingLinesCnt;
                         const cnt = insertingLinesCnt - editingLinesCnt;
-                        const fromLineNumber: usize = @intCast(newLineCountI - lineCount - @as(isize, @intCast(cnt)) + @as(isize, @intCast(spliceLineNumber)) + 1);
+                        const fromLineNumber = currentEditStartLineNumber + editingLinesCnt + 1;
                         var injectedTexts = try ArrayList(?[]const LineInjectedText).initCapacity(allocator, cnt);
                         var newLines = try ArrayList(String).initCapacity(allocator, cnt);
                         var i: usize = 0;
@@ -1781,8 +1782,6 @@ pub const TextModel = struct {
                         errdefer inserted_event.deinit();
                         try rawContentChanges.append(.{ .linesInserted = inserted_event });
                     }
-
-                    lineCount += changeLineCountDelta;
                 }
 
                 var changes = try ArrayList(ModelContentChange).initCapacity(allocator, contentChanges.len);

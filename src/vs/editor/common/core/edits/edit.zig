@@ -70,12 +70,12 @@ pub fn BaseEdit(comptime T: type) type {
             const arena_allocator = result.arena.allocator();
             result.replacements = try arena_allocator.alloc(T, replacements.len);
 
-            var last_end_ex: isize = -1;
+            var last_end_ex: usize = 0;
             for (replacements, 0..) |replacement, i| {
-                if (toIsize(replacement.replaceRange.start) < last_end_ex) {
+                if (replacement.replaceRange.start < last_end_ex) {
                     return error.EditsNotDisjointAndSorted;
                 }
-                last_end_ex = toIsize(replacement.replaceRange.endExclusive);
+                last_end_ex = replacement.replaceRange.endExclusive;
                 result.replacements[i] = try replacement.clone(arena_allocator);
             }
             return result;
@@ -609,6 +609,14 @@ test "Edit: getNewRanges and joined range" {
 test "Edit: sorted and disjoint invariant" {
     const allocator = std.testing.allocator;
     const Replacement = AnnotationReplacement(u8);
+
+    const end = std.math.maxInt(usize);
+    var edit = try Edit(Replacement).create(allocator, &.{
+        Replacement.init(OffsetRange.init(0, 0), 0, 'a'),
+        Replacement.init(OffsetRange.init(end - 1, end), 0, 'b'),
+    });
+    defer edit.deinit();
+    try std.testing.expectEqual(end, edit.replacements[1].replaceRange.endExclusive);
 
     try std.testing.expectError(
         error.EditsNotDisjointAndSorted,
