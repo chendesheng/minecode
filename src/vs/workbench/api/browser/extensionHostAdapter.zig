@@ -2921,8 +2921,7 @@ fn applyCursorMove(editor: *Editor, args: []const std.json.Value) !bool {
     const to = objectString(object, "to") orelse return false;
     const by = objectString(object, "by");
     const select = objectBool(object, "select");
-    const raw_value = objectUsize(object, "value");
-    const value = if (raw_value == null or raw_value.? == 0) @as(?usize, 1) else raw_value;
+    const value = objectUsize(object, "value");
     const no_history = objectBool(object, "noHistory");
     const parsed = cursor_move.CursorMoveCommands.parse(to, by, select, value, no_history) orelse return false;
     return editor.cursorMove(parsed);

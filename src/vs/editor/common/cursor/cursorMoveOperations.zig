@@ -65,8 +65,8 @@ pub const MoveOperations = struct {
             lineNumber = cursor.selection.startLineNumber;
             column = cursor.selection.startColumn;
         } else {
-            const delta = -@as(isize, @intCast(noOfColumns - 1));
-            const pos = cursor.position.delta(null, delta);
+            const offset = noOfColumns -| 1;
+            const pos = cursor.position.with(null, cursor.position.column -| offset);
             const normalizedPos = model.normalizePosition(model.context, clipPositionColumn(model, pos), .Left);
             const p = left(config, model, normalizedPos);
             lineNumber = p.lineNumber;
@@ -132,7 +132,8 @@ pub const MoveOperations = struct {
             lineNumber = cursor.selection.endLineNumber;
             column = cursor.selection.endColumn;
         } else {
-            const pos = cursor.position.delta(null, @intCast(noOfColumns - 1));
+            const offset = noOfColumns -| 1;
+            const pos = cursor.position.with(null, cursor.position.column +| offset);
             const normalizedPos = model.normalizePosition(model.context, clipPositionColumn(model, pos), .Right);
             const r = right(config, model, normalizedPos);
             lineNumber = r.lineNumber;
@@ -419,6 +420,11 @@ test "cursor move: moveLeft, moveRight, vertical, and line boundaries" {
 
     const right = MoveOperations.moveRight(&config, model, cursor, false, 1);
     try std.testing.expectEqual(@as(usize, 4), right.position.column);
+    try std.testing.expectEqual(left.position, MoveOperations.moveLeft(&config, model, cursor, false, 0).position);
+    try std.testing.expectEqual(right.position, MoveOperations.moveRight(&config, model, cursor, false, 0).position);
+    const longest = std.math.maxInt(usize);
+    try std.testing.expectEqual(Position.init(1, 4), MoveOperations.moveLeft(&config, model, cursor, false, longest).position);
+    try std.testing.expectEqual(Position.init(3, 1), MoveOperations.moveRight(&config, model, cursor, false, longest).position);
 
     const vertical = MoveOperations.vertical(&config, model, 1, 2, 0, 2, false, null);
     try std.testing.expectEqual(@as(usize, 2), vertical.lineNumber);

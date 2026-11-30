@@ -469,7 +469,7 @@ pub const CursorMoveCommands = struct {
             .direction = direction,
             .unit = unit,
             .select = select,
-            .value = value orelse 1,
+            .value = @max(value orelse 1, 1),
             .no_history = no_history,
         };
     }

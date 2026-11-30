@@ -169,5 +169,7 @@ test "cursorMoveCommands: viewport moves and argument parsing" {
     try std.testing.expectEqual(@import("../../../common/cursor/cursorMoveCommands.zig").Unit.character, parsed.unit);
     try std.testing.expect(parsed.select);
     try std.testing.expectEqual(@as(usize, 3), parsed.value);
+    try std.testing.expectEqual(1, CursorMoveCommands.parse("left", "character", false, 0, false).?.value);
+    try std.testing.expectEqual(1, CursorMoveCommands.parse("right", "character", false, null, false).?.value);
     try std.testing.expect(CursorMoveCommands.parse("not-a-direction", null, false, null, false) == null);
 }
