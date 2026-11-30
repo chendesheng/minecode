@@ -251,8 +251,8 @@ test "SnippetParser, marker offsets and enclosing placeholders" {
     defer snippet.deinit();
     const placeholders = try snippet.placeholders();
     try std.testing.expectEqual(@as(usize, 2), placeholders.len);
-    try std.testing.expectEqual(@as(isize, 3), snippet.offset(placeholders[0]));
-    try std.testing.expectEqual(@as(isize, 6), snippet.offset(placeholders[1]));
+    try std.testing.expectEqual(@as(?usize, 3), try snippet.offset(placeholders[0]));
+    try std.testing.expectEqual(@as(?usize, 6), try snippet.offset(placeholders[1]));
     const enclosing = try snippet.enclosingPlaceholders(placeholders[1]);
     try std.testing.expectEqual(@as(usize, 1), enclosing.len);
     try std.testing.expect(enclosing[0] == placeholders[0]);

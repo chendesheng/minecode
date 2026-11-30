@@ -64,8 +64,8 @@ pub const OneSnippet = struct {
     snippet_line_leading_whitespace: []u8,
     placeholder_decorations: ?std.AutoHashMap(*Marker, u64) = null,
     placeholder_groups: std.ArrayListUnmanaged(std.ArrayListUnmanaged(*Marker)) = .empty,
-    offset: isize = -1,
-    placeholder_groups_idx: isize = -1,
+    offset: ?usize = null,
+    placeholder_groups_idx: ?usize = null,
     nesting_level: f64 = 1,
 
     pub fn init(
@@ -112,7 +112,7 @@ pub const OneSnippet = struct {
     }
 
     pub fn initialize(self: *OneSnippet, position: Position) void {
-        self.offset = @intCast(self.editor.model.getOffsetAt(position));
+        self.offset = self.editor.model.getOffsetAt(position);
     }
 
     fn ownerId(self: *OneSnippet) usize {
@@ -121,7 +121,7 @@ pub const OneSnippet = struct {
 
     fn initDecorations(self: *OneSnippet) !void {
         if (self.placeholder_decorations != null) return;
-        std.debug.assert(self.offset >= 0);
+        const base_offset = self.offset orelse return error.UninitializedSnippet;
         var map = std.AutoHashMap(*Marker, u64).init(self.allocator);
         errdefer map.deinit();
 
@@ -132,10 +132,11 @@ pub const OneSnippet = struct {
         defer placeholder_list.deinit(self.allocator);
 
         for (placeholders) |placeholder| {
-            const placeholder_offset = self.snippet.offset(placeholder);
+            const placeholder_offset = (try self.snippet.offset(placeholder)) orelse return error.MissingPlaceholder;
+            const start_offset = base_offset + placeholder_offset;
             const placeholder_len = self.snippet.fullLen(placeholder);
-            const start = self.editor.model.getPositionAt(@intCast(self.offset + placeholder_offset));
-            const end = self.editor.model.getPositionAt(@intCast(self.offset + placeholder_offset + @as(isize, @intCast(placeholder_len))));
+            const start = self.editor.model.getPositionAt(start_offset);
+            const end = self.editor.model.getPositionAt(start_offset + placeholder_len);
             const range = Range.init(start.lineNumber, start.column, end.lineNumber, end.column);
             try decorations.append(self.allocator, .{
                 .range = range,
@@ -157,7 +158,7 @@ pub const OneSnippet = struct {
         try self.initDecorations();
         const model = self.editor.model;
 
-        if (self.placeholder_groups_idx >= 0) {
+        if (self.placeholder_groups_idx) |index| {
             var operations = std.ArrayListUnmanaged(TextEdit).empty;
             defer operations.deinit(self.allocator);
             var owned_texts = std.ArrayListUnmanaged([]u8).empty;
@@ -165,7 +166,7 @@ pub const OneSnippet = struct {
                 for (owned_texts.items) |text| self.allocator.free(text);
                 owned_texts.deinit(self.allocator);
             }
-            const group = self.placeholder_groups.items[@intCast(self.placeholder_groups_idx)];
+            const group = self.placeholder_groups.items[index];
             for (group.items) |placeholder| {
                 if (placeholder.transform) |transform| {
                     const id = self.placeholder_decorations.?.get(placeholder);
@@ -187,20 +188,24 @@ pub const OneSnippet = struct {
         }
 
         var could_skip = false;
-        if (fwd == true and self.placeholder_groups_idx < @as(isize, @intCast(self.placeholder_groups.items.len)) - 1) {
-            self.placeholder_groups_idx += 1;
-            could_skip = true;
-        } else if (fwd == false and self.placeholder_groups_idx > 0) {
-            self.placeholder_groups_idx -= 1;
+        if (fwd == true) {
+            const next = if (self.placeholder_groups_idx) |i| i + 1 else 0;
+            if (next < self.placeholder_groups.items.len) {
+                self.placeholder_groups_idx = next;
+                could_skip = true;
+            }
+        } else if (fwd == false and (self.placeholder_groups_idx orelse 0) > 0) {
+            self.placeholder_groups_idx = self.placeholder_groups_idx.? - 1;
             could_skip = true;
         }
+        const active_index = self.placeholder_groups_idx orelse return self.allocator.alloc(Selection, 0);
 
         var active = std.AutoHashMap(*Marker, void).init(self.allocator);
         defer active.deinit();
         var selections = std.ArrayListUnmanaged(Selection).empty;
         defer selections.deinit(self.allocator);
 
-        const group = self.placeholder_groups.items[@intCast(self.placeholder_groups_idx)];
+        const group = self.placeholder_groups.items[active_index];
         for (group.items) |placeholder| {
             const id = self.placeholder_decorations.?.get(placeholder);
             const range = if (id) |decoration_id| model.getDecorationRange(decoration_id) else null;
@@ -275,11 +280,12 @@ pub const OneSnippet = struct {
     }
 
     pub fn isAtFirstPlaceholder(self: *const OneSnippet) bool {
-        return self.placeholder_groups_idx <= 0 or self.placeholder_groups.items.len == 0;
+        return (self.placeholder_groups_idx orelse 0) == 0 or self.placeholder_groups.items.len == 0;
     }
 
     pub fn isAtLastPlaceholder(self: *const OneSnippet) bool {
-        return self.placeholder_groups_idx == @as(isize, @intCast(self.placeholder_groups.items.len)) - 1;
+        const index = self.placeholder_groups_idx orelse return self.placeholder_groups.items.len == 0;
+        return index + 1 == self.placeholder_groups.items.len;
     }
 
     pub fn hasPlaceholder(self: *OneSnippet) bool {
@@ -343,8 +349,8 @@ pub const OneSnippet = struct {
 
     pub fn activeChoice(self: *OneSnippet) ?ActiveChoice {
         const decorations = self.placeholder_decorations orelse return null;
-        if (self.placeholder_groups_idx < 0) return null;
-        const group = self.placeholder_groups.items[@intCast(self.placeholder_groups_idx)];
+        const index = self.placeholder_groups_idx orelse return null;
+        const group = self.placeholder_groups.items[index];
         if (group.items.len == 0) return null;
         const placeholder = group.items[0];
         const choice = placeholder.choice() orelse return null;
@@ -361,13 +367,14 @@ pub const OneSnippet = struct {
     }
 
     pub fn activePlaceholderCount(self: *const OneSnippet) usize {
-        if (self.placeholder_groups_idx < 0) return 0;
-        return self.placeholder_groups.items[@intCast(self.placeholder_groups_idx)].items.len;
+        const index = self.placeholder_groups_idx orelse return 0;
+        return self.placeholder_groups.items[index].items.len;
     }
 
     pub fn merge(self: *OneSnippet, others: *std.ArrayListUnmanaged(*OneSnippet)) !void {
+        const active_index = self.placeholder_groups_idx orelse return;
         self.nesting_level *= 10;
-        const group = self.placeholder_groups.items[@intCast(self.placeholder_groups_idx)];
+        const group = self.placeholder_groups.items[active_index];
 
         for (group.items) |placeholder| {
             if (others.items.len == 0) break;
@@ -407,10 +414,11 @@ pub const OneSnippet = struct {
             for (nested_placeholders, 0..) |original, nested_index| {
                 if (nested_index >= cloned_placeholders.len) break;
                 const cloned = cloned_placeholders[nested_index];
-                const placeholder_offset = nested.snippet.offset(original);
+                const placeholder_offset = (try nested.snippet.offset(original)) orelse return error.MissingPlaceholder;
+                const start_offset = (nested.offset orelse return error.UninitializedSnippet) + placeholder_offset;
                 const placeholder_len = nested.snippet.fullLen(original);
-                const start = self.editor.model.getPositionAt(@intCast(nested.offset + placeholder_offset));
-                const end = self.editor.model.getPositionAt(@intCast(nested.offset + placeholder_offset + @as(isize, @intCast(placeholder_len))));
+                const start = self.editor.model.getPositionAt(start_offset);
+                const end = self.editor.model.getPositionAt(start_offset + placeholder_len);
                 try decorations.append(self.allocator, .{
                     .range = Range.init(start.lineNumber, start.column, end.lineNumber, end.column),
                     .options = decorationFor(cloned, false),
@@ -498,7 +506,9 @@ pub const OneSnippet = struct {
                 return comparePlaceholders(a.items[0], b.items[0]) < 0;
             }
         }.lessThan);
-        self.placeholder_groups_idx = @min(self.placeholder_groups_idx, @as(isize, @intCast(self.placeholder_groups.items.len)) - 1);
+        if (self.placeholder_groups_idx) |index| {
+            self.placeholder_groups_idx = if (self.placeholder_groups.items.len == 0) null else @min(index, self.placeholder_groups.items.len - 1);
+        }
     }
 
     fn clearGroups(self: *OneSnippet) void {
@@ -553,7 +563,7 @@ pub const SnippetEdit = struct {
 
 const MergeLog = struct {
     nesting_level: f64,
-    placeholder_groups_idx: isize,
+    placeholder_groups_idx: ?usize,
     template: []u8,
 };
 
@@ -1220,12 +1230,12 @@ pub fn adjustWhitespace(
         try splitLines(snippet_allocator, marker.value, &lines);
 
         if (adjust_indentation) {
-            const offset = snippet.offset(marker);
+            const offset = (try snippet.offset(marker)) orelse return error.MissingMarker;
             if (offset == 0) {
                 lines.items[0] = try cursor_type_operations.normalizeIndentation(snippet_allocator, lines.items[0], model.getOptions().indentSize, model.getOptions().insertSpaces);
             } else {
                 if (snippet_text_string == null) snippet_text_string = try snippet.toString(allocator);
-                const previous = snippet_text_string.?[@intCast(offset - 1)];
+                const previous = snippet_text_string.?[offset - 1];
                 if (previous == '\n' or previous == '\r') {
                     const joined = try std.mem.concat(snippet_allocator, u8, &.{ line_leading_whitespace, lines.items[0] });
                     lines.items[0] = try cursor_type_operations.normalizeIndentation(snippet_allocator, joined, model.getOptions().indentSize, model.getOptions().insertSpaces);

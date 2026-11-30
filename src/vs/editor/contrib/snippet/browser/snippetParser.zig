@@ -279,26 +279,22 @@ pub const TextmateSnippet = struct {
         return (try self.placeholderInfo()).all;
     }
 
-    pub fn offset(self: *TextmateSnippet, marker: *Marker) isize {
+    pub fn offset(self: *TextmateSnippet, marker: *Marker) !?usize {
         var pos: usize = 0;
-        var found = false;
         var stack = std.ArrayListUnmanaged(*Marker).empty;
         defer stack.deinit(self.arenaAllocator());
-        for (self.children()) |child| stack.append(self.arenaAllocator(), child) catch return -1;
+        for (self.children()) |child| try stack.append(self.arenaAllocator(), child);
         while (stack.items.len > 0) {
             const candidate = stack.orderedRemove(0);
-            if (candidate == marker) {
-                found = true;
-                break;
-            }
+            if (candidate == marker) return pos;
             pos += candidate.len();
             var index = candidate.children.items.len;
             while (index > 0) {
                 index -= 1;
-                stack.insert(self.arenaAllocator(), 0, candidate.children.items[index]) catch return -1;
+                try stack.insert(self.arenaAllocator(), 0, candidate.children.items[index]);
             }
         }
-        return if (found) @intCast(pos) else -1;
+        return null;
     }
 
     pub fn fullLen(self: *TextmateSnippet, marker: *Marker) usize {
@@ -1441,7 +1437,7 @@ test "snippetParser: marker offsets and textmate strings" {
     const text = try parsed.toTextmateString(allocator);
     defer allocator.free(text);
     try std.testing.expectEqualStrings("this ${1:is ${2:nested with ${var}}}", text);
-    try std.testing.expectEqual(@as(isize, 0), parsed.offset(parsed.children()[0]));
+    try std.testing.expectEqual(@as(?usize, 0), try parsed.offset(parsed.children()[0]));
 }
 
 test "snippetParser: variable transform" {
