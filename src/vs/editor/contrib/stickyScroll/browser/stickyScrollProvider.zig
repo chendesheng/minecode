@@ -173,7 +173,7 @@ pub const StickyLineCandidateProvider = struct {
 
         var candidates = std.array_list.Managed(StickyLineCandidate).init(allocator);
         errdefer candidates.deinit();
-        try self.collectCandidates(range, element, &candidates, 0, 0, -1);
+        try self.collectCandidates(range, element, &candidates, 0, 0, null);
         const filtered = try self.filterHiddenRanges(allocator, candidates.items);
         candidates.deinit();
         return filtered;
@@ -187,7 +187,7 @@ pub const StickyLineCandidateProvider = struct {
         result: *std.array_list.Managed(StickyLineCandidate),
         depth: usize,
         top: usize,
-        last_start_line_number: isize,
+        last_start_line_number: ?usize,
     ) !void {
         if (outline_element.children.len == 0) return;
 
@@ -203,14 +203,9 @@ pub const StickyLineCandidateProvider = struct {
             }
         }
 
-        const lower_bound = updateIndex(binarySearch(
-            start_lines[0..start_line_count],
-            range.start_line_number,
-        ));
-        const upper_bound = updateIndex(binarySearch(
-            start_lines[0..start_line_count],
-            range.end_line_number,
-        ));
+        const lines = start_lines[0..start_line_count];
+        const lower_bound = candidateIndex(lines, range.start_line_number);
+        const upper_bound = candidateIndex(lines, range.end_line_number);
 
         var index = lower_bound;
         while (index <= upper_bound) : (index += 1) {
@@ -223,7 +218,7 @@ pub const StickyLineCandidateProvider = struct {
             if (end_line_number > start_line_number + 1 and
                 range.start_line_number <= end_line_number + 1 and
                 start_line_number - 1 <= range.end_line_number and
-                @as(isize, @intCast(start_line_number)) != last_start_line_number and
+                start_line_number != last_start_line_number and
                 self.editor.model.isValidRange(Range.init(start_line_number, 1, end_line_number, 1)))
             {
                 const height: usize = 1;
@@ -239,7 +234,7 @@ pub const StickyLineCandidateProvider = struct {
                     result,
                     depth + 1,
                     top + height,
-                    @intCast(start_line_number),
+                    start_line_number,
                 );
             }
         }
@@ -271,16 +266,8 @@ pub const StickyLineCandidateProvider = struct {
         return result.toOwnedSlice();
     }
 
-    /// Port of `updateIndex`.
-    fn updateIndex(index: isize) usize {
-        if (index == -1) return 0;
-        if (index < 0) return @intCast(-index - 2);
-        return @intCast(index);
-    }
-
-    /// Port of `binarySearch` for strictly ascending line numbers: returns the
-    /// found index or `-insertionPoint - 1`.
-    fn binarySearch(values: []const usize, target: usize) isize {
+    /// Use an exact match or the preceding candidate, clamped to the first slot.
+    fn candidateIndex(values: []const usize, target: usize) usize {
         var low: usize = 0;
         var high: usize = values.len;
         while (low < high) {
@@ -290,22 +277,22 @@ pub const StickyLineCandidateProvider = struct {
             } else if (target > values[mid]) {
                 low = mid + 1;
             } else {
-                return @intCast(mid);
+                return mid;
             }
         }
-        return -@as(isize, @intCast(low)) - 1;
+        return low -| 1;
     }
 };
 
 const testing = std.testing;
 
-test "sticky candidate binarySearch and updateIndex" {
+test "sticky candidate lookup selects an exact or preceding start line" {
+    const lookup = StickyLineCandidateProvider.candidateIndex;
     const values = [_]usize{ 2, 5, 9 };
-    try testing.expectEqual(@as(isize, 0), StickyLineCandidateProvider.binarySearch(&values, 2));
-    try testing.expectEqual(@as(isize, 1), StickyLineCandidateProvider.binarySearch(&values, 5));
-    try testing.expectEqual(@as(isize, -1), StickyLineCandidateProvider.binarySearch(&values, 1));
-    try testing.expectEqual(@as(isize, -3), StickyLineCandidateProvider.binarySearch(&values, 7));
-    try testing.expectEqual(@as(usize, 0), StickyLineCandidateProvider.updateIndex(-1));
-    try testing.expectEqual(@as(usize, 1), StickyLineCandidateProvider.updateIndex(-3));
-    try testing.expectEqual(@as(usize, 2), StickyLineCandidateProvider.updateIndex(2));
+    try testing.expectEqual(0, lookup(&.{}, 1));
+    try testing.expectEqual(0, lookup(&values, 1));
+    try testing.expectEqual(0, lookup(&values, 2));
+    try testing.expectEqual(1, lookup(&values, 5));
+    try testing.expectEqual(1, lookup(&values, 7));
+    try testing.expectEqual(2, lookup(&values, 10));
 }

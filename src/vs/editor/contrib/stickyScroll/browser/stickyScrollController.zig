@@ -174,7 +174,7 @@ pub const StickyScrollController = struct {
         self.scheduler.cancel();
         self.host_bound = false;
         self.widget.focused = false;
-        self.widget.focused_index = -1;
+        self.widget.focused_index = null;
         self.widget.resetRenderedRows();
     }
 
@@ -291,16 +291,14 @@ pub const StickyScrollController = struct {
 
     pub fn focusNext(self: *StickyScrollController) void {
         if (!self.widget.focused) return;
-        if (self.widget.focused_index < @as(isize, @intCast(self.widget.lineNumberCount())) - 1) {
-            self.widget.focusLineWithIndex(self.widget.focused_index + 1);
-        }
+        const next = if (self.widget.focused_index) |index| index + 1 else 0;
+        if (next < self.widget.lineNumberCount()) self.widget.focusLineWithIndex(next);
     }
 
     pub fn focusPrevious(self: *StickyScrollController) void {
         if (!self.widget.focused) return;
-        if (self.widget.focused_index > 0) {
-            self.widget.focusLineWithIndex(self.widget.focused_index - 1);
-        }
+        const index = self.widget.focused_index orelse return;
+        if (index > 0) self.widget.focusLineWithIndex(index - 1);
     }
 
     pub fn selectEditor(self: *StickyScrollController) void {
@@ -331,9 +329,8 @@ pub const StickyScrollController = struct {
 
     pub fn goToFocused(self: *StickyScrollController) void {
         if (!self.host_bound) return;
-        const index = self.widget.focused_index;
-        if (index < 0) return;
-        const line = self.widget.getLineNumberAt(@intCast(index)) orelse return;
+        const index = self.widget.focused_index orelse return;
+        const line = self.widget.getLineNumberAt(index) orelse return;
         self.widget.clearFocus();
         self.host.reveal_position(self.host.context, Position.init(line, 1));
         self.host.focus_editor(self.host.context);
@@ -502,16 +499,15 @@ pub const StickyScrollController = struct {
             const end_view = self.editor.viewPositionOfModelPosition(
                 Position.init(candidate.end_line_number, 1),
             ).lineNumber;
-            const top_of_beginning = @as(isize, @intCast(start_view)) - @as(isize, @intCast(top));
-            const bottom_of_end = @as(isize, @intCast(end_view)) - @as(isize, @intCast(top)) + 1;
-            const candidate_top: isize = @intCast(candidate.top);
-            const candidate_height: isize = @intCast(candidate.height);
-            if (candidate_top > top_of_beginning and candidate_top < bottom_of_end) {
-                try starts.append(candidate.start_line_number);
-                try ends.append(candidate.end_line_number + 1);
-                if (candidate_top + candidate_height > bottom_of_end) {
-                    last_line_relative_position = bottom_of_end - (candidate_top + candidate_height);
-                }
+            if (end_view < top or candidate.top > end_view - top) continue;
+            const sticky_view_line = top + candidate.top;
+            if (sticky_view_line <= start_view) continue;
+
+            try starts.append(candidate.start_line_number);
+            try ends.append(candidate.end_line_number + 1);
+            const available_height = end_view - sticky_view_line + 1;
+            if (candidate.height > available_height) {
+                last_line_relative_position = -@as(isize, @intCast(candidate.height - available_height));
             }
             if (starts.items.len == max_lines) break;
         }

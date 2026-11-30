@@ -730,11 +730,17 @@ pub fn Tests(comptime ViewType: type) type {
 
             var up = ui.KeyEvent{ .key = .up };
             try testing.expect(fixture.view.?.dispatchKey(&up));
-            try testing.expectEqual(@as(isize, 0), fixture.controller.?.widget.focused_index);
+            try testing.expectEqual(@as(?usize, 0), fixture.controller.?.widget.focused_index);
+
+            fixture.controller.?.focusPrevious();
+            try testing.expectEqual(@as(?usize, 0), fixture.controller.?.widget.focused_index);
+            fixture.controller.?.focusNext();
+            try testing.expectEqual(@as(?usize, 1), fixture.controller.?.widget.focused_index);
 
             var escape = ui.KeyEvent{ .key = .escape };
             try testing.expect(fixture.view.?.dispatchKey(&escape));
             try testing.expect(!fixture.controller.?.isFocused());
+            try testing.expectEqual(null, fixture.controller.?.widget.focused_index);
         }
 
         test "sticky widget state exposes displayed line numbers and caps height" {

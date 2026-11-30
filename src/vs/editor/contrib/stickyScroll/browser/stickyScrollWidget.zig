@@ -153,7 +153,7 @@ pub const StickyScrollWidget = struct {
     width_cells: usize = 0,
     last_line_relative_position: isize = 0,
     focused: bool = false,
-    focused_index: isize = -1,
+    focused_index: ?usize = null,
     hovered_index: ?usize = null,
     root_node: ?*ui.Node = null,
     focus_node_value: ?*ui.Node = null,
@@ -178,7 +178,7 @@ pub const StickyScrollWidget = struct {
         scroll_left: usize,
         colors: Colors,
         cursor_line: usize,
-        focused_index: isize,
+        focused_index: ?usize,
         hovered_index: ?usize,
     };
 
@@ -285,12 +285,8 @@ pub const StickyScrollWidget = struct {
             }
         }
 
-        var rows = self.line_numbers.items.len;
-        if (rows > 0 and self.last_line_relative_position < 0) {
-            const shifted = @as(isize, @intCast(rows)) + self.last_line_relative_position;
-            rows = if (shifted > 0) @intCast(shifted) else 0;
-        }
-        self.height_cells = rows;
+        const hidden_rows = if (self.last_line_relative_position < 0) @abs(self.last_line_relative_position) else 0;
+        self.height_cells = self.line_numbers.items.len -| hidden_rows;
     }
 
     pub fn lineNumbers(self: *const StickyScrollWidget) []const usize {
@@ -311,25 +307,25 @@ pub const StickyScrollWidget = struct {
         return self.end_lines.items[index];
     }
 
-    pub fn focusLineWithIndex(self: *StickyScrollWidget, index: isize) void {
+    pub fn focusLineWithIndex(self: *StickyScrollWidget, index: usize) void {
         if (self.line_numbers.items.len == 0) {
-            self.focused_index = -1;
+            self.focused_index = null;
             return;
         }
-        self.focused_index = std.math.clamp(index, 0, @as(isize, @intCast(self.line_numbers.items.len - 1)));
+        self.focused_index = @min(index, self.line_numbers.items.len - 1);
         self.host.request_frame(self.host.context);
     }
 
     pub fn focus(self: *StickyScrollWidget) void {
         if (self.line_numbers.items.len == 0) return;
         self.focused = true;
-        self.focused_index = @as(isize, @intCast(self.line_numbers.items.len - 1));
+        self.focused_index = self.line_numbers.items.len - 1;
         self.host.request_frame(self.host.context);
     }
 
     pub fn clearFocus(self: *StickyScrollWidget) void {
         self.focused = false;
-        self.focused_index = -1;
+        self.focused_index = null;
         self.host.request_frame(self.host.context);
     }
 
@@ -385,7 +381,7 @@ pub const StickyScrollWidget = struct {
             .scroll_left = if (options.scroll_with_editor) host.scroll_left(ctx) else 0,
             .colors = host.colors(ctx),
             .cursor_line = if (host.line_numbers(ctx).render_type == .Relative) host.cursor_model_line(ctx) else 0,
-            .focused_index = if (self.focused) self.focused_index else -1,
+            .focused_index = if (self.focused) self.focused_index else null,
             .hovered_index = self.hovered_index,
         };
         var rebuild = self.rebuild_from_index orelse self.line_numbers.items.len;
@@ -397,8 +393,8 @@ pub const StickyScrollWidget = struct {
                 rebuild = 0;
             } else {
                 if (previous.focused_index != geometry.focused_index) {
-                    if (previous.focused_index >= 0) rebuild = @min(rebuild, @as(usize, @intCast(previous.focused_index)));
-                    if (geometry.focused_index >= 0) rebuild = @min(rebuild, @as(usize, @intCast(geometry.focused_index)));
+                    if (previous.focused_index) |index| rebuild = @min(rebuild, index);
+                    if (geometry.focused_index) |index| rebuild = @min(rebuild, index);
                 }
                 if (previous.hovered_index != geometry.hovered_index) {
                     if (previous.hovered_index) |index| rebuild = @min(rebuild, index);
@@ -494,7 +490,7 @@ pub const StickyScrollWidget = struct {
             top += self.last_line_relative_position;
         }
         const row_top = top;
-        const is_focused = self.focused and self.focused_index == @as(isize, @intCast(index));
+        const is_focused = self.focused and self.focused_index == index;
         const is_hovered = self.hovered_index == index;
         const is_highlighted = is_focused or is_hovered;
         const background = if (is_highlighted) colors.hover_background else colors.background;
@@ -707,7 +703,7 @@ pub const StickyScrollWidget = struct {
     fn onBlur(context: ?*anyopaque, _: *ui.FocusEvent) void {
         const self: *StickyScrollWidget = @ptrCast(@alignCast(context orelse return));
         self.focused = false;
-        self.focused_index = -1;
+        self.focused_index = null;
     }
 
     fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
