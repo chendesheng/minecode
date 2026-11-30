@@ -76,6 +76,7 @@ jobs:
           if ($code -ne 0) {
             "### check-workbench build failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
             $log | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $log | Select-Object -Last 30 | ForEach-Object { "::error::$_" }
             exit 1
           }
           $bin = if (Test-Path -LiteralPath "check-workbench-bin.exe") { "check-workbench-bin.exe" } else { "check-workbench-bin" }
@@ -86,6 +87,7 @@ jobs:
           if ($code -ne 0) {
             "### check-workbench failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
             $log | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $log | Select-Object -Last 30 | ForEach-Object { "::error::$_" }
             exit 1
           }
       - name: Build
@@ -98,6 +100,7 @@ jobs:
           if ($code -ne 0) {
             "### Build failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
             $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $out | Select-Object -Last 30 | ForEach-Object { "::error::$_" }
             exit $code
           }
       - name: Test optimized WorkerIo fibers on Apple Silicon
@@ -165,6 +168,7 @@ jobs:
           if ($code -ne 0) {
             "### Test failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
             $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $out | Select-Object -Last 30 | ForEach-Object { "::error::$_" }
             exit $code
           }
       - name: Preserve extension-host logs on failure
