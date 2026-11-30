@@ -85,29 +85,31 @@ pub const WordSelectionRangeProvider = struct {
         defer word.deinit();
 
         const text = word.word.items;
-        const offset: isize = @intCast(@min(pos.column -| word.startColumn, text.len));
+        const offset = @min(pos.column -| word.startColumn, text.len);
         var start = offset;
         var end = offset;
         var last_ch: u8 = 0;
 
         // LEFT anchor (start)
-        while (start >= 0) {
-            const ch = if (start < text.len) text[@intCast(start)] else 0;
+        while (true) {
+            const ch = if (start < text.len) text[start] else 0;
             if ((start != offset) and (ch == '_' or ch == '-')) {
                 // foo-bar OR foo_bar
+                start += 1;
                 break;
             } else if (std.ascii.isLower(ch) and std.ascii.isUpper(last_ch)) {
                 // fooBar
+                start += 1;
                 break;
             }
             last_ch = ch;
+            if (start == 0) break;
             start -= 1;
         }
-        start += 1;
 
         // RIGHT anchor (end)
         while (end < text.len) {
-            const ch = text[@intCast(end)];
+            const ch = text[end];
             if (std.ascii.isUpper(ch) and std.ascii.isLower(last_ch)) {
                 // fooBar
                 break;
@@ -122,9 +124,9 @@ pub const WordSelectionRangeProvider = struct {
         if (start < end) {
             try bucket.append(.{ .range = Range.init(
                 pos.lineNumber,
-                word.startColumn + @as(usize, @intCast(start)),
+                word.startColumn + start,
                 pos.lineNumber,
-                word.startColumn + @as(usize, @intCast(end)),
+                word.startColumn + end,
             ) });
         }
     }

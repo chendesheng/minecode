@@ -119,20 +119,20 @@ pub const ModelLineProjectionData = struct {
             return .{ .outputLineIndex = 0, .outputOffset = offsetInInputWithInjections };
         }
 
-        var low: isize = 0;
-        var high: isize = @intCast(self.breakOffsets.len - 1);
-        var mid: isize = 0;
+        var low: usize = 0;
+        var high = self.breakOffsets.len;
+        var mid: usize = 0;
         var midStart: usize = 0;
 
-        while (low <= high) {
-            mid = low + @divTrunc(high - low, 2);
+        while (low < high) {
+            mid = low + (high - low - 1) / 2;
 
-            const midStop = self.breakOffsets[@intCast(mid)];
-            midStart = if (mid > 0) self.breakOffsets[@intCast(mid - 1)] else 0;
+            const midStop = self.breakOffsets[mid];
+            midStart = if (mid > 0) self.breakOffsets[mid - 1] else 0;
 
             if (affinity == .Left) {
                 if (offsetInInputWithInjections <= midStart) {
-                    high = mid - 1;
+                    high = mid;
                 } else if (offsetInInputWithInjections > midStop) {
                     low = mid + 1;
                 } else {
@@ -140,7 +140,7 @@ pub const ModelLineProjectionData = struct {
                 }
             } else {
                 if (offsetInInputWithInjections < midStart) {
-                    high = mid - 1;
+                    high = mid;
                 } else if (offsetInInputWithInjections >= midStop) {
                     low = mid + 1;
                 } else {
@@ -154,7 +154,7 @@ pub const ModelLineProjectionData = struct {
             outputOffset += self.wrappedTextIndentLength;
         }
 
-        return .{ .outputLineIndex = @intCast(mid), .outputOffset = outputOffset };
+        return .{ .outputLineIndex = mid, .outputOffset = outputOffset };
     }
 
     pub fn normalizeOutputPosition(
@@ -214,16 +214,16 @@ pub const ModelLineProjectionData = struct {
                 return result;
             }
 
-            var index = @as(isize, @intCast(injectedText.injectedTextIndex)) - 1;
-            while (index >= 0 and injectionOffsets[@intCast(index)] == injectionOffsets[injectedText.injectedTextIndex]) {
-                if (hasRightCursorStop(injectionOptions[@intCast(index)].cursorStops)) {
-                    break;
-                }
-                result -= injectionOptions[@intCast(index)].content.len;
-                if (hasLeftCursorStop(injectionOptions[@intCast(index)].cursorStops)) {
-                    break;
-                }
+            var index = injectedText.injectedTextIndex;
+            while (index > 0 and injectionOffsets[index - 1] == injectionOffsets[injectedText.injectedTextIndex]) {
                 index -= 1;
+                if (hasRightCursorStop(injectionOptions[index].cursorStops)) {
+                    break;
+                }
+                result -= injectionOptions[index].content.len;
+                if (hasLeftCursorStop(injectionOptions[index].cursorStops)) {
+                    break;
+                }
             }
 
             return result;

@@ -40,10 +40,9 @@ pub const SelectionRanges = struct {
 /// the current one and skip over equal consecutive ranges.
 pub fn moveSelectionRanges(state: *SelectionRanges, forward: bool) void {
     var current = state.index;
-    while (true) {
-        const next: isize = @as(isize, @intCast(current)) + (if (forward) @as(isize, 1) else -1);
-        if (next < 0 or next >= state.ranges.len) break;
-        const next_index: usize = @intCast(next);
+    while (current < state.ranges.len) {
+        if (forward and current == state.ranges.len - 1 or !forward and current == 0) break;
+        const next_index = if (forward) current + 1 else current - 1;
         if (Range.equalsRange(state.ranges[next_index], state.ranges[current])) {
             current = next_index;
             continue;

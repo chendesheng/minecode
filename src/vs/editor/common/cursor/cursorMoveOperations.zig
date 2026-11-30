@@ -35,9 +35,8 @@ pub const MoveOperations = struct {
         if (position.column <= model.getLineIndentColumn(model.context, position.lineNumber)) {
             const minColumn = model.getLineMinColumn(model.context, position.lineNumber);
             const lineContent = model.getLineContent(model.context, position.lineNumber);
-            const newPosition = AtomicTabMoveOperations.atomicPosition(lineContent, position.column - 1, tabSize, .Left);
-            if (newPosition != -1 and @as(usize, @intCast(newPosition)) + 1 >= minColumn) {
-                return Position.init(position.lineNumber, @intCast(newPosition + 1));
+            if (AtomicTabMoveOperations.atomicPosition(lineContent, position.column - 1, tabSize, .Left)) |target| {
+                if (target + 1 >= minColumn) return Position.init(position.lineNumber, target + 1);
             }
         }
         return leftPosition(model, position);
@@ -105,8 +104,7 @@ pub const MoveOperations = struct {
     pub fn rightPositionAtomicSoftTabs(model: ICursorSimpleModel, lineNumber: usize, column: usize, tabSize: usize) Position {
         if (column < model.getLineIndentColumn(model.context, lineNumber)) {
             const lineContent = model.getLineContent(model.context, lineNumber);
-            const newPosition = AtomicTabMoveOperations.atomicPosition(lineContent, column - 1, tabSize, .Right);
-            if (newPosition != -1) return Position.init(lineNumber, @intCast(newPosition + 1));
+            if (AtomicTabMoveOperations.atomicPosition(lineContent, column - 1, tabSize, .Right)) |target| return Position.init(lineNumber, target + 1);
         }
         return rightPosition(model, lineNumber, column);
     }
@@ -148,7 +146,7 @@ pub const MoveOperations = struct {
         lineNumber: usize,
         column: usize,
         leftoverVisibleColumns: isize,
-        newLineNumber: isize,
+        newLineNumber: usize,
         allowMoveOnEdgeLine: bool,
         normalizationAffinity: ?PositionAffinity,
     ) CursorPosition {
@@ -164,7 +162,7 @@ pub const MoveOperations = struct {
         const lineCount = model.getLineCount(model.context);
         const wasOnFirstPosition = lineNumber == 1 and column == 1;
         const wasOnLastPosition = lineNumber == lineCount and column == model.getLineMaxColumn(model.context, lineNumber);
-        const wasAtEdgePosition = if (newLineNumber < @as(isize, @intCast(lineNumber))) wasOnFirstPosition else wasOnLastPosition;
+        const wasAtEdgePosition = if (newLineNumber < lineNumber) wasOnFirstPosition else wasOnLastPosition;
 
         var new_line = newLineNumber;
         var new_column = column;
@@ -174,8 +172,8 @@ pub const MoveOperations = struct {
                 model.getLineMinColumn(model.context, 1)
             else
                 @min(model.getLineMaxColumn(model.context, 1), column);
-        } else if (new_line > @as(isize, @intCast(lineCount))) {
-            new_line = @intCast(lineCount);
+        } else if (new_line > lineCount) {
+            new_line = lineCount;
             new_column = if (allowMoveOnEdgeLine)
                 model.getLineMaxColumn(model.context, lineCount)
             else
@@ -184,13 +182,13 @@ pub const MoveOperations = struct {
             new_column = if (currentVisibleColumn <= 0)
                 1
             else
-                config.columnFromVisibleColumn(model, @intCast(new_line), @intCast(currentVisibleColumn));
+                config.columnFromVisibleColumn(model, new_line, @intCast(currentVisibleColumn));
         }
 
         var new_leftover: isize = 0;
         if (!wasAtEdgePosition) {
             const newVisible = CursorColumns.visibleColumnFromColumn(
-                model.getLineContent(model.context, @intCast(new_line)),
+                model.getLineContent(model.context, new_line),
                 new_column,
                 config.tabSize,
             );
@@ -198,17 +196,17 @@ pub const MoveOperations = struct {
         }
 
         if (normalizationAffinity) |affinity| {
-            const normalized = model.normalizePosition(model.context, Position.init(@intCast(new_line), new_column), affinity);
+            const normalized = model.normalizePosition(model.context, Position.init(new_line, new_column), affinity);
             new_leftover += @as(isize, @intCast(new_column)) - @as(isize, @intCast(normalized.column));
-            new_line = @intCast(normalized.lineNumber);
+            new_line = normalized.lineNumber;
             new_column = normalized.column;
         }
 
-        return .{ .lineNumber = @intCast(new_line), .column = new_column, .leftoverVisibleColumns = new_leftover };
+        return .{ .lineNumber = new_line, .column = new_column, .leftoverVisibleColumns = new_leftover };
     }
 
     pub fn down(config: *const CursorConfiguration, model: ICursorSimpleModel, lineNumber: usize, column: usize, leftoverVisibleColumns: isize, count: usize, allowMoveOnLastLine: bool) CursorPosition {
-        return vertical(config, model, lineNumber, column, leftoverVisibleColumns, @as(isize, @intCast(lineNumber + count)), allowMoveOnLastLine, .RightOfInjectedText);
+        return vertical(config, model, lineNumber, column, leftoverVisibleColumns, lineNumber +| count, allowMoveOnLastLine, .RightOfInjectedText);
     }
 
     pub fn moveDown(config: *const CursorConfiguration, model: ICursorSimpleModel, cursor: SingleCursorState, inSelectionMode: bool, linesCount: usize) SingleCursorState {
@@ -245,7 +243,7 @@ pub const MoveOperations = struct {
     }
 
     pub fn up(config: *const CursorConfiguration, model: ICursorSimpleModel, lineNumber: usize, column: usize, leftoverVisibleColumns: isize, count: usize, allowMoveOnFirstLine: bool) CursorPosition {
-        return vertical(config, model, lineNumber, column, leftoverVisibleColumns, @as(isize, @intCast(lineNumber)) - @as(isize, @intCast(count)), allowMoveOnFirstLine, .LeftOfInjectedText);
+        return vertical(config, model, lineNumber, column, leftoverVisibleColumns, lineNumber -| count, allowMoveOnFirstLine, .LeftOfInjectedText);
     }
 
     pub fn moveUp(config: *const CursorConfiguration, model: ICursorSimpleModel, cursor: SingleCursorState, inSelectionMode: bool, linesCount: usize) SingleCursorState {
