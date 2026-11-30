@@ -100,11 +100,11 @@ jobs:
       - name: Build minecode
         shell: bash
         run: |
-          zig build -Dgallery-extensions=true -Doptimize=ReleaseSmall -Donig-static=true ${{ matrix.target_arg }}
+          zig build -Dgallery-extensions=true -Doptimize=ReleaseFast -Donig-static=true ${{ matrix.target_arg }}
       - name: Install the Node host runtime
         shell: bash
         run: |
-          zig build host -Dgallery-extensions=true -Doptimize=ReleaseSmall -Donig-static=true ${{ matrix.target_arg }}
+          zig build host -Dgallery-extensions=true -Doptimize=ReleaseFast -Donig-static=true ${{ matrix.target_arg }}
       - name: Verify the binary and runtime assets
         shell: bash
         run: |
