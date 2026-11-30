@@ -192,49 +192,45 @@ test "ArrayQueue.peekLast empty" {
     try std.testing.expectEqual(null, queue.peekLast());
 }
 
-/// Performs a binary search over `0..length`. The callback returns a negative
-/// number if the key at `index` is less than the searched key, a positive
-/// number if it is greater, and zero on a match. Returns the found index, or
-/// `-(low + 1)` if no exact match exists.
-pub fn binarySearch2(length: usize, context: anytype, compareToKey: fn (@TypeOf(context), usize) isize) isize {
+pub const BinarySearchResult = struct { index: usize, found: bool };
+
+/// Returns the matching index or the insertion point in the ordered sequence.
+pub fn binarySearch2(length: usize, context: anytype, compareToKey: fn (@TypeOf(context), usize) std.math.Order) BinarySearchResult {
     var low: usize = 0;
     var high = length;
 
     while (low < high) {
         // Use the lower middle of the nonempty range, as upstream does for ties.
         const mid = low + (high - low - 1) / 2;
-        const comp = compareToKey(context, mid);
-        if (comp < 0) {
-            low = mid + 1;
-        } else if (comp > 0) {
-            high = mid;
-        } else {
-            return @intCast(mid);
+        switch (compareToKey(context, mid)) {
+            .lt => low = mid + 1,
+            .gt => high = mid,
+            .eq => return .{ .index = mid, .found = true },
         }
     }
-    return -1 - @as(isize, @intCast(low));
+    return .{ .index = low, .found = false };
 }
 
 test "binarySearch2" {
-    const items = [_]isize{ 1, 3, 5, 7 };
+    const items = [_]usize{ 1, 3, 5, 7 };
     const Ctx = struct {
-        items: []const isize,
-        key: isize,
+        items: []const usize,
+        key: usize,
 
-        fn compare(ctx: @This(), index: usize) isize {
-            return ctx.items[index] - ctx.key;
+        fn compare(ctx: @This(), index: usize) std.math.Order {
+            return std.math.order(ctx.items[index], ctx.key);
         }
     };
 
-    try std.testing.expectEqual(@as(isize, 1), binarySearch2(items.len, Ctx{ .items = &items, .key = 3 }, Ctx.compare));
-    try std.testing.expectEqual(@as(isize, -3), binarySearch2(items.len, Ctx{ .items = &items, .key = 4 }, Ctx.compare));
-    try std.testing.expectEqual(@as(isize, -1), binarySearch2(0, Ctx{ .items = &.{}, .key = 0 }, Ctx.compare));
-    const duplicates = [_]isize{ 3, 3, 3, 3 };
-    try std.testing.expectEqual(@as(isize, 1), binarySearch2(duplicates.len, Ctx{ .items = &duplicates, .key = 3 }, Ctx.compare));
+    try std.testing.expectEqual(BinarySearchResult{ .index = 1, .found = true }, binarySearch2(items.len, Ctx{ .items = &items, .key = 3 }, Ctx.compare));
+    try std.testing.expectEqual(BinarySearchResult{ .index = 2, .found = false }, binarySearch2(items.len, Ctx{ .items = &items, .key = 4 }, Ctx.compare));
+    try std.testing.expectEqual(BinarySearchResult{ .index = 0, .found = false }, binarySearch2(0, Ctx{ .items = &.{}, .key = 0 }, Ctx.compare));
+    const duplicates = [_]usize{ 3, 3, 3, 3 };
+    try std.testing.expectEqual(BinarySearchResult{ .index = 1, .found = true }, binarySearch2(duplicates.len, Ctx{ .items = &duplicates, .key = 3 }, Ctx.compare));
     const before_key = struct {
-        fn compare(_: void, _: usize) isize {
-            return -1;
+        fn compare(_: void, _: usize) std.math.Order {
+            return .lt;
         }
     }.compare;
-    try std.testing.expectEqual(std.math.minInt(isize), binarySearch2(std.math.maxInt(isize), {}, before_key));
+    try std.testing.expectEqual(BinarySearchResult{ .index = std.math.maxInt(usize), .found = false }, binarySearch2(std.math.maxInt(usize), {}, before_key));
 }

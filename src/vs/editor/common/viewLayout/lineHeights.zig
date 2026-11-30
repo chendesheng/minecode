@@ -4,10 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
-const binarySearch2 = @import("../../../base/common/arrays.zig").binarySearch2;
-
-/// Sentinel for `Infinity` in `_invalidIndex`.
-const INVALID_INDEX: isize = std.math.maxInt(isize);
+const arrays = @import("../../../base/common/arrays.zig");
 
 const PendingChangeKind = enum {
     InsertOrChange,
@@ -43,7 +40,7 @@ fn jsRound(value: f64) f64 {
 
 pub const CustomLine = struct {
     decorationId: []const u8,
-    index: isize,
+    index: usize,
     lineNumber: usize,
     specialHeight: f64,
     prefixSum: f64,
@@ -52,7 +49,7 @@ pub const CustomLine = struct {
 
     pub fn init(
         decorationId: []const u8,
-        index: isize,
+        index: usize,
         lineNumber: usize,
         specialHeight: f64,
         prefixSum: f64,
@@ -143,7 +140,7 @@ pub const LineHeightsManager = struct {
     _decorationIDToCustomLine: ArrayMap,
     _orderedCustomLines: ArrayList(*CustomLine),
     _pendingChanges: ArrayList(PendingChange),
-    _invalidIndex: isize,
+    _invalidIndex: ?usize,
     _defaultLineHeight: f64,
     _hasPending: bool,
     /// Owns every `CustomLine` ever allocated, so they can all be freed in one
@@ -159,7 +156,7 @@ pub const LineHeightsManager = struct {
             ._decorationIDToCustomLine = ArrayMap.init(allocator),
             ._orderedCustomLines = ArrayList(*CustomLine).init(allocator),
             ._pendingChanges = ArrayList(PendingChange).init(allocator),
-            ._invalidIndex = INVALID_INDEX,
+            ._invalidIndex = null,
             ._defaultLineHeight = default_line_height,
             ._hasPending = false,
             ._allocatedCustomLines = ArrayList(*CustomLine).init(allocator),
@@ -208,7 +205,7 @@ pub const LineHeightsManager = struct {
     fn newCustomLine(
         self: *LineHeightsManager,
         decoration_id: []const u8,
-        index: isize,
+        index: usize,
         line_number: usize,
         line_height: f64,
         prefix_sum: f64,
@@ -246,8 +243,8 @@ pub const LineHeightsManager = struct {
     pub fn heightForLineNumber(self: *LineHeightsManager, lineNumber: usize) !f64 {
         try self.commit();
         const search_index = self.binarySearchOverOrderedCustomLinesArray(lineNumber);
-        if (search_index >= 0) {
-            return self._orderedCustomLines.items[@intCast(search_index)].maximumSpecialHeight;
+        if (search_index.found) {
+            return self._orderedCustomLines.items[search_index.index].maximumSpecialHeight;
         }
         return self._defaultLineHeight;
     }
@@ -255,15 +252,14 @@ pub const LineHeightsManager = struct {
     pub fn getAccumulatedLineHeightsIncludingLineNumber(self: *LineHeightsManager, lineNumber: usize) !f64 {
         try self.commit();
         const search_index = self.binarySearchOverOrderedCustomLinesArray(lineNumber);
-        if (search_index >= 0) {
-            const custom_line = self._orderedCustomLines.items[@intCast(search_index)];
+        if (search_index.found) {
+            const custom_line = self._orderedCustomLines.items[search_index.index];
             return custom_line.prefixSum + custom_line.maximumSpecialHeight;
         }
-        if (search_index == -1) {
+        if (search_index.index == 0) {
             return self._defaultLineHeight * @as(f64, @floatFromInt(lineNumber));
         }
-        const modified_index: usize = @intCast(-(search_index + 1));
-        const previous_special_line = self._orderedCustomLines.items[modified_index - 1];
+        const previous_special_line = self._orderedCustomLines.items[search_index.index - 1];
         return previous_special_line.prefixSum +
             previous_special_line.maximumSpecialHeight +
             self._defaultLineHeight * @as(f64, @floatFromInt(lineNumber - previous_special_line.lineNumber));
@@ -333,7 +329,7 @@ pub const LineHeightsManager = struct {
         if (self._decorationIDToCustomLine.remove(decorationID)) |custom_lines| {
             for (custom_lines) |custom_line| {
                 custom_line.deleted = true;
-                self._invalidIndex = @min(self._invalidIndex, custom_line.index);
+                self._invalidIndex = @min(self._invalidIndex orelse custom_line.index, custom_line.index);
             }
             self.allocator.free(custom_lines);
         }
@@ -355,7 +351,7 @@ pub const LineHeightsManager = struct {
         try self.doRemoveCustomLineHeight(decorationId, stagedIdMap);
         var line_number = startLineNumber;
         while (line_number <= endLineNumber) : (line_number += 1) {
-            const custom_line = try self.newCustomLine(decorationId, -1, line_number, lineHeight, 0);
+            const custom_line = try self.newCustomLine(decorationId, 0, line_number, lineHeight, 0);
             try stagedInserts.append(custom_line);
             try stagedIdMap.add(decorationId, custom_line);
         }
@@ -366,18 +362,18 @@ pub const LineHeightsManager = struct {
         stagedInserts: *ArrayList(*CustomLine),
         stagedIdMap: *ArrayMap,
     ) !void {
-        if (stagedInserts.items.len == 0 and self._invalidIndex == INVALID_INDEX) return;
+        if (stagedInserts.items.len == 0 and self._invalidIndex == null) return;
 
         for (stagedInserts.items) |pending_change| {
             if (pending_change.deleted) continue;
             const candidate = self.binarySearchOverOrderedCustomLinesArray(pending_change.lineNumber);
-            const insertion_index: isize = if (candidate >= 0) candidate else -(candidate + 1);
-            try self._orderedCustomLines.insert(@intCast(insertion_index), pending_change);
-            self._invalidIndex = @min(self._invalidIndex, insertion_index);
+            const insertion_index = candidate.index;
+            try self._orderedCustomLines.insert(insertion_index, pending_change);
+            self._invalidIndex = @min(self._invalidIndex orelse insertion_index, insertion_index);
         }
         stagedInserts.clearRetainingCapacity();
         stagedIdMap.clear();
-        if (self._invalidIndex == INVALID_INDEX) return;
+        const invalid_index = self._invalidIndex orelse return;
 
         var new_ordered = ArrayList(*CustomLine).init(self.allocator);
         var new_ordered_assigned = false;
@@ -387,23 +383,18 @@ pub const LineHeightsManager = struct {
         defer if (!new_id_map_assigned) new_id_map.deinit();
 
         const items = self._orderedCustomLines.items;
-        const invalid_index: usize = @intCast(self._invalidIndex);
 
         for (items[0..invalid_index]) |custom_line| {
             try new_ordered.append(custom_line);
             try new_id_map.add(custom_line.decorationId, custom_line);
         }
 
-        var number_of_deletions: isize = 0;
         var previous_special_line: ?*CustomLine = if (invalid_index > 0) new_ordered.items[invalid_index - 1] else null;
         var i = invalid_index;
         while (i < items.len) : (i += 1) {
             const custom_line = items[i];
-            if (custom_line.deleted) {
-                number_of_deletions += 1;
-                continue;
-            }
-            custom_line.index = @as(isize, @intCast(i)) - number_of_deletions;
+            if (custom_line.deleted) continue;
+            custom_line.index = new_ordered.items.len;
             if (previous_special_line != null and previous_special_line.?.lineNumber == custom_line.lineNumber) {
                 custom_line.maximumSpecialHeight = previous_special_line.?.maximumSpecialHeight;
                 custom_line.prefixSum = previous_special_line.?.prefixSum;
@@ -437,16 +428,7 @@ pub const LineHeightsManager = struct {
         self._decorationIDToCustomLine.deinit();
         self._decorationIDToCustomLine = new_id_map;
         new_id_map_assigned = true;
-        self._invalidIndex = INVALID_INDEX;
-    }
-
-    /// Translates a "not found" binary search result into the index the range
-    /// starts at. Mirrors the `-(candidate + 1)` / "last element" logic.
-    fn deletionIndexAfterSearch(candidate: isize, number_of_custom_lines: usize) isize {
-        if (candidate == -(@as(isize, @intCast(number_of_custom_lines)) + 1) and candidate != -1) {
-            return @as(isize, @intCast(number_of_custom_lines)) - 1;
-        }
-        return -(candidate + 1);
+        self._invalidIndex = null;
     }
 
     fn doLinesDeleted(self: *LineHeightsManager, fromLineNumber: usize, toLineNumber: usize) !void {
@@ -455,39 +437,19 @@ pub const LineHeightsManager = struct {
         const number_of_custom_lines = items.len;
 
         const candidate_start = self.binarySearchOverOrderedCustomLinesArray(fromLineNumber);
-        var start_index: isize = undefined;
-        if (candidate_start >= 0) {
-            start_index = candidate_start;
-            var i = candidate_start - 1;
-            while (i >= 0) : (i -= 1) {
-                if (items[@intCast(i)].lineNumber == fromLineNumber) {
-                    start_index -= 1;
-                } else break;
-            }
-        } else {
-            start_index = deletionIndexAfterSearch(candidate_start, number_of_custom_lines);
-        }
+        var start_index = @min(candidate_start.index, items.len -| 1);
+        while (start_index > 0 and items[start_index - 1].lineNumber == fromLineNumber) start_index -= 1;
 
         const candidate_end = self.binarySearchOverOrderedCustomLinesArray(toLineNumber);
-        var end_index: isize = undefined;
-        if (candidate_end >= 0) {
-            end_index = candidate_end;
-            var i = candidate_end + 1;
-            while (i < @as(isize, @intCast(number_of_custom_lines))) : (i += 1) {
-                if (items[@intCast(i)].lineNumber == toLineNumber) {
-                    end_index += 1;
-                } else break;
-            }
-        } else {
-            end_index = deletionIndexAfterSearch(candidate_end, number_of_custom_lines);
-        }
+        var end_index = @min(candidate_end.index, items.len -| 1);
+        while (end_index + 1 < items.len and items[end_index + 1].lineNumber == toLineNumber) end_index += 1;
 
         const end_bigger_than_start = end_index > start_index;
         const end_equals_start_and_covers =
             end_index == start_index and
-            start_index >= 0 and start_index < @as(isize, @intCast(number_of_custom_lines)) and
-            items[@intCast(start_index)].lineNumber >= fromLineNumber and
-            items[@intCast(start_index)].lineNumber <= toLineNumber;
+            start_index < number_of_custom_lines and
+            items[start_index].lineNumber >= fromLineNumber and
+            items[start_index].lineNumber <= toLineNumber;
 
         if (end_bigger_than_start or end_equals_start_and_covers) {
             var maximum_special_height_on_deleted_interval: f64 = 0;
@@ -495,12 +457,12 @@ pub const LineHeightsManager = struct {
             while (i <= end_index) : (i += 1) {
                 maximum_special_height_on_deleted_interval = @max(
                     maximum_special_height_on_deleted_interval,
-                    items[@intCast(i)].maximumSpecialHeight,
+                    items[i].maximumSpecialHeight,
                 );
             }
 
             const prefix_sum_on_deleted_interval: f64 = if (start_index > 0) blk: {
-                const previous_special_line = items[@intCast(start_index - 1)];
+                const previous_special_line = items[start_index - 1];
                 break :blk previous_special_line.prefixSum +
                     previous_special_line.maximumSpecialHeight +
                     self._defaultLineHeight * lineDelta(fromLineNumber, previous_special_line.lineNumber, 1);
@@ -509,9 +471,9 @@ pub const LineHeightsManager = struct {
             else
                 0;
 
-            const first_special_line_deleted = items[@intCast(start_index)];
-            const last_special_line_deleted = items[@intCast(end_index)];
-            const after_index: usize = @intCast(end_index + 1);
+            const first_special_line_deleted = items[start_index];
+            const last_special_line_deleted = items[end_index];
+            const after_index: usize = end_index + 1;
             const first_special_line_after: ?*CustomLine = if (after_index < items.len) items[after_index] else null;
             const height_of_first_line_after_deletion: f64 = if (first_special_line_after != null and first_special_line_after.?.lineNumber == toLineNumber + 1)
                 first_special_line_after.?.maximumSpecialHeight
@@ -536,28 +498,24 @@ pub const LineHeightsManager = struct {
             var new_id_map_assigned = false;
             defer if (!new_id_map_assigned) new_id_map.deinit();
 
-            var number_of_deletions: isize = 0;
             var k: usize = 0;
             while (k < items.len) : (k += 1) {
                 const custom_line = items[k];
-                const k_index: isize = @intCast(k);
-                if (k_index < start_index) {
+                if (k < start_index) {
                     try new_ordered.append(custom_line);
                     try new_id_map.add(custom_line.decorationId, custom_line);
-                } else if (k_index >= start_index and k_index <= end_index) {
+                } else if (k <= end_index) {
                     const decoration_id = custom_line.decorationId;
                     if (!decoration_ids_seen.contains(decoration_id)) {
-                        custom_line.index -= number_of_deletions;
+                        custom_line.index = new_ordered.items.len;
                         custom_line.lineNumber = fromLineNumber;
                         custom_line.prefixSum = prefix_sum_on_deleted_interval;
                         custom_line.maximumSpecialHeight = maximum_special_height_on_deleted_interval;
                         try new_ordered.append(custom_line);
                         try new_id_map.add(custom_line.decorationId, custom_line);
-                    } else {
-                        number_of_deletions += 1;
                     }
                 } else {
-                    custom_line.index -= number_of_deletions;
+                    custom_line.index = new_ordered.items.len;
                     custom_line.lineNumber -= delete_count;
                     custom_line.prefixSum -= total_height_deleted;
                     try new_ordered.append(custom_line);
@@ -575,8 +533,8 @@ pub const LineHeightsManager = struct {
         } else {
             const total_height_deleted = @as(f64, @floatFromInt(delete_count)) * self._defaultLineHeight;
             var i = end_index;
-            while (i < @as(isize, @intCast(items.len))) : (i += 1) {
-                const custom_line = items[@intCast(i)];
+            while (i < items.len) : (i += 1) {
+                const custom_line = items[i];
                 if (custom_line.lineNumber > toLineNumber) {
                     custom_line.lineNumber -= delete_count;
                     custom_line.prefixSum -= total_height_deleted;
@@ -596,23 +554,13 @@ pub const LineHeightsManager = struct {
         const items = self._orderedCustomLines.items;
 
         const candidate_start = self.binarySearchOverOrderedCustomLinesArray(fromLineNumber);
-        var start_index: isize = undefined;
-        if (candidate_start >= 0) {
-            start_index = candidate_start;
-            var i = candidate_start - 1;
-            while (i >= 0) : (i -= 1) {
-                if (items[@intCast(i)].lineNumber == fromLineNumber) {
-                    start_index -= 1;
-                } else break;
-            }
-        } else {
-            start_index = -(candidate_start + 1);
-        }
+        var start_index = candidate_start.index;
+        while (start_index > 0 and items[start_index - 1].lineNumber == fromLineNumber) start_index -= 1;
 
         var decorations_immediately_after = std.StringHashMap(void).init(self.allocator);
         defer decorations_immediately_after.deinit();
         {
-            var i: usize = @intCast(start_index);
+            var i: usize = start_index;
             while (i < items.len) : (i += 1) {
                 if (items[i].lineNumber == fromLineNumber) {
                     try decorations_immediately_after.put(items[i].decorationId, {});
@@ -623,17 +571,18 @@ pub const LineHeightsManager = struct {
         var decorations_immediately_before = std.StringHashMap(void).init(self.allocator);
         defer decorations_immediately_before.deinit();
         {
-            var i = start_index - 1;
-            while (i >= 0) : (i -= 1) {
-                if (items[@intCast(i)].lineNumber == fromLineNumber -| 1) {
-                    try decorations_immediately_before.put(items[@intCast(i)].decorationId, {});
+            var i = start_index;
+            while (i > 0) {
+                i -= 1;
+                if (items[i].lineNumber == fromLineNumber -| 1) {
+                    try decorations_immediately_before.put(items[i].decorationId, {});
                 }
             }
         }
 
         const prefix_sum_to_add = @as(f64, @floatFromInt(insert_count)) * self._defaultLineHeight;
         {
-            var i: usize = @intCast(start_index);
+            var i: usize = start_index;
             while (i < items.len) : (i += 1) {
                 items[i].lineNumber += insert_count;
                 items[i].prefixSum += prefix_sum_to_add;
@@ -686,19 +635,16 @@ pub const LineHeightsManager = struct {
         }
     }
 
-    fn binarySearchOverOrderedCustomLinesArray(self: *const LineHeightsManager, lineNumber: usize) isize {
+    fn binarySearchOverOrderedCustomLinesArray(self: *const LineHeightsManager, lineNumber: usize) arrays.BinarySearchResult {
         const Ctx = struct {
             items: []const *CustomLine,
             line_number: usize,
 
-            fn compare(ctx: @This(), index: usize) isize {
-                const line = ctx.items[index];
-                if (line.lineNumber == ctx.line_number) return 0;
-                if (line.lineNumber < ctx.line_number) return -1;
-                return 1;
+            fn compare(ctx: @This(), index: usize) std.math.Order {
+                return std.math.order(ctx.items[index].lineNumber, ctx.line_number);
             }
         };
-        return binarySearch2(self._orderedCustomLines.items.len, Ctx{
+        return arrays.binarySearch2(self._orderedCustomLines.items.len, Ctx{
             .items = self._orderedCustomLines.items,
             .line_number = lineNumber,
         }, Ctx.compare);

@@ -124,20 +124,20 @@ pub fn AnnotatedString(comptime T: type) type {
                 annotations: []const IAnnotation,
                 offset: usize,
 
-                fn compare(context: @This(), index: usize) isize {
-                    return @as(isize, @intCast(context.annotations[index].range.start)) - @as(isize, @intCast(context.offset));
+                fn compare(context: @This(), index: usize) std.math.Order {
+                    return std.math.order(context.annotations[index].range.start, context.offset);
                 }
             };
 
             // Find index to the left of the offset.
-            const start_index_where_to_replace = arrays.binarySearch2(
+            const search = arrays.binarySearch2(
                 self.annotations.items.len,
                 Context{ .annotations = self.annotations.items, .offset = offset },
                 Context.compare,
             );
 
-            if (start_index_where_to_replace >= 0) {
-                var start_index: usize = @intCast(start_index_where_to_replace);
+            if (search.found) {
+                var start_index = search.index;
                 // Also include the next annotation if it ends exactly at offset.
                 if (start_index < self.annotations.items.len and
                     self.annotations.items[start_index].range.endExclusive == offset and start_index > 0)
@@ -147,17 +147,11 @@ pub fn AnnotatedString(comptime T: type) type {
                 return start_index;
             }
 
-            const candidate_index_signed = -(start_index_where_to_replace + 2);
-            if (candidate_index_signed >= 0) {
-                const candidate_index: usize = @intCast(candidate_index_signed);
-                if (candidate_index < self.annotations.items.len) {
-                    const candidate = self.annotations.items[candidate_index].range;
-                    if (offset >= candidate.start and offset < candidate.endExclusive) {
-                        return candidate_index;
-                    }
-                }
+            if (search.index > 0) {
+                const candidate = self.annotations.items[search.index - 1].range;
+                if (offset >= candidate.start and offset < candidate.endExclusive) return search.index - 1;
             }
-            return @intCast(-(start_index_where_to_replace + 1));
+            return search.index;
         }
 
         fn getEndIndexOfIntersectingAnnotation(self: *const Self, offset: usize) usize {
@@ -165,20 +159,20 @@ pub fn AnnotatedString(comptime T: type) type {
                 annotations: []const IAnnotation,
                 offset: usize,
 
-                fn compare(context: @This(), index: usize) isize {
-                    return @as(isize, @intCast(context.annotations[index].range.endExclusive)) - @as(isize, @intCast(context.offset));
+                fn compare(context: @This(), index: usize) std.math.Order {
+                    return std.math.order(context.annotations[index].range.endExclusive, context.offset);
                 }
             };
 
             // Find index to the right of the offset.
-            const end_index_where_to_replace = arrays.binarySearch2(
+            const search = arrays.binarySearch2(
                 self.annotations.items.len,
                 Context{ .annotations = self.annotations.items, .offset = offset },
                 Context.compare,
             );
 
-            if (end_index_where_to_replace >= 0) {
-                var end_index_exclusive: usize = @intCast(end_index_where_to_replace + 1);
+            if (search.found) {
+                var end_index_exclusive = search.index + 1;
                 // Also include the next annotation if it starts exactly at offset.
                 if (end_index_exclusive < self.annotations.items.len and
                     self.annotations.items[end_index_exclusive].range.start == offset)
@@ -188,17 +182,11 @@ pub fn AnnotatedString(comptime T: type) type {
                 return end_index_exclusive;
             }
 
-            const candidate_index_signed = -(end_index_where_to_replace + 1);
-            if (candidate_index_signed >= 0) {
-                const candidate_index: usize = @intCast(candidate_index_signed);
-                if (candidate_index < self.annotations.items.len) {
-                    const candidate = self.annotations.items[candidate_index].range;
-                    if (offset >= candidate.start and offset <= candidate.endExclusive) {
-                        return @intCast(-end_index_where_to_replace);
-                    }
-                }
+            if (search.index < self.annotations.items.len) {
+                const candidate = self.annotations.items[search.index].range;
+                if (offset >= candidate.start and offset <= candidate.endExclusive) return search.index + 1;
             }
-            return @intCast(-(end_index_where_to_replace + 1));
+            return search.index;
         }
 
         /// Returns a copy of all annotations.
