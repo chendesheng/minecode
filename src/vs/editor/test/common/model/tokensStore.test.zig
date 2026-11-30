@@ -462,6 +462,8 @@ test "tokensStore: partial tokens 3" {
     defer codec.deinit();
     var store = SparseTokensStore.init(allocator, &codec);
     defer store.deinit();
+    // The first update fills the store. Splitting that piece must grow it.
+    try store._pieces.ensureTotalCapacityPrecise(1);
 
     var p1 = try createSparseTokens(allocator, 5, &[_]u32{
         0,  5, 10, 1,
@@ -480,6 +482,10 @@ test "tokensStore: partial tokens 3" {
     });
     var pieces2 = [_]SparseMultilineTokens{p1};
     _ = try store.setPartial(Range.init(11, 1, 16, 2), &pieces2);
+    try std.testing.expectEqual(3, store._pieces.items.len);
+    try std.testing.expect(store._pieces.items[0].getLineTokens(5) != null);
+    try std.testing.expect(store._pieces.items[1].getLineTokens(10) != null);
+    try std.testing.expect(store._pieces.items[2].getLineTokens(30) != null);
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("enum Enum1 {");
