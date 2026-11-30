@@ -3,6 +3,7 @@
 // scrollable content in a tracked model view zone. Browser pixel geometry and
 // live-region announcements are substituted by cell geometry and aria labels.
 const std = @import("std");
+const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const ui = @import("ui");
 const browser = @import("../../../browser/editorBrowser.zig");
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
@@ -310,17 +311,13 @@ pub const MessageWidget = struct {
         }
     };
 
-    fn scroll(value: usize, delta: isize, maximum: usize) usize {
-        return @intCast(std.math.clamp(@as(isize, @intCast(value)) + delta, 0, @as(isize, @intCast(maximum))));
-    }
-
     fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *MessageWidget = @ptrCast(@alignCast(context orelse return));
         if (event.delta_y == 0 and event.delta_x == 0) return;
         event.preventDefault();
         event.stopPropagation();
-        self.scroll_top = scroll(self.scroll_top, @intCast(event.delta_y), self.rows -| self.height);
-        self.scroll_left = scroll(self.scroll_left, @intCast(event.delta_x), self.longest -| (self.width -| 1));
+        self.scroll_top = offsetClamped(self.scroll_top, event.delta_y, self.rows -| self.height);
+        self.scroll_left = offsetClamped(self.scroll_left, event.delta_x, self.longest -| (self.width -| 1));
         self.owner.peek.zone.refresh() catch {};
     }
 };

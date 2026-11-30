@@ -12,6 +12,7 @@
 // borrowed. The provider owns those slices until its next refresh.
 
 const std = @import("std");
+const offsetClamped = @import("../../../base/common/numbers.zig").offsetClamped;
 const Allocator = std.mem.Allocator;
 const quick_input = @import("../common/quickInput.zig");
 const QuickPickItem = quick_input.QuickPickItem;
@@ -319,8 +320,8 @@ pub const QuickPick = struct {
 
     fn movePage(self: *QuickPick, delta: isize) void {
         const row = self.activeRow() orelse return self.focusFirst();
-        const next = std.math.clamp(@as(isize, @intCast(row)) + delta, 0, @as(isize, @intCast(self.rows.items.len - 1)));
-        self.setActiveIndex(self.rows.items[@intCast(next)]);
+        const next = offsetClamped(row, delta, self.rows.items.len - 1);
+        self.setActiveIndex(self.rows.items[next]);
     }
 
     fn activeRow(self: *const QuickPick) ?usize {

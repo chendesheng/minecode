@@ -6,6 +6,7 @@
 // children and persisted widget state are still unported.
 
 const std = @import("std");
+const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
 const markers = @import("../../../../platform/markers/common/markers.zig");
@@ -281,12 +282,9 @@ pub const MarkersView = struct {
 
     pub fn moveSelection(self: *MarkersView, delta: isize) bool {
         if (self.marker_rows.items.len == 0) return false;
-        const count: isize = @intCast(self.marker_rows.items.len);
-        var next: isize = @as(isize, @intCast(self.selection)) + delta;
-        if (next < 0) next = 0;
-        if (next >= count) next = count - 1;
+        const next = offsetClamped(self.selection, delta, self.marker_rows.items.len - 1);
         if (next == self.selection) return false;
-        self.selection = @intCast(next);
+        self.selection = next;
         self.on_did_change.fire({}) catch {};
         return true;
     }

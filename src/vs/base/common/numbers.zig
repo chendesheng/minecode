@@ -7,6 +7,20 @@ pub fn clamp(value: f64, min: f64, max: f64) f64 {
     return @min(@max(value, min), max);
 }
 
+/// Move an unsigned position by a signed delta, clamping to [0, maximum].
+pub fn offsetClamped(value: usize, delta: isize, maximum: usize) usize {
+    const distance = @abs(delta);
+    return @min(maximum, if (delta < 0) value -| distance else value +| distance);
+}
+
+test "offsetClamped handles the full range of positions and deltas" {
+    const last = std.math.maxInt(usize);
+    try std.testing.expectEqual(last, offsetClamped(last - 1, 3, last));
+    try std.testing.expectEqual(0, offsetClamped(1, std.math.minInt(isize), last));
+    try std.testing.expectEqual(5, offsetClamped(12, -2, 5));
+    try std.testing.expectEqual(2, offsetClamped(5, -3, 5));
+}
+
 test "clamp" {
     try std.testing.expectEqual(@as(f64, 2), clamp(5, 1, 2));
     try std.testing.expectEqual(@as(f64, 1), clamp(0, 1, 2));

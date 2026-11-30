@@ -13,6 +13,7 @@
 //   the window executor; ref resolution and cursor reveal remain synchronous.
 // - the tree mode compresses single-child folders like `scm.compactFolders`.
 const std = @import("std");
+const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const Allocator = std.mem.Allocator;
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
@@ -1008,9 +1009,7 @@ pub const SCMHistoryViewPane = struct {
 
     fn moveSelection(self: *SCMHistoryViewPane, delta: isize) void {
         if (self.rows.items.len == 0) return;
-        const current: isize = @intCast(self.selection);
-        const next = @max(0, @min(@as(isize, @intCast(self.rows.items.len - 1)), current + delta));
-        self.selection = @intCast(next);
+        self.selection = offsetClamped(self.selection, delta, self.rows.items.len - 1);
         self.ensureSelectionVisible();
         self.revision += 1;
     }

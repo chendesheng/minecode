@@ -25,6 +25,7 @@
 // - Multiline messages, input validation/history, multi-selection, tree
 //   filtering and automatic reveal are unported.
 const std = @import("std");
+const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const Allocator = std.mem.Allocator;
 const menus = @import("../../../../platform/actions/common/actions.zig");
 const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
@@ -843,10 +844,8 @@ pub const SCMViewPane = struct {
     /// widget's focus handling.
     pub fn moveSelection(self: *SCMViewPane, delta: isize) bool {
         if (self.rows.items.len == 0) return false;
-        const count: isize = @intCast(self.rows.items.len);
         if (self.selection) |current| {
-            const next = std.math.clamp(@as(isize, @intCast(current)) + delta, 0, count - 1);
-            self.selection = @intCast(next);
+            self.selection = offsetClamped(current, delta, self.rows.items.len - 1);
         } else {
             self.selection = if (delta >= 0) 0 else self.rows.items.len - 1;
         }
