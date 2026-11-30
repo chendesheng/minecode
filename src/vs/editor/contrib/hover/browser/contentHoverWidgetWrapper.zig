@@ -433,7 +433,7 @@ pub const ContentHoverWidgetWrapper = struct {
         return self.widget.isVisibleFromKeyboard();
     }
 
-    pub fn focusedHoverPartIndex(self: *const ContentHoverWidgetWrapper) isize {
+    pub fn focusedHoverPartIndex(self: *const ContentHoverWidgetWrapper) ?usize {
         return self.widget.focusedHoverPartIndex();
     }
 
@@ -441,25 +441,25 @@ pub const ContentHoverWidgetWrapper = struct {
         return self.widget.widgetContent();
     }
 
-    pub fn getAccessibleWidgetContentAtIndex(self: *const ContentHoverWidgetWrapper, index: isize) ?[]const u8 {
+    pub fn getAccessibleWidgetContentAtIndex(self: *const ContentHoverWidgetWrapper, index: usize) ?[]const u8 {
         const rendered = self.widget.rendered orelse return null;
-        if (index < 0 or index >= rendered.parts.len) return null;
-        return rendered.parts[@intCast(index)].accessible_content;
+        if (index >= rendered.parts.len) return null;
+        return rendered.parts[index].accessible_content;
     }
 
-    pub fn doesHoverAtIndexSupportVerbosityAction(self: *const ContentHoverWidgetWrapper, index: isize, action: hoverTypes.HoverVerbosityAction) bool {
+    pub fn doesHoverAtIndexSupportVerbosityAction(self: *const ContentHoverWidgetWrapper, index: usize, action: hoverTypes.HoverVerbosityAction) bool {
         const rendered = self.widget.rendered orelse return false;
-        if (index < 0 or index >= rendered.parts.len) return false;
-        const part = rendered.parts[@intCast(index)];
+        if (index >= rendered.parts.len) return false;
+        const part = rendered.parts[index];
         return switch (action) {
             .Increase => part.can_increase_verbosity,
             .Decrease => part.can_decrease_verbosity,
         };
     }
 
-    pub fn focusHoverPartWithIndex(self: *ContentHoverWidgetWrapper, index: isize) void {
+    pub fn focusHoverPartWithIndex(self: *ContentHoverWidgetWrapper, index: usize) void {
         const rendered = self.widget.rendered orelse return;
-        if (index < 0 or index >= rendered.parts.len) return;
+        if (index >= rendered.parts.len) return;
         self.widget.focused_part = index;
         self.widget.focused_action = null;
         self.widget.focused_marker_link = null;
@@ -495,11 +495,11 @@ pub const ContentHoverWidgetWrapper = struct {
         self.widget.goToBottom();
     }
 
-    pub fn updateHoverVerbosityLevel(self: *ContentHoverWidgetWrapper, action: hoverTypes.HoverVerbosityAction, index: isize, should_focus: bool) void {
+    pub fn updateHoverVerbosityLevel(self: *ContentHoverWidgetWrapper, action: hoverTypes.HoverVerbosityAction, index: ?usize, should_focus: bool) void {
         const rendered = self.widget.rendered orelse return;
-        const start: usize = if (index < 0) 0 else @intCast(index);
-        const end = if (index < 0) rendered.parts.len else @min(start + 1, rendered.parts.len);
-        if (start >= end) return;
+        const start = index orelse 0;
+        if (start >= rendered.parts.len) return;
+        const end = if (index != null) start + 1 else rendered.parts.len;
         const snapshot = self.allocator.alloc(IHoverPart, end - start) catch return;
         defer self.allocator.free(snapshot);
         for (rendered.parts[start..end], snapshot) |part, *copy| copy.* = part.hover_part;

@@ -54,7 +54,7 @@ fn createProvider(allocator: std.mem.Allocator, accessor: ServicesAccessor, kind
 const BaseHoverAccessibleViewProvider = struct {
     allocator: std.mem.Allocator,
     controller: ?*HoverController,
-    focused_hover_part_index: isize,
+    focused_hover_part_index: ?usize,
     listener: ?api.ContentChangeListener = null,
     content_listener: ?usize = null,
     detach_listener: ?usize = null,
@@ -106,7 +106,7 @@ const BaseHoverAccessibleViewProvider = struct {
     fn restoreFocus(context: *anyopaque) void {
         const self: *BaseHoverAccessibleViewProvider = @ptrCast(@alignCast(context));
         const controller = self.controller orelse return;
-        if (self.focused_hover_part_index == -1) controller.widget().focus() else controller.widget().focusHoverPartWithIndex(self.focused_hover_part_index);
+        if (self.focused_hover_part_index) |index| controller.widget().focusHoverPartWithIndex(index) else controller.widget().focus();
     }
 
     fn provideContent(context: *anyopaque, allocator: std.mem.Allocator, kind: api.AccessibleViewType) ![]u8 {
@@ -114,12 +114,12 @@ const BaseHoverAccessibleViewProvider = struct {
         const controller = self.controller orelse return allocator.dupe(u8, "");
         const wrapper = controller.widget();
         const index = self.focused_hover_part_index;
-        const value = if (index == -1) wrapper.getWidgetContent() else wrapper.getAccessibleWidgetContentAtIndex(index);
+        const value = if (index) |i| wrapper.getAccessibleWidgetContentAtIndex(i) else wrapper.getWidgetContent();
         var content: std.ArrayList(u8) = .empty;
         errdefer content.deinit(allocator);
-        if (kind == .Help and index != -1) {
-            if (wrapper.doesHoverAtIndexSupportVerbosityAction(index, .Increase)) try content.appendSlice(allocator, "- The focused hover part verbosity level can be increased with the Increase Hover Verbosity command<keybinding:" ++ ids.INCREASE_HOVER_VERBOSITY_ACTION_ID ++ ">.\n");
-            if (wrapper.doesHoverAtIndexSupportVerbosityAction(index, .Decrease)) try content.appendSlice(allocator, "- The focused hover part verbosity level can be decreased with the Decrease Hover Verbosity command<keybinding:" ++ ids.DECREASE_HOVER_VERBOSITY_ACTION_ID ++ ">.\n");
+        if (kind == .Help and index != null) {
+            if (wrapper.doesHoverAtIndexSupportVerbosityAction(index.?, .Increase)) try content.appendSlice(allocator, "- The focused hover part verbosity level can be increased with the Increase Hover Verbosity command<keybinding:" ++ ids.INCREASE_HOVER_VERBOSITY_ACTION_ID ++ ">.\n");
+            if (wrapper.doesHoverAtIndexSupportVerbosityAction(index.?, .Decrease)) try content.appendSlice(allocator, "- The focused hover part verbosity level can be decreased with the Decrease Hover Verbosity command<keybinding:" ++ ids.DECREASE_HOVER_VERBOSITY_ACTION_ID ++ ">.\n");
         }
         try content.appendSlice(allocator, value orelse "");
         return content.toOwnedSlice(allocator);
@@ -128,7 +128,7 @@ const BaseHoverAccessibleViewProvider = struct {
     fn getAction(context: *anyopaque, index: usize) api.ProviderAction {
         const self: *BaseHoverAccessibleViewProvider = @ptrCast(@alignCast(context));
         const action: VerbosityAction = if (index == 0) .Increase else .Decrease;
-        const enabled = if (self.controller) |controller| controller.widget().doesHoverAtIndexSupportVerbosityAction(self.focused_hover_part_index, action) else false;
+        const enabled = self.controller != null and self.focused_hover_part_index != null and self.controller.?.widget().doesHoverAtIndexSupportVerbosityAction(self.focused_hover_part_index.?, action);
         return if (action == .Increase)
             .{ .id = ids.INCREASE_HOVER_VERBOSITY_ACCESSIBLE_ACTION_ID, .label = ids.INCREASE_HOVER_VERBOSITY_ACTION_LABEL, .icon = '+', .enabled = enabled }
         else

@@ -338,7 +338,7 @@ pub const ContentHoverController = struct {
         self.hideContentHover();
     }
 
-    fn widgetUpdateVerbosity(context: *anyopaque, action: hoverTypes.HoverVerbosityAction, index: isize, focus: bool) void {
+    fn widgetUpdateVerbosity(context: *anyopaque, action: hoverTypes.HoverVerbosityAction, index: usize, focus: bool) void {
         const self: *ContentHoverController = @ptrCast(@alignCast(context));
         self.wrapper.updateHoverVerbosityLevel(action, index, focus);
     }

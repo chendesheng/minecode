@@ -14096,10 +14096,10 @@ test "Diff editor commands: accessible hover uses the focused real pane and upda
         const controller = editor.getContribution(HoverController).?;
         controller.showContentHover(Range.init(1, 1, 1, 2), .immediate, .keyboard, true);
         const rendered = controller.widget().widget.rendered orelse return error.MissingHover;
-        var focused_index: ?isize = null;
+        var focused_index: ?usize = null;
         for (rendered.parts, 0..) |part, index| {
             if (part.can_increase_verbosity) {
-                focused_index = @intCast(index);
+                focused_index = index;
                 break;
             }
         }

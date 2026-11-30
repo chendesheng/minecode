@@ -1,5 +1,6 @@
 // Port of `src/vs/editor/contrib/hover/browser/hoverActions.ts`.
 // Native wrapping replaces browser horizontal scroll geometry.
+const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const ContentHoverController = @import("contentHoverController.zig").ContentHoverController;
@@ -89,7 +90,7 @@ fn verbosityAction(comptime id: []const u8, comptime label: []const u8, comptime
 fn updateVerbosity(editor: *Editor, action: VerbosityAction, args: HoverVerbosityArgs) void {
     const controller = editor.getContribution(ContentHoverController) orelse return;
     const wrapper = controller.widget();
-    wrapper.updateHoverVerbosityLevel(action, args.index orelse wrapper.focusedHoverPartIndex(), args.focus);
+    wrapper.updateHoverVerbosityLevel(action, if (args.index) |index| std.math.cast(usize, index) else wrapper.focusedHoverPartIndex(), args.focus);
 }
 
 fn hide(editor: *Editor) !void {

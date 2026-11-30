@@ -5156,7 +5156,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var next_attempt = time_compat.milliTimestamp(io) + 5_000;
             while (time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(@intCast(i))) |content| {
+                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(i)) |content| {
                     if (std.mem.indexOf(u8, content, expected) != null) return;
                 };
                 if (time_compat.milliTimestamp(io) >= next_attempt) {
@@ -6683,7 +6683,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             while (!tooltip_found and time_compat.milliTimestamp(std.testing.io) < hint_hover_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 for (0..12) |index| {
-                    if (hint_hover.wrapper.getAccessibleWidgetContentAtIndex(@intCast(index))) |content| {
+                    if (hint_hover.wrapper.getAccessibleWidgetContentAtIndex(index)) |content| {
                         if (std.mem.indexOf(u8, content, "Resolved inlay tooltip") != null) tooltip_found = true;
                     }
                 }
@@ -7273,7 +7273,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var mock_hover_found = false;
             while (!mock_hover_found and time_compat.milliTimestamp(std.testing.io) < hover_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(@intCast(i))) |content| {
+                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(i)) |content| {
                     if (std.mem.indexOf(u8, content, "Mock hover: alpha(1)") != null) mock_hover_found = true;
                 };
                 time_compat.sleepMillis(std.testing.io, 10);
@@ -7951,7 +7951,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect((try Pump.call(extensions, arena, command, "fixture.releaseHover", "HoverModified")).bool);
             try Pump.waitForContent(extensions, modified, "semantic HoverModified verbosity 2 verbosity -1");
             try std.testing.expect(!original.isVisible());
-            modified.widget().updateHoverVerbosityLevel(.Increase, -1, false);
+            modified.widget().updateHoverVerbosityLevel(.Increase, null, false);
             try Pump.waitFor(extensions, arena, command, "HoverModified", "verbosity-start", 4);
             modified.hideContentHover();
             try Pump.waitFor(extensions, arena, command, "HoverModified", "verbosity-cancel", 2);
@@ -8422,7 +8422,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const hover_deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
             while (!hover_found and time_compat.milliTimestamp(std.testing.io) < hover_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(@intCast(i))) |content| {
+                for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(i)) |content| {
                     hover_found = hover_found or (std.mem.indexOf(u8, content, "fn init") != null and std.mem.indexOf(u8, content, "Position") != null);
                 };
                 time_compat.sleepMillis(std.testing.io, 10);

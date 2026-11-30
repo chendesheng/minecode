@@ -11,6 +11,7 @@
 // `README.md` and `docs/terminal-ui.md`:
 //  * sash resizing and the `ResizableContentWidget` minimum/maximum geometry,
 //  * the accessible-view hint and screen-reader announcements.
+const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -42,7 +43,7 @@ pub const ContentHoverWidgetHost = struct {
     hide: *const fn (context: *anyopaque) void,
     focus_editor: *const fn (context: *anyopaque) void,
     state_changed: ?*const fn (context: *anyopaque, visible: bool, focused: bool) void = null,
-    update_verbosity: ?*const fn (*anyopaque, HoverVerbosityAction, isize, bool) void = null,
+    update_verbosity: ?*const fn (*anyopaque, HoverVerbosityAction, usize, bool) void = null,
 };
 
 pub const ContentHoverWidget = struct {
@@ -53,7 +54,7 @@ pub const ContentHoverWidget = struct {
     rendered: ?*RenderedContentHover = null,
     scroll_top: usize = 0,
     focused: bool = false,
-    focused_part: isize = -1,
+    focused_part: ?usize = null,
     focused_action: ?HoverVerbosityAction = null,
     focused_status_action: ?usize = null,
     focused_marker_link: ?usize = null,
@@ -116,7 +117,7 @@ pub const ContentHoverWidget = struct {
         self.rendered = rendered;
         self.scroll_top = 0;
         self.focused = was_focused;
-        if (previous_part >= 0 and previous_part < rendered.parts.len) {
+        if (previous_part != null and previous_part.? < rendered.parts.len) {
             self.focused_part = previous_part;
             self.focused_action = previous_action;
             self.focused_marker_link = previous_marker_link;
@@ -180,7 +181,7 @@ pub const ContentHoverWidget = struct {
         return rendered.getWidgetContent();
     }
 
-    pub fn focusedHoverPartIndex(self: *const ContentHoverWidget) isize {
+    pub fn focusedHoverPartIndex(self: *const ContentHoverWidget) ?usize {
         return self.focused_part;
     }
 
@@ -230,7 +231,7 @@ pub const ContentHoverWidget = struct {
         self.rendered = null;
         self.root = null;
         self.focused = false;
-        self.focused_part = -1;
+        self.focused_part = null;
         self.focused_action = null;
         self.focused_status_action = null;
         self.focused_marker_link = null;
@@ -243,9 +244,8 @@ pub const ContentHoverWidget = struct {
 
     fn scrollBy(self: *ContentHoverWidget, delta: isize) void {
         if (self.maxScroll() == 0) return;
-        const current: isize = @intCast(@min(self.scroll_top, self.maxScroll()));
-        const next: isize = std.math.clamp(current + delta, 0, @as(isize, @intCast(self.maxScroll())));
-        self.setScroll(@intCast(next));
+        const maximum = self.maxScroll();
+        self.setScroll(offsetClamped(@min(self.scroll_top, maximum), delta, maximum));
     }
 
     fn setScroll(self: *ContentHoverWidget, value: usize) void {
@@ -351,23 +351,14 @@ pub const ContentHoverWidget = struct {
         const self: *ContentHoverWidget = @ptrCast(@alignCast(context));
         const root = self.root orelse return null;
         if (self.focused_status_action) |index| if (findIndexedTarget(root, "data-hover-status-action", index)) |button| return button;
-        if (self.focused_part >= 0) {
-            if (findPart(root, self.focused_part)) |part| {
+        if (self.focused_part) |part_index| {
+            if (findIndexedTarget(root, "data-hover-part", part_index)) |part| {
                 if (self.focused_action) |action| if (findAction(part, action)) |button| return button;
                 if (self.focused_marker_link) |index| if (findIndexedTarget(part, "data-marker-hover-link", index)) |link| return link;
                 return part;
             }
         }
         return root;
-    }
-
-    fn findPart(root: *ui.Node, index: isize) ?*ui.Node {
-        if (root.getAttribute("data-hover-part")) |value| {
-            if ((std.fmt.parseInt(isize, value, 10) catch -1) == index) return root;
-        }
-        var child = root.firstChild();
-        while (child) |node| : (child = node.nextSibling()) if (findPart(node, index)) |part| return part;
-        return null;
     }
 
     fn actionAt(node: *ui.Node) ?HoverVerbosityAction {
@@ -404,14 +395,14 @@ pub const ContentHoverWidget = struct {
         return null;
     }
 
-    fn targetPart(self: *ContentHoverWidget, target: ?*ui.Node) struct { index: isize = -1, action: ?HoverVerbosityAction = null } {
-        var result: struct { index: isize = -1, action: ?HoverVerbosityAction = null } = .{};
+    fn targetPart(self: *ContentHoverWidget, target: ?*ui.Node) struct { index: ?usize = null, action: ?HoverVerbosityAction = null } {
+        var result: struct { index: ?usize = null, action: ?HoverVerbosityAction = null } = .{};
         var current = target;
         while (current) |node| : (current = node.parent) {
             if (node == self.root) break;
             if (result.action == null) result.action = actionAt(node);
             if (node.getAttribute("data-hover-part")) |value| {
-                result.index = std.fmt.parseInt(isize, value, 10) catch -1;
+                result.index = std.fmt.parseInt(usize, value, 10) catch null;
                 break;
             }
         }
@@ -502,7 +493,7 @@ pub const ContentHoverWidget = struct {
                     if (root.document.moveFocusWithin(root, direction)) return;
                 }
                 self.focused = false;
-                self.focused_part = -1;
+                self.focused_part = null;
                 self.focused_action = null;
                 self.focused_status_action = null;
                 self.focused_marker_link = null;
@@ -516,9 +507,10 @@ pub const ContentHoverWidget = struct {
     fn activateTarget(self: *ContentHoverWidget, target: ?*ui.Node) bool {
         const selected = self.targetPart(target);
         const action = selected.action orelse return false;
-        if (selected.index < 0 or !self.isVisible()) return false;
+        const index = selected.index orelse return false;
+        if (!self.isVisible()) return false;
         const update = self.host.update_verbosity orelse return false;
-        update(self.host.context, action, selected.index, true);
+        update(self.host.context, action, index, true);
         return true;
     }
 
@@ -547,7 +539,7 @@ pub const ContentHoverWidget = struct {
         var related = event.related_target;
         while (related) |node| : (related = node.parent) if (node == self.root) return;
         self.focused = false;
-        self.focused_part = -1;
+        self.focused_part = null;
         self.focused_action = null;
         self.focused_status_action = null;
         self.focused_marker_link = null;
