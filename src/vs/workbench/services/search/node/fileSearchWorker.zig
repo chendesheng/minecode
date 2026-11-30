@@ -5,10 +5,10 @@
 // Upstream quick open calls `ISearchService.fileSearch`; the search process
 // runs `rg --files` once and the browser filters the cached listing for each
 // keystroke. The terminal has no separate search process, so this worker owns
-// one background thread: `beginSession` runs one `rg --files` listing per
+// one `ui.Worker` thread: `beginSession` runs one `rg --files` listing per
 // picker session, and `request` filters and scores the cached raw paths with
-// the shared fuzzy scorer. The event-loop thread only publishes the worker
-// result into the picker arena.
+// the shared fuzzy scorer. Commands and results cross the non-blocking message
+// channel; only the walker pointer and generation counters are shared.
 //
 // Latest request wins: requests carry a generation, scoring checks it between
 // cache entries, and only the newest result is published. Session changes bump
@@ -18,6 +18,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const ui = @import("ui");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const glob = @import("../../../../base/common/glob.zig");
@@ -116,7 +117,7 @@ const Session = struct {
         return self;
     }
 
-    fn deinit(self: *Session) void {
+    pub fn deinit(self: *Session) void {
         for (self.folders) |folder| {
             self.allocator.free(folder.resource);
             self.allocator.free(folder.name);
@@ -163,6 +164,52 @@ const Listing = struct {
     }
 };
 
+const Command = union(enum) {
+    begin_session: struct {
+        epoch: u64,
+        session: ui.Transfer(*Session),
+    },
+    filter: struct {
+        session_epoch: u64,
+        request_epoch: u64,
+        filter: ui.SharedBytes,
+    },
+    end_session: struct {
+        epoch: u64,
+        done: *Io.Event,
+    },
+
+    pub fn deinit(self: *Command, allocator: Allocator) void {
+        _ = allocator;
+        switch (self.*) {
+            .begin_session => |*value| value.session.deinitSelf(),
+            .filter => |*value| value.filter.release(),
+            .end_session => {},
+        }
+        self.* = undefined;
+    }
+};
+
+const SearchEvent = union(enum) {
+    listing_ready: u64,
+    result: struct {
+        session_epoch: u64,
+        request_epoch: u64,
+        result: ui.Transfer(*Result),
+    },
+
+    pub fn deinit(self: *SearchEvent, allocator: Allocator) void {
+        _ = allocator;
+        switch (self.*) {
+            .listing_ready => {},
+            .result => |*value| value.result.deinitSelf(),
+        }
+        self.* = undefined;
+    }
+};
+
+const SearchWorker = ui.Worker(Command, SearchEvent, .{ .capacity = 64 });
+
 pub const FileSearchWorker = struct {
     allocator: Allocator,
     /// Child processes and pipe reads use a dedicated threaded Io. Callers may
@@ -175,69 +222,115 @@ pub const FileSearchWorker = struct {
     max_cached_files: usize,
     on_change: ?search.SearchProgressListener,
 
-    mutex: Io.Mutex = .init,
-    condition: Io.Condition = .init,
-    thread: ?std.Thread = null,
-    stop: bool = false,
-
+    worker: *SearchWorker,
     session_epoch: std.atomic.Value(u64) = .init(0),
     request_epoch: std.atomic.Value(u64) = .init(0),
 
-    /// Main-thread-owned until the worker takes it.
-    pending_session: ?*Session = null,
-    pending_filter: ?[]u8 = null,
-
-    active_session: ?*Session = null,
-    active_session_epoch: u64 = 0,
+    /// Guards only the walker pointer so `beginSession`/`endSession` can kill a
+    /// running `rg` child immediately. All cache/session state lives on the
+    /// worker thread.
+    walker_mutex: Io.Mutex = .init,
     active_walker: ?*FileWalker = null,
-    /// One raw path record per workspace file, not one picker item per file.
-    /// Every keystroke must rank all cached candidates; `computeResult` then
-    /// materializes at most `MAX_RESULTS` owned result records, and only those
-    /// become picker items (the widget itself paints only its visible rows).
-    cache: []CacheEntry = &.{},
-    cache_allocator: Allocator = undefined,
-    cache_arena: ?*std.heap.ArenaAllocator = null,
-    cache_ready: bool = false,
-    cache_error: ?[]u8 = null,
-    error_announced: bool = false,
-    listing: bool = false,
-    computing: bool = false,
-    result: ?*Result = null,
+
+    listing: std.atomic.Value(bool) = .init(false),
+    computing: std.atomic.Value(bool) = .init(false),
+    /// Main-thread-owned newest non-stale result.
+    latest_result: ?*Result = null,
 
     pub fn init(allocator: Allocator, options: Options) !*FileSearchWorker {
         const self = try allocator.create(FileSearchWorker);
         errdefer allocator.destroy(self);
-        self.* = .{
-            .allocator = allocator,
-            .io_state = undefined,
-            .io = undefined,
-            .rg_path = try allocator.dupe(u8, options.rg_path),
-            .threads = options.threads,
-            .max_cached_files = options.max_cached_files,
-            .on_change = options.on_change,
-            .cache_allocator = allocator,
-        };
+        self.* = undefined;
+        self.allocator = allocator;
+        self.rg_path = try allocator.dupe(u8, options.rg_path);
         errdefer allocator.free(self.rg_path);
+        self.threads = options.threads;
+        self.max_cached_files = options.max_cached_files;
+        self.on_change = options.on_change;
         self.io_state = std.Io.Threaded.init(std.heap.page_allocator, .{ .environ = processEnviron() });
-        self.io = self.io_state.io();
         errdefer self.io_state.deinit();
-        self.thread = try std.Thread.spawn(.{}, workerLoop, .{self});
+        self.io = self.io_state.io();
+        self.session_epoch = .init(0);
+        self.request_epoch = .init(0);
+        self.walker_mutex = .init;
+        self.active_walker = null;
+        self.listing = .init(false);
+        self.computing = .init(false);
+        self.latest_result = null;
+        self.worker = SearchWorker.start(WorkerHooks, allocator, self.io, self) catch {
+            return error.ThreadSpawnFailed;
+        };
+        errdefer self.worker.terminate(self.io);
+        const wake = self.workerWake();
+        self.worker.setWake(self.io, wake);
         return self;
     }
 
     pub fn deinit(self: *FileSearchWorker) void {
         self.endSession();
-        self.mutex.lockUncancelable(self.io);
-        self.stop = true;
-        self.condition.broadcast(self.io);
-        self.mutex.unlock(self.io);
-        if (self.thread) |thread| {
-            thread.join();
-            self.thread = null;
-        }
+        self.worker.terminate(self.io);
+        self.clearLatestResult();
         self.io_state.deinit();
         self.allocator.free(self.rg_path);
         self.allocator.destroy(self);
+    }
+
+    fn workerWake(self: *FileSearchWorker) ui.WorkerIo.Wake {
+        return .{ .context = self, .notify = onWorkerWake };
+    }
+
+    fn onWorkerWake(context: *anyopaque) void {
+        const self: *FileSearchWorker = @ptrCast(@alignCast(context));
+        if (self.on_change) |listener| listener.notify(listener.context);
+    }
+
+    fn cancelActiveWalker(self: *FileSearchWorker) void {
+        self.walker_mutex.lockUncancelable(self.io);
+        defer self.walker_mutex.unlock(self.io);
+        if (self.active_walker) |walker| walker.cancel();
+    }
+
+    fn clearLatestResult(self: *FileSearchWorker) void {
+        if (self.latest_result) |result| {
+            result.deinit();
+            self.allocator.destroy(result);
+            self.latest_result = null;
+        }
+    }
+
+    fn replaceLatestResult(self: *FileSearchWorker, result: *Result) void {
+        self.clearLatestResult();
+        self.latest_result = result;
+    }
+
+    fn handleEvent(self: *FileSearchWorker, event: SearchEvent) void {
+        var owned = event;
+        switch (owned) {
+            .listing_ready => |epoch| {
+                if (epoch == self.session_epoch.load(.acquire)) self.listing.store(false, .release);
+            },
+            .result => |*value| {
+                var transfer = value.result;
+                const result = transfer.take();
+                if (value.session_epoch != self.session_epoch.load(.acquire) or
+                    value.request_epoch != self.request_epoch.load(.acquire))
+                {
+                    result.deinit();
+                    self.allocator.destroy(result);
+                    return;
+                }
+                self.replaceLatestResult(result);
+                self.computing.store(false, .release);
+            },
+        }
+    }
+
+    fn drainEvents(self: *FileSearchWorker) void {
+        while (true) {
+            const maybe_event = self.worker.tryReceive(self.io) catch return;
+            const event = maybe_event orelse return;
+            self.handleEvent(event);
+        }
     }
 
     /// Starts a new listing session. The worker owns copies of `folders` and
@@ -249,85 +342,81 @@ pub const FileSearchWorker = struct {
         settings: search.FileSearchSettings,
     ) !void {
         const session = try Session.init(self.allocator, folders, excludes, settings);
+        var transfer = ui.Transfer(*Session).init(session);
+        errdefer transfer.deinitSelf();
 
-        self.mutex.lockUncancelable(self.io);
-        if (self.pending_session) |old| old.deinit();
-        self.pending_session = session;
-        if (self.pending_filter) |filter| self.allocator.free(filter);
-        self.pending_filter = null;
-        if (self.result) |result| {
-            result.deinit();
-            self.allocator.destroy(result);
-            self.result = null;
-        }
-        _ = self.session_epoch.fetchAdd(1, .release);
+        const epoch = self.session_epoch.fetchAdd(1, .release) + 1;
         _ = self.request_epoch.fetchAdd(1, .release);
+        self.clearLatestResult();
+        self.listing.store(true, .release);
+        self.computing.store(false, .release);
         // Interrupt a listing that belongs to the previous session. The walker
-        // is only cleared by this worker under the same mutex.
-        if (self.active_walker) |walker| walker.cancel();
-        self.listing = true;
-        self.condition.broadcast(self.io);
-        self.mutex.unlock(self.io);
+        // is only cleared by the worker under the same mutex.
+        self.cancelActiveWalker();
+        self.worker.postMessage(self.io, .{ .begin_session = .{
+            .epoch = epoch,
+            .session = transfer.move(),
+        } }) catch |err| {
+            self.listing.store(false, .release);
+            return err;
+        };
     }
 
     /// Queues the newest quick-open filter. Replaces any still-pending filter.
     pub fn request(self: *FileSearchWorker, filter: []const u8) !void {
-        const copy = try self.allocator.dupe(u8, filter);
-        self.mutex.lockUncancelable(self.io);
-        if (self.pending_filter) |old| self.allocator.free(old);
-        self.pending_filter = copy;
-        if (self.result) |result| {
-            // A result for an older filter would never be consumed.
-            result.deinit();
-            self.allocator.destroy(result);
-            self.result = null;
-        }
-        _ = self.request_epoch.fetchAdd(1, .release);
-        self.condition.broadcast(self.io);
-        self.mutex.unlock(self.io);
+        const copy = try ui.SharedBytes.dupe(self.allocator, filter);
+        var owned = copy;
+        errdefer owned.release();
+        const session_epoch = self.session_epoch.fetchAdd(0, .acquire);
+        const request_epoch = self.request_epoch.fetchAdd(1, .release) + 1;
+        self.clearLatestResult();
+        self.computing.store(true, .release);
+        self.worker.postMessage(self.io, .{ .filter = .{
+            .session_epoch = session_epoch,
+            .request_epoch = request_epoch,
+            .filter = owned,
+        } }) catch |err| {
+            self.computing.store(false, .release);
+            return err;
+        };
     }
 
     pub fn hasResult(self: *FileSearchWorker, filter: []const u8) bool {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        const result = self.result orelse return false;
+        self.drainEvents();
+        const result = self.latest_result orelse return false;
         return std.mem.eql(u8, result.filter, filter);
     }
 
     pub fn hasAnyResult(self: *FileSearchWorker) bool {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        return self.result != null;
+        self.drainEvents();
+        return self.latest_result != null;
     }
 
     /// Waits up to `timeout_ms` for a published result without consuming it.
     pub fn waitForResult(self: *FileSearchWorker, timeout_ms: i64) bool {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        if (self.result != null) return true;
+        self.drainEvents();
+        if (self.latest_result != null) return true;
         if (timeout_ms <= 0) return false;
         const deadline = time_compat.milliTimestamp(self.io) + timeout_ms;
-        while (self.result == null) {
+        while (self.latest_result == null) {
             const now = time_compat.milliTimestamp(self.io);
             if (now >= deadline) break;
             const remaining = @max(deadline - now, 1);
-            self.condition.waitTimeout(self.io, &self.mutex, .{
-                .duration = .{ .raw = std.Io.Duration.fromMilliseconds(remaining), .clock = .awake },
-            }) catch |err| switch (err) {
-                error.Timeout => {},
-                else => break,
+            const maybe_event = self.worker.receiveTimeout(self.io, .fromMilliseconds(remaining)) catch |err| switch (err) {
+                error.Timeout => null,
+                error.Closed, error.Canceled => break,
             };
+            if (maybe_event) |event| self.handleEvent(event);
         }
-        return self.result != null;
+        return self.latest_result != null;
     }
 
     /// Transfers the published result to the caller.
     pub fn takeResult(self: *FileSearchWorker, timeout_ms: i64) ?Result {
         _ = self.waitForResult(timeout_ms);
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        const result = self.result orelse return null;
-        self.result = null;
+        self.drainEvents();
+        const result = self.latest_result orelse return null;
+        self.latest_result = null;
         const value = result.*;
         self.allocator.destroy(result);
         return value;
@@ -336,156 +425,160 @@ pub const FileSearchWorker = struct {
     /// Transfers the result only when it belongs to `filter`.
     pub fn takeResultFor(self: *FileSearchWorker, filter: []const u8, timeout_ms: i64) ?Result {
         _ = self.waitForResult(timeout_ms);
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        const result = self.result orelse return null;
+        self.drainEvents();
+        const result = self.latest_result orelse return null;
         if (!std.mem.eql(u8, result.filter, filter)) return null;
-        self.result = null;
+        self.latest_result = null;
         const value = result.*;
         self.allocator.destroy(result);
         return value;
     }
 
     pub fn isBusy(self: *FileSearchWorker) bool {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        return self.listing or self.computing or self.pending_session != null or self.pending_filter != null;
+        self.drainEvents();
+        if (self.listing.load(.acquire) or self.computing.load(.acquire)) return true;
+        return self.worker.outgoingPendingCount() > 0;
     }
 
     /// Cancels the active listing and discards the session cache/result. The
     /// caller blocks only until the child has been killed and the worker has
     /// cleared its state, so the workspace snapshot can be released safely.
     pub fn endSession(self: *FileSearchWorker) void {
-        self.mutex.lockUncancelable(self.io);
-        _ = self.session_epoch.fetchAdd(1, .release);
-        if (self.pending_session) |session| {
+        const epoch = self.session_epoch.fetchAdd(1, .release) + 1;
+        _ = self.request_epoch.fetchAdd(1, .release);
+        self.clearLatestResult();
+        self.listing.store(false, .release);
+        self.computing.store(false, .release);
+        self.cancelActiveWalker();
+
+        var done: Io.Event = .unset;
+        self.worker.postMessage(self.io, .{ .end_session = .{
+            .epoch = epoch,
+            .done = &done,
+        } }) catch return;
+        done.waitUncancelable(self.io);
+        self.drainEvents();
+    }
+};
+
+const WorkerState = struct {
+    client: *FileSearchWorker,
+    io: Io,
+    port: SearchWorker.ParentPort,
+    active_session: ?*Session = null,
+    active_session_epoch: u64 = 0,
+    cache: []CacheEntry = &.{},
+    cache_allocator: Allocator,
+    cache_arena: ?*std.heap.ArenaAllocator = null,
+    cache_ready: bool = false,
+    cache_error: ?[]u8 = null,
+    error_announced: bool = false,
+
+    fn clearState(self: *WorkerState) void {
+        if (self.active_session) |session| {
             session.deinit();
-            self.pending_session = null;
+            self.active_session = null;
         }
-        if (self.pending_filter) |filter| {
-            self.allocator.free(filter);
-            self.pending_filter = null;
+        for (self.cache) |*entry| entry.deinit(self.cache_allocator);
+        if (self.cache.len > 0) self.cache_allocator.free(self.cache);
+        self.cache = &.{};
+        if (self.cache_error) |message| self.cache_allocator.free(message);
+        self.cache_error = null;
+        self.cache_allocator = self.client.allocator;
+        if (self.cache_arena) |arena| {
+            arena.deinit();
+            self.client.allocator.destroy(arena);
+            self.cache_arena = null;
         }
-        if (self.result) |result| {
-            result.deinit();
-            self.allocator.destroy(result);
-            self.result = null;
-        }
-        if (self.active_walker) |walker| walker.cancel();
-        // When no worker session is active, the pending session cleared above
-        // is the only thing that could have reset `listing`/`computing`. If
-        // `endSession` wins the race against the worker picking the session
-        // up, those flags would otherwise stay set and the wait loop below
-        // would never make progress. Clearing is safe here: with no active
-        // session the worker owns no cache or walker state.
-        if (self.active_session == null) self.clearSessionStateLocked();
-        self.condition.broadcast(self.io);
-
-        while (self.listing or self.computing or self.active_session != null or self.cache_ready or
-            self.cache.len > 0 or self.pending_session != null or self.pending_filter != null)
-        {
-            // Keep killing retries that raced with the first cancel.
-            if (self.active_walker) |walker| walker.cancel();
-            self.condition.waitTimeout(self.io, &self.mutex, .{
-                .duration = .{ .raw = std.Io.Duration.fromMilliseconds(20), .clock = .awake },
-            }) catch |err| switch (err) {
-                error.Timeout => {},
-                else => break,
-            };
-        }
-        self.mutex.unlock(self.io);
+        self.cache_ready = false;
+        self.error_announced = false;
+        self.active_session_epoch = 0;
+        self.cancelWalker();
     }
 
-    fn workerLoop(self: *FileSearchWorker) void {
-        self.mutex.lockUncancelable(self.io);
-        while (true) {
-            if (self.stop) {
-                self.clearWorkerStateLocked();
-                self.mutex.unlock(self.io);
-                return;
-            }
+    fn cancelWalker(self: *WorkerState) void {
+        const client = self.client;
+        client.walker_mutex.lockUncancelable(client.io);
+        defer client.walker_mutex.unlock(client.io);
+        if (client.active_walker) |walker| walker.cancel();
+    }
 
-            const epoch_now = self.session_epoch.load(.acquire);
-            if (self.active_session != null and self.active_session_epoch != epoch_now) {
-                self.clearSessionStateLocked();
-                self.condition.broadcast(self.io);
-                continue;
-            }
+    fn setWalker(self: *WorkerState, walker: ?*FileWalker) void {
+        const client = self.client;
+        client.walker_mutex.lockUncancelable(client.io);
+        defer client.walker_mutex.unlock(client.io);
+        client.active_walker = walker;
+    }
 
-            if (self.pending_session) |session| {
-                self.pending_session = null;
-                self.clearSessionStateLocked();
-                self.active_session = session;
-                self.active_session_epoch = epoch_now;
-                self.cache_ready = false;
-                self.cache_error = null;
-                self.error_announced = false;
-                self.listing = true;
-                const epoch = epoch_now;
-                self.mutex.unlock(self.io);
-
-                var listing = self.buildListing(session, epoch);
-                self.mutex.lockUncancelable(self.io);
-
-                if (self.session_epoch.load(.acquire) != epoch) {
-                    listing.deinit();
-                    self.clearSessionStateLocked();
-                } else {
-                    self.cache = listing.cache;
-                    self.cache_allocator = listing.cache_allocator;
-                    self.cache_arena = listing.arena;
-                    self.cache_error = listing.error_message;
-                    self.cache_ready = true;
-                    self.listing = false;
-                    listing.cache = &.{};
-                    listing.error_message = null;
-                    listing.arena = null;
-                }
-                if (self.on_change) |listener| listener.notify(listener.context);
-                self.condition.broadcast(self.io);
-                continue;
-            }
-
-            if (self.active_session != null and self.cache_ready) {
-                if (self.pending_filter) |filter| {
-                    self.pending_filter = null;
-                    self.computing = true;
-                    const session_epoch = self.session_epoch.load(.acquire);
-                    const request_epoch = self.request_epoch.load(.acquire);
-                    self.mutex.unlock(self.io);
-
-                    self.computeResult(filter, session_epoch, request_epoch);
-
-                    self.mutex.lockUncancelable(self.io);
-                    self.computing = false;
-                    self.allocator.free(filter);
-                    if (self.on_change) |listener| listener.notify(listener.context);
-                    self.condition.broadcast(self.io);
-                    continue;
-                }
-            }
-
-            self.condition.waitUncancelable(self.io, &self.mutex);
+    fn processCommand(self: *WorkerState, command: *Command) void {
+        var owned = command;
+        defer owned.deinit(self.client.allocator);
+        switch (owned.*) {
+            .begin_session => |*value| self.beginSession(value),
+            .filter => |*value| self.applyFilter(value),
+            .end_session => |value| {
+                self.clearState();
+                value.done.set(self.client.io);
+            },
         }
     }
 
-    fn emptyListing(self: *FileSearchWorker, arena: ?*std.heap.ArenaAllocator, message: ?[]u8) Listing {
+    fn beginSession(self: *WorkerState, command: *@FieldType(Command, "begin_session")) void {
+        if (command.epoch != self.client.session_epoch.load(.acquire)) return;
+        const session = command.session.take();
+        self.clearState();
+        self.active_session = session;
+        self.active_session_epoch = command.epoch;
+
+        var listing = self.buildListing(session, command.epoch);
+        if (self.client.session_epoch.load(.acquire) != command.epoch) {
+            listing.deinit();
+            if (self.active_session_epoch == command.epoch) self.clearState();
+            return;
+        }
+        self.cache = listing.cache;
+        self.cache_allocator = listing.cache_allocator;
+        self.cache_arena = listing.arena;
+        self.cache_error = listing.error_message;
+        self.cache_ready = true;
+        listing.cache = &.{};
+        listing.error_message = null;
+        listing.arena = null;
+
+        _ = self.port.postMessageOrDrop(self.io, .{ .listing_ready = command.epoch });
+    }
+
+    fn applyFilter(self: *WorkerState, command: *@FieldType(Command, "filter")) void {
+        if (command.session_epoch != self.client.session_epoch.load(.acquire)) return;
+        if (command.request_epoch != self.client.request_epoch.load(.acquire)) return;
+        if (self.active_session == null or !self.cache_ready) return;
+
+        const result = self.computeResult(command.filter.slice(), command.session_epoch, command.request_epoch) orelse return;
+        _ = self.port.postMessageOrDrop(self.io, .{ .result = .{
+            .session_epoch = command.session_epoch,
+            .request_epoch = command.request_epoch,
+            .result = ui.Transfer(*Result).init(result),
+        } });
+    }
+
+    fn emptyListing(self: *WorkerState, arena: ?*std.heap.ArenaAllocator, message: ?[]u8) Listing {
         if (arena) |owned| {
             owned.deinit();
-            self.allocator.destroy(owned);
+            self.client.allocator.destroy(owned);
         }
         return .{
-            .allocator = self.allocator,
-            .cache_allocator = self.allocator,
+            .allocator = self.client.allocator,
+            .cache_allocator = self.client.allocator,
             .cache = &.{},
             .error_message = message,
         };
     }
 
-    fn buildListing(self: *FileSearchWorker, session: *Session, session_epoch: u64) Listing {
+    fn buildListing(self: *WorkerState, session: *Session, session_epoch: u64) Listing {
+        const client = self.client;
         if (session.folders.len == 0) return self.emptyListing(null, null);
 
-        var folder_infos = std.array_list.Managed(search.FolderInfo).init(self.allocator);
+        var folder_infos = std.array_list.Managed(search.FolderInfo).init(client.allocator);
         defer folder_infos.deinit();
         for (session.folders) |folder| {
             folder_infos.append(.{ .resource = folder.resource, .name = folder.name }) catch {
@@ -497,23 +590,23 @@ pub const FileSearchWorker = struct {
         // path field. A per-session arena turns those into a handful of chunk
         // allocations, which matters in debug builds where the general-purpose
         // allocator records stack traces for every allocation.
-        const arena = self.allocator.create(std.heap.ArenaAllocator) catch return self.emptyListing(null, null);
-        arena.* = std.heap.ArenaAllocator.init(self.allocator);
+        const arena = client.allocator.create(std.heap.ArenaAllocator) catch return self.emptyListing(null, null);
+        arena.* = std.heap.ArenaAllocator.init(client.allocator);
         const arena_allocator = arena.allocator();
 
         // Multi-root listings prefix result search paths with the folder name,
         // mirroring `QueryBuilder.commonQuery`.
-        var query = search.FileQuery.init(self.allocator, folder_infos.items, .{
-            .max_results = self.max_cached_files,
+        var query = search.FileQuery.init(client.allocator, folder_infos.items, .{
+            .max_results = client.max_cached_files,
             .settings = session.settings,
         }) catch {
             return self.emptyListing(arena, null);
         };
         defer query.deinit();
 
-        var walker = FileWalker.init(arena_allocator, self.io, &query, self.rg_path) catch |err| {
+        var walker = FileWalker.init(arena_allocator, client.io, &query, client.rg_path) catch |err| {
             const message: ?[]u8 = std.fmt.allocPrint(
-                self.allocator,
+                client.allocator,
                 "Go to File could not prepare the search: {s}",
                 .{@errorName(err)},
             ) catch null;
@@ -521,22 +614,25 @@ pub const FileSearchWorker = struct {
         };
         defer walker.deinit();
 
-        self.mutex.lockUncancelable(self.io);
-        self.active_walker = &walker;
-        self.mutex.unlock(self.io);
+        self.setWalker(&walker);
+
+        // A concurrent `beginSession`/`endSession` may have canceled the
+        // session before the walker became visible to the main thread.
+        if (client.session_epoch.load(.acquire) != session_epoch) {
+            self.setWalker(null);
+            return self.emptyListing(arena, null);
+        }
 
         const outcome = walker.walk() catch |err| {
-            self.mutex.lockUncancelable(self.io);
-            self.active_walker = null;
-            self.mutex.unlock(self.io);
-            if (self.session_epoch.load(.acquire) != session_epoch) {
+            self.setWalker(null);
+            if (client.session_epoch.load(.acquire) != session_epoch) {
                 return self.emptyListing(arena, null);
             }
             const message: ?[]u8 = switch (err) {
-                error.RipgrepNotFound => self.allocator.dupe(u8, MISSING_RIPGREP_MESSAGE) catch null,
+                error.RipgrepNotFound => client.allocator.dupe(u8, MISSING_RIPGREP_MESSAGE) catch null,
                 error.Canceled => null,
                 else => std.fmt.allocPrint(
-                    self.allocator,
+                    client.allocator,
                     "Go to File could not run ripgrep: {s}",
                     .{@errorName(err)},
                 ) catch null,
@@ -544,15 +640,13 @@ pub const FileSearchWorker = struct {
             return self.emptyListing(arena, message);
         };
 
-        self.mutex.lockUncancelable(self.io);
-        self.active_walker = null;
-        self.mutex.unlock(self.io);
+        self.setWalker(null);
 
         return self.adoptListing(session, outcome, arena, arena_allocator);
     }
 
     fn adoptListing(
-        self: *FileSearchWorker,
+        self: *WorkerState,
         session: *Session,
         outcome: WalkOutcome,
         arena: *std.heap.ArenaAllocator,
@@ -595,7 +689,7 @@ pub const FileSearchWorker = struct {
         mutable.errors = &.{};
 
         return .{
-            .allocator = self.allocator,
+            .allocator = self.client.allocator,
             .cache_allocator = arena_allocator,
             .arena = arena,
             .cache = cache.toOwnedSlice() catch &.{},
@@ -604,31 +698,32 @@ pub const FileSearchWorker = struct {
     }
 
     fn computeResult(
-        self: *FileSearchWorker,
+        self: *WorkerState,
         filter: []const u8,
         session_epoch: u64,
         request_epoch: u64,
-    ) void {
-        if (self.session_epoch.load(.acquire) != session_epoch or
-            self.request_epoch.load(.acquire) != request_epoch)
+    ) ?*Result {
+        const client = self.client;
+        if (client.session_epoch.load(.acquire) != session_epoch or
+            client.request_epoch.load(.acquire) != request_epoch)
         {
-            return;
+            return null;
         }
 
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        var arena = std.heap.ArenaAllocator.init(client.allocator);
         defer arena.deinit();
         const arena_allocator = arena.allocator();
 
-        const prepared = fuzzy_scorer.prepareQuery(arena_allocator, filter) catch return;
+        const prepared = fuzzy_scorer.prepareQuery(arena_allocator, filter) catch return null;
         var scored = std.array_list.Managed(ScoredEntry).init(arena_allocator);
 
         if (prepared.normalized.len > 0) {
             for (self.cache, 0..) |*entry, index| {
                 if ((index & 0xFF) == 0) {
-                    if (self.session_epoch.load(.acquire) != session_epoch or
-                        self.request_epoch.load(.acquire) != request_epoch)
+                    if (client.session_epoch.load(.acquire) != session_epoch or
+                        client.request_epoch.load(.acquire) != request_epoch)
                     {
-                        return;
+                        return null;
                     }
                 }
                 const score = fuzzy_scorer.scoreItemFuzzy(
@@ -662,7 +757,7 @@ pub const FileSearchWorker = struct {
         }.lessThan);
 
         const count = @min(scored.items.len, MAX_RESULTS);
-        var built = std.array_list.Managed(search.FileMatch).init(self.allocator);
+        var built = std.array_list.Managed(search.FileMatch).init(client.allocator);
         var matches_owned = false;
         defer {
             if (!matches_owned) {
@@ -672,128 +767,113 @@ pub const FileSearchWorker = struct {
         }
 
         for (scored.items[0..count]) |item| {
-            const path = self.allocator.dupe(u8, item.entry.path) catch break;
-            const label = self.allocator.dupe(u8, item.entry.raw.basename) catch {
-                self.allocator.free(path);
+            const path = client.allocator.dupe(u8, item.entry.path) catch break;
+            const label = client.allocator.dupe(u8, item.entry.raw.basename) catch {
+                client.allocator.free(path);
                 break;
             };
-            const description = self.allocator.dupe(u8, item.entry.description) catch {
-                self.allocator.free(path);
-                self.allocator.free(label);
+            const description = client.allocator.dupe(u8, item.entry.description) catch {
+                client.allocator.free(path);
+                client.allocator.free(label);
                 break;
             };
-            const label_matches = self.allocator.dupe(filters.Match, item.label_matches) catch {
-                self.allocator.free(path);
-                self.allocator.free(label);
-                self.allocator.free(description);
+            const label_matches = client.allocator.dupe(filters.Match, item.label_matches) catch {
+                client.allocator.free(path);
+                client.allocator.free(label);
+                client.allocator.free(description);
                 break;
             };
-            const description_matches = self.allocator.dupe(filters.Match, item.description_matches) catch {
-                self.allocator.free(path);
-                self.allocator.free(label);
-                self.allocator.free(description);
-                self.allocator.free(label_matches);
+            const description_matches = client.allocator.dupe(filters.Match, item.description_matches) catch {
+                client.allocator.free(path);
+                client.allocator.free(label);
+                client.allocator.free(description);
+                client.allocator.free(label_matches);
                 break;
             };
             built.append(.{
-                .allocator = self.allocator,
+                .allocator = client.allocator,
                 .path = path,
                 .label = label,
                 .description = description,
                 .label_matches = label_matches,
                 .description_matches = description_matches,
             }) catch {
-                self.allocator.free(path);
-                self.allocator.free(label);
-                self.allocator.free(description);
-                self.allocator.free(label_matches);
-                self.allocator.free(description_matches);
+                client.allocator.free(path);
+                client.allocator.free(label);
+                client.allocator.free(description);
+                client.allocator.free(label_matches);
+                client.allocator.free(description_matches);
                 break;
             };
         }
 
-        const matches = built.toOwnedSlice() catch return;
+        const matches = built.toOwnedSlice() catch return null;
         matches_owned = true;
 
-        const result = self.allocator.create(Result) catch {
+        const result = client.allocator.create(Result) catch {
             for (matches) |*match| match.deinit();
-            self.allocator.free(matches);
-            return;
+            client.allocator.free(matches);
+            return null;
         };
-        const filter_copy = self.allocator.dupe(u8, filter) catch {
-            self.allocator.destroy(result);
+        const filter_copy = client.allocator.dupe(u8, filter) catch {
+            client.allocator.destroy(result);
             for (matches) |*match| match.deinit();
-            self.allocator.free(matches);
-            return;
+            client.allocator.free(matches);
+            return null;
         };
         var error_message: ?[]u8 = null;
         if (self.cache_error) |message| {
-            if (!self.error_announced) error_message = self.allocator.dupe(u8, message) catch null;
+            if (!self.error_announced) error_message = client.allocator.dupe(u8, message) catch null;
         }
         result.* = .{
-            .allocator = self.allocator,
+            .allocator = client.allocator,
             .filter = filter_copy,
             .matches = matches,
             .error_message = error_message,
         };
 
-        self.mutex.lockUncancelable(self.io);
-        if (self.session_epoch.load(.acquire) != session_epoch or
-            self.request_epoch.load(.acquire) != request_epoch)
+        if (client.session_epoch.load(.acquire) != session_epoch or
+            client.request_epoch.load(.acquire) != request_epoch)
         {
-            self.mutex.unlock(self.io);
             result.deinit();
-            self.allocator.destroy(result);
-            return;
-        }
-        if (self.result) |old| {
-            old.deinit();
-            self.allocator.destroy(old);
+            client.allocator.destroy(result);
+            return null;
         }
         if (result.error_message != null) self.error_announced = true;
-        self.result = result;
-        self.mutex.unlock(self.io);
+        return result;
+    }
+};
+
+const WorkerHooks = struct {
+    pub const State = WorkerState;
+
+    pub fn setup(state: *State, client: *FileSearchWorker, io: Io, port: SearchWorker.ParentPort) void {
+        state.* = .{
+            .client = client,
+            .io = io,
+            .port = port,
+            .cache_allocator = client.allocator,
+        };
     }
 
-    fn clearSessionStateLocked(self: *FileSearchWorker) void {
-        if (self.active_session) |session| {
-            session.deinit();
-            self.active_session = null;
+    pub fn run(state: *State) void {
+        var buffer: [16]Command = undefined;
+        while (true) {
+            const count = state.port.receiveBatch(state.io, &buffer) catch return;
+            for (buffer[0..count]) |*command| state.processCommand(command);
+            while (true) {
+                const maybe_command = state.port.tryReceive(state.io) catch |err| switch (err) {
+                    error.Closed => return,
+                };
+                const command = maybe_command orelse break;
+                var owned = command;
+                state.processCommand(&owned);
+            }
         }
-        for (self.cache) |*entry| entry.deinit(self.cache_allocator);
-        if (self.cache.len > 0) self.cache_allocator.free(self.cache);
-        self.cache = &.{};
-        if (self.cache_error) |message| self.cache_allocator.free(message);
-        self.cache_error = null;
-        self.cache_allocator = self.allocator;
-        if (self.cache_arena) |arena| {
-            arena.deinit();
-            self.allocator.destroy(arena);
-            self.cache_arena = null;
-        }
-        self.cache_ready = false;
-        self.error_announced = false;
-        self.listing = false;
-        self.computing = false;
-        self.active_session_epoch = 0;
-        if (self.active_walker) |walker| walker.cancel();
     }
 
-    fn clearWorkerStateLocked(self: *FileSearchWorker) void {
-        self.clearSessionStateLocked();
-        if (self.pending_session) |session| {
-            session.deinit();
-            self.pending_session = null;
-        }
-        if (self.pending_filter) |filter| {
-            self.allocator.free(filter);
-            self.pending_filter = null;
-        }
-        if (self.result) |result| {
-            result.deinit();
-            self.allocator.destroy(result);
-            self.result = null;
-        }
+    pub fn teardown(state: *State) void {
+        state.clearState();
     }
 };
 
