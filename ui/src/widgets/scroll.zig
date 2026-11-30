@@ -36,10 +36,7 @@ pub const ScrollWindow = struct {
     /// Scrolls by `delta` cells (positive moves toward larger offsets).
     /// Returns whether the offset changed.
     pub fn scrollBy(self: *ScrollWindow, delta: i32) bool {
-        const max: isize = @intCast(self.maxOffset());
-        const current: isize = @intCast(self.offset);
-        const wanted: usize = @intCast(@max(0, @min(max, current + @as(isize, delta))));
-        return self.scrollTo(wanted);
+        return self.scrollTo(if (delta < 0) self.offset -| @abs(delta) else self.offset +| @abs(delta));
     }
 
     /// Sets the offset, clamped to the content. Returns whether it changed.

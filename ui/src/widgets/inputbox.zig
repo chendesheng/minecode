@@ -418,8 +418,8 @@ pub const InputBox = struct {
             .down, .move => {
                 if (event.button != .left) return false;
                 const left = cell.snap(root.asElement().rect.x);
-                const raw = @as(isize, @intCast(event.x)) - @as(isize, @intCast(left));
-                var local: usize = @intCast(@max(raw, 0));
+                const offset = event.x -| left;
+                var local = offset;
                 if (self.rendered_caret_column) |column| {
                     local -= @min(local -| column, doc.measureText(caret_glyph));
                 }
@@ -438,7 +438,7 @@ pub const InputBox = struct {
                     return true;
                 }
 
-                if (raw < 0) {
+                if (event.x < left) {
                     if (self.mouse_selecting) {
                         _ = self.scrollBy(doc, -1);
                         self.cursor = self.view_start;
@@ -446,7 +446,7 @@ pub const InputBox = struct {
                     }
                     return true;
                 }
-                if (self.last_width > 0 and raw >= @as(isize, @intCast(self.last_width))) {
+                if (self.last_width > 0 and offset >= self.last_width) {
                     if (self.mouse_selecting) {
                         _ = self.scrollBy(doc, 1);
                         self.cursor = self.caretAtCell(doc, self.last_width);

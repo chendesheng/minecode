@@ -729,16 +729,9 @@ pub const ContextMenu = struct {
         const level = &self.levels.items[level_index];
         if (level.visible == 0) return;
         const max_top = level.items.len -| level.visible;
-        const delta: isize = @intCast(mouse_event.delta_y);
-        var top: isize = @intCast(level.scroll_top);
-        top += delta;
+        const distance = @abs(mouse_event.delta_y);
         level.reveal_focus = false;
-        if (top < 0) {
-            level.scroll_top = 0;
-        } else {
-            const value: usize = @intCast(top);
-            level.scroll_top = @min(value, max_top);
-        }
+        level.scroll_top = @min(max_top, if (mouse_event.delta_y < 0) level.scroll_top -| distance else level.scroll_top +| distance);
         self.relayout();
     }
 
