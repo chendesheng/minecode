@@ -45,20 +45,20 @@ browser at the edge. It is a native app, not a web wrapper.
 
 ## Quick start
 
-**macOS and Linux.** On Apple Silicon Macs, x86_64 Linux, or ARM64 Linux
-(using the musl build), install or update to the latest release with:
+**Install or update.** Run this command in Git Bash on Windows x86_64, or in a
+shell on Apple Silicon macOS or Linux (x86_64 or ARM64):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/chendesheng/minecode/main/scripts/install.sh | sh
 ```
 
 The installer verifies the archive’s SHA-256 checksum, extracts the release
-under `~/.local/opt/minecode/`, and links `~/.local/bin/minecode` to the
-executable. Run `~/.local/bin/minecode .` to open the current folder. To run
+under `~/.local/opt/minecode/`, and creates a launcher at
+`~/.local/bin/minecode`. Run `~/.local/bin/minecode .` to open the current folder. To run
 `minecode .` from any directory, add `export PATH="$HOME/.local/bin:$PATH"`
 to your shell profile.
 
-**Windows (x86_64).** Download the Windows ZIP from
+**Windows without Git Bash.** Download the x86_64 Windows ZIP from
 [Releases](https://github.com/chendesheng/minecode/releases), extract the
 whole archive, and run `.\bin\minecode.exe .` from the extracted folder.
 Keep the sibling `bin/`, `share/` and `lib/` directories together.
