@@ -272,7 +272,7 @@ pub fn toISCMHistoryItemViewModelArray(
     defer fallback_map.deinit();
     const map = color_map orelse &fallback_map;
 
-    var color_index: isize = -1;
+    var next_color_index: usize = 0;
     var view_models = std.array_list.Managed(history.ISCMHistoryItemViewModel).init(allocator);
     errdefer freeViewModels(allocator, view_models.items);
 
@@ -332,8 +332,8 @@ pub fn toISCMHistoryItemViewModelArray(
             }
 
             if (color_identifier == null) {
-                color_index = rot(color_index + 1, color_registry.len);
-                color_identifier = color_registry[@intCast(color_index)];
+                color_identifier = color_registry[next_color_index];
+                next_color_index = (next_color_index + 1) % color_registry.len;
             }
 
             try output_swimlanes.append(try makeGraphNode(
