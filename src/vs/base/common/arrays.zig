@@ -3,51 +3,34 @@ const std = @import("std");
 pub fn ArrayQueue(comptime T: type) type {
     return struct {
         const Self = @This();
-        items: []const T,
-        firstIdx: usize,
-        lastIdx: isize,
+        remaining: []const T,
 
         // Constructs a queue that is backed by the given array. Runtime is O(1).
         pub fn init(items: []const T) Self {
-            return Self{
-                .items = items,
-                .firstIdx = 0,
-                .lastIdx = @as(isize, @intCast(items.len)) - 1,
-            };
+            return .{ .remaining = items };
         }
 
         pub fn length(self: *const Self) usize {
-            return @intCast(self.lastIdx - @as(isize, @intCast(self.firstIdx)) + 1);
+            return self.remaining.len;
         }
 
         // Consumes elements from the beginning of the queue as long as the predicate returns true.
         // If no elements were consumed, `null` is returned. Has a runtime of O(result.length).
         pub fn takeWhile(self: *Self, comptime C: type, context: C, predicate: (fn (context: C, value: T) bool)) ?[]const T {
-            // P(k) := k <= this.lastIdx && predicate(this.items[k])
-            // Find s := min { k | k >= this.firstIdx && !P(k) } and return this.data[this.firstIdx...s)
-
-            var startIdx = self.firstIdx;
-            while (startIdx < self.items.len and predicate(context, self.items[startIdx])) {
-                startIdx += 1;
-            }
-            const result = if (startIdx == self.firstIdx) null else self.items[self.firstIdx..startIdx];
-            self.firstIdx = startIdx;
-            return result;
+            var count: usize = 0;
+            while (count < self.remaining.len and predicate(context, self.remaining[count])) count += 1;
+            return if (count == 0) null else self.takeCount(count);
         }
 
         // Consumes elements from the end of the queue as long as the predicate returns true.
         // If no elements were consumed, `null` is returned.
         // The result has the same order as the underlying array!
         pub fn takeFromEndWhile(self: *Self, comptime C: type, context: C, predicate: (fn (context: C, value: T) bool)) ?[]const T {
-            // P(k) := this.firstIdx >= k && predicate(this.items[k])
-            // Find s := max { k | k <= this.lastIdx && !P(k) } and return this.data(s...this.lastIdx]
-
-            var endIdx = self.lastIdx;
-            while (endIdx >= 0 and predicate(context, self.items[@intCast(endIdx)])) {
-                endIdx -= 1;
-            }
-            const result = if (endIdx == self.lastIdx) null else self.items[@intCast(endIdx + 1)..@intCast(self.lastIdx + 1)];
-            self.lastIdx = endIdx;
+            var start = self.remaining.len;
+            while (start > 0 and predicate(context, self.remaining[start - 1])) start -= 1;
+            if (start == self.remaining.len) return null;
+            const result = self.remaining[start..];
+            self.remaining = self.remaining[0..start];
             return result;
         }
 
@@ -55,22 +38,22 @@ pub fn ArrayQueue(comptime T: type) type {
             if (self.length() == 0) {
                 return null;
             }
-            return self.items[self.firstIdx];
+            return self.remaining[0];
         }
 
         pub fn peekLast(self: *const Self) ?T {
             if (self.length() == 0) {
                 return null;
             }
-            return self.items[@intCast(self.lastIdx)];
+            return self.remaining[self.remaining.len - 1];
         }
 
         pub fn dequeue(self: *Self) ?T {
             if (self.length() == 0) {
                 return null;
             }
-            const result = self.items[self.firstIdx];
-            self.firstIdx += 1;
+            const result = self.remaining[0];
+            self.remaining = self.remaining[1..];
             return result;
         }
 
@@ -78,14 +61,14 @@ pub fn ArrayQueue(comptime T: type) type {
             if (self.length() == 0) {
                 return null;
             }
-            const result = self.items[@intCast(self.lastIdx)];
-            self.lastIdx -= 1;
+            const result = self.remaining[self.remaining.len - 1];
+            self.remaining = self.remaining[0 .. self.remaining.len - 1];
             return result;
         }
 
         pub fn takeCount(self: *Self, count: usize) []const T {
-            const result = self.items[self.firstIdx .. self.firstIdx + count];
-            self.firstIdx += count;
+            const result = self.remaining[0..count];
+            self.remaining = self.remaining[count..];
             return result;
         }
     };
@@ -157,6 +140,23 @@ test "ArrayQueue.takeCount" {
     try std.testing.expectEqualSlices(i32, &[_]i32{ 1, 2, 3 }, queue.takeCount(3));
 }
 
+test "ArrayQueue scans only the elements remaining between its ends" {
+    const accept = struct {
+        fn all(_: void, _: i32) bool {
+            return true;
+        }
+    }.all;
+    const items = [_]i32{ 1, 2, 3 };
+    var front = ArrayQueue(i32).init(&items);
+    _ = front.removeLast();
+    try std.testing.expectEqualSlices(i32, &.{ 1, 2 }, front.takeWhile(void, {}, accept).?);
+    try std.testing.expectEqual(0, front.length());
+    var back = ArrayQueue(i32).init(&items);
+    _ = back.dequeue();
+    try std.testing.expectEqualSlices(i32, &.{ 2, 3 }, back.takeFromEndWhile(void, {}, accept).?);
+    try std.testing.expectEqual(0, back.length());
+}
+
 test "ArrayQueue.removeLast" {
     var queue = ArrayQueue(i32).init(&[_]i32{1});
     try std.testing.expectEqual(1, queue.removeLast().?);
@@ -197,21 +197,22 @@ test "ArrayQueue.peekLast empty" {
 /// number if it is greater, and zero on a match. Returns the found index, or
 /// `-(low + 1)` if no exact match exists.
 pub fn binarySearch2(length: usize, context: anytype, compareToKey: fn (@TypeOf(context), usize) isize) isize {
-    var low: isize = 0;
-    var high: isize = @as(isize, @intCast(length)) - 1;
+    var low: usize = 0;
+    var high = length;
 
-    while (low <= high) {
-        const mid = @divFloor(low + high, 2);
-        const comp = compareToKey(context, @intCast(mid));
+    while (low < high) {
+        // Use the lower middle of the nonempty range, as upstream does for ties.
+        const mid = low + (high - low - 1) / 2;
+        const comp = compareToKey(context, mid);
         if (comp < 0) {
             low = mid + 1;
         } else if (comp > 0) {
-            high = mid - 1;
+            high = mid;
         } else {
-            return mid;
+            return @intCast(mid);
         }
     }
-    return -(low + 1);
+    return -1 - @as(isize, @intCast(low));
 }
 
 test "binarySearch2" {
@@ -227,4 +228,13 @@ test "binarySearch2" {
 
     try std.testing.expectEqual(@as(isize, 1), binarySearch2(items.len, Ctx{ .items = &items, .key = 3 }, Ctx.compare));
     try std.testing.expectEqual(@as(isize, -3), binarySearch2(items.len, Ctx{ .items = &items, .key = 4 }, Ctx.compare));
+    try std.testing.expectEqual(@as(isize, -1), binarySearch2(0, Ctx{ .items = &.{}, .key = 0 }, Ctx.compare));
+    const duplicates = [_]isize{ 3, 3, 3, 3 };
+    try std.testing.expectEqual(@as(isize, 1), binarySearch2(duplicates.len, Ctx{ .items = &duplicates, .key = 3 }, Ctx.compare));
+    const before_key = struct {
+        fn compare(_: void, _: usize) isize {
+            return -1;
+        }
+    }.compare;
+    try std.testing.expectEqual(std.math.minInt(isize), binarySearch2(std.math.maxInt(isize), {}, before_key));
 }
