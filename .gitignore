@@ -17,3 +17,4 @@ host/dist/
 scripts/oracle/.venv/
 scripts/oracle/__pycache__/
 .ref/
+.agents/
