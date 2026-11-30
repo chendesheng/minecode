@@ -136,10 +136,8 @@ pub const LinesSliceCharSequence = struct {
 
             var line_length: usize = line.len;
             if (line_number == slice_range.endLineNumber) {
-                const end_offset: isize = @as(isize, @intCast(slice_range.endColumn)) - 1 -
-                    @as(isize, @intCast(line_start_offset)) -
-                    @as(isize, @intCast(trimmed_ws_length));
-                line_length = @min(if (end_offset < 0) 0 else @as(usize, @intCast(end_offset)), line.len);
+                const end_offset = slice_range.endColumn -| 1 -| line_start_offset -| trimmed_ws_length;
+                line_length = @min(end_offset, line.len);
             }
 
             self.elements.appendSliceAssumeCapacity(line[0..line_length]);

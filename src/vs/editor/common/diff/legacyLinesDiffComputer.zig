@@ -544,10 +544,9 @@ pub const DiffComputer = struct {
 
         var original_line_index: usize = 0;
         var modified_line_index: usize = 0;
-        var i: isize = -1;
-        const length: isize = @intCast(raw_changes.len);
-        while (i < length) : (i += 1) {
-            const next_change: ?DiffChange = if (i + 1 < length) raw_changes[@intCast(i + 1)] else null;
+        // The final pass handles whitespace differences after the last change.
+        for (0..raw_changes.len + 1) |i| {
+            const next_change: ?DiffChange = if (i < raw_changes.len) raw_changes[i] else null;
             const original_stop: usize = if (next_change) |change| @intCast(change.originalStart) else self.originalLines.len;
             const modified_stop: usize = if (next_change) |change| @intCast(change.modifiedStart) else self.modifiedLines.len;
 
