@@ -118,7 +118,7 @@ pub const PrefixSumComputer = struct {
 pub const ConstantTimePrefixSumComputer = struct {
     values: ArrayList(usize),
     is_valid: bool,
-    valid_end_index: isize,
+    valid_prefix_len: usize = 0,
     prefix_sum: ArrayList(usize),
     index_by_sum: ArrayList(usize),
 
@@ -129,7 +129,6 @@ pub const ConstantTimePrefixSumComputer = struct {
         return .{
             .values = owned_values,
             .is_valid = false,
-            .valid_end_index = -1,
             .prefix_sum = ArrayList(usize).init(allocator),
             .index_by_sum = ArrayList(usize).init(allocator),
         };
@@ -182,8 +181,7 @@ pub const ConstantTimePrefixSumComputer = struct {
 
     fn invalidate(self: *ConstantTimePrefixSumComputer, index: usize) void {
         self.is_valid = false;
-        const new_end = @as(isize, @intCast(index)) - 1;
-        self.valid_end_index = @min(self.valid_end_index, new_end);
+        self.valid_prefix_len = @min(self.valid_prefix_len, index);
     }
 
     fn ensureValid(self: *ConstantTimePrefixSumComputer) void {
@@ -195,7 +193,7 @@ pub const ConstantTimePrefixSumComputer = struct {
         }
         self.prefix_sum.items.len = len;
 
-        const start: usize = @intCast(self.valid_end_index + 1);
+        const start = self.valid_prefix_len;
         var running_sum: usize = if (start > 0) self.prefix_sum.items[start - 1] else 0;
         for (start..len) |i| {
             running_sum += self.values.items[i];
@@ -219,7 +217,7 @@ pub const ConstantTimePrefixSumComputer = struct {
             }
         }
         self.is_valid = true;
-        self.valid_end_index = @as(isize, @intCast(len)) - 1;
+        self.valid_prefix_len = len;
     }
 };
 
@@ -285,4 +283,9 @@ test "constant prefix sum: total shrinks when trailing values are removed" {
 
     computer.setValue(0, 0);
     try std.testing.expectEqual(@as(usize, 2), computer.getTotalSum());
+
+    computer.removeValues(0, 2);
+    try std.testing.expectEqual(0, computer.getTotalSum());
+    try computer.insertValues(0, &.{ 0, 3 });
+    try std.testing.expectEqual(PrefixSumIndexOfResult{ .index = 1, .remainder = 0 }, computer.getIndexOf(0));
 }

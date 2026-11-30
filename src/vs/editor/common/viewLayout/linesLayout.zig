@@ -182,8 +182,8 @@ pub const LinesLayout = struct {
     _pendingChanges: PendingChanges,
     _lastWhitespaceId: usize,
     _arr: ArrayList(*EditorWhitespace),
-    /// -1 while no prefix sum is known to be valid.
-    _prefixSumValidIndex: isize,
+    /// Number of leading whitespaces with a valid cumulative height.
+    _validPrefixLength: usize,
     /// `null` is the marker for "not computed yet".
     _minWidth: ?f64,
     _lineCount: usize,
@@ -210,7 +210,7 @@ pub const LinesLayout = struct {
             ._pendingChanges = PendingChanges.init(allocator),
             ._lastWhitespaceId = 0,
             ._arr = ArrayList(*EditorWhitespace).init(allocator),
-            ._prefixSumValidIndex = -1,
+            ._validPrefixLength = 0,
             ._minWidth = null,
             ._lineCount = lineCount,
             ._paddingTop = paddingTop,
@@ -375,7 +375,7 @@ pub const LinesLayout = struct {
 
         self._arr.deinit();
         self._arr = result;
-        self._prefixSumValidIndex = -1;
+        self._validPrefixLength = 0;
     }
 
     fn applyRemoveAndChange(
@@ -397,7 +397,7 @@ pub const LinesLayout = struct {
     fn insertWhitespace(self: *LinesLayout, whitespace: *EditorWhitespace) !void {
         const insert_index = findInsertionIndex(self._arr.items, whitespace.afterLineNumber, whitespace.ordinal);
         try self._arr.insert(insert_index, whitespace);
-        self._prefixSumValidIndex = @min(self._prefixSumValidIndex, @as(isize, @intCast(insert_index)) - 1);
+        self._validPrefixLength = @min(self._validPrefixLength, insert_index);
     }
 
     fn findWhitespaceIndex(self: *const LinesLayout, id: []const u8) ?usize {
@@ -412,7 +412,7 @@ pub const LinesLayout = struct {
         const whitespace = self._arr.items[index];
         if (whitespace.height != newHeight) {
             whitespace.height = newHeight;
-            self._prefixSumValidIndex = @min(self._prefixSumValidIndex, @as(isize, @intCast(index)) - 1);
+            self._validPrefixLength = @min(self._validPrefixLength, index);
         }
         if (whitespace.afterLineNumber != newAfterLineNumber) {
             // Changing `afterLineNumber` can trigger a reordering, so remove the
@@ -425,7 +425,7 @@ pub const LinesLayout = struct {
 
     fn removeWhitespaceAt(self: *LinesLayout, remove_index: usize) void {
         _ = self._arr.orderedRemove(remove_index);
-        self._prefixSumValidIndex = @min(self._prefixSumValidIndex, @as(isize, @intCast(remove_index)) - 1);
+        self._validPrefixLength = @min(self._validPrefixLength, remove_index);
     }
 
     /// Notify the layouter that lines have been deleted (a continuous zone of
@@ -469,22 +469,18 @@ pub const LinesLayout = struct {
     /// Return the sum of the heights of the whitespaces at `[0..index]`. This
     /// includes the whitespace at `index`.
     pub fn getWhitespacesAccumulatedHeight(self: *LinesLayout, index: usize) !f64 {
-        var start_index: usize = 0;
-        if (self._prefixSumValidIndex + 1 > 0) {
-            start_index = @intCast(self._prefixSumValidIndex + 1);
+        const items = self._arr.items;
+        if (items.len == 0) return 0;
+        const start = self._validPrefixLength;
+        if (index >= start) {
+            var sum: f64 = if (start == 0) 0 else items[start - 1].prefixSum;
+            for (items[start .. index + 1]) |whitespace| {
+                sum += whitespace.height;
+                whitespace.prefixSum = sum;
+            }
+            self._validPrefixLength = index + 1;
         }
-        if (start_index == 0) {
-            if (self._arr.items.len == 0) return 0;
-            self._arr.items[0].prefixSum = self._arr.items[0].height;
-            start_index += 1;
-        }
-
-        var i = start_index;
-        while (i <= index) : (i += 1) {
-            self._arr.items[i].prefixSum = self._arr.items[i - 1].prefixSum + self._arr.items[i].height;
-        }
-        self._prefixSumValidIndex = @max(self._prefixSumValidIndex, @as(isize, @intCast(index)));
-        return self._arr.items[index].prefixSum;
+        return items[index].prefixSum;
     }
 
     /// Get the sum of heights for all objects.
@@ -496,38 +492,20 @@ pub const LinesLayout = struct {
 
     /// Returns the accumulated height of whitespaces before the given line number.
     pub fn getWhitespaceAccumulatedHeightBeforeLineNumber(self: *LinesLayout, lineNumber: usize) !f64 {
-        const last_whitespace_before = self.findLastWhitespaceBeforeLineNumber(lineNumber) orelse return 0;
-        return self.getWhitespacesAccumulatedHeight(last_whitespace_before);
+        const count = self.countWhitespacesBeforeLineNumber(lineNumber);
+        return if (count == 0) 0 else self.getWhitespacesAccumulatedHeight(count - 1);
     }
 
-    fn findLastWhitespaceBeforeLineNumber(self: *const LinesLayout, lineNumber: usize) ?usize {
-        const arr = self._arr.items;
-        var low: isize = 0;
-        var high: isize = @as(isize, @intCast(arr.len)) - 1;
-
-        while (low <= high) {
-            const delta = high - low;
-            const half_delta = @divTrunc(delta, 2);
-            const mid = low + half_delta;
-            const mid_index: usize = @intCast(mid);
-
-            if (arr[mid_index].afterLineNumber < lineNumber) {
-                const next_index = mid_index + 1;
-                if (next_index >= arr.len or arr[next_index].afterLineNumber >= lineNumber) {
-                    return mid_index;
-                } else {
-                    low = mid + 1;
-                }
-            } else {
-                high = mid - 1;
+    fn countWhitespacesBeforeLineNumber(self: *const LinesLayout, lineNumber: usize) usize {
+        return std.sort.partitionPoint(*EditorWhitespace, self._arr.items, lineNumber, struct {
+            fn before(line: usize, whitespace: *EditorWhitespace) bool {
+                return whitespace.afterLineNumber < line;
             }
-        }
-        return null;
+        }.before);
     }
 
     fn findFirstWhitespaceAfterLineNumber(self: *const LinesLayout, lineNumber: usize) ?usize {
-        const last_whitespace_before = self.findLastWhitespaceBeforeLineNumber(lineNumber);
-        const first_whitespace_after: usize = if (last_whitespace_before) |index| index + 1 else 0;
+        const first_whitespace_after = self.countWhitespacesBeforeLineNumber(lineNumber);
         if (first_whitespace_after < self._arr.items.len) return first_whitespace_after;
         return null;
     }
@@ -961,6 +939,24 @@ test "LinesLayout inserts and lays out whitespace" {
     try expectClose(140, try layout.getVerticalOffsetForLineNumber(3, false));
     try expectClose(40, try layout.getVerticalOffsetForLineNumber(3, true));
     try expectClose(160, try layout.getVerticalOffsetForLineNumber(4, false));
+}
+
+test "LinesLayout height before a line excludes every whitespace on that line" {
+    var layout = try LinesLayout.init(testing.allocator, 10, 20, 0, 0, &.{});
+    defer layout.deinit();
+    _ = try layout.changeWhitespace({}, struct {
+        fn insert(_: void, accessor: IWhitespaceChangeAccessor) anyerror!void {
+            _ = try accessor.insert(2, 0, 10, 0);
+            _ = try accessor.insert(2, 1, 20, 0);
+            _ = try accessor.insert(4, 0, 40, 0);
+        }
+    }.insert);
+    try expectClose(0, try layout.getWhitespaceAccumulatedHeightBeforeLineNumber(2));
+    try expectClose(30, try layout.getWhitespaceAccumulatedHeightBeforeLineNumber(4));
+    try expectClose(70, try layout.getWhitespaceAccumulatedHeightBeforeLineNumber(5));
+    try testing.expectEqual(@as(?usize, 0), layout.getFirstWhitespaceIndexAfterLineNumber(2));
+    try testing.expectEqual(@as(?usize, 2), layout.getFirstWhitespaceIndexAfterLineNumber(3));
+    try testing.expectEqual(@as(?usize, null), layout.getFirstWhitespaceIndexAfterLineNumber(5));
 }
 
 test "LinesLayout commits pending changes" {
