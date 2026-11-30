@@ -82,12 +82,12 @@ done < "$root/src/vs/platform/product/common/galleryExtensions.txt"
 lib_src="$install_root/lib/minecode"
 if [ -d "$lib_src" ]; then
     mkdir -p "$stage/lib/minecode"
-    for item in extensionHost.mjs jsonServer.mjs render-math.mjs render-mermaid.mjs product.json extensions; do
+    for item in extensionHost.mjs render-math.mjs render-mermaid.mjs product.json extensions; do
         if [ -e "$lib_src/$item" ]; then
             cp -R "$lib_src/$item" "$stage/lib/minecode/$item"
         fi
     done
-    for required in extensionHost.mjs jsonServer.mjs product.json extensions; do
+    for required in extensionHost.mjs product.json extensions; do
         if [ ! -e "$stage/lib/minecode/$required" ]; then
             echo "missing Node runtime asset: $required; run 'zig build host' first" >&2
             exit 1
@@ -140,6 +140,9 @@ copy_license() {
 copy_license "$root/vscode/LICENSE.txt" "vscode-LICENSE.txt"
 copy_license "$root/vscode-textmate/LICENSE.md" "vscode-textmate-LICENSE.md"
 copy_license "$root/third_party/oniguruma/COPYING" "oniguruma-COPYING"
+copy_license "$root/src/vs/workbench/services/language/common/jsonLanguageService/licenses/node-jsonc-parser-LICENSE.md" "node-jsonc-parser-LICENSE.md"
+copy_license "$root/src/vs/workbench/services/language/common/jsonLanguageService/licenses/vscode-json-languageservice-LICENSE.md" "vscode-json-languageservice-LICENSE.md"
+copy_license "$root/src/vs/workbench/services/language/common/jsonLanguageService/licenses/json-schema-test-suite-LICENSE" "json-schema-test-suite-LICENSE"
 
 mkdir -p "$out"
 archive_name=""

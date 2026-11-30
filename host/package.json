@@ -6,8 +6,6 @@
   "scripts": {
     "build": "node build.js",
     "test": "node test-host.cjs",
-    "build:json": "node build-json-server.js",
-    "test:json": "node test-json-server.cjs",
     "build:typescript-extension": "node build-typescript-extension.js"
   },
   "dependencies": {
@@ -55,7 +53,6 @@
     "typescript": "6.0.3",
     "vscode-css-languageservice": "7.0.0-next.2",
     "vscode-html-languageservice": "6.0.0-next.2",
-    "vscode-json-languageservice": "^6.0.0-next.4",
     "vscode-jsonrpc": "9.0.3",
     "vscode-languageclient": "10.1.1",
     "vscode-languageserver": "^10.1.1",

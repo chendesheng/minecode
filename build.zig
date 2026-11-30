@@ -275,15 +275,6 @@ fn setupExtensionHost(b: *std.Build, gallery_extensions: bool) void {
         .install_subdir = runtime_dir ++ "/node_modules",
     });
     host_step.dependOn(&modules.step);
-
-    // Same contract for the optional JSON language server: `zig build test`
-    // runs the JSON client integration tests only when the bundle exists.
-    const json_step = b.step("json-server", "Bundle the Node JSON language server (host/dist/jsonServer.mjs)");
-    const json_build = b.addSystemCommand(&.{ "node", "build-json-server.js" });
-    json_build.setCwd(b.path("host"));
-    const install_json = b.addInstallFile(b.path("host/dist/jsonServer.mjs"), runtime_dir ++ "/jsonServer.mjs");
-    install_json.step.dependOn(&json_build.step);
-    json_step.dependOn(&install_json.step);
 }
 
 fn linkPtyLibraries(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
@@ -1080,6 +1071,27 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const run_markdown_tests = b.addRunArtifact(markdown_tests);
     const markdown_test_step = b.step("test-markdown", "Run markdown/TextMate syntax tests");
     markdown_test_step.dependOn(&run_markdown_tests.step);
+
+    const json_filter = b.option([]const u8, "json-filter", "Filter native JSON language service tests");
+    const json_tests = b.addTest(.{
+        .name = "json_language_service_tests",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/json_tests.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .filters = if (json_filter) |f| &.{f} else &.{},
+    });
+    json_tests.root_module.addImport("oniguruma", onig);
+    json_tests.root_module.addImport("ui", ui);
+    if (!onig_static) {
+        addOnigLibraryPath(b, json_tests.root_module, onig_paths);
+        json_tests.root_module.linkSystemLibrary("onig", .{});
+    }
+    const run_json_tests = b.addRunArtifact(json_tests);
+    const json_test_step = b.step("test-json", "Run native JSON language service tests");
+    json_test_step.dependOn(&run_json_tests.step);
 
     // Debug-build performance harness for the file-open/edit hot paths. The
     // tests are skipped in the normal suite unless this step enables them.

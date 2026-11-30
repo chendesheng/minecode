@@ -138,7 +138,7 @@ Out of scope:
 | `vscode-json-languageservice` | `6.0.0-next.4`, commit `ba54161661e8e73b0ca1ba26c5b6bbf14ecd4f2e` |
 | `jsonc-parser` | `4.0.0-next.1`, commit `6b7f476064b1c5b7d2d2a309ce97a4185d15b50c` |
 | `vscode-uri` | `3.2.0`, the version resolved for `vscode-json-languageservice` (the server package declares `^3.1.0`; the lock resolves 3.2.0) |
-| JSON Schema Test Suite | commit from upstream devDependency pin `f6fd52a` (resolve and record full SHA) |
+| JSON Schema Test Suite | commit `f6fd52a0a95472e079cbfc6ef7f089702b80e045` (resolved from upstream devDependency pin `f6fd52a`) |
 
 - Download external reference sources into a temporary/gitignored directory during implementation; do not commit upstream TypeScript or add submodules.
 - Commit the Zig port, copied test fixtures and JSON Schema Test Suite data with source/license notes.
@@ -316,19 +316,19 @@ Port and test validation, completion, hover, document symbols, colors/color pres
 
 ## Acceptance criteria
 
-- [ ] No child process, `.mjs`, JSON-RPC framing, separate server executable, LSP type import or JSON-path UTF-16 conversion exists.
-- [ ] The service never reads the edited JSON document from disk; deleted/renamed/unsaved documents still work.
-- [ ] Full text is handed once at open/resync using the correct borrowed/owned `String` rule; changes are applied as UTF-8 deltas; `TextModelSnapshot` is not shared across threads.
-- [ ] Open/change/close/configure and production queries never block the terminal thread; formatting uses the window-fiber await.
-- [ ] The JSON server reuses `worker_io`, runs a server-local `WindowIo` on its own OS thread, and main never schedules on `server_io`; shutdown cancels/joins fibers, then calls `WindowIo.deinit()` from the server-thread root before the OS-thread join.
-- [ ] JSON starts lazily on `json`/`jsonc`/`snippets` and works in a build with no `lib/minecode` and no Node.
-- [ ] Diagnostics (syntax + schema), completion (including textEdit ranges), hover, formatting, symbols, folding, selection, links, colors, code actions, sort and status behave as ported, with UTF-8 byte ranges matching editor columns.
-- [ ] Incremental UTF-8 sync, settings mapping, schema associations, download/trust gating, limits, refresh, cancellation and disposal behave as upstream.
-- [ ] Every ported upstream test, including the official JSON Schema Test Suite, passes; non-ASCII offset expectations are explicitly adapted and covered.
-- [ ] `std.json` is not used to parse document/schema text; its only new use, if any, is existing strict-JSON configuration values.
-- [ ] `zig build`, `zig build test --summary all`, `zig build check-workbench`, `zig fmt --check` and `git diff --check` pass; CI is green on Linux, macOS and Windows.
-- [ ] Release/package/CI/docs contain no JSON server runtime asset; AGENTS.md and third-party notices updated.
-- [ ] Working tree contains only intentional changes.
+- [x] No child process, `.mjs`, JSON-RPC framing, separate server executable, LSP type import or JSON-path UTF-16 conversion exists.
+- [x] The service never reads the edited JSON document from disk; deleted/renamed/unsaved documents still work.
+- [x] Full text is handed once at open/resync using the correct borrowed/owned `String` rule; changes are applied as UTF-8 deltas; `TextModelSnapshot` is not shared across threads.
+- [x] Open/change/close/configure and production queries never block the terminal thread; formatting uses the window-fiber await.
+- [x] The JSON server reuses `worker_io`, runs a server-local `WindowIo` on its own OS thread, and main never schedules on `server_io`; shutdown cancels/joins fibers, then calls `WindowIo.deinit()` from the server-thread root before the OS-thread join.
+- [x] JSON starts lazily on `json`/`jsonc`/`snippets` and works in a build with no `lib/minecode` and no Node.
+- [x] Diagnostics (syntax + schema), completion (including textEdit ranges), hover, formatting, symbols, folding, selection, links, colors, code actions, sort and status behave as ported, with UTF-8 byte ranges matching editor columns.
+- [x] Incremental UTF-8 sync, settings mapping, schema associations, download/trust gating, limits, refresh, cancellation and disposal behave as upstream.
+- [x] Every ported upstream test, including the official JSON Schema Test Suite, passes; non-ASCII offset expectations are explicitly adapted and covered.
+- [x] `std.json` is not used to parse document/schema text; its only new use, if any, is existing strict-JSON configuration values.
+- [ ] `zig build`, `zig build test --summary all`, `zig build check-workbench`, `zig fmt --check` and `git diff --check` pass locally; CI is green on Linux, macOS and Windows (pending push/CI run).
+- [x] Release/package/CI/docs contain no JSON server runtime asset; AGENTS.md and third-party notices updated.
+- [x] Working tree contains only intentional changes.
 
 ## Assumptions and risks
 

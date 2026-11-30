@@ -14395,13 +14395,9 @@ test "Workbench: window Io yields through the native dispatcher and resumes on t
     try response.await(io);
 }
 
-test "Workbench: JSON completion and formatting use the window dispatcher" {
+test "Workbench: JSON lazy activation, completion, and formatting use the window dispatcher" {
     const a = std.testing.allocator;
     const io = std.testing.io;
-    std.Io.Dir.cwd().access(io, "host/dist/jsonServer.mjs", .{}) catch return error.SkipZigTest;
-    const JsonClient = @import("../vs/workbench/services/language/common/jsonLanguageClient.zig").Client;
-    const client = try JsonClient.start(a, "node", "host/dist/jsonServer.mjs");
-    defer client.deinit();
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const path = try seedFile(a, io, &tmp, "format.json", "{\"a\":1}");
@@ -14410,7 +14406,15 @@ test "Workbench: JSON completion and formatting use the window dispatcher" {
     defer window.deinit();
     const wb = window.workbench;
     try wb.enableLanguageFeatures();
-    wb.setJsonLanguageClient(client);
+
+    // Lazy in-process JSON activation completes via the window dispatcher without blocking.
+    const start_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+    while (wb.json_client == null and time_compat.milliTimestamp(std.testing.io) < start_deadline) {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        time_compat.sleepMillis(std.testing.io, 1);
+    }
+    try std.testing.expect(wb.json_client != null);
+
     const editor = wb.activeTab().?.editor;
     try editor.formatDocument();
     try std.testing.expect(editor.pending_format != null);
@@ -14425,7 +14429,7 @@ test "Workbench: JSON completion and formatting use the window dispatcher" {
     defer formatted.deinit();
     try std.testing.expect(std.mem.indexOf(u8, formatted.items, ": 1") != null);
 
-    // The deferred provider must not run its reply callback from the reader
+    // The deferred provider must not run its reply callback from the server
     // thread or while the initiating editor command is on the stack.
     const Completion = @import("../vs/editor/common/languages/completion.zig");
     const Probe = struct {
@@ -14452,6 +14456,51 @@ test "Workbench: JSON completion and formatting use the window dispatcher" {
         time_compat.sleepMillis(std.testing.io, 1);
     }
     try std.testing.expect(probe.done);
+}
+
+test "Workbench: JSON settings refresh diagnostics on open tabs without polling" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(a, io, &tmp, "settings.json", "{}");
+    defer a.free(settings_path);
+    const json_path = try seedFile(a, io, &tmp, "broken.json", "{\"a\": }");
+    defer a.free(json_path);
+
+    const window = try TestWindow.init(a, io, &.{json_path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings_path});
+    try wb.enableLanguageFeatures();
+
+    const editor = wb.activeTab().?.editor;
+    // Wait for lazy activation + initial diagnostics pull
+    const deadline1 = time_compat.milliTimestamp(io) + 5000;
+    while ((wb.json_client == null or editor.document.json_error_count == 0) and time_compat.milliTimestamp(io) < deadline1) {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expect(wb.json_client != null);
+    try std.testing.expect(editor.document.json_error_count > 0);
+
+    // Disable validation via configuration update -> triggers onWorkbenchConfigurationChange -> clears diagnostics
+    try wb.configuration_api.updateValue("json.validate.enable", .{ .bool = false }, .USER);
+    const deadline2 = time_compat.milliTimestamp(io) + 5000;
+    while (editor.document.json_error_count > 0 and time_compat.milliTimestamp(io) < deadline2) {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expectEqual(@as(usize, 0), editor.document.json_error_count);
+
+    // Re-enable validation -> diagnostics return
+    try wb.configuration_api.updateValue("json.validate.enable", .{ .bool = true }, .USER);
+    const deadline3 = time_compat.milliTimestamp(io) + 5000;
+    while (editor.document.json_error_count == 0 and time_compat.milliTimestamp(io) < deadline3) {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expect(editor.document.json_error_count > 0);
 }
 
 test "Workbench: semantic token foreground and font style reach terminal cells" {

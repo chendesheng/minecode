@@ -60,7 +60,8 @@ compatibility testing; older packages need not expose every feature of the
 pinned tree. Do not bypass API proposal or engine validation to make an
 incompatible package install.
 
-The JSON language server remains core. Declarative language basics, grammars,
+JSON/JSONC/snippets language intelligence is built natively into the editor
+binary (no Node runtime asset). Declarative language basics, grammars,
 language configurations, snippets, themes and icons remain bundled, so normal
 syntax highlighting and editing work before any gallery downloads. The omitted
 language-feature manifests must also be absent from the system catalog: a
@@ -73,7 +74,7 @@ user extension. All four are npm/Node-based user extensions, not native ports.
   fixtures in `host/dist/extensions` and their TypeScript SDK. CI does not
   depend on a live registry to run the native interoperability suite.
 - Releases use `-Dgallery-extensions=true` for both the native install and
-  `zig build host json-server`. The manifest catalog omits the inventory;
+  `zig build host`. The manifest catalog omits the inventory;
   `node host/build-builtin-extensions.js --gallery-extensions` builds only
   retained runtime extensions into a separate `host/dist/gallery-release-extensions`
   tree. The ordinary development output is untouched.
@@ -82,15 +83,14 @@ user extension. All four are npm/Node-based user extensions, not native ports.
   `host/runtime/package.json` no longer includes TypeScript. The TypeScript
   and HTML gallery packages own their SDKs independently.
 - The release workflow checks that the omitted manifests, bundles and shared
-  SDK are absent before packaging. Retained runtime features, the pinned Node
-  host and JSON server remain in `lib/minecode`. All release targets use the
-  same policy.
+  SDK are absent before packaging. Retained runtime features and the pinned Node
+  host remain in `lib/minecode`. All release targets use the same policy.
 
 For a local slim install, use a fresh prefix to avoid stale artifacts:
 
 ```sh
 zig build -Dgallery-extensions=true --prefix /tmp/minecode-slim
-zig build host json-server -Dgallery-extensions=true --prefix /tmp/minecode-slim
+zig build host -Dgallery-extensions=true --prefix /tmp/minecode-slim
 MINECODE_INSTALL_ROOT=/tmp/minecode-slim scripts/package-release.sh 0.0.0-dev macos-arm64
 ```
 

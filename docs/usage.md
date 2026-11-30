@@ -98,12 +98,13 @@ sibling directories relative to its own location:
   (manifests, language configurations, grammars, snippets, themes, icons).
   Without it the editor still opens files with the embedded fallbacks, but the
   full built-in language/theme catalog and its contributions are missing.
-- `lib/minecode` — the optional Node extension host, JSON language server,
-  and retained executable extensions. Default releases omit TypeScript, HTML,
-  CSS and Emmet language-feature packages and their shared SDK; install them
-  from Open VSX as user extensions. Full development builds retain the pinned
-  fixtures. Without the host, Node-backed features stay disabled; Node must
-  also be on `PATH` when this directory is present.
+- `lib/minecode` — the optional Node extension host and retained executable
+  extensions. Default releases omit TypeScript, HTML, CSS and Emmet
+  language-feature packages and their shared SDK; install them from Open VSX
+  as user extensions. Full development builds retain the pinned fixtures.
+  Without the host, Node-backed features stay disabled (native JSON/JSONC/snippets
+  support remains built into the binary); Node must also be on `PATH` when this
+  directory is present.
 
 `share/minecode/extensions` and `lib/minecode/extensions` are not duplicates of
 the same layer. The workbench scans `share` for declarative contributions
@@ -285,7 +286,6 @@ and grammar fallbacks.
 ```sh
 cd host && npm ci                          # esbuild, @vscode/ripgrep, @vscode/spdlog
 cd .. && zig build host                    # bundles from the pinned vscode/ submodule
-zig build json-server                      # optional JSON language server bundle
 zig build run -- [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <dir>] [<file>...]
 zig build test-e2e                        # boots the Node host and runs TypeScript extension interop
 ```
@@ -486,7 +486,6 @@ workspace symbols, inlay hints and rename preparation without writing source
 files. It also paints and scrolls `src/tui/wakeSignal.zig` while real ZLS
 semantic and inlay updates arrive.
 
-`zig build json-server` builds and installs the optional standalone JSON server.
 The intermediate bundles under `host/dist` are also used by the repository's
 interop tests. The host transports use Unix sockets on macOS/Linux and Windows
 named pipes, with a shared Node launcher.
@@ -624,13 +623,17 @@ deliberate gaps.
 
 ## JSON, JSONC, TypeScript, and JavaScript
 
-JSON and JSONC editors use the bundled VS Code JSON language server when
-`lib/minecode/jsonServer.mjs` is installed. Diagnostics appear as severity-
-colored squiggles, overview-ruler marks, Problems entries and status-bar
+JSON, JSONC and snippets editors use the built-in native Zig JSON language
+service linked directly into `minecode` (activated lazily on first JSON/JSONC/snippets
+document, with no Node or `lib/minecode` requirement). Diagnostics appear as
+severity-colored squiggles, overview-ruler marks, Problems entries and status-bar
 counts; `Ctrl-Space` completion, hover, formatting, document symbols and
-breadcrumbs come from the same server. The `json.schemas` setting drives
-validation, completion and hover. Without the bundle the editor keeps the
-bundled grammar and reports no diagnostics.
+breadcrumbs come from the same in-process service. The `json.schemas`,
+`json.validate.enable`, `json.format.enable`, `json.format.keepLines`,
+`json.maxItemsComputed`, `json.schemaDownload.enable`,
+`json.schemaDownload.trustedDomains`, `editor.foldingMaximumRegions`,
+`editor.colorDecoratorsLimit`, `http.proxy` and `http.proxyAuthorization`
+settings drive validation, completion, hover, formatting and schema fetching.
 
 TypeScript and JavaScript use the real `typescript-language-features`
 extension through the Node host: tsserver diagnostics, completion, hover,

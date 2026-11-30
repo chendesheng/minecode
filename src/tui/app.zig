@@ -464,9 +464,6 @@ pub fn main(init: std.process.Init) !void {
 
     const runtime_dir = try std.fs.path.resolveAlloc(allocator, &.{ executable_dir, "../lib/minecode" });
     defer allocator.free(runtime_dir);
-    const json_server = try std.fs.path.join(allocator, &.{ runtime_dir, "jsonServer.mjs" });
-    defer allocator.free(json_server);
-    const json_server_available = if (std.Io.Dir.cwd().access(io, json_server, .{})) |_| true else |_| false;
 
     // The whole-word search classifier cache is process-lifetime by design;
     // release it before the safe allocator checks for leaks on exit.
@@ -506,9 +503,9 @@ pub fn main(init: std.process.Init) !void {
 
     if (args.preview) {
         var json_client: ?*json_language.Client = null;
-        if (json_server_available and isJsonPath(paths.items[0])) {
-            json_client = json_language.Client.start(allocator, "node", json_server) catch |err| blk: {
-                infoLog(log_service, "JSON language server unavailable: {s}", .{@errorName(err)});
+        if (isJsonPath(paths.items[0])) {
+            json_client = json_language.Client.start(allocator, io) catch |err| blk: {
+                infoLog(log_service, "JSON language service unavailable: {s}", .{@errorName(err)});
                 break :blk null;
             };
         }
@@ -643,9 +640,6 @@ pub fn main(init: std.process.Init) !void {
     }
     workbench.enableAsyncTokenization();
     workbench.enableLanguageFeatures() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
-    if (json_server_available) {
-        workbench.setJsonLanguageServerPath(json_server) catch |err| infoLog(log_service, "JSON language server path unavailable: {s}", .{@errorName(err)});
-    }
 
     try workbench.setKeybindingsPaths(profile.keybindings_paths);
     const HistoryStorage = @import("historyStorage.zig").HistoryStorage;

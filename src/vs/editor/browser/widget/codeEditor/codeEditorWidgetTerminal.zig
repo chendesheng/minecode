@@ -29,7 +29,6 @@ const ModelUndoRedoStore = @import("../../../common/services/modelService.zig").
 const LanguageService = @import("../../../common/services/languageService.zig").LanguageService;
 const LanguageIdCodec = @import("../../../common/languages.zig").LanguageIdCodec;
 const languages = @import("../../../common/languages.zig");
-const position_converter = @import("../../../../workbench/api/common/positionConverter.zig");
 const ProjectedViewModelLines = @import("../../../common/viewModel/viewModelLines.zig").ProjectedViewModelLines;
 const ViewLayout = @import("../../../common/viewLayout/viewLayout.zig").ViewLayout;
 const scrollable_mod = @import("../../../../base/common/scrollable.zig");
@@ -102,9 +101,8 @@ const extensions_registry = @import("../../../../workbench/services/extensions/c
 const language_config_point = @import("../../../../workbench/services/language/common/languageConfigurationExtensionPoint.zig");
 const text_mate_tokenizer = @import("../../../common/model/tokens/textMateTokenizer.zig");
 const AttachedView = @import("../../../common/model/tokens/abstractSyntaxTokenBackend.zig").AttachedView;
-const MirrorTextModel = @import("../../../common/model/mirrorTextModel.zig").MirrorTextModel;
-const JsonContentChange = json_language.Client.ContentChange;
 const json_language = @import("../../../../workbench/services/language/common/jsonLanguageClient.zig");
+const JsonContentChange = json_language.ContentChange;
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
 const languagesAssociations = @import("../../../common/services/languagesAssociations.zig");
@@ -136,34 +134,28 @@ const markers = @import("../../../../platform/markers/common/markers.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 
-const SymbolPositions = struct {
-    arena: Allocator,
-    mirror: *const MirrorTextModel,
-    lines: std.AutoHashMapUnmanaged(u32, position_converter.LineIndex) = .empty,
+fn isJsonLanguageId(language_id: []const u8) bool {
+    return std.mem.eql(u8, language_id, "json") or
+        std.mem.eql(u8, language_id, "jsonc") or
+        std.mem.eql(u8, language_id, "snippets");
+}
 
-    fn column(self: *SymbolPositions, line: u32, character: u32) !usize {
-        if (line >= self.mirror.getLineCount()) return @as(usize, character) + 1;
-        const slot = try self.lines.getOrPut(self.arena, line);
-        if (!slot.found_existing) slot.value_ptr.* = try position_converter.LineIndex.init(self.arena, self.mirror.getLineContent(@as(usize, line) + 1));
-        return slot.value_ptr.column(character);
-    }
+fn jsonRangeToEditorRange(r: json_language.Range) Range {
+    return Range.init(
+        @as(usize, r.start.line) + 1,
+        @as(usize, r.start.character) + 1,
+        @as(usize, r.end.line) + 1,
+        @as(usize, r.end.character) + 1,
+    );
+}
 
-    fn range(self: *SymbolPositions, r: json_language.LspRange) !Range {
-        return Range.init(@as(usize, r.start_line) + 1, try self.column(r.start_line, r.start_character), @as(usize, r.end_line) + 1, try self.column(r.end_line, r.end_character));
-    }
-};
-
-fn convertJsonDocumentSymbol(allocator: Allocator, positions: *SymbolPositions, symbol: json_language.JsonDocumentSymbol) !languages.DocumentSymbol {
+fn convertJsonDocumentSymbol(allocator: Allocator, symbol: json_language.DocumentSymbol) !languages.DocumentSymbol {
     const name = try allocator.dupe(u8, symbol.name);
     errdefer allocator.free(name);
-    const detail = try allocator.dupe(u8, symbol.detail);
+    const detail = try allocator.dupe(u8, symbol.detail orelse "");
     errdefer allocator.free(detail);
-    const tags = try allocator.dupe(u32, symbol.tags);
+    const tags = try allocator.alloc(u32, 0);
     errdefer allocator.free(tags);
-    const container_name = if (symbol.container_name) |value| try allocator.dupe(u8, value) else null;
-    errdefer {
-        if (container_name) |value| allocator.free(value);
-    }
 
     const children = try allocator.alloc(languages.DocumentSymbol, symbol.children.len);
     var converted: usize = 0;
@@ -172,18 +164,18 @@ fn convertJsonDocumentSymbol(allocator: Allocator, positions: *SymbolPositions, 
         allocator.free(children);
     }
     for (symbol.children, 0..) |child, index| {
-        children[index] = try convertJsonDocumentSymbol(allocator, positions, child);
+        children[index] = try convertJsonDocumentSymbol(allocator, child);
         converted += 1;
     }
 
     return .{
         .name = name,
         .detail = detail,
-        .kind = symbol.kind,
+        .kind = @backingInt(symbol.kind),
         .tags = tags,
-        .container_name = container_name,
-        .range = try positions.range(symbol.range),
-        .selection_range = try positions.range(symbol.selection_range),
+        .container_name = null,
+        .range = jsonRangeToEditorRange(symbol.range),
+        .selection_range = jsonRangeToEditorRange(symbol.selection_range),
         .children = children,
     };
 }
@@ -199,13 +191,6 @@ fn freeJsonDocumentSymbolContents(allocator: Allocator, symbol: languages.Docume
     allocator.free(symbol.tags);
     if (symbol.container_name) |name| allocator.free(name);
     freeJsonDocumentSymbols(allocator, symbol.children);
-}
-
-fn jsonColumnToEditorColumn(model: *TextModel, line_number: usize, character: u32) usize {
-    if (line_number < 1 or line_number > model.getLineCount()) return @as(usize, character) + 1;
-    var line = model.getLineContent(line_number) catch return @as(usize, character) + 1;
-    defer line.deinit();
-    return position_converter.columnForUtf16Offset(line.items, @as(usize, character) + 1);
 }
 
 const MAX_STATUS: usize = 512;
@@ -364,7 +349,6 @@ pub const EditorDocument = struct {
     conflict: bool = false,
     json: json_language.Document = .{},
     json_version: u32 = 0,
-    json_mirror: ?MirrorTextModel = null,
     diagnostic_request: ?u32 = null,
     json_document_symbol_registration: ?IDisposable = null,
     json_error_count: usize = 0,
@@ -1664,13 +1648,9 @@ pub const Editor = struct {
 
     fn detachJsonLanguage(self: *Editor) void {
         const uri = self.document.json.uri orelse return;
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        self.document.json.client.?.didClose(arena.allocator(), uri) catch |err| std.log.warn("JSON close failed: {s}", .{@errorName(err)});
+        self.document.json.client.?.didClose(uri) catch |err| std.log.warn("JSON close failed: {s}", .{@errorName(err)});
         if (self.document.diagnostic_request) |id| self.document.json.client.?.cancel(id);
         self.document.diagnostic_request = null;
-        if (self.document.json_mirror) |*mirror| mirror.deinit();
-        self.document.json_mirror = null;
         self.publishJsonDiagnostics(&.{});
         self.document.json.uri = null;
         if (self.document.json_document_symbol_registration) |registration| registration.dispose();
@@ -1686,52 +1666,41 @@ pub const Editor = struct {
     fn attachJsonLanguage(self: *Editor) !void {
         const client = self.document.json.client orelse return;
         const language_id = self.languageId();
-        if (!std.mem.eql(u8, language_id, "json") and !std.mem.eql(u8, language_id, "jsonc")) return;
+        if (!isJsonLanguageId(language_id)) return;
         if (self.document.json.uri != null) return;
         const uri = try std_uri.resourceKey(self.allocator, self.model.uri());
         errdefer self.allocator.free(uri);
-        const text = try self.model.getValue(.TextDefined, false);
-        defer text.deinit();
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        var mirror = try self.createJsonMirror(uri, text.items);
-        errdefer mirror.deinit();
-        try client.didOpenVersion(arena.allocator(), uri, language_id, self.model.getVersionId(), text.items);
-        self.document.json_mirror = mirror;
+        var text = try self.model.getValue(.TextDefined, false);
+        errdefer text.deinit();
+        const owned_buf = try json_language.OwnedTextBuffer.fromString(client.allocator, &text);
+        text.deinit();
+        try client.openDocumentOwned(uri, language_id, self.model.getVersionId(), owned_buf);
         self.document.json.uri = uri;
         self.document.json_version = self.model.getVersionId();
         self.pullJsonDiagnostics() catch |err| self.setMessage("JSON diagnostics failed: {s}", .{@errorName(err)});
     }
 
-    fn createJsonMirror(self: *Editor, uri: []const u8, text: []const u8) !MirrorTextModel {
-        var lines = try @import("../../../../base/common/strings.zig").splitLines(self.allocator, text);
-        defer lines.deinit();
-        return MirrorTextModel.init(self.allocator, uri, lines.items, self.model.getEOL(), self.model.getVersionId());
-    }
-
     fn changeJsonDocument(self: *Editor, event: *const @import("../../../common/textModelEvents.zig").ModelContentChangedEvent) !void {
         const doc = self.document;
-        if (event.isEolChange or event.isFlush or doc.json_mirror == null or doc.json_version != doc.json_mirror.?.version()) return self.syncJsonDocument();
+        if (event.isEolChange or event.isFlush or @as(i64, doc.json_version) + 1 != event.versionId) return self.syncJsonDocument();
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        var edits = std.array_list.Managed(JsonContentChange).init(arena.allocator());
-        // A failed allocation or write invalidates the mirror until resync.
-        errdefer {
-            doc.json_mirror.?.deinit();
-            doc.json_mirror = null;
+        var edits = try arena.allocator().alloc(JsonContentChange, event.changes.items.len);
+        for (event.changes.items, 0..) |change, i| {
+            const r = change.range;
+            edits[i] = .{
+                .range = json_language.Range.createCoords(
+                    @intCast(r.startLineNumber - 1),
+                    @intCast(r.startColumn - 1),
+                    @intCast(r.endLineNumber - 1),
+                    @intCast(r.endColumn - 1),
+                ),
+                .range_offset = change.rangeOffset,
+                .range_length = change.rangeLength,
+                .text = change.text.items,
+            };
         }
-        try doc.json_mirror.?.onEventsWithContext(event, &edits, struct {
-            fn before(list: *std.array_list.Managed(JsonContentChange), mirror: *const MirrorTextModel, change: *const @import("../../../common/textModelEvents.zig").ModelContentChange) !void {
-                const r = change.range;
-                try list.append(.{ .range = .{
-                    .start_line = @intCast(r.startLineNumber - 1),
-                    .start_character = @intCast(position_converter.utf16OffsetForColumn(mirror.getLineContent(r.startLineNumber), r.startColumn) - 1),
-                    .end_line = @intCast(r.endLineNumber - 1),
-                    .end_character = @intCast(position_converter.utf16OffsetForColumn(mirror.getLineContent(r.endLineNumber), r.endColumn) - 1),
-                }, .text = change.text.items });
-            }
-        }.before);
-        try doc.json.client.?.didChangeContent(arena.allocator(), doc.json.uri.?, self.model.getVersionId(), edits.items);
+        try doc.json.client.?.didChangeContent(doc.json.uri.?, self.model.getVersionId(), edits);
         doc.json_version = self.model.getVersionId();
         try self.pullJsonDiagnostics();
     }
@@ -1739,49 +1708,46 @@ pub const Editor = struct {
     fn syncJsonDocument(self: *Editor) !void {
         const client = self.document.json.client orelse return;
         const uri = self.document.json.uri orelse return;
-        const text = try self.model.getValue(.TextDefined, false);
-        defer text.deinit();
+        var text = try self.model.getValue(.TextDefined, false);
+        errdefer text.deinit();
         const version = self.model.getVersionId();
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        var mirror = try self.createJsonMirror(uri, text.items);
-        errdefer mirror.deinit();
-        try client.didChange(arena.allocator(), uri, version, text.items);
-        if (self.document.json_mirror) |*previous| previous.deinit();
-        self.document.json_mirror = mirror;
+        const owned_buf = try json_language.OwnedTextBuffer.fromString(client.allocator, &text);
+        text.deinit();
+        try client.replaceDocumentOwned(uri, version, owned_buf);
         self.document.json_version = version;
         self.pullJsonDiagnostics() catch |err| self.setMessage("JSON diagnostics failed: {s}", .{@errorName(err)});
+    }
+
+    pub fn refreshJsonDiagnostics(self: *Editor) void {
+        if (self.document.json.client == null or self.document.json.uri == null) return;
+        self.pullJsonDiagnostics() catch {};
     }
 
     fn pullJsonDiagnostics(self: *Editor) !void {
         const client = self.document.json.client orelse return;
         const uri = self.document.json.uri orelse return;
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
         if (self.document.diagnostic_request) |id| client.cancel(id);
         self.document.diagnostic_request = null;
-        self.document.diagnostic_request = try client.requestDocument(arena.allocator(), "textDocument/diagnostic", uri, .{
+        self.document.diagnostic_request = try client.requestDiagnostics(uri, .{
             .context = self.document,
             .complete = diagnosticsReady,
         });
     }
 
-    fn diagnosticsReady(context: *anyopaque, result: std.json.Value) void {
+    fn diagnosticsReady(context: *anyopaque, diagnostics_opt: ?[]const json_language.Diagnostic) void {
         const doc: *EditorDocument = @ptrCast(@alignCast(context));
         doc.diagnostic_request = null;
-        if (doc.editors.items.len == 0 or doc.json_version != doc.model.getVersionId() or result == .null) return;
+        const diagnostics = diagnostics_opt orelse return;
+        if (doc.editors.items.len == 0 or doc.json_version != doc.model.getVersionId()) return;
         const self = doc.editors.items[0];
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const diagnostics = json_language.Client.parseDiagnostics(arena.allocator(), result) catch return;
         self.document.json_error_count = 0;
         self.document.json_warning_count = 0;
         var first_message: ?[]const u8 = null;
         for (diagnostics) |diagnostic| {
-            if (diagnostic.severity == 1) {
+            if (diagnostic.severity == .Error) {
                 self.document.json_error_count += 1;
                 if (first_message == null) first_message = diagnostic.message;
-            } else if (diagnostic.severity == 2) {
+            } else if (diagnostic.severity == .Warning) {
                 self.document.json_warning_count += 1;
                 if (first_message == null) first_message = diagnostic.message;
             }
@@ -1798,9 +1764,8 @@ pub const Editor = struct {
         }
     }
 
-    /// Publishes the JSON server's diagnostics to the shared marker service so
-    /// the Problems panel and the status count see them. LSP positions are
-    /// 0-based UTF-16; markers store 1-based UTF-8 editor columns.
+    /// Publishes the JSON service's native UTF-8 diagnostics to the shared marker
+    /// service so the Problems panel and the status count see them.
     fn publishJsonDiagnostics(self: *Editor, diagnostics: []const json_language.Diagnostic) void {
         const service = self.marker_service orelse return;
         const uri_text = self.document.json.uri orelse return;
@@ -1812,22 +1777,20 @@ pub const Editor = struct {
         defer arena.deinit();
         var data = std.array_list.Managed(markers.MarkerData).init(arena.allocator());
         for (diagnostics) |diagnostic| {
-            const start_line = @as(usize, diagnostic.start_line) + 1;
-            const end_line = @as(usize, diagnostic.end_line) + 1;
             const severity = switch (diagnostic.severity) {
-                1 => markers.MarkerSeverity.Error,
-                2 => markers.MarkerSeverity.Warning,
-                3 => markers.MarkerSeverity.Info,
-                else => markers.MarkerSeverity.Hint,
+                .Error => markers.MarkerSeverity.Error,
+                .Warning => markers.MarkerSeverity.Warning,
+                .Information => markers.MarkerSeverity.Info,
+                .Hint => markers.MarkerSeverity.Hint,
             };
             data.append(.{
                 .severity = severity,
                 .message = diagnostic.message,
                 .source = "json",
-                .start_line_number = @intCast(start_line),
-                .start_column = @intCast(jsonColumnToEditorColumn(self.model, start_line, diagnostic.start_character)),
-                .end_line_number = @intCast(end_line),
-                .end_column = @intCast(jsonColumnToEditorColumn(self.model, end_line, diagnostic.end_character)),
+                .start_line_number = @intCast(diagnostic.range.start.line + 1),
+                .start_column = @intCast(diagnostic.range.start.character + 1),
+                .end_line_number = @intCast(diagnostic.range.end.line + 1),
+                .end_column = @intCast(diagnostic.range.end.character + 1),
                 .model_version_id = self.model.getVersionId(),
                 .origin = "json",
             }) catch continue;
@@ -1850,16 +1813,17 @@ pub const Editor = struct {
             return;
         }
         if (self.model.getVersionId() != self.document.json_version) self.syncJsonDocument() catch {};
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
         const version = self.model.getVersionId();
         const edits = try client.formattingWithToken(
-            arena.allocator(),
             self.document.json.uri.?,
             @intCast(self.cursor_config.tabSize),
             self.cursor_config.insertSpaces,
             token,
         );
+        defer {
+            for (edits) |*e| e.deinit(client.allocator);
+            client.allocator.free(edits);
+        }
         try token.throwIfCancellationRequested();
         if (self.model.getVersionId() != version) return error.CancellationError;
         if (edits.len == 0) {
@@ -1870,12 +1834,7 @@ pub const Editor = struct {
         defer self.allocator.free(text_edits);
         for (edits, 0..) |edit, index| {
             text_edits[index] = .{
-                .range = Range.init(
-                    @intCast(edit.start_line + 1),
-                    jsonColumnToEditorColumn(self.model, edit.start_line + 1, edit.start_character),
-                    @intCast(edit.end_line + 1),
-                    jsonColumnToEditorColumn(self.model, edit.end_line + 1, edit.end_character),
-                ),
+                .range = jsonRangeToEditorRange(edit.range),
                 .text = edit.new_text,
             };
         }
@@ -1908,26 +1867,76 @@ pub const Editor = struct {
         if (self.model.getVersionId() != self.document.json_version) {
             self.syncJsonDocument() catch {};
         }
-        const items = try client.completion(
-            allocator,
+        var list = try client.completion(
             uri,
             if (position.lineNumber > 0) @intCast(position.lineNumber - 1) else 0,
             if (position.column > 0) @intCast(position.column - 1) else 0,
         );
-        return convertJsonCompletion(allocator, items);
+        defer list.deinit(client.allocator);
+        return convertJsonCompletion(allocator, &list);
     }
 
-    fn convertJsonCompletion(allocator: Allocator, items: []const json_language.CompletionItem) !completion.CompletionList {
-        if (items.len == 0) return .{};
-        const result = try allocator.alloc(completion.CompletionItem, items.len);
-        for (items, 0..) |item, index| {
+    fn mapJsonCompletionKind(kind: ?json_language.CompletionItemKind) completion.CompletionItemKind {
+        const k = kind orelse return .Text;
+        return switch (k) {
+            .Method => .Method,
+            .Function => .Function,
+            .Constructor => .Constructor,
+            .Field => .Field,
+            .Variable => .Variable,
+            .Class => .Class,
+            .Interface => .Interface,
+            .Module => .Module,
+            .Property => .Property,
+            .Unit => .Unit,
+            .Value => .Value,
+            .Enum => .Enum,
+            .Keyword => .Keyword,
+            .Snippet => .Snippet,
+            .Color => .Color,
+            .File => .File,
+            .Reference => .Reference,
+            .Folder => .Folder,
+            .EnumMember => .EnumMember,
+            .Constant => .Constant,
+            .Struct => .Struct,
+            .Event => .Event,
+            .Operator => .Operator,
+            .TypeParameter => .TypeParameter,
+            .Text => .Text,
+        };
+    }
+
+    fn convertJsonCompletion(allocator: Allocator, list: *const json_language.CompletionList) !completion.CompletionList {
+        if (list.items.len == 0) return .{ .is_incomplete = list.is_incomplete };
+        const result = try allocator.alloc(completion.CompletionItem, list.items.len);
+        for (list.items, 0..) |item, index| {
+            const label = try allocator.dupe(u8, item.label);
+            const edit_text = if (item.text_edit) |te| te.new_text else (item.insert_text orelse item.label);
+            const insert_text = try allocator.dupe(u8, edit_text);
+            const range = if (item.text_edit) |te| jsonRangeToEditorRange(te.range) else null;
+            const detail = if (item.detail) |d| try allocator.dupe(u8, d) else null;
+            const documentation = if (item.documentation) |doc| try allocator.dupe(u8, doc.value) else null;
+            const sort_text = if (item.sort_text) |s| try allocator.dupe(u8, s) else null;
+            const filter_text = if (item.filter_text) |f| try allocator.dupe(u8, f) else null;
+            const label_detail = if (item.label_details) |ld| if (ld.detail) |d| try allocator.dupe(u8, d) else null else null;
+            const label_desc = if (item.label_details) |ld| if (ld.description) |d| try allocator.dupe(u8, d) else null else null;
+            const rules: u32 = if (item.insert_text_format == .Snippet) @backingInt(completion.CompletionItemInsertTextRule.InsertAsSnippet) else 0;
             result[index] = .{
-                .label = item.label,
-                .insert_text = item.insert_text orelse item.label,
-                .kind = .Text,
+                .label = label,
+                .label_detail = label_detail,
+                .label_description = label_desc,
+                .insert_text = insert_text,
+                .insert_text_rules = rules,
+                .range = range,
+                .kind = mapJsonCompletionKind(item.kind),
+                .detail = detail,
+                .documentation = documentation,
+                .sort_text = sort_text,
+                .filter_text = filter_text,
             };
         }
-        return .{ .items = result };
+        return .{ .items = result, .is_incomplete = list.is_incomplete };
     }
 
     const JsonCompletionRequest = struct {
@@ -1938,12 +1947,12 @@ pub const Editor = struct {
         callback_context: *anyopaque = undefined,
         result: ?anyerror!completion.CompletionList = null,
 
-        fn ready(context: *anyopaque, value: std.json.Value) void {
+        fn ready(context: *anyopaque, list_opt: ?*const json_language.CompletionList) void {
             const self: *JsonCompletionRequest = @ptrCast(@alignCast(context));
-            self.result = blk: {
-                const items = json_language.Client.parseCompletion(self.allocator, value) catch |err| break :blk err;
-                break :blk convertJsonCompletion(self.allocator, items);
-            };
+            self.result = if (list_opt) |list|
+                convertJsonCompletion(self.allocator, list)
+            else
+                completion.CompletionList{};
             if (self.callback) |callback| callback(self.callback_context, self, self.result.?);
         }
 
@@ -1967,11 +1976,14 @@ pub const Editor = struct {
         const uri = self.document.json.uri orelse return null;
         try token.throwIfCancellationRequested();
         if (model.getVersionId() != self.document.json_version) try self.syncJsonDocument();
-        const line = try model.getLineContent(position.lineNumber);
-        defer line.deinit();
         const request = try allocator.create(JsonCompletionRequest);
         request.* = .{ .allocator = allocator, .client = client };
-        request.id = try client.requestCompletion(allocator, uri, @intCast(position.lineNumber - 1), @intCast(position_converter.utf16OffsetForColumn(line.items, position.column) -| 1), .{ .context = request, .complete = JsonCompletionRequest.ready });
+        request.id = try client.requestCompletion(
+            uri,
+            @intCast(position.lineNumber - 1),
+            @intCast(position.column -| 1),
+            .{ .context = request, .complete = JsonCompletionRequest.ready },
+        );
         return .{ .context = request, .on_complete = JsonCompletionRequest.subscribe, .cancel = JsonCompletionRequest.cancel };
     }
 
@@ -2036,6 +2048,7 @@ pub const Editor = struct {
         self.json_completion_registration = features.completion_provider.register(.{ .list = &.{
             .{ .filter = .{ .language = "json" } },
             .{ .filter = .{ .language = "jsonc" } },
+            .{ .filter = .{ .language = "snippets" } },
         } }, .{
             .context = self,
             .provide_completion_items = jsonProvideCompletion,
@@ -2049,10 +2062,11 @@ pub const Editor = struct {
         const features = self.language_features orelse return;
         if (self.document.json.client == null or self.document.json.uri == null) return;
         const language_id = self.languageId();
-        if (!std.mem.eql(u8, language_id, "json") and !std.mem.eql(u8, language_id, "jsonc")) return;
+        if (!isJsonLanguageId(language_id)) return;
         self.document.json_document_symbol_registration = features.document_symbol_provider.register(.{ .list = &.{
             .{ .filter = .{ .language = "json" } },
             .{ .filter = .{ .language = "jsonc" } },
+            .{ .filter = .{ .language = "snippets" } },
         } }, .{
             .context = self.document,
             .display_name = "JSON",
@@ -2075,21 +2089,15 @@ pub const Editor = struct {
             self.document.release();
         }
 
-        fn ready(context: *anyopaque, result: std.json.Value) void {
+        fn ready(context: *anyopaque, symbols_opt: ?[]const json_language.DocumentSymbol) void {
             const self: *JsonSymbolRequest = @ptrCast(@alignCast(context));
             const doc = self.document;
             defer doc.release();
-            var scratch = std.heap.ArenaAllocator.init(doc.allocator);
-            defer scratch.deinit();
-            const symbols = if (doc.json_mirror != null and doc.json.client == self.client and doc.model.getVersionId() == self.version)
-                json_language.parseDocumentSymbols(scratch.allocator(), result) catch &.{}
+            const symbols = if (symbols_opt != null and doc.json.client == self.client and doc.model.getVersionId() == self.version)
+                symbols_opt.?
             else
                 &.{};
-            var positions = SymbolPositions{ .arena = scratch.allocator(), .mirror = if (doc.json_mirror) |*m| m else {
-                self.callback.complete(self.callback.context, &.{});
-                return;
-            } };
-            const converted = convertJsonSymbols(self.allocator, &positions, symbols) catch &.{};
+            const converted = convertJsonSymbols(self.allocator, symbols) catch &.{};
             self.callback.complete(self.callback.context, converted);
         }
     };
@@ -2103,7 +2111,7 @@ pub const Editor = struct {
         if (doc.json_version != model.getVersionId()) try editor.syncJsonDocument();
         const request = try arena.create(JsonSymbolRequest);
         request.* = .{ .allocator = arena, .document = doc, .client = client, .id = undefined, .version = model.getVersionId(), .callback = callback };
-        request.id = try client.requestDocument(arena, "textDocument/documentSymbol", uri, .{ .context = request, .complete = JsonSymbolRequest.ready });
+        request.id = try client.requestDocumentSymbols(uri, .{ .context = request, .complete = JsonSymbolRequest.ready });
         doc.retain();
         return .{ .context = request, .disposeFn = JsonSymbolRequest.cancel };
     }
@@ -2122,15 +2130,15 @@ pub const Editor = struct {
         const uri = self.document.json.uri orelse return &.{};
         if (self.model.getVersionId() != self.document.json_version) self.syncJsonDocument() catch {};
 
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const symbols = client.documentSymbols(arena.allocator(), uri) catch return &.{};
-        const mirror = if (doc.json_mirror) |*value| value else return &.{};
-        var positions = SymbolPositions{ .arena = arena.allocator(), .mirror = mirror };
-        return convertJsonSymbols(allocator, &positions, symbols);
+        const symbols = client.documentSymbols(uri) catch return &.{};
+        defer {
+            for (symbols) |*s| s.deinit(client.allocator);
+            client.allocator.free(symbols);
+        }
+        return convertJsonSymbols(allocator, symbols);
     }
 
-    fn convertJsonSymbols(allocator: Allocator, positions: *SymbolPositions, symbols: []const json_language.JsonDocumentSymbol) ![]languages.DocumentSymbol {
+    fn convertJsonSymbols(allocator: Allocator, symbols: []const json_language.DocumentSymbol) ![]languages.DocumentSymbol {
         const result = try allocator.alloc(languages.DocumentSymbol, symbols.len);
         var converted: usize = 0;
         errdefer {
@@ -2138,7 +2146,7 @@ pub const Editor = struct {
             allocator.free(result);
         }
         for (symbols, 0..) |symbol, index| {
-            result[index] = try convertJsonDocumentSymbol(allocator, positions, symbol);
+            result[index] = try convertJsonDocumentSymbol(allocator, symbol);
             converted += 1;
         }
         return result;
@@ -8133,9 +8141,8 @@ test "Editor: manifest first-line and MIME associations survive configuration re
 }
 
 test "Editor: JSON language features populate diagnostics and completion" {
-    std.Io.Dir.cwd().access(std.testing.io, "host/dist/jsonServer.mjs", .{}) catch return error.SkipZigTest;
     const allocator = std.testing.allocator;
-    const client = try json_language.Client.start(allocator, "node", "host/dist/jsonServer.mjs");
+    const client = try json_language.Client.start(allocator, std.testing.io);
     defer client.deinit();
 
     var tmp = std.testing.tmpDir(.{});
@@ -8160,9 +8167,8 @@ test "Editor: JSON language features populate diagnostics and completion" {
 }
 
 test "Editor: formats JSON through the language server" {
-    std.Io.Dir.cwd().access(std.testing.io, "host/dist/jsonServer.mjs", .{}) catch return error.SkipZigTest;
     const allocator = std.testing.allocator;
-    const client = try json_language.Client.start(allocator, "node", "host/dist/jsonServer.mjs");
+    const client = try json_language.Client.start(allocator, std.testing.io);
     defer client.deinit();
 
     var tmp = std.testing.tmpDir(.{});
@@ -8672,9 +8678,8 @@ test "Editor: logical-line selection carries the desired column" {
 }
 
 test "JSON synchronizes once per shared document and follows its language" {
-    std.Io.Dir.cwd().access(std.testing.io, "host/dist/jsonServer.mjs", .{}) catch return error.SkipZigTest;
     const allocator = std.testing.allocator;
-    const client = try json_language.Client.start(allocator, "node", "host/dist/jsonServer.mjs");
+    const client = try json_language.Client.start(allocator, std.testing.io);
     defer client.deinit();
     const editor = try Editor.createFromText(allocator, std.testing.io, "{}", "events.zig", 40, 8);
     defer {
@@ -8703,6 +8708,8 @@ test "JSON synchronizes once per shared document and follows its language" {
     try std.testing.expect(editor.document.json.uri.?.ptr == uri.ptr);
     try editor.setLanguage("jsonc");
     try std.testing.expect(editor.document.json.uri != null);
+    try editor.setLanguage("snippets");
+    try std.testing.expect(editor.document.json.uri != null);
     try editor.setLanguage("zig");
     try std.testing.expect(editor.document.json.uri == null);
     const last_json_version = editor.document.json_version;
@@ -8710,10 +8717,9 @@ test "JSON synchronizes once per shared document and follows its language" {
     try std.testing.expectEqual(last_json_version, editor.document.json_version);
 }
 
-test "JSON incremental edits use pre-edit UTF-16 ranges and discard cancelled outline replies" {
-    std.Io.Dir.cwd().access(std.testing.io, "host/dist/jsonServer.mjs", .{}) catch return error.SkipZigTest;
+test "JSON incremental edits use pre-edit UTF-8 ranges and discard cancelled outline replies" {
     const a = std.testing.allocator;
-    const client = try json_language.Client.start(a, "node", "host/dist/jsonServer.mjs");
+    const client = try json_language.Client.start(a, std.testing.io);
     defer client.deinit();
     const editor = try Editor.createFromText(a, std.testing.io, "{\"😀key\":1,\"é\":2}", "ranges.json", 80, 12);
     defer {
