@@ -621,10 +621,18 @@ supported) and secondary cursors should be cell runs; this keeps IME viable.
 
 ### 6.7 Width and capability contract
 
-The host passes `measure_width: fn (u21) u2` so the renderer agrees with the
-editor's `CursorColumns.nextVisibleColumn` for CJK and emoji. Color depth and
-synchronized-output support are `Surface` options. Two terminal capabilities
-are probed: `ui/src/render/cell_border.zig` sends the cell-border DCS query followed by
+Terminal cells are measured by the `ui` package itself. It vendors the C11
+`libwcwidth` library (MIT, `ui/third_party/libwcwidth`, Unicode 18 data) and
+uses the reference `wcwidth` policy: Wide/Fullwidth scalars are two cells,
+ambiguous scalars are narrow, combining/format scalars are zero, and UAX #29
+grapheme clusters (combining sequences, flags, VS16 and emoji ZWJ sequences)
+are one glyph. Layout, paint, `Document.measureText` and `ui.text` use it by
+default; a host no longer needs a callback for CJK or emoji. The
+`measure_width: fn (u21) u2` option remains an override for a surface that must
+paint with another column rule; the code editor keeps its VS Code
+visible-column measure until cursor columns use the terminal policy too.
+Color depth and synchronized-output support are `Surface` options. Two terminal
+capabilities are probed: `ui/src/render/cell_border.zig` sends the cell-border DCS query followed by
 DA1, and `ui/src/terminal/image.zig` sends the kitty graphics/feature queries followed by
 DA1. The host calls `Surface.setCellBorders` and
 `ui.image.Runtime.setProtocol`. `TIOCGWINSZ`'s `ws_xpixel`/`ws_ypixel` provide
@@ -2657,7 +2665,10 @@ native opener. Extension icon assets and browser-only webview styles are not
 rendered in this port; the generic extension codicon is used for list rows
 and editor tabs. The pre-release bookmark uses the cell below the list icon
 (instead of a browser overlay), with the upstream visibility and theme color.
-See [the extensions design notes](design.md#extensions-management-and-detail-editor)
+List rows and the detail header draw text through `ui.text`, so CJK names and
+descriptions truncate at the row edge with the terminal cell policy rather than
+one cell per codepoint. See
+[the extensions design notes](design.md#extensions-management-and-detail-editor)
 for portable gaps.
 
 ## Testing results panel

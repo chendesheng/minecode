@@ -29,7 +29,6 @@ const image_preview_editor = @import("imagePreviewEditor.zig");
 const viewer_mod = @import("imageViewer.zig");
 const media_status = @import("mediaPreviewStatusBar.zig");
 const TerminalImage = @import("terminalImage.zig").TerminalImage;
-const cellMetrics = @import("../../../../editor/common/core/cursorColumns.zig").CursorColumns;
 
 const ImagePreviewEditor = image_preview_editor.ImagePreviewEditor;
 const ImageViewer = viewer_mod.ImageViewer;
@@ -219,7 +218,6 @@ pub const ImagePreviewPane = struct {
                 .cols = width,
                 .rows = height,
                 .tab_size = 4,
-                .measure_width = cellMetrics.measureCodepoint,
             });
         }
         // A resize can clear the terminal, including image data and virtual

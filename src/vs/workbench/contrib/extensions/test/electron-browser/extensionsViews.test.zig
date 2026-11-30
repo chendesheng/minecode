@@ -209,3 +209,36 @@ test "Extension list pre-release bookmark does not replace the extension icon" {
     try testing.expectEqual(@as(u32, list_renderer.extension_glyph), grid.cluster[0]);
     try testing.expectEqual(@as(u32, widgets.PreReleaseBookmarkWidget.glyph), grid.cluster[grid.cols]);
 }
+
+test "Extension list row measures CJK text in terminal cells" {
+    const ui = @import("ui");
+    const list_renderer = @import("../../browser/extensionsList.zig");
+    var grid = try ui.CellGrid.init(testing.allocator, 60, 3);
+    defer grid.deinit();
+    const row: @import("../../../../../base/browser/ui/list/list.zig").Row = .{
+        .grid = &grid,
+        .x = 0,
+        .y = 0,
+        .width = 20,
+        .height = 3,
+        .index = 0,
+        .selected = false,
+        .focused = false,
+        .focused_selection = false,
+    };
+    var entry = extension("pub.cjk", "可视化扩展", &no_categories, true, false);
+    entry.description = "可视化 Go 编译助手：交叉编译、CGO/Zig 可移植 Linux、竞态检测、Bui…";
+    list_renderer.renderRow(&grid, &row, &entry, list_renderer.colors(null), .{});
+
+    // The first display-name glyph is a two-cell glyph with an empty
+    // continuation cell; the row background and text stay inside the width.
+    try testing.expectEqual(@as(u32, 0x53ef), grid.cluster[grid.index(2, 0)]);
+    try testing.expectEqual(@as(usize, 2), grid.widthAt(2, 0));
+    try testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(3, 0)]);
+
+    // The description follows the same policy and is clipped by the row width
+    // rather than painting one cell per codepoint.
+    try testing.expectEqual(@as(usize, 2), grid.widthAt(2, 1));
+    try testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(3, 1)]);
+    for (20..60) |col| try testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(col, 1)]);
+}

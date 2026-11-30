@@ -32,7 +32,7 @@ const TERMINAL_CONTAINER_ID = "terminal";
 
 /// Creates the terminal document and its window element at a stable address.
 pub fn initWindowSurface(surface: *ui.Surface, allocator: std.mem.Allocator, cols: usize, rows: usize) !void {
-    surface.* = try ui.Surface.init(allocator, .{ .cols = @max(cols, 1), .rows = @max(rows, 1), .measure_width = @import("cellMetrics.zig").measureCodepoint });
+    surface.* = try ui.Surface.init(allocator, .{ .cols = @max(cols, 1), .rows = @max(rows, 1) });
     errdefer surface.deinit();
     const document = surface.document();
     document.setRoot(try document.createElement(.div));

@@ -498,7 +498,7 @@ pub const ExtensionEditor = struct {
                 var column: usize = 1;
                 for (self.actions(&available)) |item| {
                     if (item == .manage) break;
-                    column += list.displayWidth(item.label()) + 3;
+                    column += ui.text.width(item.label()) + 3;
                 }
                 try context.showContextMenu(menu, .{ .x = self.action_origin_x + @min(column, self.width -| 1), .y = self.action_origin_y });
             },
@@ -529,7 +529,7 @@ pub const ExtensionEditor = struct {
                     var available: [6]Action = undefined;
                     var col: usize = 1;
                     for (self.actions(&available), 0..) |action, i| {
-                        const end = col + list.displayWidth(action.label()) + 2;
+                        const end = col + ui.text.width(action.label()) + 2;
                         if (event.x >= col and event.x < end) {
                             self.focus_area = .actions;
                             self.focused_action = i;
@@ -607,16 +607,16 @@ pub const ExtensionEditor = struct {
         grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(w), @floatFromInt(h), normal);
         if (self.extension) |extension| {
             grid.putCodepoint(x, y, list.extension_glyph, 1, strong);
-            _ = list.drawTextEllipsis(grid, x + 2, y, w -| 2, extension.display_name, strong);
+            _ = ui.text.drawEllipsis(grid, x + 2, y, w -| 2, extension.display_name, strong);
             var info_buffer: [512]u8 = undefined;
             var count_buffer: [32]u8 = undefined;
             var rating_buffer: [32]u8 = undefined;
             const installs = widgets.InstallCountWidget.getInstallLabel(extension, false, &count_buffer);
             const rating = widgets.RatingsWidget.getRatingLabel(extension, false, &rating_buffer);
             const info = std.fmt.bufPrint(&info_buffer, "{s}{s}  v{s}  {s}{s}{s}{s}{s}", .{ if (extension.publisher_verified) "✓ " else "", extension.publisher, extension.version, if (extension.is_pre_release) "Pre-Release" else if (extension.state == .Uninstalled) "Marketplace" else if (extension.is_builtin) "Built-in" else "Installed", if (installs != null) "  ↓" else "", installs orelse "", if (rating != null) "  " else "", rating orelse "" }) catch extension.publisher;
-            if (h > 1) _ = list.drawTextEllipsis(grid, x + 1, y + 1, w -| 1, info, dim);
-            if (h > 2) _ = list.drawTextEllipsis(grid, x + 1, y + 2, w -| 1, extension.description, normal);
-        } else _ = list.drawTextEllipsis(grid, x, y, w, self.input.base.getName(), strong);
+            if (h > 1) _ = ui.text.drawEllipsis(grid, x + 1, y + 1, w -| 1, info, dim);
+            if (h > 2) _ = ui.text.drawEllipsis(grid, x + 1, y + 2, w -| 1, extension.description, normal);
+        } else _ = ui.text.drawEllipsis(grid, x, y, w, self.input.base.getName(), strong);
         if (h > 3) {
             var available: [6]Action = undefined;
             var col: usize = 1;
@@ -624,11 +624,11 @@ pub const ExtensionEditor = struct {
                 if (col >= w) break;
                 var label_buffer: [64]u8 = undefined;
                 const label = std.fmt.bufPrint(&label_buffer, " {s} ", .{action.label()}) catch action.label();
-                _ = list.drawTextEllipsis(grid, x + col, y + 3, w - col, label, .{ .fg = ui.cell.packColor(colors.selection_foreground), .bg = ui.cell.packColor(colors.active_selection), .attrs = if (self.focus_area == .actions and self.focused_action == i) ui.cell.Attr.underline else 0 });
-                col += list.displayWidth(label) + 1;
+                _ = ui.text.drawEllipsis(grid, x + col, y + 3, w - col, label, .{ .fg = ui.cell.packColor(colors.selection_foreground), .bg = ui.cell.packColor(colors.active_selection), .attrs = if (self.focus_area == .actions and self.focused_action == i) ui.cell.Attr.underline else 0 });
+                col += ui.text.width(label) + 1;
             }
         }
-        if (h > 4) _ = list.drawTextEllipsis(grid, x + 1, y + 4, w -| 1, if (self.service.management_error != null) "Extension management operation failed." else if (self.service.runtimeState(self.input.identifier)) |action| switch (action) {
+        if (h > 4) _ = ui.text.drawEllipsis(grid, x + 1, y + 4, w -| 1, if (self.service.management_error != null) "Extension management operation failed." else if (self.service.runtimeState(self.input.identifier)) |action| switch (action) {
             .RestartExtensions => "Restart Extensions to apply the change.",
             .ReloadWindow => "Restart the editor to apply the change.",
         } else self.status, dim);
@@ -637,7 +637,7 @@ pub const ExtensionEditor = struct {
             for (self.tabs[0..self.tab_count]) |tab| {
                 if (col >= w) break;
                 const style = if (tab == self.active_tab) strong else dim;
-                _ = list.drawTextEllipsis(grid, x + col, y + 5, w - col, tab.label(), style);
+                _ = ui.text.drawEllipsis(grid, x + col, y + 5, w - col, tab.label(), style);
                 col += tab.label().len + 2;
             }
         }
@@ -661,7 +661,7 @@ pub const ExtensionEditor = struct {
                 const selected = index == self.feature_tab.selected;
                 const style: ui.cell.PaintStyle = if (selected) .{ .fg = ui.cell.packColor(colors.selection_foreground), .bg = ui.cell.packColor(colors.inactive_selection), .attrs = if (self.focus_area == .feature_list) ui.cell.Attr.underline else 0 } else normal;
                 grid.fillRect(@floatFromInt(x), @floatFromInt(y + 7 + index), @floatFromInt(feature_width), 1, style);
-                _ = list.drawTextEllipsis(grid, x + 1, y + 7 + index, feature_width -| 1, feature.label, style);
+                _ = ui.text.drawEllipsis(grid, x + 1, y + 7 + index, feature_width -| 1, feature.label, style);
             }
             for (0..self.viewport) |row| grid.putCodepoint(x + feature_width, y + 7 + row, '│', 1, dim);
         }
@@ -692,7 +692,7 @@ fn paintDocument(grid: *ui.CellGrid, layout: *const document.Document, scroll: u
             if (span.style.bold orelse false) style.attrs |= ui.cell.Attr.bold;
             if (span.style.italic orelse false) style.attrs |= ui.cell.Attr.italic;
             if (span.style.underline orelse false) style.attrs |= ui.cell.Attr.underline;
-            col += list.drawTextEllipsis(grid, x + col, y + i, width - col, span.text, style).used;
+            col += ui.text.drawEllipsis(grid, x + col, y + i, width - col, span.text, style).used;
         }
     }
 }

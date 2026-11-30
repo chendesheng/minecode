@@ -658,8 +658,11 @@ persisted through their respective services.
 
 The editor uses the registered extension input and the shared terminal
 Markdown renderer. Manifest feature renderers are registered by their upstream
-contribution owners and are shared with feature-filter search. The icon and
-pre-release bookmark occupy separate terminal cells, as illustrated in
+contribution owners and are shared with feature-filter search. List rows and the
+detail header measure and clip text through `ui.text`, which uses the vendored
+`libwcwidth` terminal-cell policy (fullwidth and emoji clusters occupy two
+cells), so long CJK names and descriptions truncate inside the row. The icon
+and pre-release bookmark occupy separate terminal cells, as illustrated in
 [terminal UI](terminal-ui.md#extensions-views-and-editor); browser icon assets
 and webview rendering are not ported.
 

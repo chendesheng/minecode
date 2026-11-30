@@ -571,7 +571,7 @@ pub const ExtensionsListView = struct {
         const y = ui.cell.snap(rect.y);
         const palette = list_renderer.colors(self.theme());
         try self.renderInput(grid, x, y, if (width >= 6) width - 3 else width, palette);
-        if (width >= 6) _ = list_renderer.drawTextEllipsis(grid, x + width - 3, y, 3, " ≡ ", .{ .fg = ui.cell.packColor(palette.input_foreground), .bg = ui.cell.packColor(palette.input_background) });
+        if (width >= 6) _ = ui.text.drawEllipsis(grid, x + width - 3, y, 3, " ≡ ", .{ .fg = ui.cell.packColor(palette.input_foreground), .bg = ui.cell.packColor(palette.input_background) });
     }
 
     fn setInputFocused(self: *ExtensionsListView, focused: bool) void {
@@ -838,7 +838,7 @@ pub const ExtensionsListView = struct {
                 "No extensions found."
             else
                 std.fmt.bufPrint(&buffer, "No extensions match '{s}'.", .{self.queryText()}) catch "No extensions match.";
-            _ = list_renderer.drawTextEllipsis(grid, x + 2, list_top, width -| 2, message, .{
+            _ = ui.text.drawEllipsis(grid, x + 2, list_top, width -| 2, message, .{
                 .fg = ui.cell.packColor(palette.dim),
                 .bg = ui.cell.packColor(palette.background),
             });

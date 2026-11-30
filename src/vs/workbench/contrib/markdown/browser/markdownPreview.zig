@@ -36,7 +36,6 @@ const scroll_sync = @import("scrollSync.zig");
 const topmost = @import("topmostLineMonitor.zig");
 const scrolling = @import("scrolling.zig");
 const preview_config = @import("markdownPreviewConfig.zig");
-const cellMetrics = @import("../../../../editor/common/core/cursorColumns.zig").CursorColumns;
 const RequestService = @import("../../../../platform/request/node/requestService.zig").RequestService;
 
 const base_preview_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
@@ -303,7 +302,6 @@ pub const MarkdownPreview = struct {
                 .cols = width,
                 .rows = height,
                 .tab_size = 4,
-                .measure_width = cellMetrics.measureCodepoint,
                 .image_runtime = self.runtime,
                 .image_base_path = self.base_dir,
             });

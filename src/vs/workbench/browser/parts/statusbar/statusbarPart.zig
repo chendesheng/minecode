@@ -20,7 +20,6 @@ const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 
 const hash = @import("../../../../base/common/hash.zig");
-const CursorColumns = @import("../../../../editor/common/core/cursorColumns.zig").CursorColumns;
 
 const statusbar = @import("../../../services/statusbar/browser/statusbar.zig");
 const StatusbarEntry = statusbar.StatusbarEntry;
@@ -208,7 +207,6 @@ pub const StatusbarPart = struct {
         var surface = try ui.Surface.init(allocator, .{
             .cols = 1,
             .rows = 1,
-            .measure_width = measureWidth,
         });
         errdefer surface.deinit();
         return .{
@@ -736,11 +734,6 @@ fn resolvePriority(id: []const u8, input: PriorityInput) StatusbarEntryPriority 
         },
         .priority => |priority| priority,
     };
-}
-
-fn measureWidth(cp: u21) u2 {
-    const next = CursorColumns.nextVisibleColumn(cp, 0, 1);
-    return @intCast(@min(next, 2));
 }
 
 fn statusbarTheme(palette: ?*const theme_colors_mod.ThemeColors) item_mod.Theme {
