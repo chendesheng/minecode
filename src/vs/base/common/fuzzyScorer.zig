@@ -293,17 +293,14 @@ pub fn scoreFuzzy(
 
     var positions = std.array_list.Managed(usize).init(allocator);
     errdefer positions.deinit();
-    var qi: isize = @as(isize, @intCast(query_length)) - 1;
-    var ti: isize = @as(isize, @intCast(target_length)) - 1;
-    while (qi >= 0 and ti >= 0) {
-        const current_index: usize = @as(usize, @intCast(qi)) * target_length + @as(usize, @intCast(ti));
-        if (matches[current_index] == NO_MATCH) {
-            ti -= 1;
-        } else {
-            try positions.append(@intCast(ti));
-            qi -= 1;
-            ti -= 1;
-        }
+    var remaining_query = query_length;
+    var remaining_target = target_length;
+    while (remaining_query > 0 and remaining_target > 0) {
+        remaining_target -= 1;
+        const current_index = (remaining_query - 1) * target_length + remaining_target;
+        if (matches[current_index] == NO_MATCH) continue;
+        try positions.append(remaining_target);
+        remaining_query -= 1;
     }
     std.mem.reverse(usize, positions.items);
     return .{
