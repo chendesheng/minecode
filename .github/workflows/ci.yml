@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   native:
@@ -169,7 +169,20 @@ jobs:
             "### Test failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
             $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
             $out | Select-String -Pattern 'FAIL|panic:|error:|expected|Segmentation' | Select-Object -First 40 | ForEach-Object { "::error::$_" }
+            $out | Set-Content -Path test-failure.log
             exit $code
+          }
+      - name: Publish failing test log
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath test-failure.log) {
+            git config user.email "ci@example.invalid"
+            git config user.name "CI"
+            git checkout -b "ci-logs"
+            git add -f test-failure.log
+            git commit -m "CI test failure log"
+            git push origin HEAD:refs/heads/ci-logs --force
           }
       - name: Preserve extension-host logs on failure
         if: failure()
