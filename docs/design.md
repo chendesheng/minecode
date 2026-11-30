@@ -503,10 +503,12 @@ JSON, JSONC and snippets editors use the built-in native Zig port of
 (`src/vs/workbench/services/language/common/jsonLanguageService/`), linked
 directly into the `minecode` binary with no Node process or `lib/minecode`
 asset. The service activates lazily on the first `json`, `jsonc` or `snippets`
-document, running on one dedicated `ui.WorkerIo.Thread` with a server-local `ui.WorkerIo`
-backed by the workbench's `worker_io`. Edited document buffers are transferred
-in-process as owned UTF-8 text on open/resync and incremental UTF-8 byte deltas
-on edits; the service never reads edited documents from disk. Syntax and schema
+document, running on one `ui.Worker(ServerCommand, Response)` thread with a
+server-local `ui.WorkerIo` backed by the workbench's `worker_io`. Commands and
+responses cross the worker's non-blocking message channel, and edited document
+buffers are transferred in-process as owned UTF-8 text on open/resync and
+incremental UTF-8 byte deltas on edits; the service never reads edited
+documents from disk. Syntax and schema
 diagnostics are pulled after edits and shown as severity-colored squiggle
 underlines over their ranges in the editor, in the `Problems` panel view and in
 the status-bar counts; `Ctrl-Space` completion (with `textEdit` ranges, kinds
@@ -834,7 +836,12 @@ Regular face is downloaded/cached in CI rather than checked in.
   `std.Io` for owner-thread async tasks (both the window thread and dedicated
   worker threads via `ui.WorkerIo.Thread`). Its fibers yield on waits and resume
   on their owner thread; detached reads, decodes and process work use its
-  concurrent backing pool. Clock reads use the injected window I/O without
+  concurrent backing pool. The shared `ui.MessageChannel` / `ui.MessagePort` /
+  `ui.Worker` layer on top of it provides Node.js-style non-blocking
+  `postMessage` (ring buffer plus strict-FIFO overflow), tracked-backpressure
+  `postMessageBlocking`, and zero-copy `Shared`/`Transfer` handles; the JSON,
+  TextMate, diff and search workers all use it instead of hand-rolled
+  mutex/condition queues. Clock reads use the injected window I/O without
   starting a worker or suspending a fiber; independent workers and standalone
   packages receive their own I/O explicitly. Tests use the test runner's I/O.
   The native wake callback integrates with the
@@ -1908,12 +1915,16 @@ in [terminal-ui.md](terminal-ui.md).
 - Not ported: tree-sitter tokenization, font-token annotations, and custom
   `wordPattern` language configurations.
 - Background tokenization is ported from the upstream workbench path, not
-  just the fallback: `ThreadedBackgroundTokenizerFactory` owns one dedicated
-  worker thread, `TextMateWorkerTokenizerController` keeps the renderer state
-  store and pending edits, and the worker streams serialized token blocks and
-  state-stack deltas back with `std.Io.Queue` (the terminal stand-in for
-  `postMessage`). The renderer applies deltas on its main loop and shares the
-  compiled token theme with the worker through a read/write lock instead of
+  just the fallback: `ThreadedBackgroundTokenizerFactory` owns one
+  `ui.Worker(Command, TokensAndStates)`, `TextMateWorkerTokenizerController`
+  keeps the renderer state store and pending edits, and the worker streams
+  serialized token blocks and state-stack deltas back over the message channel
+  (the terminal stand-in for `postMessage`). Edit text is one refcounted
+  `ui.SharedBytes` shared by the controller's pending change and the worker
+  command, and full-document buffers are transferred with `ui.Transfer`;
+  the worker adapter wakes on edits instead of sleeping through its debounce
+  interval. The renderer applies deltas on its main loop and shares the
+  compiled token theme as an atomic `ui.Shared(ThemeSnapshot)` instead of
   upstream's serialized `$acceptTheme` copy. TUI startup
   enables it with `Workbench.enableAsyncTokenization`; tests keep the
   synchronous `DefaultBackgroundTokenizer` unless they opt in. The default

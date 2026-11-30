@@ -1,6 +1,6 @@
 # Cross-Worker `postMessage` & Zero-Copy Messaging on `std.Io.Queue`
 
-**Status:** planned.
+**Status:** implemented.
 
 ## Goal
 
