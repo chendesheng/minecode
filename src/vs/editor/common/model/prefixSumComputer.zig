@@ -11,7 +11,8 @@ pub const PrefixSumIndexOfResult = struct {
 pub const PrefixSumComputer = struct {
     values: ArrayList(usize),
     prefix_sum: ArrayList(usize),
-    prefix_sum_valid_index: isize,
+    /// prefix_sum.items[0..valid_prefix_len] contains the computed sums.
+    valid_prefix_len: usize = 0,
 
     pub fn init(allocator: Allocator, values: []const usize) !PrefixSumComputer {
         var owned_values = try ArrayList(usize).initCapacity(allocator, values.len);
@@ -23,7 +24,6 @@ pub const PrefixSumComputer = struct {
         return .{
             .values = owned_values,
             .prefix_sum = prefix_sum,
-            .prefix_sum_valid_index = -1,
         };
     }
 
@@ -39,9 +39,7 @@ pub const PrefixSumComputer = struct {
     pub fn insertValues(self: *PrefixSumComputer, insert_index: usize, insert_values: []const usize) !bool {
         if (insert_values.len == 0) return false;
         try self.values.insertSlice(insert_index, insert_values);
-        if (@as(isize, @intCast(insert_index)) - 1 < self.prefix_sum_valid_index) {
-            self.prefix_sum_valid_index = @as(isize, @intCast(insert_index)) - 1;
-        }
+        self.valid_prefix_len = @min(self.valid_prefix_len, insert_index);
         self.prefix_sum.resize(self.values.items.len) catch unreachable;
         return true;
     }
@@ -49,9 +47,7 @@ pub const PrefixSumComputer = struct {
     pub fn setValue(self: *PrefixSumComputer, index: usize, value: usize) bool {
         if (self.values.items[index] == value) return false;
         self.values.items[index] = value;
-        if (@as(isize, @intCast(index)) - 1 < self.prefix_sum_valid_index) {
-            self.prefix_sum_valid_index = @as(isize, @intCast(index)) - 1;
-        }
+        self.valid_prefix_len = @min(self.valid_prefix_len, index);
         return true;
     }
 
@@ -62,39 +58,29 @@ pub const PrefixSumComputer = struct {
         if (actual_count == 0) return false;
         self.values.replaceRange(start_index, actual_count, &.{}) catch unreachable;
         self.prefix_sum.resize(self.values.items.len) catch unreachable;
-        if (@as(isize, @intCast(start_index)) - 1 < self.prefix_sum_valid_index) {
-            self.prefix_sum_valid_index = @as(isize, @intCast(start_index)) - 1;
-        }
+        self.valid_prefix_len = @min(self.valid_prefix_len, start_index);
         return true;
     }
 
     pub fn getTotalSum(self: *PrefixSumComputer) usize {
         if (self.values.items.len == 0) return 0;
-        return self.getPrefixSum(@intCast(self.values.items.len - 1));
+        return self.getPrefixSum(self.values.items.len - 1);
     }
 
-    pub fn getPrefixSum(self: *PrefixSumComputer, index: isize) usize {
-        if (index < 0 or self.values.items.len == 0) return 0;
-        return self._getPrefixSum(@intCast(index));
-    }
-
-    fn _getPrefixSum(self: *PrefixSumComputer, index: usize) usize {
-        if (@as(isize, @intCast(index)) <= self.prefix_sum_valid_index) {
-            return self.prefix_sum.items[index];
-        }
-
-        var start_index: usize = @intCast(self.prefix_sum_valid_index + 1);
-        if (start_index == 0) {
-            self.prefix_sum.items[0] = self.values.items[0];
-            start_index += 1;
-        }
-
+    pub fn getPrefixSum(self: *PrefixSumComputer, index: usize) usize {
+        if (self.values.items.len == 0) return 0;
         const clamped_index = @min(index, self.values.items.len - 1);
-        var i = start_index;
-        while (i <= clamped_index) : (i += 1) {
-            self.prefix_sum.items[i] = self.prefix_sum.items[i - 1] + self.values.items[i];
+        if (clamped_index < self.valid_prefix_len) {
+            return self.prefix_sum.items[clamped_index];
         }
-        self.prefix_sum_valid_index = @max(self.prefix_sum_valid_index, @as(isize, @intCast(clamped_index)));
+
+        const start = self.valid_prefix_len;
+        var sum = if (start == 0) 0 else self.prefix_sum.items[start - 1];
+        for (start..clamped_index + 1) |i| {
+            sum += self.values.items[i];
+            self.prefix_sum.items[i] = sum;
+        }
+        self.valid_prefix_len = clamped_index + 1;
         return self.prefix_sum.items[clamped_index];
     }
 
@@ -103,7 +89,8 @@ pub const PrefixSumComputer = struct {
         if (self.values.items.len == 0) return .{ .index = 0, .remainder = sum };
         if (sum >= total) {
             const last = self.values.items.len - 1;
-            return .{ .index = last, .remainder = sum - self.getPrefixSum(@as(isize, @intCast(last)) - 1) };
+            const sum_before_last = total - self.values.items[last];
+            return .{ .index = last, .remainder = sum - sum_before_last };
         }
 
         var low: usize = 0;
@@ -251,6 +238,11 @@ test "prefix sum: set, insert, and remove" {
     const allocator = std.testing.allocator;
     var computer = try PrefixSumComputer.init(allocator, &[_]usize{ 2, 3, 4 });
     defer computer.deinit();
+    try std.testing.expectEqual(2, computer.getPrefixSum(0));
+    try std.testing.expect(computer.setValue(2, 6));
+    try std.testing.expectEqual(11, computer.getTotalSum());
+    try std.testing.expect(computer.setValue(0, 0));
+    try std.testing.expectEqual(3, computer.getPrefixSum(1));
     try std.testing.expect(computer.setValue(1, 5));
     try std.testing.expectEqual(@as(usize, 11), computer.getTotalSum());
     try std.testing.expect(try computer.insertValues(1, &[_]usize{ 1, 1 }));
@@ -264,7 +256,9 @@ test "prefix sum: empty prefixes before insertion and after removal" {
     defer computer.deinit();
     try std.testing.expectEqual(0, computer.getPrefixSum(0));
     try std.testing.expect(try computer.insertValues(0, &.{4}));
+    try std.testing.expectEqual(4, computer.getPrefixSum(std.math.maxInt(usize)));
     try std.testing.expectEqual(4, computer.getPrefixSum(0));
+    try std.testing.expectEqual(PrefixSumIndexOfResult{ .index = 0, .remainder = 5 }, computer.getIndexOf(5));
     try std.testing.expect(computer.removeValues(0, 1));
     try std.testing.expectEqual(0, computer.getPrefixSum(0));
 }
