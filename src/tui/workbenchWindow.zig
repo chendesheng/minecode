@@ -1921,8 +1921,6 @@ pub const TerminalWorkbench = struct {
             for (self.part.group_views.items) |pane| {
                 for (pane.tabs.items) |tab| tab.editor.setJsonLanguageClient(null);
             }
-            client.deinit();
-            self.json_client = null;
         }
         if (self.configuration) |configuration| configuration.cancelUpdates();
         self.text_model_resolver.cancelPendingSaves();
@@ -2047,6 +2045,8 @@ pub const TerminalWorkbench = struct {
         self.text_model_resolver.deinit();
         self.word_highlight_session.deinit();
         self.code_editors.deinit();
+        // Disposing diff editors and their controllers can cancel pending JSON requests.
+        if (self.json_client) |client| client.deinit();
         self.working_copy_file_service.deinit();
         self.output_service.deinit();
         self.extension_logger_service.deinit();

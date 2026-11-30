@@ -14395,6 +14395,36 @@ test "Workbench: window Io yields through the native dispatcher and resumes on t
     try response.await(io);
 }
 
+test "Workbench: closing a diff cancels its outstanding JSON hover" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(a, io, &tmp, "hover.json", "{}");
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{path}, 120, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.enableLanguageFeatures();
+    try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"word\":1}", "{\"word\":2}", "Original", "Modified");
+    const deadline = time_compat.milliTimestamp(io) + 5000;
+    while (wb.json_client == null and time_compat.milliTimestamp(io) < deadline) {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 1);
+    }
+    const client = wb.json_client orelse return error.JsonClientDidNotStart;
+    const editor = wb.activeTab().?.diff.?.widget.modified_editor;
+    const HoverController = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
+    const controller = editor.getContribution(HoverController).?;
+    controller.showContentHover(Range.init(1, 3, 1, 4), .immediate, .keyboard, true);
+    // Close before the window dispatches the worker's reply.
+    var handlers = client.handlers.valueIterator();
+    while (handlers.next()) |handler| {
+        if (handler.* == .hover) return;
+    }
+    return error.ExpectedPendingJsonHover;
+}
+
 test "Workbench: JSON lazy activation, completion, and formatting use the window dispatcher" {
     const a = std.testing.allocator;
     const io = std.testing.io;
