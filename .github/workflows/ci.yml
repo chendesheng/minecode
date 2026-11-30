@@ -67,9 +67,15 @@ jobs:
       - name: Check workbench boundaries
         shell: pwsh
         run: |
-          zig build check-workbench 2>&1 | Tee-Object -FilePath check-workbench.log
+          zig build-exe scripts/check-workbench.zig -femit-bin=check-workbench-bin 2>&1 | Tee-Object -FilePath check-workbench.log
           if ($LASTEXITCODE -ne 0) {
-            Get-Content -Path check-workbench.log -Tail 20 | ForEach-Object { "::error::$_" }
+            Get-Content -Path check-workbench.log -Tail 40 | ForEach-Object { "::error::$_" }
+            exit 1
+          }
+          $bin = if (Test-Path -LiteralPath "check-workbench-bin.exe") { "check-workbench-bin.exe" } else { "check-workbench-bin" }
+          & "./$bin" 2>&1 | Tee-Object -FilePath check-workbench.log -Append
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content -Path check-workbench.log -Tail 40 | ForEach-Object { "::error::$_" }
             exit 1
           }
       - name: Build
