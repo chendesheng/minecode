@@ -473,11 +473,10 @@ fn computeUnchangedMoves(
         const last_touching_change_orig = changes[last_touching_change_orig_index orelse continue];
         const last_touching_change_mod = changes[last_touching_change_mod_index orelse continue];
 
-        const lines_below_signed: isize = @max(
-            @as(isize, @intCast(last_touching_change_orig.original.endLineNumberExclusive)) - @as(isize, @intCast(move.original.endLineNumberExclusive)),
-            @as(isize, @intCast(last_touching_change_mod.modified.endLineNumberExclusive)) - @as(isize, @intCast(move.modified.endLineNumberExclusive)),
+        const lines_below = @max(
+            last_touching_change_orig.original.endLineNumberExclusive -| move.original.endLineNumberExclusive,
+            last_touching_change_mod.modified.endLineNumberExclusive -| move.modified.endLineNumberExclusive,
         );
-        const lines_below: usize = if (lines_below_signed < 0) 0 else @intCast(lines_below_signed);
 
         var extend_to_top: usize = 0;
         while (extend_to_top < lines_above) : (extend_to_top += 1) {

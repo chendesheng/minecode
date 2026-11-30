@@ -729,7 +729,7 @@ pub const LcsDiff = struct {
         var diagonal_max = diagonals.forwardEnd;
         var diagonal_relative = (mid_original.* - mid_modified.*) - diagonal_forward_offset;
         var last_original_index: isize = MIN_SAFE_SMALL_INTEGER;
-        var history_index: isize = @as(isize, @intCast(self.forwardHistory.count())) - 1;
+        var forward_remaining = self.forwardHistory.count();
 
         while (true) {
             // Get the diagonal index from the relative diagonal number
@@ -758,18 +758,13 @@ pub const LcsDiff = struct {
                 diagonal_relative = (diagonal - 1) - diagonal_forward_base;
             }
 
-            if (history_index >= 0) {
-                forward_points = self.forwardHistory.get(@intCast(history_index));
-                diagonal_forward_base = forward_points[0]; // We stored this in the first spot
-                diagonal_min = 1;
-                // The history buffer carries a trailing sentinel, hence `- 2`.
-                diagonal_max = @as(isize, @intCast(forward_points.len)) - 2;
-            }
-
-            history_index -= 1;
-            if (history_index < -1) {
-                break;
-            }
+            if (forward_remaining == 0) break;
+            forward_remaining -= 1;
+            forward_points = self.forwardHistory.get(forward_remaining);
+            diagonal_forward_base = forward_points[0];
+            diagonal_min = 1;
+            // The history buffer carries a trailing sentinel.
+            diagonal_max = @as(isize, @intCast(forward_points.len)) - 2;
         }
 
         // Ironically, we get the forward changes as the reverse of the order
@@ -804,10 +799,7 @@ pub const LcsDiff = struct {
             diagonal_max = diagonals.reverseEnd;
             diagonal_relative = (mid_original.* - mid_modified.*) - diagonal_reverse_offset;
             last_original_index = MAX_SAFE_SMALL_INTEGER;
-            history_index = if (delta_is_even)
-                @as(isize, @intCast(self.reverseHistory.count())) - 1
-            else
-                @as(isize, @intCast(self.reverseHistory.count())) - 2;
+            var reverse_remaining = self.reverseHistory.count() -| @intFromBool(!delta_is_even);
 
             while (true) {
                 // Get the diagonal index from the relative diagonal number
@@ -835,18 +827,13 @@ pub const LcsDiff = struct {
                     diagonal_relative = (diagonal - 1) - diagonal_reverse_base;
                 }
 
-                if (history_index >= 0) {
-                    reverse_points = self.reverseHistory.get(@intCast(history_index));
-                    diagonal_reverse_base = reverse_points[0]; // We stored this in the first spot
-                    diagonal_min = 1;
-                    // The history buffer carries a trailing sentinel, hence `- 2`.
-                    diagonal_max = @as(isize, @intCast(reverse_points.len)) - 2;
-                }
-
-                history_index -= 1;
-                if (history_index < -1) {
-                    break;
-                }
+                if (reverse_remaining == 0) break;
+                reverse_remaining -= 1;
+                reverse_points = self.reverseHistory.get(reverse_remaining);
+                diagonal_reverse_base = reverse_points[0];
+                diagonal_min = 1;
+                // The history buffer carries a trailing sentinel.
+                diagonal_max = @as(isize, @intCast(reverse_points.len)) - 2;
             }
 
             // There are cases where the reverse history will find diffs that
@@ -1228,11 +1215,11 @@ pub const LcsDiff = struct {
         const modified_length: isize = @intCast(self.modifiedElementsOrHash.len);
 
         // Shift all the changes down first
-        var i: isize = 0;
-        while (i < @as(isize, @intCast(changes.items.len))) : (i += 1) {
-            var change = changes.items[@intCast(i)];
-            const original_stop = if (i < @as(isize, @intCast(changes.items.len)) - 1) changes.items[@intCast(i + 1)].originalStart else original_length;
-            const modified_stop = if (i < @as(isize, @intCast(changes.items.len)) - 1) changes.items[@intCast(i + 1)].modifiedStart else modified_length;
+        var i: usize = 0;
+        while (i < changes.items.len) {
+            var change = changes.items[i];
+            const original_stop = if (i + 1 < changes.items.len) changes.items[i + 1].originalStart else original_length;
+            const modified_stop = if (i + 1 < changes.items.len) changes.items[i + 1].modifiedStart else modified_length;
             const check_original = change.originalLength > 0;
             const check_modified = change.modifiedLength > 0;
 
@@ -1251,25 +1238,28 @@ pub const LcsDiff = struct {
                 change.originalStart += 1;
                 change.modifiedStart += 1;
             }
-            changes.items[@intCast(i)] = change;
+            changes.items[i] = change;
 
             var merged_change: ?DiffChange = null;
-            if (i < @as(isize, @intCast(changes.items.len)) - 1 and self.changesOverlap(changes.items[@intCast(i)], changes.items[@intCast(i + 1)], &merged_change)) {
-                changes.items[@intCast(i)] = merged_change.?;
-                _ = changes.orderedRemove(@intCast(i + 1));
-                i -= 1;
+            if (i + 1 < changes.items.len and self.changesOverlap(changes.items[i], changes.items[i + 1], &merged_change)) {
+                changes.items[i] = merged_change.?;
+                _ = changes.orderedRemove(i + 1);
+            } else {
+                i += 1;
             }
         }
 
         // Shift changes back up until we hit empty or whitespace-only lines
-        var j: isize = @as(isize, @intCast(changes.items.len)) - 1;
-        while (j >= 0) : (j -= 1) {
-            var change = changes.items[@intCast(j)];
+        var remaining = changes.items.len;
+        while (remaining > 0) {
+            remaining -= 1;
+            const j = remaining;
+            var change = changes.items[j];
 
             var original_stop: isize = 0;
             var modified_stop: isize = 0;
             if (j > 0) {
-                const previous_change = changes.items[@intCast(j - 1)];
+                const previous_change = changes.items[j - 1];
                 original_stop = previous_change.originalStart + previous_change.originalLength;
                 modified_stop = previous_change.modifiedStart + previous_change.modifiedLength;
             }
@@ -1298,7 +1288,7 @@ pub const LcsDiff = struct {
                 }
 
                 const touching_previous_change = original_start == original_stop and modified_start == modified_stop;
-                const score = (if (touching_previous_change) @as(isize, 5) else 0) +
+                const score = (if (touching_previous_change) @as(usize, 5) else 0) +
                     self.boundaryScore(original_start, change.originalLength, modified_start, change.modifiedLength);
 
                 if (score > best_score) {
@@ -1309,13 +1299,14 @@ pub const LcsDiff = struct {
 
             change.originalStart -= best_delta;
             change.modifiedStart -= best_delta;
-            changes.items[@intCast(j)] = change;
+            changes.items[j] = change;
 
             var merged_change: ?DiffChange = null;
-            if (j > 0 and self.changesOverlap(changes.items[@intCast(j - 1)], changes.items[@intCast(j)], &merged_change)) {
-                changes.items[@intCast(j - 1)] = merged_change.?;
-                _ = changes.orderedRemove(@intCast(j));
-                j += 1;
+            if (j > 0 and self.changesOverlap(changes.items[j - 1], changes.items[j], &merged_change)) {
+                changes.items[j - 1] = merged_change.?;
+                _ = changes.orderedRemove(j);
+                // Revisit the shifted successor only if it still exists.
+                remaining = @min(j + 1, changes.items.len);
             }
         }
 
@@ -1368,7 +1359,7 @@ pub const LcsDiff = struct {
         }
         const original_max = original_start + original_length - desired_length + 1;
         const modified_max = modified_start + modified_length - desired_length + 1;
-        var best_score: isize = 0;
+        var best_score: usize = 0;
         var best_original_start: isize = 0;
         var best_modified_start: isize = 0;
         var i = original_start;
@@ -1389,8 +1380,8 @@ pub const LcsDiff = struct {
         return null;
     }
 
-    fn contiguousSequenceScore(self: *const LcsDiff, original_start: isize, modified_start: isize, length: isize) isize {
-        var score: isize = 0;
+    fn contiguousSequenceScore(self: *const LcsDiff, original_start: isize, modified_start: isize, length: isize) usize {
+        var score: usize = 0;
         var l: isize = 0;
         while (l < length) : (l += 1) {
             if (!self.elementsAreEqual(original_start + l, modified_start + l)) {
@@ -1441,9 +1432,9 @@ pub const LcsDiff = struct {
         return false;
     }
 
-    fn boundaryScore(self: *const LcsDiff, original_start: isize, original_length: isize, modified_start: isize, modified_length: isize) isize {
-        const original_score: isize = if (self.originalRegionIsBoundary(original_start, original_length)) 1 else 0;
-        const modified_score: isize = if (self.modifiedRegionIsBoundary(modified_start, modified_length)) 1 else 0;
+    fn boundaryScore(self: *const LcsDiff, original_start: isize, original_length: isize, modified_start: isize, modified_length: isize) usize {
+        const original_score: usize = if (self.originalRegionIsBoundary(original_start, original_length)) 1 else 0;
+        const modified_score: usize = if (self.modifiedRegionIsBoundary(modified_start, modified_length)) 1 else 0;
         return original_score + modified_score;
     }
 
@@ -1611,6 +1602,19 @@ test "LcsDiff identical sequences" {
     const changes = try diffInts(allocator, &original, &original, true);
     defer allocator.free(changes);
     try std.testing.expectEqual(@as(usize, 0), changes.len);
+}
+
+test "LcsDiff prettifying a trailing insertion can merge the last two changes" {
+    const allocator = std.testing.allocator;
+    var original = TestSequence{ .elements = &.{ 1, 2 } };
+    var modified = TestSequence{ .elements = &.{ 3, 2, 2 } };
+    var diff = try LcsDiff.init(allocator, original.sequence(), modified.sequence(), null);
+    defer diff.deinit();
+    var changes = Changes.init(allocator);
+    defer changes.deinit();
+    try changes.appendSlice(&.{ DiffChange.init(0, 1, 0, 1), DiffChange.init(2, 0, 2, 1) });
+    diff.prettifyChanges(&changes);
+    try std.testing.expectEqualSlices(DiffChange, &.{DiffChange.init(0, 1, 0, 2)}, changes.items);
 }
 
 test "LcsDiff single insertion and deletion" {

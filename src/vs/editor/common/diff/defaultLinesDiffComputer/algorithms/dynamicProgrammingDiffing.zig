@@ -164,44 +164,32 @@ pub const DynamicProgrammingDiffing = struct {
         }
 
         // ==== Backtracking ====
-        var last_aligning_pos_s1: isize = @intCast(len1);
-        var last_aligning_pos_s2: isize = @intCast(len2);
-
-        const reportDecreasingAligningPositions = struct {
-            fn report(
-                alloc: Allocator,
-                result: *std.ArrayList(diff.SequenceDiff),
-                s1_value: isize,
-                s2_value: isize,
-                last_s1: *isize,
-                last_s2: *isize,
-            ) !void {
-                if (s1_value + 1 != last_s1.* or s2_value + 1 != last_s2.*) {
-                    try result.append(alloc, diff.SequenceDiff.init(
-                        OffsetRange.init(@intCast(s1_value + 1), @intCast(last_s1.*)),
-                        OffsetRange.init(@intCast(s2_value + 1), @intCast(last_s2.*)),
+        var end1 = len1;
+        var end2 = len2;
+        var remaining1 = len1;
+        var remaining2 = len2;
+        while (remaining1 > 0 and remaining2 > 0) {
+            const dir = directions[(remaining1 - 1) * len2 + remaining2 - 1];
+            if (dir == 3) {
+                if (remaining1 != end1 or remaining2 != end2) {
+                    try out.append(allocator, diff.SequenceDiff.init(
+                        OffsetRange.init(remaining1, end1),
+                        OffsetRange.init(remaining2, end2),
                     ));
                 }
-                last_s1.* = s1_value;
-                last_s2.* = s2_value;
-            }
-        }.report;
-
-        var current_s1: isize = @as(isize, @intCast(len1)) - 1;
-        var current_s2: isize = @as(isize, @intCast(len2)) - 1;
-        while (current_s1 >= 0 and current_s2 >= 0) {
-            const dir = directions[@as(usize, @intCast(current_s1)) * len2 + @as(usize, @intCast(current_s2))];
-            if (dir == 3) {
-                try reportDecreasingAligningPositions(allocator, out, current_s1, current_s2, &last_aligning_pos_s1, &last_aligning_pos_s2);
-                current_s1 -= 1;
-                current_s2 -= 1;
+                remaining1 -= 1;
+                remaining2 -= 1;
+                end1 = remaining1;
+                end2 = remaining2;
             } else if (dir == 1) {
-                current_s1 -= 1;
+                remaining1 -= 1;
             } else {
-                current_s2 -= 1;
+                remaining2 -= 1;
             }
         }
-        try reportDecreasingAligningPositions(allocator, out, -1, -1, &last_aligning_pos_s1, &last_aligning_pos_s2);
+        if (end1 != 0 or end2 != 0) {
+            try out.append(allocator, diff.SequenceDiff.init(OffsetRange.ofLength(end1), OffsetRange.ofLength(end2)));
+        }
 
         std.mem.reverse(diff.SequenceDiff, out.items);
         return false;
