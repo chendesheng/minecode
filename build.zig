@@ -898,35 +898,6 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const view_test_step = b.step("test-view", "Run editor view-part tests");
     view_test_step.dependOn(&run_view_tests.step);
 
-    // Focused runner for the in-process worker subsystems. The full suite runs
-    // these too; this keeps worker transport/ownership regressions quick to
-    // reproduce locally.
-    const worker_tests = b.addTest(.{
-        .name = "worker_tests",
-        .root_module = tests.root_module,
-        .filters = &.{
-            "threaded textmate tokenizer",
-            "jsonLanguageClient",
-            "editorWorkerService:",
-            "quickDiff",
-            "FileSearchWorker:",
-            "TextSearchWorker:",
-            "message_channel",
-        },
-    });
-    const run_worker_tests = b.addRunArtifact(worker_tests);
-    const worker_test_step = b.step("test-workers", "Run in-process worker subsystem tests");
-    worker_test_step.dependOn(&run_worker_tests.step);
-
-    const search_tests = b.addTest(.{
-        .name = "search_tests",
-        .root_module = tests.root_module,
-        .filters = &.{ "FileSearch:", "TextSearch:", "QuickAccessService" },
-    });
-    const run_search_tests = b.addRunArtifact(search_tests);
-    const search_test_step = b.step("test-search", "Run file/text search tests");
-    search_test_step.dependOn(&run_search_tests.step);
-
     // Focused runner for the native Vim and editor-history suites. The full
     // suite occasionally blocks in unrelated long-running search tests.
     const vim_tests = b.addTest(.{
