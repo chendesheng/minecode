@@ -234,6 +234,38 @@ fn parseArgs(allocator: std.mem.Allocator, args: std.process.Args, paths: *Array
     return parsed;
 }
 
+/// A terminal launch always has a working directory, so a command line with no
+/// paths opens it as the workspace folder. Upstream `code` shows an empty
+/// window instead; `--preview` already requires a file, and `--session`
+/// restores its own editor group and keeps the empty-workspace fallback for a
+/// session file that does not exist yet.
+fn appendDefaultPath(allocator: std.mem.Allocator, paths: *ArrayList([]const u8), session_path: ?[]const u8) !void {
+    if (paths.items.len != 0 or session_path != null) return;
+    const default_path = try allocator.dupe(u8, ".");
+    errdefer allocator.free(default_path);
+    try paths.append(default_path);
+}
+
+/// Splits the command-line paths into workspace folders (existing directories)
+/// and files. A path that does not exist stays a file so opening it reports
+/// the missing-file error instead of silently becoming a folder.
+fn classifyPaths(allocator: std.mem.Allocator, io: Io, cwd_path: []const u8, paths: []const []const u8, folders: *ArrayList([]u8), files: *ArrayList([]const u8)) !void {
+    const cwd = Io.Dir.cwd();
+    for (paths) |path| {
+        const stat = cwd.statFile(io, path, .{}) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        };
+        if (stat) |info| {
+            if (info.kind == .directory) {
+                try folders.append(try std.fs.path.resolveAlloc(allocator, &.{ cwd_path, path }));
+                continue;
+            }
+        }
+        try files.append(path);
+    }
+}
+
 /// Terminals that implement Unicode placeholders but predate the kitty 0.50
 /// feature query, so `ui.image.probe` cannot confirm them from its reply.
 /// Ghostty and Rex share the libghostty terminal engine; kitty before 0.50 is
@@ -266,6 +298,56 @@ test "app: Ghostty and Rex environments enable Unicode placeholders" {
 
     try environ.put("TERM", "xterm-rex");
     try std.testing.expect(terminalPlaceholderHint(&environ));
+}
+
+test "app: a path-less command line opens the current directory" {
+    var paths = ArrayList([]const u8).init(std.testing.allocator);
+    defer {
+        for (paths.items) |path| std.testing.allocator.free(path);
+        paths.deinit();
+    }
+
+    try appendDefaultPath(std.testing.allocator, &paths, null);
+    try std.testing.expectEqual(@as(usize, 1), paths.items.len);
+    try std.testing.expectEqualStrings(".", paths.items[0]);
+
+    // An explicit path is never replaced.
+    try appendDefaultPath(std.testing.allocator, &paths, null);
+    try std.testing.expectEqual(@as(usize, 1), paths.items.len);
+
+    // `--session` supplies its own editor group even without a path.
+    var session_paths = ArrayList([]const u8).init(std.testing.allocator);
+    defer session_paths.deinit();
+    try appendDefaultPath(std.testing.allocator, &session_paths, "session.json");
+    try std.testing.expectEqual(@as(usize, 0), session_paths.items.len);
+}
+
+test "app: a path-less command line resolves the current directory as a folder" {
+    const io = std.testing.io;
+    var cwd_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const cwd_len = Io.Dir.cwd().realPath(io, &cwd_buffer) catch 0;
+    const cwd_path = cwd_buffer[0..cwd_len];
+    try std.testing.expect(cwd_len != 0);
+
+    var paths = ArrayList([]const u8).init(std.testing.allocator);
+    defer {
+        for (paths.items) |path| std.testing.allocator.free(path);
+        paths.deinit();
+    }
+    try appendDefaultPath(std.testing.allocator, &paths, null);
+
+    var folders = ArrayList([]u8).init(std.testing.allocator);
+    defer {
+        for (folders.items) |folder| std.testing.allocator.free(folder);
+        folders.deinit();
+    }
+    var files = ArrayList([]const u8).init(std.testing.allocator);
+    defer files.deinit();
+
+    try classifyPaths(std.testing.allocator, io, cwd_path, paths.items, &folders, &files);
+    try std.testing.expectEqual(@as(usize, 1), folders.items.len);
+    try std.testing.expectEqual(@as(usize, 0), files.items.len);
+    try std.testing.expect(std.fs.path.isAbsolute(folders.items[0]));
 }
 
 const ProbeHost = struct {
@@ -327,6 +409,8 @@ pub fn main(init: std.process.Init) !void {
         allocator.free(args.enabled_proposed_api.allocatedSlice());
     }
 
+    try appendDefaultPath(allocator, &paths, args.session);
+
     // Profile discovery resolves the TUI user-data dir with upstream's
     // `MINECODE_PORTABLE`/`VSCODE_APPDATA`/`--user-data-dir` precedence and the
     // extensions path with `--extensions-dir`/`MINECODE_EXTENSIONS`/
@@ -378,24 +462,7 @@ pub fn main(init: std.process.Init) !void {
     const cwd_len = cwd.realPath(io, &cwd_buffer) catch 0;
     const cwd_path = cwd_buffer[0..cwd_len];
 
-    for (paths.items) |path| {
-        const stat = cwd.statFile(io, path, .{}) catch |err| switch (err) {
-            error.FileNotFound => null,
-            else => return err,
-        };
-        if (stat) |info| {
-            if (info.kind == .directory) {
-                try folders.append(try std.fs.path.resolveAlloc(allocator, &.{ cwd_path, path }));
-                continue;
-            }
-        }
-        try files.append(path);
-    }
-
-    if (args.session == null and folders.items.len == 0 and files.items.len == 0) {
-        report(log_service, "no files or folders to open", .{});
-        return;
-    }
+    try classifyPaths(allocator, io, cwd_path, paths.items, &folders, &files);
 
     // Extension inventory: installed built-ins plus the effective VS Code
     // extensions directory. The scanner owns the manifests; the enablement

@@ -31,16 +31,21 @@ Git, Emmet, tasks and Copilot need the optional Node host described below.
 ## Command line
 
 ```text
+minecode                              # open the current directory
 minecode [<folder>] [<file>...]
 minecode --session <file> [<folder>] [<file>...]
 minecode --preview <file>
 minecode [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <dir>] [<file>...]
 ```
 
-A directory argument opens a workspace folder; files open as tabs. Passing
-only files opens an empty workspace, matching upstream VS Code. `--session`
-restores the saved tab/group session and writes it back on exit; `--preview`
-opens a single file read-only.
+A directory argument opens a workspace folder; files open as tabs. With no
+path argument the current directory becomes the workspace folder, so a bare
+`minecode` starts in the directory it was launched from; upstream VS Code
+shows an empty window instead. Passing only files opens an empty workspace,
+matching upstream VS Code. `--session` restores the saved tab/group session
+and writes it back on exit; a missing session file falls back to the given
+paths, so `--session` still needs a restorable file or a path of its own and
+does not add the current directory. `--preview` opens a single file read-only.
 
 The TUI user-data directory is selected in upstream order: `MINECODE_PORTABLE`
 (`<portable>/user-data`), `VSCODE_APPDATA` (`<appdata>/minecode`),

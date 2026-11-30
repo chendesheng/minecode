@@ -2637,8 +2637,8 @@ hidden containers retain the saved last-active ID without mounting their view.
 PanelTitle navigation actions occupy trailing title cells; their visibility and
 Maximize/Restore state are resolved from the live menu/context-key events. Each file
 is replaced atomically on shutdown. An explicit session path identifies an
-empty window across launches. A window without a folder or session path has
-only profile-level sizing. Restoring a terminal panel opens the pane without
+empty window across launches. A `--session` window without a folder argument
+has only profile-level sizing. Restoring a terminal panel opens the pane without
 restarting processes from the previous session.
 
 Workbench focus changes are delivered from the active editor/group, quick-input

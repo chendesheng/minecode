@@ -1653,7 +1653,11 @@ in [terminal-ui.md](terminal-ui.md).
   `ExplorerModel` builds its roots from `getWorkspace().folders`, so opening a
   folder shows that folder as the Explorer root and starts with an empty
   editor group; files on the command line still open as tabs. Opening only
-  files uses an empty workspace, as upstream does.
+  files uses an empty workspace, as upstream does. A path-less command line
+  appends `.` and therefore opens the process working directory as the folder;
+  that is a terminal-launch default, not upstream `code` behavior (which shows
+  an empty window), and `--session` keeps its own restore fallback without
+  adding the directory.
 
 ### Window startup and shutdown
 
