@@ -33,7 +33,7 @@ test "FoldingRanges: findRange" {
     var regions = try FoldingRegions.fromFoldRanges(allocator, &ranges);
     defer regions.deinit();
 
-    const expected = [_]isize{ 0, 0, 1, 2, 3, 3, 2, 2, 4, 4, 2, 1, -1 };
+    const expected = [_]?usize{ 0, 0, 1, 2, 3, 3, 2, 2, 4, 4, 2, 1, null };
     for (expected, 0..) |value, index| {
         try std.testing.expectEqual(value, try regions.findRange(index + 1));
     }

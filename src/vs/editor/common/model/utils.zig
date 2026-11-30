@@ -1,10 +1,8 @@
 // Port of `src/vs/editor/common/model/utils.ts`.
 const std = @import("std");
 
-/// Returns:
-///  - -1 => the line consists of whitespace
-///  - otherwise => the indent level is returned value
-pub fn computeIndentLevel(line: []const u8, tabSize: usize) isize {
+/// Whitespace-only lines have no indentation level.
+pub fn computeIndentLevel(line: []const u8, tabSize: usize) ?usize {
     var indent: usize = 0;
     var i: usize = 0;
     const len = line.len;
@@ -22,19 +20,19 @@ pub fn computeIndentLevel(line: []const u8, tabSize: usize) isize {
     }
 
     if (i == len) {
-        return -1; // line only consists of whitespace
+        return null;
     }
 
-    return @intCast(indent);
+    return indent;
 }
 
 test "modelUtils: computeIndentLevel" {
-    try std.testing.expectEqual(@as(isize, 0), computeIndentLevel("abc", 4));
-    try std.testing.expectEqual(@as(isize, 2), computeIndentLevel("  abc", 4));
-    try std.testing.expectEqual(@as(isize, 4), computeIndentLevel("\tabc", 4));
-    try std.testing.expectEqual(@as(isize, 8), computeIndentLevel("\t\tabc", 4));
-    try std.testing.expectEqual(@as(isize, 4), computeIndentLevel("  \tabc", 4));
-    try std.testing.expectEqual(@as(isize, 6), computeIndentLevel("\t  abc", 4));
-    try std.testing.expectEqual(@as(isize, -1), computeIndentLevel("", 4));
-    try std.testing.expectEqual(@as(isize, -1), computeIndentLevel(" \t ", 4));
+    try std.testing.expectEqual(@as(?usize, 0), computeIndentLevel("abc", 4));
+    try std.testing.expectEqual(@as(?usize, 2), computeIndentLevel("  abc", 4));
+    try std.testing.expectEqual(@as(?usize, 4), computeIndentLevel("\tabc", 4));
+    try std.testing.expectEqual(@as(?usize, 8), computeIndentLevel("\t\tabc", 4));
+    try std.testing.expectEqual(@as(?usize, 4), computeIndentLevel("  \tabc", 4));
+    try std.testing.expectEqual(@as(?usize, 6), computeIndentLevel("\t  abc", 4));
+    try std.testing.expectEqual(null, computeIndentLevel("", 4));
+    try std.testing.expectEqual(null, computeIndentLevel(" \t ", 4));
 }

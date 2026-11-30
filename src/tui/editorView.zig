@@ -2170,7 +2170,7 @@ pub const View = struct {
                     if (guide.visibleColumn < 0) continue;
                     const column: usize = @intCast(guide.visibleColumn - 1);
                     if (column >= text_width) continue;
-                    if (indent_width >= 0 and column >= @as(usize, @intCast(indent_width))) continue;
+                    if (indent_width) |width| if (column >= width) continue;
                     const level = guideLevel(guide.className);
                     const active = std.mem.indexOf(u8, guide.className, "indent-active") != null;
                     const guide_color = if (std.mem.startsWith(u8, guide.className, "core-guide-indent"))

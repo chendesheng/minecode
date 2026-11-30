@@ -97,21 +97,16 @@ fn leadingWhitespaceDup(allocator: Allocator, text: []const u8) ![]u8 {
     return allocator.dupe(u8, strings.getLeadingWhitespace(text));
 }
 
-/// Get the nearest preceding line which doesn't match the unindent pattern or
-/// contains only whitespace.
-/// Result:
-///   -1: ran into the boundary of embedded languages
-///    0: every line above is invalid
-///  else: nearest preceding line of the same language
+/// Finds the preceding line to use for indentation within the current language.
 fn getPrecedingValidLine(
     allocator: Allocator,
     model: IVirtualModel,
     line_number: usize,
     processed_indent_rules_support: *ProcessedIndentRulesSupport,
-) !isize {
+) !?usize {
     const language_id = model.getLanguageIdAtPosition(line_number, 0);
     if (line_number > 1) {
-        var result_line_number: isize = -1;
+        var result_line_number: ?usize = null;
         var last_line_number = line_number - 1;
         while (last_line_number > 0) : (last_line_number -= 1) {
             if (!std.mem.eql(u8, model.getLanguageIdAtPosition(last_line_number, 0), language_id)) {
@@ -120,15 +115,15 @@ fn getPrecedingValidLine(
             const text = try model.getLineContent(allocator, last_line_number);
             defer allocator.free(text);
             if (try processed_indent_rules_support.shouldIgnore(last_line_number, null) or isNonEmptyWhitespace(text) or text.len == 0) {
-                result_line_number = @intCast(last_line_number);
+                result_line_number = last_line_number;
                 continue;
             }
 
-            return @intCast(last_line_number);
+            return last_line_number;
         }
     }
 
-    return -1;
+    return null;
 }
 
 /// Get inherited indentation from above lines.
@@ -179,13 +174,7 @@ pub fn getInheritIndentForLine(
         }
     }
 
-    const preceding_un_ignored_line = try getPrecedingValidLine(allocator, model, line_number, &processed_indent_rules_support);
-    if (preceding_un_ignored_line < 0) {
-        return null;
-    } else if (preceding_un_ignored_line < 1) {
-        return IndentResult{ .indentation = try allocator.dupe(u8, ""), .action = null, .line = null };
-    }
-    const preceding_line: usize = @intCast(preceding_un_ignored_line);
+    const preceding_line = (try getPrecedingValidLine(allocator, model, line_number, &processed_indent_rules_support)) orelse return null;
 
     if (try processed_indent_rules_support.shouldIncrease(preceding_line, null) or
         try processed_indent_rules_support.shouldIndentNextLine(preceding_line, null))

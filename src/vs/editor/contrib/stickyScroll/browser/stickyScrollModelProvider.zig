@@ -266,10 +266,10 @@ fn stickyModelFromFoldingRegions(
             .parent = null,
         };
 
-        if (parent_index >= 0) {
-            const parent = ordered[@intCast(parent_index)];
+        if (parent_index) |parent_slot| {
+            const parent = ordered[parent_slot];
             child.parent = parent;
-            try child_lists[@intCast(parent_index)].append(child);
+            try child_lists[parent_slot].append(child);
         } else {
             try root_children.append(child);
         }

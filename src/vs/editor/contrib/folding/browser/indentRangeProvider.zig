@@ -97,11 +97,9 @@ pub const RangesCollector = struct {
             const start = self.start_indexes.items[i];
             const line = try model.getLineContent(start);
             defer line.deinit();
-            const indent = computeIndentLevel(line.items, model.getOptions().tabSize);
-            if (indent < 0) continue;
-            const indent_usize: usize = @intCast(indent);
-            if (indent_usize < max_indent or (indent_usize == max_indent and entries < limit)) {
-                if (indent_usize == max_indent) entries += 1;
+            const indent = computeIndentLevel(line.items, model.getOptions().tabSize) orelse continue;
+            if (indent < max_indent or (indent == max_indent and entries < limit)) {
+                if (indent == max_indent) entries += 1;
                 if (k < limit) {
                     starts[k] = @intCast(start);
                     ends[k] = @intCast(self.end_indexes.items[i]);
@@ -114,7 +112,7 @@ pub const RangesCollector = struct {
 };
 
 const PreviousRegion = struct {
-    indent: isize,
+    indent: ?usize,
     endAbove: usize,
     line: usize,
 };
@@ -126,19 +124,18 @@ pub fn computeRanges(allocator: Allocator, model: *TextModel, off_side: bool, ma
 
     var previous = ArrayList(PreviousRegion).init(allocator);
     defer previous.deinit();
-    try previous.append(.{ .indent = -1, .endAbove = model.getLineCount() + 1, .line = model.getLineCount() + 1 });
+    try previous.append(.{ .indent = null, .endAbove = model.getLineCount() + 1, .line = model.getLineCount() + 1 });
 
     var line_number = model.getLineCount();
     while (line_number > 0) : (line_number -= 1) {
         const line_content = try model.getLineContent(line_number);
         defer line_content.deinit();
-        const indent = computeIndentLevel(line_content.items, tab_size);
         var top = previous.items[previous.items.len - 1];
-        if (indent == -1) {
+        const indent = computeIndentLevel(line_content.items, tab_size) orelse {
             if (off_side) top.endAbove = line_number;
             previous.items[previous.items.len - 1] = top;
             continue;
-        }
+        };
 
         var is_start_match = false;
         var is_end_match = false;
@@ -158,11 +155,11 @@ pub fn computeRanges(allocator: Allocator, model: *TextModel, off_side: bool, ma
         if (is_start_match or is_end_match) {
             if (is_start_match) {
                 var i = previous.items.len - 1;
-                while (i > 0 and previous.items[i].indent != -2) i -= 1;
+                while (i > 0 and previous.items[i].indent != null) i -= 1;
                 if (i > 0) {
                     previous.shrinkRetainingCapacity(i + 1);
                     top = previous.items[i];
-                    try collector.insertFirst(line_number, top.line, @intCast(@max(indent, 0)));
+                    try collector.insertFirst(line_number, top.line, indent);
                     top.line = line_number;
                     top.indent = indent;
                     top.endAbove = line_number;
@@ -170,20 +167,20 @@ pub fn computeRanges(allocator: Allocator, model: *TextModel, off_side: bool, ma
                     continue;
                 }
             } else {
-                try previous.append(.{ .indent = -2, .endAbove = line_number, .line = line_number });
+                try previous.append(.{ .indent = null, .endAbove = line_number, .line = line_number });
                 continue;
             }
         }
 
-        if (top.indent > indent) {
+        if (top.indent != null and top.indent.? > indent) {
             while (true) {
                 _ = previous.pop();
                 top = previous.items[previous.items.len - 1];
-                if (top.indent <= indent) break;
+                if (top.indent == null or top.indent.? <= indent) break;
             }
             const end_line_number = top.endAbove - 1;
             if (end_line_number - line_number >= 1) {
-                try collector.insertFirst(line_number, end_line_number, @intCast(@max(indent, 0)));
+                try collector.insertFirst(line_number, end_line_number, indent);
             }
         }
         if (top.indent == indent) {

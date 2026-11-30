@@ -220,39 +220,34 @@ pub const FoldingRegions = struct {
         }
     }
 
-    pub fn getParentIndex(self: *FoldingRegions, index: usize) !isize {
+    pub fn getParentIndex(self: *FoldingRegions, index: usize) !?usize {
         try self.ensureParentIndices();
         const parent = ((self.start_indexes[index] & MASK_INDENT) >> 24) + ((self.end_indexes[index] & MASK_INDENT) >> 16);
-        if (parent == MAX_FOLDING_REGIONS) return -1;
-        return @intCast(parent);
+        if (parent == MAX_FOLDING_REGIONS) return null;
+        return parent;
     }
 
     pub fn contains(self: *const FoldingRegions, index: usize, line: usize) bool {
         return self.getStartLineNumber(index) <= line and self.getEndLineNumber(index) >= line;
     }
 
-    fn findIndex(self: *const FoldingRegions, line: usize) isize {
+    fn findIndex(self: *const FoldingRegions, line: usize) ?usize {
         var low: usize = 0;
         var high: usize = self.start_indexes.len;
-        if (high == 0) return -1;
         while (low < high) {
-            const mid = (low + high) / 2;
+            const mid = low + (high - low) / 2;
             if (line < self.getStartLineNumber(mid)) high = mid else low = mid + 1;
         }
-        return @as(isize, @intCast(low)) - 1;
+        return if (low == 0) null else low - 1;
     }
 
-    pub fn findRange(self: *FoldingRegions, line: usize) !isize {
+    pub fn findRange(self: *FoldingRegions, line: usize) !?usize {
         var index = self.findIndex(line);
-        if (index >= 0) {
-            if (self.getEndLineNumber(@intCast(index)) >= line) return index;
-            index = try self.getParentIndex(@intCast(index));
-            while (index != -1) {
-                if (self.contains(@intCast(index), line)) return index;
-                index = try self.getParentIndex(@intCast(index));
-            }
+        while (index) |i| {
+            if (self.contains(i, line)) return i;
+            index = try self.getParentIndex(i);
         }
-        return -1;
+        return null;
     }
 
     pub fn toFoldRange(self: *const FoldingRegions, index: usize) FoldRange {

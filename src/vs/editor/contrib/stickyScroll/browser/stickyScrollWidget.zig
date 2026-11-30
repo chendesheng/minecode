@@ -657,9 +657,7 @@ pub const StickyScrollWidget = struct {
         if (controls == .never) return null;
         const folding = self.folding_model orelse return null;
         const regions = if (folding.regions) |*value| value else return null;
-        const index = regions.findRange(model_line) catch -1;
-        if (index < 0) return null;
-        const region_index: usize = @intCast(index);
+        const region_index = (regions.findRange(model_line) catch null) orelse return null;
         if (regions.getStartLineNumber(region_index) != model_line) return null;
         const collapsed = regions.isCollapsed(region_index);
         // Upstream `mouseover` hides expanded controls until the pointer is on

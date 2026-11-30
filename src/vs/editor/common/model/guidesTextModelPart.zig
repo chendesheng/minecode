@@ -41,8 +41,8 @@ pub const GuidesTextModelPart = struct {
         try self.part.assertNotDisposed();
     }
 
-    fn computeIndentLevelForLineIndex(self: *GuidesTextModelPart, line_index: usize) !isize {
-        var content = try self.model.getLineContent(line_index + 1);
+    fn lineIndent(self: *GuidesTextModelPart, line_number: usize) !?usize {
+        var content = try self.model.getLineContent(line_number);
         defer content.deinit();
         return computeIndentLevel(content.items, self.model.getOptions().tabSize);
     }
@@ -53,97 +53,26 @@ pub const GuidesTextModelPart = struct {
         return folding.offSide orelse false;
     }
 
-    /// Upstream `_resolveUpIndents` closure. Cached content-line lookups are
-    /// shared through the pointer arguments.
-    fn resolveUpIndents(
-        self: *GuidesTextModelPart,
-        line_number: usize,
-        line_count: usize,
-        above_content_line_index: *isize,
-        above_content_line_indent: *isize,
-        below_content_line_index: *isize,
-        below_content_line_indent: *isize,
-    ) !void {
-        if (above_content_line_index.* != -1 and
-            (above_content_line_index.* == -2 or
-                above_content_line_index.* > @as(isize, @intCast(line_number)) - 1))
-        {
-            above_content_line_index.* = -1;
-            above_content_line_indent.* = -1;
+    // Every blank line in a contiguous run shares its surrounding content lines.
+    const BlankRun = struct { first: usize, last: usize, level: usize };
 
-            // must find previous line with content
-            var line_index: isize = @as(isize, @intCast(line_number)) - 2;
-            while (line_index >= 0) : (line_index -= 1) {
-                const indent = try self.computeIndentLevelForLineIndex(@intCast(line_index));
-                if (indent >= 0) {
-                    above_content_line_index.* = line_index;
-                    above_content_line_indent.* = indent;
-                    break;
-                }
-            }
+    fn guideLevel(self: *GuidesTextModelPart, line: usize, line_count: usize, indent_size: usize, off_side: bool, cached: *?BlankRun) !usize {
+        if (cached.*) |run| {
+            if (run.first <= line and line <= run.last) return run.level;
         }
+        if (try self.lineIndent(line)) |indent| return ceilDiv(indent, indent_size);
 
-        if (below_content_line_index.* == -2) {
-            below_content_line_index.* = -1;
-            below_content_line_indent.* = -1;
-
-            // must find next line with content
-            var line_index = line_number;
-            while (line_index < line_count) : (line_index += 1) {
-                const indent = try self.computeIndentLevelForLineIndex(line_index);
-                if (indent >= 0) {
-                    below_content_line_index.* = @intCast(line_index);
-                    below_content_line_indent.* = indent;
-                    break;
-                }
-            }
-        }
-    }
-
-    /// Upstream `_resolveDownIndents` closure.
-    fn resolveDownIndents(
-        self: *GuidesTextModelPart,
-        line_number: usize,
-        line_count: usize,
-        above_content_line_index: *isize,
-        above_content_line_indent: *isize,
-        below_content_line_index: *isize,
-        below_content_line_indent: *isize,
-    ) !void {
-        if (above_content_line_index.* == -2) {
-            above_content_line_index.* = -1;
-            above_content_line_indent.* = -1;
-
-            // must find previous line with content
-            var line_index: isize = @as(isize, @intCast(line_number)) - 2;
-            while (line_index >= 0) : (line_index -= 1) {
-                const indent = try self.computeIndentLevelForLineIndex(@intCast(line_index));
-                if (indent >= 0) {
-                    above_content_line_index.* = line_index;
-                    above_content_line_indent.* = indent;
-                    break;
-                }
-            }
-        }
-
-        if (below_content_line_index.* != -1 and
-            (below_content_line_index.* == -2 or
-                below_content_line_index.* < @as(isize, @intCast(line_number)) - 1))
-        {
-            below_content_line_index.* = -1;
-            below_content_line_indent.* = -1;
-
-            // must find next line with content
-            var line_index = line_number;
-            while (line_index < line_count) : (line_index += 1) {
-                const indent = try self.computeIndentLevelForLineIndex(line_index);
-                if (indent >= 0) {
-                    below_content_line_index.* = @intCast(line_index);
-                    below_content_line_indent.* = indent;
-                    break;
-                }
-            }
-        }
+        var first = line;
+        const above = while (first > 1) : (first -= 1) {
+            if (try self.lineIndent(first - 1)) |indent| break indent;
+        } else null;
+        var last = line;
+        const below = while (last < line_count) : (last += 1) {
+            if (try self.lineIndent(last + 1)) |indent| break indent;
+        } else null;
+        const level = getIndentLevelForWhitespaceLine(off_side, above, below, indent_size);
+        cached.* = .{ .first = first, .last = last, .level = level };
+        return level;
     }
 
     pub fn getActiveIndentGuide(
@@ -162,129 +91,46 @@ pub const GuidesTextModelPart = struct {
         const options = self.model.getOptions();
         const off_side = self.isOffSide();
 
-        var up_above_content_line_index: isize = -2;
-        var up_above_content_line_indent: isize = -1;
-        var up_below_content_line_index: isize = -2;
-        var up_below_content_line_indent: isize = -1;
-
-        var down_above_content_line_index: isize = -2;
-        var down_above_content_line_indent: isize = -1;
-        var down_below_content_line_index: isize = -2;
-        var down_below_content_line_indent: isize = -1;
-
-        var start_line_number: usize = 0;
+        var up_cache: ?BlankRun = null;
+        var down_cache: ?BlankRun = null;
+        const initial_indent = try self.guideLevel(line_number, line_count, options.indentSize, off_side, &up_cache);
+        down_cache = up_cache;
+        var indent = initial_indent;
+        var start_line_number = line_number;
+        var end_line_number = line_number;
         var go_up = true;
-        var end_line_number: usize = 0;
         var go_down = true;
-        var indent: isize = 0;
-        var initial_indent: isize = 0;
 
-        var distance: usize = 0;
-        while (go_up or go_down) : (distance += 1) {
-            const up_line_number = @as(isize, @intCast(line_number)) - @as(isize, @intCast(distance));
-            const down_line_number = @as(isize, @intCast(line_number)) + @as(isize, @intCast(distance));
-
-            if (distance > 1 and
-                (up_line_number < 1 or up_line_number < @as(isize, @intCast(min_line_number))))
-            {
-                go_up = false;
-            }
-            if (distance > 1 and
-                (down_line_number > @as(isize, @intCast(line_count)) or
-                    down_line_number > @as(isize, @intCast(max_line_number))))
-            {
-                go_down = false;
-            }
-            if (distance > 50000) {
-                // stop processing
-                go_up = false;
-                go_down = false;
-            }
-
-            var up_line_indent_level: isize = -1;
-            if (go_up and up_line_number >= 1) {
-                // compute indent level going up
-                const current_indent = try self.computeIndentLevelForLineIndex(@intCast(up_line_number - 1));
-                if (current_indent >= 0) {
-                    // This line has content (besides whitespace)
-                    // Use the line's indent
-                    up_below_content_line_index = up_line_number - 1;
-                    up_below_content_line_indent = current_indent;
-                    up_line_indent_level = ceilDivSigned(current_indent, options.indentSize);
-                } else {
-                    try self.resolveUpIndents(
-                        @intCast(up_line_number),
-                        line_count,
-                        &up_above_content_line_index,
-                        &up_above_content_line_indent,
-                        &up_below_content_line_index,
-                        &up_below_content_line_indent,
-                    );
-                    up_line_indent_level = @intCast(getIndentLevelForWhitespaceLine(
-                        off_side,
-                        up_above_content_line_indent,
-                        up_below_content_line_indent,
-                        options.indentSize,
-                    ));
-                }
-            }
-
-            var down_line_indent_level: isize = -1;
-            if (go_down and down_line_number <= @as(isize, @intCast(line_count))) {
-                // compute indent level going down
-                const current_indent = try self.computeIndentLevelForLineIndex(@intCast(down_line_number - 1));
-                if (current_indent >= 0) {
-                    // This line has content (besides whitespace)
-                    // Use the line's indent
-                    down_above_content_line_index = down_line_number - 1;
-                    down_above_content_line_indent = current_indent;
-                    down_line_indent_level = ceilDivSigned(current_indent, options.indentSize);
-                } else {
-                    try self.resolveDownIndents(
-                        @intCast(down_line_number),
-                        line_count,
-                        &down_above_content_line_index,
-                        &down_above_content_line_indent,
-                        &down_below_content_line_index,
-                        &down_below_content_line_indent,
-                    );
-                    down_line_indent_level = @intCast(getIndentLevelForWhitespaceLine(
-                        off_side,
-                        down_above_content_line_indent,
-                        down_below_content_line_indent,
-                        options.indentSize,
-                    ));
-                }
-            }
-
-            if (distance == 0) {
-                initial_indent = up_line_indent_level;
-                continue;
-            }
+        var distance: usize = 1;
+        while ((go_up or go_down) and distance <= 50000) : (distance += 1) {
+            const up_line_number = line_number -| distance;
+            const up_level: ?usize = if (go_up and up_line_number >= 1 and (distance == 1 or up_line_number >= min_line_number))
+                try self.guideLevel(up_line_number, line_count, options.indentSize, off_side, &up_cache)
+            else
+                null;
+            const down_line_number = line_number +| distance;
+            const down_level: ?usize = if (go_down and distance <= line_count - line_number and (distance == 1 or down_line_number <= max_line_number))
+                try self.guideLevel(down_line_number, line_count, options.indentSize, off_side, &down_cache)
+            else
+                null;
 
             if (distance == 1) {
-                if (down_line_number <= @as(isize, @intCast(line_count)) and
-                    down_line_indent_level >= 0 and
-                    initial_indent + 1 == down_line_indent_level)
-                {
+                if (down_level != null and down_level.? > initial_indent and down_level.? - initial_indent == 1) {
                     // This is the beginning of a scope, we have special handling here, since we want the
                     // child scope indent to be active, not the parent scope
                     go_up = false;
-                    start_line_number = @intCast(down_line_number);
+                    start_line_number = down_line_number;
                     end_line_number = start_line_number;
-                    indent = down_line_indent_level;
+                    indent = down_level.?;
                     continue;
                 }
 
-                if (up_line_number >= 1 and
-                    up_line_indent_level >= 0 and
-                    up_line_indent_level - 1 == initial_indent)
-                {
+                if (up_level != null and up_level.? > initial_indent and up_level.? - initial_indent == 1) {
                     // This is the end of a scope, just like above
                     go_down = false;
-                    start_line_number = @intCast(up_line_number);
+                    start_line_number = up_line_number;
                     end_line_number = start_line_number;
-                    indent = up_line_indent_level;
+                    indent = up_level.?;
                     continue;
                 }
 
@@ -298,15 +144,15 @@ pub const GuidesTextModelPart = struct {
             }
 
             if (go_up) {
-                if (up_line_indent_level >= indent) {
-                    start_line_number = @intCast(up_line_number);
+                if (up_level != null and up_level.? >= indent) {
+                    start_line_number = up_line_number;
                 } else {
                     go_up = false;
                 }
             }
             if (go_down) {
-                if (down_line_indent_level >= indent) {
-                    end_line_number = @intCast(down_line_number);
+                if (down_level != null and down_level.? >= indent) {
+                    end_line_number = down_line_number;
                 } else {
                     go_down = false;
                 }
@@ -316,7 +162,7 @@ pub const GuidesTextModelPart = struct {
         return .{
             .startLineNumber = start_line_number,
             .endLineNumber = end_line_number,
-            .indent = @intCast(@max(indent, 0)),
+            .indent = indent,
         };
     }
 
@@ -348,67 +194,10 @@ pub const GuidesTextModelPart = struct {
         const result = try allocator.alloc(usize, end_line_number - start_line_number + 1);
         errdefer allocator.free(result);
 
-        var above_content_line_index: isize = -2;
-        var above_content_line_indent: isize = -1;
-
-        var below_content_line_index: isize = -2;
-        var below_content_line_indent: isize = -1;
-
-        var line_number = start_line_number;
-        while (line_number <= end_line_number) : (line_number += 1) {
-            const result_index = line_number - start_line_number;
-
-            const current_indent = try self.computeIndentLevelForLineIndex(line_number - 1);
-            if (current_indent >= 0) {
-                above_content_line_index = @intCast(line_number - 1);
-                above_content_line_indent = current_indent;
-                result[result_index] = @intCast(ceilDivSigned(current_indent, options.indentSize));
-                continue;
-            }
-
-            if (above_content_line_index == -2) {
-                above_content_line_index = -1;
-                above_content_line_indent = -1;
-
-                // must find previous line with content
-                var line_index: isize = @as(isize, @intCast(line_number)) - 2;
-                while (line_index >= 0) : (line_index -= 1) {
-                    const indent = try self.computeIndentLevelForLineIndex(@intCast(line_index));
-                    if (indent >= 0) {
-                        above_content_line_index = line_index;
-                        above_content_line_indent = indent;
-                        break;
-                    }
-                }
-            }
-
-            if (below_content_line_index != -1 and
-                (below_content_line_index == -2 or
-                    below_content_line_index < @as(isize, @intCast(line_number)) - 1))
-            {
-                below_content_line_index = -1;
-                below_content_line_indent = -1;
-
-                // must find next line with content
-                var line_index = line_number;
-                while (line_index < line_count) : (line_index += 1) {
-                    const indent = try self.computeIndentLevelForLineIndex(line_index);
-                    if (indent >= 0) {
-                        below_content_line_index = @intCast(line_index);
-                        below_content_line_indent = indent;
-                        break;
-                    }
-                }
-            }
-
-            result[result_index] = getIndentLevelForWhitespaceLine(
-                off_side,
-                above_content_line_indent,
-                below_content_line_indent,
-                options.indentSize,
-            );
+        var cached: ?BlankRun = null;
+        for (result, start_line_number..) |*level, line_number| {
+            level.* = try self.guideLevel(line_number, line_count, options.indentSize, off_side, &cached);
         }
-
         return result;
     }
 
@@ -600,16 +389,10 @@ pub const GuidesTextModelPart = struct {
             const min_visible_column: usize = @intCast(pair_info.minVisibleColumnIndentation + 1);
             const guide_visible_column = @min(@min(start_visible_column, end_visible_column), min_visible_column);
 
-            var render_horizontal_end_line_at_the_bottom = false;
-
-            const first_non_ws_index: isize = if (strings.firstNonWhitespaceIndex(closing_line_content.items)) |index|
-                @intCast(index)
+            const render_horizontal_end_line_at_the_bottom = if (strings.firstNonWhitespaceIndex(closing_line_content.items)) |index|
+                index + 1 < closing_bracket_range.startColumn
             else
-                -1;
-            const has_text_before_closing_bracket = first_non_ws_index < @as(isize, @intCast(closing_bracket_range.startColumn)) - 1;
-            if (has_text_before_closing_bracket) {
-                render_horizontal_end_line_at_the_bottom = true;
-            }
+                closing_bracket_range.startColumn > 0;
 
             const visible_guide_start_line_number = @max(start.lineNumber, start_line_number);
             const visible_guide_end_line_number = @min(end.lineNumber, end_line_number);
@@ -675,11 +458,6 @@ pub const GuidesTextModelPart = struct {
     }
 };
 
-fn ceilDivSigned(value: isize, divisor: usize) isize {
-    const d: isize = @intCast(divisor);
-    return @divTrunc(value, d) + @intFromBool(@rem(value, d) != 0);
-}
-
 /// Upstream `BracketPairGuidesClassNames`.
 pub const BracketPairGuidesClassNames = struct {
     pub const activeClassName = "indent-active";
@@ -740,16 +518,12 @@ fn ceilDiv(value: usize, divisor: usize) usize {
 /// Upstream `_getIndentLevelForWhitespaceLine`.
 pub fn getIndentLevelForWhitespaceLine(
     off_side: bool,
-    above_content_line_indent: isize,
-    below_content_line_indent: isize,
+    above_content_line_indent: ?usize,
+    below_content_line_indent: ?usize,
     indent_size: usize,
 ) usize {
-    if (above_content_line_indent == -1 or below_content_line_indent == -1) {
-        return 0;
-    }
-
-    const above: usize = @intCast(above_content_line_indent);
-    const below: usize = @intCast(below_content_line_indent);
+    const above = above_content_line_indent orelse return 0;
+    const below = below_content_line_indent orelse return 0;
     const size = @max(indent_size, 1);
 
     if (above < below) {
@@ -768,7 +542,7 @@ pub fn getIndentLevelForWhitespaceLine(
 }
 
 test "guidesTextModelPart: whitespace line guide levels" {
-    try std.testing.expectEqual(@as(usize, 0), getIndentLevelForWhitespaceLine(false, -1, 4, 4));
+    try std.testing.expectEqual(@as(usize, 0), getIndentLevelForWhitespaceLine(false, null, 4, 4));
     try std.testing.expectEqual(@as(usize, 2), getIndentLevelForWhitespaceLine(false, 4, 8, 4));
     try std.testing.expectEqual(@as(usize, 2), getIndentLevelForWhitespaceLine(false, 8, 8, 4));
     try std.testing.expectEqual(@as(usize, 2), getIndentLevelForWhitespaceLine(false, 8, 4, 4));

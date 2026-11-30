@@ -34,7 +34,7 @@ pub const FoldingRegion = struct {
     type: ?[]const u8,
     isCollapsed: bool,
     source: FoldSource,
-    parentIndex: isize,
+    parentIndex: ?usize,
 
     pub fn containsLine(self: FoldingRegion, line: usize) bool {
         return self.startLineNumber <= line and line <= self.endLineNumber;
@@ -94,9 +94,9 @@ pub const FoldingModel = struct {
                 // Drop the stale collapsed range instead of duplicating it;
                 // manual ranges are kept because no provider owns them.
                 if (source == .provider) {
-                    const provider_index = incoming.findRange(fold_range.startLineNumber) catch -1;
-                    if (provider_index < 0 or
-                        incoming.getStartLineNumber(@intCast(provider_index)) != fold_range.startLineNumber)
+                    const provider_index = incoming.findRange(fold_range.startLineNumber) catch null;
+                    if (provider_index == null or
+                        incoming.getStartLineNumber(provider_index.?) != fold_range.startLineNumber)
                     {
                         continue;
                     }
@@ -143,16 +143,15 @@ pub const FoldingModel = struct {
             .type = regions.getType(index),
             .isCollapsed = regions.isCollapsed(index),
             .source = regions.getSource(index),
-            .parentIndex = regions.getParentIndex(index) catch -1,
+            .parentIndex = regions.getParentIndex(index) catch null,
         };
     }
 
     /// Port of `FoldingModel.getRegionAtLine`.
     pub fn getRegionAtLine(self: *FoldingModel, line: usize) ?FoldingRegion {
         const regions = if (self.regions) |*r| r else return null;
-        const index = regions.findRange(line) catch return null;
-        if (index < 0) return null;
-        return self.getRegion(@intCast(index));
+        const index = (regions.findRange(line) catch null) orelse return null;
+        return self.getRegion(index);
     }
 
     /// Port of `FoldingModel.getAllRegionsAtLine`: the innermost region that
@@ -162,8 +161,8 @@ pub const FoldingModel = struct {
         var result = ArrayList(FoldingRegion).init(self.allocator);
         errdefer result.deinit();
         var index = try regions.findRange(line);
-        while (index >= 0) {
-            const region = self.getRegion(@intCast(index)) orelse break;
+        while (index) |i| {
+            const region = self.getRegion(i) orelse break;
             try result.append(region);
             index = region.parentIndex;
         }
@@ -187,10 +186,10 @@ pub const FoldingModel = struct {
             if (parent) |p| {
                 var level: usize = 1;
                 var current = region;
-                while (current.parentIndex != @as(isize, @intCast(p.regionIndex))) {
-                    if (current.parentIndex < 0) break;
+                while (current.parentIndex != p.regionIndex) {
+                    const parent_index = current.parentIndex orelse break;
                     level += 1;
-                    current = self.getRegion(@intCast(current.parentIndex)) orelse break;
+                    current = self.getRegion(parent_index) orelse break;
                 }
                 if (current.regionIndex != p.regionIndex) continue;
                 if (level > levels) continue;
@@ -307,14 +306,15 @@ pub const FoldingModel = struct {
         var remove_all = false;
         for (ranges) |range| {
             if (!range.isEmpty()) continue;
-            var index = regions.findRange(range.startLineNumber) catch -1;
-            while (index != -1 and regions.getSource(@intCast(index)) == .provider) {
-                index = regions.getParentIndex(@intCast(index)) catch -1;
+            var index = regions.findRange(range.startLineNumber) catch null;
+            while (index) |i| {
+                if (regions.getSource(i) != .provider) break;
+                index = regions.getParentIndex(i) catch null;
             }
-            if (index == -1) {
-                remove_all = true;
+            if (index) |i| {
+                try remove_indexes.put(i, {});
             } else {
-                try remove_indexes.put(@intCast(index), {});
+                remove_all = true;
             }
         }
         const intersects = struct {
