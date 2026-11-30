@@ -67,20 +67,37 @@ jobs:
       - name: Check workbench boundaries
         shell: pwsh
         run: |
-          zig build-exe scripts/check-workbench.zig -femit-bin=check-workbench-bin 2>&1 | Tee-Object -FilePath check-workbench.log
-          if ($LASTEXITCODE -ne 0) {
-            Get-Content -Path check-workbench.log -Tail 40 | ForEach-Object { "::error::$_" }
+          $log = @()
+          $out = & zig build-exe scripts/check-workbench.zig -femit-bin=check-workbench-bin 2>&1
+          $code = $LASTEXITCODE
+          $log += $out
+          $out | Write-Output
+          if ($code -ne 0) {
+            "### check-workbench build failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $log | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
             exit 1
           }
           $bin = if (Test-Path -LiteralPath "check-workbench-bin.exe") { "check-workbench-bin.exe" } else { "check-workbench-bin" }
-          & "./$bin" 2>&1 | Tee-Object -FilePath check-workbench.log -Append
-          if ($LASTEXITCODE -ne 0) {
-            Get-Content -Path check-workbench.log -Tail 40 | ForEach-Object { "::error::$_" }
+          $out = & "./$bin" 2>&1
+          $code = $LASTEXITCODE
+          $log += $out
+          $out | Write-Output
+          if ($code -ne 0) {
+            "### check-workbench failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $log | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
             exit 1
           }
       - name: Build
         shell: pwsh
-        run: zig build
+        run: |
+          $out = & zig build 2>&1
+          $code = $LASTEXITCODE
+          $out | Write-Output
+          if ($code -ne 0) {
+            "### Build failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            exit $code
+          }
       - name: Test optimized WorkerIo fibers on Apple Silicon
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
         working-directory: ui
@@ -139,10 +156,13 @@ jobs:
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
         shell: pwsh
         run: |
-          zig build test --summary all 2>&1 | Tee-Object -FilePath test.log
-          if ($LASTEXITCODE -ne 0) {
-            Get-Content -Path test.log -Tail 80 | ForEach-Object { "::error::$_" }
-            exit 1
+          $out = & zig build test --summary all 2>&1
+          $code = $LASTEXITCODE
+          $out | Write-Output
+          if ($code -ne 0) {
+            "### Test failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            exit $code
           }
       - name: Preserve extension-host logs on failure
         if: failure()
