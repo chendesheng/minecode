@@ -604,12 +604,13 @@ pub const FuzzyScorer = struct {
 
     fn fillInMaxWordMatchPos(self: *FuzzyScorer, pattern_len: usize, word_len: usize, pattern_start: usize, word_start: usize, pattern_low: []const u8, word_low: []const u8, max_pos: *[MAX_SCORER_LEN]usize) void {
         _ = self;
-        var pattern_pos: isize = @as(isize, @intCast(pattern_len)) - 1;
-        var word_pos: isize = @as(isize, @intCast(word_len)) - 1;
-        while (pattern_pos >= @as(isize, @intCast(pattern_start)) and word_pos >= @as(isize, @intCast(word_start))) : (word_pos -= 1) {
-            if (pattern_low[@intCast(pattern_pos)] == word_low[@intCast(word_pos)]) {
-                max_pos[@intCast(pattern_pos)] = @intCast(word_pos);
-                pattern_pos -= 1;
+        var pattern_end = pattern_len;
+        var word_end = word_len;
+        while (pattern_end > pattern_start and word_end > word_start) {
+            word_end -= 1;
+            if (pattern_low[pattern_end - 1] == word_low[word_end]) {
+                pattern_end -= 1;
+                max_pos[pattern_end] = word_end;
             }
         }
     }

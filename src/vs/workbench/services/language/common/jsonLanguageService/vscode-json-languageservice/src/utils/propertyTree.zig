@@ -33,18 +33,8 @@ pub const PropertyTree = struct {
 
     pub fn addChildProperty(self: *PropertyTree, arena: Allocator, child: *PropertyTree) !*PropertyTree {
         child.parent = self;
-        if (self.children_properties.items.len > 0) {
-            var insertion_index: usize = 0;
-            if (child.no_key_name) {
-                insertion_index = self.children_properties.items.len;
-            } else {
-                const idx = binarySearchOnPropertyArray(self.children_properties.items, child);
-                insertion_index = if (idx < 0) @intCast(-idx - 1) else @intCast(idx);
-            }
-            try self.children_properties.insert(arena, insertion_index, child);
-        } else {
-            try self.children_properties.append(arena, child);
-        }
+        const index = if (child.no_key_name) self.children_properties.items.len else propertyInsertionIndex(self.children_properties.items, child);
+        try self.children_properties.insert(arena, index, child);
         return child;
     }
 };
@@ -62,22 +52,21 @@ fn compareAsciiLower(a: []const u8, b: []const u8) i32 {
     return 0;
 }
 
-fn binarySearchOnPropertyArray(arr: []const *PropertyTree, target: *const PropertyTree) isize {
-    if (compareAsciiLower(target.property_name, arr[0].property_name) < 0) return 0;
-    if (compareAsciiLower(target.property_name, arr[arr.len - 1].property_name) > 0) return @intCast(arr.len);
-
-    var m: isize = 0;
-    var n: isize = @intCast(arr.len - 1);
-    while (m <= n) {
-        const k: usize = @intCast((m + n) >> 1);
-        const cmp = compareAsciiLower(target.property_name, arr[k].property_name);
+fn propertyInsertionIndex(arr: []const *PropertyTree, target: *const PropertyTree) usize {
+    if (arr.len == 0 or compareAsciiLower(target.property_name, arr[0].property_name) < 0) return 0;
+    if (compareAsciiLower(target.property_name, arr[arr.len - 1].property_name) > 0) return arr.len;
+    var low: usize = 0;
+    var high = arr.len;
+    while (low < high) {
+        const mid = low + (high - low - 1) / 2;
+        const cmp = compareAsciiLower(target.property_name, arr[mid].property_name);
         if (cmp > 0) {
-            m = @as(isize, @intCast(k)) + 1;
+            low = mid + 1;
         } else if (cmp < 0) {
-            n = @as(isize, @intCast(k)) - 1;
+            high = mid;
         } else {
-            return @intCast(k);
+            return mid;
         }
     }
-    return -m - 1;
+    return low;
 }

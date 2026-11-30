@@ -129,11 +129,11 @@ pub fn isValidBasename(name: []const u8) bool {
     return true;
 }
 
-/// Case-aware substring index; returns -1 when absent.
-pub fn indexOfPath(path: []const u8, name: []const u8, ignore_case: bool) isize {
-    if (name.len == 0 or name.len > path.len) return -1;
+/// Case-aware substring index, or null when absent.
+pub fn indexOfPath(path: []const u8, name: []const u8, ignore_case: bool) ?usize {
+    if (name.len == 0 or name.len > path.len) return null;
     var index: usize = 0;
-    while (index + name.len <= path.len) : (index += 1) {
+    while (index <= path.len - name.len) : (index += 1) {
         var matches = true;
         for (path[index .. index + name.len], name) |left, right| {
             const a = if (ignore_case) std.ascii.toLower(left) else left;
@@ -143,9 +143,9 @@ pub fn indexOfPath(path: []const u8, name: []const u8, ignore_case: bool) isize 
                 break;
             }
         }
-        if (matches) return @intCast(index);
+        if (matches) return index;
     }
-    return -1;
+    return null;
 }
 
 pub const LineAndColumn = struct {
@@ -198,9 +198,9 @@ test "extpath basename validation and path index" {
     try std.testing.expect(!isValidBasename(""));
     try std.testing.expect(isValidBasename("test.txt"));
     try std.testing.expect(!isValidBasename("/test.txt"));
-    try std.testing.expectEqual(@as(isize, -1), indexOfPath("/foo", "/bar", true));
-    try std.testing.expectEqual(@as(isize, 0), indexOfPath("/foo", "/FOO", true));
-    try std.testing.expectEqual(@as(isize, 10), indexOfPath("/some/long/path", "/PATH", true));
+    try std.testing.expectEqual(null, indexOfPath("/foo", "/bar", true));
+    try std.testing.expectEqual(@as(?usize, 0), indexOfPath("/foo", "/FOO", true));
+    try std.testing.expectEqual(@as(?usize, 10), indexOfPath("/some/long/path", "/PATH", true));
 }
 
 test "extpath parseLineAndColumnAware" {
