@@ -100,7 +100,7 @@ jobs:
           if ($code -ne 0) {
             "### Build failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
             $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $out | Select-Object -Last 30 | ForEach-Object { "::error::$_" }
+            $out | Select-String -Pattern 'FAIL|panic:|error:|expected|Segmentation' | Select-Object -First 40 | ForEach-Object { "::error::$_" }
             exit $code
           }
       - name: Test optimized WorkerIo fibers on Apple Silicon
