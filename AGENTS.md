@@ -411,6 +411,30 @@ by hand instead of copying the styling decisions into the widget:
   tokenization or decoration work.
 - Run `zig fmt` on changed Zig files.
 
+### Integer indices and counts
+
+- Prefer `usize` for indices, counts, lengths, offsets, and line or column
+  numbers whose domain is nonnegative. Preserve that type throughout the call
+  chain and avoid converting to `isize` just to perform arithmetic or comparisons.
+- Represent a missing index or position with `?usize` and `null`. Use unsigned
+  counts or exclusive bounds for traversal and cached prefixes. For binary
+  searches that distinguish a match from an insertion point, return an unsigned
+  index with an explicit match status.
+- Use `-|` when subtraction should clamp at zero, such as a viewport's remaining
+  height or a cursor moving toward its minimum. For lookups that require a
+  preceding element, check that the index is greater than zero before subtracting
+  one. Saturating subtraction would otherwise select the first element in place
+  of an absent predecessor. For reverse iteration, start at the exclusive end
+  and decrement only while the index is greater than the lower bound.
+- Retain signed types for genuinely negative values, including edit deltas,
+  movement directions, relative coordinates, diff diagonals, scores, and signed
+  interface contracts. Apply signed deltas to unsigned positions with bounded
+  arithmetic, reusing `offsetClamped` from `vs/base/common/numbers.zig` where
+  clamping is intended. Convert at interface boundaries when necessary.
+- When changing signed indices to unsigned, inspect every caller and preserve
+  the existing semantics, including missing values and empty ranges. Check zero,
+  first and last indices, out-of-range lookups, and reverse traversal with tests.
+
 ### Disk space
 
 - Build caches are disposable and can grow to many gigabytes. Check `df -h`
