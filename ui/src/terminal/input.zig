@@ -16,6 +16,7 @@ const std = @import("std");
 const event = @import("../dom/event.zig");
 
 pub const KeyEvent = event.KeyEvent;
+pub const KeyboardEvent = event.KeyboardEvent;
 pub const MouseEvent = event.MouseEvent;
 pub const Key = event.Key;
 pub const MouseButton = event.MouseButton;

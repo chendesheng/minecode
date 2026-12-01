@@ -1131,3 +1131,50 @@ test "event: focus traversal respects visibility override and display none subtr
     try std.testing.expect(doc.moveFocus(.backward));
     try std.testing.expectEqual(visible_override, doc.activeElement().?);
 }
+
+test "event: keyboard events are browser-shaped" {
+    const keyboardEventFor = ui.event.keyboardEventFor;
+
+    const lower_j = keyboardEventFor(.{ .text = "j" }, .{});
+    try std.testing.expectEqualStrings("j", lower_j.key);
+    try std.testing.expectEqualStrings("KeyJ", lower_j.code);
+    try std.testing.expectEqual(@as(u32, 74), lower_j.key_code);
+    try std.testing.expectEqual(@as(u32, 74), lower_j.which);
+    try std.testing.expectEqual(@as(u32, 0), lower_j.char_code);
+    try std.testing.expect(!lower_j.shift_key);
+
+    const upper_j = keyboardEventFor(.{ .text = "J" }, .{});
+    try std.testing.expectEqualStrings("KeyJ", upper_j.code);
+    try std.testing.expectEqual(@as(u32, 74), upper_j.key_code);
+    try std.testing.expect(upper_j.shift_key);
+
+    const slash = keyboardEventFor(.{ .text = "/" }, .{});
+    try std.testing.expectEqualStrings("Slash", slash.code);
+    try std.testing.expectEqual(@as(u32, 191), slash.key_code);
+    try std.testing.expect(!slash.shift_key);
+
+    const question = keyboardEventFor(.{ .text = "?" }, .{});
+    try std.testing.expectEqualStrings("Slash", question.code);
+    try std.testing.expectEqual(@as(u32, 191), question.key_code);
+    try std.testing.expect(question.shift_key);
+
+    const up = keyboardEventFor(.up, .{});
+    try std.testing.expectEqualStrings("ArrowUp", up.key);
+    try std.testing.expectEqualStrings("ArrowUp", up.code);
+    try std.testing.expectEqual(@as(u32, 38), up.key_code);
+
+    const backtab = keyboardEventFor(.backtab, .{});
+    try std.testing.expectEqualStrings("Tab", backtab.key);
+    try std.testing.expectEqual(@as(u32, 9), backtab.key_code);
+    try std.testing.expect(backtab.shift_key);
+
+    const ctrl_j = keyboardEventFor(.{ .char = 'j' }, .{ .ctrl = true });
+    try std.testing.expectEqualStrings("j", ctrl_j.key);
+    try std.testing.expectEqual(@as(u32, 74), ctrl_j.key_code);
+    try std.testing.expect(ctrl_j.ctrl_key);
+
+    const key_event = KeyEvent{ .key = .enter, .mods = .{ .shift = true } };
+    const enter = key_event.asKeyboardEvent();
+    try std.testing.expectEqualStrings("Enter", enter.key);
+    try std.testing.expect(enter.shift_key);
+}
