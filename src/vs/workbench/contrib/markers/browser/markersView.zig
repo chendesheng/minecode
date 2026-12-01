@@ -1,14 +1,16 @@
 // Port of the main-window Problems list in
 // `src/vs/workbench/contrib/markers/browser/markersView.ts`.
-// The terminal paints resource and marker rows into the panel's cell grid.
-// Keyboard and mouse selection, preview, opening, and scrolling use that list.
-// The filter widget, table/tree switcher, quick fixes, related-information
-// children and persisted widget state are still unported.
+// The terminal renders resource and marker rows as `ui` DOM nodes under a
+// `domViewSurface.BodySurface`; `MarkersView` keeps the row model, range map,
+// selection, scrolling, preview/opening and hit testing. The filter widget,
+// table/tree switcher, quick fixes, related-information children and persisted
+// widget state are still unported.
 
 const std = @import("std");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
+const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const markers = @import("../../../../platform/markers/common/markers.zig");
 const marker_service_mod = @import("../../../../platform/markers/common/markerService.zig");
 const MarkerService = marker_service_mod.MarkerService;
@@ -70,6 +72,9 @@ pub const MarkersView = struct {
     selection: usize = 0,
     scroll: usize = 0,
     counts: Counts = .{},
+    /// Retained DOM body for the header, visible rows and the cell scrollbar.
+    dom_body: ?domViewSurface.BodySurface = null,
+    list_scroll_view: ui.ScrollView = undefined,
     on_did_change: Emitter(void),
     listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
 
@@ -100,6 +105,7 @@ pub const MarkersView = struct {
     pub fn deinit(self: *MarkersView) void {
         self.unlisten();
         self.on_did_change.deinit();
+        if (self.dom_body) |*body| body.deinit();
         self.rows.deinit();
         self.marker_rows.deinit();
         self.model.deinit();
@@ -455,20 +461,37 @@ pub const MarkersView = struct {
         const width = ui.cell.snap(rect.w);
         const height = ui.cell.snap(rect.h);
         if (width == 0 or height == 0) return;
+        try self.renderDomBody(grid, x, y, width, height, focused, options);
+    }
 
-        const background = ui.cell.PaintStyle{
-            .fg = ui.cell.packColor(.{ .r = 190, .g = 190, .b = 190 }),
-            .bg = ui.cell.packColor(.{ .r = 30, .g = 30, .b = 33 }),
-        };
-        grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), background);
+    fn bodySurface(self: *MarkersView) *domViewSurface.BodySurface {
+        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
+        return &self.dom_body.?;
+    }
 
+    /// Builds the header, the visible row window under a `ScrollView` and the
+    /// terminal cell scrollbar as `ui` nodes, then blits the surface into the
+    /// host grid. Selection and scroll state stay in this view; the DOM only
+    /// replaces the cell painting.
+    fn renderDomBody(
+        self: *MarkersView,
+        grid: *ui.CellGrid,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        focused: bool,
+        options: RenderOptions,
+    ) !void {
+        const background = ui.Color{ .r = 30, .g = 30, .b = 33 };
+        const doc = (try self.bodySurface().begin(width, height, background)) orelse return;
+        const root = doc.root.?;
         const header_rows = options.headerRows();
+
         if (options.show_header) {
-            const header_style = ui.cell.PaintStyle{
-                .fg = ui.cell.packColor(.{ .r = 220, .g = 220, .b = 220 }),
-                .attrs = if (focused) ui.cell.Attr.bold else 0,
-            };
-            drawText(grid, x + 1, y, width -| 2, "PROBLEMS", header_style);
+            const header = try fitText(self.allocator, "PROBLEMS", width -| 2, false);
+            defer self.allocator.free(header);
+            try appendCellText(doc, root, 1, 0, width -| 2, header, .{ .r = 220, .g = 220, .b = 220 }, focused, false, null);
 
             var count_buf: [64]u8 = undefined;
             var count_len: usize = 0;
@@ -483,97 +506,110 @@ pub const MarkersView = struct {
             }
             const counts = count_buf[0..count_len];
             if (counts.len > 0 and width > counts.len + 1) {
-                const count_style = ui.cell.PaintStyle{
-                    .fg = ui.cell.packColor(.{ .r = 170, .g = 170, .b = 170 }),
-                    .bg = background.bg,
-                };
-                drawText(grid, x + width -| counts.len -| 1, y, counts.len, counts, count_style);
+                const fitted = try fitText(self.allocator, counts, counts.len, false);
+                defer self.allocator.free(fitted);
+                try appendCellText(doc, root, width -| counts.len -| 1, 0, counts.len, fitted, .{ .r = 170, .g = 170, .b = 170 }, false, false, background);
             }
 
             if (height > 1) {
-                const divider_style = ui.cell.PaintStyle{
-                    .fg = ui.cell.packColor(.{ .r = 70, .g = 70, .b = 70 }),
-                };
-                var divider: usize = 0;
-                while (divider < width) : (divider += 1) {
-                    grid.putCodepoint(x + divider, y + 1, '\u{2500}', 1, divider_style);
-                }
+                const divider = try repeatChar(self.allocator, '\u{2500}', width);
+                defer self.allocator.free(divider);
+                try appendCellText(doc, root, 0, 1, width, divider, .{ .r = 70, .g = 70, .b = 70 }, false, false, null);
             }
         }
 
-        const list_top = y + header_rows;
         const list_height = height -| header_rows;
         if (self.markerCount() == 0) {
-            const empty_style = ui.cell.PaintStyle{
-                .fg = ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }),
-                .bg = background.bg,
-            };
-            drawText(grid, x + 1, list_top, width -| 2, "No problems detected", empty_style);
+            const message = try fitText(self.allocator, "No problems detected", width -| 2, false);
+            defer self.allocator.free(message);
+            try appendCellText(doc, root, 1, header_rows, width -| 2, message, .{ .r = 150, .g = 150, .b = 150 }, false, false, background);
+            try self.bodySurface().finish(grid, x, y, width, height);
             return;
         }
-        self.updateScroll(list_height);
-        const root = if (self.host) |host| host.workspace_root(host.context) else null;
-        var row: usize = 0;
-        while (row < list_height) : (row += 1) {
-            const source = self.scroll + row;
-            if (source >= self.rowCount()) break;
-            const entry = self.rowsSlice()[source];
-            var style = background;
-            if (entry.kind == .marker and entry.marker == self.selectedMarker()) {
-                style.bg = ui.cell.packColor(.{ .r = if (focused) 38 else 32, .g = if (focused) 79 else 34, .b = if (focused) 120 else 40 });
-                style.fg = ui.cell.packColor(.{ .r = 240, .g = 240, .b = 240 });
-            }
-            switch (entry.kind) {
-                .resource => {
-                    var label_buf: [1024]u8 = undefined;
-                    const label = std.fmt.bufPrint(&label_buf, "{s} ({d})", .{
-                        relativeLabel(entry.resource.path, root),
-                        entry.resource.total(),
-                    }) catch entry.resource.path;
-                    var resource_style = style;
-                    resource_style.fg = ui.cell.packColor(.{ .r = 200, .g = 200, .b = 200 });
-                    resource_style.attrs |= ui.cell.Attr.bold;
-                    drawText(grid, x + 1, list_top + row, width -| 2, label, resource_style);
-                },
-                .marker => {
-                    const marker = entry.marker.?;
-                    const indent = 3;
-                    var glyph_buf = [4]u8{ 0, 0, 0, 0 };
-                    const glyph = severityGlyph(marker.severity);
-                    @memcpy(glyph_buf[0..glyph.len], glyph);
-                    const glyph_style = ui.cell.PaintStyle{
-                        .fg = ui.cell.packColor(severityColor(marker.severity)),
-                        .bg = style.bg,
-                    };
-                    drawText(grid, x + indent -| 1, list_top + row, 2, glyph_buf[0..glyph.len], glyph_style);
 
-                    var line_buf: [32]u8 = undefined;
-                    const position = std.fmt.bufPrint(&line_buf, "{d}:{d}", .{
-                        marker.start_line_number,
-                        marker.start_column,
-                    }) catch "";
-                    var message_buf: [1024]u8 = undefined;
-                    const message = if (marker.source) |source_name|
-                        std.fmt.bufPrint(&message_buf, "{s}  {s}  ({s})", .{ position, marker.message, source_name }) catch marker.message
-                    else
-                        std.fmt.bufPrint(&message_buf, "{s}  {s}", .{ position, marker.message }) catch marker.message;
-                    drawText(grid, x + indent + 1, list_top + row, width -| indent -| 1, message, style);
-                },
+        self.updateScroll(list_height);
+        if (list_height > 0) {
+            try self.list_scroll_view.init(doc, root, .{
+                .top = @floatFromInt(header_rows),
+                .width = width,
+                .height = list_height,
+                .content_height = self.rowCount(),
+                .initial_scroll = @min(self.scroll, self.rowCount()),
+                .scrollbar = false,
+                .background = null,
+            });
+            const content_width = self.list_scroll_view.viewportWidth();
+            const workspace_root = if (self.host) |host| host.workspace_root(host.context) else null;
+            const selected_marker = self.selectedMarker();
+            const start = self.list_scroll_view.scrollTop();
+            const end = @min(start + list_height, self.rowCount());
+            var source = start;
+            while (source < end) : (source += 1) {
+                const entry = self.rowsSlice()[source];
+                const selected = entry.kind == .marker and entry.marker == selected_marker;
+                const row_bg = if (selected)
+                    (if (focused) ui.Color{ .r = 38, .g = 79, .b = 120 } else ui.Color{ .r = 32, .g = 34, .b = 40 })
+                else
+                    background;
+                const row_fg = if (selected) ui.Color{ .r = 240, .g = 240, .b = 240 } else ui.Color{ .r = 190, .g = 190, .b = 190 };
+
+                const row = try doc.createElement(.div);
+                row.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = @floatFromInt(source) },
+                    .width = .{ .cells = @floatFromInt(content_width) },
+                    .height = .{ .cells = 1 },
+                    .overflow = .hidden,
+                    .background = background,
+                    .pointer = .pointer,
+                });
+                _ = try self.list_scroll_view.contentNode().appendChild(row);
+
+                switch (entry.kind) {
+                    .resource => {
+                        var label_buf: [1024]u8 = undefined;
+                        const label = std.fmt.bufPrint(&label_buf, "{s} ({d})", .{
+                            relativeLabel(entry.resource.path, workspace_root),
+                            entry.resource.total(),
+                        }) catch entry.resource.path;
+                        const fitted = try fitText(self.allocator, label, content_width -| 2, false);
+                        defer self.allocator.free(fitted);
+                        try appendCellText(doc, row, 1, 0, content_width -| 2, fitted, .{ .r = 200, .g = 200, .b = 200 }, true, false, background);
+                    },
+                    .marker => {
+                        const marker = entry.marker.?;
+                        const indent = 3;
+                        try appendCellText(doc, row, indent -| 1, 0, 2, severityGlyph(marker.severity), severityColor(marker.severity), false, false, row_bg);
+
+                        var line_buf: [32]u8 = undefined;
+                        const position = std.fmt.bufPrint(&line_buf, "{d}:{d}", .{
+                            marker.start_line_number,
+                            marker.start_column,
+                        }) catch "";
+                        var message_buf: [1024]u8 = undefined;
+                        const message = if (marker.source) |source_name|
+                            std.fmt.bufPrint(&message_buf, "{s}  {s}  ({s})", .{ position, marker.message, source_name }) catch marker.message
+                        else
+                            std.fmt.bufPrint(&message_buf, "{s}  {s}", .{ position, marker.message }) catch marker.message;
+                        const fitted = try fitText(self.allocator, message, content_width -| indent -| 1, false);
+                        defer self.allocator.free(fitted);
+                        try appendCellText(doc, row, indent + 1, 0, content_width -| indent -| 1, fitted, row_fg, false, false, row_bg);
+                    },
+                }
             }
         }
 
         if (self.rowCount() > list_height and list_height > 0) {
             const thumb = self.scrollbarThumb(list_height);
-            const column = x + width -| 1;
             var index: usize = 0;
             while (index < list_height) : (index += 1) {
-                const style = ui.cell.PaintStyle{
-                    .fg = ui.cell.packColor(.{ .r = 108, .g = 108, .b = 108 }),
-                };
-                const glyph: u21 = if (index >= thumb.start and index < thumb.start + thumb.length) '\u{2588}' else '\u{2502}';
-                grid.putCodepoint(column, list_top + index, glyph, 1, style);
+                const glyph: []const u8 = if (index >= thumb.start and index < thumb.start + thumb.length) "\u{2588}" else "\u{2502}";
+                try appendCellText(doc, root, width -| 1, header_rows + index, 1, glyph, .{ .r = 108, .g = 108, .b = 108 }, false, false, null);
             }
         }
+
+        try self.bodySurface().finish(grid, x, y, width, height);
     }
 };
 
@@ -605,23 +641,66 @@ fn relativeLabel(path: []const u8, root: ?[]const u8) []const u8 {
     return path[trimmed.len + 1 ..];
 }
 
-fn drawText(grid: *ui.CellGrid, x: usize, y: usize, width: usize, text: []const u8, style: ui.cell.PaintStyle) void {
-    if (width == 0) return;
-    var column: usize = 0;
-    var index: usize = 0;
-    while (index < text.len and column < width) {
-        const decoded = ui.dom.decodeAt(text, index);
+/// Appends one positioned text run. The text node carries the paint style so
+/// a selected row's color only covers the glyph cells, like the cell painter
+/// this replaced. A null background lets the row fill show through.
+fn appendCellText(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    left: usize,
+    top: usize,
+    width: usize,
+    text: []const u8,
+    color: ui.Color,
+    bold: bool,
+    dim: bool,
+    background: ?ui.Color,
+) !void {
+    if (width == 0 or text.len == 0) return;
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+    });
+    const text_node = try doc.createText(text);
+    text_node.setStyle(.{ .color = color, .bold = bold, .dim = dim, .background = background });
+    _ = try span.appendChild(text_node);
+    _ = try parent.appendChild(span);
+}
+
+/// Port of the old `drawText` clipping: emit clusters until the next one would
+/// cross `max_width`. The Problems rows never append an ellipsis.
+fn fitText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: bool) ![]u8 {
+    if (max_width == 0) return allocator.dupe(u8, "");
+    var out = std.array_list.Managed(u8).init(allocator);
+    errdefer out.deinit();
+    var width: usize = 0;
+    var offset: usize = 0;
+    while (offset < text.len and width < max_width) {
+        const decoded = ui.dom.decodeAt(text, offset);
         if (decoded.len == 0) break;
         const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (cell_width == 0) {
-            index += decoded.len;
-            continue;
-        }
-        if (column + cell_width > width) break;
-        grid.putCodepoint(x + column, y, decoded.cp, cell_width, style);
-        column += cell_width;
-        index += decoded.len;
+        if (width + cell_width > max_width) break;
+        try out.appendSlice(text[offset .. offset + decoded.len]);
+        width += cell_width;
+        offset += decoded.len;
     }
+    if (ellipsis and offset < text.len and width < max_width) try out.appendSlice("\u{2026}");
+    return out.toOwnedSlice();
+}
+
+fn repeatChar(allocator: Allocator, codepoint: u21, count: usize) ![]u8 {
+    var out = std.array_list.Managed(u8).init(allocator);
+    errdefer out.deinit();
+    var buffer: [4]u8 = undefined;
+    const length = std.unicode.utf8Encode(codepoint, &buffer) catch 0;
+    for (0..count) |_| try out.appendSlice(buffer[0..length]);
+    return out.toOwnedSlice();
 }
 
 // ---------------------------------------------------------------------------

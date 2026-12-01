@@ -10,6 +10,13 @@
 // editor's `ViewCursorStateChanged` / `ViewLinesChanged` view events for cursor
 // following and content rebuilds, matching upstream's editor event flow.
 //
+// The visible rows are `ui` DOM nodes painted by `domViewSurface.BodySurface`
+// inside a `ui.ScrollView`, the same adaptation the Explorer uses: only the
+// visible window (plus any sticky rows) is materialized, and the tree still
+// owns the range map, selection, hover, wheel and hit testing. The tree keeps
+// a renderer only because its contract requires one; this pane never invokes
+// the cell paint path.
+//
 // Terminal adaptations (documented in README/docs/terminal-ui.md): there is no
 // workspace view-state storage, so tree state is not persisted; the find
 // widget's separate input row is replaced by typed filter text in the pane; and
@@ -31,6 +38,7 @@ const theme_colors_mod = @import("../../../browser/themeColors.zig");
 const data_tree_mod = @import("../../../../base/browser/ui/tree/dataTree.zig");
 const abstract_tree_mod = @import("../../../../base/browser/ui/tree/abstractTree.zig");
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
+const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const view_state_mod = @import("./outline.zig");
 const OutlineViewState = view_state_mod.OutlineViewState;
 const OutlineSortOrder = view_state_mod.OutlineSortOrder;
@@ -92,6 +100,10 @@ pub const OutlinePane = struct {
     focused: bool = false,
     list_focus: list_service.ListFocus,
     border: bool = false,
+    /// Retained DOM surface for the visible tree rows. The tree keeps the row
+    /// model, range map and input; this only replaces cell-row painting.
+    dom_body: ?domViewSurface.BodySurface = null,
+    list_scroll_view: ui.ScrollView = undefined,
     action_buf: [2]views.TitleAction = undefined,
 
     pub fn init(
@@ -122,7 +134,7 @@ pub const OutlinePane = struct {
         self.root = .{ .element = @ptrCast(self), .label = "" };
         self.tree = try OutlineTree.init(allocator, "OutlinePane", .{
             .context = @ptrCast(self),
-            .render = renderRow,
+            .render = skipCellRow,
         }, .{
             .context = @ptrCast(self),
             .get_children = outlineGetChildren,
@@ -140,6 +152,7 @@ pub const OutlinePane = struct {
         self.detachEditor();
         self.disposeOutline();
         self.tree.deinit();
+        if (self.dom_body) |*body| body.deinit();
         self.view_state.deinit();
         self.tree_arena.deinit();
         self.filter_text.deinit();
@@ -521,28 +534,242 @@ pub const OutlinePane = struct {
         const width = ui.cell.snap(rect.w);
         const height = ui.cell.snap(rect.h);
         if (width == 0 or height == 0) return;
-        grid.fillRect(rect.x, rect.y, rect.w, rect.h, .{
-            .bg = ui.cell.packColor(self.background()),
-        });
+        try self.renderDomBody(grid, x, y, width, height, rect);
+    }
+
+    fn bodySurface(self: *OutlinePane) *domViewSurface.BodySurface {
+        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
+        return &self.dom_body.?;
+    }
+
+    /// Builds the visible row window as absolute `ui` nodes under a
+    /// `ScrollView`, paints the surface and blits it into the host grid.
+    /// Selection, hover, indent guides and sticky rows come from the tree;
+    /// this method only replaces the cell-row painter.
+    fn renderDomBody(
+        self: *OutlinePane,
+        grid: *ui.CellGrid,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        rect: ui.Rect,
+    ) !void {
+        const background_color = self.background();
+        const doc = (try self.bodySurface().begin(width, height, background_color)) orelse return;
+        const root = doc.root.?;
+
         if (self.message) |message| {
-            const style = ui.cell.PaintStyle{
-                .fg = ui.cell.packColor(self.foreground()),
-                .bg = ui.cell.packColor(self.background()),
-                .attrs = ui.cell.Attr.dim,
-            };
-            _ = drawTextClipped(grid, x + 1, y, width -| 1, message, style);
+            try self.appendMessage(doc, root, width, message);
+            try self.bodySurface().finish(grid, x, y, width, height);
             return;
         }
-        if (self.tree.count() == 0) {
-            const style = ui.cell.PaintStyle{
-                .fg = ui.cell.packColor(self.foreground()),
-                .bg = ui.cell.packColor(self.background()),
-                .attrs = ui.cell.Attr.dim,
-            };
-            _ = drawTextClipped(grid, x + 1, y, width -| 1, "No symbols found in the active document.", style);
+        const total = self.tree.count();
+        if (total == 0) {
+            try self.appendMessage(doc, root, width, "No symbols found in the active document.");
+            try self.bodySurface().finish(grid, x, y, width, height);
             return;
         }
-        self.tree.render(grid, rect);
+
+        self.tree.tree.view.prepareRender(rect);
+        const view = self.tree.tree.view;
+        const viewport = &view.widget.view;
+        try self.list_scroll_view.init(doc, root, .{
+            .width = width,
+            .height = height,
+            .content_height = total,
+            .initial_scroll = @min(ui.cell.snap(viewport.scroll_top), total),
+            .scrollbar = false,
+            .background = background_color,
+        });
+        const content_width = self.list_scroll_view.viewportWidth();
+        const start = self.list_scroll_view.scrollTop();
+        const end = @min(start + height, total);
+        const selected = view.widget.selection();
+        const hovered = viewport.hovered;
+        const guides = switch (view.options.render_indent_guides) {
+            .none => false,
+            .always => true,
+            .on_hover => viewport.mouse_inside,
+        };
+        var index = start;
+        while (index < end) : (index += 1) {
+            if (index >= view.rendered.items.len) break;
+            const node = view.rendered.items[index];
+            const row_selected = selected != null and selected.? == index;
+            try self.appendTreeRow(doc, self.list_scroll_view.contentNode(), node, content_width, index, 1, .{
+                .selected = row_selected,
+                .focused_selection = row_selected and viewport.focused,
+                .hovered = hovered != null and hovered.? == index,
+                .render_indent_guides = guides,
+            });
+        }
+
+        try self.appendStickyRows(doc, root, content_width, height);
+
+        try self.bodySurface().finish(grid, x, y, width, height);
+    }
+
+    const TreeRowDetails = struct {
+        selected: bool = false,
+        focused_selection: bool = false,
+        hovered: bool = false,
+        render_indent_guides: bool = false,
+    };
+
+    fn appendMessage(self: *OutlinePane, doc: *ui.Document, root: *ui.Node, width: usize, message: []const u8) !void {
+        const max_width = width -| 1;
+        const fitted = try fitText(self.allocator, message, max_width, true);
+        defer self.allocator.free(fitted);
+        try appendCellText(doc, root, 1, 0, max_width, fitted, self.foreground(), false, true, null);
+    }
+
+    /// Port of the terminal list-row painter as DOM nodes: prefix padding,
+    /// indent guides, twistie, symbol glyph, label and the right-aligned marker
+    /// badge, all at absolute cell coordinates.
+    fn appendTreeRow(
+        self: *OutlinePane,
+        doc: *ui.Document,
+        parent: *ui.Node,
+        node: *const OutlineTree.Node,
+        width: usize,
+        top: usize,
+        height: usize,
+        details: TreeRowDetails,
+    ) !void {
+        const item = node.element orelse return;
+        if (width == 0 or height == 0) return;
+        const paint = rowColors(self.theme, details.selected, details.focused_selection, details.hovered);
+        const row = try doc.createElement(.div);
+        row.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = @floatFromInt(top) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(height) },
+            .overflow = .hidden,
+            .background = paint.bg,
+            .color = paint.fg,
+            .pointer = .pointer,
+        });
+        _ = try parent.appendChild(row);
+
+        var col: usize = @min(2, width);
+        const indent_width = (node.depth -| 1) * 2;
+        if (col < width and indent_width > 0) {
+            const indent_cells = @min(indent_width, width - col);
+            var indent_text = std.array_list.Managed(u8).init(self.allocator);
+            defer indent_text.deinit();
+            try indent_text.ensureTotalCapacity(indent_cells * 3);
+            for (0..indent_cells) |cell| {
+                if (details.render_indent_guides and cell % 2 == 0) {
+                    try indent_text.appendSlice("\u{2502}");
+                } else {
+                    try indent_text.append(' ');
+                }
+            }
+            const indent_color = if (details.render_indent_guides) self.guideColor() else paint.fg;
+            try appendCellText(doc, row, col, 0, indent_cells, indent_text.items, indent_color, false, false, null);
+            col += indent_cells;
+        }
+        if (col < width) {
+            const twistie: []const u8 = if (node.collapsible)
+                (if (node.collapsed) "\u{25B8}" else "\u{25BE}")
+            else
+                " ";
+            try appendCellText(doc, row, col, 0, 1, twistie, paint.fg, false, false, null);
+            col += 1;
+            if (col < width) col += 1;
+        }
+        if (col < width) {
+            const glyph = goto_symbol.glyph(item.symbol_kind orelse 0);
+            const fitted = try fitText(self.allocator, glyph, width - col, true);
+            defer self.allocator.free(fitted);
+            const drawn = ui.text.width(fitted);
+            try appendCellText(doc, row, col, 0, @max(drawn, 1), fitted, paint.fg, false, false, null);
+            col += drawn;
+            if (col < width) col += 1;
+        }
+        if (col < width) {
+            const fitted = try fitText(self.allocator, item.label, width - col, true);
+            defer self.allocator.free(fitted);
+            const drawn = ui.text.width(fitted);
+            try appendCellText(doc, row, col, 0, @max(drawn, 1), fitted, paint.fg, false, false, null);
+        }
+        if (item.marker_severity) |severity| {
+            var buffer: [8]u8 = undefined;
+            const badge = if (item.marker_count > 0)
+                std.fmt.bufPrint(&buffer, "{d}", .{@min(item.marker_count, 9)}) catch "+"
+            else
+                "\u{25CF}";
+            const badge_width = ui.text.width(badge);
+            if (width > badge_width + 1) {
+                const badge_col = width -| badge_width -| 1;
+                const max_width = width -| badge_col;
+                const fitted = try fitText(self.allocator, badge, max_width, true);
+                defer self.allocator.free(fitted);
+                const drawn = ui.text.width(fitted);
+                try appendCellText(doc, row, badge_col, 0, @max(drawn, 1), fitted, self.markerColor(severity), false, false, null);
+            }
+        }
+    }
+
+    /// Sticky ancestor rows are a separate overlay above the scrolling rows,
+    /// clipped to whole cells exactly like the tree's cell painter.
+    fn appendStickyRows(self: *OutlinePane, doc: *ui.Document, root: *ui.Node, content_width: usize, height: usize) !void {
+        const view = self.tree.tree.view;
+        const sticky = view.stickyScrollNodes();
+        if (sticky.len == 0 or content_width == 0 or height == 0) return;
+        const overlay = try doc.createElement(.div);
+        overlay.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(content_width) },
+            .height = .{ .cells = @floatFromInt(height) },
+        });
+        _ = try root.appendChild(overlay);
+
+        const hovered_index = view.stickyScrollHovered();
+        const guides = switch (view.options.render_indent_guides) {
+            .none => false,
+            .always => true,
+            .on_hover => hovered_index != null,
+        };
+        for (sticky, 0..) |entry, sticky_index| {
+            const visible_top = @ceil(entry.position);
+            const visible_bottom = @floor(entry.position + entry.height);
+            if (visible_bottom <= 0 or visible_top >= @as(f64, @floatFromInt(height))) continue;
+            const clipped_top = @max(visible_top, 0);
+            const clipped_bottom = @min(visible_bottom, @as(f64, @floatFromInt(height)));
+            if (clipped_bottom <= clipped_top) continue;
+            const row_top: usize = @intFromFloat(clipped_top);
+            const row_height: usize = @intFromFloat(clipped_bottom - clipped_top);
+            try self.appendTreeRow(doc, overlay, entry.node, content_width, row_top, row_height, .{
+                .hovered = hovered_index != null and hovered_index.? == sticky_index,
+                .render_indent_guides = guides,
+            });
+        }
+    }
+
+    fn guideColor(self: *const OutlinePane) ui.Color {
+        return if (self.theme) |theme|
+            theme.color("tree.indentGuidesStroke", .{ 80, 80, 80 })
+        else
+            ui.Color{ .r = 80, .g = 80, .b = 80 };
+    }
+
+    fn markerColor(self: *const OutlinePane, severity: u32) ui.Color {
+        if (severity == markerSeverity.Error) {
+            return if (self.theme) |theme|
+                theme.color("list.errorForeground", .{ 244, 135, 113 })
+            else
+                ui.Color{ .r = 244, .g = 135, .b = 113 };
+        }
+        return if (self.theme) |theme|
+            theme.color("list.warningForeground", .{ 204, 167, 0 })
+        else
+            ui.Color{ .r = 204, .g = 167, .b = 0 };
     }
 
     pub fn handleKey(self: *OutlinePane, event: *const ui.KeyEvent) !bool {
@@ -731,69 +958,10 @@ fn includeElementImpl(self: *OutlinePane, element: *const TreeElement) bool {
     return false;
 }
 
-fn renderRow(context: *anyopaque, row: *const list_mod.Row, node: *const OutlineTree.Node) void {
-    const self: *OutlinePane = @ptrCast(@alignCast(context));
-    const item = node.element orelse return;
-    const base = rowPaint(self.theme, row);
-    row.grid.fillRect(@floatFromInt(row.x), @floatFromInt(row.y), @floatFromInt(row.width), 1, base);
-    var col = row.x + @min(2, row.width);
-    const indent_width = (node.depth -| 1) * 2;
-    var indent: usize = 0;
-    while (indent < indent_width and col < row.x + row.width) : (indent += 1) {
-        if (row.render_indent_guides and indent % 2 == 0) {
-            const guide_color = if (self.theme) |theme|
-                theme.color("tree.indentGuidesStroke", .{ 80, 80, 80 })
-            else
-                ui.Color{ .r = 80, .g = 80, .b = 80 };
-            row.grid.putCodepoint(col, row.y, 0x2502, 1, .{
-                .fg = ui.cell.packColor(guide_color),
-                .bg = base.bg,
-            });
-        } else {
-            row.grid.putSpace(col, row.y, base);
-        }
-        col += 1;
-    }
-    if (col < row.x + row.width) {
-        if (node.collapsible) {
-            row.grid.putCodepoint(col, row.y, if (node.collapsed) 0x25B8 else 0x25BE, 1, base);
-        } else {
-            row.grid.putCodepoint(col, row.y, ' ', 1, base);
-        }
-        col += 1;
-        if (col < row.x + row.width) {
-            row.grid.putCodepoint(col, row.y, ' ', 1, base);
-            col += 1;
-        }
-    }
-    if (col < row.x + row.width) {
-        const glyph = goto_symbol.glyph(item.symbol_kind orelse 0);
-        col += drawTextClipped(row.grid, col, row.y, row.x + row.width -| col, glyph, base);
-        if (col < row.x + row.width) {
-            row.grid.putCodepoint(col, row.y, ' ', 1, base);
-            col += 1;
-        }
-    }
-    col += drawTextClipped(row.grid, col, row.y, row.x + row.width -| col, item.label, base);
-    if (item.marker_severity) |severity| {
-        var buf: [8]u8 = undefined;
-        const badge = if (item.marker_count > 0)
-            std.fmt.bufPrint(&buf, "{d}", .{@min(item.marker_count, 9)}) catch "+"
-        else
-            "\u{25CF}";
-        const badge_width = textWidth(badge);
-        if (row.x + row.width > badge_width + 1) {
-            const badge_col = row.x + row.width -| badge_width -| 1;
-            const color = if (severity == markerSeverity.Error)
-                if (self.theme) |theme| theme.color("list.errorForeground", .{ 244, 135, 113 }) else ui.Color{ .r = 244, .g = 135, .b = 113 }
-            else if (self.theme) |theme| theme.color("list.warningForeground", .{ 204, 167, 0 }) else ui.Color{ .r = 204, .g = 167, .b = 0 };
-            _ = drawTextClipped(row.grid, badge_col, row.y, row.width -| (badge_col - row.x), badge, .{
-                .fg = ui.cell.packColor(color),
-                .bg = base.bg,
-            });
-        }
-    }
-}
+/// The tree's retained cell renderer is part of the `DataTree` contract, but
+/// this pane paints its rows as DOM nodes in `renderDomBody`; the tree is only
+/// asked to prepare viewport geometry and the sticky projection.
+fn skipCellRow(_: *anyopaque, _: *const list_mod.Row, _: *const OutlineTree.Node) void {}
 
 fn activate(context: ?*anyopaque, element: *const TreeElement) void {
     const self: *OutlinePane = @ptrCast(@alignCast(context orelse return));
@@ -802,21 +970,85 @@ fn activate(context: ?*anyopaque, element: *const TreeElement) void {
     self.host.focus_editor(self.host.context);
 }
 
-fn rowPaint(theme: ?*const theme_colors_mod.ThemeColors, row: *const list_mod.Row) ui.cell.PaintStyle {
+const OutlineRowColors = struct {
+    fg: ui.Color,
+    bg: ui.Color,
+};
+
+fn rowColors(
+    theme: ?*const theme_colors_mod.ThemeColors,
+    selected: bool,
+    focused_selection: bool,
+    hovered: bool,
+) OutlineRowColors {
     var bg = if (theme) |palette| palette.color("sideBar.background", .{ 30, 30, 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
     var fg = if (theme) |palette| palette.color("sideBar.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
-    if (row.selected) {
-        if (row.focused_selection) {
+    if (selected) {
+        if (focused_selection) {
             bg = if (theme) |palette| palette.color("list.activeSelectionBackground", .{ 4, 57, 94 }) else ui.Color{ .r = 4, .g = 57, .b = 94 };
             fg = .{ .r = 255, .g = 255, .b = 255 };
         } else {
             bg = if (theme) |palette| palette.color("list.inactiveSelectionBackground", .{ 55, 55, 61 }) else ui.Color{ .r = 55, .g = 55, .b = 61 };
         }
-    } else if (row.hovered) {
+    } else if (hovered) {
         bg = if (theme) |palette| palette.color("list.hoverBackground", .{ 42, 45, 46 }) else ui.Color{ .r = 42, .g = 45, .b = 46 };
         fg = if (theme) |palette| palette.color("list.hoverForeground", .{ 255, 255, 255 }) else ui.Color{ .r = 255, .g = 255, .b = 255 };
     }
-    return .{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg) };
+    return .{ .fg = fg, .bg = bg };
+}
+
+/// Appends one positioned text run. Truncation is computed by the caller (the
+/// DOM clips, but the cell painter appends an ellipsis at the last fitting
+/// cell), and the text node carries the paint style so the run composes over
+/// the row background when no background is passed.
+fn appendCellText(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    left: usize,
+    top: usize,
+    width: usize,
+    text: []const u8,
+    color: ui.Color,
+    bold: bool,
+    dim: bool,
+    background: ?ui.Color,
+) !void {
+    if (width == 0 or text.len == 0) return;
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+    });
+    const text_node = try doc.createText(text);
+    text_node.setStyle(.{ .color = color, .bold = bold, .dim = dim, .background = background });
+    _ = try span.appendChild(text_node);
+    _ = try parent.appendChild(span);
+}
+
+/// Port of the old `drawTextClipped`: emit clusters until the next one would
+/// cross `max_width`, then append an ellipsis when the text was cut short.
+fn fitText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: bool) ![]u8 {
+    if (max_width == 0) return allocator.dupe(u8, "");
+    var out = std.array_list.Managed(u8).init(allocator);
+    errdefer out.deinit();
+    var width: usize = 0;
+    var offset: usize = 0;
+    while (offset < text.len and width < max_width) {
+        const decoded = ui.dom.decodeAt(text, offset);
+        if (decoded.len == 0) break;
+        const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
+        if (width + cell_width > max_width) break;
+        try out.appendSlice(text[offset .. offset + decoded.len]);
+        width += cell_width;
+        offset += decoded.len;
+    }
+    if (ellipsis and offset < text.len and width < max_width) try out.appendSlice("\u{2026}");
+    return out.toOwnedSlice();
 }
 
 fn matchesFilter(filter: []const u8, label: []const u8) bool {
@@ -864,34 +1096,6 @@ fn appendPath(path: *std.array_list.Managed(*const TreeElement), element: *const
     return false;
 }
 
-fn drawTextClipped(grid: *ui.CellGrid, x: usize, y: usize, max_width: usize, text: []const u8, style: ui.cell.PaintStyle) usize {
-    var col: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len and col < max_width) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        const width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (col + width > max_width) break;
-        grid.putCodepoint(x + col, y, decoded.cp, width, style);
-        col += width;
-        offset += decoded.len;
-    }
-    if (offset < text.len and col < max_width) {
-        grid.putCodepoint(x + col, y, 0x2026, 1, style);
-        col += 1;
-    }
-    return col;
-}
-
-fn textWidth(text: []const u8) usize {
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        width += ui.dom.defaultMeasureWidth(decoded.cp);
-        offset += decoded.len;
-    }
-    return width;
-}
 test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     const allocator = std.testing.allocator;
     const Fixture = struct {
@@ -972,6 +1176,36 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     try pane.render(&grid, .{ .x = 0, .y = 0, .w = 20, .h = 5 }, true);
     try std.testing.expectEqual(@as(u32, 0x2502), grid.cluster[grid.index(2, 1)]);
     try std.testing.expect(grid.cluster[grid.index(1, 1)] != 0x2502);
+    const child_text = try grid.rowText(allocator, 1);
+    defer allocator.free(child_text);
+    try std.testing.expect(std.mem.indexOf(u8, child_text, "zeta") != null);
+
+    // The visible window is a DOM row per rendered node under the scroll
+    // view's content; only the three visible rows are materialized.
+    const doc = pane.dom_body.?.document().?;
+    try std.testing.expectEqual(@as(usize, 20), doc.cols);
+    try std.testing.expectEqual(@as(usize, 5), doc.rows);
+    const body_text = try doc.root.?.textContentAlloc(allocator);
+    defer allocator.free(body_text);
+    try std.testing.expect(std.mem.indexOf(u8, body_text, "Root") != null);
+    try std.testing.expect(std.mem.indexOf(u8, body_text, "zeta") != null);
+    const scroll_root = doc.root.?.first_child.?;
+    const content = scroll_root.first_child.?.first_child.?;
+    var visible_rows: usize = 0;
+    var rows = ui.dom.children(content);
+    while (rows.next()) |row| {
+        try std.testing.expectEqual(ui.Position.absolute, row.style().position.?);
+        try std.testing.expectEqual(@as(f64, 1), row.style().height.?.cells);
+        visible_rows += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 3), visible_rows);
+
+    // Hover repaints the row with the list hover background and the row node
+    // reports the clickable pointer shape through the surface hit test.
+    try std.testing.expect(pane.handleMouse(&.{ .kind = .move, .x = 4, .y = 1, .button = .left }, .{ .x = 0, .y = 0, .w = 20, .h = 5 }));
+    try pane.render(&grid, .{ .x = 0, .y = 0, .w = 20, .h = 5 }, true);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), grid.bg[grid.index(6, 1)]);
+    try std.testing.expectEqual(ui.Pointer.pointer, (try pane.dom_body.?.surface.?.pointerAt(6, 1)).?);
 
     try pane.toggleRow(0);
     try std.testing.expectEqual(@as(usize, 1), pane.rowCount());

@@ -226,3 +226,46 @@ test "embedded Problems list clicks the displayed marker without a standalone he
     try std.testing.expectEqualStrings("second", view.selectedMarker().?.message);
     try std.testing.expectEqual(1, host.previews);
 }
+
+test "problemsView: DOM body structure, focused header and pointer shape" {
+    const allocator = testing.allocator;
+    var service = MarkerService.init(allocator);
+    defer service.deinit();
+    var host = TestHost{};
+    var view = view_mod.MarkersView.init(allocator);
+    defer view.deinit();
+    try view.attach(&service, .{
+        .context = &host,
+        .open_editor = TestHost.openEditor,
+        .selection_changed = TestHost.changed,
+        .workspace_root = TestHost.root,
+        .focus_editor = TestHost.focus,
+    });
+    try service.changeOne("owner", .{ .scheme = "file", .path = "/repo/a.zig" }, &.{
+        .{ .severity = markers.MarkerSeverity.Error, .message = "broken", .start_line_number = 3, .start_column = 1 },
+    }, null);
+
+    var grid = try ui.CellGrid.init(allocator, 40, 10);
+    defer grid.deinit();
+    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 10 };
+    try view.render(&grid, rect, true, .{});
+
+    // The body is a `ui` document: header, counts, divider and rows are DOM
+    // text nodes, not cell painting.
+    const doc = view.dom_body.?.document().?;
+    try testing.expectEqual(@as(usize, 40), doc.cols);
+    try testing.expectEqual(@as(usize, 10), doc.rows);
+    const body_text = try doc.root.?.textContentAlloc(allocator);
+    defer allocator.free(body_text);
+    try testing.expect(std.mem.indexOf(u8, body_text, "PROBLEMS") != null);
+    try testing.expect(std.mem.indexOf(u8, body_text, "a.zig (1)") != null);
+    try testing.expect(std.mem.indexOf(u8, body_text, "3:1  broken") != null);
+
+    // Focus bolds the header text in the composited frame.
+    try testing.expect((grid.attrs[grid.index(1, 0)] & ui.cell.Attr.bold) != 0);
+    // A list row is a pointer target through the surface hit test.
+    try testing.expectEqual(ui.Pointer.pointer, (try view.dom_body.?.surface.?.pointerAt(3, 2)).?);
+
+    try view.render(&grid, rect, false, .{});
+    try testing.expect((grid.attrs[grid.index(1, 0)] & ui.cell.Attr.bold) == 0);
+}
