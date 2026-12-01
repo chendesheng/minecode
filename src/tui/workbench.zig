@@ -454,7 +454,10 @@ fn paintOverlaysAndStatus(self: *Workbench) !void {
         try self.quick_access.render(&self.frame.next);
     }
     if (self.breadcrumbs.picker) |popup| try popup.render(&self.frame.next, self.part.cell_border_capabilities);
-    if (self.context_menu_service.current) |menu| menu.popup.?.renderWithBorderCapabilities(&self.frame.next, self.part.cell_border_capabilities);
+    if (self.context_menu_service.current) |menu| {
+        menu.popup.?.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
+            std.log.scoped(.workbench).err("context menu render failed: {s}", .{@errorName(err)});
+    }
     if (self.dialog_handler.current) |dialog| dialog.renderWithBorderCapabilities(&self.frame.next, self.part.cell_border_capabilities);
     try self.editor_drop_target.editor_drag.paintImage(&self.frame.next, self.editor_drop_target.drag_tab_drop != null);
 }

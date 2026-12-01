@@ -814,13 +814,15 @@ before running the selected action. Outline and Source Control resolve pane
 menus through MenuService. Registered group titles appear as disabled rows.
 The status bar builds its entry actions from the live StatusbarModel.
 
-The menu is deliberately not part of the DOM: it does not enter
-`Document.activeElement`, node listeners or tab order. It paints into a host
-`CellGrid` after the normal UI and the host routes every key/mouse event to it
-while it is open, like `Dialog`. `Surface.renderWithOverlay` is the standalone
-`Surface` hook for that compositing step; the workbench path is the same
-`renderWithBorderCapabilities(&frame.next, caps)` call used for dialogs and
-other native overlays.
+The menu is built as DOM nodes in the window overlay document
+(`ContextMenu.renderDom`). State changes rebuild its small subtree; a stable
+frame reuses it. The host still routes every key/mouse event to the menu while
+it is open, like `Dialog`, so DOM focus/tab order is not involved yet. The
+native rounded border protocol is used when it is available (the overlay
+surface paints the frame boxes with `border_style: rounded`), and glyph corners
+are the fallback. `Surface.renderWithOverlay` remains the standalone `Surface`
+hook for cell-composited overlays; the workbench paints the overlay surface
+after the UI surface and cell content.
 
 Popup levels use one reserved border cell (rounded glyphs or native cell-border
 rounding), a check/radio gutter, a right-aligned accelerator, a submenu arrow,

@@ -1,8 +1,9 @@
 //! Interactive native context-menu example.
 //!
-//! The menu is not a DOM node: it paints over the scene and the host routes
-//! keys/mouse to it while it is open. The scene mirrors the VS Code Search
-//! context menu from the reference screenshots.
+//! The menu is built as DOM nodes in a dedicated overlay surface; the host
+//! routes keys/mouse to it while it is open and paints that surface over the
+//! scene. The scene mirrors the VS Code Search context menu from the
+//! reference screenshots.
 //!
 //! Run with `cd ui && zig build example-context-menu`.
 //! `m`, the `...` button, or Enter/Space on it opens the menu. Arrow keys
@@ -34,6 +35,7 @@ const App = struct {
     menu: ?*ui.ContextMenu = null,
     button: ?*ui.Node = null,
     status: ?*ui.Node = null,
+    overlay_surface: ?ui.Surface = null,
     choices: [14]Choice = undefined,
 
     fn initChoices(self: *App) void {
@@ -186,7 +188,19 @@ fn paintOverlay(context: ?*anyopaque, grid: *ui.CellGrid) void {
     const app: *App = @ptrCast(@alignCast(context orelse return));
     const menu = app.menu orelse return;
     if (!menu.isOpen()) return;
-    menu.renderWithBorderCapabilities(grid, .{});
+    if (app.overlay_surface == null or
+        app.overlay_surface.?.document().cols != grid.cols or
+        app.overlay_surface.?.document().rows != grid.rows)
+    {
+        if (app.overlay_surface) |*old| old.deinit();
+        app.overlay_surface = ui.Surface.init(app.allocator, .{ .cols = grid.cols, .rows = grid.rows }) catch {
+            app.overlay_surface = null;
+            return;
+        };
+    }
+    const surface = &app.overlay_surface.?;
+    menu.renderDom(surface.document(), false) catch return;
+    surface.paintInto(grid) catch return;
 }
 
 fn keyOverlay(context: ?*anyopaque, event: *ui.KeyEvent) bool {
@@ -288,6 +302,8 @@ fn galleryDeinit(context: ?*anyopaque) void {
     const app: *App = @ptrCast(@alignCast(context orelse return));
     const allocator = app.allocator;
     app.destroyMenu();
+    if (app.overlay_surface) |*surface| surface.deinit();
+    app.overlay_surface = null;
     allocator.destroy(app);
 }
 

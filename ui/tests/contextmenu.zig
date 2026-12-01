@@ -76,8 +76,8 @@ fn expectRowContains(
 
 test "ContextMenu: renders native rows, checks, accelerator, separator and arrow" {
     const allocator = std.testing.allocator;
-    var grid = try CellGrid.init(allocator, 60, 24);
-    defer grid.deinit();
+    var surface = try ui.Surface.init(allocator, .{ .cols = 60, .rows = 24 });
+    defer surface.deinit();
 
     const submenu = [_]Item{
         .{ .label = "View as List", .type = .checkbox, .checked = true },
@@ -103,10 +103,12 @@ test "ContextMenu: renders native rows, checks, accelerator, separator and arrow
         .max_width = 40,
     }, null);
     defer menu.deinit();
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
 
     const root = menu.levels.items[0];
     const top = root.rect.y + border_cells;
+    const grid = surface.grid();
     try std.testing.expectEqual(@as(u32, '╭'), grid.cluster[grid.index(root.rect.x, root.rect.y)]);
     try std.testing.expectEqual(
         @as(u32, '╮'),
@@ -117,15 +119,15 @@ test "ContextMenu: renders native rows, checks, accelerator, separator and arrow
         grid.cluster[grid.index(root.rect.x, root.rect.y + root.rect.height - 1)],
     );
 
-    try expectRowContains(allocator, &grid, top, "View as Tree");
-    try expectRowContains(allocator, &grid, top + 1, "View & Sort");
-    try expectRowContains(allocator, &grid, top + 1, "›");
-    try expectRowContains(allocator, &grid, top + 2, "─");
-    try expectRowContains(allocator, &grid, top + 3, "Pull");
-    try expectRowContains(allocator, &grid, top + 3, "Ctrl+P");
-    try expectRowContains(allocator, &grid, top + 4, "✓");
-    try expectRowContains(allocator, &grid, top + 5, "●");
-    try expectRowContains(allocator, &grid, top + 6, "Disabled");
+    try expectRowContains(allocator, grid, top, "View as Tree");
+    try expectRowContains(allocator, grid, top + 1, "View & Sort");
+    try expectRowContains(allocator, grid, top + 1, "›");
+    try expectRowContains(allocator, grid, top + 2, "─");
+    try expectRowContains(allocator, grid, top + 3, "Pull");
+    try expectRowContains(allocator, grid, top + 3, "Ctrl+P");
+    try expectRowContains(allocator, grid, top + 4, "✓");
+    try expectRowContains(allocator, grid, top + 5, "●");
+    try expectRowContains(allocator, grid, top + 6, "Disabled");
 
     const pull = itemPoint(menu, 0, 3);
     const disabled = itemPoint(menu, 0, 6);
@@ -137,45 +139,50 @@ test "ContextMenu: renders native rows, checks, accelerator, separator and arrow
 test "ContextMenu: focus paints the selection background" {
     const allocator = std.testing.allocator;
     const items = [_]Item{ .{ .label = "A" }, .{ .label = "B" } };
-    var grid = try CellGrid.init(allocator, 30, 10);
-    defer grid.deinit();
+    var surface = try ui.Surface.init(allocator, .{ .cols = 30, .rows = 10 });
+    defer surface.deinit();
     const menu = try popup(allocator, &items, .{ .x = 2, .y = 2 }, null);
     defer menu.deinit();
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
 
     try std.testing.expectEqual(Action.none, pressKey(menu, .down, .{}));
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
     const level = menu.levels.items[0];
     const first = itemPoint(menu, 0, 0);
-    const first_bg = grid.bg[grid.index(level.rect.x + 1, first.y)];
+    const first_bg = surface.grid().bg[surface.grid().index(level.rect.x + 1, first.y)];
     try std.testing.expectEqual(cell.packColor(menu.options.theme.selection_background), first_bg);
 
     try std.testing.expectEqual(Action.none, pressKey(menu, .down, .{}));
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
     const second = itemPoint(menu, 0, 1);
-    const second_bg = grid.bg[grid.index(level.rect.x + 1, second.y)];
+    const second_bg = surface.grid().bg[surface.grid().index(level.rect.x + 1, second.y)];
     try std.testing.expectEqual(cell.packColor(menu.options.theme.selection_background), second_bg);
-    const first_bg_after = grid.bg[grid.index(level.rect.x + 1, first.y)];
+    const first_bg_after = surface.grid().bg[surface.grid().index(level.rect.x + 1, first.y)];
     try std.testing.expectEqual(cell.packColor(menu.options.theme.background), first_bg_after);
 }
 
 test "ContextMenu: native cell borders round the frame" {
     const allocator = std.testing.allocator;
-    var grid = try CellGrid.init(allocator, 50, 20);
-    defer grid.deinit();
+    var surface = try ui.Surface.init(allocator, .{ .cols = 50, .rows = 20, .cell_borders = true });
+    defer surface.deinit();
 
     const items = [_]Item{ .{ .label = "One" }, .{ .label = "Two" } };
     const menu = try popup(allocator, &items, .{ .x = 1, .y = 1 }, null);
     defer menu.deinit();
 
     const caps = cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,radius,outside\x1b\\").?;
-    menu.renderWithBorderCapabilities(&grid, caps);
+    surface.border_capabilities = caps;
+    try menu.renderDom(surface.document(), true);
+    try surface.paintFrame();
     const root = menu.levels.items[0];
     try std.testing.expectEqual(
         cell_border.Joint.top_left,
-        grid.borderSetAt(root.rect.x, root.rect.y).joints,
+        surface.grid().borderSetAt(root.rect.x, root.rect.y).joints,
     );
-    try std.testing.expect(grid.borderSetAt(root.rect.x, root.rect.y).round_style.radius != null);
+    try std.testing.expect(surface.grid().borderSetAt(root.rect.x, root.rect.y).round_style.radius != null);
 }
 
 test "ContextMenu: keyboard skips separators and disabled items, wraps and activates in order" {
@@ -235,10 +242,11 @@ test "ContextMenu: submenus open with Right/Enter and collapse one level at a ti
         .{ .label = "Last" },
     };
     const menu = try popup(allocator, &items, .{ .x = 1, .y = 1 }, null);
+    var surface = try ui.Surface.init(allocator, .{ .cols = 50, .rows = 16 });
+    defer surface.deinit();
     defer menu.deinit();
-    var grid = try CellGrid.init(allocator, 50, 16);
-    defer grid.deinit();
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
 
     try std.testing.expectEqual(Action.none, pressKey(menu, .down, .{}));
     try std.testing.expectEqual(Action.none, pressKey(menu, .down, .{}));
@@ -277,10 +285,11 @@ test "ContextMenu: hover opens submenus without selecting and mouse up activates
         .x = 2,
         .y = 2,
     }, .{ .context = &ctx, .callback = TestCtx.onHide });
+    var surface = try ui.Surface.init(allocator, .{ .cols = 50, .rows = 16 });
+    defer surface.deinit();
     defer menu.deinit();
-    var grid = try CellGrid.init(allocator, 50, 16);
-    defer grid.deinit();
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
 
     const sub_point = itemPoint(menu, 0, 1);
     _ = sendMouse(menu, .move, sub_point.x, sub_point.y);
@@ -314,10 +323,11 @@ test "ContextMenu: outside up dismisses without a click and press mismatch does 
         .x = 2,
         .y = 2,
     }, .{ .context = &ctx, .callback = TestCtx.onHide });
+    var surface = try ui.Surface.init(allocator, .{ .cols = 50, .rows = 16 });
+    defer surface.deinit();
     defer menu.deinit();
-    var grid = try CellGrid.init(allocator, 50, 16);
-    defer grid.deinit();
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
 
     const a = itemPoint(menu, 0, 0);
     const c = itemPoint(menu, 0, 3);
@@ -333,7 +343,8 @@ test "ContextMenu: outside up dismisses without a click and press mismatch does 
 
     const second = try popup(allocator, &items, .{ .x = 2, .y = 2 }, null);
     defer second.deinit();
-    second.render(&grid);
+    try second.renderDom(surface.document(), false);
+    try surface.paintFrame();
     const point = itemPoint(second, 0, 0);
     try std.testing.expectEqual(Action.closed, sendMouse(second, .click, point.x, point.y));
     try std.testing.expectEqual(@as(usize, 1), ctx.clicks);
@@ -345,8 +356,8 @@ test "ContextMenu: positioning item places the row at the anchor" {
         .{ .label = "0" }, .{ .label = "1" }, .{ .label = "2" },
         .{ .label = "3" }, .{ .label = "4" }, .{ .label = "5" },
     };
-    var grid = try CellGrid.init(allocator, 40, 20);
-    defer grid.deinit();
+    var surface = try ui.Surface.init(allocator, .{ .cols = 40, .rows = 20 });
+    defer surface.deinit();
 
     const menu = try popup(allocator, &items, .{
         .x = 10,
@@ -355,15 +366,16 @@ test "ContextMenu: positioning item places the row at the anchor" {
         .min_width = 12,
     }, null);
     defer menu.deinit();
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
 
     const root = menu.levels.items[0];
     const item_top = root.rect.y + border_cells + 3;
     try std.testing.expectEqual(@as(usize, 10), item_top);
     _ = sendMouse(menu, .move, root.rect.x + 3, item_top);
     try std.testing.expectEqualStrings("3", menu.focusedItem().?.label);
-    try std.testing.expect(root.rect.x + root.rect.width <= grid.cols);
-    try std.testing.expect(root.rect.y + root.rect.height <= grid.rows);
+    try std.testing.expect(root.rect.x + root.rect.width <= surface.grid().cols);
+    try std.testing.expect(root.rect.y + root.rect.height <= surface.grid().rows);
 }
 
 test "ContextMenu: submenus flip left when the right edge does not fit" {
@@ -373,8 +385,8 @@ test "ContextMenu: submenus flip left when the right edge does not fit" {
         .{ .label = "Open" },
         .{ .label = "Sub", .type = .submenu, .submenu = &submenu },
     };
-    var grid = try CellGrid.init(allocator, 60, 20);
-    defer grid.deinit();
+    var surface = try ui.Surface.init(allocator, .{ .cols = 60, .rows = 20 });
+    defer surface.deinit();
     const menu = try popup(allocator, &items, .{
         .x = 40,
         .y = 1,
@@ -382,7 +394,8 @@ test "ContextMenu: submenus flip left when the right edge does not fit" {
         .max_width = 20,
     }, null);
     defer menu.deinit();
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
 
     try std.testing.expectEqual(Action.none, pressKey(menu, .down, .{}));
     try std.testing.expectEqual(Action.none, pressKey(menu, .down, .{}));
@@ -391,7 +404,7 @@ test "ContextMenu: submenus flip left when the right edge does not fit" {
     const root = menu.levels.items[0];
     const child = menu.levels.items[1];
     try std.testing.expect(child.rect.x < root.rect.x);
-    try std.testing.expect(child.rect.x + child.rect.width <= grid.cols);
+    try std.testing.expect(child.rect.x + child.rect.width <= surface.grid().cols);
 }
 
 test "ContextMenu: tall menus clamp and wheel scrolls while focus stays off-screen" {
@@ -402,8 +415,8 @@ test "ContextMenu: tall menus clamp and wheel scrolls while focus stays off-scre
         .{ .label = "8" },  .{ .label = "9" },  .{ .label = "10" }, .{ .label = "11" },
         .{ .label = "12" }, .{ .label = "13" }, .{ .label = "14" },
     };
-    var grid = try CellGrid.init(allocator, 30, 10);
-    defer grid.deinit();
+    var surface = try ui.Surface.init(allocator, .{ .cols = 30, .rows = 10 });
+    defer surface.deinit();
 
     const menu = try popup(allocator, &items, .{
         .x = 0,
@@ -411,7 +424,8 @@ test "ContextMenu: tall menus clamp and wheel scrolls while focus stays off-scre
         .min_width = 12,
     }, null);
     defer menu.deinit();
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
 
     const root = menu.levels.items[0];
     try std.testing.expect(root.rect.width <= 30);
@@ -419,7 +433,8 @@ test "ContextMenu: tall menus clamp and wheel scrolls while focus stays off-scre
     try std.testing.expect(root.visible < items.len);
 
     try std.testing.expectEqual(Action.none, pressKey(menu, .home, .{}));
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
     try std.testing.expectEqual(@as(usize, 0), menu.levels.items[0].scroll_top);
     var wheel = event.MouseEvent{
         .kind = .wheel,
@@ -428,11 +443,13 @@ test "ContextMenu: tall menus clamp and wheel scrolls while focus stays off-scre
         .delta_y = 3,
     };
     _ = menu.handleMouse(&wheel);
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
     try std.testing.expectEqual(@as(usize, 3), menu.levels.items[0].scroll_top);
 
     try std.testing.expectEqual(Action.none, pressKey(menu, .end, .{}));
-    menu.render(&grid);
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
     const level = menu.levels.items[0];
     try std.testing.expect(level.focused.? >= level.scroll_top);
     try std.testing.expect(level.focused.? < level.scroll_top + level.visible);
@@ -474,12 +491,12 @@ test "ContextMenu: popup copies item text" {
     @memcpy(label_buffer[0..5], "Temp!");
     label_buffer[5] = 0;
     const items = [_]Item{.{ .label = label_buffer[0..5] }};
+    var surface = try ui.Surface.init(allocator, .{ .cols = 30, .rows = 10 });
+    defer surface.deinit();
     const menu = try popup(allocator, &items, .{ .x = 1, .y = 1 }, null);
     defer menu.deinit();
     @memset(&label_buffer, 'x');
-
-    var grid = try CellGrid.init(allocator, 30, 10);
-    defer grid.deinit();
-    menu.render(&grid);
-    try expectRowContains(allocator, &grid, menu.levels.items[0].rect.y + 1, "Temp!");
+    try menu.renderDom(surface.document(), false);
+    try surface.paintFrame();
+    try expectRowContains(allocator, surface.grid(), menu.levels.items[0].rect.y + 1, "Temp!");
 }

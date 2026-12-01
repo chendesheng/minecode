@@ -17,6 +17,7 @@ const State = struct {
     allocator: std.mem.Allocator,
     base: ui.CellGrid,
     grid: ui.CellGrid,
+    surface: ui.Surface,
     menu: *ui.ContextMenu,
     dialog: *ui.Dialog,
 
@@ -60,6 +61,7 @@ const State = struct {
             .allocator = allocator,
             .base = base,
             .grid = grid,
+            .surface = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 }),
             .menu = menu,
             .dialog = dialog,
         };
@@ -68,6 +70,7 @@ const State = struct {
     fn deinit(self: *State) void {
         self.dialog.deinit();
         self.menu.deinit();
+        self.surface.deinit();
         self.grid.deinit();
         self.base.deinit();
     }
@@ -76,10 +79,10 @@ const State = struct {
 fn contextMenuStep(state: *State, index: usize) !void {
     const caps = ui.cell_border.Capabilities{
         .version = 1,
-        .features = (1 << @intFromEnum(ui.cell_border.Feature.pen)) |
-            (1 << @intFromEnum(ui.cell_border.Feature.round)) |
-            (1 << @intFromEnum(ui.cell_border.Feature.radius)) |
-            (1 << @intFromEnum(ui.cell_border.Feature.outside)),
+        .features = (1 << @backingInt(ui.cell_border.Feature.pen)) |
+            (1 << @backingInt(ui.cell_border.Feature.round)) |
+            (1 << @backingInt(ui.cell_border.Feature.radius)) |
+            (1 << @backingInt(ui.cell_border.Feature.outside)),
     };
     try state.grid.blit(&state.base, 0, 0, 100, 40);
     const down = ui.KeyEvent{ .key = .down };
@@ -90,16 +93,18 @@ fn contextMenuStep(state: *State, index: usize) !void {
     if (index % 4 == 2) _ = state.menu.handleKey(&left);
     const hover = ui.MouseEvent{ .kind = .move, .x = 18, .y = 6 + (index % 15) };
     _ = state.menu.handleMouse(&hover);
-    state.menu.renderWithBorderCapabilities(&state.grid, caps);
+    try state.menu.renderDom(state.surface.document(), true);
+    state.surface.border_capabilities = caps;
+    try state.surface.paintInto(&state.grid);
 }
 
 fn dialogStep(state: *State, index: usize) !void {
     const caps = ui.cell_border.Capabilities{
         .version = 1,
-        .features = (1 << @intFromEnum(ui.cell_border.Feature.pen)) |
-            (1 << @intFromEnum(ui.cell_border.Feature.round)) |
-            (1 << @intFromEnum(ui.cell_border.Feature.radius)) |
-            (1 << @intFromEnum(ui.cell_border.Feature.outside)),
+        .features = (1 << @backingInt(ui.cell_border.Feature.pen)) |
+            (1 << @backingInt(ui.cell_border.Feature.round)) |
+            (1 << @backingInt(ui.cell_border.Feature.radius)) |
+            (1 << @backingInt(ui.cell_border.Feature.outside)),
     };
     try state.grid.blit(&state.base, 0, 0, 100, 40);
     if (index % 2 == 0) state.dialog.focusNext() else state.dialog.focusPrevious();

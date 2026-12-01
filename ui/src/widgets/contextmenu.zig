@@ -10,10 +10,12 @@
 //! - `Options` keeps `x`, `y` and `positioning_item` from `IPopupOptions`.
 //! - `popup(items, options, on_hide)` mirrors the native `popup` helper.
 //!
-//! There is no OS menu window here. Unlike the browser `Menu` widget, this
-//! context menu is **not part of the DOM** and does not take part in
-//! `Document` focus or event listeners. It paints into a host `CellGrid` like
-//! `Dialog` and the host routes key/mouse events to it while it is open.
+//! There is no OS menu window here. The menu builds its rows as `ui` DOM
+//! nodes in the window overlay document (`renderDom`), but the host still
+//! routes key/mouse events to it while it is open: DOM focus, tab order and
+//! listeners are not involved yet. Its rounded frame uses the native
+//! cell-border protocol when the surface supports it and glyph corners
+//! otherwise.
 //!
 //! JavaScript closures have no direct Zig equivalent, so `click` and `on_hide`
 //! carry an explicit `context` pointer with the callback. The returned
@@ -152,27 +154,91 @@ pub const ContextMenu = struct {
     viewport_cols: usize = 0,
     viewport_rows: usize = 0,
     pressed: Press = .none,
+    /// Window-level overlay document and the menu's detached root. The root is
+    /// rebuilt only when the menu state changes, not on every frame.
+    doc: ?*dom.Document = null,
+    root: ?*dom.Node = null,
+    dirty: bool = true,
+    visible: bool = false,
 
     pub fn deinit(self: *ContextMenu) void {
+        if (self.root) |root| {
+            if (self.doc) |doc| doc.destroy(root);
+        }
+        self.root = null;
+        self.doc = null;
         self.levels.deinit(self.allocator);
         self.arena.deinit();
         self.allocator.destroy(self);
     }
 
-    /// Paints the menu into a host grid. The caller composites this after its
-    /// normal UI paint and before ANSI encoding.
-    pub fn render(self: *ContextMenu, grid: *CellGrid) void {
-        self.renderWithBorderCapabilities(grid, .{});
+    /// The menu's overlay root, for a host that wants to push it on its popup
+    /// stack. The root exists after the first `renderDom` call.
+    pub fn rootNode(self: *const ContextMenu) ?*dom.Node {
+        return self.root;
     }
 
-    pub fn renderWithBorderCapabilities(
-        self: *ContextMenu,
-        grid: *CellGrid,
-        caps: cell_border.Capabilities,
-    ) void {
-        if (!self.open or self.levels.items.len == 0) return;
-        self.layout(grid.cols, grid.rows);
-        for (self.levels.items) |*level| self.paintLevel(grid, level, caps);
+    /// Builds the menu as overlay DOM nodes. The host calls this each frame
+    /// while the menu is open; only a state change rebuilds the subtree.
+    /// `cell_borders` selects the native rounded border protocol instead of
+    /// glyph corners, matching the frame the menu painted before the DOM
+    /// migration.
+    pub fn renderDom(self: *ContextMenu, doc: *dom.Document, cell_borders: bool) !void {
+        if (!self.open or self.levels.items.len == 0) {
+            if (self.root) |root| {
+                if (self.visible) {
+                    root.setStyle(.{ .display = .none });
+                    self.visible = false;
+                }
+            }
+            return;
+        }
+        if (self.doc != doc) {
+            if (self.root) |root| {
+                if (self.doc) |old| old.destroy(root);
+            }
+            self.root = null;
+            self.doc = doc;
+            self.dirty = true;
+        }
+        self.layout(doc.cols, doc.rows);
+        if (self.root == null) {
+            const root = try doc.createElement(.div);
+            root.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .percent = 100 },
+            });
+            const parent = doc.root orelse blk: {
+                const document_root = try doc.createElement(.div);
+                document_root.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .percent = 100 },
+                    .height = .{ .percent = 100 },
+                });
+                doc.setRoot(document_root);
+                break :blk document_root;
+            };
+            _ = try parent.appendChild(root);
+            self.root = root;
+            self.dirty = true;
+        }
+        const root = self.root.?;
+        if (self.dirty) {
+            doc.destroyChildren(root);
+            for (self.levels.items, 0..) |*level, index| {
+                try self.buildLevel(doc, root, level, index == self.levels.items.len - 1, cell_borders);
+            }
+            self.dirty = false;
+        }
+        if (!self.visible) {
+            root.setStyle(.{ .display = .block });
+            self.visible = true;
+        }
     }
 
     /// Consumes one key while the menu is open. Returns `.closed` only when the
@@ -373,101 +439,144 @@ pub const ContextMenu = struct {
         self.layout(self.viewport_cols, self.viewport_rows);
     }
 
-    fn paintLevel(
+    fn buildLevel(
         self: *ContextMenu,
-        grid: *CellGrid,
+        doc: *dom.Document,
+        parent: *dom.Node,
         level: *const Level,
-        caps: cell_border.Capabilities,
-    ) void {
+        top_level: bool,
+        cell_borders: bool,
+    ) !void {
         const rect = level.rect;
         if (rect.width == 0 or rect.height == 0) return;
-        if (rect.x >= grid.cols or rect.y >= grid.rows) return;
-        if (rect.x + rect.width > grid.cols or rect.y + rect.height > grid.rows) return;
+        const theme = self.options.theme;
+        const frame = try doc.createElement(.div);
+        frame.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(rect.x) },
+            .top = .{ .cells = @floatFromInt(rect.y) },
+            .width = .{ .cells = @floatFromInt(rect.width) },
+            .height = .{ .cells = @floatFromInt(rect.height) },
+            .background = theme.background,
+            .overflow = .hidden,
+            .z_index = if (top_level) 0 else 1,
+        });
+        if (cell_borders) {
+            frame.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(rect.x) },
+                .top = .{ .cells = @floatFromInt(rect.y) },
+                .width = .{ .cells = @floatFromInt(rect.width) },
+                .height = .{ .cells = @floatFromInt(rect.height) },
+                .background = theme.background,
+                .overflow = .hidden,
+                .border = .all(1),
+                .border_style = .rounded,
+                .border_color = theme.border,
+                .z_index = if (top_level) 0 else 1,
+            });
+        }
+        _ = try parent.appendChild(frame);
 
-        const frame_rect: style.Rect = .{
-            .x = @floatFromInt(rect.x),
-            .y = @floatFromInt(rect.y),
-            .w = @floatFromInt(rect.width),
-            .h = @floatFromInt(rect.height),
-        };
-        const native_frame = if (caps.has(.round))
-            cell.RoundedCellFrame.capture(grid, frame_rect)
-        else
-            null;
+        if (!cell_borders) try self.buildGlyphFrame(doc, frame, rect.width, rect.height, theme);
 
-        const bg_paint = PaintStyle{
-            .fg = cell.packColor(self.options.theme.foreground),
-            .bg = cell.packColor(self.options.theme.background),
-        };
-        grid.clearBordersRect(frame_rect.x, frame_rect.y, frame_rect.w, frame_rect.h);
-        grid.fillRect(
-            frame_rect.x,
-            frame_rect.y,
-            frame_rect.w,
-            frame_rect.h,
-            bg_paint,
-        );
-
-        const inner_x = rect.x + border_cells;
+        const inner_width = level.inner_width;
         var row_index: usize = 0;
         while (row_index < level.visible) : (row_index += 1) {
             const index = level.scroll_top + row_index;
             if (index >= level.items.len) break;
-            const y = rect.y + border_cells + row_index;
-            const item = &level.items[index];
-            self.paintItem(grid, level, item, index, inner_x, y);
-        }
-
-        const frame_paint = PaintStyle{
-            .fg = cell.packColor(self.options.theme.border),
-            .bg = cell.packColor(self.options.theme.background),
-        };
-        if (native_frame) |native| {
-            native.paint(grid, caps, .{ .rgb = self.options.theme.border });
-        } else {
-            grid.paintRoundedFrame(frame_rect, frame_paint);
+            try self.buildItem(doc, frame, level, &level.items[index], index, row_index, inner_width);
         }
     }
 
-    fn paintItem(
+    fn buildGlyphFrame(
         self: *ContextMenu,
-        grid: *CellGrid,
+        doc: *dom.Document,
+        frame: *dom.Node,
+        width: usize,
+        height: usize,
+        theme: Theme,
+    ) !void {
+        _ = self;
+        if (width < 2 or height < 2) return;
+        if (width == 1 and height == 1) {
+            _ = try textSpan(doc, frame, 0, 0, "┼", .{ .color = theme.border }, null);
+            return;
+        }
+        const horizontal = width - 2;
+        if (horizontal > 0) {
+            const allocator = doc.arena.allocator();
+            var top: std.ArrayList(u8) = .empty;
+            defer top.deinit(allocator);
+            try top.appendSlice(allocator, "╭");
+            try appendRepeated(&top, allocator, "─", horizontal);
+            try top.appendSlice(allocator, "╮");
+            var bottom: std.ArrayList(u8) = .empty;
+            defer bottom.deinit(allocator);
+            try bottom.appendSlice(allocator, "╰");
+            try appendRepeated(&bottom, allocator, "─", horizontal);
+            try bottom.appendSlice(allocator, "╯");
+            _ = try textSpan(doc, frame, 0, 0, top.items, .{ .color = theme.border }, null);
+            _ = try textSpan(doc, frame, 0, height - 1, bottom.items, .{ .color = theme.border }, null);
+        }
+        if (height > 2) {
+            for (1..height - 1) |row| {
+                _ = try textSpan(doc, frame, 0, row, "│", .{ .color = theme.border }, null);
+                _ = try textSpan(doc, frame, width - 1, row, "│", .{ .color = theme.border }, null);
+            }
+        }
+    }
+
+    fn buildItem(
+        self: *ContextMenu,
+        doc: *dom.Document,
+        frame: *dom.Node,
         level: *const Level,
         item: *const Item,
         index: usize,
-        inner_x: usize,
-        y: usize,
-    ) void {
-        const selected = level.focused != null and level.focused.? == index;
+        row_index: usize,
+        inner_width: usize,
+    ) !void {
         const theme = self.options.theme;
+        const selected = level.focused != null and level.focused.? == index;
         const bg = if (selected) theme.selection_background else theme.background;
+        const top = row_index + border_cells;
+        const left = border_cells;
 
         if (item.type == .separator) {
-            const width = level.inner_width -| 2;
+            const width = inner_width -| 2;
             if (width == 0) return;
-            const paint = PaintStyle{
-                .fg = cell.packColor(theme.separator),
-                .bg = cell.packColor(bg),
-            };
-            grid.fillGlyphSpan(
-                grid.index(inner_x + 1, y),
-                width,
-                '─',
-                1,
-                paint,
-                false,
-            );
+            const separator = try doc.createElement(.div);
+            separator.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(left + 1) },
+                .top = .{ .cells = @floatFromInt(top) },
+                .width = .{ .cells = @floatFromInt(width) },
+                .height = .{ .cells = 1 },
+                .overflow = .hidden,
+                .background = bg,
+            });
+            _ = try frame.appendChild(separator);
+            const allocator = doc.arena.allocator();
+            var text: std.ArrayList(u8) = .empty;
+            defer text.deinit(allocator);
+            try appendRepeated(&text, allocator, "─", width);
+            _ = try textSpan(doc, separator, 0, 0, text.items, .{ .color = theme.separator }, null);
             return;
         }
 
         if (selected) {
-            grid.fillRect(
-                @floatFromInt(inner_x),
-                @floatFromInt(y),
-                @floatFromInt(level.inner_width),
-                1,
-                .{ .fg = 0, .bg = cell.packColor(bg) },
-            );
+            const row = try doc.createElement(.div);
+            row.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(left) },
+                .top = .{ .cells = @floatFromInt(top) },
+                .width = .{ .cells = @floatFromInt(inner_width) },
+                .height = .{ .cells = 1 },
+                .background = bg,
+                .overflow = .hidden,
+            });
+            _ = try frame.appendChild(row);
         }
 
         const enabled = item.enabled;
@@ -477,57 +586,52 @@ pub const ContextMenu = struct {
             theme.selection_foreground
         else
             theme.foreground;
-        const text_paint = PaintStyle{
-            .fg = cell.packColor(fg),
-            .bg = cell.packColor(bg),
-            .attrs = if (!enabled) cell.Attr.dim else 0,
-        };
 
         if (item.checked) {
-            const glyph: u21 = if (item.type == .radio) radio_glyph else check_glyph;
-            grid.putCodepoint(inner_x + left_padding, y, glyph, 1, text_paint);
+            const glyph = if (item.type == .radio) "●" else "✓";
+            _ = try textSpan(doc, frame, left + left_padding, top, glyph, .{
+                .color = fg,
+                .dim = !enabled,
+            }, null);
         }
 
         const submenu = item.submenu.len > 0;
         const accelerator_width = textWidth(item.accelerator);
-        var content_end = inner_x + level.inner_width -| right_padding;
-        var accelerator_x: ?usize = null;
+        var content_end = inner_width -| right_padding;
         if (submenu) {
             const arrow_x = content_end -| 1;
             content_end -|= 2;
-            const arrow_paint = PaintStyle{
-                .fg = cell.packColor(fg),
-                .bg = cell.packColor(bg),
-                .attrs = text_paint.attrs | cell.Attr.dim,
-            };
-            grid.putCodepoint(arrow_x, y, submenu_glyph, 1, arrow_paint);
+            _ = try textSpan(doc, frame, left + arrow_x, top, "›", .{
+                .color = fg,
+                .dim = true,
+            }, null);
         }
         if (accelerator_width > 0) {
-            const width = accelerator_width;
-            if (content_end >= inner_x + label_offset + 1 + width) {
-                const x = content_end - width;
-                accelerator_x = x;
+            if (content_end >= label_offset + 1 + accelerator_width) {
+                const x = content_end - accelerator_width;
+                _ = try textSpan(doc, frame, left + x, top, item.accelerator, .{
+                    .color = if (!enabled)
+                        theme.disabled
+                    else if (selected)
+                        theme.selection_foreground
+                    else
+                        theme.accelerator,
+                    .dim = true,
+                }, null);
                 content_end = x -| 1;
             }
         }
 
-        const label_x = inner_x + label_offset;
+        const label_x = left + label_offset;
         const label_width = content_end -| label_x;
         if (label_width > 0 and item.label.len > 0) {
-            drawLabel(grid, label_x, y, label_width, item.label, text_paint);
-        }
-        if (accelerator_x) |x| {
-            const accelerator_paint = PaintStyle{
-                .fg = cell.packColor(if (!enabled)
-                    theme.disabled
-                else if (selected)
-                    theme.selection_foreground
-                else
-                    theme.accelerator),
-                .bg = cell.packColor(bg),
-                .attrs = cell.Attr.dim,
-            };
-            drawText(grid, x, y, accelerator_width, item.accelerator, accelerator_paint);
+            const allocator = doc.arena.allocator();
+            const visible = try labelText(allocator, item.label, label_width);
+            defer allocator.free(visible);
+            _ = try textSpan(doc, frame, label_x, top, visible, .{
+                .color = fg,
+                .dim = !enabled,
+            }, null);
         }
     }
 
@@ -571,6 +675,7 @@ pub const ContextMenu = struct {
         }
         level.focused = index;
         level.reveal_focus = true;
+        self.dirty = true;
         if (self.levels.items.len > level_index + 1) {
             if (self.levels.items[level_index + 1].owner_index != index) {
                 self.truncateLevels(level_index + 1);
@@ -614,6 +719,7 @@ pub const ContextMenu = struct {
             child.reveal_focus = false;
         }
         self.levels.append(self.allocator, child) catch return false;
+        self.dirty = true;
         self.levels.items[level_index].focused = owner_index;
         self.levels.items[level_index].reveal_focus = true;
         self.relayout();
@@ -621,7 +727,10 @@ pub const ContextMenu = struct {
     }
 
     fn truncateLevels(self: *ContextMenu, length: usize) void {
-        if (self.levels.items.len > length) self.levels.items.len = length;
+        if (self.levels.items.len > length) {
+            self.levels.items.len = length;
+            self.dirty = true;
+        }
     }
 
     fn activateFocused(self: *ContextMenu, level_index: usize, mods: Event) Action {
@@ -732,6 +841,7 @@ pub const ContextMenu = struct {
         const distance = @abs(mouse_event.delta_y);
         level.reveal_focus = false;
         level.scroll_top = @min(max_top, if (mouse_event.delta_y < 0) level.scroll_top -| distance else level.scroll_top +| distance);
+        self.dirty = true;
         self.relayout();
     }
 
@@ -904,55 +1014,74 @@ fn textWidth(text: []const u8) usize {
     return width;
 }
 
-fn drawText(
-    grid: *CellGrid,
-    x: usize,
-    y: usize,
-    max_width: usize,
-    text: []const u8,
-    paint: PaintStyle,
-) void {
-    var column = x;
-    var offset: usize = 0;
-    while (offset < text.len and column < x + max_width) {
-        const decoded = dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        const width = dom.defaultMeasureWidth(decoded.cp);
-        if (column + width > x + max_width) break;
-        grid.putCodepoint(column, y, decoded.cp, width, paint);
-        column += width;
-        offset += decoded.len;
-    }
+const SpanPaint = struct {
+    color: style.Color,
+    dim: bool = false,
+};
+
+/// An absolutely positioned, clipped span of menu text. Text nodes cannot be
+/// positioned themselves, so each label/accelerator/glyph gets one span.
+fn textSpan(
+    doc: *dom.Document,
+    parent: *dom.Node,
+    left: usize,
+    top: usize,
+    value: []const u8,
+    paint: SpanPaint,
+    background: ?style.Color,
+) !*dom.Node {
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .height = .{ .cells = 1 },
+        .white_space = .nowrap,
+        .overflow = .hidden,
+        .background = background,
+    });
+    const text = try doc.createText(value);
+    text.setStyle(.{
+        .color = paint.color,
+        .dim = paint.dim,
+    });
+    _ = try span.appendChild(text);
+    _ = try parent.appendChild(span);
+    return span;
 }
 
-fn drawLabel(
-    grid: *CellGrid,
-    x: usize,
-    y: usize,
-    max_width: usize,
-    text: []const u8,
-    paint: PaintStyle,
-) void {
-    if (max_width == 0) return;
-    var column = x;
+fn appendRepeated(out: *std.ArrayList(u8), allocator: Allocator, value: []const u8, count: usize) !void {
+    var index: usize = 0;
+    while (index < count) : (index += 1) try out.appendSlice(allocator, value);
+}
+
+/// Mirrors the cell `drawLabel` truncation: append the ellipsis in the last
+/// available cell, dropping the final glyph when it already filled the width.
+fn labelText(allocator: Allocator, text: []const u8, max_width: usize) ![]u8 {
+    if (max_width == 0) return allocator.dupe(u8, "");
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var column: usize = 0;
     var offset: usize = 0;
+    var last_start: usize = 0;
     var truncated = false;
     while (offset < text.len) {
         const decoded = dom.decodeAt(text, offset);
         if (decoded.len == 0) break;
         const width = dom.defaultMeasureWidth(decoded.cp);
-        if (column + width > x + max_width) {
+        if (column + width > max_width) {
             truncated = true;
             break;
         }
-        grid.putCodepoint(column, y, decoded.cp, width, paint);
+        last_start = out.items.len;
+        try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
         column += width;
         offset += decoded.len;
     }
-    if (!truncated) return;
-    if (column < x + max_width - 1) {
-        grid.putCodepoint(column, y, ellipsis, 1, paint);
-    } else if (max_width > 0) {
-        grid.putCodepoint(x + max_width - 1, y, ellipsis, 1, paint);
+    if (!truncated) return out.toOwnedSlice(allocator);
+    if (column >= max_width and out.items.len > 0) {
+        out.shrinkRetainingCapacity(last_start);
     }
+    try out.appendSlice(allocator, "…");
+    return out.toOwnedSlice(allocator);
 }

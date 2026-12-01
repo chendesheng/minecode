@@ -147,8 +147,13 @@ fn paintBox(
                     }
                 } else {
                     const round = style.border_style == .rounded;
+                    // In cell-border mode the style border is zeroed during box
+                    // derivation; the protocol edges live on `cell_border`, and
+                    // a rounded box still uses the native rounded frame.
+                    const frame_border = if (borders.cell_borders) current.cell_border else border;
                     const want_rounded_frame = round and borders.capabilities.has(.round) and
-                        border.left > 0 and border.right > 0 and border.top > 0 and border.bottom > 0;
+                        frame_border.left > 0 and frame_border.right > 0 and
+                        frame_border.top > 0 and frame_border.bottom > 0;
                     const fill = if (paints_background or want_rounded_frame) Rect.intersect(rect, clip) else Rect{};
                     const rounded_frame = if (want_rounded_frame and std.meta.eql(fill, rect))
                         cell.RoundedCellFrame.capture(grid, rect)
@@ -159,7 +164,7 @@ fn paintBox(
                     }
                     if (rounded_frame) |frame| {
                         if (paints_background) grid.clearBordersRect(rect.x, rect.y, rect.w, rect.h);
-                        const stroke = cellBorderStroke(border.top, border_color, own);
+                        const stroke = cellBorderStroke(frame_border.top, border_color, own);
                         frame.paint(grid, borders.capabilities, stroke.color);
                     } else if (borders.cell_borders) {
                         drawCellBorder(grid, rect, current.cell_border, style.border_style, border_color, own, clip);
