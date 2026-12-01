@@ -257,13 +257,13 @@ test "ListView: DOM rows reuse their template while the window is stable" {
     try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
     try testing.expectEqual(@as(usize, 3), counter.templates);
     try testing.expectEqual(@as(usize, 3), counter.elements);
-    try testing.expectEqual(@as(usize, 3), view.dom_rows.items.len);
+    try testing.expectEqual(@as(usize, 3), view.domRowCount());
 
     // A repaint over the same window reuses every row template.
     try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
     try testing.expectEqual(@as(usize, 3), counter.templates);
     try testing.expectEqual(@as(usize, 6), counter.elements);
-    try testing.expectEqual(@as(usize, 3), view.dom_rows.items.len);
+    try testing.expectEqual(@as(usize, 3), view.domRowCount());
 
     // Scrolling removes the row that left the window and creates only the
     // entering row; the shared rows keep their templates.
@@ -271,7 +271,7 @@ test "ListView: DOM rows reuse their template while the window is stable" {
     try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
     try testing.expectEqual(@as(usize, 4), counter.templates);
     try testing.expectEqual(@as(usize, 1), counter.disposed);
-    try testing.expectEqual(@as(usize, 3), view.dom_rows.items.len);
+    try testing.expectEqual(@as(usize, 3), view.domRowCount());
 
     // Replacing an element disposes its old template and element binding; the
     // other visible rows keep their nodes.
@@ -281,5 +281,5 @@ test "ListView: DOM rows reuse their template while the window is stable" {
     try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
     try testing.expectEqual(@as(usize, 1), counter.disposed_elements);
     try testing.expectEqual(@as(usize, 5), counter.templates);
-    try testing.expectEqual(@as(usize, 3), view.dom_rows.items.len);
+    try testing.expectEqual(@as(usize, 3), view.domRowCount());
 }

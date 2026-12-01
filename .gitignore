@@ -5,6 +5,7 @@ dist/
 debug.log
 zig-pkg/
 .zig-global-cache/
+.zig-cache-global/
 
 .zhome/
 .cache-ext/

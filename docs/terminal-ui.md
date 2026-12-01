@@ -1165,10 +1165,14 @@ Public surface for the POC:
   bar. Only a box already at its maximum width narrows its content. Cell-grid
   virtualized lists (Explorer, SCM, Extensions) publish their visible rows as
   native DOM elements under a `ScrollView`; the shared list/tree range map
-  still owns row geometry, input and selection. `ListView` exposes the
-  upstream-shaped `DomRenderer` template contract, used by Explorer and
-  Extensions; `ListView` retains visible row nodes and calls
-  `disposeTemplate`/`disposeElement` when a row leaves the window. There is no CSS
+  still owns row geometry, input and selection. The shared
+  `ui/src/widgets/list_view_dom.zig` row host owns the retained window:
+  `ui.RowHost` materializes only the visible rows, reuses the template and
+  node of an index that stays visible, disposes rows that leave, and owns a
+  separate sticky-row overlay above the scrolling content. `ListView` exposes
+  the upstream-shaped `DomRenderer` template contract on top of it, used by
+  Explorer and Extensions; both call `disposeTemplate`/`disposeElement` when a
+  row leaves the window. There is no CSS
   `overflow: scroll`/`auto`; list windowing and editor scrolling keep their
   own view-model state. A layout-level `overflow: scroll`/`auto` for every box
   is future work; it would move scroll state into the box tree.
