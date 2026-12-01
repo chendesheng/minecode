@@ -248,6 +248,7 @@ pub const HistoryState = struct {
 pub const WindowState = struct {
     message: ?[]const u8 = null,
     forced_close: bool = false,
+    forced_group_close: bool = false,
     opened_path: ?[]const u8 = null,
     tab_delta: isize = 0,
 
@@ -257,6 +258,7 @@ pub const WindowState = struct {
             .create_status_entry_fn = createStatus,
             .set_message_fn = setMessage,
             .force_close_active_fn = forceClose,
+            .force_close_active_group_fn = forceCloseGroup,
             .open_path_fn = openPath,
             .switch_tab_fn = switchTab,
         };
@@ -271,6 +273,10 @@ pub const WindowState = struct {
     pub fn forceClose(context: *anyopaque) anyerror!void {
         const self: *WindowState = @ptrCast(@alignCast(context));
         self.forced_close = true;
+    }
+    pub fn forceCloseGroup(context: *anyopaque) anyerror!void {
+        const self: *WindowState = @ptrCast(@alignCast(context));
+        self.forced_group_close = true;
     }
     pub fn openPath(context: *anyopaque, path: []const u8) anyerror!void {
         const self: *WindowState = @ptrCast(@alignCast(context));

@@ -190,6 +190,7 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
         }
         fn message(_: *anyopaque, _: []const u8) void {}
         fn forceClose(_: *anyopaque) anyerror!void {}
+        fn forceCloseGroup(_: *anyopaque) anyerror!void {}
         fn openPath(_: *anyopaque, _: []const u8) anyerror!void {}
         fn switchTab(_: *anyopaque, _: isize) anyerror!void {}
     };
@@ -213,6 +214,7 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
             .create_status_entry_fn = no_window.create,
             .set_message_fn = no_window.message,
             .force_close_active_fn = no_window.forceClose,
+            .force_close_active_group_fn = no_window.forceCloseGroup,
             .open_path_fn = no_window.openPath,
             .switch_tab_fn = no_window.switchTab,
         },

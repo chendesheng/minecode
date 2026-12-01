@@ -356,9 +356,17 @@ pub const GroupActions = struct {
     }
 
     fn action(self: *GroupActions, id: []const u8, title: []const u8, comptime run: anytype, comptime args: anytype) actions.Action2 {
+        return self.actionWithOptions(id, title, run, args, true);
+    }
+
+    fn hiddenAction(self: *GroupActions, id: []const u8, title: []const u8, comptime run: anytype, comptime args: anytype) actions.Action2 {
+        return self.actionWithOptions(id, title, run, args, false);
+    }
+
+    fn actionWithOptions(self: *GroupActions, id: []const u8, title: []const u8, comptime run: anytype, comptime args: anytype, f1: bool) actions.Action2 {
         return .{
             .command = .{ .id = id, .title = title, .category = "View" },
-            .f1 = true,
+            .f1 = f1,
             .context = self,
             .run_fn = struct {
                 fn invoke(context: *anyopaque, _: ServicesAccessor) !void {
@@ -422,12 +430,13 @@ pub const GroupActions = struct {
         }
     }
 
-    /// Port of `workbench.action.closeGroup`: move the active group's editors
-    /// into the most recently active other group, then remove the group.
-    pub fn closeActiveGroup(self: *GroupActions) !void {
+    /// Removes the active empty group. This is the empty-group path of
+    /// `workbench.action.closeGroup` and the fallback `closeActiveEditor`
+    /// uses when its group has no tabs.
+    pub fn closeEmptyActiveGroup(self: *GroupActions) !void {
         self.part.active_sash = null;
         const source = self.part.activeView() orelse return;
-        if (self.part.count() <= 1) return;
+        if (source.tabs.items.len != 0 or self.part.count() <= 1) return;
         const ordered_groups = try self.part.service.getGroups(self.part.allocator, .MOST_RECENTLY_ACTIVE);
         defer self.part.allocator.free(ordered_groups);
         var destination: ?*GroupView = null;
@@ -440,6 +449,24 @@ pub const GroupActions = struct {
         }
         const target = destination orelse return;
         try self.part.mergeGroup(source, target, self.transfer);
+    }
+
+    /// Port of upstream `workbench.action.closeEditorsAndGroup`: close every
+    /// editor in the active group with the normal confirmation flow. Closing
+    /// the last tab empties the group; the editor part removes it when another
+    /// non-empty group remains.
+    pub fn closeEditorsAndGroup(self: *GroupActions) !void {
+        const pane = self.part.activeView() orelse return;
+        if (pane.tabs.items.len == 0) return self.closeEmptyActiveGroup();
+        try pane.closeEditorsWithOptions(pane.tabs.items, self.dialog_service.*, self.close_host, .{});
+    }
+
+    /// `workbench.action.closeGroup`: remove an empty group, otherwise close
+    /// its editors through the closeEditorsAndGroup path.
+    pub fn closeGroup(self: *GroupActions) !void {
+        const pane = self.part.activeView() orelse return;
+        if (pane.tabs.items.len == 0) return self.closeEmptyActiveGroup();
+        try self.closeEditorsAndGroup();
     }
 
     /// Port of `workbench.action.joinTwoGroups`: merge the active group into
@@ -555,7 +582,7 @@ pub const GroupActions = struct {
     pub fn closeActiveEditor(self: *GroupActions) !void {
         self.close_host.prepare_dialog(self.close_host.context);
         const pane = self.part.activeView() orelse return;
-        if (pane.tabs.items.len == 0) return self.closeActiveGroup();
+        if (pane.tabs.items.len == 0) return self.closeEmptyActiveGroup();
         const tab = pane.activeTab() orelse return;
         try self.closeEditor(pane, tab);
     }
@@ -578,9 +605,10 @@ pub const GroupActions = struct {
         _ = self.history.reopenLastClosedEditor();
     }
 
-    pub fn closeAndReopenActions(self: *GroupActions) [2]actions.Action2 {
+    pub fn closeAndReopenActions(self: *GroupActions) [3]actions.Action2 {
         return .{
             self.action("workbench.action.closeActiveEditor", "Close Editor", closeActiveEditor, .{}),
+            self.hiddenAction("workbench.action.closeEditorsAndGroup", "Close Editors and Group", closeEditorsAndGroup, .{}),
             self.action("workbench.action.reopenClosedEditor", "Reopen Closed Editor", reopenLastClosedEditor, .{}),
         };
     }
@@ -622,7 +650,7 @@ pub const GroupActions = struct {
 
     pub fn joinActions(self: *GroupActions) [2]actions.Action2 {
         return .{
-            self.action("workbench.action.closeGroup", "Close Editor Group", closeActiveGroup, .{}),
+            self.action("workbench.action.closeGroup", "Close Editor Group", closeGroup, .{}),
             self.action("workbench.action.joinTwoGroups", "Join Editor Group with Next Group", joinTwoGroups, .{}),
         };
     }

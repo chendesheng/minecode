@@ -113,6 +113,9 @@ pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../vs/workben
         fn closeActive(context: *anyopaque) !void {
             try get(context).forceCloseActive();
         }
+        fn closeActiveGroup(context: *anyopaque) !void {
+            try get(context).forceCloseActiveGroup();
+        }
         fn openPath(context: *anyopaque, path: []const u8) !void {
             try get(context).openPath(path);
         }
@@ -144,6 +147,7 @@ pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../vs/workben
         .update_configuration = Host.updateConfiguration,
         .status_hint = Host.statusHint,
         .force_close_active = Host.closeActive,
+        .force_close_active_group = Host.closeActiveGroup,
         .open_path = Host.openPath,
         .switch_tab = Host.switchTab,
         .history_back = Host.historyBack,

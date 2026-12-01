@@ -4236,14 +4236,28 @@ pub const TerminalWorkbench = struct {
         return false;
     }
 
-    /// Closes the active tab without the dirty confirmation. `:q!` uses this;
-    /// all other close paths keep the confirmation.
+    /// Closes the active tab without the dirty confirmation.
     pub fn forceCloseActive(self: *TerminalWorkbench) !void {
         self.part.active_sash = null;
         self.editor_drop_target.clearTabDrag();
         const pane = self.activePane() orelse return;
         const tab = pane.activeTab() orelse return;
         try self.performCloseTab(pane, tab);
+    }
+
+    /// Force-closes every tab in the active group without the dirty
+    /// confirmation. `:q!` uses this; the group is removed when it empties and
+    /// another group remains.
+    pub fn forceCloseActiveGroup(self: *TerminalWorkbench) !void {
+        self.part.active_sash = null;
+        self.editor_drop_target.clearTabDrag();
+        const pane = self.activePane() orelse return;
+        const tab_count = pane.tabs.items.len;
+        var index: usize = 0;
+        while (index < tab_count) : (index += 1) {
+            const tab = pane.activeTab() orelse break;
+            try self.performCloseTab(pane, tab);
+        }
     }
 
     /// The group owns dirty-close confirmation; the host supplies disposal

@@ -681,7 +681,7 @@ test "Helix: command line escape, quit, edit and reload" {
     try quit.sendChar(':');
     try quit.sendText("q!");
     try quit.send(.enter);
-    try std.testing.expect(quit.window.forced_close);
+    try std.testing.expect(quit.window.forced_group_close);
 
     const edit = try Harness.init(std.testing.allocator, "abc");
     defer edit.deinit();
@@ -922,13 +922,13 @@ test "Helix: command line buffer and window commands" {
     try wq.sendChar(':');
     try wq.sendText("wq");
     try wq.send(.enter);
-    try std.testing.expectEqualStrings("workbench.action.closeActiveEditor", wq.commands.last.?);
+    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", wq.commands.last.?);
 
     const split = try Harness.init(std.testing.allocator, "abc");
     defer split.deinit();
     try split.sendCtrl('w');
     try split.sendChar('q');
-    try std.testing.expectEqualStrings("workbench.action.closeActiveEditor", split.commands.last.?);
+    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", split.commands.last.?);
 
     const comment = try Harness.init(std.testing.allocator, "abc");
     defer comment.deinit();

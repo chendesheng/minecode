@@ -34,6 +34,7 @@
 ["workbench.action.openSettingsJson","Open User Settings (JSON)","Preferences","",true,false,false,true,true]
 ["workbench.action.openGlobalKeybindingsFile","Open Keyboard Shortcuts (JSON)","Preferences","",true,false,false,true,true]
 ["workbench.action.closeActiveEditor","Close Editor","View","",true,false,false,true,true]
+["workbench.action.closeEditorsAndGroup","Close Editors and Group","View","",false,false,false,false,false]
 ["workbench.action.reopenClosedEditor","Reopen Closed Editor","View","",true,false,false,true,true]
 ["breadcrumbs.focusAndSelect","Focus and Select Breadcrumbs","View","",true,false,false,true,true]
 ["breadcrumbs.focus","Focus Breadcrumbs","View","",true,false,false,true,true]

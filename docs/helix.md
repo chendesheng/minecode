@@ -193,9 +193,10 @@ Changes:
   `:bd`/`:bc`/`:bclose`, `:sp`, `:vsp`, `:noh`, `:$`, a numeric line,
   `:format`, and
   `:set ignorecase|noignorecase|smartcase|regex|noregex`.
-- `:q`, `:q!`, `:wq`, `:x`, `:bd` and `Ctrl-w q`/`Ctrl-w c` close the active
-  tab; the engine ends its interaction with that tab before the next key and
-  never reads the closed editor's state.
+- `:q`, `:q!`, `:wq`, `:x` and `Ctrl-w q`/`Ctrl-w c` close the active view
+  (the workbench editor group). `:bd`/`:bc`/`:bclose` close the active
+  buffer/tab instead. The engine ends its interaction with the closed editor
+  before the next key and never reads its state.
 - Unknown commands report `Helix: unsupported command`.
 - The `:`, `/`, `?`, `s`/`S` and replace prompts support text input,
   Backspace, `Ctrl-u`, `Ctrl-w`, Enter and Escape.

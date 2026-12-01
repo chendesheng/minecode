@@ -13,6 +13,19 @@ const completion = @import("../../../../../editor/common/languages/completion.zi
 pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) type {
     return struct {
         const TestWindow = @import("../../../../test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
+
+        fn sendEx(host: *BuiltinExtensionHost, command: []const u8) !void {
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = ':' } }));
+            for (command) |byte| {
+                try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = byte } }));
+            }
+            try std.testing.expect(host.dispatchKey(&.{ .key = .enter }));
+        }
+
+        fn splitActiveView(host: *BuiltinExtensionHost) !void {
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'v' } }));
+        }
         test "Vim extension: registers a key handler and edits through the host" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
@@ -162,6 +175,84 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!(workbench.configuration orelse return error.MissingConfiguration).getBool("vim.enabled", false));
             try workbench.setUserSettingsPaths(&.{settings_path});
             try std.testing.expect((workbench.configuration orelse return error.MissingConfiguration).getBool("vim.enabled", false));
+        }
+
+        test "Vim extension: :q closes the active view, not just its tab" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "alpha" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "beta" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "c.txt", .data = "gamma" });
+            var a_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var b_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var c_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const a_len = try tmp.dir.realPathFile(io, "a.txt", &a_buffer);
+            const b_len = try tmp.dir.realPathFile(io, "b.txt", &b_buffer);
+            const c_len = try tmp.dir.realPathFile(io, "c.txt", &c_buffer);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{ a_buffer[0..a_len], b_buffer[0..b_len] }, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try vim_extension.create(allocator));
+            host.activate();
+
+            try splitActiveView(host);
+            try workbench.openPath(c_buffer[0..c_len]);
+            try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
+            try std.testing.expectEqual(@as(usize, 4), workbench.tabCount());
+
+            try sendEx(host, "q");
+            try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
+            try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
+            try std.testing.expectEqualStrings("b.txt", workbench.activeTab().?.input.getName());
+
+            // A second close on the last group closes its tabs and leaves the
+            // empty editor surface, as the terminal workbench does elsewhere.
+            try sendEx(host, "q");
+            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+            try std.testing.expect(workbench.activeTab() == null);
+        }
+
+        test "Vim extension: :bd closes only the active buffer in a split view" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "alpha" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "beta" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "c.txt", .data = "gamma" });
+            var a_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var b_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var c_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const a_len = try tmp.dir.realPathFile(io, "a.txt", &a_buffer);
+            const b_len = try tmp.dir.realPathFile(io, "b.txt", &b_buffer);
+            const c_len = try tmp.dir.realPathFile(io, "c.txt", &c_buffer);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{ a_buffer[0..a_len], b_buffer[0..b_len] }, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try vim_extension.create(allocator));
+            host.activate();
+
+            try splitActiveView(host);
+            try workbench.openPath(c_buffer[0..c_len]);
+            try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
+            try std.testing.expectEqual(@as(usize, 4), workbench.tabCount());
+
+            try sendEx(host, "bd");
+            try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
+            try std.testing.expectEqual(@as(usize, 3), workbench.tabCount());
+            const active = workbench.activePane().?;
+            try std.testing.expectEqual(@as(usize, 1), active.tabs.items.len);
+            try std.testing.expectEqualStrings("b.txt", active.activeTab().?.input.getName());
         }
     };
 }

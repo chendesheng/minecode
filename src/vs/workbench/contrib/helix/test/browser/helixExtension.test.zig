@@ -23,6 +23,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(host.dispatchKey(&.{ .key = .enter }));
         }
 
+        /// Ctrl-w v splits the active editor into a new active group.
+        fn splitActiveView(host: *BuiltinExtensionHost) !void {
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'v' } }));
+        }
+
         test "Helix extension: registers a key handler and edits through the host" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
@@ -204,19 +210,22 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("hello\n", value.items);
         }
 
-        test "Helix extension: :q closes a clean tab without using the freed editor" {
+        test "Helix extension: :q closes the active view, not just its tab" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
             defer tmp.cleanup();
-            try tmp.dir.writeFile(io, .{ .sub_path = "first.txt", .data = "first\n" });
-            try tmp.dir.writeFile(io, .{ .sub_path = "second.txt", .data = "second\n" });
-            var first_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            var second_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            const first_len = try tmp.dir.realPathFile(io, "first.txt", &first_buffer);
-            const second_len = try tmp.dir.realPathFile(io, "second.txt", &second_buffer);
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "alpha" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "beta" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "c.txt", .data = "gamma" });
+            var a_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var b_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var c_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const a_len = try tmp.dir.realPathFile(io, "a.txt", &a_buffer);
+            const b_len = try tmp.dir.realPathFile(io, "b.txt", &b_buffer);
+            const c_len = try tmp.dir.realPathFile(io, "c.txt", &c_buffer);
 
-            const workbench_window = try TestWindow.init(allocator, io, &.{ first_buffer[0..first_len], second_buffer[0..second_len] }, 80, 24);
+            const workbench_window = try TestWindow.init(allocator, io, &.{ a_buffer[0..a_len], b_buffer[0..b_len] }, 80, 24);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
 
@@ -225,41 +234,43 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try host.registerBuiltin(try helix_extension.create(allocator));
             host.activate();
 
-            try workbench.activateIndex(1);
-            try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
-            try std.testing.expectEqualStrings("second.txt", workbench.activeTab().?.input.getName());
+            // Split b into a second group, then give that group a second tab.
+            try splitActiveView(host);
+            try workbench.openPath(c_buffer[0..c_len]);
+            try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
+            try std.testing.expectEqual(@as(usize, 4), workbench.tabCount());
+            try std.testing.expectEqual(@as(usize, 2), workbench.activePane().?.tabs.items.len);
 
-            // Closing a clean tab is synchronous: the tab's editor is freed
-            // before the command returns, so the engine must skip its
-            // post-key reconciliation on the stale editor.
+            // `:q` closes the active view (both tabs) and collapses the group;
+            // closing only the active tab would leave two groups and three tabs.
             try sendEx(host, "q");
-            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
-            try std.testing.expectEqualStrings("first.txt", workbench.activeTab().?.input.getName());
+            try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
+            try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
+            try std.testing.expectEqualStrings("b.txt", workbench.activeTab().?.input.getName());
 
-            // The force-close path takes the same guard for the last tab.
-            try sendEx(host, "q!");
+            // A second close on the last group closes its tabs and leaves the
+            // empty editor surface, as the terminal workbench does elsewhere.
+            try sendEx(host, "q");
             try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
             try std.testing.expect(workbench.activeTab() == null);
-            // With no active editor the handler is disabled, so the key is
-            // not consumed and cannot reach a freed editor.
-            try std.testing.expect(!host.dispatchKey(&.{ .key = .{ .char = 'h' } }));
         }
 
-        test "Helix extension: :wq, :x, :bd and Ctrl-w q close the active tab" {
+        test "Helix extension: :bd closes only the active buffer in a split view" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
             defer tmp.cleanup();
-            try tmp.dir.writeFile(io, .{ .sub_path = "alpha.txt", .data = "alpha\n" });
-            try tmp.dir.writeFile(io, .{ .sub_path = "beta.txt", .data = "beta\n" });
-            var alpha_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            var beta_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            const alpha_len = try tmp.dir.realPathFile(io, "alpha.txt", &alpha_buffer);
-            const beta_len = try tmp.dir.realPathFile(io, "beta.txt", &beta_buffer);
-            const alpha = alpha_buffer[0..alpha_len];
-            const beta = beta_buffer[0..beta_len];
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "alpha" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "beta" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "c.txt", .data = "gamma" });
+            var a_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var b_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var c_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const a_len = try tmp.dir.realPathFile(io, "a.txt", &a_buffer);
+            const b_len = try tmp.dir.realPathFile(io, "b.txt", &b_buffer);
+            const c_len = try tmp.dir.realPathFile(io, "c.txt", &c_buffer);
 
-            const workbench_window = try TestWindow.init(allocator, io, &.{ alpha, beta }, 80, 24);
+            const workbench_window = try TestWindow.init(allocator, io, &.{ a_buffer[0..a_len], b_buffer[0..b_len] }, 80, 24);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
 
@@ -268,25 +279,55 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try host.registerBuiltin(try helix_extension.create(allocator));
             host.activate();
 
-            try workbench.activateIndex(1);
-            try sendEx(host, "wq");
-            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
-            try std.testing.expectEqualStrings("alpha.txt", workbench.activeTab().?.input.getName());
+            try splitActiveView(host);
+            try workbench.openPath(c_buffer[0..c_len]);
+            try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
+            try std.testing.expectEqual(@as(usize, 4), workbench.tabCount());
 
+            // `:bd` closes one buffer/tab; the split view stays open.
             try sendEx(host, "bd");
-            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+            try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
+            try std.testing.expectEqual(@as(usize, 3), workbench.tabCount());
+            const active = workbench.activePane().?;
+            try std.testing.expectEqual(@as(usize, 1), active.tabs.items.len);
+            try std.testing.expectEqualStrings("b.txt", active.activeTab().?.input.getName());
+        }
 
-            try workbench.openPath(alpha);
-            try workbench.openPath(beta);
-            try workbench.activateIndex(1);
-            try sendEx(host, "x");
-            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
-            try std.testing.expectEqualStrings("alpha.txt", workbench.activeTab().?.input.getName());
+        test "Helix extension: :q! force-closes the active view" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "alpha" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "beta" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "c.txt", .data = "gamma" });
+            var a_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var b_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var c_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const a_len = try tmp.dir.realPathFile(io, "a.txt", &a_buffer);
+            const b_len = try tmp.dir.realPathFile(io, "b.txt", &b_buffer);
+            const c_len = try tmp.dir.realPathFile(io, "c.txt", &c_buffer);
 
-            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } }));
-            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'q' } }));
-            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
-            try std.testing.expect(workbench.activeTab() == null);
+            const workbench_window = try TestWindow.init(allocator, io, &.{ a_buffer[0..a_len], b_buffer[0..b_len] }, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try helix_extension.create(allocator));
+            host.activate();
+
+            try splitActiveView(host);
+            try workbench.openPath(c_buffer[0..c_len]);
+            // Dirty the active tab: `:q!` must not open the save dialog.
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "X" } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
+
+            try sendEx(host, "q!");
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
+            try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
         }
 
         test "Helix extension: :bc closes the active buffer and shows the previous one" {

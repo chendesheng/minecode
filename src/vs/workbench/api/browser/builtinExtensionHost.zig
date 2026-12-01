@@ -56,6 +56,7 @@ pub const Services = struct {
     update_configuration: *const fn (*anyopaque, []const u8, ?std.json.Value) anyerror!void,
     status_hint: *const fn (*anyopaque, []const u8) void,
     force_close_active: *const fn (*anyopaque) anyerror!void,
+    force_close_active_group: *const fn (*anyopaque) anyerror!void,
     open_path: *const fn (*anyopaque, []const u8) anyerror!void,
     switch_tab: *const fn (*anyopaque, isize) anyerror!void,
     history_back: *const fn (*anyopaque) anyerror!bool,
@@ -107,6 +108,7 @@ pub const BuiltinExtensionHost = struct {
                 .create_status_entry_fn = createStatusEntry,
                 .set_message_fn = setWindowMessage,
                 .force_close_active_fn = forceCloseActive,
+                .force_close_active_group_fn = forceCloseActiveGroup,
                 .open_path_fn = openPath,
                 .switch_tab_fn = switchTab,
             },
@@ -762,6 +764,11 @@ fn setWindowMessage(context: *anyopaque, text: []const u8) void {
 fn forceCloseActive(context: *anyopaque) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     try self.services.force_close_active(self.services.context);
+}
+
+fn forceCloseActiveGroup(context: *anyopaque) anyerror!void {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    try self.services.force_close_active_group(self.services.context);
 }
 
 fn openPath(context: *anyopaque, path: []const u8) anyerror!void {

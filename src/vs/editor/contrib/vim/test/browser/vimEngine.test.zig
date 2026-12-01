@@ -218,6 +218,42 @@ test "Vim: split commands keep their requested direction" {
     try std.testing.expectEqualStrings("workbench.action.splitEditorDown", h.commands.last.?);
 }
 
+test "Vim: window close commands target the group and :bd targets the buffer" {
+    const quit = try Harness.init(std.testing.allocator, "abc");
+    defer quit.deinit();
+    try quit.sendChar(':');
+    try quit.sendText("q");
+    try quit.send(.enter);
+    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", quit.commands.last.?);
+
+    const saved_quit = try Harness.init(std.testing.allocator, "abc");
+    defer saved_quit.deinit();
+    try saved_quit.sendChar(':');
+    try saved_quit.sendText("wq");
+    try saved_quit.send(.enter);
+    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", saved_quit.commands.last.?);
+
+    const delete = try Harness.init(std.testing.allocator, "abc");
+    defer delete.deinit();
+    try delete.sendChar(':');
+    try delete.sendText("bd");
+    try delete.send(.enter);
+    try std.testing.expectEqualStrings("workbench.action.closeActiveEditor", delete.commands.last.?);
+
+    const window = try Harness.init(std.testing.allocator, "abc");
+    defer window.deinit();
+    try window.sendCtrl('w');
+    try window.sendChar('q');
+    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", window.commands.last.?);
+
+    const force = try Harness.init(std.testing.allocator, "abc");
+    defer force.deinit();
+    try force.sendChar(':');
+    try force.sendText("q!");
+    try force.send(.enter);
+    try std.testing.expect(force.window.forced_group_close);
+}
+
 test "Vim: cw and cc are one undo step including insert" {
     const cw = try Harness.init(std.testing.allocator, "abc def");
     defer cw.deinit();

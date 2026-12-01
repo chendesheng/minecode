@@ -92,7 +92,8 @@ Command surface:
   the cursor. `:set regex`/`:set noregex` selects regex or literal matching.
 - `:w`, `:q`, `:q!`, `:wq`, `:e`, `:bn`, `:bp`, `:bd`, `:sp`, `:vsp`,
   `:noh`/`:nohlsearch`, `:set ignorecase`/`:set noignorecase`, line jumps and
-  `:$`.
+  `:$`. `:q`/`:q!`/`:wq` and `Ctrl-w q`/`Ctrl-w c` close the current view
+  (editor group); `:bd` closes the active buffer/tab.
 - `gd`, `gD`, `gh`, `gO`, `gf`, `Ctrl-]`.
   `gh` opens the hover at the cursor. Editor keydown listeners run before Vim,
   so the next key dismisses the hover before Vim executes its command; a motion

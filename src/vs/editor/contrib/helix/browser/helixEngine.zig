@@ -3266,19 +3266,28 @@ pub const HelixEngine = struct {
         }
     }
 
-    /// Closes the active editor and records that this engine's editor is gone.
-    /// The workbench runs the close synchronously and frees the tab's editor
-    /// before returning, so `editor` must not be used again for this key.
+    /// Closes the active buffer/tab (`:bd`, `:bc`, `:bclose`) and records that
+    /// this engine's editor is gone. The workbench runs the close
+    /// synchronously and frees the tab's editor before returning, so `editor`
+    /// must not be used again for this key.
     fn closeActiveEditor(self: *HelixEngine) !void {
         if (try self.commands.execute("workbench.action.closeActiveEditor")) {
             self.editor_closed = true;
         }
     }
 
+    /// Closes the active view/split, matching Helix's `:q`/`:wq`/`:x`. The
+    /// command closes every editor in the active group.
+    fn closeActiveGroup(self: *HelixEngine) !void {
+        if (try self.commands.execute("workbench.action.closeEditorsAndGroup")) {
+            self.editor_closed = true;
+        }
+    }
+
     /// The `:q!` force-close path. It has no command result, so the editor is
     /// marked closed once the synchronous close returns.
-    fn forceCloseActiveEditor(self: *HelixEngine) !void {
-        try self.window.forceCloseActive();
+    fn forceCloseActiveGroup(self: *HelixEngine) !void {
+        try self.window.forceCloseActiveGroup();
         self.editor_closed = true;
     }
 
@@ -3288,12 +3297,12 @@ pub const HelixEngine = struct {
         if (std.mem.eql(u8, command, "w")) {
             _ = try self.commands.execute("workbench.action.files.save");
         } else if (std.mem.eql(u8, command, "q")) {
-            try self.closeActiveEditor();
+            try self.closeActiveGroup();
         } else if (std.mem.eql(u8, command, "q!")) {
-            try self.forceCloseActiveEditor();
+            try self.forceCloseActiveGroup();
         } else if (std.mem.eql(u8, command, "wq") or std.mem.eql(u8, command, "x")) {
             _ = try self.commands.execute("workbench.action.files.save");
-            try self.closeActiveEditor();
+            try self.closeActiveGroup();
         } else if (std.mem.eql(u8, command, "reload")) {
             _ = try self.commands.execute("workbench.action.files.revert");
         } else if (std.mem.eql(u8, command, "format")) {
@@ -3784,7 +3793,7 @@ pub const HelixEngine = struct {
                     'l' => _ = try self.commands.execute("workbench.action.navigateRight"),
                     'j' => _ = try self.commands.execute("workbench.action.navigateDown"),
                     'k' => _ = try self.commands.execute("workbench.action.navigateUp"),
-                    'q', 'c' => try self.closeActiveEditor(),
+                    'q', 'c' => try self.closeActiveGroup(),
                     'o' => _ = try self.commands.execute("workbench.action.closeOtherEditors"),
                     '=' => _ = try self.commands.execute("workbench.action.evenEditorWidths"),
                     else => {},
