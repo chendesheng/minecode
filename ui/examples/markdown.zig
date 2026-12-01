@@ -89,7 +89,7 @@ fn build(
     });
     scene.initialized = true;
 
-    const row_width = scene.scroll_view.contentWidth() -| 2;
+    const row_width = scene.scroll_view.viewportWidth() -| 2;
     try addContent(doc, scene.scroll_view.contentNode(), row_width);
 }
 

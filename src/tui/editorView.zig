@@ -6779,6 +6779,7 @@ test "View: glyph hover contribution renders all lane messages and line number m
     view.setThemeColors(&palette);
     const controller = try @import("../vs/editor/contrib/hover/browser/glyphHoverController.zig").GlyphHoverController.getOrCreate(editor, handle, .{ .delay = 4 });
     defer controller.unbindHost();
+    controller.setTheme(theme_colors_mod.ThemeColors.hoverTheme(&palette), null);
     var queue: @import("../vs/base/common/windowDispatch.zig").Queue = .{ .io = io };
     controller.attachWindow(&queue);
     var out: std.Io.Writer.Allocating = .init(allocator);

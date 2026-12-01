@@ -28,6 +28,7 @@ comptime {
     _ = @import("screen.zig");
     _ = @import("scroll.zig");
     _ = @import("scroll_view.zig");
+    _ = @import("scrollbar.zig");
     _ = @import("stress.zig");
     _ = @import("style.zig");
     _ = @import("surface.zig");

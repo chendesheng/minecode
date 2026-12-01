@@ -146,3 +146,134 @@ test "markdown participant: hover message part stays valid for a covering anchor
     var outside = HoverAnchor{ .range = HoverRangeAnchor.init(0, Range.init(1, 12, 1, 12)) };
     try testing.expect(!parts[0].isValidForHoverAnchor(&outside));
 }
+
+const ui = @import("ui");
+const ContentHoverWidget = @import("../../browser/contentHoverWidget.zig").ContentHoverWidget;
+const ContentHoverResult = @import("../../browser/contentHoverTypes.zig").ContentHoverResult;
+const RenderedContentHover = @import("../../browser/contentHoverRendered.zig").RenderedContentHover;
+const IRenderedHoverPart = hoverTypes.IRenderedHoverPart;
+const IEditorHoverParticipant = hoverTypes.IEditorHoverParticipant;
+
+const HoverLayout = struct {
+    width: usize,
+    content_width: usize,
+    show_scrollbar: bool,
+};
+
+const LayoutPart = struct {
+    rows: usize,
+
+    fn measure(_: *const anyopaque, max_width: usize) usize {
+        return @min(@as(usize, 30), max_width);
+    }
+
+    fn height(context: *const anyopaque, _: usize) usize {
+        const self: *const LayoutPart = @ptrCast(@alignCast(context));
+        return self.rows;
+    }
+
+    fn build(_: *const anyopaque, _: *ui.Document, _: *ui.Node, _: usize, _: usize) anyerror!usize {
+        return 0;
+    }
+};
+
+const LayoutParticipant = struct {
+    parts: [1]IRenderedHoverPart = undefined,
+
+    fn render(context: *anyopaque, _: *const hoverTypes.IEditorHoverRenderContext, _: []const IHoverPart) anyerror![]const IRenderedHoverPart {
+        const self: *LayoutParticipant = @ptrCast(@alignCast(context));
+        return self.parts[0..];
+    }
+};
+
+fn alwaysValid(_: *const IHoverPart, _: *const HoverAnchor) bool {
+    return true;
+}
+
+fn layoutHover(rows: usize, cols: usize) !HoverLayout {
+    const allocator = std.testing.allocator;
+
+    var part_state = LayoutPart{ .rows = rows };
+    var participant_state: LayoutParticipant = .{};
+    const hover_part = IHoverPart{
+        .owner = &participant_state,
+        .range = Range.init(1, 1, 1, 2),
+        .is_valid_for_hover_anchor = alwaysValid,
+    };
+    participant_state.parts[0] = .{
+        .hover_part = hover_part,
+        .context = &part_state,
+        .measure = LayoutPart.measure,
+        .height = LayoutPart.height,
+        .build = LayoutPart.build,
+    };
+
+    const participants = [_]IEditorHoverParticipant{.{
+        .context = &participant_state,
+        .hover_ordinal = 0,
+        .render_hover_parts = LayoutParticipant.render,
+    }};
+
+    const anchor = HoverAnchor{ .range = HoverRangeAnchor.init(0, Range.init(1, 1, 1, 2)) };
+    var result = try ContentHoverResult.init(allocator, &.{hover_part}, true, .{ .anchor = anchor });
+    defer result.deinit();
+
+    const rendered = try RenderedContentHover.init(allocator, &result, &participants, null, .{});
+    const Host = struct {
+        fn textHeight(_: *anyopaque) usize {
+            return 40;
+        }
+        fn visibleRow(_: *anyopaque, _: Position) ?usize {
+            return 0;
+        }
+        fn requestFrame(_: *anyopaque) void {}
+        fn hide(_: *anyopaque) void {}
+        fn focusEditor(_: *anyopaque) void {}
+    };
+    var host_state: u8 = 0;
+    const widget = try ContentHoverWidget.init(allocator, .{
+        .context = &host_state,
+        .text_height = Host.textHeight,
+        .visible_row_of = Host.visibleRow,
+        .request_frame = Host.requestFrame,
+        .hide = Host.hide,
+        .focus_editor = Host.focusEditor,
+    });
+    defer widget.deinit();
+    widget.show(rendered);
+
+    const iface = widget.interface();
+    _ = iface.width(iface.context, cols);
+    return .{
+        .width = widget.widget_width,
+        .content_width = widget.content_width,
+        .show_scrollbar = widget.show_scrollbar,
+    };
+}
+
+test "content hover: the scrollbar column grows the box instead of wrapping content" {
+    const testing = std.testing;
+
+    const layout = try layoutHover(100, 80);
+    try testing.expect(layout.show_scrollbar);
+    try testing.expectEqual(@as(usize, 30), layout.content_width);
+    try testing.expectEqual(ui.ScrollView.fitWidth(30, 1, true, 52).width, layout.width);
+}
+
+test "content hover: a box at the editor edge narrows content for the bar" {
+    const testing = std.testing;
+
+    const layout = try layoutHover(100, 20);
+    try testing.expect(layout.show_scrollbar);
+    try testing.expectEqual(@as(usize, 17), layout.content_width);
+    try testing.expectEqual(@as(usize, 20), layout.width);
+}
+
+test "content hover: no scrollbar does not grow the box" {
+    const testing = std.testing;
+
+    const layout = try layoutHover(4, 80);
+    try testing.expect(!layout.show_scrollbar);
+    try testing.expectEqual(@as(usize, 30), layout.content_width);
+    try testing.expectEqual(@as(usize, 32), layout.width);
+}

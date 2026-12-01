@@ -74,6 +74,7 @@ pub const DialogButtonRect = dialog.ButtonRect;
 pub const DialogLayout = dialog.Layout;
 pub const InputBox = inputbox.InputBox;
 pub const ScrollView = scroll_view.ScrollView;
+pub const ScrollCallback = scroll_view.ScrollCallback;
 pub const ScrollWindow = scroll.ScrollWindow;
 pub const FocusEvent = event.FocusEvent;
 pub const Frame = frame.Frame;

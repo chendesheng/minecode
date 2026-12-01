@@ -28,7 +28,7 @@ test "scroll view clamps, translates and tracks a thumb" {
     });
 
     try testing.expect(view.has_scrollbar);
-    try testing.expectEqual(@as(usize, 19), view.contentWidth());
+    try testing.expectEqual(@as(usize, 19), view.viewportWidth());
     try testing.expectEqual(@as(usize, 22), view.maxScroll());
     try testing.expect(view.thumb != null);
     try testing.expectEqual(@as(f64, 0), view.content.style().translate_y);
@@ -115,7 +115,7 @@ test "scroll view without overflow has no scrollbar" {
     });
 
     try testing.expect(!view.has_scrollbar);
-    try testing.expectEqual(@as(usize, 20), view.contentWidth());
+    try testing.expectEqual(@as(usize, 20), view.viewportWidth());
     try testing.expect(view.thumb == null);
     try testing.expect(!view.scrollBy(5));
     try testing.expectEqual(@as(usize, 0), view.scrollTop());
@@ -144,13 +144,90 @@ test "scroll view honours wide scrollbars and initial scroll" {
         .scrollbar_width = 2,
     });
 
-    try testing.expectEqual(@as(usize, 18), view.contentWidth());
+    try testing.expectEqual(@as(usize, 18), view.viewportWidth());
     try testing.expectEqual(@as(usize, 22), view.scrollTop());
     const thumb_width = switch (view.thumb.?.style().width.?) {
         .cells => |value| value,
         else => -1,
     };
     try testing.expectEqual(@as(f64, 2), thumb_width);
+}
+
+test "scroll view keeps configured bar widths on resize" {
+    const testing = std.testing;
+    var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    var view: ScrollView = undefined;
+    try view.init(&doc, root, .{
+        .width = 20,
+        .height = 8,
+        .content_width = 60,
+        .content_height = 30,
+        .scrollbar_width = 2,
+        .horizontal_scrollbar = true,
+        .horizontal_scrollbar_height = 2,
+    });
+
+    try testing.expect(view.has_scrollbar);
+    try testing.expect(view.has_horizontal_scrollbar);
+    try testing.expectEqual(@as(usize, 18), view.viewportWidth());
+
+    view.setViewportRect(1, 2, 30, 10);
+
+    try testing.expectEqual(@as(usize, 28), view.viewportWidth());
+    try testing.expectEqual(@as(usize, 8), view.viewport_height);
+
+    const track_left = switch (view.track.?.style().left.?) {
+        .cells => |value| value,
+        else => -1,
+    };
+    const track_width = switch (view.track.?.style().width.?) {
+        .cells => |value| value,
+        else => -1,
+    };
+    try testing.expectEqual(@as(f64, 28), track_left);
+    try testing.expectEqual(@as(f64, 2), track_width);
+
+    const horizontal_top = switch (view.horizontal_track.?.style().top.?) {
+        .cells => |value| value,
+        else => -1,
+    };
+    const horizontal_height = switch (view.horizontal_track.?.style().height.?) {
+        .cells => |value| value,
+        else => -1,
+    };
+    try testing.expectEqual(@as(f64, 8), horizontal_top);
+    try testing.expectEqual(@as(f64, 2), horizontal_height);
+}
+
+test "scroll view fitWidth reserves the bar in its own column" {
+    const testing = std.testing;
+
+    const grown = ScrollView.fitWidth(30, 1, true, 80);
+    try testing.expectEqual(@as(usize, 33), grown.width);
+    try testing.expectEqual(@as(usize, 31), grown.body_width);
+    try testing.expectEqual(@as(usize, 30), grown.content_width);
+
+    const plain = ScrollView.fitWidth(30, 1, false, 80);
+    try testing.expectEqual(@as(usize, 32), plain.width);
+    try testing.expectEqual(@as(usize, 30), plain.body_width);
+    try testing.expectEqual(@as(usize, 30), plain.content_width);
+
+    // At the maximum width the bar keeps its column and the content narrows.
+    const narrow = ScrollView.fitWidth(30, 1, true, 30);
+    try testing.expectEqual(@as(usize, 30), narrow.width);
+    try testing.expectEqual(@as(usize, 28), narrow.body_width);
+    try testing.expectEqual(@as(usize, 27), narrow.content_width);
 }
 
 test "scroll view scrolls horizontally with wheel and bar" {

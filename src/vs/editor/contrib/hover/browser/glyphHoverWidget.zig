@@ -1,7 +1,9 @@
 // Port of `src/vs/editor/contrib/hover/browser/glyphHoverWidget.ts`.
 // The widget owns the delayed HoverOperation, Markdown rendering and overlay
 // lifecycle. Browser pixel placement is rounded to editor-relative cells;
-// the shared overlay part performs the final clipping and hit testing.
+// the shared overlay part performs the final clipping and hit testing. The
+// body is a `ui.ScrollView`, so the scrollbar column and content narrowing
+// come from the UI library's `fitWidth` instead of widget-local width math.
 const std = @import("std");
 const ui = @import("ui");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -45,6 +47,7 @@ pub const GlyphHoverWidget = struct {
     visible_rows: usize = 0,
     scroll_top: usize = 0,
     scrollbar: bool = false,
+    scroll_view: ui.ScrollView = undefined,
 
     pub fn init(allocator: std.mem.Allocator, editor: *Editor) !*GlyphHoverWidget {
         const self = try allocator.create(GlyphHoverWidget);
@@ -162,6 +165,7 @@ pub const GlyphHoverWidget = struct {
             const content = markdown.parseWithOptions(a, self.editor.clockIo(), message.value, .{
                 .code_fence_fallback_language = if (self.editor.getModel()) |model| model.getLanguageId() else "plaintext",
                 .code_background = self.code_background,
+                .text_color = self.theme.foreground,
             }) catch continue;
             parsed.append(a, content) catch {};
         }
@@ -199,18 +203,27 @@ pub const GlyphHoverWidget = struct {
         self.border = if (max_width > 2 and editor_height > 2) 1 else 0;
         const border_cells = self.border * 2;
         const max_content_width = max_width -| border_cells;
-        self.content_width = @min(max_content_width, markdown_rows.measureMarkdownContents(self.contents, max_content_width));
-        self.content_rows = markdown_rows.heightMarkdownContents(self.allocator, self.contents, self.content_width);
+        var content_width = @min(max_content_width, markdown_rows.measureMarkdownContents(self.contents, max_content_width));
+        var content_rows = markdown_rows.heightMarkdownContents(self.allocator, self.contents, content_width);
         const max_rows = editor_height -| border_cells;
-        self.visible_rows = @min(self.content_rows, max_rows);
-        self.scrollbar = self.content_rows > max_rows and max_content_width > 1;
-        if (self.scrollbar) {
-            self.content_width = @min(self.content_width, max_content_width - 1);
-            self.content_rows = markdown_rows.heightMarkdownContents(self.allocator, self.contents, self.content_width);
-            self.visible_rows = @min(self.content_rows, max_rows);
+        var show_scrollbar = content_rows > max_rows and content_width > 1;
+
+        // The UI scroll view owns the scrollbar reserve rule; the hover only
+        // decides whether the content overflows.
+        var fit = ui.ScrollView.fitWidth(content_width, self.border, show_scrollbar, max_width);
+        if (fit.content_width != content_width) {
+            content_width = fit.content_width;
+            content_rows = markdown_rows.heightMarkdownContents(self.allocator, self.contents, content_width);
+            show_scrollbar = content_rows > max_rows and content_width > 1;
+            fit = ui.ScrollView.fitWidth(content_width, self.border, show_scrollbar, max_width);
         }
+
+        self.content_width = @max(fit.content_width, 1);
+        self.content_rows = content_rows;
+        self.visible_rows = @min(content_rows, max_rows);
+        self.scrollbar = fit.scrollbar and content_rows > self.visible_rows;
         self.scroll_top = @min(self.scroll_top, self.content_rows -| self.visible_rows);
-        self.width_cells = self.content_width + border_cells + @intFromBool(self.scrollbar);
+        self.width_cells = @max(fit.width, border_cells + 1);
         self.height_cells = self.visible_rows + border_cells;
         return self.width_cells;
     }
@@ -232,15 +245,16 @@ pub const GlyphHoverWidget = struct {
 
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
         const self: *GlyphHoverWidget = @ptrCast(@alignCast(context));
-        const widget = try base_hover.HoverWidget.build(doc, .{
-            .root_width = self.width_cells,
-            .root_height = self.height_cells,
+        const widget = try base_hover.HoverWidget.build(doc, &self.scroll_view, .{
+            .root_width = self.width_cells -| self.border * 2,
+            .root_height = self.height_cells -| self.border * 2,
             .border = self.border,
             .content_width = self.content_width,
             .content_rows = self.content_rows,
             .visible_rows = self.visible_rows,
             .scroll_top = self.scroll_top,
             .scrollbar = self.scrollbar,
+            .on_scroll = .{ .context = self, .callback = onScrollBar },
         }, self.theme);
         try widget.containerDomNode.addClass(hover_css.Class.monaco_hover);
         try widget.containerDomNode.addEventListener(.{ .context = self, .wheel = onWheel });
@@ -248,9 +262,15 @@ pub const GlyphHoverWidget = struct {
         return widget.containerDomNode;
     }
 
+    fn onScrollBar(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *GlyphHoverWidget = @ptrCast(@alignCast(context orelse return));
+        self.scroll_top = top;
+        self.invalidate();
+    }
+
     fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *GlyphHoverWidget = @ptrCast(@alignCast(context orelse return));
-        if (!self.scrollbar or event.delta_y == 0) return;
+        if (event.default_prevented or !self.scrollbar or event.delta_y == 0) return;
         const next = @max(0, @as(isize, @intCast(self.scroll_top)) + @as(isize, @intCast(event.delta_y)));
         self.scroll_top = @min(@as(usize, @intCast(next)), self.content_rows -| self.visible_rows);
         event.preventDefault();

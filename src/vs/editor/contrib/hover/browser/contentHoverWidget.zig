@@ -5,7 +5,9 @@
 // widget with a sash, rounded border and pixel layout; terminal cells have no
 // resize handles, so the box auto-sizes to its contents and clamps to the text
 // area. Scrolling is line-based (there is no horizontal scrolling because the
-// terminal renderer wraps the contents).
+// terminal renderer wraps the contents). The body is a `ui.ScrollView`: the UI
+// library owns the scrollbar column and `fitWidth` decides whether the box can
+// grow or must narrow its content, so this widget never computes a bar width.
 //
 // Browser-only pieces that are intentionally absent, documented in
 // `README.md` and `docs/terminal-ui.md`:
@@ -59,6 +61,7 @@ pub const ContentHoverWidget = struct {
     focused_status_action: ?usize = null,
     focused_marker_link: ?usize = null,
     root: ?*ui.Node = null,
+    scroll_view: ui.ScrollView = undefined,
 
     last_cols: usize = 0,
     widget_width: usize = 0,
@@ -270,25 +273,30 @@ pub const ContentHoverWidget = struct {
         const text_height = @max(self.host.text_height(self.host.context), 1);
         const max_width = @max(@max(cols * 66 / 100, min_width_cells), 1);
         const max_height = @min(@max(text_height / 4, 5), text_height);
-        const natural = @max(
+        var content_width = @max(
             rendered.measureWidth(@max(max_width - border_width * 2, 1)),
             self.minimum_width,
-        ) + border_width * 2;
-        self.widget_width = std.math.clamp(natural, @min(min_width_cells, cols), @min(max_width, cols));
-        self.widget_width = @max(self.widget_width, border_width * 2 + 1);
-
-        var content_width = self.widget_width - border_width * 2;
+        );
         var content_rows = @max(rendered.heightAt(content_width), self.minimum_height);
         const available_rows = max_height -| border_width * 2;
-        if (content_rows > available_rows and content_width > 1) {
-            // A scrollbar takes one content column, so measure again.
-            content_width -= 1;
-            content_rows = rendered.heightAt(content_width);
+        var show_scrollbar = content_rows > available_rows and content_width > 1;
+
+        // The UI scroll view owns the scrollbar width and the reservation
+        // rule. Growing the box gives the bar its own column; only a box
+        // already at the editor edge narrows its content.
+        var fit = ui.ScrollView.fitWidth(content_width, border_width, show_scrollbar, @min(max_width, cols));
+        if (fit.content_width != content_width) {
+            content_width = fit.content_width;
+            content_rows = @max(rendered.heightAt(content_width), self.minimum_height);
+            show_scrollbar = content_rows > available_rows and content_width > 1;
+            fit = ui.ScrollView.fitWidth(content_width, border_width, show_scrollbar, @min(max_width, cols));
         }
-        self.content_width = @max(content_width, 1);
+
+        self.widget_width = @max(fit.width, border_width * 2 + 1);
+        self.content_width = @max(fit.content_width, 1);
         self.content_rows = content_rows;
         self.visible_rows = @max(@min(content_rows, available_rows), 1);
-        self.show_scrollbar = content_rows > self.visible_rows;
+        self.show_scrollbar = fit.scrollbar and content_rows > self.visible_rows;
         self.widget_height = self.visible_rows + border_width * 2;
         if (self.widget_height < min_height_cells) {
             self.widget_height = @min(min_height_cells, text_height);
@@ -418,7 +426,7 @@ pub const ContentHoverWidget = struct {
         const self: *ContentHoverWidget = @ptrCast(@alignCast(context));
         const rendered = self.rendered orelse return error.NoRenderedHover;
 
-        const widget = try base_hover.HoverWidget.build(doc, .{
+        const widget = try base_hover.HoverWidget.build(doc, &self.scroll_view, .{
             .root_width = self.widget_width -| border_width * 2,
             .root_height = self.widget_height -| border_width * 2,
             .border = border_width,
@@ -427,6 +435,7 @@ pub const ContentHoverWidget = struct {
             .visible_rows = self.visible_rows,
             .scroll_top = self.scroll_top,
             .scrollbar = self.show_scrollbar,
+            .on_scroll = .{ .context = self, .callback = onScrollBar },
         }, self.theme);
         const root = widget.containerDomNode;
         try root.addClass(hover_css.Class.monaco_hover);
@@ -440,9 +449,15 @@ pub const ContentHoverWidget = struct {
         return root;
     }
 
+    fn onScrollBar(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *ContentHoverWidget = @ptrCast(@alignCast(context orelse return));
+        self.scroll_top = top;
+        self.host.request_frame(self.host.context);
+    }
+
     fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *ContentHoverWidget = @ptrCast(@alignCast(context orelse return));
-        if (event.delta_y == 0 or !self.show_scrollbar) return;
+        if (event.default_prevented or event.delta_y == 0 or !self.show_scrollbar) return;
         event.preventDefault();
         event.stopPropagation();
         self.scrollBy(@as(isize, @intCast(event.delta_y)));

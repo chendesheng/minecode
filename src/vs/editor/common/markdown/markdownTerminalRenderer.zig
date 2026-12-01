@@ -229,6 +229,9 @@ pub const ParseOptions = struct {
     mode: Mode = .hover,
     /// Document mode only: render source soft breaks as hard rows.
     preview_breaks: bool = false,
+    /// Recolors the renderer's default prose color so callers can inherit a
+    /// host theme foreground. Structured colors (code, links, headings) stay.
+    text_color: ?ui.Color = null,
 };
 
 pub fn parse(parent: Allocator, io: std.Io, source: []const u8) !Content {
@@ -273,7 +276,20 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
         .state = &state,
     }, true, 0);
     const owned_lines = try lines.toOwnedSlice();
+    if (options.text_color) |color| {
+        for (owned_lines) |*line| {
+            recolorDefaultText(line.spans, color);
+            recolorDefaultText(line.continuation, color);
+        }
+    }
     return .{ .arena = arena, .lines = owned_lines };
+}
+
+fn recolorDefaultText(spans: []Span, color: ui.Color) void {
+    for (spans) |*span| {
+        const current = span.style.color orelse continue;
+        if (std.meta.eql(current, text_color)) span.style.color = color;
+    }
 }
 
 fn plainText(allocator: Allocator, source: []const u8) ![]Line {

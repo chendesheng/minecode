@@ -4,7 +4,10 @@
 //! The terminal layout has no CSS `overflow: scroll`/`auto`: `overflow` is
 //! only visible/hidden/clip, so views that can overflow use this helper. The
 //! caller appends content to `contentNode()` in whole cells, sets the content
-//! extents, and calls `init` again after a document rebuild.
+//! extents, and calls `init` again after a document rebuild. The scrollbar
+//! width is owned by `ScrollView`'s scrollbar API: `fitWidth` reserves it for an
+//! auto-sized box, `contentWidth`/`optimalWidth`/`paintBar` serve cell-grid
+//! lists, and callers never add or subtract the bar themselves.
 //!
 //! A `ScrollView` owns no heap memory. The wheel listener stores `self` as its
 //! context, so the `ScrollView` storage must outlive the nodes it creates.
@@ -26,6 +29,7 @@
 
 const std = @import("std");
 const dom = @import("../dom/dom.zig");
+const cell_mod = @import("../render/cell.zig");
 const scroll = @import("scroll.zig");
 const style = @import("../style/style.zig");
 
@@ -36,6 +40,14 @@ const ScrollWindow = scroll.ScrollWindow;
 
 pub const default_track_color = Color{ .r = 34, .g = 36, .b = 46 };
 pub const default_thumb_color = Color{ .r = 96, .g = 102, .b = 128 };
+
+/// The UI-owned width of a terminal scrollbar. Views ask `ScrollView` for
+/// content/optimal widths and painting; they never compute this themselves.
+const bar_width: usize = 1;
+
+fn hasScrollbar(rows: usize, content_rows: usize) bool {
+    return rows > 0 and content_rows > rows;
+}
 
 pub const ScrollCallback = struct {
     context: ?*anyopaque = null,
@@ -53,15 +65,25 @@ pub const Options = struct {
     initial_scroll_left: usize = 0,
     initial_scroll: usize = 0,
     scrollbar: bool = true,
-    scrollbar_width: usize = 1,
+    scrollbar_width: usize = bar_width,
     horizontal_scrollbar: bool = false,
-    horizontal_scrollbar_height: usize = 1,
+    horizontal_scrollbar_height: usize = bar_width,
     background: ?Color = null,
-    track_color: Color = default_track_color,
+    track_color: ?Color = default_track_color,
     thumb_color: Color = default_thumb_color,
     /// Called after user-driven wheel scrolling; programmatic `scrollTo*`
     /// calls do not fire it, so a host can mirror the position without a loop.
     on_scroll: ?ScrollCallback = null,
+};
+
+/// Widths returned by `fitWidth` for an auto-sized scrollable box. `width` is
+/// the border box, `body_width` is the area inside the border (including the
+/// scrollbar), and `content_width` excludes both the border and the bar.
+pub const WidthFit = struct {
+    width: usize,
+    body_width: usize,
+    content_width: usize,
+    scrollbar: bool,
 };
 
 pub const ScrollView = struct {
@@ -73,6 +95,8 @@ pub const ScrollView = struct {
     thumb: ?*Node = null,
     horizontal_track: ?*Node = null,
     horizontal_thumb: ?*Node = null,
+    scrollbar_width: usize = bar_width,
+    horizontal_scrollbar_height: usize = bar_width,
 
     /// Height of the vertical viewport (excludes a horizontal scrollbar).
     viewport_height: usize = 0,
@@ -224,6 +248,8 @@ pub const ScrollView = struct {
             .thumb = thumb,
             .horizontal_track = horizontal_track,
             .horizontal_thumb = horizontal_thumb,
+            .scrollbar_width = options.scrollbar_width,
+            .horizontal_scrollbar_height = options.horizontal_scrollbar_height,
             .viewport_height = viewport_height,
             .viewport_width = viewport_width,
             .content_width = viewport_width,
@@ -258,9 +284,60 @@ pub const ScrollView = struct {
         return self.scroll_left;
     }
 
+    pub fn hasVerticalScrollbar(self: *const ScrollView) bool {
+        return self.has_scrollbar;
+    }
+
     /// Width of the horizontal viewport (excludes the vertical scrollbar).
-    pub fn contentWidth(self: *const ScrollView) usize {
+    pub fn viewportWidth(self: *const ScrollView) usize {
         return self.content_width;
+    }
+
+    /// Scrollbar colors for cell-grid list painting.
+    pub const ScrollbarColors = struct {
+        track: Color,
+        thumb: Color,
+    };
+
+    pub const default_bar_colors = ScrollbarColors{
+        .track = .{ .r = 30, .g = 32, .b = 40 },
+        .thumb = .{ .r = 105, .g = 108, .b = 122 },
+    };
+
+    /// Width available to list content after reserving the vertical bar.
+    pub fn contentWidth(total_width: usize, rows: usize, content_rows: usize) usize {
+        if (!hasScrollbar(rows, content_rows) or total_width <= bar_width) return total_width;
+        return total_width - bar_width;
+    }
+
+    /// Optimal width for a view whose widest content is `content_width`.
+    pub fn optimalWidth(content_width: usize, rows: usize, content_rows: usize) usize {
+        return content_width + if (hasScrollbar(rows, content_rows)) bar_width else 0;
+    }
+
+    /// Paints a cell-grid list's track and proportional thumb in the reserved
+    /// columns. The UI owns the bar width and its placement.
+    pub fn paintBar(
+        grid: *cell_mod.CellGrid,
+        viewport: style.Rect,
+        content_rows: usize,
+        scroll_top: f64,
+        colors: ScrollbarColors,
+    ) void {
+        const total_width = cell_mod.snap(viewport.w);
+        const rows = cell_mod.snap(viewport.h);
+        if (!hasScrollbar(rows, content_rows) or total_width <= bar_width) return;
+
+        const x: f64 = @floatFromInt(cell_mod.snap(viewport.x) + total_width - bar_width);
+        const y: f64 = @floatFromInt(cell_mod.snap(viewport.y));
+        const height: f64 = @floatFromInt(rows);
+        const total: f64 = @floatFromInt(content_rows);
+        const thumb_height = @max(@as(f64, 1), @round(height * height / total));
+        const offset = std.math.clamp(scroll_top, 0, total - height);
+        const thumb_top = @round((height - thumb_height) * offset / (total - height));
+
+        grid.fillRect(x, y, @floatFromInt(bar_width), height, .{ .bg = cell_mod.packColor(colors.track) });
+        grid.fillRect(x, y + thumb_top, @floatFromInt(bar_width), thumb_height, .{ .bg = cell_mod.packColor(colors.thumb) });
     }
 
     /// Full horizontal content extent.
@@ -310,13 +387,30 @@ pub const ScrollView = struct {
         return true;
     }
 
+    /// Sizes an auto-sized scrollable box without exposing the scrollbar
+    /// width. `has_bar` is the caller's overflow decision; the bar is
+    /// reserved in its own column, and the content is narrowed only when the
+    /// box is already at `max_width`.
+    pub fn fitWidth(content_width: usize, border: usize, has_bar: bool, max_width: usize) WidthFit {
+        const bar = if (has_bar) bar_width else 0;
+        const border_total = border * 2;
+        const body_max = @max(max_width -| border_total, 1);
+        const body = @min(content_width + bar, body_max);
+        return .{
+            .width = body + border_total,
+            .body_width = body,
+            .content_width = body -| bar,
+            .scrollbar = has_bar,
+        };
+    }
+
     /// Moves/resizes the viewport. Scrollbars are created at `init`; callers
     /// that toggle overflow after construction re-create the view.
     pub fn setViewportRect(self: *ScrollView, left: f64, top: f64, width: usize, height: usize) void {
-        const bar_width: usize = if (self.has_scrollbar) 1 else 0;
-        const bar_height: usize = if (self.has_horizontal_scrollbar) 1 else 0;
-        const viewport_width = @max(1, width -| bar_width);
-        const viewport_height = @max(1, height -| bar_height);
+        const vertical_bar: usize = if (self.has_scrollbar) self.scrollbar_width else 0;
+        const horizontal_bar: usize = if (self.has_horizontal_scrollbar) self.horizontal_scrollbar_height else 0;
+        const viewport_width = @max(1, width -| vertical_bar);
+        const viewport_height = @max(1, height -| horizontal_bar);
 
         var root_style = self.root.style().*;
         root_style.left = .{ .cells = left };
