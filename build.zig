@@ -87,6 +87,7 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("markdown", markdown);
         exe.root_module.addImport("vscode-syntax", vscode_syntax);
         exe.root_module.addImport("ghostty-vt", ghostty_vt);
+        exe.root_module.addImport("sqlite", sqliteModule(b, target, optimize));
         if (!onig_static) {
             addOnigLibraryPath(b, exe.root_module, onig_paths);
             exe.root_module.linkSystemLibrary("onig", .{});
@@ -800,6 +801,12 @@ fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
     check_watcher_step.dependOn(&watcher_tests.step);
 }
 
+/// SQLite is consumed through the `zig-sqlite` package: the amalgamation and
+/// its Zig bindings are fetched into the Zig cache, never committed here.
+fn sqliteModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Module {
+    return b.dependency("sqlite", .{ .target = target, .optimize = optimize }).module("sqlite");
+}
+
 fn createTestRootModule(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -830,6 +837,7 @@ fn createTestRootModule(
     module.addImport("markdown", markdown);
     module.addImport("vscode-syntax", vscode_syntax);
     module.addImport("ghostty-vt", ghostty_vt);
+    module.addImport("sqlite", sqliteModule(b, target, optimize));
     if (!onig_static) {
         addOnigLibraryPath(b, module, onig_paths);
         module.linkSystemLibrary("onig", .{});
@@ -945,6 +953,16 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const run_vim_tests = b.addRunArtifact(vim_tests);
     const vim_test_step = b.step("test-vim", "Run Vim and editor-history tests");
     vim_test_step.dependOn(&run_vim_tests.step);
+
+    // Focused runner for the ported base storage library (Storage + SQLite).
+    const storage_tests = b.addTest(.{
+        .name = "storage_tests",
+        .root_module = tests.root_module,
+        .filters = &.{ "Storage Library:", "storage get/store", "storage emits", "storage keys", "application storage is independent" },
+    });
+    const run_storage_tests = b.addRunArtifact(storage_tests);
+    const storage_test_step = b.step("test-storage", "Run the base storage library tests");
+    storage_test_step.dependOn(&run_storage_tests.step);
 
     // Focused runner for the native Helix editing suite.
     const helix_tests = b.addTest(.{
