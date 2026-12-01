@@ -1,7 +1,8 @@
 // Port of `src/vs/workbench/contrib/extensions/browser/extensionEditor.ts`.
-// Terminal adaptation: header, action bar and navbar use cell geometry; the
-// shared Markdown document layout replaces the README/changelog webviews.
-// Local manifest/README/changelog data is displayed without executing HTML.
+// Terminal adaptation: header, action bar, navbar, feature column and the
+// visible Markdown rows are DOM nodes on a retained `ui.Surface`; the shared
+// Markdown document layout replaces the README/changelog webviews. Local
+// manifest/README/changelog data is displayed without executing HTML.
 const std = @import("std");
 const ui = @import("ui");
 const model = @import("../common/extensions.zig");
@@ -13,6 +14,8 @@ const list = @import("extensionsList.zig");
 const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
 const document = @import("../../markdown/browser/markdownPreviewDocument.zig");
 const theme = @import("../../../browser/themeColors.zig");
+const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const grapheme = @import("../../../../base/common/graphemeBreak.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 
 pub const Tab = enum {
@@ -96,6 +99,7 @@ pub const ExtensionEditor = struct {
     action_origin_x: usize = 0,
     action_origin_y: usize = 0,
     window: ?*dispatch.Queue = null,
+    dom_body: ?domViewSurface.BodySurface = null,
     asset_job: ?*AssetJob = null,
     remote_assets: ?RemoteAssets = null,
     opener: ?*@import("../../../../platform/opener/common/opener.zig").ExternalOpener = null,
@@ -113,6 +117,8 @@ pub const ExtensionEditor = struct {
     pub fn deinit(self: *ExtensionEditor) void {
         if (self.listener) |listener| listener.dispose();
         self.cancelRemote();
+        if (self.dom_body) |*body| body.deinit();
+        self.dom_body = null;
         if (self.remote_assets) |*assets| assets.deinit();
         self.clearContent();
         self.clearAdditionalDetails();
@@ -596,51 +602,9 @@ pub const ExtensionEditor = struct {
         if (w == 0 or h == 0) return;
         self.action_origin_x = x;
         self.action_origin_y = y + 3;
-        const grid = &frame.next;
         const colors = list.colors(self.palette);
         const bg = if (self.palette) |p| p.colorOr("editor.background", colors.background) else colors.background;
         const fg = if (self.palette) |p| p.colorOr("editor.foreground", colors.foreground) else colors.foreground;
-        const normal: ui.cell.PaintStyle = .{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg) };
-        var strong = normal;
-        strong.attrs = ui.cell.Attr.bold;
-        const dim: ui.cell.PaintStyle = .{ .fg = ui.cell.packColor(colors.dim), .bg = normal.bg };
-        grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(w), @floatFromInt(h), normal);
-        if (self.extension) |extension| {
-            grid.putCodepoint(x, y, list.extension_glyph, 1, strong);
-            _ = ui.text.drawEllipsis(grid, x + 2, y, w -| 2, extension.display_name, strong);
-            var info_buffer: [512]u8 = undefined;
-            var count_buffer: [32]u8 = undefined;
-            var rating_buffer: [32]u8 = undefined;
-            const installs = widgets.InstallCountWidget.getInstallLabel(extension, false, &count_buffer);
-            const rating = widgets.RatingsWidget.getRatingLabel(extension, false, &rating_buffer);
-            const info = std.fmt.bufPrint(&info_buffer, "{s}{s}  v{s}  {s}{s}{s}{s}{s}", .{ if (extension.publisher_verified) "✓ " else "", extension.publisher, extension.version, if (extension.is_pre_release) "Pre-Release" else if (extension.state == .Uninstalled) "Marketplace" else if (extension.is_builtin) "Built-in" else "Installed", if (installs != null) "  ↓" else "", installs orelse "", if (rating != null) "  " else "", rating orelse "" }) catch extension.publisher;
-            if (h > 1) _ = ui.text.drawEllipsis(grid, x + 1, y + 1, w -| 1, info, dim);
-            if (h > 2) _ = ui.text.drawEllipsis(grid, x + 1, y + 2, w -| 1, extension.description, normal);
-        } else _ = ui.text.drawEllipsis(grid, x, y, w, self.input.base.getName(), strong);
-        if (h > 3) {
-            var available: [6]Action = undefined;
-            var col: usize = 1;
-            for (self.actions(&available), 0..) |action, i| {
-                if (col >= w) break;
-                var label_buffer: [64]u8 = undefined;
-                const label = std.fmt.bufPrint(&label_buffer, " {s} ", .{action.label()}) catch action.label();
-                _ = ui.text.drawEllipsis(grid, x + col, y + 3, w - col, label, .{ .fg = ui.cell.packColor(colors.selection_foreground), .bg = ui.cell.packColor(colors.active_selection), .attrs = if (self.focus_area == .actions and self.focused_action == i) ui.cell.Attr.underline else 0 });
-                col += ui.text.width(label) + 1;
-            }
-        }
-        if (h > 4) _ = ui.text.drawEllipsis(grid, x + 1, y + 4, w -| 1, if (self.service.management_error != null) "Extension management operation failed." else if (self.service.runtimeState(self.input.identifier)) |action| switch (action) {
-            .RestartExtensions => "Restart Extensions to apply the change.",
-            .ReloadWindow => "Restart the editor to apply the change.",
-        } else self.status, dim);
-        if (h > 5) {
-            var col: usize = 1;
-            for (self.tabs[0..self.tab_count]) |tab| {
-                if (col >= w) break;
-                const style = if (tab == self.active_tab) strong else dim;
-                _ = ui.text.drawEllipsis(grid, x + col, y + 5, w - col, tab.label(), style);
-                col += tab.label().len + 2;
-            }
-        }
         if (self.width != w) {
             if (self.layout) |*layout| layout.deinit();
             self.layout = null;
@@ -655,46 +619,246 @@ pub const ExtensionEditor = struct {
         }
         self.viewport = h -| 7;
         self.clampScroll();
+        const body = self.bodySurface();
+        const doc = (try body.begin(w, h, bg)) orelse return;
+        try self.renderDom(doc, w, h, fg, bg, colors);
+        try body.finish(&frame.next, x, y, w, h);
+    }
+
+    fn bodySurface(self: *ExtensionEditor) *domViewSurface.BodySurface {
+        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
+        return &self.dom_body.?;
+    }
+
+    /// Builds the editor body from the existing header/markdown layout. The
+    /// header rows, action bar, tabs, feature column, dividers and document
+    /// lines become absolutely positioned nodes in the retained body surface;
+    /// the cell geometry (columns, widths, scroll offsets and truncation) is
+    /// unchanged. Mouse handling still uses the owner's coordinate formulas.
+    fn renderDom(self: *ExtensionEditor, doc: *ui.Document, width: usize, height: usize, foreground: ui.Color, background: ui.Color, colors: list.Colors) !void {
+        const root = doc.root orelse return;
+        const header_height = @min(height, 6);
+        const header = try doc.createElement(.div);
+        header.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(header_height) },
+            .overflow = .hidden,
+        });
+        _ = try root.appendChild(header);
+
+        const strong = TextStyle{ .color = foreground, .bold = true };
+        const normal = TextStyle{ .color = foreground };
+        const dim = TextStyle{ .color = colors.dim };
+        if (self.extension) |extension| {
+            try appendGlyph(doc, header, 0, 0, list.extension_glyph, strong);
+            _ = try appendEllipsizedText(doc, header, 2, 0, width -| 2, extension.display_name, strong);
+            var info_buffer: [512]u8 = undefined;
+            var count_buffer: [32]u8 = undefined;
+            var rating_buffer: [32]u8 = undefined;
+            const installs = widgets.InstallCountWidget.getInstallLabel(extension, false, &count_buffer);
+            const rating = widgets.RatingsWidget.getRatingLabel(extension, false, &rating_buffer);
+            const info = std.fmt.bufPrint(&info_buffer, "{s}{s}  v{s}  {s}{s}{s}{s}{s}", .{ if (extension.publisher_verified) "✓ " else "", extension.publisher, extension.version, if (extension.is_pre_release) "Pre-Release" else if (extension.state == .Uninstalled) "Marketplace" else if (extension.is_builtin) "Built-in" else "Installed", if (installs != null) "  ↓" else "", installs orelse "", if (rating != null) "  " else "", rating orelse "" }) catch extension.publisher;
+            if (height > 1) _ = try appendEllipsizedText(doc, header, 1, 1, width -| 1, info, dim);
+            if (height > 2) _ = try appendEllipsizedText(doc, header, 1, 2, width -| 1, extension.description, normal);
+        } else _ = try appendEllipsizedText(doc, header, 0, 0, width, self.input.base.getName(), strong);
+
+        if (height > 3) {
+            var available: [6]Action = undefined;
+            var col: usize = 1;
+            for (self.actions(&available), 0..) |action, i| {
+                if (col >= width) break;
+                var label_buffer: [64]u8 = undefined;
+                const label = std.fmt.bufPrint(&label_buffer, " {s} ", .{action.label()}) catch action.label();
+                _ = try appendEllipsizedText(doc, header, col, 3, width - col, label, .{
+                    .color = colors.selection_foreground,
+                    .background = colors.active_selection,
+                    .underline = self.focus_area == .actions and self.focused_action == i,
+                });
+                col += ui.text.width(label) + 1;
+            }
+        }
+        if (height > 4) _ = try appendEllipsizedText(doc, header, 1, 4, width -| 1, if (self.service.management_error != null) "Extension management operation failed." else if (self.service.runtimeState(self.input.identifier)) |action| switch (action) {
+            .RestartExtensions => "Restart Extensions to apply the change.",
+            .ReloadWindow => "Restart the editor to apply the change.",
+        } else self.status, dim);
+        if (height > 5) {
+            var col: usize = 1;
+            for (self.tabs[0..self.tab_count]) |tab| {
+                if (col >= width) break;
+                const style = if (tab == self.active_tab) strong else dim;
+                _ = try appendEllipsizedText(doc, header, col, 5, width - col, tab.label(), style);
+                col += tab.label().len + 2;
+            }
+        }
+
+        if (height <= 7) return;
+        const body = try doc.createElement(.div);
+        body.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 7 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(height - 7) },
+            .overflow = .hidden,
+        });
+        _ = try root.appendChild(body);
+
         const feature_width = self.featureListWidth();
         if (feature_width > 0) {
             for (self.feature_tab.available[0..@min(self.feature_tab.available.len, self.viewport)], 0..) |feature, index| {
                 const selected = index == self.feature_tab.selected;
-                const style: ui.cell.PaintStyle = if (selected) .{ .fg = ui.cell.packColor(colors.selection_foreground), .bg = ui.cell.packColor(colors.inactive_selection), .attrs = if (self.focus_area == .feature_list) ui.cell.Attr.underline else 0 } else normal;
-                grid.fillRect(@floatFromInt(x), @floatFromInt(y + 7 + index), @floatFromInt(feature_width), 1, style);
-                _ = ui.text.drawEllipsis(grid, x + 1, y + 7 + index, feature_width -| 1, feature.label, style);
+                const row = try doc.createElement(.div);
+                row.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = @floatFromInt(index) },
+                    .width = .{ .cells = @floatFromInt(feature_width) },
+                    .height = .{ .cells = 1 },
+                    .overflow = .hidden,
+                    .background = if (selected) colors.inactive_selection else background,
+                });
+                _ = try body.appendChild(row);
+                _ = try appendEllipsizedText(doc, row, 1, 0, feature_width -| 1, feature.label, .{
+                    .color = if (selected) colors.selection_foreground else foreground,
+                    .underline = selected and self.focus_area == .feature_list,
+                });
             }
-            for (0..self.viewport) |row| grid.putCodepoint(x + feature_width, y + 7 + row, '│', 1, dim);
+            for (0..self.viewport) |row| try appendGlyph(doc, body, feature_width, row, '│', dim);
         }
-        const document_x = x + if (feature_width > 0) feature_width + 1 else 0;
-        if (self.layout) |*layout| paintDocument(grid, layout, self.scroll, self.viewport, document_x, y + 7, self.documentWidth(), normal, dim);
+        const document_x = if (feature_width > 0) feature_width + 1 else 0;
+        if (self.layout) |*layout| try renderDocumentDom(doc, body, layout, self.scroll, self.viewport, document_x, 0, self.documentWidth(), foreground, colors.dim);
         if (self.additional_layout) |*layout| {
-            const left = x + self.bodyWidth();
-            grid.fillRect(@floatFromInt(left), @floatFromInt(y + 7), 1, @floatFromInt(self.viewport), dim);
-            var row: usize = 0;
-            while (row < self.viewport) : (row += 1) grid.putCodepoint(left, y + 7 + row, '│', 1, dim);
-            paintDocument(grid, layout, self.additional_scroll, self.viewport, left + 1, y + 7, self.additionalWidth(), normal, dim);
+            const left = self.bodyWidth();
+            for (0..self.viewport) |row| try appendGlyph(doc, body, left, row, '│', dim);
+            try renderDocumentDom(doc, body, layout, self.additional_scroll, self.viewport, left + 1, 0, self.additionalWidth(), foreground, colors.dim);
         }
     }
 };
 
-fn paintDocument(grid: *ui.CellGrid, layout: *const document.Document, scroll: usize, viewport: usize, x: usize, y: usize, width: usize, normal: ui.cell.PaintStyle, dim: ui.cell.PaintStyle) void {
-    for (layout.rows[scroll..@min(layout.rows.len, scroll + viewport)], 0..) |row, i| {
+const TextStyle = struct {
+    color: ui.Color,
+    background: ?ui.Color = null,
+    bold: bool = false,
+    italic: bool = false,
+    underline: bool = false,
+};
+
+/// Renders the visible window of a markdown layout into the DOM body. This is
+/// the DOM counterpart of the previous cell painter: one absolutely positioned
+/// span per markdown span, a repeated `─` span for a rule row, and the same
+/// one-cell indentation, clipping and ellipsis behavior.
+pub fn renderDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color) !void {
+    if (width == 0 or viewport == 0) return;
+    const start = @min(scroll, layout.rows.len);
+    const end = @min(layout.rows.len, start + viewport);
+    for (layout.rows[start..end], 0..) |row, index| {
         var col: usize = 1 + row.indent;
         if (row.rule) {
-            while (col < width -| 1) : (col += 1) grid.putCodepoint(x + col, y + i, '─', 1, dim);
+            if (col >= width -| 1) continue;
+            const count = (width -| 1) - col;
+            const glyph = "─";
+            const rule = try doc.arena.allocator().alloc(u8, count * glyph.len);
+            var offset: usize = 0;
+            while (offset < count) : (offset += 1) @memcpy(rule[offset * glyph.len ..][0..glyph.len], glyph[0..]);
+            _ = try appendTextRun(doc, parent, left + col, top + index, count, rule, TextStyle{ .color = dim });
             continue;
         }
         for (row.spans) |span| {
             if (col >= width) break;
-            var style = normal;
-            if (span.style.color) |color| style.fg = ui.cell.packColor(color);
-            if (span.style.background) |color| style.bg = ui.cell.packColor(color);
-            if (span.style.bold orelse false) style.attrs |= ui.cell.Attr.bold;
-            if (span.style.italic orelse false) style.attrs |= ui.cell.Attr.italic;
-            if (span.style.underline orelse false) style.attrs |= ui.cell.Attr.underline;
-            col += ui.text.drawEllipsis(grid, x + col, y + i, width - col, span.text, style).used;
+            var style = TextStyle{ .color = foreground };
+            if (span.style.color) |color| style.color = color;
+            if (span.style.background) |color| style.background = color;
+            if (span.style.bold orelse false) style.bold = true;
+            if (span.style.italic orelse false) style.italic = true;
+            if (span.style.underline orelse false) style.underline = true;
+            col += try appendEllipsizedText(doc, parent, left + col, top + index, width - col, span.text, style);
         }
     }
+}
+
+const EllipsizedText = struct {
+    text: []const u8,
+    used: usize,
+};
+
+/// Truncates `value` to `max_width` cells, replacing the last visible cell
+/// with `…` exactly like `ui.text.drawEllipsis`. Grapheme clusters stay whole;
+/// a wide cluster replaced by the ellipsis leaves its trailing cell blank,
+/// matching the cell renderer.
+fn ellipsizeText(allocator: std.mem.Allocator, value: []const u8, max_width: usize) !EllipsizedText {
+    if (value.len == 0 or max_width == 0) return .{ .text = "", .used = 0 };
+    var out = std.array_list.Managed(u8).init(allocator);
+    defer out.deinit();
+    var iterator = grapheme.GraphemeIterator.init(value);
+    var column: usize = 0;
+    var last_start: usize = 0;
+    var truncated = false;
+    while (!iterator.eol()) {
+        const length = iterator.nextGraphemeLength();
+        if (length == 0) break;
+        const cluster = value[iterator.offset - length .. iterator.offset];
+        const control = cluster.len == 1 and (cluster[0] < 0x20 or cluster[0] == 0x7f);
+        const cluster_width: usize = if (control) 1 else ui.text.width(cluster);
+        if (cluster_width == 0) {
+            if (column > 0) try out.appendSlice(cluster);
+            continue;
+        }
+        if (column + cluster_width > max_width) {
+            truncated = true;
+            break;
+        }
+        last_start = out.items.len;
+        if (control) try out.append(' ') else try out.appendSlice(cluster);
+        column += cluster_width;
+    }
+    if (!truncated) {
+        if (std.mem.eql(u8, out.items, value)) return .{ .text = value, .used = column };
+        return .{ .text = try allocator.dupe(u8, out.items), .used = column };
+    }
+    out.shrinkRetainingCapacity(last_start);
+    try out.appendSlice("…");
+    return .{ .text = try allocator.dupe(u8, out.items), .used = last_start + 1 };
+}
+
+fn appendEllipsizedText(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, max_width: usize, value: []const u8, style: TextStyle) !usize {
+    if (value.len == 0 or max_width == 0) return 0;
+    const text = try ellipsizeText(doc.arena.allocator(), value, max_width);
+    if (text.used == 0) return 0;
+    _ = try appendTextRun(doc, parent, left, top, text.used, text.text, style);
+    return text.used;
+}
+
+fn appendTextRun(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, style: TextStyle) !*ui.Node {
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+    });
+    const text = try doc.createText(value);
+    text.setStyle(.{
+        .color = style.color,
+        .background = style.background,
+        .bold = style.bold,
+        .italic = style.italic,
+        .underline = style.underline,
+    });
+    _ = try span.appendChild(text);
+    _ = try parent.appendChild(span);
+    return span;
+}
+
+fn appendGlyph(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, glyph: u21, style: TextStyle) !void {
+    var buffer: [4]u8 = undefined;
+    const length = std.unicode.utf8Encode(glyph, &buffer) catch return;
+    _ = try appendTextRun(doc, parent, left, top, 1, buffer[0..length], style);
 }
 
 /// AdditionalDetailsWidget in extensionEditor.ts. Values come from the same

@@ -7,6 +7,7 @@
 // user-installed entries sort before built-ins. Gallery, recommendation and
 // paging cases are not portable and are not ported.
 const std = @import("std");
+const ui = @import("ui");
 const views = @import("../../browser/extensionsViews.zig");
 const model = @import("../../common/extensions.zig");
 const IExtension = model.IExtension;
@@ -169,35 +170,65 @@ test "Sort-only query selects installed extensions by update date" {
     try testing.expectEqualStrings("pub.first", filtered[1].identifier);
 }
 
+const theme_colors = @import("../../../../browser/themeColors.zig");
+const list_mod = @import("../../../../../base/browser/ui/list/list.zig");
+
+var test_host_context: u8 = 0;
+
+fn testTheme(_: *anyopaque) ?*const theme_colors.ThemeColors {
+    return null;
+}
+
+fn testRequestFrame(_: *anyopaque) void {}
+
+fn testStatus(_: *anyopaque, _: []const u8) void {}
+
+fn testOpenExtension(_: *anyopaque, _: []const u8) anyerror!void {}
+
+fn initTestView(allocator: std.mem.Allocator) !*views.ExtensionsListView {
+    return views.ExtensionsListView.init(allocator, .{ .host = .{
+        .context = @ptrCast(&test_host_context),
+        .open_extension = testOpenExtension,
+        .request_frame = testRequestFrame,
+        .status = testStatus,
+        .theme = .{ .context = @ptrCast(&test_host_context), .get = testTheme },
+    } });
+}
+
+/// Drives the real DOM template through the view's normal render path. The
+/// list is virtualized, so one element is installed directly after init.
+fn renderSingleRow(view: *views.ExtensionsListView, grid: *ui.CellGrid, entry: *const IExtension, width: usize, height: usize) !void {
+    const allocator = view.allocator;
+    const rows = try allocator.alloc(*const IExtension, 1);
+    rows[0] = entry;
+    if (view.rows.len > 0) allocator.free(view.rows);
+    view.rows = rows;
+    const elements = [_]list_mod.Element{@ptrCast(entry)};
+    try view.list.replaceAll(&elements);
+    view.list.setSelection(0);
+    try view.render(grid, .{ .x = 0, .y = 0, .w = @floatFromInt(width), .h = @floatFromInt(height) }, true);
+}
+
 test "Extension list pre-release bookmark does not replace the extension icon" {
-    const ui = @import("ui");
     const list_renderer = @import("../../browser/extensionsList.zig");
     const widgets = @import("../../browser/extensionsWidgets.zig");
+    const allocator = testing.allocator;
+    const view = try initTestView(allocator);
+    defer view.deinit();
     var grid = try ui.CellGrid.init(testing.allocator, 24, 3);
     defer grid.deinit();
-    const row: @import("../../../../../base/browser/ui/list/list.zig").Row = .{
-        .grid = &grid,
-        .x = 0,
-        .y = 0,
-        .width = 24,
-        .height = 3,
-        .index = 0,
-        .selected = false,
-        .focused = false,
-        .focused_selection = false,
-    };
     var entry = extension("redhat.vscode-yaml", "YAML", &no_categories, true, false);
     entry.has_pre_release = true;
     // An installed stable version with a pre-release available still uses
     // the ordinary icon and has no bookmark.
-    list_renderer.renderRow(&grid, &row, &entry, list_renderer.colors(null), .{});
+    try renderSingleRow(view, &grid, &entry, 24, 3);
     try testing.expectEqual(@as(u32, list_renderer.extension_glyph), grid.cluster[0]);
     try testing.expect(grid.cluster[grid.cols] != widgets.PreReleaseBookmarkWidget.glyph);
 
     // The bookmark is separate for an installed pre-release version.
     grid.clear();
     entry.is_pre_release = true;
-    list_renderer.renderRow(&grid, &row, &entry, list_renderer.colors(null), .{});
+    try renderSingleRow(view, &grid, &entry, 24, 3);
     try testing.expectEqual(@as(u32, list_renderer.extension_glyph), grid.cluster[0]);
     try testing.expectEqual(@as(u32, widgets.PreReleaseBookmarkWidget.glyph), grid.cluster[grid.cols]);
 
@@ -205,30 +236,20 @@ test "Extension list pre-release bookmark does not replace the extension icon" {
     grid.clear();
     entry.state = .Uninstalled;
     entry.is_pre_release = false;
-    list_renderer.renderRow(&grid, &row, &entry, list_renderer.colors(null), .{});
+    try renderSingleRow(view, &grid, &entry, 24, 3);
     try testing.expectEqual(@as(u32, list_renderer.extension_glyph), grid.cluster[0]);
     try testing.expectEqual(@as(u32, widgets.PreReleaseBookmarkWidget.glyph), grid.cluster[grid.cols]);
 }
 
 test "Extension list row measures CJK text in terminal cells" {
-    const ui = @import("ui");
-    const list_renderer = @import("../../browser/extensionsList.zig");
+    const allocator = testing.allocator;
+    const view = try initTestView(allocator);
+    defer view.deinit();
     var grid = try ui.CellGrid.init(testing.allocator, 60, 3);
     defer grid.deinit();
-    const row: @import("../../../../../base/browser/ui/list/list.zig").Row = .{
-        .grid = &grid,
-        .x = 0,
-        .y = 0,
-        .width = 20,
-        .height = 3,
-        .index = 0,
-        .selected = false,
-        .focused = false,
-        .focused_selection = false,
-    };
     var entry = extension("pub.cjk", "可视化扩展", &no_categories, true, false);
     entry.description = "可视化 Go 编译助手：交叉编译、CGO/Zig 可移植 Linux、竞态检测、Bui…";
-    list_renderer.renderRow(&grid, &row, &entry, list_renderer.colors(null), .{});
+    try renderSingleRow(view, &grid, &entry, 20, 3);
 
     // The first display-name glyph is a two-cell glyph with an empty
     // continuation cell; the row background and text stay inside the width.

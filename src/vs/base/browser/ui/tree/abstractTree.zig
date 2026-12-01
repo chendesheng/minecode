@@ -209,7 +209,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .sticky_constrained = std.array_list.Managed(StickyNode).init(allocator),
             };
             self.widget.view.delegate.context = @ptrCast(self);
-            self.widget.view.renderer.context = @ptrCast(self);
+            if (self.widget.view.renderer) |*cell_renderer| cell_renderer.context = @ptrCast(self);
             try self.refresh();
             return self;
         }

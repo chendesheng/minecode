@@ -1,19 +1,14 @@
 // Port of `src/vs/workbench/contrib/extensions/browser/extensionsList.ts`.
-// The terminal row uses three cells high for name/version, description and
-// publisher/status/action. Gallery install counts are shown when available.
-// The generic extension codicon substitutes for per-extension icon assets;
-// the pre-release bookmark occupies the cell below the icon rather than
-// overlaying it. Row text is measured and clipped by `ui.text`, so CJK and
-// emoji occupy the terminal cells they display. Browser hovers and full action
-// bar styling are unported.
+// The shared row data (extension codicon, pre-release bookmark glyph and
+// theme colors) is consumed by the DOM template in `extensionsViews.zig`.
+// The terminal row is three cells high for name/version, description and
+// publisher/status/action; gallery install counts are shown when available.
+// The generic extension codicon substitutes for per-extension icon assets; the
+// pre-release bookmark occupies the cell below the icon rather than overlaying
+// it. Browser hovers and full action bar styling are unported.
 const std = @import("std");
-const Allocator = std.mem.Allocator;
 const ui = @import("ui");
-const list = @import("../../../../base/browser/ui/list/list.zig");
 const theme_colors_mod = @import("../../../browser/themeColors.zig");
-const widgets = @import("extensionsWidgets.zig");
-const model = @import("../common/extensions.zig");
-const IExtension = model.IExtension;
 
 /// Codicon `extensions` (EAE6), available in the Nerd Font the terminal uses.
 pub const extension_glyph: u21 = 0xEAE6;
@@ -77,80 +72,7 @@ pub fn colors(theme: ?*const theme_colors_mod.ThemeColors) Colors {
     return result;
 }
 
-/// Row background following the list selection/hover rules.
-pub fn rowBackground(colors_value: Colors, row: *const list.Row) ui.Color {
-    if (row.selected) return if (row.focused) colors_value.active_selection else colors_value.inactive_selection;
-    if (row.hovered) return colors_value.hover;
-    return colors_value.background;
-}
-
 pub const RowActions = struct {
     update_available: bool = false,
     restart_required: bool = false,
 };
-
-/// Paints one extension row into the cell grid.
-pub fn renderRow(grid: *ui.CellGrid, row: *const list.Row, extension: *const IExtension, colors_value: Colors, actions: RowActions) void {
-    grid.fillRect(@floatFromInt(row.x), @floatFromInt(row.y), @floatFromInt(row.width), @floatFromInt(row.height), .{
-        .bg = ui.cell.packColor(rowBackground(colors_value, row)),
-    });
-    const background = rowBackground(colors_value, row);
-    const selected = row.selected;
-    const foreground = if (selected and row.focused) colors_value.selection_foreground else if (extension.isEnabled()) colors_value.foreground else colors_value.disabled;
-    const dim = if (selected and row.focused) colors_value.selection_foreground else colors_value.dim;
-    const icon = if (extension.isEnabled()) colors_value.icon_foreground else colors_value.disabled;
-    const name_style = ui.cell.PaintStyle{ .fg = ui.cell.packColor(foreground), .bg = ui.cell.packColor(background) };
-    const dim_style = ui.cell.PaintStyle{ .fg = ui.cell.packColor(dim), .bg = ui.cell.packColor(background) };
-    const icon_style = ui.cell.PaintStyle{ .fg = ui.cell.packColor(icon), .bg = ui.cell.packColor(background) };
-    if (row.width == 0) return;
-
-    // Upstream header: display name, restart indicator, install count and
-    // rating. Small statistics are shown only for uninstalled extensions.
-    if (row.offset_y == 0) grid.putCodepoint(row.x, row.y, extension_glyph, 1, icon_style);
-    if (widgets.PreReleaseBookmarkWidget.shouldShow(extension.*) and row.offset_y <= 1 and row.offset_y + row.height > 1) {
-        grid.putCodepoint(row.x, row.y + 1 - row.offset_y, widgets.PreReleaseBookmarkWidget.glyph, 1, .{
-            .fg = ui.cell.packColor(colors_value.pre_release_foreground),
-            .bg = ui.cell.packColor(background),
-        });
-    }
-    const name_width = row.width -| 2;
-    var install_buffer: [32]u8 = undefined;
-    var rating_buffer: [32]u8 = undefined;
-    var metrics_buffer: [96]u8 = undefined;
-    const show_metrics = extension.state == .Uninstalled;
-    const count = if (show_metrics) widgets.InstallCountWidget.getInstallLabel(extension.*, true, &install_buffer) else null;
-    const rating = if (show_metrics) widgets.RatingsWidget.getRatingLabel(extension.*, true, &rating_buffer) else null;
-    const metrics = std.fmt.bufPrint(&metrics_buffer, "{s}{s}{s}{s}{s}", .{ if (actions.restart_required) "↻ " else "", if (count != null) "↓" else "", count orelse "", if (count != null and rating != null) " " else "", rating orelse "" }) catch "";
-    var metrics_width = if (metrics.len > 0) ui.text.width(metrics) + 1 else 0;
-    if (metrics_width + 5 > name_width) metrics_width = 0;
-    const name_space = name_width -| metrics_width;
-    const disabled_suffix = if (extension.state == .Uninstalled or extension.isEnabled()) "" else " (disabled)";
-    var name_buffer: [256]u8 = undefined;
-    const name_text = std.fmt.bufPrint(&name_buffer, "{s}{s}", .{ extension.display_name, disabled_suffix }) catch extension.display_name;
-    if (row.offset_y == 0) {
-        _ = ui.text.drawEllipsis(grid, row.x + 2, row.y, name_space, name_text, name_style);
-        if (metrics_width > 0) _ = ui.text.drawEllipsis(grid, row.x + row.width - metrics_width, row.y, metrics_width, metrics, dim_style);
-    }
-    if (row.offset_y <= 1 and row.offset_y + row.height > 1) {
-        const detail = if (extension.description.len > 0) extension.description else extension.identifier;
-        _ = ui.text.drawEllipsis(grid, row.x + 2, row.y + 1 - row.offset_y, name_width, detail, dim_style);
-    }
-    if (row.offset_y > 2 or row.offset_y + row.height <= 2) return;
-    const footer_y = row.y + 2 - row.offset_y;
-    const status = switch (extension.state) {
-        .Installing => " · Installing…",
-        .Uninstalling => " · Uninstalling…",
-        else => "",
-    };
-    var footer_buffer: [256]u8 = undefined;
-    const footer = std.fmt.bufPrint(&footer_buffer, "{s}{s}{s}", .{ if (extension.publisher_verified) "✓ " else "", extension.publisher, status }) catch extension.publisher;
-    const manage = extension.state == .Installed;
-    const button = if (extension.state == .Uninstalled and extension.vsix_url != null) "Install" else if (manage and actions.update_available) "Update" else "";
-    const manage_width: usize = if (manage) 3 else 0;
-    const button_width = if (button.len != 0) ui.text.width(button) + 2 else 0;
-    const action_width = manage_width + button_width;
-    _ = ui.text.drawEllipsis(grid, row.x + 2, footer_y, name_width -| action_width, footer, dim_style);
-    const style: ui.cell.PaintStyle = .{ .fg = ui.cell.packColor(colors_value.selection_foreground), .bg = ui.cell.packColor(colors_value.active_selection) };
-    if (button_width > 0 and name_width >= action_width) _ = ui.text.drawEllipsis(grid, row.x + row.width - action_width, footer_y, button_width, button, style);
-    if (manage and name_width >= manage_width) _ = ui.text.drawEllipsis(grid, row.x + row.width - manage_width, footer_y, manage_width, "⚙", style);
-}

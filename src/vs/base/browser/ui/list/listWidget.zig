@@ -26,7 +26,7 @@ pub const ListWidget = struct {
     pub fn init(
         allocator: std.mem.Allocator,
         delegate: VirtualDelegate,
-        renderer: Renderer,
+        renderer: ?Renderer,
     ) ListWidget {
         return .{ .view = ListView.init(allocator, delegate, renderer) };
     }

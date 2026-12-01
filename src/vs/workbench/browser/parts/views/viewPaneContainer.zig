@@ -125,6 +125,7 @@ pub const ViewPaneContainer = struct {
     drop_activity: ?ui.Rect = null,
     native_outline: bool = false,
     sashes: std.ArrayList(Sash) = .empty,
+    sash_surface: ?ui.Surface = null,
     sash_hovered: ?usize = null,
     sash_dragging: ?SashDrag = null,
     last_sash_click: ?struct { index: usize, time: i64 } = null,
@@ -183,6 +184,8 @@ pub const ViewPaneContainer = struct {
         self.sections.deinit();
         self.sashes.deinit(self.allocator);
         self.body_rows.deinit(self.allocator);
+        if (self.sash_surface) |*surface| surface.deinit();
+        self.sash_surface = null;
         self.* = undefined;
     }
 
@@ -559,14 +562,7 @@ pub const ViewPaneContainer = struct {
             const active = self.sash_hovered == index or if (self.sash_dragging) |drag| drag.index == index else false;
             const fallback = if (active) ui.Color{ .r = 0, .g = 127, .b = 212 } else ui.Color{ .r = 62, .g = 62, .b = 66 };
             const color = if (palette) |colors| colors.colorOr(if (active) "sash.hoverBorder" else "sideBarSectionHeader.border", fallback) else fallback;
-            const left = ui.cell.snap(sash.x) + 1;
-            const right = ui.cell.snap(sash.right()) -| 1;
-            for (left..@max(left, right)) |column| {
-                grid.putCodepoint(column, ui.cell.snap(sash.y), '─', 1, .{
-                    .fg = ui.cell.packColor(color),
-                    .bg = ui.cell.packColor(background),
-                });
-            }
+            try self.renderSash(grid, sash, color, background);
         }
         if (self.drop_target) |target| {
             for (self.sections.items) |section| {
@@ -575,6 +571,54 @@ pub const ViewPaneContainer = struct {
                 break;
             }
         }
+    }
+
+    /// The horizontal divider between stacked panes used to be painted cell by
+    /// cell. It is chrome owned by this container, so it gets the same DOM
+    /// treatment as the pane headers: a one-row retained surface blitted at the
+    /// sash rect.
+    fn renderSash(self: *ViewPaneContainer, grid: *ui.CellGrid, sash: ui.Rect, color: ui.Color, background: ui.Color) !void {
+        const left = ui.cell.snap(sash.x) + 1;
+        const right = ui.cell.snap(sash.right()) -| 1;
+        const width = right -| left;
+        if (width == 0) return;
+        if (self.sash_surface == null) {
+            self.sash_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = 1 });
+        } else {
+            try self.sash_surface.?.resize(width, 1);
+        }
+        const surface = &self.sash_surface.?;
+        const doc = surface.document();
+        doc.clear();
+        const root = try doc.createElement(.div);
+        root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .cells = 1 },
+            .background = background,
+        });
+        const span = try doc.createElement(.span);
+        span.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+        });
+        const glyph = "─";
+        const line = try doc.arena.allocator().alloc(u8, width * glyph.len);
+        for (0..width) |index| @memcpy(line[index * glyph.len ..][0..glyph.len], glyph[0..]);
+        const text = try doc.createText(line);
+        text.setStyle(.{ .color = color });
+        _ = try span.appendChild(text);
+        _ = try root.appendChild(span);
+        doc.setRoot(root);
+        try surface.paintFrame();
+        try grid.blit(surface.grid(), left, ui.cell.snap(sash.y), width, 1);
     }
 
     pub fn paintDropOverlay(grid: *ui.CellGrid, rect: ui.Rect, palette: ?*const theme_colors_mod.ThemeColors) void {

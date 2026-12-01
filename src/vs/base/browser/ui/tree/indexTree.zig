@@ -59,7 +59,7 @@ pub fn IndexTree(comptime T: type) type {
                 .rendered = std.array_list.Managed(*IndexNode).init(allocator),
             };
             self.widget.view.delegate.context = @ptrCast(self);
-            self.widget.view.renderer.context = @ptrCast(self);
+            if (self.widget.view.renderer) |*cell_renderer| cell_renderer.context = @ptrCast(self);
             try self.refresh();
             return self;
         }

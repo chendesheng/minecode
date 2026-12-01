@@ -24,7 +24,9 @@ pub const Item = range_map_mod.Item;
 pub const ListView = struct {
     allocator: std.mem.Allocator,
     delegate: VirtualDelegate,
-    renderer: Renderer,
+    /// Cell renderer for terminal-native lists. DOM-backed lists leave it
+    /// null and use `dom_renderer` through `renderDom` instead.
+    renderer: ?Renderer,
     items: std.array_list.Managed(Element),
     range_map: RangeMap,
     scroll_top: f64 = 0,
@@ -43,7 +45,7 @@ pub const ListView = struct {
     pub fn init(
         allocator: std.mem.Allocator,
         delegate: VirtualDelegate,
-        renderer: Renderer,
+        renderer: ?Renderer,
     ) ListView {
         return .{
             .allocator = allocator,
@@ -341,7 +343,7 @@ pub const ListView = struct {
                 .hovered = self.hovered != null and self.hovered.? == index,
                 .list_hovered = self.mouse_inside,
             };
-            self.renderer.renderRow(&row, element);
+            if (self.renderer) |renderer| renderer.renderRow(&row, element);
         }
     }
 };

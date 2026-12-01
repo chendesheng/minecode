@@ -116,3 +116,68 @@ test "ExtensionEditor: contribution tables preserve upstream columns and grouped
         if (std.mem.eql(u8, item.id, "enabledApiProposals")) try std.testing.expect(std.mem.indexOf(u8, rendered, "newProposal") == null);
     }
 }
+
+test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
+    const allocator = std.testing.allocator;
+    const ui = @import("ui");
+    const editor = @import("../../browser/extensionEditor.zig");
+    const markdown = @import("../../../../../editor/common/markdown/markdownTerminalRenderer.zig");
+    var content = try markdown.parseDocument(allocator, std.testing.io, "# Heading\n\n---\n\nBody text", .{});
+    defer content.deinit();
+    var layout = try @import("../../../markdown/browser/markdownPreviewDocument.zig").build(allocator, &content, 24, .{});
+    defer layout.deinit();
+
+    var surface = try ui.Surface.init(allocator, .{ .cols = 24, .rows = 10 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 24 },
+        .height = .{ .cells = 10 },
+        .background = ui.Color{ .r = 30, .g = 30, .b = 33 },
+    });
+    doc.setRoot(root);
+    try editor.renderDocumentDom(doc, root, &layout, 0, 10, 0, 1, 24, .{ .r = 210, .g = 210, .b = 210 }, .{ .r = 150, .g = 150, .b = 150 });
+    try surface.paintFrame();
+
+    var heading: ?*ui.Node = null;
+    var rule: ?*ui.Node = null;
+    var rule_row: usize = 0;
+    for (layout.rows, 0..) |row, index| {
+        if (!row.rule) continue;
+        rule_row = index;
+        break;
+    }
+    var child = root.firstChild();
+    while (child) |node| : (child = node.nextSibling()) {
+        const text = node.firstChild() orelse continue;
+        const value = switch (text.kind) {
+            .text => |data| data.data,
+            else => continue,
+        };
+        if (std.mem.indexOf(u8, value, "Heading") != null) heading = node;
+        if (rule == null and std.mem.indexOf(u8, value, "─") != null) rule = node;
+        try std.testing.expectEqual(ui.Position.absolute, node.style().position.?);
+        try std.testing.expectEqual(ui.WhiteSpace.pre, node.style().white_space.?);
+        try std.testing.expectEqual(ui.Overflow.hidden, node.style().overflow.?);
+    }
+    try std.testing.expect(heading != null);
+    try std.testing.expect(rule != null);
+    try std.testing.expect(heading.?.firstChild().?.paintStyle().?.bold orelse false);
+    try std.testing.expectEqualStrings("Heading", heading.?.firstChild().?.asText().data);
+
+    // The composited frame carries the same text and the horizontal rule.
+    const heading_row = try surface.grid().rowText(allocator, 1);
+    defer allocator.free(heading_row);
+    try std.testing.expect(std.mem.indexOf(u8, heading_row, "Heading") != null);
+    const rule_text = try surface.grid().rowText(allocator, 1 + rule_row);
+    defer allocator.free(rule_text);
+    try std.testing.expect(std.mem.indexOf(u8, rule_text, "─") != null);
+
+    // Hit testing resolves the span at its row.
+    try std.testing.expectEqual(heading.?, (try surface.elementFromPoint(1, 1)).?);
+    try std.testing.expectEqual(rule.?, (try surface.elementFromPoint(1, 1 + rule_row)).?);
+}
