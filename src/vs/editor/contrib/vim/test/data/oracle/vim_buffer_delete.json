@@ -1,0 +1,64 @@
+{
+  "case": "vim_buffer_delete",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 2,
+  "width": 80,
+  "height": 24,
+  "seed": {
+    "buffers": [
+      {
+        "name": "a.txt",
+        "text": "alpha",
+        "cursor": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "b.txt",
+        "text": "beta",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ],
+    "active": 1
+  },
+  "keys": [
+    ":",
+    "b",
+    "d",
+    "<CR>"
+  ],
+  "kind": "workbench",
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "name": "a.txt",
+          "text": "alpha",
+          "cursor": [
+            1,
+            1
+          ]
+        }
+      ],
+      "layout": {
+        "split": "none",
+        "groups": [
+          {
+            "tabs": [
+              "a.txt"
+            ],
+            "active_tab": 0
+          }
+        ],
+        "active_group": 0
+      }
+    }
+  ]
+}

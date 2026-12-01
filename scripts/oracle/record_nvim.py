@@ -219,8 +219,12 @@ def record_workbench_case(nvim, case: dict, root: pathlib.Path) -> dict:
             text = "\n".join(buffer[:])
             recorded_buffers.append({"name": path.name, "text": text})
         # Hidden buffers (opened through :edit before the active one) are not
-        # windows; include every loaded buffer from the seed directory.
+        # windows; include every loaded buffer from the seed directory. `:bd`
+        # keeps the deleted buffer in `nvim.buffers` but unloads it, so an
+        # unloaded entry no longer represents an open buffer/tab.
         for buffer in nvim.buffers:
+            if not buffer.loaded:
+                continue
             path = pathlib.Path(buffer.name)
             if path.parent.resolve() != tmp_dir.resolve():
                 continue
@@ -251,14 +255,16 @@ def record_workbench_case(nvim, case: dict, root: pathlib.Path) -> dict:
             ]
             active_group = active_window
         else:
-            seed_names = [buffer_seed["name"] for buffer_seed in buffers]
+            # Tabs follow the loaded buffers, not the seed list: closing a
+            # buffer must drop its tab from the recorded layout.
+            open_names = [entry["name"] for entry in recorded_buffers]
             active_tab = next(
-                (index for index, name in enumerate(seed_names) if name == active_file),
+                (index for index, name in enumerate(open_names) if name == active_file),
                 None,
             )
             if active_tab is None:
-                raise SystemExit(f"{case['case']}: active buffer is not in the seed")
-            groups = [{"tabs": seed_names, "active_tab": active_tab}]
+                raise SystemExit(f"{case['case']}: active buffer was not recorded")
+            groups = [{"tabs": open_names, "active_tab": active_tab}]
             split = "none"
             active_group = 0
         return {
