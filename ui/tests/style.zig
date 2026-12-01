@@ -97,3 +97,48 @@ test "Style.resolve: per-side box declarations" {
     try std.testing.expectEqual(@as(f64, 4), child.gap.column);
     try std.testing.expectEqual(@as(f64, 0), child.gap.row);
 }
+
+test "style: dim_backdrop paints the dim attribute over a box rect" {
+    const testing = std.testing;
+    var surface = try ui.Surface.init(testing.allocator, .{ .cols = 8, .rows = 4 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 8 },
+        .height = .{ .cells = 4 },
+    });
+    doc.setRoot(root);
+
+    const text = try doc.createElement(.div);
+    text.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 1 },
+        .width = .{ .cells = 8 },
+        .height = .{ .cells = 1 },
+    });
+    _ = try text.appendText("visible");
+    _ = try root.appendChild(text);
+
+    const shade = try doc.createElement(.div);
+    shade.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 2 },
+        .width = .{ .cells = 8 },
+        .height = .{ .cells = 2 },
+        .dim_backdrop = true,
+    });
+    _ = try root.appendChild(shade);
+
+    try surface.paintFrame();
+    const grid = surface.grid();
+    try testing.expect(grid.attrs[grid.index(0, 1)] & ui.cell.Attr.dim == 0);
+    try testing.expect(grid.attrs[grid.index(0, 2)] & ui.cell.Attr.dim != 0);
+    try testing.expect(grid.attrs[grid.index(7, 3)] & ui.cell.Attr.dim != 0);
+    try testing.expect(grid.attrs[grid.index(0, 0)] & ui.cell.Attr.dim == 0);
+}

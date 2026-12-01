@@ -813,8 +813,25 @@ pub const CellGrid = struct {
         width: usize,
         height: usize,
     ) !void {
-        if (dest_col >= self.cols or dest_row >= self.rows or source_row >= source.rows) return;
-        const copy_width = @min(width, @min(source.cols, self.cols - dest_col));
+        return self.blitSub(source, dest_col, dest_row, 0, source_row, width, height);
+    }
+
+    /// Copies a sub-rectangle of `source` into this grid. `blit`/`blitRows`
+    /// always start at the source's first column; retained widget surfaces can
+    /// have several painted rectangles at arbitrary columns, so the compositor
+    /// needs both offsets to copy exactly the cells it owns.
+    pub fn blitSub(
+        self: *CellGrid,
+        source: *const CellGrid,
+        dest_col: usize,
+        dest_row: usize,
+        source_col: usize,
+        source_row: usize,
+        width: usize,
+        height: usize,
+    ) !void {
+        if (dest_col >= self.cols or dest_row >= self.rows or source_col >= source.cols or source_row >= source.rows) return;
+        const copy_width = @min(width, @min(source.cols - source_col, self.cols - dest_col));
         const copy_height = @min(height, @min(source.rows - source_row, self.rows - dest_row));
         const dest_had_borders = self.has_borders;
         const dest_had_graphemes = self.has_graphemes;
@@ -822,7 +839,7 @@ pub const CellGrid = struct {
         if (source.has_graphemes) self.has_graphemes = true;
         var row: usize = 0;
         while (row < copy_height) : (row += 1) {
-            const source_start = (source_row + row) * source.cols;
+            const source_start = (source_row + row) * source.cols + source_col;
             const dest_start = (dest_row + row) * self.cols + dest_col;
             @memcpy(self.cluster[dest_start .. dest_start + copy_width], source.cluster[source_start .. source_start + copy_width]);
             @memcpy(self.fg[dest_start .. dest_start + copy_width], source.fg[source_start .. source_start + copy_width]);
