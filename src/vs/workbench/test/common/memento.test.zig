@@ -5,14 +5,14 @@
 // the four upstream cases assert the same states.
 const std = @import("std");
 const storage_mod = @import("../../../platform/storage/common/storage.zig");
-const InMemoryStorageService = storage_mod.InMemoryStorageService;
+const StorageService = storage_mod.StorageService;
 const StorageScope = storage_mod.StorageScope;
 const StorageTarget = storage_mod.StorageTarget;
 const memento_mod = @import("../../common/memento.zig");
 const Memento = memento_mod.Memento;
 const MementoStore = memento_mod.MementoStore;
 
-fn expectStored(storage: *InMemoryStorageService, scope: StorageScope, expected: []const u8) !void {
+fn expectStored(storage: *StorageService, scope: StorageScope, expected: []const u8) !void {
     const raw = storage.get("memento/memento.test", scope, null) orelse return error.MissingMemento;
     try std.testing.expectEqualStrings(expected, raw);
 }
@@ -23,7 +23,7 @@ fn expectInteger(memento: *memento_mod.ScopedMemento, key: []const u8, expected:
 
 test "Loading and Saving Memento with Scopes" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var store = MementoStore.init(allocator);
     defer store.deinit();
@@ -68,7 +68,7 @@ test "Loading and Saving Memento with Scopes" {
 
 test "Save and Load" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var store = MementoStore.init(allocator);
     defer store.deinit();
@@ -104,7 +104,7 @@ test "Save and Load" {
 
 test "Save and Load - 2 Components with same id" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var store = MementoStore.init(allocator);
     defer store.deinit();
@@ -140,7 +140,7 @@ test "Save and Load - 2 Components with same id" {
 
 test "Clear Memento" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var store = MementoStore.init(allocator);
     defer store.deinit();
@@ -155,7 +155,7 @@ test "Clear Memento" {
     try memento.saveMemento();
 
     // New storage and cleared mementos.
-    var new_storage = InMemoryStorageService.init(allocator);
+    var new_storage = try StorageService.init(allocator);
     defer new_storage.deinit();
     store.clear(.profile);
     store.clear(.workspace);

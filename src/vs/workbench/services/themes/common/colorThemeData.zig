@@ -21,7 +21,7 @@ const ColorRegistry = color_utils.ColorRegistry;
 const ColorValue = color_utils.ColorValue;
 const IColorTheme = theme_service.IColorTheme;
 const ColorScheme = theme_mod.ColorScheme;
-const InMemoryStorageService = storage_mod.InMemoryStorageService;
+const StorageService = storage_mod.StorageService;
 const plist_parser = @import("./plistParser.zig");
 const token_classification = @import("../../../../platform/theme/common/tokenClassificationRegistry.zig");
 const scope_matcher = @import("./textMateScopeMatcher.zig");
@@ -726,7 +726,7 @@ pub const ColorThemeData = struct {
         }
     }
 
-    pub fn toStorage(self: *ColorThemeData, storage: *InMemoryStorageService) !void {
+    pub fn toStorage(self: *ColorThemeData, storage: *StorageService) !void {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const allocator = arena.allocator();
@@ -749,7 +749,7 @@ pub const ColorThemeData = struct {
         try storage.store(STORAGE_KEY, .{ .string = out.written() }, .profile, .user);
     }
 
-    pub fn fromStorageData(allocator: Allocator, registry: *ColorRegistry, storage: *InMemoryStorageService) !?*ColorThemeData {
+    pub fn fromStorageData(allocator: Allocator, registry: *ColorRegistry, storage: *StorageService) !?*ColorThemeData {
         const raw = storage.get(STORAGE_KEY, .profile, null) orelse return null;
         const parsed = std.json.parseFromSlice(std.json.Value, allocator, raw, .{}) catch return null;
         defer parsed.deinit();

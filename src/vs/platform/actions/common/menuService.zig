@@ -23,7 +23,7 @@ const storage_mod = @import("../../storage/common/storage.zig");
 const keybinding_registry_mod = @import("../../keybinding/common/keybindingsRegistry.zig");
 const us_layout = @import("../../keybinding/common/usLayoutResolvedKeybinding.zig");
 const platform = @import("../../../base/common/platform.zig");
-const InMemoryStorageService = storage_mod.InMemoryStorageService;
+const StorageService = storage_mod.StorageService;
 const StorageScope = storage_mod.StorageScope;
 const StorageTarget = storage_mod.StorageTarget;
 
@@ -298,7 +298,7 @@ pub const MenuHideState = struct {
     arena: std.heap.ArenaAllocator,
     hidden: std.StringHashMap(std.StringHashMap(bool)),
     defaults: std.StringHashMap(std.StringHashMap(bool)),
-    storage: ?*InMemoryStorageService = null,
+    storage: ?*StorageService = null,
 
     pub fn init(allocator: Allocator) MenuHideState {
         return .{
@@ -311,7 +311,7 @@ pub const MenuHideState = struct {
 
     /// Loads the persisted `Record<menuId, commandId[]>` state from the
     /// profile storage, matching upstream `menu.hiddenCommands`.
-    pub fn initWithStorage(allocator: Allocator, storage: *InMemoryStorageService) MenuHideState {
+    pub fn initWithStorage(allocator: Allocator, storage: *StorageService) MenuHideState {
         var self = init(allocator);
         self.storage = storage;
         self.load() catch {};
@@ -539,7 +539,7 @@ pub const MenuService = struct {
         };
     }
 
-    pub fn initWithStorage(allocator: Allocator, registry: *MenuRegistry, command_registry: ?*commands.CommandRegistry, storage: *InMemoryStorageService) MenuService {
+    pub fn initWithStorage(allocator: Allocator, registry: *MenuRegistry, command_registry: ?*commands.CommandRegistry, storage: *StorageService) MenuService {
         return .{
             .allocator = allocator,
             .registry = registry,
@@ -985,7 +985,7 @@ test "menu hide state persists through storage" {
     const allocator = std.testing.allocator;
     var registry = MenuRegistry.init(allocator);
     defer registry.deinit();
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
 
     const menu = MenuId{ .id = "test.persist" };

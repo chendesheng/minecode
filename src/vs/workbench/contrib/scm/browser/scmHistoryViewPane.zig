@@ -144,7 +144,7 @@ pub const SCMHistoryViewPane = struct {
     provider: ?*history.ISCMHistoryProvider = null,
     host: Host,
     config: Config = .{},
-    storage: ?*storage_mod.InMemoryStorageService = null,
+    storage: ?*storage_mod.StorageService = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
 
     arena: std.heap.ArenaAllocator,
@@ -191,7 +191,7 @@ pub const SCMHistoryViewPane = struct {
     hover_surface: ?ui.Surface = null,
     last_rect: ui.Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
-    pub fn init(allocator: Allocator, host: Host, storage: ?*storage_mod.InMemoryStorageService) !*SCMHistoryViewPane {
+    pub fn init(allocator: Allocator, host: Host, storage: ?*storage_mod.StorageService) !*SCMHistoryViewPane {
         const self = try allocator.create(SCMHistoryViewPane);
         errdefer allocator.destroy(self);
         self.* = .{

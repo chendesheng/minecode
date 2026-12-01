@@ -2,7 +2,7 @@
 //!
 //! Upstream restores editor groups from `IStorageService` mementos produced by
 //! `EditorGroupModel.serialize()`. Terminal adaptation: the part now travels
-//! through `InMemoryStorageService` + `Memento` (key `memento/editorPart`) when
+//! through `StorageService` + `Memento` (key `memento/editorPart`) when
 //! saving; the explicit `--session` file is the host for the memento value.
 //! Loading reads that value directly (no per-read service/DB setup). The caller
 //! chooses the path; there is no hidden global session location. Older bare
@@ -18,7 +18,7 @@ const Io = std.Io;
 const group_mod = @import("../../../common/editor/editorGroupModel.zig");
 const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
-const InMemoryStorageService = storage_mod.InMemoryStorageService;
+const StorageService = storage_mod.StorageService;
 const memento_mod = @import("../../../common/memento.zig");
 const Memento = memento_mod.Memento;
 const MementoStore = memento_mod.MementoStore;
@@ -80,11 +80,11 @@ pub fn savePart(
 
     // Route the part through the storage service + memento, the same path the
     // workbench uses; the file is the terminal host for the memento value.
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var store = MementoStore.init(allocator);
     defer store.deinit();
-    var memento = try Memento.init(allocator, session_memento_id, &storage, &store);
+    var memento = try Memento.init(allocator, session_memento_id, storage, &store);
     defer memento.deinit();
 
     const scoped = try memento.getMemento(.workspace, .machine);

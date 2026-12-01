@@ -378,7 +378,7 @@ pub const TerminalWorkbench = struct {
     language_status_api: @import("../vs/workbench/services/languageStatus/common/languageStatusService.zig").ILanguageStatusService,
     language_status_contribution: ?*@import("../vs/workbench/contrib/languageStatus/browser/languageStatus.zig").LanguageStatusContribution,
     statusbar_api: statusbar_types.IStatusbarService,
-    notification_storage: storage_mod.InMemoryStorageService,
+    notification_storage: *storage_mod.StorageService,
     notification_service: *@import("../vs/workbench/services/notification/common/notificationService.zig").NotificationService,
     notification_api: @import("../vs/platform/notification/common/notification.zig").INotificationService,
     images: ui.image.Runtime,
@@ -1548,11 +1548,11 @@ pub const TerminalWorkbench = struct {
         errdefer self.debug_service.deinit();
         self.testing_service = .init(self.allocator, self.io);
         errdefer self.testing_service.deinit();
-        self.notification_storage = storage_mod.InMemoryStorageService.init(self.allocator);
+        self.notification_storage = try storage_mod.StorageService.init(self.allocator);
         errdefer self.notification_storage.deinit();
         if (options.application_storage_path) |path| self.notification_storage.attachApplicationStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Application storage unavailable: {s}", .{@errorName(err)});
         if (options.profile_storage_path) |path| self.notification_storage.attachProfileStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Profile storage unavailable: {s}", .{@errorName(err)});
-        self.notification_service = try @import("../vs/workbench/services/notification/common/notificationService.zig").NotificationService.create(self.allocator, &self.notification_storage);
+        self.notification_service = try @import("../vs/workbench/services/notification/common/notificationService.zig").NotificationService.create(self.allocator, self.notification_storage);
         errdefer self.notification_service.deinit();
         self.notification_api = self.notification_service.interface();
         self.layout.notification_service = self.notification_api;
@@ -1568,7 +1568,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.activity_service.deinit();
         const scm_api = try self.scm.ensureService();
         errdefer self.scm.deinit();
-        _ = try self.scm.ensureQuickDiffServices(&self.window_events, self.text_model_api, &self.notification_storage);
+        _ = try self.scm.ensureQuickDiffServices(&self.window_events, self.text_model_api, self.notification_storage);
         const sources = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig");
         self.multi_diff_sources = sources.MultiDiffSourceResolverService.init(self.allocator);
         errdefer self.multi_diff_sources.deinit();

@@ -108,7 +108,7 @@ test "CodeLens: cancelled aggregate disposes acquired lists and pending provider
 test "CodeLens: cache retains inert labels and stores only line numbers at shutdown" {
     const a = testing.allocator;
     const Cache = @import("../../browser/codeLensCache.zig").CodeLensCache;
-    const Storage = @import("../../../../../platform/storage/common/storage.zig").InMemoryStorageService;
+    const Storage = @import("../../../../../platform/storage/common/storage.zig").StorageService;
     var text = try TestModel.init(a, "one\ntwo\nthree", "nullLanguage");
     defer text.deinit();
     var storage = Storage.init(a);

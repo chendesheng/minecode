@@ -35,7 +35,7 @@ const ColorThemeData = color_theme.ColorThemeData;
 const ResourceReader = color_theme.ResourceReader;
 const IColorTheme = theme_service.IColorTheme;
 const ColorScheme = theme_mod.ColorScheme;
-const InMemoryStorageService = storage_mod.InMemoryStorageService;
+const StorageService = storage_mod.StorageService;
 
 pub const STORAGE_KEY = "workbench.theme.activeId";
 
@@ -103,7 +103,7 @@ pub const ThemeService = struct {
     io: Io,
     colors: *color_utils.ColorRegistry,
     owns_colors: bool = false,
-    storage: ?*InMemoryStorageService,
+    storage: ?*StorageService,
     themes: std.StringHashMap(ThemeEntry),
     active_id: []const u8,
     active: *ColorThemeData,
@@ -130,7 +130,7 @@ pub const ThemeService = struct {
 
     /// Native workbench registry owns the default colors. Standalone users
     /// that already have a registry continue to use init with a borrowed one.
-    pub fn createDefault(allocator: Allocator, io: Io, storage: ?*InMemoryStorageService) !*ThemeService {
+    pub fn createDefault(allocator: Allocator, io: Io, storage: ?*StorageService) !*ThemeService {
         const registry = try allocator.create(color_utils.ColorRegistry);
         registry.* = color_utils.ColorRegistry.init(allocator);
         errdefer {
@@ -162,7 +162,7 @@ pub const ThemeService = struct {
         return service;
     }
 
-    pub fn init(allocator: Allocator, io: Io, colors: *color_utils.ColorRegistry, storage: ?*InMemoryStorageService) !*ThemeService {
+    pub fn init(allocator: Allocator, io: Io, colors: *color_utils.ColorRegistry, storage: ?*StorageService) !*ThemeService {
         const self = try allocator.create(ThemeService);
         errdefer allocator.destroy(self);
         const active = try ColorThemeData.createUnloadedTheme(allocator, colors, "vs-dark", &.{});
@@ -732,7 +732,7 @@ test "theme service applies and restores the active theme" {
     const allocator = std.testing.allocator;
     var registry = color_utils.ColorRegistry.init(allocator);
     defer registry.deinit();
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
 
     const service = try ThemeService.init(allocator, std.testing.io, &registry, &storage);

@@ -103,7 +103,7 @@ const Capture = struct {
 test "MultiDiffEditorConfiguration: updates the resolved variant when configuration changes" {
     var cfg: MockConfig = .{ .changed = .init(testing.allocator) };
     defer cfg.changed.deinit();
-    var store = storage.InMemoryStorageService.init(testing.allocator);
+    var store = try storage.StorageService.init(testing.allocator);
     defer store.deinit();
     const prefs = try common.Preferences.create(testing.allocator, cfg.interface(), store.interface());
     defer prefs.dispose();
@@ -119,7 +119,7 @@ test "MultiDiffEditorConfiguration: updates the resolved variant when configurat
 test "MultiDiffEditorConfiguration: shows the file list while enabled and the shared toggle has not hidden it" {
     var cfg: MockConfig = .{ .changed = .init(testing.allocator) };
     defer cfg.changed.deinit();
-    var store = storage.InMemoryStorageService.init(testing.allocator);
+    var store = try storage.StorageService.init(testing.allocator);
     defer store.deinit();
     const first = try common.Preferences.create(testing.allocator, cfg.interface(), store.interface());
     defer first.dispose();
@@ -146,7 +146,7 @@ test "MultiDiffEditorConfiguration: shows the file list while enabled and the sh
 test "MultiDiffEditorConfiguration: shares the file list view mode between editors and defaults to a list" {
     var cfg: MockConfig = .{ .changed = .init(testing.allocator) };
     defer cfg.changed.deinit();
-    var store = storage.InMemoryStorageService.init(testing.allocator);
+    var store = try storage.StorageService.init(testing.allocator);
     defer store.deinit();
     const first = try common.Preferences.create(testing.allocator, cfg.interface(), store.interface());
     defer first.dispose();
@@ -171,7 +171,7 @@ test "MultiDiffEditorConfiguration: shares the file list view mode between edito
 test "MultiDiffEditorConfiguration: shares and remembers file list position, defaulting to the right" {
     var cfg: MockConfig = .{ .changed = .init(testing.allocator) };
     defer cfg.changed.deinit();
-    var store = storage.InMemoryStorageService.init(testing.allocator);
+    var store = try storage.StorageService.init(testing.allocator);
     defer store.deinit();
     const first = try common.Preferences.create(testing.allocator, cfg.interface(), store.interface());
     defer first.dispose();

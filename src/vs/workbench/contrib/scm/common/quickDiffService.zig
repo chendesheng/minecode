@@ -21,7 +21,7 @@ pub const QuickDiff = quick_diff.QuickDiff;
 pub const QuickDiffProviderKind = quick_diff.QuickDiffProviderKind;
 pub const IQuickDiffService = quick_diff.IQuickDiffService;
 pub const IDisposable = lifecycle.IDisposable;
-pub const InMemoryStorageService = storage.InMemoryStorageService;
+pub const StorageService = storage.StorageService;
 pub const StorageScope = storage.StorageScope;
 pub const StorageTarget = storage.StorageTarget;
 
@@ -33,10 +33,10 @@ pub const QuickDiffService = struct {
     sorted_providers: std.array_list.Managed(*QuickDiffProvider),
     registrations: std.array_list.Managed(*Registration),
     hidden: std.StringHashMap(void),
-    storage: ?*InMemoryStorageService = null,
+    storage: ?*StorageService = null,
     on_did_change_providers: Emitter(void),
 
-    pub fn init(allocator: Allocator, storage_service: ?*InMemoryStorageService) QuickDiffService {
+    pub fn init(allocator: Allocator, storage_service: ?*StorageService) QuickDiffService {
         var self = QuickDiffService{
             .allocator = allocator,
             .providers_list = .init(allocator),
@@ -379,7 +379,7 @@ pub const QuickDiffService = struct {
 
 test "quickDiffService: provider ordering, selector and visibility storage" {
     const allocator = std.testing.allocator;
-    var storage_service = InMemoryStorageService.init(allocator);
+    var storage_service = try StorageService.init(allocator);
     defer storage_service.deinit();
     var service = QuickDiffService.init(allocator, &storage_service);
     defer service.deinit();

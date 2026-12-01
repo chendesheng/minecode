@@ -123,7 +123,7 @@ test "does not persist generated colors or affect another theme instance" {
     const allocator = std.testing.allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
-    var storage = storage_mod.InMemoryStorageService.init(allocator);
+    var storage = try storage_mod.StorageService.init(allocator);
     defer storage.deinit();
 
     const theme = try ColorThemeData.createUnloadedTheme(allocator, &fixture.registry, "vs-dark", &.{

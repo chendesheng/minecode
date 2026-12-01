@@ -1,13 +1,18 @@
-// Port of `src/vs/platform/storage/common/storage.ts` (in-memory subset).
+// Port of `src/vs/platform/storage/common/storage.ts`.
 //
-// Terminal adaptation: the cache uses an optional atomic JSON profile file
-// instead of SQLite/IndexedDB. Workspace switching and cross-window
-// propagation remain unported. Scopes, targets and change events are kept
-// in memory. Values are stored as strings exactly like the upstream
-// `Storage` cache; numbers/booleans/objects are stringified on write.
+// Terminal adaptations: each scope keeps a `base/parts/storage` `Storage`
+// cache over an `IStorageDatabase`; WORKSPACE uses SQLite (`state.vscdb`),
+// PROFILE/APPLICATION keep the terminal JSON state files, and
+// APPLICATION_SHARED is in-memory (the terminal has no shared-storage DB).
+// Profile/workspace switching, cross-window propagation and the periodic
+// flush-when-idle scheduler are not ported: the terminal flushes on window
+// focus loss and during shutdown.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
+const base_storage = @import("../../../base/parts/storage/common/storage.zig");
+const sqlite_storage = @import("../../../base/parts/storage/node/storage.zig");
+const json_storage = @import("./jsonStorageDatabase.zig");
 
 /// The native profile uses the ordered folder resources to identify a workspace.
 pub fn workspaceFolderStatePath(allocator: Allocator, root: []const u8, folders: []const @import("../../workspace/common/workspace.zig").WorkspaceFolder, filename: []const u8) ![]u8 {
@@ -126,239 +131,69 @@ pub const IStorageService = struct {
 
 pub const ParsedObject = std.json.Parsed(std.json.Value);
 
-const ScopeData = struct {
-    values: std.StringHashMap([]u8),
-    targets: std.StringHashMap(StorageTarget),
+/// Upstream `IS_NEW_KEY` / `TARGET_KEY` rows.
+pub const is_new_key = "__$__isNewStorageMarker";
+pub const target_key = "__$__targetStorageMarker";
 
-    fn init(allocator: Allocator) ScopeData {
-        return .{
-            .values = std.StringHashMap([]u8).init(allocator),
-            .targets = std.StringHashMap(StorageTarget).init(allocator),
-        };
-    }
+pub const StorageService = struct {
+    const Self = @This();
 
-    fn deinit(self: *ScopeData, allocator: Allocator) void {
-        var iterator = self.values.iterator();
-        while (iterator.next()) |entry| {
-            allocator.free(entry.key_ptr.*);
-            allocator.free(entry.value_ptr.*);
-        }
-        self.values.deinit();
-        self.targets.deinit();
-    }
-};
-
-pub const InMemoryStorageService = struct {
     allocator: Allocator,
-    application_shared: ScopeData,
-    application: ScopeData,
-    profile: ScopeData,
-    workspace: ScopeData,
+    scopes: [4]ScopeStorage,
+    key_targets: [4]?std.StringHashMap(StorageTarget) = .{ null, null, null, null },
     onDidChangeValue: Emitter(IStorageValueChangeEvent),
     onDidChangeTarget: Emitter(IStorageTargetChangeEvent),
     onWillSaveState: Emitter(IWillSaveStateEvent),
     filters: std.array_list.Managed(*ValueFilter),
     filter_ids: std.AutoHashMap(usize, FilterHandle),
-    profile_storage: ?PersistentScope = null,
-    application_storage: ?PersistentScope = null,
+    pending_events: std.array_list.Managed(PendingEvent),
+    paused: usize = 0,
+    initialized: bool = false,
+    attached: [4]bool = .{ false, false, false, false },
 
-    const PersistentScope = struct { io: std.Io, path: []u8, dirty: bool = false };
+    const PendingEvent = union(enum) {
+        value: IStorageValueChangeEvent,
+        target: IStorageTargetChangeEvent,
+    };
 
-    const StoredProfileEntry = struct { key: []const u8, value: []const u8, target: StorageTarget };
+    const ScopeListener = struct {
+        service: *StorageService,
+        scope: StorageScope,
+    };
 
-    /// Install machine-local persistence before contributions start. Profile
-    /// values use the normal storage cache and event path after loading.
-    pub fn attachProfileStorage(self: *InMemoryStorageService, io: std.Io, path: []const u8) !void {
-        if (self.profile_storage != null) return error.ProfileStorageAlreadyAttached;
-        self.profile_storage = try self.loadScope(io, path, .profile);
-    }
+    const ScopeStorage = struct {
+        storage: *base_storage.Storage,
+        database: Database,
+        listener: *ScopeListener,
 
-    /// APPLICATION values have independent machine-local storage, shared by
-    /// all profiles rather than serialized into a particular user profile.
-    pub fn attachApplicationStorage(self: *InMemoryStorageService, io: std.Io, path: []const u8) !void {
-        if (self.application_storage != null) return error.ApplicationStorageAlreadyAttached;
-        self.application_storage = try self.loadScope(io, path, .application);
-    }
-
-    fn loadScope(self: *InMemoryStorageService, io: std.Io, path: []const u8, scope: StorageScope) !PersistentScope {
-        const owned_path = try self.allocator.dupe(u8, path);
-        errdefer self.allocator.free(owned_path);
-        if (try readStateFile([]StoredProfileEntry, self.allocator, io, path)) |parsed| {
-            defer parsed.deinit();
-            for (parsed.value) |entry| try self.storeInternal(entry.key, .{ .string = entry.value }, scope, entry.target, true);
-        }
-        return .{ .io = io, .path = owned_path };
-    }
-
-    fn markDirty(self: *InMemoryStorageService, scope: StorageScope) void {
-        const persistence = switch (scope) {
-            .profile => &self.profile_storage,
-            .application => &self.application_storage,
-            else => return,
+        const Database = union(enum) {
+            in_memory: *base_storage.InMemoryStorageDatabase,
+            sqlite: *sqlite_storage.SQLiteStorageDatabase,
+            json: *json_storage.JsonStorageDatabase,
         };
-        if (persistence.*) |*state| state.dirty = true;
-    }
 
-    fn flushScope(self: *InMemoryStorageService, scope: StorageScope, persistence: *?PersistentScope) !void {
-        const state = if (persistence.*) |*value| value else return;
-        if (!state.dirty) return;
-        const scope_data = self.data(scope);
-        const entries = try self.allocator.alloc(StoredProfileEntry, scope_data.values.count());
-        defer self.allocator.free(entries);
-        var iterator = scope_data.values.iterator();
-        var index: usize = 0;
-        while (iterator.next()) |entry| : (index += 1) entries[index] = .{
-            .key = entry.key_ptr.*,
-            .value = entry.value_ptr.*,
-            .target = scope_data.targets.get(entry.key_ptr.*) orelse .user,
-        };
-        try writeStateFile(self.allocator, state.io, state.path, entries);
-        state.dirty = false;
-    }
-
-    pub fn init(allocator: Allocator) InMemoryStorageService {
-        return .{
-            .allocator = allocator,
-            .application_shared = ScopeData.init(allocator),
-            .application = ScopeData.init(allocator),
-            .profile = ScopeData.init(allocator),
-            .workspace = ScopeData.init(allocator),
-            .onDidChangeValue = Emitter(IStorageValueChangeEvent).init(allocator),
-            .onDidChangeTarget = Emitter(IStorageTargetChangeEvent).init(allocator),
-            .onWillSaveState = Emitter(IWillSaveStateEvent).init(allocator),
-            .filters = std.array_list.Managed(*ValueFilter).init(allocator),
-            .filter_ids = std.AutoHashMap(usize, FilterHandle).init(allocator),
-        };
-    }
-
-    pub fn deinit(self: *InMemoryStorageService) void {
-        self.flushScope(.profile, &self.profile_storage) catch {};
-        self.flushScope(.application, &self.application_storage) catch {};
-        if (self.application_storage) |value| self.allocator.free(value.path);
-        if (self.profile_storage) |value| self.allocator.free(value.path);
-        self.application_shared.deinit(self.allocator);
-        self.application.deinit(self.allocator);
-        self.profile.deinit(self.allocator);
-        self.workspace.deinit(self.allocator);
-        var filters = self.filters.items;
-        while (filters.len > 0) {
-            const filter = filters[0];
-            if (filter.key) |key| self.allocator.free(key);
-            self.allocator.destroy(filter);
-            _ = self.filters.orderedRemove(0);
-            filters = self.filters.items;
+        fn deinit(self: *ScopeStorage, allocator: Allocator) void {
+            self.storage.close() catch {};
+            self.storage.deinit();
+            allocator.destroy(self.storage);
+            switch (self.database) {
+                .in_memory => |database| {
+                    database.deinit();
+                    allocator.destroy(database);
+                },
+                .sqlite => |database| {
+                    database.deinit();
+                    allocator.destroy(database);
+                },
+                .json => |database| {
+                    database.deinit();
+                    allocator.destroy(database);
+                },
+            }
+            allocator.destroy(self.listener);
+            self.* = undefined;
         }
-        self.filters.deinit();
-        self.filter_ids.deinit();
-        self.onDidChangeValue.deinit();
-        self.onDidChangeTarget.deinit();
-        self.onWillSaveState.deinit();
-    }
-
-    pub fn initialize(_: *InMemoryStorageService) void {}
-
-    fn data(self: *InMemoryStorageService, scope: StorageScope) *ScopeData {
-        return switch (scope) {
-            .application_shared => &self.application_shared,
-            .application => &self.application,
-            .profile => &self.profile,
-            .workspace => &self.workspace,
-        };
-    }
-
-    pub fn get(self: *InMemoryStorageService, key: []const u8, scope: StorageScope, fallback: ?[]const u8) ?[]const u8 {
-        return self.data(scope).values.get(key) orelse fallback;
-    }
-
-    pub fn getBoolean(self: *InMemoryStorageService, key: []const u8, scope: StorageScope, fallback: ?bool) ?bool {
-        const value = self.get(key, scope, null) orelse return fallback;
-        if (std.mem.eql(u8, value, "true")) return true;
-        if (std.mem.eql(u8, value, "false")) return false;
-        return fallback;
-    }
-
-    pub fn getNumber(self: *InMemoryStorageService, key: []const u8, scope: StorageScope, fallback: ?f64) ?f64 {
-        const value = self.get(key, scope, null) orelse return fallback;
-        return std.fmt.parseFloat(f64, value) catch fallback;
-    }
-
-    /// Parsed JSON object; the caller owns the result and must call `deinit`.
-    pub fn getObject(self: *InMemoryStorageService, allocator: Allocator, key: []const u8, scope: StorageScope) !?ParsedObject {
-        const value = self.get(key, scope, null) orelse return null;
-        return try std.json.parseFromSlice(std.json.Value, allocator, value, .{});
-    }
-
-    pub fn store(self: *InMemoryStorageService, key: []const u8, value: StorageValue, scope: StorageScope, target: StorageTarget) !void {
-        return self.storeInternal(key, value, scope, target, false);
-    }
-
-    pub fn storeAll(self: *InMemoryStorageService, entries: []const IStorageEntry, external: bool) !void {
-        for (entries) |entry| {
-            try self.storeInternal(entry.key, entry.value, entry.scope, entry.target, external);
-        }
-    }
-
-    fn storeInternal(self: *InMemoryStorageService, key: []const u8, value: StorageValue, scope: StorageScope, target: StorageTarget, external: bool) !void {
-        switch (value) {
-            .null_value, .undefined_value => {
-                self.removeInternal(key, scope, external);
-                return;
-            },
-            else => {},
-        }
-        const scope_data = self.data(scope);
-        // A target listener can remove the key before the value event fires.
-        // Keep the event payload independent of the mutable storage cache.
-        const event_key = try self.allocator.dupe(u8, key);
-        defer self.allocator.free(event_key);
-        const serialized = try serializeValue(self.allocator, value);
-        var value_owned = false;
-        errdefer if (!value_owned) self.allocator.free(serialized);
-        const existing = scope_data.values.getEntry(key);
-        const owned_key = if (existing) |entry| entry.key_ptr.* else try self.allocator.dupe(u8, key);
-        var key_owned = existing != null;
-        errdefer if (!key_owned) self.allocator.free(owned_key);
-        try scope_data.values.ensureUnusedCapacity(1);
-        try scope_data.targets.ensureUnusedCapacity(1);
-        const previous = scope_data.values.fetchPutAssumeCapacity(owned_key, serialized);
-        key_owned = true;
-        value_owned = true;
-        if (previous) |entry| self.allocator.free(entry.value);
-        const existing_target = scope_data.targets.get(owned_key);
-        const target_changed = existing_target == null or existing_target.? != target;
-        if (target_changed) scope_data.targets.putAssumeCapacity(owned_key, target);
-        self.markDirty(scope);
-        if (target_changed) try self.onDidChangeTarget.fire(.{ .scope = scope });
-        try self.onDidChangeValue.fire(.{ .scope = scope, .key = event_key, .target = target, .external = external });
-    }
-
-    pub fn remove(self: *InMemoryStorageService, key: []const u8, scope: StorageScope) void {
-        self.removeInternal(key, scope, false);
-    }
-
-    fn removeInternal(self: *InMemoryStorageService, key: []const u8, scope: StorageScope, external: bool) void {
-        const scope_data = self.data(scope);
-        const removed = scope_data.values.fetchRemove(key);
-        defer if (removed) |entry| {
-            self.allocator.free(entry.value);
-            self.allocator.free(entry.key);
-        };
-        const had_target = scope_data.targets.remove(key);
-        if (removed != null) self.markDirty(scope);
-        if (had_target) self.onDidChangeTarget.fire(.{ .scope = scope }) catch {};
-        self.onDidChangeValue.fire(.{ .scope = scope, .key = if (removed) |entry| entry.key else key, .target = null, .external = external }) catch {};
-    }
-
-    /// Returns keys with the given target; the caller frees the returned slice.
-    pub fn keys(self: *InMemoryStorageService, allocator: Allocator, scope: StorageScope, target: StorageTarget) ![]const []const u8 {
-        var result = std.array_list.Managed([]const u8).init(allocator);
-        errdefer result.deinit();
-        var iterator = self.data(scope).targets.iterator();
-        while (iterator.next()) |entry| {
-            if (entry.value_ptr.* == target) try result.append(entry.key_ptr.*);
-        }
-        return result.toOwnedSlice();
-    }
+    };
 
     pub const ValueListener = struct {
         context: *anyopaque,
@@ -375,15 +210,389 @@ pub const InMemoryStorageService = struct {
         listener: ValueListener,
     };
 
+    pub fn init(allocator: Allocator) !*StorageService {
+        const self = try allocator.create(StorageService);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .scopes = undefined,
+            .onDidChangeValue = Emitter(IStorageValueChangeEvent).init(allocator),
+            .onDidChangeTarget = Emitter(IStorageTargetChangeEvent).init(allocator),
+            .onWillSaveState = Emitter(IWillSaveStateEvent).init(allocator),
+            .filters = std.array_list.Managed(*ValueFilter).init(allocator),
+            .filter_ids = std.AutoHashMap(usize, FilterHandle).init(allocator),
+            .pending_events = std.array_list.Managed(PendingEvent).init(allocator),
+        };
+        var created: usize = 0;
+        errdefer {
+            for (self.scopes[0..created]) |*scope| scope.deinit(allocator);
+            self.onDidChangeValue.deinit();
+            self.onDidChangeTarget.deinit();
+            self.onWillSaveState.deinit();
+            self.filters.deinit();
+            self.filter_ids.deinit();
+            self.pending_events.deinit();
+        }
+        for (0..4) |index| {
+            const scope = scopeFromIndex(index);
+            self.scopes[index] = try self.createScopeStorage(scope, .{ .in_memory = try self.createInMemoryDatabase() });
+            created += 1;
+        }
+        return self;
+    }
+
+    pub fn deinit(self: *Self) void {
+        for (&self.scopes) |*scope| scope.deinit(self.allocator);
+        for (0..4) |index| self.invalidateTargetsIndex(index);
+        var filters = self.filters.items;
+        while (filters.len > 0) {
+            const filter = filters[0];
+            if (filter.key) |key| self.allocator.free(key);
+            self.allocator.destroy(filter);
+            _ = self.filters.orderedRemove(0);
+            filters = self.filters.items;
+        }
+        self.filters.deinit();
+        self.filter_ids.deinit();
+        self.pending_events.deinit();
+        self.onDidChangeValue.deinit();
+        self.onDidChangeTarget.deinit();
+        self.onWillSaveState.deinit();
+        const allocator = self.allocator;
+        self.* = undefined;
+        allocator.destroy(self);
+    }
+
+    fn scopeFromIndex(index: usize) StorageScope {
+        return @fromBackingInt(@intCast(@as(i8, @intCast(index)) - 2));
+    }
+
+    fn scopeIndex(scope: StorageScope) usize {
+        return switch (scope) {
+            .application_shared => 0,
+            .application => 1,
+            .profile => 2,
+            .workspace => 3,
+        };
+    }
+
+    fn storageFor(self: *Self, scope: StorageScope) *base_storage.Storage {
+        return self.scopes[scopeIndex(scope)].storage;
+    }
+
+    fn createInMemoryDatabase(self: *Self) !*base_storage.InMemoryStorageDatabase {
+        const database = try self.allocator.create(base_storage.InMemoryStorageDatabase);
+        database.* = base_storage.InMemoryStorageDatabase.init(self.allocator);
+        return database;
+    }
+
+    fn databaseInterface(database: ScopeStorage.Database) base_storage.IStorageDatabase {
+        return switch (database) {
+            .in_memory => |value| value.interface(),
+            .sqlite => |value| value.interface(),
+            .json => |value| value.interface(),
+        };
+    }
+
+    fn createScopeStorage(self: *Self, scope: StorageScope, database: ScopeStorage.Database) !ScopeStorage {
+        const listener = try self.allocator.create(ScopeListener);
+        errdefer self.allocator.destroy(listener);
+        listener.* = .{ .service = self, .scope = scope };
+
+        const storage = try self.allocator.create(base_storage.Storage);
+        errdefer self.allocator.destroy(storage);
+        storage.* = try base_storage.Storage.create(self.allocator, databaseInterface(database), .{}, null);
+        errdefer storage.deinit();
+        try storage.init();
+        _ = storage.on_did_change_storage.listen(listener, onStorageChange) catch {};
+        return .{ .storage = storage, .database = database, .listener = listener };
+    }
+
+    fn onStorageChange(event: base_storage.IStorageChangeEvent, listener: *ScopeListener) anyerror!void {
+        try listener.service.emitDidChangeValue(listener.scope, event);
+    }
+
+    fn replaceScope(self: *Self, scope: StorageScope, database: ScopeStorage.Database) !void {
+        const replacement = try self.createScopeStorage(scope, database);
+        errdefer {
+            var storage = replacement;
+            storage.deinit(self.allocator);
+        }
+        const index = scopeIndex(scope);
+        var previous = self.scopes[index];
+        previous.deinit(self.allocator);
+        self.invalidateTargetsIndex(index);
+        self.scopes[index] = replacement;
+        self.updateIsNew(scope);
+    }
+
+    /// Upstream `prepareWorkspaceStorageFolder` and `updateIsNew`.
+    fn updateIsNew(self: *Self, scope: StorageScope) void {
+        const storage = self.storageFor(scope);
+        const first_open = storage.getBoolean(is_new_key);
+        if (first_open == null) {
+            storage.set(is_new_key, .{ .boolean = true }, false) catch {};
+        } else if (first_open.?) {
+            storage.set(is_new_key, .{ .boolean = false }, false) catch {};
+        }
+    }
+
+    /// Install machine-local persistence before contributions start.
+    pub fn attachProfileStorage(self: *Self, io: std.Io, path: []const u8) !void {
+        const index = scopeIndex(.profile);
+        if (self.attached[index]) return error.ProfileStorageAlreadyAttached;
+        const database = try self.allocator.create(json_storage.JsonStorageDatabase);
+        errdefer self.allocator.destroy(database);
+        database.* = try json_storage.JsonStorageDatabase.open(self.allocator, io, path);
+        errdefer database.deinit();
+        try self.replaceScope(.profile, .{ .json = database });
+        self.attached[index] = true;
+        try self.migrateLegacyTargets(.profile, database);
+    }
+
+    /// APPLICATION values have independent machine-local storage, shared by
+    /// all profiles rather than serialized into a particular user profile.
+    pub fn attachApplicationStorage(self: *Self, io: std.Io, path: []const u8) !void {
+        const index = scopeIndex(.application);
+        if (self.attached[index]) return error.ApplicationStorageAlreadyAttached;
+        const database = try self.allocator.create(json_storage.JsonStorageDatabase);
+        errdefer self.allocator.destroy(database);
+        database.* = try json_storage.JsonStorageDatabase.open(self.allocator, io, path);
+        errdefer database.deinit();
+        try self.replaceScope(.application, .{ .json = database });
+        self.attached[index] = true;
+        try self.migrateLegacyTargets(.application, database);
+    }
+
+    /// Workspace values are persisted in the per-workspace SQLite database
+    /// (`<profile>/User/workspaceStorage/<id>/state.vscdb`), like upstream's
+    /// `StorageScope.WORKSPACE` storage.
+    pub fn attachWorkspaceStorage(self: *Self, io: std.Io, path: []const u8) !void {
+        const index = scopeIndex(.workspace);
+        if (self.attached[index]) return error.WorkspaceStorageAlreadyAttached;
+        // Upstream `prepareWorkspaceStorageFolder` creates the folder before
+        // the database is opened; SQLite does not create parent directories.
+        if (std.fs.path.dirname(path)) |directory| try std.Io.Dir.cwd().createDirPath(io, directory);
+        const database = try self.allocator.create(sqlite_storage.SQLiteStorageDatabase);
+        errdefer self.allocator.destroy(database);
+        database.* = try sqlite_storage.SQLiteStorageDatabase.open(self.allocator, io, path, .{});
+        errdefer database.deinit();
+        try self.replaceScope(.workspace, .{ .sqlite = database });
+        self.attached[index] = true;
+    }
+
+    fn migrateLegacyTargets(self: *Self, scope: StorageScope, database: *json_storage.JsonStorageDatabase) !void {
+        var legacy = database.takeLegacyTargets();
+        defer {
+            var iterator = legacy.iterator();
+            while (iterator.next()) |entry| self.allocator.free(entry.key_ptr.*);
+            legacy.deinit();
+        }
+        if (legacy.count() == 0) return;
+        if (self.storageFor(scope).get(target_key) != null) return;
+
+        var out: std.Io.Writer.Allocating = .init(self.allocator);
+        defer out.deinit();
+        try out.writer.writeByte('{');
+        var first = true;
+        var iterator = legacy.iterator();
+        while (iterator.next()) |entry| {
+            if (!first) try out.writer.writeByte(',');
+            first = false;
+            try std.json.Stringify.value(entry.key_ptr.*, .{}, &out.writer);
+            try out.writer.print(":{d}", .{entry.value_ptr.*});
+        }
+        try out.writer.writeByte('}');
+        try self.storageFor(scope).set(target_key, .{ .string = out.written() }, false);
+    }
+
+    /// Upstream `initialize`: the terminal attaches its concrete databases
+    /// before startup, so only the new-storage markers remain.
+    pub fn initialize(self: *Self) void {
+        if (self.initialized) return;
+        self.initialized = true;
+        for (0..4) |index| self.updateIsNew(scopeFromIndex(index));
+    }
+
+    pub fn get(self: *Self, key: []const u8, scope: StorageScope, fallback: ?[]const u8) ?[]const u8 {
+        return self.storageFor(scope).get(key) orelse fallback;
+    }
+
+    pub fn getBoolean(self: *Self, key: []const u8, scope: StorageScope, fallback: ?bool) ?bool {
+        return self.storageFor(scope).getBoolean(key) orelse fallback;
+    }
+
+    pub fn getNumber(self: *Self, key: []const u8, scope: StorageScope, fallback: ?f64) ?f64 {
+        return self.storageFor(scope).getNumber(key) orelse fallback;
+    }
+
+    /// Parsed JSON object; the caller owns the result and must call `deinit`.
+    pub fn getObject(self: *Self, allocator: Allocator, key: []const u8, scope: StorageScope) !?ParsedObject {
+        const value = self.storageFor(scope).get(key) orelse return null;
+        return try std.json.parseFromSlice(std.json.Value, allocator, value, .{});
+    }
+
+    pub fn store(self: *Self, key: []const u8, value: StorageValue, scope: StorageScope, target: StorageTarget) !void {
+        self.pauseEmitters();
+        defer self.resumeEmitters();
+        return self.storeInternal(key, value, scope, target, false);
+    }
+
+    pub fn storeAll(self: *Self, entries: []const IStorageEntry, external: bool) !void {
+        self.pauseEmitters();
+        defer self.resumeEmitters();
+        for (entries) |entry| try self.storeInternal(entry.key, entry.value, entry.scope, entry.target, external);
+    }
+
+    fn storeInternal(self: *Self, key: []const u8, value: StorageValue, scope: StorageScope, target: StorageTarget, external: bool) !void {
+        switch (value) {
+            .null_value, .undefined_value => return self.removeInternal(key, scope, external),
+            else => {},
+        }
+        try self.updateKeyTarget(key, scope, target, external);
+        try self.storageFor(scope).set(key, toBaseStorageValue(value), external);
+    }
+
+    pub fn remove(self: *Self, key: []const u8, scope: StorageScope) void {
+        self.pauseEmitters();
+        defer self.resumeEmitters();
+        self.removeInternal(key, scope, false) catch {};
+    }
+
+    fn removeInternal(self: *Self, key: []const u8, scope: StorageScope, external: bool) !void {
+        try self.updateKeyTarget(key, scope, null, external);
+        try self.storageFor(scope).delete(key, external);
+    }
+
+    fn pauseEmitters(self: *Self) void {
+        self.paused += 1;
+    }
+
+    fn resumeEmitters(self: *Self) void {
+        std.debug.assert(self.paused > 0);
+        self.paused -= 1;
+        if (self.paused != 0) return;
+        for (self.pending_events.items) |event| {
+            switch (event) {
+                .value => |value| self.onDidChangeValue.fire(value) catch {},
+                .target => |target| self.onDidChangeTarget.fire(target) catch {},
+            }
+        }
+        self.pending_events.clearRetainingCapacity();
+    }
+
+    fn fireValue(self: *Self, event: IStorageValueChangeEvent) !void {
+        if (self.paused > 0) {
+            try self.pending_events.append(.{ .value = event });
+            return;
+        }
+        try self.onDidChangeValue.fire(event);
+    }
+
+    fn fireTarget(self: *Self, event: IStorageTargetChangeEvent) !void {
+        if (self.paused > 0) {
+            try self.pending_events.append(.{ .target = event });
+            return;
+        }
+        try self.onDidChangeTarget.fire(event);
+    }
+
+    /// Upstream `emitDidChangeValue`: the target row is a target change, all
+    /// other rows are value changes carrying the cached target.
+    fn emitDidChangeValue(self: *Self, scope: StorageScope, event: base_storage.IStorageChangeEvent) !void {
+        if (std.mem.eql(u8, event.key, target_key)) {
+            self.invalidateTargets(scope);
+            try self.fireTarget(.{ .scope = scope });
+            return;
+        }
+        const targets = try self.keyTargets(scope);
+        try self.fireValue(.{
+            .scope = scope,
+            .key = event.key,
+            .target = targets.get(event.key),
+            .external = event.external,
+        });
+    }
+
+    fn keyTargets(self: *Self, scope: StorageScope) !*std.StringHashMap(StorageTarget) {
+        const index = scopeIndex(scope);
+        if (self.key_targets[index] == null) {
+            self.key_targets[index] = try self.loadKeyTargets(scope);
+        }
+        return &self.key_targets[index].?;
+    }
+
+    fn loadKeyTargets(self: *Self, scope: StorageScope) !std.StringHashMap(StorageTarget) {
+        var targets = std.StringHashMap(StorageTarget).init(self.allocator);
+        errdefer freeTargetMap(self.allocator, &targets);
+        const raw = self.storageFor(scope).get(target_key) orelse return targets;
+        const parsed = std.json.parseFromSlice(std.json.Value, self.allocator, raw, .{}) catch return targets;
+        defer parsed.deinit();
+        if (parsed.value != .object) return targets;
+        var iterator = parsed.value.object.iterator();
+        while (iterator.next()) |entry| {
+            const target: StorageTarget = switch (entry.value_ptr.*) {
+                .integer => |value| if (value == 0) .user else .machine,
+                .float => |value| if (value == 0) .user else .machine,
+                else => continue,
+            };
+            const key = try self.allocator.dupe(u8, entry.key_ptr.*);
+            errdefer self.allocator.free(key);
+            try targets.put(key, target);
+        }
+        return targets;
+    }
+
+    fn updateKeyTarget(self: *Self, key: []const u8, scope: StorageScope, target: ?StorageTarget, external: bool) !void {
+        const targets = try self.keyTargets(scope);
+        if (target) |wanted| {
+            if (targets.get(key)) |existing| {
+                if (existing == wanted) return;
+            }
+            if (targets.getEntry(key)) |entry| {
+                entry.value_ptr.* = wanted;
+            } else {
+                const owned_key = try self.allocator.dupe(u8, key);
+                errdefer self.allocator.free(owned_key);
+                try targets.put(owned_key, wanted);
+            }
+        } else {
+            if (targets.fetchRemove(key)) |removed| {
+                self.allocator.free(removed.key);
+            } else {
+                return;
+            }
+        }
+        const serialized = try serializeTargets(self.allocator, targets);
+        defer self.allocator.free(serialized);
+        try self.storageFor(scope).set(target_key, .{ .string = serialized }, external);
+    }
+
+    fn invalidateTargets(self: *Self, scope: StorageScope) void {
+        self.invalidateTargetsIndex(scopeIndex(scope));
+    }
+
+    fn invalidateTargetsIndex(self: *Self, index: usize) void {
+        if (self.key_targets[index]) |*targets| freeTargetMap(self.allocator, targets);
+        self.key_targets[index] = null;
+    }
+
+    /// Returns keys with the given target; the caller frees the returned slice.
+    pub fn keys(self: *Self, allocator: Allocator, scope: StorageScope, target: StorageTarget) ![]const []const u8 {
+        var result = std.array_list.Managed([]const u8).init(allocator);
+        errdefer result.deinit();
+        const targets = try self.keyTargets(scope);
+        var iterator = targets.iterator();
+        while (iterator.next()) |entry| {
+            if (entry.value_ptr.* == target) try result.append(entry.key_ptr.*);
+        }
+        return result.toOwnedSlice();
+    }
+
     /// Registers a scoped/key-filtered listener (upstream
     /// `onDidChangeValue(scope, key)`); returns an id for
     /// `unlistenDidChangeValue`.
-    pub fn listenDidChangeValue(
-        self: *InMemoryStorageService,
-        scope: StorageScope,
-        key: ?[]const u8,
-        listener: ValueListener,
-    ) !usize {
+    pub fn listenDidChangeValue(self: *Self, scope: StorageScope, key: ?[]const u8, listener: ValueListener) !usize {
         const filter = try self.allocator.create(ValueFilter);
         errdefer self.allocator.destroy(filter);
         filter.* = .{
@@ -398,7 +607,7 @@ pub const InMemoryStorageService = struct {
         return id;
     }
 
-    pub fn unlistenDidChangeValue(self: *InMemoryStorageService, id: usize) void {
+    pub fn unlistenDidChangeValue(self: *Self, id: usize) void {
         const filter_id = self.filter_ids.get(id) orelse return;
         const filter = filter_id.filter;
         _ = self.filter_ids.remove(id);
@@ -421,16 +630,28 @@ pub const InMemoryStorageService = struct {
         try filter.listener.callback(event, filter.listener.context);
     }
 
-    pub fn isNew(self: *InMemoryStorageService, scope: StorageScope) bool {
-        return self.getBoolean("__$__isNewStorageMarker", scope, false) orelse false;
+    pub fn isNew(self: *Self, scope: StorageScope) bool {
+        return self.getBoolean(is_new_key, scope, false) orelse false;
     }
 
-    pub fn interface(self: *InMemoryStorageService) IStorageService {
+    pub fn hasPendingUpdate(self: *Self) bool {
+        for (&self.scopes) |*scope| {
+            if (scope.storage.hasPending()) return true;
+        }
+        return false;
+    }
+
+    pub fn optimize(self: *Self, scope: StorageScope) !void {
+        try self.flush(.none);
+        try self.storageFor(scope).optimize();
+    }
+
+    pub fn interface(self: *Self) IStorageService {
         return .{
             .context = self,
             .flush_fn = struct {
                 fn flush(context: *anyopaque, reason: WillSaveStateReason) !void {
-                    const service: *InMemoryStorageService = @ptrCast(@alignCast(context));
+                    const service: *StorageService = @ptrCast(@alignCast(context));
                     try service.flush(reason);
                 }
             }.flush,
@@ -438,44 +659,68 @@ pub const InMemoryStorageService = struct {
             .on_did_change_value = &self.onDidChangeValue,
             .get_fn = struct {
                 fn get(context: *anyopaque, key: []const u8, scope: StorageScope, fallback: ?[]const u8) ?[]const u8 {
-                    const service: *InMemoryStorageService = @ptrCast(@alignCast(context));
+                    const service: *StorageService = @ptrCast(@alignCast(context));
                     return service.get(key, scope, fallback);
                 }
             }.get,
             .store_fn = struct {
                 fn store(context: *anyopaque, key: []const u8, value: StorageValue, scope: StorageScope, target: StorageTarget) !void {
-                    const service: *InMemoryStorageService = @ptrCast(@alignCast(context));
+                    const service: *StorageService = @ptrCast(@alignCast(context));
                     try service.store(key, value, scope, target);
                 }
             }.store,
             .remove_fn = struct {
                 fn remove(context: *anyopaque, key: []const u8, scope: StorageScope) void {
-                    const service: *InMemoryStorageService = @ptrCast(@alignCast(context));
+                    const service: *StorageService = @ptrCast(@alignCast(context));
                     service.remove(key, scope);
                 }
             }.remove,
         };
     }
 
-    pub fn flush(self: *InMemoryStorageService, reason: WillSaveStateReason) !void {
+    /// Upstream `flush(reason)` plus the concrete service's `close()`:
+    /// `SHUTDOWN` flushes all scopes as soon as possible.
+    pub fn flush(self: *Self, reason: WillSaveStateReason) !void {
         try self.onWillSaveState.fire(.{ .reason = reason });
-        try self.flushScope(.profile, &self.profile_storage);
-        try self.flushScope(.application, &self.application_storage);
+        for (&self.scopes) |*scope| try scope.storage.flush();
+    }
+
+    pub fn close(self: *Self) !void {
+        try self.onWillSaveState.fire(.{ .reason = .shutdown });
+        for (&self.scopes) |*scope| try scope.storage.close();
     }
 };
 
-fn serializeValue(allocator: Allocator, value: StorageValue) ![]u8 {
+fn serializeTargets(allocator: Allocator, targets: *std.StringHashMap(StorageTarget)) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    try out.writer.writeByte('{');
+    var first = true;
+    var iterator = targets.iterator();
+    while (iterator.next()) |entry| {
+        if (!first) try out.writer.writeByte(',');
+        first = false;
+        try std.json.Stringify.value(entry.key_ptr.*, .{}, &out.writer);
+        try out.writer.print(":{d}", .{@backingInt(entry.value_ptr.*)});
+    }
+    try out.writer.writeByte('}');
+    return out.toOwnedSlice();
+}
+
+fn freeTargetMap(allocator: Allocator, targets: *std.StringHashMap(StorageTarget)) void {
+    var iterator = targets.iterator();
+    while (iterator.next()) |entry| allocator.free(entry.key_ptr.*);
+    targets.deinit();
+}
+
+fn toBaseStorageValue(value: StorageValue) base_storage.StorageValue {
     return switch (value) {
-        .string => |text| allocator.dupe(u8, text),
-        .number => |number| std.fmt.allocPrint(allocator, "{d}", .{number}),
-        .boolean => |boolean| allocator.dupe(u8, if (boolean) "true" else "false"),
-        .null_value, .undefined_value => unreachable,
-        .object => |object| blk: {
-            var out: std.Io.Writer.Allocating = .init(allocator);
-            errdefer out.deinit();
-            try std.json.Stringify.value(object, .{}, &out.writer);
-            break :blk try out.toOwnedSlice();
-        },
+        .string => |text| .{ .string = text },
+        .boolean => |boolean| .{ .boolean = boolean },
+        .number => |number| .{ .number = number },
+        .object => |object| .{ .object = object },
+        .null_value => .null_value,
+        .undefined_value => .undefined_value,
     };
 }
 
@@ -493,7 +738,7 @@ const TestListener = struct {
 
 test "storage get/store/remove across scopes and targets" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
 
     try std.testing.expectEqualStrings("fallback", storage.get("missing", .workspace, "fallback").?);
@@ -525,7 +770,7 @@ test "storage get/store/remove across scopes and targets" {
 
 test "storage emits scoped value and target events" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
 
     var listener = TestListener{
@@ -558,7 +803,7 @@ test "storage emits scoped value and target events" {
 
 test "storage keys group by target" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
 
     try storage.store("a", .{ .string = "1" }, .workspace, .user);
@@ -585,7 +830,7 @@ test "application storage is independent of the profile and restores on startup"
     const path = try std.fs.path.join(allocator, &.{ buffer[0..length], "application.json" });
     defer allocator.free(path);
     {
-        var storage = InMemoryStorageService.init(allocator);
+        const storage = try StorageService.init(allocator);
         defer storage.deinit();
         try storage.attachApplicationStorage(io, path);
         try storage.store("shared", .{ .string = "application" }, .application, .user);
@@ -593,7 +838,7 @@ test "application storage is independent of the profile and restores on startup"
         try storage.flush(.shutdown);
     }
     {
-        var storage = InMemoryStorageService.init(allocator);
+        const storage = try StorageService.init(allocator);
         defer storage.deinit();
         try storage.attachApplicationStorage(io, path);
         try std.testing.expectEqualStrings("application", storage.get("shared", .application, null).?);
@@ -601,7 +846,7 @@ test "application storage is independent of the profile and restores on startup"
         storage.remove("shared", .application);
         try storage.flush(.shutdown);
     }
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     try storage.attachApplicationStorage(io, path);
     try std.testing.expect(storage.get("shared", .application, null) == null);

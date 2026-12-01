@@ -42,7 +42,7 @@ pub fn Tests(comptime View: type) type {
         const FileList = Composite.FileList;
         const Fixture = struct {
             documents: model.MultiDiffEditorModel = undefined,
-            store: storage.InMemoryStorageService = undefined,
+            store: storage.StorageService = undefined,
             queue: dispatch.Queue = .{ .io = testing.io },
             composite: *Composite = undefined,
             vm: *vm_mod.MultiDiffEditorViewModel = undefined,
@@ -109,7 +109,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqualStrings(expected, result.items);
         }
         fn testExperimental(enabled: bool) !void {
-            var store = storage.InMemoryStorageService.init(testing.allocator);
+            var store = try storage.StorageService.init(testing.allocator);
             defer store.deinit();
             var cfg: MockConfig = .{ .enabled = .{ .bool = enabled }, .changed = .init(testing.allocator) };
             defer cfg.changed.deinit();
@@ -131,7 +131,7 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "View: MultiDiffEditorWithFileList focus action shows a hidden list before focusing" {
-            var store = storage.InMemoryStorageService.init(testing.allocator);
+            var store = try storage.StorageService.init(testing.allocator);
             defer store.deinit();
             var cfg: MockConfig = .{ .enabled = .{ .bool = true }, .changed = .init(testing.allocator) };
             defer cfg.changed.deinit();
@@ -148,7 +148,7 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "View: MultiDiffEditorWithFileList orders the input diffs like the changed files list" {
-            var store = storage.InMemoryStorageService.init(testing.allocator);
+            var store = try storage.StorageService.init(testing.allocator);
             defer store.deinit();
             var config_on: MockConfig = .{ .enabled = .{ .bool = true }, .changed = .init(testing.allocator) };
             defer config_on.changed.deinit();

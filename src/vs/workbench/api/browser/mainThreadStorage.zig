@@ -9,19 +9,19 @@ const Allocator = std.mem.Allocator;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
 const storage_mod = @import("../../../platform/storage/common/storage.zig");
-const InMemoryStorageService = storage_mod.InMemoryStorageService;
+const StorageService = storage_mod.StorageService;
 const StorageScope = storage_mod.StorageScope;
 const StorageTarget = storage_mod.StorageTarget;
 const StorageValue = storage_mod.StorageValue;
 
 pub const MainThreadStorage = struct {
     allocator: Allocator,
-    storage: InMemoryStorageService,
+    storage: *StorageService,
 
     pub fn init(allocator: Allocator) !MainThreadStorage {
         return .{
             .allocator = allocator,
-            .storage = InMemoryStorageService.init(allocator),
+            .storage = try StorageService.init(allocator),
         };
     }
 

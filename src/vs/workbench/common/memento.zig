@@ -11,7 +11,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const storage_mod = @import("../../platform/storage/common/storage.zig");
-const InMemoryStorageService = storage_mod.InMemoryStorageService;
+const StorageService = storage_mod.StorageService;
 const StorageScope = storage_mod.StorageScope;
 const StorageTarget = storage_mod.StorageTarget;
 const IStorageValueChangeEvent = storage_mod.IStorageValueChangeEvent;
@@ -25,7 +25,7 @@ pub const ScopedMemento = struct {
     scope: StorageScope,
     target: StorageTarget,
     object: std.json.ObjectMap,
-    storage: *InMemoryStorageService,
+    storage: *StorageService,
 
     pub fn put(self: *ScopedMemento, key: []const u8, value: std.json.Value) !void {
         try self.object.put(self.arena.allocator(), key, value);
@@ -71,7 +71,7 @@ pub const ScopedMemento = struct {
     }
 };
 
-fn loadObject(allocator: Allocator, storage: *InMemoryStorageService, id: []const u8, scope: StorageScope) !std.json.ObjectMap {
+fn loadObject(allocator: Allocator, storage: *StorageService, id: []const u8, scope: StorageScope) !std.json.ObjectMap {
     const raw = storage.get(id, scope, null) orelse return .{};
     const value = std.json.parseFromSliceLeaky(std.json.Value, allocator, raw, .{}) catch
         return .{};
@@ -139,10 +139,10 @@ pub const MementoStore = struct {
 pub const Memento = struct {
     allocator: Allocator,
     store: *MementoStore,
-    storage: *InMemoryStorageService,
+    storage: *StorageService,
     id: []u8,
 
-    pub fn init(allocator: Allocator, id: []const u8, storage: *InMemoryStorageService, store: *MementoStore) !Memento {
+    pub fn init(allocator: Allocator, id: []const u8, storage: *StorageService, store: *MementoStore) !Memento {
         return .{
             .allocator = allocator,
             .store = store,

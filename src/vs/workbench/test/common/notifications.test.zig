@@ -398,7 +398,7 @@ test "Notifications: Model" {
 }
 
 test "NotificationService: filter changes are restored from storage and track source labels" {
-    const Storage = @import("../../../platform/storage/common/storage.zig").InMemoryStorageService;
+    const Storage = @import("../../../platform/storage/common/storage.zig").StorageService;
     const Service = @import("../../services/notification/common/notificationService.zig").NotificationService;
     var storage = Storage.init(a);
     defer storage.deinit();
@@ -424,7 +424,7 @@ test "NotificationService: filter changes are restored from storage and track so
 }
 
 test "NotificationService: prompts run choices, close unless kept open, and report cancellation" {
-    const Storage = @import("../../../platform/storage/common/storage.zig").InMemoryStorageService;
+    const Storage = @import("../../../platform/storage/common/storage.zig").StorageService;
     const Service = @import("../../services/notification/common/notificationService.zig").NotificationService;
     var storage = Storage.init(a);
     defer storage.deinit();

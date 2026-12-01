@@ -4,7 +4,7 @@
 // same cases against the synchronous in-memory terminal service.
 const std = @import("std");
 const storage_mod = @import("../../common/storage.zig");
-const InMemoryStorageService = storage_mod.InMemoryStorageService;
+const StorageService = storage_mod.StorageService;
 const StorageScope = storage_mod.StorageScope;
 const StorageTarget = storage_mod.StorageTarget;
 const IStorageValueChangeEvent = storage_mod.IStorageValueChangeEvent;
@@ -40,7 +40,7 @@ const Events = struct {
         try context.targets.append(event);
     }
 
-    fn listenValues(self: *Events, storage: *InMemoryStorageService, scope: StorageScope, key: ?[]const u8) !void {
+    fn listenValues(self: *Events, storage: *StorageService, scope: StorageScope, key: ?[]const u8) !void {
         self.value_id = try storage.listenDidChangeValue(scope, key, .{
             .context = self,
             .callback = struct {
@@ -52,7 +52,7 @@ const Events = struct {
         });
     }
 
-    fn listenTargets(self: *Events, storage: *InMemoryStorageService) !void {
+    fn listenTargets(self: *Events, storage: *StorageService) !void {
         _ = try storage.onDidChangeTarget.listen(self, onTarget);
     }
 
@@ -75,11 +75,11 @@ fn objectValue(allocator: std.mem.Allocator, json: []const u8) !std.json.Parsed(
 }
 
 fn storeData(allocator: std.mem.Allocator, scope: StorageScope) !void {
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var events = Events.init(allocator);
     defer events.deinit();
-    try events.listenValues(&storage, scope, null);
+    try events.listenValues(storage, scope, null);
 
     try std.testing.expectEqualStrings("foobar", storage.get("test.get", scope, "foobar").?);
     try std.testing.expectEqualStrings("", storage.get("test.get", scope, "").?);
@@ -148,11 +148,11 @@ test "Get Data, Integer, Boolean, Object (workspace)" {
 
 test "Storage change source" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var events = Events.init(allocator);
     defer events.deinit();
-    try events.listenValues(&storage, .workspace, null);
+    try events.listenValues(storage, .workspace, null);
 
     try storage.storeAll(&.{.{ .key = "testExternalChange", .value = .{ .string = "foobar" }, .scope = .workspace, .target = .machine }}, true);
     try std.testing.expect(events.findValue("testExternalChange").?.external);
@@ -166,11 +166,11 @@ test "Storage change source" {
 
 test "Storage change event scope (all keys)" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var events = Events.init(allocator);
     defer events.deinit();
-    try events.listenValues(&storage, .workspace, null);
+    try events.listenValues(storage, .workspace, null);
 
     try storage.store("testChange", .{ .string = "foobar" }, .workspace, .machine);
     try storage.store("testChange2", .{ .string = "foobar" }, .workspace, .machine);
@@ -182,11 +182,11 @@ test "Storage change event scope (all keys)" {
 
 test "Storage change event scope (specific key)" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var events = Events.init(allocator);
     defer events.deinit();
-    try events.listenValues(&storage, .workspace, "testChange");
+    try events.listenValues(storage, .workspace, "testChange");
 
     try storage.store("testChange", .{ .string = "foobar" }, .workspace, .machine);
     try storage.store("testChange", .{ .string = "foobar" }, .profile, .user);
@@ -197,11 +197,11 @@ test "Storage change event scope (specific key)" {
 }
 
 fn removeData(allocator: std.mem.Allocator, scope: StorageScope) !void {
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var events = Events.init(allocator);
     defer events.deinit();
-    try events.listenValues(&storage, scope, null);
+    try events.listenValues(storage, scope, null);
 
     try storage.store("test.remove", .{ .string = "foobar" }, scope, .machine);
     try std.testing.expectEqualStrings("foobar", storage.get("test.remove", scope, null).?);
@@ -225,7 +225,7 @@ test "Remove Data (workspace)" {
 
 test "Keys (in-memory)" {
     const allocator = std.testing.allocator;
-    var storage = InMemoryStorageService.init(allocator);
+    const storage = try StorageService.init(allocator);
     defer storage.deinit();
     var events = Events.init(allocator);
     defer events.deinit();
@@ -242,7 +242,7 @@ test "Keys (in-memory)" {
     for ([_]StorageScope{ .workspace, .profile, .application }) |scope| {
         var value_events = Events.init(allocator);
         defer value_events.deinit();
-        try value_events.listenValues(&storage, scope, null);
+        try value_events.listenValues(storage, scope, null);
         defer if (value_events.value_id) |id| storage.unlistenDidChangeValue(id);
 
         for ([_]StorageTarget{ .machine, .user }) |target| {
@@ -324,7 +324,7 @@ test "Storage persists profile values and targets across instances" {
     const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/profile.json", .{tmp.sub_path});
     defer a.free(path);
     {
-        var storage = InMemoryStorageService.init(a);
+        const storage = try StorageService.init(a);
         defer storage.deinit();
         try storage.attachProfileStorage(io, path);
         const key = try a.dupe(u8, "dynamic");
@@ -335,7 +335,7 @@ test "Storage persists profile values and targets across instances" {
         try storage.flush(.shutdown);
     }
     {
-        var storage = InMemoryStorageService.init(a);
+        const storage = try StorageService.init(a);
         defer storage.deinit();
         try storage.attachProfileStorage(io, path);
         try std.testing.expectEqualStrings("value", storage.get("dynamic", .profile, null).?);
@@ -348,7 +348,7 @@ test "Storage persists profile values and targets across instances" {
         storage.remove("dynamic", .profile);
     }
     {
-        var storage = InMemoryStorageService.init(a);
+        const storage = try StorageService.init(a);
         defer storage.deinit();
         try storage.attachProfileStorage(io, path);
         try std.testing.expect(storage.get("dynamic", .profile, null) == null);
