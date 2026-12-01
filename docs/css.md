@@ -156,6 +156,10 @@ Rules:
   | `gotoErrorWidget.css` | `0x0170` | marker-navigation message, stale state, details and related-location links; cell insets replace pixel padding |
   | `parameterHints.css` | `0x0180` | signature and overload controls, highlighted active parameter, themed border; cell sizing replaces pixel metrics |
   | `renameWidget.css` | `0x0190` | editor-anchored input and preview label; shared terminal InputBox replaces the browser input element |
+  | Explorer `explorerviewlet.css` | `0x01a0` | flex Explorer rows, clipping, twistie/icon/label widths; opacity, ellipsis and descendant selectors are omitted. Registered by the Explorer surface, not the editor |
+  | Extensions `extensionsViewlet.css`/`extension.css` | `0x01b0` | three-cell extension row, details column, header/footer and clipped labels; pixel metrics, codicons and hover transitions are omitted. Registered by the Extensions list surface |
+  | Base list `list.css` | `0x01c0` | row/list relative/absolute layout and clipping; selectors, box-sizing, cursor/touch-action and scrollbar z-index are omitted. Registered by the DOM `ListView` |
+  | Base tree `tree.css` | `0x01d0` | flex tree row, twistie and contents clipping; descendant selectors, ::before codicons, pixel indentation and overlay z-index are omitted. Registered by the Explorer surface |
 
   The multi-diff changed-files list's
   `media/multiDiffEditorWithFileList.css` is projected directly through the

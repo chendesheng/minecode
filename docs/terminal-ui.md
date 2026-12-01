@@ -1158,10 +1158,25 @@ Public surface for the POC:
 - `ScrollView`: a manual scroll view built from those primitives. `init`
   creates a clipped viewport, a translated content box and a proportional
   scrollbar; the caller appends cells to `contentNode()` and passes explicit
-  viewport/content heights. The wheel scrolls it. There is no CSS
-  `overflow: scroll`/`auto`; list windowing and editor/hover scrolling keep
-  their own view-model state. A layout-level `overflow: scroll`/`auto` for
-  every box is future work; it would move scroll state into the box tree.
+  viewport/content heights. The wheel scrolls it. `ScrollView` owns the
+  scrollbar contract: `contentWidth`/`optimalWidth`/`paintBar` are static
+  helpers in `ui/src/widgets/scroll_view.zig`, and `fitWidth` sizes auto-sized
+  boxes (the editor hovers use it) without the caller adding or subtracting a
+  bar. Only a box already at its maximum width narrows its content. Cell-grid
+  virtualized lists (Explorer, SCM, Extensions) publish their visible rows as
+  native DOM elements under a `ScrollView`; the shared list/tree range map
+  still owns row geometry, input and selection. `ListView` exposes the
+  upstream-shaped `DomRenderer` template contract, used by Explorer and
+  Extensions; `ListView` retains visible row nodes and calls
+  `disposeTemplate`/`disposeElement` when a row leaves the window. There is no CSS
+  `overflow: scroll`/`auto`; list windowing and editor scrolling keep their
+  own view-model state. A layout-level `overflow: scroll`/`auto` for every box
+  is future work; it would move scroll state into the box tree.
+- Scrollbar reservation: a surplus vertical bar always gets its own column.
+  `ui.ScrollView` owns it for DOM views and for virtualized cell-grid lists
+  (through `contentWidth`/`optimalWidth`/`paintBar`), so editor/workbench
+  sizing never computes the bar width. The quick pick is the deliberate
+  exception: its auto-hiding bar overlays the list's existing right margin.
 - Measurement: not implemented yet; tests read `Surface.grid()` directly. The
   `getBoundingClientRect`/`offsetWidth` boundary comes with the view parts.
 - Layout: absolute positioning against the nearest positioned ancestor using
@@ -1553,8 +1568,10 @@ Library constraints:
   cancellation detaches obsolete requests. The wrapper picks range anchors,
   `contentHoverRendered.zig` builds participant rows and the `hoverHighlight`
   decoration, and `contentHoverWidget.zig` mounts the shared base HoverWidget
-  as a content widget. Glyph/line-number hover uses the same clipped content,
-  scrollbar and themed stylesheet; its lane-aware target is a shared overlay
+  as a content widget. The hover body is a `ui.ScrollView`; its bar reserves
+  its own cell, and `ScrollView.fitWidth` decides whether the box can grow or
+  must narrow its text. Glyph/line-number hover uses the same scroll view and
+  themed stylesheet; its lane-aware target is a shared overlay
   widget. The real original and modified editors own independent contributions. Markdown is parsed by the
   pinned `taggon/markdown-zig` CommonMark + GFM package (commit `85bcc67`,
   MIT) and rendered to styled cells by `hoverMarkdownRenderer.zig`; there is
@@ -1733,7 +1750,10 @@ Library constraints:
   wheel scrolling, collapse state and `explorer.compactFolders`. The
   `CompressibleObjectTree` adapter renders a compressed path as one
   `a/b/c` row, and object/index/synchronous-data tree view adapters are ported
-  too. Rows paint Nerd Font folder/file glyphs
+  too. The row body is a DOM surface: visible rows are `ui` element nodes
+  inside a `ui.ScrollView`, styled by the ported `explorerviewlet_css.zig`
+  sheet, and the surface is blitted into the frame grid. Selection, hover,
+  keyboard and wheel input still use the tree/list range map. Rows paint Nerd Font folder/file glyphs
   (`src/vs/workbench/services/themes/browser/fileIconThemeData.zig`), the terminal adaptation of
   `workbench.iconTheme`: there is no SVG/image layer, so a Nerd Font configured
   in the terminal supplies the icons. Indent guides follow
@@ -1744,9 +1764,8 @@ Library constraints:
   ancestors of the first visible row, `CompressibleStickyScrollDelegate`
   merges an overflowing ancestor chain into one compressed row, and
   `workbench.tree.enableStickyScroll` / `stickyScrollMaxItemCount` select the
-  behavior. Sticky rows are overlays painted after the list rows through the
-  same renderer, so they keep indentation, twisties, icons and compressed
-  labels. They use a distinct header tint (`sideBarStickyScroll.background`,
+  behavior. Sticky rows are DOM overlays above the scroll view, so they keep
+  indentation, twisties, icons and compressed labels. They use a distinct header tint (`sideBarStickyScroll.background`,
   falling back to `sideBarSectionHeader.background` and then a derived shade)
   so they are visible on every terminal; when the host reports cell-border
   support, the last pinned row also gets a `sideBarStickyScroll.border` bottom
@@ -2240,7 +2259,10 @@ for changes. With a single repository the groups are the tree-root
 children (the repository header only appears with `scm.alwaysShowRepositories`
 or multiple repositories). Groups and tree-mode folders are collapsible rows
 with twisties and count badges. Change rows use the shared file icons, file
-labels, Git decorations, and the upstream strike-through and faded styles. List
+labels, Git decorations, and the upstream strike-through and faded styles.
+The list window is published as native DOM rows inside a `ScrollView` through
+the `DomRenderer` template contract; the input/action button keep their own DOM
+surface. List
 sorting follows `scm.defaultViewSortKey`, tree mode folders sort before files
 and a deeper single-child folder chain is compressed when `scm.compactFolders`
 is on (top-level folders stay uncompressed, matching
@@ -2695,9 +2717,11 @@ preview configuration remain portable view gaps.
 ### Extensions views and editor
 
 The Extensions view container reserves a fixed search-input row above its
-registered panes. The shared `ListWidget` paints three cell rows per extension
-and carries the clipped row's original cell offset so the description and
-footer stay aligned while scrolling. The terminal detail editor replaces the
+registered panes. The shared `ListWidget` keeps its three-cell extension
+rows and virtualized window; each visible row is published as a DOM element
+as native DOM elements inside a `ScrollView`, built through the
+`DomRenderer` template contract (`renderTemplate`/`renderElement`) and styled
+by `extensionsViewlet_css.zig`. The terminal detail editor replaces the
 browser README/changelog webview with the existing Markdown document layout,
 uses a text action bar and navbar, and opens supported external links via the
 native opener. Extension icon assets and browser-only webview styles are not

@@ -1007,6 +1007,17 @@ in [terminal-ui.md](terminal-ui.md).
   controls the ignore-file filtering. The TUI default for that setting is on,
   unlike upstream's off default, because the Explorer hid ignored entries
   before the configuration service existed; workspace settings can turn it off.
+  The sash-reset preferred width delegates the scrollbar column to
+  `ui.ScrollView.optimalWidth`, so the widest visible label is not clipped when
+  the tree overflows.
+  The Explorer body now builds visible rows as `ui` DOM elements under a
+  `ui.ScrollView` through the `DomRenderer` template contract and blits that
+  surface into the frame grid; row structure and clipping come from the ported
+  `explorerviewlet_css.zig` sheet. Extensions uses the same template contract
+  with retained row/template pooling; SCM changes and SCM history use the
+  template contract inside their scroll views. Selection,
+  hover, keyboard and
+  wheel hit testing remain in the list/tree range map.
   An open editor keeps an otherwise excluded file and its parent folders
   visible. `explorer.autoReveal` is honored, and
   opening or activating a file selects it in the Explorer without moving focus;
@@ -2014,7 +2025,9 @@ duplicate it.
   unknown language renders as plain code. Code-block backgrounds resolve
   `textCodeBlock.background` from the active theme; when the theme does not
   define it, code spans stay transparent and the hover/preview surface shows
-  through.
+  through. Glyph hover passes the hover foreground as the default prose color
+  (`ParseOptions.text_color`); structural colors (code, links, headings) keep
+  their fixed palette.
 - Terminal substitutions: a link shows its text underlined and, when the URL
   differs, the URL in dim text because cells cannot open a link; hover images
   show their alt text; tables render as box-drawing grids with width-capped
@@ -2335,7 +2348,10 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   controller (sticky grace period, hide on scroll/mouse leave/edit, modifier
   modes), the terminal content widget (bordered, sized and clamped to the text
   area, line scrolling with wheel/arrows/PageUp/PageDown/Home/End, click to
-  focus, Escape to close), and the markdown participant. Asynchronous providers
+  focus, Escape to close), and the markdown participant. The widget body is a
+  `ui.ScrollView`, so the scrollbar column is reserved by the UI library:
+  `fitWidth` grows the box when there is room and narrows content only at the
+  editor edge. Asynchronous providers
   stream partial results and a delayed loading row; superseded requests detach.
   Glyph/line-number hovers use the same base hover widget, lane-aware model
   decorations and timing. Both diff panes have independent hover controllers. Hover contents are

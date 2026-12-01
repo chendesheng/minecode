@@ -154,7 +154,7 @@ ui/                              terminal DOM/layout/paint + generic widgets
 | 7 | Move the actor state out of `extensions.zig` | The header is wrong: ~700 lines are missing `MainThread*` state | ~700 |
 | 8 | Delete dead/duplicate leaves: `ansi`, `preview`, `theme`, `editorInput`, `workingCopy`, `languageConfiguration`, legacy `syntaxTheme` loader | No new ports needed | ~1,000 |
 | 9 | Move `utf8Helper` to `base/common`; move terminal files to `contrib/terminal` | Fixes the dependency direction and finishes the terminal contribution | ~650 |
-| 10 | Add `ui/screen`, `ui/cell_border` probe, `ui/text`, `ui/scrollbar` helpers | Removes the copy-paste UI code from the host | ~500 |
+| 10 | Add `ui/screen`, `ui/cell_border` probe, `ui/text`, `ui.ScrollView` scrollbar helpers | Removes the copy-paste UI code from the host | ~500 |
 
 ## 1. Decision rules used here
 
@@ -1039,9 +1039,10 @@ They have no VS Code semantics and no dependency on `src/`.
    `truncateLabel`, and the run emitter in `view.zig`. `ui.paint.drawText`
    already exists but takes a `Document` and a clip rect; add the grid-only
    variant and a `drawStyledRuns` next to it.
-4. **`ui/scrollbar.zig`**: proportional thumb geometry (`thumbHeight`,
-   `thumbTop`, track↔offset mapping) and cell paint over a `CellGrid`.
-   `ui.scroll_view` already has the policy; share it. Do **not** move
+4. **`ui.ScrollView` scrollbar helpers**: proportional thumb geometry
+   (`thumbHeight`, `thumbTop`, track↔offset mapping) and cell paint over a
+   `CellGrid`, exposed as `contentWidth`/`optimalWidth`/`paintBar` on
+   `ScrollView`. The widget already has the policy; share it. Do **not** move
    `scrollbarState.zig` (VS Code behavior) into `ui`.
 5. **`ui/form.zig`** (candidate): labeled `InputBox` rows, inline toggles,
    absolute placement, hit rectangles, visible-field/focus cycling. Used first
