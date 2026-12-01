@@ -130,6 +130,7 @@ moving the editor. A release archive already has this layout.
 zig build                                      # Debug build with vendored Oniguruma
 zig build -Donig-static=false                  # opt into a system Oniguruma library
 zig build -Doptimize=ReleaseSmall -Donig-static=true
+scripts/install.sh --local                     # build ReleaseFast and install to ~/.local
 zig build run -- <folder> [<file>...]          # open a workspace folder and files
 zig build run -- <file>...                     # open files in an empty workspace
 zig build run -- --session <file> [<folder>] [<file>...]
