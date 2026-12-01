@@ -31,7 +31,6 @@ const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const views = @import("../../../common/views.zig");
 const css = @import("./media/scm_css.zig");
 const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
-const list_scrollbar = @import("../../../../base/browser/ui/list/listScrollbarTerminal.zig");
 const theme_colors_mod = @import("../../../browser/themeColors.zig");
 
 pub const HISTORY_VIEW_PANE_ID = "workbench.scm.history";
@@ -132,6 +131,7 @@ const QuickInputService = @import("../../../../platform/quickinput/browser/quick
 const QuickPick = @import("../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
 const QuickPickItem = @import("../../../../platform/quickinput/common/quickInput.zig").QuickPickItem;
 
+const list_mod = @import("../../../../base/browser/ui/list/list.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 
 pub const SCMHistoryViewPane = struct {
@@ -173,6 +173,7 @@ pub const SCMHistoryViewPane = struct {
     changes: std.StringHashMap([]const history.ISCMHistoryItemChange),
 
     surface: ?ui.Surface = null,
+    scroll_view: ui.ScrollView = undefined,
     signature: u64 = 0,
     revision: u64 = 0,
     theme_ptr: usize = 0,
@@ -1049,7 +1050,7 @@ pub const SCMHistoryViewPane = struct {
             self.revision += 1;
             return true;
         }
-        const list_width = list_scrollbar.contentWidth(width, height, self.rows.items.len);
+        const list_width = ui.ScrollView.contentWidth(width, height, self.rows.items.len);
         const col = event.x - x;
         if (col >= list_width) {
             if (event.kind == .move) self.clearHover();
@@ -1330,11 +1331,34 @@ pub const SCMHistoryViewPane = struct {
                 _ = try welcome.appendText("The selected source control provider does not have any source control history items.");
                 _ = try root.appendChild(welcome);
             } else {
-                const list_width = list_scrollbar.contentWidth(width, height, self.rows.items.len);
-                const end = @min(self.rows.items.len, self.scroll + height);
+                const total = self.rows.items.len;
+                const list_width = ui.ScrollView.contentWidth(width, height, total);
+                try self.scroll_view.init(doc, root, .{
+                    .width = list_width,
+                    .height = height,
+                    .content_height = total,
+                    .initial_scroll = @min(self.scroll, total),
+                    .scrollbar = false,
+                    .background = colors.background,
+                });
+                const end = @min(total, self.scroll + height);
+                const renderer = historyDomRenderer(self);
                 var row_index = self.scroll;
                 while (row_index < end) : (row_index += 1) {
-                    try self.appendRow(doc, root, row_index, focused, colors, list_width);
+                    const row_node = try doc.createElement(.div);
+                    row_node.setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .cells = 0 },
+                        .top = .{ .cells = @floatFromInt(row_index) },
+                        .width = .{ .cells = @floatFromInt(list_width) },
+                        .height = .{ .cells = 1 },
+                        .overflow = .hidden,
+                    });
+                    const template = try renderer.render_template(renderer.context, row_node);
+                    try renderer.render_element(renderer.context, @ptrCast(&row_index), row_index, template, .{
+                        .focused = focused,
+                    });
+                    _ = try self.scroll_view.contentNode().appendChild(row_node);
                 }
             }
 
@@ -1343,42 +1367,94 @@ pub const SCMHistoryViewPane = struct {
             self.signature = signature;
         }
         try grid.blit(surface.grid(), x, y, width, height);
-        list_scrollbar.paint(grid, rect, self.rows.items.len, @floatFromInt(self.scroll));
+        ui.ScrollView.paintBar(grid, rect, self.rows.items.len, @floatFromInt(self.scroll), ui.ScrollView.default_bar_colors);
     }
 
-    fn appendRow(
-        self: *SCMHistoryViewPane,
-        doc: *ui.Document,
-        root: *ui.Node,
-        row_index: usize,
-        focused: bool,
-        colors: Colors,
-        width: usize,
-    ) !void {
-        const row = self.rows.items[row_index];
-        const selected = self.selection_active and row_index == self.selection;
-        const background = if (selected)
-            (if (focused) colors.selection_background else colors.inactive_selection_background)
-        else if (self.hovered_row != null and self.hovered_row.? == row_index)
-            colors.hover_background
-        else
-            colors.background;
-        const foreground = if (selected) colors.selection_foreground else colors.foreground;
+    const HistoryDomTemplate = struct {
+        row: *ui.Node,
+        line: *ui.Node,
+    };
+
+    fn historyDomRenderer(view: *SCMHistoryViewPane) list_mod.DomRenderer {
+        return .{
+            .context = view,
+            .template_id = 0,
+            .render_template = renderHistoryTemplate,
+            .render_element = renderHistoryElement,
+        };
+    }
+
+    fn renderHistoryTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+        const doc = container.document;
+        const template = try doc.arena.allocator().create(HistoryDomTemplate);
         const line = try doc.createElement(.div);
         try line.addClass(css.Class.history_item);
         line.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
-            .top = .{ .cells = @floatFromInt(row_index - self.scroll) },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = 1 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .display = .flex,
+            .flex_direction = .row,
+            .align_items = .center,
+            .overflow = .hidden,
+        });
+        _ = try container.appendChild(line);
+        template.* = .{ .row = container, .line = line };
+        return @ptrCast(template);
+    }
+
+    fn renderHistoryElement(
+        context: *anyopaque,
+        _: list_mod.Element,
+        index: usize,
+        template_ptr: *anyopaque,
+        details: list_mod.DomRowDetails,
+    ) anyerror!void {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        const template: *HistoryDomTemplate = @ptrCast(@alignCast(template_ptr));
+        if (index >= self.rows.items.len) return;
+        const colors = self.viewColors();
+        const selected = self.selection_active and index == self.selection;
+        const background = if (selected)
+            (if (details.focused) colors.selection_background else colors.inactive_selection_background)
+        else if (self.hovered_row != null and self.hovered_row.? == index)
+            colors.hover_background
+        else
+            colors.background;
+        template.line.clearChildren();
+        template.line.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
             .display = .flex,
             .flex_direction = .row,
             .align_items = .center,
             .overflow = .hidden,
             .background = background,
         });
-        _ = try root.appendChild(line);
+        const width_f = template.row.style().width.?.cells;
+        const width: usize = @intFromFloat(@max(0, width_f));
+        const doc = template.row.document;
+        try self.renderHistoryRowContent(doc, template.line, index, details.focused, colors, width);
+    }
+
+    fn renderHistoryRowContent(
+        self: *SCMHistoryViewPane,
+        doc: *ui.Document,
+        line: *ui.Node,
+        row_index: usize,
+        focused: bool,
+        colors: Colors,
+        width: usize,
+    ) !void {
+        _ = focused;
+        const row = self.rows.items[row_index];
+        const selected = self.selection_active and row_index == self.selection;
+        const foreground = if (selected) colors.selection_foreground else colors.foreground;
 
         switch (row) {
             .history_item => |vm_index| {

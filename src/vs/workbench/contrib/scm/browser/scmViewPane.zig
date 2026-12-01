@@ -43,7 +43,6 @@ const comparers = @import("../../../../base/common/comparers.zig");
 const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
 const css = @import("./media/scm_css.zig");
 const IndentGuides = @import("../../../../base/browser/ui/tree/abstractTree.zig").RenderIndentGuides;
-const list_scrollbar = @import("../../../../base/browser/ui/list/listScrollbarTerminal.zig");
 
 pub const SET_LIST_VIEW_MODE_ACTION_ID = "workbench.scm.action.setListViewMode";
 pub const SET_TREE_VIEW_MODE_ACTION_ID = "workbench.scm.action.setTreeViewMode";
@@ -229,6 +228,7 @@ const RowIdentity = struct {
     }
 };
 
+const list_mod = @import("../../../../base/browser/ui/list/list.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 
 pub const SCMViewPane = struct {
@@ -266,6 +266,8 @@ pub const SCMViewPane = struct {
     /// The terminal projection of `SCMInputWidget` for the active repository.
     input_box: ui.InputBox,
     input_surface: ?ui.Surface = null,
+    list_surface: ?ui.Surface = null,
+    list_scroll_view: ui.ScrollView = undefined,
     input_focused: bool = false,
     input_rows: usize = 0,
     branch_action: ?BranchAction = null,
@@ -295,6 +297,7 @@ pub const SCMViewPane = struct {
         self.rows.deinit();
         self.input_box.deinit();
         if (self.input_surface) |*surface| surface.deinit();
+        if (self.list_surface) |*surface| surface.deinit();
         self.arena.deinit();
         freeMapKeys(&self.collapsed_repositories, self.allocator);
         freeMapKeys(&self.collapsed_groups, self.allocator);
@@ -1071,7 +1074,7 @@ pub const SCMViewPane = struct {
         const list_top = y + self.header_rows;
         if (event.y < list_top) return false;
         const list_height = height -| self.header_rows;
-        const list_width = list_scrollbar.contentWidth(width, list_height, self.contentRowCount());
+        const list_width = ui.ScrollView.contentWidth(width, list_height, self.contentRowCount());
         const col = event.x - x;
         const offset = event.y - list_top;
         const row = self.scroll + offset;
@@ -1246,7 +1249,7 @@ pub const SCMViewPane = struct {
     pub fn pointerAt(self: *const SCMViewPane, event: *const ui.MouseEvent, rect: ui.Rect) ui.Pointer {
         const col = event.x -| ui.cell.snap(rect.x);
         const width = ui.cell.snap(rect.w);
-        const list_width = list_scrollbar.contentWidth(width, self.visible_rows, self.contentRowCount());
+        const list_width = ui.ScrollView.contentWidth(width, self.visible_rows, self.contentRowCount());
         const top = ui.cell.snap(rect.y) + self.header_rows;
         if (event.y < top or col >= list_width) return .default;
         const row = self.scroll + event.y - top;
@@ -1463,7 +1466,7 @@ pub const SCMViewPane = struct {
         const list_top = y + self.header_rows;
         const list_height = height -| self.header_rows;
         const total_rows = self.contentRowCount();
-        const list_width = list_scrollbar.contentWidth(width, list_height, total_rows);
+        const list_width = ui.ScrollView.contentWidth(width, list_height, total_rows);
         const resized = self.visible_rows != list_height;
         self.visible_rows = list_height;
         self.list_focused = focused and !self.input_focused;
@@ -1474,24 +1477,17 @@ pub const SCMViewPane = struct {
         if (visible_input_rows > 0) {
             try self.renderInput(grid, x, list_top, list_width, self.scroll, visible_input_rows, palette, options);
         }
-        const guide = if (self.config.indent_guides != .none and self.list_focused) self.activeGuide() else null;
-        const show_inactive = self.config.indent_guides == .always or
-            (self.config.indent_guides == .on_hover and self.list_hovered);
-        var screen_row = visible_input_rows;
-        while (screen_row < list_height) : (screen_row += 1) {
-            const row_index = self.resourceRowAt(self.scroll + screen_row) orelse break;
-            self.renderRow(grid, row_index, x, list_top + screen_row, list_width, focused, palette);
-            if (guide != null or show_inactive) {
-                self.renderGuides(grid, row_index, x, list_top + screen_row, list_width, self.rowBackground(row_index, focused, palette), guide, show_inactive, options);
-            }
-        }
-
-        list_scrollbar.paint(grid, .{
-            .x = @floatFromInt(x),
-            .y = @floatFromInt(list_top),
-            .w = @floatFromInt(width),
-            .h = @floatFromInt(list_height),
-        }, total_rows, @floatFromInt(self.scroll));
+        try self.renderDomRows(
+            grid,
+            x,
+            list_top,
+            width,
+            list_height,
+            visible_input_rows,
+            focused,
+            palette,
+            total_rows,
+        );
     }
 
     const ActiveGuide = struct { depth: usize, first: usize, end: usize };
@@ -1510,34 +1506,19 @@ pub const SCMViewPane = struct {
         return .{ .depth = depth, .first = parent + 1, .end = end };
     }
 
-    fn renderGuides(
-        self: *const SCMViewPane,
-        grid: *ui.CellGrid,
-        index: usize,
-        x: usize,
-        y: usize,
-        width: usize,
-        background: ui.Color,
-        guide: ?ActiveGuide,
-        show_inactive: bool,
-        options: RenderOptions,
-    ) void {
-        for (0..self.rows.items[index].depth) |depth| {
-            const col = 1 + depth * 2;
-            if (col >= width) break;
-            const active = if (guide) |g| g.depth == depth and index >= g.first and index < g.end else false;
-            if (!active and !show_inactive) continue;
-            const fallback = if (active) ui.Color{ .r = 88, .g = 88, .b = 88 } else ui.Color{ .r = 57, .g = 57, .b = 57 };
-            const token = if (active) "tree.indentGuidesStroke" else "tree.inactiveIndentGuidesStroke";
-            const color = if (self.theme) |palette| palette.colorOr(token, fallback) else fallback;
-            if (options.cell_borders and options.border_capabilities.has(.center)) {
-                grid.addBorder(x + col, y, ui.cell_border.Segment.vertical, .{ .width = 16, .color = .{ .rgb = color } });
-            } else {
-                grid.putCodepoint(x + col, y, '│', 1, .{ .fg = ui.cell.packColor(color), .bg = ui.cell.packColor(background) });
-            }
+    fn ensureListSurface(self: *SCMViewPane, width: usize, height: usize) !*ui.Surface {
+        if (self.list_surface) |*surface| {
+            try surface.resize(width, height);
+            return surface;
         }
+        self.list_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = height });
+        return &self.list_surface.?;
     }
 
+    /// Publishes the virtualized SCM row window as DOM rows inside a
+    /// `ScrollView`. The input/action rows keep their own surface; the list
+    /// body starts below the visible input rows, while the scrollbar is
+    /// painted over the full list rectangle.
     fn renderHeader(
         grid: *ui.CellGrid,
         x: usize,
@@ -1680,24 +1661,303 @@ pub const SCMViewPane = struct {
         try grid.blit(surface.grid(), x, y, width, rows);
     }
 
-    fn renderRow(
+    fn renderDomRows(
         self: *SCMViewPane,
         grid: *ui.CellGrid,
-        row_index: usize,
         x: usize,
-        y: usize,
+        list_top: usize,
         width: usize,
+        list_height: usize,
+        visible_input_rows: usize,
         focused: bool,
         palette: Colors,
-    ) void {
-        const row = self.rows.items[row_index];
-        const selected = self.selection != null and self.selection.? == row_index;
-        const background = self.rowBackground(row_index, focused, palette);
-        grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), 1, .{
-            .bg = ui.cell.packColor(background),
-        });
+        total_rows: usize,
+    ) !void {
+        const body_rows = list_height -| visible_input_rows;
+        const list_width = ui.ScrollView.contentWidth(width, list_height, total_rows);
+        if (body_rows > 0 and list_width > 0) {
+            const surface = try self.ensureListSurface(list_width, body_rows);
+            const doc = surface.document();
+            doc.clear();
+            const root = try doc.createElement(.div);
+            root.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(list_width) },
+                .height = .{ .cells = @floatFromInt(body_rows) },
+                .background = palette.background,
+            });
+            doc.setRoot(root);
+            try self.list_scroll_view.init(doc, root, .{
+                .top = -@as(f64, @floatFromInt(visible_input_rows)),
+                .width = list_width,
+                .height = list_height,
+                .content_height = total_rows,
+                .initial_scroll = @min(self.scroll, total_rows),
+                .scrollbar = false,
+                .background = null,
+            });
+            const content_width = self.list_scroll_view.viewportWidth();
+            const renderer = scmDomRenderer(self);
+            var screen_row = visible_input_rows;
+            while (screen_row < list_height) : (screen_row += 1) {
+                const content_row = self.scroll + screen_row;
+                const row_index = self.resourceRowAt(content_row) orelse break;
+                const row_node = try doc.createElement(.div);
+                row_node.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = @floatFromInt(content_row) },
+                    .width = .{ .cells = @floatFromInt(content_width) },
+                    .height = .{ .cells = 1 },
+                    .overflow = .hidden,
+                });
+                const template = try renderer.render_template(renderer.context, row_node);
+                try renderer.render_element(renderer.context, @ptrCast(&row_index), row_index, template, .{
+                    .selected = self.selection != null and self.selection.? == row_index,
+                    .focused = focused and self.list_focused,
+                    .hovered = self.hovered_row != null and self.hovered_row.? == row_index,
+                    .list_hovered = self.list_hovered,
+                    .render_indent_guides = self.config.indent_guides == .always or (self.config.indent_guides == .on_hover and self.list_hovered),
+                });
+                _ = try self.list_scroll_view.contentNode().appendChild(row_node);
+            }
+            try surface.paintFrame();
+            try grid.blit(surface.grid(), x, list_top + visible_input_rows, list_width, body_rows);
+        }
 
-        const active_foreground = if (selected and focused) palette.selection_foreground else palette.foreground;
+        ui.ScrollView.paintBar(grid, .{
+            .x = @floatFromInt(x),
+            .y = @floatFromInt(list_top),
+            .w = @floatFromInt(width),
+            .h = @floatFromInt(list_height),
+        }, total_rows, @floatFromInt(self.scroll), ui.ScrollView.default_bar_colors);
+    }
+
+    const DomEllipsis = struct {
+        text: []u8,
+        width: usize,
+        truncated: bool,
+    };
+
+    fn ellipsize(allocator: Allocator, text: []const u8, max_width: usize) !DomEllipsis {
+        if (max_width == 0) return .{ .text = try allocator.dupe(u8, ""), .width = 0, .truncated = text.len > 0 };
+        if (ui.text.width(text) <= max_width) {
+            return .{ .text = try allocator.dupe(u8, text), .width = ui.text.width(text), .truncated = false };
+        }
+        var out = std.array_list.Managed(u8).init(allocator);
+        errdefer out.deinit();
+        var width: usize = 0;
+        var offset: usize = 0;
+        while (offset < text.len) {
+            const decoded = ui.dom.decodeAt(text, offset);
+            if (decoded.len == 0) break;
+            const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
+            if (width + cell_width + 1 > max_width) break;
+            try out.appendSlice(text[offset .. offset + decoded.len]);
+            width += cell_width;
+            offset += decoded.len;
+        }
+        try out.appendSlice("…");
+        return .{ .text = try out.toOwnedSlice(), .width = width + 1, .truncated = true };
+    }
+
+    fn appendTextAt(
+        doc: *ui.Document,
+        parent: *ui.Node,
+        text: []const u8,
+        left: usize,
+        width: usize,
+        color: ui.Color,
+        bold: bool,
+        strike: bool,
+        background: ?ui.Color,
+    ) !void {
+        if (width == 0 or text.len == 0) return;
+        const node = try doc.createElement(.div);
+        var style_value: ui.Style = .{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(left) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .color = color,
+            .white_space = .pre,
+            .overflow = .hidden,
+        };
+        if (bold) style_value.bold = true;
+        if (strike) style_value.strikethrough = true;
+        if (background) |bg| style_value.background = bg;
+        node.setStyle(style_value);
+        _ = try node.appendText(text);
+        _ = try parent.appendChild(node);
+    }
+
+    fn appendGlyphAt(
+        doc: *ui.Document,
+        parent: *ui.Node,
+        glyph: u21,
+        left: usize,
+        color: ui.Color,
+        background: ?ui.Color,
+    ) !void {
+        var buffer: [4]u8 = undefined;
+        const len = std.unicode.utf8Encode(glyph, &buffer) catch return;
+        try appendTextAt(doc, parent, buffer[0..len], left, 1, color, false, false, background);
+    }
+
+    fn appendCountBadgeDom(
+        doc: *ui.Document,
+        parent: *ui.Node,
+        width: usize,
+        count: usize,
+        palette: Colors,
+    ) !void {
+        var buffer: [24]u8 = undefined;
+        const text = std.fmt.bufPrint(&buffer, "{d}", .{count}) catch return;
+        const badge_width = text.len + 2;
+        if (width < badge_width + 2) return;
+        const start = width - 2 - badge_width;
+        const node = try doc.createElement(.div);
+        node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(start) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(badge_width) },
+            .height = .{ .cells = 1 },
+            .background = palette.badge_background,
+            .color = palette.badge_foreground,
+            .text_align = .center,
+            .white_space = .pre,
+        });
+        _ = try node.appendText(text);
+        _ = try parent.appendChild(node);
+    }
+
+    const ScmDomTemplate = struct {
+        row: *ui.Node,
+        surface: *ui.Node,
+        guides: *ui.Node,
+        twistie: *ui.Node,
+        icon: *ui.Node,
+        label: *ui.Node,
+        description: *ui.Node,
+        badge: *ui.Node,
+        actions: [3]*ui.Node,
+    };
+
+    fn scmRowSurfaceStyle(background: ui.Color) ui.Style {
+        return .{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .overflow = .hidden,
+            .background = background,
+        };
+    }
+
+    fn scmRowTextStyle(left: usize, width: usize, color: ui.Color) ui.Style {
+        return .{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(left) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .color = color,
+        };
+    }
+
+    fn scmRowBadgeStyle(left: usize, width: usize, background: ui.Color, foreground: ui.Color) ui.Style {
+        return .{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(left) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .text_align = .center,
+            .white_space = .pre,
+            .background = background,
+            .color = foreground,
+        };
+    }
+
+    fn scmHiddenStyle() ui.Style {
+        return .{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = 0 }, .height = .{ .cells = 0 }, .display = .none };
+    }
+
+    fn scmDomRenderer(view: *SCMViewPane) list_mod.DomRenderer {
+        return .{
+            .context = view,
+            .template_id = 0,
+            .render_template = renderScmTemplate,
+            .render_element = renderScmElement,
+        };
+    }
+
+    fn renderScmTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+        const doc = container.document;
+        const template = try doc.arena.allocator().create(ScmDomTemplate);
+        const surface = try doc.createElement(.div);
+        surface.setStyle(scmRowSurfaceStyle(.{ .r = 0, .g = 0, .b = 0 }));
+        _ = try container.appendChild(surface);
+        const guides = try doc.createElement(.div);
+        guides.setStyle(scmHiddenStyle());
+        _ = try surface.appendChild(guides);
+        const twistie = try doc.createElement(.div);
+        _ = try surface.appendChild(twistie);
+        const icon = try doc.createElement(.div);
+        _ = try surface.appendChild(icon);
+        const label = try doc.createElement(.div);
+        _ = try surface.appendChild(label);
+        const description = try doc.createElement(.div);
+        _ = try surface.appendChild(description);
+        const badge = try doc.createElement(.div);
+        _ = try surface.appendChild(badge);
+        var actions: [3]*ui.Node = undefined;
+        for (&actions) |*action| {
+            const node = try doc.createElement(.div);
+            _ = try surface.appendChild(node);
+            action.* = node;
+        }
+        template.* = .{
+            .row = container,
+            .surface = surface,
+            .guides = guides,
+            .twistie = twistie,
+            .icon = icon,
+            .label = label,
+            .description = description,
+            .badge = badge,
+            .actions = actions,
+        };
+        return @ptrCast(template);
+    }
+
+    fn renderScmElement(
+        context: *anyopaque,
+        _: list_mod.Element,
+        index: usize,
+        template_ptr: *anyopaque,
+        details: list_mod.DomRowDetails,
+    ) anyerror!void {
+        const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        const template: *ScmDomTemplate = @ptrCast(@alignCast(template_ptr));
+        if (index >= self.rows.items.len) return;
+        const row = self.rows.items[index];
+        const palette = self.colors();
+        const selected = details.selected;
+        const background = if (selected)
+            (if (details.focused) palette.active_selection else palette.inactive_selection)
+        else if (details.hovered)
+            palette.hover
+        else
+            palette.background;
+        const active_foreground = if (selected and details.focused) palette.selection_foreground else palette.foreground;
         const base_fg = if (row.faded) mix(background, active_foreground, 0.7) else active_foreground;
         const dim_fg = if (selected)
             active_foreground
@@ -1705,110 +1965,184 @@ pub const SCMViewPane = struct {
             mix(background, palette.dim, 0.7)
         else
             palette.dim;
-        const text_style = ui.cell.PaintStyle{
-            .fg = ui.cell.packColor(base_fg),
-            .bg = ui.cell.packColor(background),
-            .attrs = if (row.strike_through) ui.cell.Attr.strikethrough else 0,
-        };
+        const width_f = template.row.style().width.?.cells;
+        const width: usize = @intFromFloat(@max(0, width_f));
+        template.surface.setStyle(scmRowSurfaceStyle(background));
 
-        const label_col = x + 3 + row.depth * 2;
+        template.guides.setTextContent("") catch {};
+        var guide_text = std.array_list.Managed(u8).init(self.allocator);
+        defer guide_text.deinit();
+        if (self.config.indent_guides != .none) {
+            for (0..row.depth) |depth| {
+                const col = 1 + depth * 2;
+                if (col >= width) break;
+                const active = if (self.activeGuide()) |g| g.depth == depth and index >= g.first and index < g.end else false;
+                if (!active and !(self.config.indent_guides == .always or (self.config.indent_guides == .on_hover and details.list_hovered))) continue;
+                const fallback = if (active) ui.Color{ .r = 88, .g = 88, .b = 88 } else ui.Color{ .r = 57, .g = 57, .b = 57 };
+                const token = if (active) "tree.indentGuidesStroke" else "tree.inactiveIndentGuidesStroke";
+                const color = if (self.theme) |theme| theme.colorOr(token, fallback) else fallback;
+                _ = color;
+                while (guide_text.items.len < depth * 2) try guide_text.append(' ');
+                try guide_text.appendSlice("│");
+            }
+        }
+        if (guide_text.items.len > 0) {
+            try template.guides.setTextContent(guide_text.items);
+            template.guides.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 1 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(guide_text.items.len) },
+                .height = .{ .cells = 1 },
+                .white_space = .pre,
+                .color = palette.dim,
+            });
+        } else {
+            template.guides.setStyle(scmHiddenStyle());
+        }
+
+        const label_col = 3 + row.depth * 2;
+        template.twistie.setStyle(scmHiddenStyle());
+        template.icon.setStyle(scmHiddenStyle());
+        template.label.setStyle(scmHiddenStyle());
+        template.description.setStyle(scmHiddenStyle());
+        template.badge.setStyle(scmHiddenStyle());
+        for (&template.actions) |action| action.setStyle(scmHiddenStyle());
+
+        const show_twistie = row.kind == .repository or row.kind == .group or row.kind == .folder;
+        if (show_twistie) {
+            var buffer: [4]u8 = undefined;
+            const glyph: u21 = if (row.collapsed) '›' else '⌄';
+            const len = std.unicode.utf8Encode(glyph, &buffer) catch 0;
+            if (len > 0) try template.twistie.setTextContent(buffer[0..len]);
+            template.twistie.setStyle(scmRowTextStyle(1 + row.depth * 2, 1, palette.dim));
+        }
+
         switch (row.kind) {
             .welcome => {
-                _ = drawTextEllipsis(grid, x + 1, y, width -| 2, row.label, .{
-                    .fg = ui.cell.packColor(palette.dim),
-                    .bg = ui.cell.packColor(background),
-                });
+                const value = try ellipsize(self.allocator, row.label, width -| 2);
+                defer self.allocator.free(value.text);
+                try template.label.setTextContent(value.text);
+                template.label.setStyle(scmRowTextStyle(1, width -| 2, palette.dim));
             },
             .repository => {
-                drawTwistie(grid, x, y, row.depth, row.collapsed, background, palette.dim);
                 const badge = if (self.showProviderCount(row.count orelse 0)) row.count else null;
-                const badge_start = if (badge) |count| countBadgeStart(x, width, count) else null;
-                const right = if (badge_start) |start| start -| 1 else x + width -| 2;
+                const badge_start = if (badge) |count| countBadgeStart(0, width, count) else null;
+                const right = if (badge_start) |start| start -| 1 else width -| 2;
                 if (label_col < right) {
-                    _ = drawTextEllipsis(grid, label_col, y, right - label_col, row.label, .{
-                        .fg = ui.cell.packColor(base_fg),
-                        .bg = ui.cell.packColor(background),
-                        .attrs = ui.cell.Attr.bold,
-                    });
+                    const value = try ellipsize(self.allocator, row.label, right - label_col);
+                    defer self.allocator.free(value.text);
+                    try template.label.setTextContent(value.text);
+                    template.label.setStyle(scmRowTextStyle(label_col, right - label_col, base_fg));
                 }
-                if (badge) |count| drawCountBadge(grid, x, y, width, count, palette);
+                if (badge) |count| try self.setScmBadge(template, width, count, palette);
             },
             .group => {
-                drawTwistie(grid, x, y, row.depth, row.collapsed, background, palette.dim);
                 const count = row.count orelse 0;
-                const badge_start = countBadgeStart(x, width, count) orelse (x + width -| 2);
-                const action = self.groupActionColumn(row_index, width);
-                const right = if (action) |start| x + start else badge_start -| 1;
-                if (label_col < right) _ = drawTextEllipsis(grid, label_col, y, right - label_col, row.label, text_style);
-                if (action) |start| {
-                    const hovered = self.hovered_row == row_index and if (self.hovered_col) |col| col >= start and col < start + css.inline_action_width else false;
-                    const bg = ui.cell.packColor(if (hovered) palette.toolbar_hover else background);
-                    if (hovered) grid.fillRect(@floatFromInt(x + start), @floatFromInt(y), css.inline_action_width, 1, .{ .bg = bg });
-                    grid.putCodepoint(x + start + css.inline_action_width / 2, y, open_group_changes_glyph, 1, .{ .fg = ui.cell.packColor(palette.icon_foreground), .bg = bg });
+                const badge_start = countBadgeStart(0, width, count) orelse (width -| 2);
+                const action = self.groupActionColumn(index, width);
+                const right = if (action) |start| start else badge_start -| 1;
+                if (label_col < right) {
+                    const value = try ellipsize(self.allocator, row.label, right - label_col);
+                    defer self.allocator.free(value.text);
+                    try template.label.setTextContent(value.text);
+                    template.label.setStyle(scmRowTextStyle(label_col, right - label_col, base_fg));
                 }
-                drawCountBadge(grid, x, y, width, count, palette);
+                if (action) |start| {
+                    const hovered = self.hovered_row == index and if (self.hovered_col) |col| col >= start and col < start + css.inline_action_width else false;
+                    var buffer: [4]u8 = undefined;
+                    const len = std.unicode.utf8Encode(open_group_changes_glyph, &buffer) catch 0;
+                    if (len > 0) try template.actions[0].setTextContent(buffer[0..len]);
+                    template.actions[0].setStyle(scmRowTextStyle(start + css.inline_action_width / 2, 1, palette.icon_foreground));
+                    if (hovered) template.actions[0].setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .cells = @floatFromInt(start + css.inline_action_width / 2) },
+                        .top = .{ .cells = 0 },
+                        .width = .{ .cells = 1 },
+                        .height = .{ .cells = 1 },
+                        .background = palette.toolbar_hover,
+                        .color = palette.icon_foreground,
+                    });
+                }
+                try self.setScmBadge(template, width, count, palette);
             },
             .folder => {
-                drawTwistie(grid, x, y, row.depth, row.collapsed, background, palette.dim);
-                const right = x + width -| 2;
+                const right = width -| 2;
                 if (label_col < right) {
-                    const icon = file_icon.folder(!row.collapsed);
-                    grid.putCodepoint(label_col, y, icon.glyph, 1, .{ .fg = ui.cell.packColor(icon.color), .bg = text_style.bg });
-                    _ = drawTextEllipsis(grid, label_col + 2, y, right -| (label_col + 2), row.label, text_style);
+                    const file = file_icon.folder(!row.collapsed);
+                    var buffer: [4]u8 = undefined;
+                    const len = std.unicode.utf8Encode(file.glyph, &buffer) catch 0;
+                    if (len > 0) try template.icon.setTextContent(buffer[0..len]);
+                    template.icon.setStyle(scmRowTextStyle(label_col, 1, file.color));
+                    const value = try ellipsize(self.allocator, row.label, right -| (label_col + 2));
+                    defer self.allocator.free(value.text);
+                    try template.label.setTextContent(value.text);
+                    template.label.setStyle(scmRowTextStyle(label_col + 2, right -| (label_col + 2), base_fg));
                 }
             },
-            .resource => self.renderResourceRow(grid, row_index, x, y, width, background, dim_fg, selected and focused, palette, text_style),
+            .resource => try self.renderScmResourceTemplate(template, index, width, background, dim_fg, palette, base_fg, selected and details.focused),
         }
     }
 
-    fn rowBackground(self: *const SCMViewPane, row_index: usize, focused: bool, palette: Colors) ui.Color {
-        if (self.selection != null and self.selection.? == row_index) {
-            return if (focused) palette.active_selection else palette.inactive_selection;
-        }
-        if (self.hovered_row != null and self.hovered_row.? == row_index) return palette.hover;
-        return palette.background;
+    fn setScmBadge(self: *SCMViewPane, template: *ScmDomTemplate, width: usize, count: usize, palette: Colors) !void {
+        _ = self;
+        var buffer: [24]u8 = undefined;
+        const text = std.fmt.bufPrint(&buffer, "{d}", .{count}) catch return;
+        const badge_width = text.len + 2;
+        if (width < badge_width + 2) return;
+        const start = width - 2 - badge_width;
+        try template.badge.setTextContent(text);
+        template.badge.setStyle(scmRowBadgeStyle(start, badge_width, palette.badge_background, palette.badge_foreground));
     }
 
-    fn renderResourceRow(
+    fn renderScmResourceTemplate(
         self: *SCMViewPane,
-        grid: *ui.CellGrid,
+        template: *ScmDomTemplate,
         index: usize,
-        x: usize,
-        y: usize,
         width: usize,
         background: ui.Color,
         dim_fg: ui.Color,
-        active_selection: bool,
         palette: Colors,
-        text_style: ui.cell.PaintStyle,
-    ) void {
+        base_fg: ui.Color,
+        active_selection: bool,
+    ) !void {
         const row = self.rows.items[index];
-        const icon_col = x + 1 + row.depth * 2;
+        const icon_col = 1 + row.depth * 2;
         const label_col = icon_col + 2;
-        const badge_col: ?usize = if (self.resourceBadgeColumn(row, width)) |col| x + col else null;
+        const badge_col: ?usize = if (self.resourceBadgeColumn(row, width)) |col| col else null;
         const actions = self.inlineActions(index, width);
-        const right = x + (if (actions.count != 0) actions.start else self.resourceLabelEnd(row, width));
+        const right = if (actions.count != 0) actions.start else self.resourceLabelEnd(row, width);
         if (label_col >= right) return;
+        const file = file_icon.file(row.label);
+        var icon_buf: [4]u8 = undefined;
+        const icon_len = std.unicode.utf8Encode(file.glyph, &icon_buf) catch 0;
+        if (icon_len > 0) try template.icon.setTextContent(icon_buf[0..icon_len]);
+        template.icon.setStyle(scmRowTextStyle(icon_col, 1, file.color));
 
-        const icon = file_icon.file(row.label);
-        grid.putCodepoint(icon_col, y, icon.glyph, 1, .{ .fg = ui.cell.packColor(icon.color), .bg = text_style.bg });
-        var name_style = text_style;
+        var name_color = base_fg;
         if (self.config.decoration_colors and !active_selection) {
             if (row.color) |id| {
                 const color = self.decorationColor(id);
-                name_style.fg = ui.cell.packColor(if (row.faded) mix(background, color, 0.7) else color);
+                name_color = if (row.faded) mix(background, color, 0.7) else color;
             }
         }
-        const name = drawTextEllipsis(grid, label_col, y, right - label_col, row.label, name_style);
-        if (!name.truncated) {
+        const name_width = right - label_col;
+        const value = try ellipsize(self.allocator, row.label, name_width);
+        defer self.allocator.free(value.text);
+        try template.label.setTextContent(value.text);
+        var label_style = scmRowTextStyle(label_col, name_width, name_color);
+        if (row.strike_through) label_style.strikethrough = true;
+        template.label.setStyle(label_style);
+        if (!value.truncated) {
             if (row.description) |description| {
-                const description_col = label_col + name.used + 1;
+                const description_col = label_col + value.width + 1;
                 if (description_col < right) {
-                    _ = drawTextEllipsis(grid, description_col, y, right - description_col, description, .{
-                        .fg = ui.cell.packColor(dim_fg),
-                        .bg = ui.cell.packColor(background),
-                        .attrs = if (row.strike_through) ui.cell.Attr.strikethrough else 0,
-                    });
+                    const detail = try ellipsize(self.allocator, description, right - description_col);
+                    defer self.allocator.free(detail.text);
+                    try template.description.setTextContent(detail.text);
+                    var detail_style = scmRowTextStyle(description_col, right - description_col, dim_fg);
+                    if (row.strike_through) detail_style.strikethrough = true;
+                    template.description.setStyle(detail_style);
                 }
             }
         }
@@ -1819,30 +2153,30 @@ pub const SCMViewPane = struct {
                 col >= start and col < start + css.inline_action_width
             else
                 false;
-            const bg = ui.cell.packColor(if (hovered) palette.toolbar_hover else background);
-            if (hovered) grid.fillRect(@floatFromInt(x + start), @floatFromInt(y), css.inline_action_width, 1, .{ .bg = bg });
-            grid.putCodepoint(x + start + css.inline_action_width / 2, y, resourceActionGlyph(action), 1, .{
-                .fg = ui.cell.packColor(palette.icon_foreground),
-                .bg = bg,
-            });
+            var buffer: [4]u8 = undefined;
+            const len = std.unicode.utf8Encode(resourceActionGlyph(action), &buffer) catch 0;
+            if (len > 0) try template.actions[slot].setTextContent(buffer[0..len]);
+            var style_value = scmRowTextStyle(start + css.inline_action_width / 2, 1, palette.icon_foreground);
+            if (hovered) style_value.background = palette.toolbar_hover;
+            template.actions[slot].setStyle(style_value);
         }
 
         if (badge_col) |column| {
-            var color = if (row.color) |id|
-                self.decorationColor(id)
-            else
-                ui.Color{ .r = 226, .g = 192, .b = 141 };
+            var color = if (row.color) |id| self.decorationColor(id) else ui.Color{ .r = 226, .g = 192, .b = 141 };
             if (active_selection) {
                 color = palette.selection_foreground;
             } else {
-                // `.monaco-icon-label::after { opacity: 0.75; }`.
                 color = mix(background, color, 0.75);
             }
             if (row.faded) color = mix(background, color, 0.7);
-            drawText(grid, column, y, 1, row.letter.?, .{
-                .fg = ui.cell.packColor(color),
-                .bg = ui.cell.packColor(background),
-            });
+            if (row.letter) |letter| {
+                var letter_buf: [4]u8 = undefined;
+                const letter_len = std.unicode.utf8Encode(@intCast(letter[0]), &letter_buf) catch 0;
+                if (letter_len > 0) {
+                    try template.badge.setTextContent(letter_buf[0..letter_len]);
+                    template.badge.setStyle(scmRowTextStyle(column, 1, color));
+                }
+            }
         }
     }
 
@@ -1852,23 +2186,6 @@ pub const SCMViewPane = struct {
 
     fn resourceLabelEnd(self: *const SCMViewPane, row: Row, width: usize) usize {
         return if (self.resourceBadgeColumn(row, width)) |column| column - 1 else width -| 2;
-    }
-
-    fn drawTwistie(
-        grid: *ui.CellGrid,
-        x: usize,
-        y: usize,
-        depth: usize,
-        collapsed: bool,
-        background: ui.Color,
-        color: ui.Color,
-    ) void {
-        const column = x + 1 + depth * 2;
-        const glyph = if (collapsed) "›" else "⌄";
-        drawText(grid, column, y, 1, glyph, .{
-            .fg = ui.cell.packColor(color),
-            .bg = ui.cell.packColor(background),
-        });
     }
 
     /// Resolves a resource decoration color id. The git extension contributes
@@ -1903,21 +2220,6 @@ pub const SCMViewPane = struct {
             .auto => count > 0,
             .visible => true,
         };
-    }
-
-    fn drawCountBadge(grid: *ui.CellGrid, x: usize, y: usize, width: usize, count: usize, palette: Colors) void {
-        var buffer: [24]u8 = undefined;
-        const text = std.fmt.bufPrint(&buffer, "{d}", .{count}) catch return;
-        const badge_width = text.len + 2;
-        if (width < badge_width + 2) return;
-        const start = x + width - 2 - badge_width;
-        grid.fillRect(@floatFromInt(start), @floatFromInt(y), @floatFromInt(badge_width), 1, .{
-            .bg = ui.cell.packColor(palette.badge_background),
-        });
-        drawText(grid, start + 1, y, text.len, text, .{
-            .fg = ui.cell.packColor(palette.badge_foreground),
-            .bg = ui.cell.packColor(palette.badge_background),
-        });
     }
 };
 
@@ -1983,58 +2285,6 @@ fn mixChannel(background: u8, foreground: u8, alpha: f32) u8 {
     const blended = @as(f32, @floatFromInt(foreground)) * alpha +
         @as(f32, @floatFromInt(background)) * (1 - alpha);
     return @intFromFloat(@round(std.math.clamp(blended, 0, 255)));
-}
-
-const DrawnText = struct { used: usize, truncated: bool };
-
-fn displayWidth(text: []const u8) usize {
-    var width: usize = 0;
-    var index: usize = 0;
-    while (index < text.len) {
-        const decoded = ui.dom.decodeAt(text, index);
-        if (decoded.len == 0) break;
-        width += ui.dom.defaultMeasureWidth(decoded.cp);
-        index += decoded.len;
-    }
-    return width;
-}
-
-fn drawTextEllipsis(grid: *ui.CellGrid, x: usize, y: usize, width: usize, text: []const u8, style: ui.cell.PaintStyle) DrawnText {
-    if (width == 0 or text.len == 0) return .{ .used = 0, .truncated = text.len > 0 };
-    var column: usize = 0;
-    var index: usize = 0;
-    var last_start: usize = 0;
-    var last_width: usize = 1;
-    while (index < text.len) {
-        const decoded = ui.dom.decodeAt(text, index);
-        if (decoded.len == 0) break;
-        const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (cell_width == 0) {
-            index += decoded.len;
-            continue;
-        }
-        if (column + cell_width > width) break;
-        last_start = column;
-        last_width = cell_width;
-        grid.putCodepoint(x + column, y, decoded.cp, cell_width, style);
-        column += cell_width;
-        index += decoded.len;
-    }
-    if (index >= text.len) return .{ .used = column, .truncated = false };
-    if (column > 0) {
-        if (last_width > 1) {
-            var cell: usize = 0;
-            while (cell < last_width and last_start + cell < width) : (cell += 1) {
-                grid.putSpace(x + last_start + cell, y, style);
-            }
-            grid.putCodepoint(x + last_start, y, '\u{2026}', 1, style);
-            return .{ .used = last_start + 1, .truncated = true };
-        }
-        grid.putCodepoint(x + column - 1, y, '\u{2026}', 1, style);
-        return .{ .used = column, .truncated = true };
-    }
-    grid.putCodepoint(x, y, '\u{2026}', 1, style);
-    return .{ .used = 1, .truncated = true };
 }
 
 fn drawText(grid: *ui.CellGrid, x: usize, y: usize, width: usize, text: []const u8, style: ui.cell.PaintStyle) void {
