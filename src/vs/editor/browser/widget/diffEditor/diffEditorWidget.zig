@@ -4,9 +4,12 @@
 // Terminal adaptation: both editors retain their real resource models in every
 // view mode. The shared ViewZones part aligns changes and wrapped/foreign-zone
 // heights, and inserts the original's deleted code above modified lines in
-// inline mode. The gutter uses vertical-layout offsets and the combined
-// overview ruler reserves one cell per lane. True-inline text uses shared
-// injected-text projection and the accessible viewer uses a retained cell view.
+// inline mode. The gutters use vertical-layout offsets and the combined
+// overview ruler reserves one cell per lane. The diff gutter, gutter toolbar,
+// moved-block connectors and overview ruler are DOM nodes on the widget's
+// dedicated retained chrome surface (`diffEditorChromeSurface.zig`); only the
+// two editor line grids and the accessible viewer remain cell content.
+// True-inline text uses shared injected-text projection.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -27,6 +30,7 @@ const hide_unchanged_feature = @import("./features/hideUnchangedRegionsFeature.z
 const gutter_feature = @import("./features/gutterFeature.zig");
 const revert_feature = @import("./features/revertButtonsFeature.zig");
 const overview_feature = @import("./features/overviewRulerFeature.zig");
+const diff_chrome = @import("./diffEditorChromeSurface.zig");
 const sash_mod = @import("./components/diffEditorSash.zig");
 const view_model = diff_view_model;
 const view_zones = @import("./components/diffEditorViewZones/diffEditorViewZones.zig");
@@ -186,6 +190,10 @@ pub fn DiffEditorWidget(comptime View: type) type {
         moved_blocks: moved_feature.MovedBlocksLinesFeature = undefined,
         inline_margin_menu: inline_margin.MenuController,
         gutter_toolbar: gutter_feature.DiffGutterToolbar = undefined,
+        /// Dedicated retained DOM surface for the diff gutter, toolbar,
+        /// moved-block connectors and combined overview ruler. The two editor
+        /// line grids stay cell content and are composited next to it.
+        chrome: diff_chrome.Surface,
         revert_buttons: revert_feature.RevertButtonsFeature = undefined,
         screen_x: usize = 0,
         screen_y: usize = 0,
@@ -505,6 +513,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 .on_did_update_diff = .init(allocator),
                 .accessible_viewer = accessible_module.AccessibleDiffViewer.init(allocator),
                 .inline_margin_menu = .{ .allocator = allocator },
+                .chrome = diff_chrome.Surface.init(allocator),
                 .original_editor = original,
                 .modified_editor = modified,
                 .original_view = undefined,
@@ -741,6 +750,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             _ = self.detachModel(null);
             self.contributions.deinit(allocator);
             self.smooth_resize.deinit();
+            self.chrome.deinit();
             self.on_did_change_model.deinit();
             self.on_did_change_context.deinit();
             self.on_did_change_focused_side.deinit();
@@ -1360,17 +1370,44 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 return;
             }
             const widths = self.paneWidths();
+            const palette = self.modified_view.themeColors();
+            // Build this frame's bounded chrome window (gutter, moved-block
+            // connectors, toolbar and overview ruler) on the widget's retained
+            // DOM surface, then composite only the cells those parts painted.
+            var chrome_canvas = try self.chrome.begin(w, h);
+            if (chrome_canvas) |*canvas| {
+                if (self.sideBySide()) {
+                    try self.renderGutterDom(canvas, widths.original, 0, h);
+                    if (widths.moves > 0) {
+                        const normal = if (palette) |colors| colors.color(@import("registrations.contribution.zig").diffMoveBorder, .{ 139, 139, 139 }) else ui.Color{ .r = 139, .g = 139, .b = 139 };
+                        const active = if (palette) |colors| colors.color(@import("registrations.contribution.zig").diffMoveBorderActive, .{ 255, 165, 0 }) else ui.Color{ .r = 255, .g = 165, .b = 0 };
+                        try self.moved_blocks.renderDom(canvas, widths.original + widths.gutter, 0, widths.moves, h, normal, active);
+                    }
+                }
+                if (widths.toolbar > 0) {
+                    const normal = if (palette) |colors| colors.color("disabledForeground", .{ 110, 110, 110 }) else ui.Color{ .r = 110, .g = 110, .b = 110 };
+                    const active = if (palette) |colors| colors.foreground else ui.Color{ .r = 220, .g = 220, .b = 220 };
+                    try self.gutter_toolbar.renderDom(canvas, widths.toolbarLeft(self.sideBySide()), 0, widths.toolbar, h, normal, active);
+                }
+                if (widths.overview > 0) {
+                    try self.overview.prepareRender(
+                        self.state().?.mappings,
+                        self.original_editor,
+                        self.modified_editor,
+                        h,
+                    );
+                    const removed = if (palette) |colors| colors.color("diffEditorOverview.removedForeground", overview_feature.removed_foreground) else ui.Color{ .r = overview_feature.removed_foreground[0], .g = overview_feature.removed_foreground[1], .b = overview_feature.removed_foreground[2] };
+                    const inserted = if (palette) |colors| colors.color("diffEditorOverview.insertedForeground", overview_feature.inserted_foreground) else ui.Color{ .r = overview_feature.inserted_foreground[0], .g = overview_feature.inserted_foreground[1], .b = overview_feature.inserted_foreground[2] };
+                    const thumb = if (palette) |colors| colors.color("scrollbarSlider.background", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
+                    try self.overview.renderDom(canvas, w - widths.overview, 0, self.modified_editor, removed, inserted, thumb);
+                }
+                try self.chrome.paint();
+                try self.chrome.blit(&frame.next, x, y);
+            }
 
             if (self.sideBySide()) {
                 try self.original_view.paint();
                 if (!self.original_view.isMounted()) try ui.CellGrid.blit(&frame.next, self.original_view.grid(), x, y, widths.original, h);
-                self.paintGutter(frame, x + widths.original, y, h);
-                if (widths.moves > 0) {
-                    const palette = self.modified_view.themeColors();
-                    const normal = if (palette) |colors| colors.color(@import("registrations.contribution.zig").diffMoveBorder, .{ 139, 139, 139 }) else ui.Color{ .r = 139, .g = 139, .b = 139 };
-                    const active = if (palette) |colors| colors.color(@import("registrations.contribution.zig").diffMoveBorderActive, .{ 255, 165, 0 }) else ui.Color{ .r = 255, .g = 165, .b = 0 };
-                    self.moved_blocks.paint(&frame.next, x + widths.original + widths.gutter, y, widths.moves, h, normal, active);
-                }
                 try self.modified_view.paint();
                 if (!self.modified_view.isMounted()) try ui.CellGrid.blit(
                     &frame.next,
@@ -1387,25 +1424,6 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 }
                 try self.modified_view.paint();
                 if (!self.modified_view.isMounted()) try ui.CellGrid.blit(&frame.next, self.modified_view.grid(), x + widths.modifiedLeft(), y, widths.modified, h);
-            }
-            if (widths.toolbar > 0) {
-                const palette = self.modified_view.themeColors();
-                const normal = ui.cell.PaintStyle{ .fg = ui.cell.packColor(if (palette) |colors| colors.color("disabledForeground", .{ 110, 110, 110 }) else .{ .r = 110, .g = 110, .b = 110 }) };
-                const active = ui.cell.PaintStyle{ .fg = ui.cell.packColor(if (palette) |colors| colors.foreground else .{ .r = 220, .g = 220, .b = 220 }) };
-                self.gutter_toolbar.paint(&frame.next, x + widths.toolbarLeft(self.sideBySide()), y, widths.toolbar, h, normal, active);
-            }
-            if (widths.overview > 0) {
-                try self.overview.prepareRender(
-                    self.state().?.mappings,
-                    self.original_editor,
-                    self.modified_editor,
-                    h,
-                );
-                const palette = self.modified_view.themeColors();
-                const removed = if (palette) |colors| colors.color("diffEditorOverview.removedForeground", overview_feature.removed_foreground) else ui.Color{ .r = overview_feature.removed_foreground[0], .g = overview_feature.removed_foreground[1], .b = overview_feature.removed_foreground[2] };
-                const inserted = if (palette) |colors| colors.color("diffEditorOverview.insertedForeground", overview_feature.inserted_foreground) else ui.Color{ .r = overview_feature.inserted_foreground[0], .g = overview_feature.inserted_foreground[1], .b = overview_feature.inserted_foreground[2] };
-                const thumb = if (palette) |colors| colors.color("scrollbarSlider.background", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
-                self.overview.paint(&frame.next, x + w - widths.overview, y, self.modified_editor, removed, inserted, thumb);
             }
         }
 
@@ -1485,27 +1503,35 @@ pub fn DiffEditorWidget(comptime View: type) type {
             try self.revert(mapping);
         }
 
-        fn paintGutter(self: *Self, frame: *ui.Frame, x: usize, y: usize, height: usize) void {
+        /// Builds the one-cell diff gutter: the vertical border plus the marker
+        /// glyph of every visible change, with the current change highlighted.
+        fn renderGutterDom(self: *Self, canvas: *diff_chrome.Canvas, x: usize, y: usize, height: usize) !void {
             const palette = self.modified_view.themeColors();
-            const normal = ui.cell.PaintStyle{
-                .fg = ui.cell.packColor(if (palette) |colors| colors.color("diffEditor.border", .{ 80, 80, 80 }) else .{ .r = 80, .g = 80, .b = 80 }),
-            };
-            const current = ui.cell.PaintStyle{
-                .fg = ui.cell.packColor(if (palette) |colors| colors.foreground else .{ .r = 220, .g = 220, .b = 220 }),
-                .bg = ui.cell.packColor(if (palette) |colors| colors.color("editor.lineHighlightBackground", .{ 60, 60, 64 }) else .{ .r = 60, .g = 60, .b = 64 }),
-            };
+            const normal = if (palette) |colors| colors.color("diffEditor.border", .{ 80, 80, 80 }) else ui.Color{ .r = 80, .g = 80, .b = 80 };
+            const current_fg = if (palette) |colors| colors.foreground else ui.Color{ .r = 220, .g = 220, .b = 220 };
+            const current_bg = if (palette) |colors| colors.color("editor.lineHighlightBackground", .{ 60, 60, 64 }) else ui.Color{ .r = 60, .g = 60, .b = 64 };
             const mappings = self.state().?.mappings;
             const cursor_line = self.focusedEditor().modelCursorPosition().lineNumber;
             const current_mapping = gutter_feature.mappingIndexAtModelLine(mappings, self.focused == .original, cursor_line) orelse self.current_change;
             const scroll_top = self.modified_editor.scrollTop();
-            for (0..height) |row| frame.next.putCodepoint(x, y + row, '│', 1, normal);
+            _ = try canvas.part("diff-gutter", x, y, 1, height);
+            for (0..height) |row| try canvas.cell(0, row, '│', normal, null, .default);
             const provider: gutter_feature.DiffEditorGutter = .{ .mappings = mappings, .original = self.original_editor, .modified = self.modified_editor };
             var items = provider.render(scroll_top, height);
             while (items.next()) |item| {
-                const style = if (current_mapping == item.index) current else normal;
+                const is_current = current_mapping == item.index;
                 for (item.visible.startLineNumber..item.visible.endLineNumberExclusive) |offset| {
+                    const row = offset -| scroll_top;
+                    if (row >= height) break;
                     const glyph = if (offset == item.bounds.startLineNumber) gutter_feature.markerForMapping(mappings[item.index].line_range_mapping) else '│';
-                    frame.next.putCodepoint(x, y + offset - scroll_top, glyph, 1, style);
+                    try canvas.cell(
+                        0,
+                        row,
+                        glyph,
+                        if (is_current) current_fg else normal,
+                        if (is_current) current_bg else null,
+                        .default,
+                    );
                 }
             }
         }

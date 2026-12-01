@@ -1,8 +1,10 @@
 // Port of src/vs/editor/browser/widget/diffEditor/features/movedBlocksLinesFeature.ts.
-// Terminal adaptation: SVG tracks are fixed-cell orthogonal connectors. Each
-// moved block owns a one-row model-anchored caption/Compare control.
+// Terminal adaptation: SVG tracks are fixed-cell orthogonal connector glyphs
+// built as absolute text nodes on the diff widget's retained chrome surface.
+// Each moved block owns a one-row model-anchored caption/Compare control.
 const std = @import("std");
 const ui = @import("ui");
+const diff_chrome = @import("../diffEditorChromeSurface.zig");
 const diff_model = @import("../diffEditorViewModel.zig");
 const Editor = @import("../../codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const EditorZones = @import("../../../viewParts/viewZones/viewZones.zig").ViewZones;
@@ -355,19 +357,22 @@ pub const MovedBlocksLinesFeature = struct {
         }
     }
 
-    pub fn paint(self: *MovedBlocksLinesFeature, grid: *ui.CellGrid, x: usize, y: usize, width_cells: usize, height: usize, normal: ui.Color, active_color: ui.Color) void {
+    /// Builds the fixed-cell orthogonal connectors as DOM glyph nodes. Track
+    /// assignment, clipping and paint order (sorted connections, then start
+    /// and end rows) match the previous cell painter.
+    pub fn renderDom(self: *MovedBlocksLinesFeature, canvas: *diff_chrome.Canvas, x: usize, y: usize, width_cells: usize, height: usize, normal: ui.Color, active_color: ui.Color) !void {
         if (width_cells == 0 or height == 0) return;
+        _ = try canvas.part("diff-moved-blocks", x, y, width_cells, height);
         for (self.connections) |connection| {
             const from = @as(i64, @intCast(connection.from)) - @as(i64, @intCast(self.original.editor.scrollTop()));
             const to = @as(i64, @intCast(connection.to)) - @as(i64, @intCast(self.modified.editor.scrollTop()));
             const track = @min(connection.track, width_cells - 1);
             const color = if (self.model.activeMovedText() == connection.index) active_color else normal;
-            const style: ui.cell.PaintStyle = .{ .fg = ui.cell.packColor(color) };
             if (from == to) {
                 if (from >= 0 and from < @as(i64, @intCast(height))) {
-                    const row = y + @as(usize, @intCast(from));
-                    for (0..width_cells - 1) |col| grid.putCodepoint(x + col, row, '─', 1, style);
-                    grid.putCodepoint(x + width_cells - 1, row, '▶', 1, style);
+                    const row = @as(usize, @intCast(from));
+                    try canvas.run(0, row, '─', width_cells - 1, color);
+                    try canvas.cell(width_cells - 1, row, '▶', color, null, .default);
                 }
                 continue;
             }
@@ -375,18 +380,19 @@ pub const MovedBlocksLinesFeature = struct {
             const bottom = @min(@as(i64, @intCast(height - 1)), @max(from, to));
             if (top <= bottom) {
                 var row = top;
-                while (row <= bottom) : (row += 1) grid.putCodepoint(x + track, y + @as(usize, @intCast(row)), '│', 1, style);
+                while (row <= bottom) : (row += 1) try canvas.cell(track, @as(usize, @intCast(row)), '│', color, null, .default);
             }
             if (from >= 0 and from < @as(i64, @intCast(height))) {
-                const row = y + @as(usize, @intCast(from));
-                for (0..track) |col| grid.putCodepoint(x + col, row, '─', 1, style);
-                grid.putCodepoint(x + track, row, if (from < to) '┐' else '┘', 1, style);
+                const row = @as(usize, @intCast(from));
+                try canvas.run(0, row, '─', track, color);
+                try canvas.cell(track, row, if (from < to) '┐' else '┘', color, null, .default);
             }
             if (to >= 0 and to < @as(i64, @intCast(height))) {
-                const row = y + @as(usize, @intCast(to));
-                grid.putCodepoint(x + track, row, if (from < to) '└' else '┌', 1, style);
-                for (@min(track + 1, width_cells - 1)..width_cells - 1) |col| grid.putCodepoint(x + col, row, '─', 1, style);
-                grid.putCodepoint(x + width_cells - 1, row, '▶', 1, style);
+                const row = @as(usize, @intCast(to));
+                try canvas.cell(track, row, if (from < to) '└' else '┌', color, null, .default);
+                const run_start = @min(track + 1, width_cells - 1);
+                if (run_start < width_cells - 1) try canvas.run(run_start, row, '─', width_cells - 1 - run_start, color);
+                try canvas.cell(width_cells - 1, row, '▶', color, null, .default);
             }
         }
     }

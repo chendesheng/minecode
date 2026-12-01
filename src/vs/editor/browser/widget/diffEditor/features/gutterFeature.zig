@@ -1,8 +1,9 @@
 // Port of `src/vs/editor/browser/widget/diffEditor/features/gutterFeature.ts`.
 // The retained menus, cursor/selection mapping, action context and staged
-// text calculation follow the upstream gutter. The cell grid maps its DOM
-// toolbar to adjacent primary/overflow cells and uses the shared EditorGutter
-// iterator for visible hunk layout; the separate cell sash retains resizing.
+// text calculation follow the upstream gutter. The toolbar is a DOM part on
+// the diff widget's retained chrome surface: primary/secondary actions are
+// one-cell text nodes with a pointer shape. The shared EditorGutter iterator
+// still supplies visible hunk layout; the separate cell sash retains resizing.
 const std = @import("std");
 
 const view_model = @import("../diffEditorViewModel.zig");
@@ -77,6 +78,7 @@ pub fn computeStagedValue(allocator: std.mem.Allocator, mapping: view_model.Deta
 }
 
 const ui = @import("ui");
+const diff_chrome = @import("../diffEditorChromeSurface.zig");
 const menu_api = @import("../../../../../platform/actions/common/menuService.zig");
 const menu_ids = @import("../../../../../platform/actions/common/actions.zig").menu_ids;
 const MenuId = @import("../../../../../platform/actions/common/actions.zig").MenuId;
@@ -315,30 +317,34 @@ pub const DiffGutterToolbar = struct {
         return '•';
     }
 
-    fn paintItem(self: *const DiffGutterToolbar, grid: *ui.CellGrid, x: usize, y: usize, width: usize, height: usize, item: Item, normal: ui.cell.PaintStyle, active: ui.cell.PaintStyle) void {
+    fn renderItem(self: *const DiffGutterToolbar, canvas: *diff_chrome.Canvas, width: usize, height: usize, item: Item, normal: ui.Color, active: ui.Color) !void {
         const row = buttonRow(item.bounds, self.modified.scrollTop(), height) orelse return;
         const buttons = self.getButtons(item.menu);
         if (buttons.primary) |primary| {
-            grid.putCodepoint(x, y + row, glyph(primary), 1, if (primary.enabled() and self.model.is_diff_up_to_date) active else normal);
+            try canvas.cell(0, row, glyph(primary), if (primary.enabled() and self.model.is_diff_up_to_date) active else normal, null, .pointer);
             if (width > 1 and buttons.count > 1) {
                 if (buttons.secondAction()) |second| {
-                    grid.putCodepoint(x + 1, y + row, glyph(second), 1, if (second.enabled() and self.model.is_diff_up_to_date) active else normal);
-                } else grid.putCodepoint(x + 1, y + row, '…', 1, active);
+                    try canvas.cell(1, row, glyph(second), if (second.enabled() and self.model.is_diff_up_to_date) active else normal, null, .pointer);
+                } else try canvas.cell(1, row, '…', active, null, .pointer);
             }
-        } else if (buttons.count > 0) grid.putCodepoint(x, y + row, '…', 1, active);
+        } else if (buttons.count > 0) try canvas.cell(0, row, '…', active, null, .pointer);
     }
 
-    pub fn paint(self: *const DiffGutterToolbar, grid: *ui.CellGrid, x: usize, y: usize, width: usize, height: usize, normal: ui.cell.PaintStyle, active: ui.cell.PaintStyle) void {
+    /// Builds the visible toolbar cells in `canvas`. The retained state,
+    /// hover/selection decision and button order are the upstream ones; only
+    /// the cell writes became absolutely positioned DOM text nodes.
+    pub fn renderDom(self: *const DiffGutterToolbar, canvas: *diff_chrome.Canvas, x: usize, y: usize, width: usize, height: usize, normal: ui.Color, active: ui.Color) !void {
         if (width == 0) return;
-        if (self.getSelectedItem()) |item| return self.paintItem(grid, x, y, width, height, item, normal, active);
+        _ = try canvas.part("diff-gutter-toolbar", x, y, width, height);
+        if (self.getSelectedItem()) |item| return self.renderItem(canvas, width, height, item, normal, active);
         if (!self.hovered) {
-            if (self.current_diff) |index| if (self.getHunkItem(index)) |item| self.paintItem(grid, x, y, width, height, item, normal, active);
+            if (self.current_diff) |index| if (self.getHunkItem(index)) |item| try self.renderItem(canvas, width, height, item, normal, active);
             return;
         }
         const state = self.model.stateRef() orelse return;
-        const items: DiffEditorGutter = .{ .mappings = state.mappings, .original = self.original, .modified = self.modified };
-        var visible = items.render(self.modified.scrollTop(), height);
-        while (visible.next()) |item| if (self.getHunkItem(item.index)) |hunk| self.paintItem(grid, x, y, width, height, hunk, normal, active);
+        const gutter: DiffEditorGutter = .{ .mappings = state.mappings, .original = self.original, .modified = self.modified };
+        var visible = gutter.render(self.modified.scrollTop(), height);
+        while (visible.next()) |item| if (self.getHunkItem(item.index)) |hunk| try self.renderItem(canvas, width, height, hunk, normal, active);
     }
 
     pub fn pointerAt(self: *const DiffGutterToolbar, col: usize, row: usize, height: usize) ui.Pointer {

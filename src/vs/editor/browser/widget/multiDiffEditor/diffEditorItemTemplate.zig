@@ -109,6 +109,11 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
         actions: *ui.Node = undefined,
         pending_action: ?ItemAction = null,
         body_frame: ?ui.Frame = null,
+        /// Retained DOM surface for the binary-file placeholder body. The
+        /// placeholder used to be drawn into the header document with
+        /// `ui.paint.drawText`; it is now a small DOM subtree painted into the
+        /// item's body frame.
+        binary_surface: ?ui.Surface = null,
 
         pub const Binding = struct {
             item: *model.DocumentDiffItemViewModel,
@@ -592,17 +597,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                             if (self.editor) |editor| {
                                 try editor.paint(target, 0, 0, body_width, body.length());
                             } else {
-                                const fg = ui.cell.packColor(template.color("descriptionForeground", .{ 150, 150, 150 }));
-                                const bg = ui.cell.packColor(template.color("multiDiffEditor.background", .{ 30, 30, 30 }));
-                                const paint_style: ui.cell.PaintStyle = .{ .fg = fg, .bg = bg };
-                                target.next.fillRect(0, 0, @floatFromInt(body_width), @floatFromInt(body.length()), paint_style);
-                                const label = "Binary file changed";
-                                const clip: ui.Rect = .{ .x = 0, .y = 0, .w = @floatFromInt(body_width), .h = @floatFromInt(body.length()) };
-                                ui.paint.drawText(&template.header.doc, &target.next, label, @floatFromInt((body_width -| label.len) / 2), @floatFromInt(body.length() / 2), paint_style, false, clip);
-                                if (template.host.open_binary_diff != null and self.item.documentDiffItem.original != null and self.item.documentDiffItem.modified != null) {
-                                    const action = "Open Diff";
-                                    ui.paint.drawText(&template.header.doc, &target.next, action, @floatFromInt((body_width -| action.len) / 2), @floatFromInt(@min(body.length() - 1, body.length() / 2 + 1)), paint_style, false, clip);
-                                }
+                                try template.paintBinaryPlaceholder(&target.next, body_width, body.length(), self.item);
                             }
                             try frame.next.blitRows(&target.next, x + insets.left, y + visible_start - self.rendered_viewport.start, visible_start - body.start, body_width, visible_end - visible_start);
                         }
@@ -722,6 +717,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
             self.virtualized_template.deinit();
             self.editor.destroy();
             if (self.body_frame) |*frame| frame.deinit();
+            if (self.binary_surface) |*surface| surface.deinit();
             self.header.deinit();
             self.allocator.destroy(self);
         }
@@ -731,6 +727,59 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
             if (self.body_frame) |*old| old.deinit();
             self.body_frame = frame;
         }
+        /// Builds the binary placeholder as centered DOM text over the
+        /// multi-diff body background and copies its body rectangle.
+        fn paintBinaryPlaceholder(self: *Self, target: *ui.CellGrid, width: usize, height: usize, item: *model.DocumentDiffItemViewModel) !void {
+            if (width == 0 or height == 0) return;
+            if (self.binary_surface) |*surface| {
+                try surface.resize(width, height);
+            } else self.binary_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = height });
+            const surface = &self.binary_surface.?;
+            const doc = surface.document();
+            doc.clear();
+            const root = try doc.createElement(.div);
+            root.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(width) },
+                .height = .{ .cells = @floatFromInt(height) },
+                .overflow = .hidden,
+                .background = self.color("multiDiffEditor.background", .{ 30, 30, 30 }),
+            });
+            try root.setAttribute("class", "diff-binary-placeholder");
+            doc.setRoot(root);
+            const fg = self.color("descriptionForeground", .{ 150, 150, 150 });
+            try placeholderSpan(doc, root, "Binary file changed", width, height / 2, fg, "diff-binary-placeholder-label", .default);
+            if (self.host.open_binary_diff != null and item.documentDiffItem.original != null and item.documentDiffItem.modified != null) {
+                try placeholderSpan(doc, root, "Open Diff", width, @min(height - 1, height / 2 + 1), fg, "diff-binary-open-diff", .pointer);
+            }
+            try surface.paintFrame();
+            try target.blitRows(surface.grid(), 0, 0, 0, width, height);
+        }
+
+        fn placeholderSpan(doc: *ui.Document, root: *ui.Node, value: []const u8, width: usize, top: usize, fg: ui.Color, class_name: []const u8, pointer: ui.Pointer) !void {
+            const left = (width -| value.len) / 2;
+            const visible_width = width -| left;
+            if (visible_width == 0) return;
+            const span = try doc.createElement(.span);
+            span.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(left) },
+                .top = .{ .cells = @floatFromInt(top) },
+                .width = .{ .cells = @floatFromInt(visible_width) },
+                .height = .{ .cells = 1 },
+                .white_space = .nowrap,
+                .overflow = .hidden,
+                .pointer = pointer,
+            });
+            try span.setAttribute("class", class_name);
+            const text = try doc.createText(value);
+            text.setStyle(.{ .color = fg });
+            _ = try span.appendChild(text);
+            _ = try root.appendChild(span);
+        }
+
         fn color(self: *const Self, id: []const u8, fallback: [3]u8) ui.Color {
             return if (self.config.theme) |theme| theme.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
         }

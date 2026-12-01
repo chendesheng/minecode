@@ -130,6 +130,17 @@ fn textItem(path: []const u8, original_text: []const u8, modified_text: []const 
 pub fn Tests(comptime View: type) type {
     return struct {
         const Widget = widget_mod.MultiDiffEditorWidget(View);
+
+        fn findByClass(node: *ui.Node, class_name: []const u8) ?*ui.Node {
+            if (node.getAttribute("class")) |class| {
+                if (std.mem.eql(u8, class, class_name)) return node;
+            }
+            var child = node.first_child;
+            while (child) |current| : (child = current.next) {
+                if (findByClass(current, class_name)) |found| return found;
+            }
+            return null;
+        }
         const Fixture = struct {
             documents: model.MultiDiffEditorModel = undefined,
             queue: dispatch.Queue = .{ .io = testing.io },
@@ -302,6 +313,15 @@ pub fn Tests(comptime View: type) type {
                 if (std.mem.indexOf(u8, text, "Open Diff")) |col| open_diff = .{ .x = col, .y = row };
             }
             try testing.expect(placeholder != null and open_diff != null);
+            // The binary placeholder body is a DOM subtree on its own surface:
+            // the label and Open Diff action are text nodes and the action is
+            // a pointer target through the surface hit test.
+            const placeholder_doc = binding.template.binary_surface.?.document();
+            const open_node = findByClass(placeholder_doc.root.?, "diff-binary-open-diff") orelse return error.BinaryPlaceholderNodeMissing;
+            const open_text = try open_node.textContentAlloc(testing.allocator);
+            defer testing.allocator.free(open_text);
+            try testing.expectEqualStrings("Open Diff", open_text);
+            try testing.expectEqual(ui.Pointer.pointer, (try binding.template.binary_surface.?.pointerAt(ui.cell.snap(open_node.asElement().rect.x), ui.cell.snap(open_node.asElement().rect.y))).?);
             var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = placeholder.?.x, .y = placeholder.?.y };
             _ = try f.widget.dispatchMouse(&click);
             try testing.expectEqual(@as(usize, 0), f.opened_binary);

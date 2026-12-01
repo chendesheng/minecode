@@ -11,6 +11,17 @@ const widget_mod = @import("../../../browser/widget/diffEditor/diffEditorWidget.
 pub fn Tests(comptime View: type) type {
     return struct {
         const DiffEditorWidget = widget_mod.DiffEditorWidget(View);
+
+        fn findByClass(node: *ui.Node, class_name: []const u8) ?*ui.Node {
+            if (node.getAttribute("class")) |class| {
+                if (std.mem.eql(u8, class, class_name)) return node;
+            }
+            var child = node.first_child;
+            while (child) |current| : (child = current.next) {
+                if (findByClass(current, class_name)) |found| return found;
+            }
+            return null;
+        }
         test "diffEditorWidget: setDiffModel retains each unchanged code editor View and emits a single model change" {
             const a = testing.allocator;
             const EditorDocument = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDocument;
@@ -721,6 +732,61 @@ pub fn Tests(comptime View: type) type {
             const gutter = widget.paneWidths().original;
             try testing.expectEqual(@as(u32, '-'), frame.next.cluster[frame.next.index(gutter, 1)]);
             try testing.expectEqual(@as(u32, '~'), frame.next.cluster[frame.next.index(gutter, 3)]);
+
+            // The gutter is a DOM part on the widget's retained chrome
+            // surface: the marker text and the cell pointer shape are real
+            // node state, not only blitted frame cells.
+            const chrome_doc = widget.chrome.surface.?.document();
+            const gutter_node = findByClass(chrome_doc.root.?, "diff-gutter") orelse return error.GutterNodeMissing;
+            const gutter_text = try gutter_node.textContentAlloc(testing.allocator);
+            defer testing.allocator.free(gutter_text);
+            try testing.expect(std.mem.indexOfScalar(u8, gutter_text, '-') != null);
+            try testing.expect(std.mem.indexOfScalar(u8, gutter_text, '~') != null);
+            try testing.expectEqual(ui.Pointer.default, (try widget.chrome.surface.?.pointerAt(0, 1)).?);
+        }
+
+        test "diffEditorWidget: gutter toolbar renders as pointer DOM cells" {
+            const actions = @import("../../../../platform/actions/common/actions.zig");
+            const menu_service = @import("../../../../platform/actions/common/menuService.zig");
+            const context_menu = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+            const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+            const gutter_feature = @import("../../../browser/widget/diffEditor/features/gutterFeature.zig");
+            var registry = actions.MenuRegistry.init(testing.allocator);
+            defer registry.deinit();
+            try registry.appendMenuItem(actions.menu_ids.DiffEditorHunkToolbar, .{
+                .command = .{ .id = "diffEditor.revert", .title = "Revert Block", .icon = "arrow-right" },
+                .group = "primary",
+            });
+            var menus = menu_service.MenuService.init(testing.allocator, &registry, null);
+            defer menus.deinit();
+            var probe: u8 = 0;
+            var context_menu_service = context_menu.ContextMenuService.init(testing.allocator, &probe, struct {
+                fn report(_: *anyopaque, _: anyerror) void {}
+            }.report);
+            defer context_menu_service.deinit();
+            const UndefinedContext = struct {
+                fn getValue(_: *anyopaque, _: []const u8) contextkey.ContextKeyValue {
+                    return .undefined_value;
+                }
+            };
+            const widget = try DiffEditorWidget.create(View.init, testing.allocator, testing.io, "a.txt", "b.txt", "a\nb", "a\nB", "Original", "Modified", 80, 8, .{});
+            defer widget.destroy();
+            try widget.attachGutterServices(&menus, .{ .context = undefined, .get_value = UndefinedContext.getValue }, context_menu_service.interface());
+            // The toolbar shows the hunk at the modified cursor line.
+            try widget.modified_editor.setCursorPosition(.{ .lineNumber = 2, .column = 1 });
+            var frame = try ui.Frame.init(testing.allocator, 80, 8);
+            defer frame.deinit();
+            try widget.paint(&frame, 0, 0, 80, 8);
+            const widths = widget.paneWidths();
+            try testing.expectEqual(@as(usize, 2), widths.toolbar);
+            const toolbar = findByClass(widget.chrome.surface.?.document().root.?, "diff-gutter-toolbar") orelse return error.ToolbarNodeMissing;
+            const toolbar_text = try toolbar.textContentAlloc(testing.allocator);
+            defer testing.allocator.free(toolbar_text);
+            try testing.expectEqualStrings("→", toolbar_text);
+            const bounds = gutter_feature.hunkBounds(widget.state().?.mappings[0].line_range_mapping, widget.original_editor, widget.modified_editor);
+            const row = bounds.startLineNumber + (bounds.length() - 1) / 2;
+            try testing.expectEqual(ui.Pointer.pointer, (try widget.chrome.surface.?.pointerAt(widths.toolbarLeft(true), row)).?);
+            try testing.expectEqual(ui.Pointer.pointer, try widget.pointerAt(widths.toolbarLeft(true), row));
         }
 
         test "diffEditorWidget: combined overview reserves two lanes and scrolls both panes" {
