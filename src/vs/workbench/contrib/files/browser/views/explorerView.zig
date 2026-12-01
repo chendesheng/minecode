@@ -23,10 +23,11 @@ const configuration_mod = @import("../../../../services/configuration/browser/co
 const explorer_viewer = @import("./explorerViewer.zig");
 const async_tree = @import("../../../../../base/browser/ui/tree/asyncDataTree.zig");
 const list = @import("../../../../../base/browser/ui/list/list.zig");
-const list_scrollbar = @import("../../../../../base/browser/ui/list/listScrollbarTerminal.zig");
 const tree = @import("../../../../../base/browser/ui/tree/tree.zig");
 const abstract_tree = @import("../../../../../base/browser/ui/tree/abstractTree.zig");
 const file_icon = @import("../../../../services/themes/browser/fileIconThemeData.zig");
+const explorer_css = @import("../media/explorerviewlet_css.zig");
+const tree_css = @import("../../../../../base/browser/ui/tree/media/tree_css.zig");
 
 const ExplorerItem = explorer.ExplorerItem;
 const ExplorerModel = explorer.ExplorerModel;
@@ -74,6 +75,12 @@ fn sidebarBackground(palette: ?*const theme_colors_mod.ThemeColors) PaintStyle {
         .{ .bg = ui.cell.packColor(theme.color("sideBar.background", .{ 30, 30, 33 })) }
     else
         .{};
+}
+
+const domFileForeground = ui.Color{ .r = 190, .g = 190, .b = 190 };
+
+fn sidebarBackgroundColor(palette: ?*const theme_colors_mod.ThemeColors) ui.Color {
+    return if (palette) |theme| theme.color("sideBar.background", .{ 30, 30, 33 }) else .{ .r = 30, .g = 30, .b = 33 };
 }
 
 /// Background for pinned sticky rows. Upstream's `sideBarStickyScroll
@@ -149,6 +156,10 @@ pub const Sidebar = struct {
     sort_order: explorer.SortOrder = .FilesFirst,
     show_roots: bool = false,
     last_rect: ui.Rect = .{},
+    /// Retained DOM surface for the virtualized row body. Rows are real `ui`
+    /// element nodes inside a `ScrollView`; the grid is only the blit target.
+    surface: ?ui.Surface = null,
+    list_scroll_view: ui.ScrollView = undefined,
     /// Rows above the tree: one while the view paints its own section header,
     /// zero when the side bar part paints the title.
     header_rows: usize = 1,
@@ -262,6 +273,7 @@ pub const Sidebar = struct {
         self.cancelLoad();
         if (self.pending_reveal) |path| self.allocator.free(path);
         self.tree.deinit();
+        if (self.surface) |*surface| surface.deinit();
         self.data_source.delivery.schedule(null);
         self.files_filter.deinit();
         self.model.deinit();
@@ -632,6 +644,7 @@ pub const Sidebar = struct {
 
     /// ExplorerView.getOptimalWidth measures the right edge of rendered file
     /// labels, including indentation and untruncated compressed folder names.
+    /// The UI scrollbar reserves its own column when the tree overflows.
     pub fn getOptimalWidth(self: *Sidebar, rows: usize) usize {
         const start = @min(ui.cell.snap(self.tree.scrollTop()), self.count());
         var widest: usize = 0;
@@ -651,7 +664,7 @@ pub const Sidebar = struct {
             }
             widest = @max(widest, width);
         }
-        return widest;
+        return ui.ScrollView.optimalWidth(widest, rows, self.count());
     }
 
     pub fn setThemeColors(self: *Sidebar, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -686,25 +699,338 @@ pub const Sidebar = struct {
 
         if (height <= self.header_rows) return;
         const rows = height - self.header_rows;
-        const content_rows = self.tree.count();
-        const list_width = list_scrollbar.contentWidth(width, rows, content_rows);
         self.tree.setFocus(focused);
-        self.tree.render(grid, .{
-            .x = @floatFromInt(x),
-            .y = @floatFromInt(y + self.header_rows),
-            .w = @floatFromInt(list_width),
-            .h = @floatFromInt(rows),
-        });
+        try self.renderDomBody(grid, x, y + self.header_rows, width, rows);
         if (options.cell_borders) {
+            const list_width = ui.ScrollView.contentWidth(width, rows, self.tree.count());
             renderStickyScrollBorder(self, grid, x, y + self.header_rows, list_width, rows);
         }
+    }
 
-        list_scrollbar.paint(grid, .{
+    fn ensureSurface(self: *Sidebar, width: usize, rows: usize) !*ui.Surface {
+        if (self.surface) |*surface| {
+            try surface.resize(width, rows);
+            return surface;
+        }
+        self.surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = rows });
+        _ = try self.surface.?.document().registerSheet(explorer_css.sheet);
+        _ = try self.surface.?.document().registerSheet(tree_css.sheet);
+        return &self.surface.?;
+    }
+
+    /// Builds the visible Explorer rows as DOM elements under a `ScrollView`,
+    /// paints that surface into the retained grid, and blits it into `grid`.
+    /// Input/selection stay in the tree/list model; this method replaces only
+    /// the cell-row painting path.
+    fn renderDomBody(
+        self: *Sidebar,
+        grid: *CellGrid,
+        x: usize,
+        y: usize,
+        width: usize,
+        rows: usize,
+    ) !void {
+        self.tree.tree.view.prepareRender(.{
             .x = @floatFromInt(x),
-            .y = @floatFromInt(y + self.header_rows),
+            .y = @floatFromInt(y),
             .w = @floatFromInt(width),
             .h = @floatFromInt(rows),
-        }, content_rows, self.tree.scrollTop());
+        });
+        const surface = try self.ensureSurface(width, rows);
+        const doc = surface.document();
+        doc.clear();
+
+        const background = sidebarBackgroundColor(self.theme);
+        const root = try doc.createElement(.div);
+        root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(rows) },
+            .background = background,
+        });
+        doc.setRoot(root);
+
+        const total = self.tree.count();
+        const scroll_top = ui.cell.snap(self.tree.scrollTop());
+        try self.list_scroll_view.init(doc, root, .{
+            .width = width,
+            .height = rows,
+            .content_height = total,
+            .initial_scroll = @min(scroll_top, total),
+            .scrollbar = true,
+            .background = background,
+            // The bar column stays transparent; only the thumb is visible.
+            .track_color = null,
+            .thumb_color = if (self.theme) |palette|
+                palette.color("scrollbarSlider.background", .{ 105, 108, 122 })
+            else
+                ui.ScrollView.default_bar_colors.thumb,
+        });
+        const content_width = self.list_scroll_view.viewportWidth();
+        const start = @min(scroll_top, total);
+        const end = @min(start + rows, total);
+        const view = &self.tree.tree.view.widget.view;
+        const selected = view.selection();
+        const list_focused = view.focused;
+        const hovered = view.hovered;
+        const list_hovered = view.mouse_inside;
+        const guides = switch (self.tree.tree.view.options.render_indent_guides) {
+            .none => false,
+            .always => true,
+            .on_hover => list_hovered,
+        };
+        const renderer = explorerDomRenderer(self);
+        var index = start;
+        while (index < end) : (index += 1) {
+            const row_data = self.tree.renderedRow(index) orelse continue;
+            const row_node = try doc.createElement(.div);
+            row_node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(index) },
+                .width = .{ .cells = @floatFromInt(content_width) },
+                .height = .{ .cells = 1 },
+                .overflow = .hidden,
+            });
+            const template = try renderer.render_template(renderer.context, row_node);
+            try renderer.render_element(renderer.context, @ptrCast(&row_data), index, template, .{
+                .selected = selected != null and selected.? == index,
+                .focused = list_focused,
+                .hovered = hovered != null and hovered.? == index,
+                .list_hovered = list_hovered,
+                .render_indent_guides = guides,
+            });
+            _ = try self.list_scroll_view.contentNode().appendChild(row_node);
+        }
+
+        // Sticky rows are a separate overlay above the scrolling content.
+        const sticky = self.tree.tree.view.stickyScrollNodes();
+        if (sticky.len > 0) {
+            const overlay = try doc.createElement(.div);
+            overlay.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(content_width) },
+                .height = .{ .cells = @floatFromInt(rows) },
+            });
+            _ = try root.appendChild(overlay);
+            for (sticky, 0..) |node, sticky_index| {
+                const last = sticky_index + 1 == sticky.len;
+                _ = self.tree.stickyRenderedRow(sticky_index) orelse continue;
+                const row_node = try doc.createElement(.div);
+                row_node.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = node.position },
+                    .width = .{ .cells = @floatFromInt(content_width) },
+                    .height = .{ .cells = node.height },
+                    .overflow = .hidden,
+                });
+                const template = try renderer.render_template(renderer.context, row_node);
+                try renderer.render_element(renderer.context, @ptrCast(&node), node.start_index, template, .{
+                    .sticky = true,
+                    .sticky_focused = self.tree.tree.view.stickyScrollFocused() and
+                        self.tree.tree.view.stickyScrollFocus() == node.node,
+                    .sticky_hovered = self.tree.tree.view.stickyScrollHovered() == sticky_index,
+                    .sticky_last = last,
+                    .sticky_index = sticky_index,
+                    .render_indent_guides = guides,
+                });
+                _ = try overlay.appendChild(row_node);
+            }
+        }
+
+        try surface.paintFrame();
+        try grid.blit(surface.grid(), x, y, width, rows);
+    }
+
+    const ExplorerDomTemplate = struct {
+        surface: *ui.Node,
+        indent: *ui.Node,
+        twistie: *ui.Node,
+        icon_box: *ui.Node,
+        icon_text: *ui.Node,
+        gap_after_icon: *ui.Node,
+        label: *ui.Node,
+    };
+
+    fn explorerDomRenderer(sidebar: *Sidebar) list.DomRenderer {
+        return .{
+            .context = sidebar,
+            .template_id = 0,
+            .render_template = renderExplorerTemplate,
+            .render_element = renderExplorerElement,
+        };
+    }
+
+    fn renderExplorerTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+        const doc = container.document;
+        const template = try doc.arena.allocator().create(ExplorerDomTemplate);
+        const surface = try doc.createElement(.div);
+        try surface.addClass(explorer_css.Class.explorer_item);
+        try surface.addClass(tree_css.Class.monaco_tl_row);
+        surface.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
+            .overflow = .hidden,
+        });
+        _ = try container.appendChild(surface);
+
+        const pad = try doc.createElement(.div);
+        pad.setStyle(.{ .width = .{ .cells = row_padding }, .flex_shrink = 0 });
+        _ = try surface.appendChild(pad);
+
+        const indent = try doc.createText("");
+        _ = try surface.appendChild(indent);
+
+        const twistie = try doc.createElement(.div);
+        try twistie.addClass(explorer_css.Class.twistie);
+        try twistie.addClass(tree_css.Class.monaco_tl_twistie);
+        twistie.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0 });
+        _ = try surface.appendChild(twistie);
+
+        const gap_after_twistie = try doc.createElement(.div);
+        gap_after_twistie.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0 });
+        _ = try surface.appendChild(gap_after_twistie);
+
+        const icon_box = try doc.createElement(.div);
+        try icon_box.addClass(explorer_css.Class.icon_label);
+        icon_box.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .none });
+        _ = try surface.appendChild(icon_box);
+        const icon_text = try doc.createText("");
+        _ = try icon_box.appendChild(icon_text);
+
+        const gap_after_icon = try doc.createElement(.div);
+        gap_after_icon.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .none });
+        _ = try surface.appendChild(gap_after_icon);
+
+        const label = try doc.createElement(.div);
+        try label.addClass(explorer_css.Class.label_name);
+        try label.addClass(tree_css.Class.monaco_tl_contents);
+        label.setStyle(.{ .flex_shrink = 1, .min_width = .{ .cells = 0 }, .white_space = .pre, .overflow = .hidden });
+        _ = try surface.appendChild(label);
+
+        template.* = .{
+            .surface = surface,
+            .indent = indent,
+            .twistie = twistie,
+            .icon_box = icon_box,
+            .icon_text = icon_text,
+            .gap_after_icon = gap_after_icon,
+            .label = label,
+        };
+        return @ptrCast(template);
+    }
+
+    fn renderExplorerElement(
+        context: *anyopaque,
+        element: list.Element,
+        index: usize,
+        template_ptr: *anyopaque,
+        details: list.DomRowDetails,
+    ) anyerror!void {
+        _ = element;
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        const template: *ExplorerDomTemplate = @ptrCast(@alignCast(template_ptr));
+        const row_data = if (details.sticky)
+            self.tree.stickyRenderedRow(details.sticky_index orelse return) orelse return
+        else
+            self.tree.renderedRow(index) orelse return;
+        const elements = row_data.elements;
+        if (elements.len == 0) return;
+        const item = elements[elements.len - 1].element orelse return;
+
+        const sticky_highlight = details.sticky and (details.sticky_hovered or details.sticky_focused);
+        var fg = domFileForeground;
+        var bg = sidebarBackgroundColor(self.theme);
+        if (self.theme) |palette| {
+            if (details.selected) {
+                fg = palette.color(if (details.focused) "list.activeSelectionForeground" else "list.inactiveSelectionForeground", .{ 245, 245, 245 });
+                bg = palette.color(if (details.focused) "list.activeSelectionBackground" else "list.inactiveSelectionBackground", .{ 55, 65, 80 });
+            } else if (item.is_directory) {
+                fg = palette.color("symbolIcon.folderForeground", .{ 170, 190, 210 });
+            } else {
+                fg = palette.color("sideBar.foreground", .{ 190, 190, 190 });
+            }
+        } else if (details.selected) {
+            fg = if (details.focused) ui.Color{ .r = 245, .g = 245, .b = 245 } else .{ .r = 190, .g = 190, .b = 190 };
+            bg = if (details.focused) ui.Color{ .r = 55, .g = 65, .b = 80 } else .{ .r = 45, .g = 48, .b = 58 };
+        }
+        if (details.sticky and !sticky_highlight) bg = stickyRowBackground(self.theme);
+        if (sticky_highlight) {
+            bg = if (self.theme) |palette| palette.color("list.hoverBackground", .{ 42, 45, 46 }) else .{ .r = 42, .g = 45, .b = 46 };
+        }
+        var surface_style: ui.Style = .{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
+            .overflow = .hidden,
+            .background = bg,
+            .color = fg,
+        };
+        if (sticky_highlight and details.sticky_focused) surface_style.bold = true;
+        if (details.sticky_last and !self.cell_borders) surface_style.underline = true;
+        template.surface.setStyle(surface_style);
+
+        const indent_width = (row_data.depth -| 1) * self.indent_cells;
+        var indent_text = std.array_list.Managed(u8).init(self.allocator);
+        defer indent_text.deinit();
+        const guide_color = if (self.theme) |palette|
+            palette.color("tree.indentGuidesStroke", .{ 80, 80, 80 })
+        else
+            ui.Color{ .r = 80, .g = 80, .b = 80 };
+        for (0..indent_width) |cell| {
+            if (details.render_indent_guides and cell % self.indent_cells == 0) {
+                try indent_text.appendSlice("│");
+            } else {
+                try indent_text.append(' ');
+            }
+        }
+        try template.indent.setTextContent(indent_text.items);
+        template.indent.setStyle(.{ .color = if (details.render_indent_guides) guide_color else fg });
+
+        const glyph: []const u8 = if (item.is_directory)
+            (if (row_data.collapsed) "▸" else "▾")
+        else
+            " ";
+        try template.twistie.setTextContent(glyph);
+
+        const icons: file_icon.FileIconThemeData = if (self.theme_service) |service| service.getFileIconTheme() else .{};
+        if (!icons.disabled) {
+            const icon = if (item.is_directory)
+                icons.forFolder(item.name, !row_data.collapsed)
+            else
+                icons.forFile(item.name, null);
+            var icon_buf: [4]u8 = undefined;
+            const icon_len = std.unicode.utf8Encode(icon.glyph, &icon_buf) catch 0;
+            if (icon_len > 0) try template.icon_text.setTextContent(icon_buf[0..icon_len]);
+            template.icon_box.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block, .color = icon.color });
+            template.gap_after_icon.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block });
+        } else {
+            template.icon_box.setStyle(.{ .display = .none });
+            template.gap_after_icon.setStyle(.{ .display = .none });
+        }
+
+        var label_text = std.array_list.Managed(u8).init(self.allocator);
+        defer label_text.deinit();
+        for (elements, 0..) |element_node, element_index| {
+            const label_element = element_node.element orelse continue;
+            if (element_index > 0) try label_text.append('/');
+            try label_text.appendSlice(label_element.name);
+        }
+        try template.label.setTextContent(label_text.items);
     }
 };
 
@@ -1961,4 +2287,41 @@ test "explorer tree sidebar: sticky rows use a header tint and bottom cell borde
     try std.testing.expectEqual(@as(u16, 0), grid.borderIdAt(0, 3));
     // The cell-border path replaces the underline fallback.
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 2)] & ui.cell.Attr.underline);
+}
+
+test "explorer tree sidebar: optimal width reserves the scrollbar column" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    for ([_][]const u8{ "a.txt", "b.txt", "c.txt" }) |name| {
+        var file = try tmp.dir.createFile(io, name, .{});
+        try file.writeStreamingAll(io, "x");
+        file.close(io);
+    }
+
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    const configuration = try ConfigurationService.init(allocator, io, context, .{});
+    defer configuration.deinit();
+    const sidebar = try Sidebar.init(allocator, io, context, configuration);
+    defer sidebar.deinit();
+    pumpSidebar(sidebar, io);
+
+    var grid = try ui.CellGrid.init(allocator, 24, 6);
+    defer grid.deinit();
+    try sidebar.render(&grid, .{ .x = 0, .y = 0, .w = 24, .h = 6 }, true, .{});
+
+    const count = sidebar.count();
+    try std.testing.expect(count > 2);
+    const complete = sidebar.getOptimalWidth(count);
+    const overflow = sidebar.getOptimalWidth(2);
+
+    try std.testing.expect(complete > 0);
+    try std.testing.expectEqual(ui.ScrollView.optimalWidth(complete, 2, count), overflow);
+    try std.testing.expect(ui.ScrollView.contentWidth(overflow + 1, 2, count) >= complete);
+    try std.testing.expectEqual(@as(usize, 0), sidebar.getOptimalWidth(0));
 }
