@@ -48,7 +48,7 @@ test "workbench css: registers the part and search sheets" {
     const part_style = doc.classStyle(@backingInt(part.Class.part)).?;
     try std.testing.expectEqual(ui.Overflow.hidden, part_style.overflow.?);
     const editor_group_style = doc.classStyle(@backingInt(editor_group.Class.editor_group_container)).?;
-    try std.testing.expect(editor_group_style.display != null or editor_group_style.position != null);
+    try std.testing.expect(editor_group_style.height != null);
     const search = doc.classStyle(@backingInt(search_view.Class.search_view)).?;
     try std.testing.expect(search.position != null or search.display != null);
 }
