@@ -17,21 +17,9 @@ pub const LayoutStorage = struct {
     pub fn init(allocator: std.mem.Allocator, io: std.Io, layout: *Layout, folders: []const WorkspaceFolder, profile: []const u8, session: ?[]const u8) !LayoutStorage {
         const profile_path = try std.fs.path.join(allocator, &.{ profile, "User", "globalStorage", "layout.state.json" });
         errdefer allocator.free(profile_path);
-        // An empty window has no folder identity. An explicit session path
-        // identifies that window across launches.
-        const workspace_path = if (folders.len > 0) blk: {
-            const root = try std.fs.path.join(allocator, &.{ profile, "User", "workspaceStorage" });
-            defer allocator.free(root);
-            break :blk try @import("../vs/platform/storage/common/storage.zig").workspaceFolderStatePath(allocator, root, folders, "layout.state.json");
-        } else if (session) |session_path| blk: {
-            const absolute = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
-            defer allocator.free(absolute);
-            const resolved = try std.fs.path.resolve(allocator, &.{ absolute, session_path });
-            defer allocator.free(resolved);
-            var key: [16]u8 = undefined;
-            const id = try std.fmt.bufPrint(&key, "{x:0>16}", .{std.hash.Wyhash.hash(0, resolved)});
-            break :blk try std.fs.path.join(allocator, &.{ profile, "User", "workspaceStorage", id, "layout.state.json" });
-        } else null;
+        // A window without a folder but with an explicit session path keeps
+        // its own state across launches.
+        const workspace_path = try @import("workspaceStorage.zig").statePath(allocator, io, profile, folders, session, "layout.state.json");
         return .{ .allocator = allocator, .io = io, .layout = layout, .profile_path = profile_path, .workspace_path = workspace_path };
     }
 

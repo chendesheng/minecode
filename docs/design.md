@@ -1173,6 +1173,19 @@ in [terminal-ui.md](terminal-ui.md).
   Outline today). Prefix matching mirrors upstream's invisible type-ahead, and
   `listSupportsKeyboardNavigation` is unnecessary because the command only
   starts for lists that provide the callbacks.
+- Storage follows the ported `base/parts/storage` layer
+  (`src/vs/base/parts/storage/common/storage.zig` and
+  `src/vs/base/parts/storage/node/storage.zig`): a `Storage` cache over an
+  `IStorageDatabase`. WORKSPACE-scope values use SQLite through the
+  `zig-sqlite` package, in
+  `<user-data-dir>/User/workspaceStorage/<id>/state.vscdb` (`ItemTable`,
+  `PRAGMA user_version = 1`, write-behind flush and a `state.vscdb.backup`
+  fallback). The workspace id hashes the ordered folder resources, or the
+  `--session` path for an empty window, matching the layout and view storage.
+  PROFILE and APPLICATION scopes keep the terminal's atomic JSON state files.
+  Storage flushes on window focus loss and during shutdown
+  (`WillSaveStateReason.SHUTDOWN`), when services such as `HistoryService`
+  persist their state.
 
 ### Workspace watcher
 

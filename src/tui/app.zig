@@ -161,6 +161,25 @@ fn infoLog(log_service: ?log_module.ILogger, comptime fmt: []const u8, args: any
 /// window instead; `--preview` already requires a file, and `--session`
 /// restores its own editor group and keeps the empty-workspace fallback for a
 /// session file that does not exist yet.
+/// `User/workspaceStorage/<id>/state.vscdb` for the opened folder, or the
+/// session file for an empty window, matching the layout/view storage identity.
+fn workspaceStoragePath(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    profile: []const u8,
+    folders: []const []const u8,
+    session_path: ?[]const u8,
+) !?[]u8 {
+    const WorkspaceFolder = @import("../vs/platform/workspace/common/workspace.zig").WorkspaceFolder;
+    var workspace_folders = std.array_list.Managed(WorkspaceFolder).init(allocator);
+    defer {
+        for (workspace_folders.items) |*folder| folder.deinit(allocator);
+        workspace_folders.deinit();
+    }
+    for (folders, 0..) |path, index| try workspace_folders.append(try WorkspaceFolder.create(allocator, path, "", index));
+    return @import("workspaceStorage.zig").statePath(allocator, io, profile, workspace_folders.items, session_path, "state.vscdb");
+}
+
 fn appendDefaultPath(paths: *ArrayList([]const u8), session_path: ?[]const u8) !void {
     if (paths.items.len != 0 or session_path != null) return;
     try paths.append(".");
@@ -614,12 +633,15 @@ pub fn main(init: std.process.Init) !u8 {
     defer if (profile_storage_path) |path| allocator.free(path);
     const application_storage_path = if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "application.state.json" }) else null;
     defer if (application_storage_path) |path| allocator.free(path);
+    const workspace_storage_path = if (profile.user_data_dir) |dir| try workspaceStoragePath(allocator, io, dir, folders.items, args.session) else null;
+    defer if (workspace_storage_path) |path| allocator.free(path);
     const startup_options: @import("./workbenchWindow.zig").IWorkbenchOptions = .{
         .initial_user_settings_paths = profile.settings_paths,
         .initial_workspace_folders = folders.items,
         .initial_declarative = if (declarative) |*decl_ext| decl_ext else null,
         .profile_storage_path = profile_storage_path,
         .application_storage_path = application_storage_path,
+        .workspace_storage_path = workspace_storage_path,
     };
 
     var surface: ui.Surface = undefined;
@@ -704,6 +726,8 @@ pub fn main(init: std.process.Init) !u8 {
     workbench.enableLanguageFeatures() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
 
     try workbench.setKeybindingsPaths(profile.keybindings_paths);
+    if (profile.user_data_dir) |dir| workbench.setTerminalProfileStorage(dir) catch {};
+
     const HistoryStorage = @import("historyStorage.zig").HistoryStorage;
     var history_storage: HistoryStorage = undefined;
     const history_path = if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "history.json" }) else null;

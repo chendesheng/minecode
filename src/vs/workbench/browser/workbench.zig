@@ -38,6 +38,7 @@ pub const IWorkbenchOptions = struct {
     initial_declarative: ?*const @import("../services/extensions/common/extensionsRegistry.zig").Registry = null,
     profile_storage_path: ?[]const u8 = null,
     application_storage_path: ?[]const u8 = null,
+    workspace_storage_path: ?[]const u8 = null,
 };
 
 pub const Workbench = struct {
@@ -132,6 +133,10 @@ pub const Workbench = struct {
     }
 
     fn onWillShutdown(event: lifecycle_mod.WillShutdownEvent, self: *Workbench) !void {
+        // Upstream flushes storage during shutdown: listeners persist their
+        // state (for example `history.entries`) and the scopes are written.
+        self.storage_api.flush(.shutdown) catch |err|
+            std.log.scoped(.workbench).err("failed to flush state: {s}", .{@errorName(err)});
         try self.on_will_shutdown.fire(event);
     }
 
