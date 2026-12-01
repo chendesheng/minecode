@@ -460,8 +460,22 @@ pub const StorageService = struct {
     }
 
     fn removeInternal(self: *Self, key: []const u8, scope: StorageScope, external: bool) !void {
-        try self.updateKeyTarget(key, scope, null, external);
+        // `key` may be borrowed from `keys()`, which returns the target map's
+        // slices; keep the removed target key alive until the value is deleted.
+        const removed_target_key = try self.removeKeyTarget(key, scope, external);
+        defer if (removed_target_key) |owned| self.allocator.free(owned);
         try self.storageFor(scope).delete(key, external);
+    }
+
+    /// Removes the key from the target map, writes TARGET_KEY and hands the
+    /// owned target key back to the caller (which must free it).
+    fn removeKeyTarget(self: *Self, key: []const u8, scope: StorageScope, external: bool) !?[]const u8 {
+        const targets = try self.keyTargets(scope);
+        const removed = targets.fetchRemove(key) orelse return null;
+        const serialized = try serializeTargets(self.allocator, targets);
+        defer self.allocator.free(serialized);
+        try self.storageFor(scope).set(target_key, .{ .string = serialized }, external);
+        return removed.key;
     }
 
     fn pauseEmitters(self: *Self) void {
@@ -501,7 +515,10 @@ pub const StorageService = struct {
     /// other rows are value changes carrying the cached target.
     fn emitDidChangeValue(self: *Self, scope: StorageScope, event: base_storage.IStorageChangeEvent) !void {
         if (std.mem.eql(u8, event.key, target_key)) {
-            self.invalidateTargets(scope);
+            // Our own target writes already updated the cached map; only an
+            // external TARGET_KEY change can invalidate it. Keeping the cache
+            // also keeps `keys()` slices valid while callers remove entries.
+            if (event.external) self.invalidateTargets(scope);
             try self.fireTarget(.{ .scope = scope });
             return;
         }
@@ -557,11 +574,9 @@ pub const StorageService = struct {
                 try targets.put(owned_key, wanted);
             }
         } else {
-            if (targets.fetchRemove(key)) |removed| {
-                self.allocator.free(removed.key);
-            } else {
-                return;
-            }
+            // Removal is handled by `removeKeyTarget` so a caller-borrowed key
+            // stays valid until the value row is deleted.
+            unreachable;
         }
         const serialized = try serializeTargets(self.allocator, targets);
         defer self.allocator.free(serialized);

@@ -19,9 +19,9 @@ const Packet = struct {
 };
 
 test "MainThreadMessageService: nonmodal messages preserve level, source, actions and asynchronous reply" {
-    var storage = Storage.init(a);
+    const storage = try Storage.init(a);
     defer storage.deinit();
-    const notification = try Service.create(a, &storage);
+    const notification = try Service.create(a, storage);
     defer notification.deinit();
     var messages: MessageService = .{ .allocator = a, .notification_service = notification.interface(), .dialog_service = undefined };
     defer messages.deinit();
@@ -51,9 +51,9 @@ test "MainThreadMessageService: nonmodal messages preserve level, source, action
 }
 
 test "MainThreadMessageService: message without actions resolves when dismissed" {
-    var storage = Storage.init(a);
+    const storage = try Storage.init(a);
     defer storage.deinit();
-    const notification = try Service.create(a, &storage);
+    const notification = try Service.create(a, storage);
     defer notification.deinit();
     var messages: MessageService = .{ .allocator = a, .notification_service = notification.interface(), .dialog_service = undefined };
     defer messages.deinit();

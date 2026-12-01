@@ -381,7 +381,7 @@ test "quickDiffService: provider ordering, selector and visibility storage" {
     const allocator = std.testing.allocator;
     var storage_service = try StorageService.init(allocator);
     defer storage_service.deinit();
-    var service = QuickDiffService.init(allocator, &storage_service);
+    var service = QuickDiffService.init(allocator, storage_service);
     defer service.deinit();
 
     var contributed = TestProvider{};
@@ -417,7 +417,7 @@ test "quickDiffService: provider ordering, selector and visibility storage" {
     try std.testing.expectEqualStrings("[\"primary\"]", storage_service.get("workbench.scm.quickDiffProviders.hidden", .profile, null).?);
 
     // A new service over the same storage restores the hidden set.
-    var restored = QuickDiffService.init(allocator, &storage_service);
+    var restored = QuickDiffService.init(allocator, storage_service);
     defer restored.deinit();
     try std.testing.expect(!restored.isQuickDiffProviderVisible("primary"));
 

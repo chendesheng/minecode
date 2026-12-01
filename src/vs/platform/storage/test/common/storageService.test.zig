@@ -229,7 +229,7 @@ test "Keys (in-memory)" {
     defer storage.deinit();
     var events = Events.init(allocator);
     defer events.deinit();
-    try events.listenTargets(&storage);
+    try events.listenTargets(storage);
 
     for ([_]StorageScope{ .workspace, .profile, .application }) |scope| {
         for ([_]StorageTarget{ .machine, .user }) |target| {

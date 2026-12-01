@@ -400,15 +400,15 @@ test "Notifications: Model" {
 test "NotificationService: filter changes are restored from storage and track source labels" {
     const Storage = @import("../../../platform/storage/common/storage.zig").StorageService;
     const Service = @import("../../services/notification/common/notificationService.zig").NotificationService;
-    var storage = Storage.init(a);
+    const storage = try Storage.init(a);
     defer storage.deinit();
     {
-        const service = try Service.create(a, &storage);
+        const service = try Service.create(a, storage);
         defer service.deinit();
         try service.setFilter(.ERROR);
         try service.setSourceFilter(.{ .id = "extension", .label = "First label", .filter = .ERROR });
     }
-    const service = try Service.create(a, &storage);
+    const service = try Service.create(a, storage);
     defer service.deinit();
     try t.expectEqual(n.NotificationsFilter.ERROR, service.getFilter(null));
     try t.expectEqual(n.NotificationsFilter.ERROR, service.getFilter(.{ .id = "extension", .label = "Different label" }));
@@ -426,9 +426,9 @@ test "NotificationService: filter changes are restored from storage and track so
 test "NotificationService: prompts run choices, close unless kept open, and report cancellation" {
     const Storage = @import("../../../platform/storage/common/storage.zig").StorageService;
     const Service = @import("../../services/notification/common/notificationService.zig").NotificationService;
-    var storage = Storage.init(a);
+    const storage = try Storage.init(a);
     defer storage.deinit();
-    const service = try Service.create(a, &storage);
+    const service = try Service.create(a, storage);
     defer service.deinit();
     const Counter = struct {
         clicks: usize = 0,

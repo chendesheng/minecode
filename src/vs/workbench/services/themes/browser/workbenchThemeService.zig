@@ -735,7 +735,7 @@ test "theme service applies and restores the active theme" {
     const storage = try StorageService.init(allocator);
     defer storage.deinit();
 
-    const service = try ThemeService.init(allocator, std.testing.io, &registry, &storage);
+    const service = try ThemeService.init(allocator, std.testing.io, &registry, storage);
     defer service.deinit();
     try std.testing.expectEqualStrings("vs-dark", service.getActiveThemeId());
 
@@ -746,7 +746,7 @@ test "theme service applies and restores the active theme" {
     try std.testing.expectEqual(ColorScheme.LIGHT, service.interface().colorTheme().theme_type);
     try std.testing.expectEqualStrings("vs-light", storage.get(STORAGE_KEY, .profile, null).?);
 
-    const restored = try ThemeService.init(allocator, std.testing.io, &registry, &storage);
+    const restored = try ThemeService.init(allocator, std.testing.io, &registry, storage);
     defer restored.deinit();
     try restored.registerTheme("vs-light", "Light (Visual Studio)", .LIGHT);
     try restored.restore();

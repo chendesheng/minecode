@@ -111,7 +111,7 @@ test "CodeLens: cache retains inert labels and stores only line numbers at shutd
     const Storage = @import("../../../../../platform/storage/common/storage.zig").StorageService;
     var text = try TestModel.init(a, "one\ntwo\nthree", "nullLanguage");
     defer text.deinit();
-    var storage = Storage.init(a);
+    const storage = try Storage.init(a);
     defer storage.deinit();
     var cache: Cache = .{ .allocator = a };
     defer cache.deinit();

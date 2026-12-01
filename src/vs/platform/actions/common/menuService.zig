@@ -990,18 +990,18 @@ test "menu hide state persists through storage" {
 
     const menu = MenuId{ .id = "test.persist" };
 
-    var first = MenuService.initWithStorage(allocator, &registry, null, &storage);
+    var first = MenuService.initWithStorage(allocator, &registry, null, storage);
     first.hide_state.setDefaultState(menu, "command", false);
     first.hide_state.updateHidden(menu, "command", true);
     try std.testing.expect(first.hide_state.isHidden(menu, "command"));
     first.deinit();
 
-    var second = MenuService.initWithStorage(allocator, &registry, null, &storage);
+    var second = MenuService.initWithStorage(allocator, &registry, null, storage);
     defer second.deinit();
     try std.testing.expect(second.hide_state.isHidden(menu, "command"));
 
     second.hide_state.reset(null);
-    var third = MenuService.initWithStorage(allocator, &registry, null, &storage);
+    var third = MenuService.initWithStorage(allocator, &registry, null, storage);
     defer third.deinit();
     try std.testing.expect(!third.hide_state.isHidden(menu, "command"));
 }

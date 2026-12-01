@@ -357,10 +357,7 @@ pub const SCMContribution = struct {
             events.deinit();
             allocator.destroy(events);
         }
-        if (self.storage) |storage| {
-            storage.deinit();
-            allocator.destroy(storage);
-        }
+        if (self.storage) |storage| storage.deinit();
         const service = self.service;
         const api = self.service_api;
         const view_service = self.view_service;

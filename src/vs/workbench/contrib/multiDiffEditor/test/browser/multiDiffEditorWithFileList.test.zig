@@ -42,7 +42,7 @@ pub fn Tests(comptime View: type) type {
         const FileList = Composite.FileList;
         const Fixture = struct {
             documents: model.MultiDiffEditorModel = undefined,
-            store: storage.StorageService = undefined,
+            store: *storage.StorageService = undefined,
             queue: dispatch.Queue = .{ .io = testing.io },
             composite: *Composite = undefined,
             vm: *vm_mod.MultiDiffEditorViewModel = undefined,
@@ -50,7 +50,7 @@ pub fn Tests(comptime View: type) type {
             fn init(self: *@This(), items: []const *model.IDocumentDiffItem, enabled: bool, mode: common.MultiDiffEditorFileListViewMode, width: usize, height: usize, root: ?[]const u8, stored_width: ?usize) !void {
                 self.documents = .init(testing.allocator);
                 errdefer self.documents.deinit();
-                self.store = .init(testing.allocator);
+                self.store = try storage.StorageService.init(testing.allocator);
                 errdefer self.store.deinit();
                 if (stored_width) |value| try self.store.store(common.FILE_LIST_WIDTH_STORAGE_KEY, .{ .number = @floatFromInt(value) }, .profile, .user);
                 if (root) |path| self.workspace = try Workspace.initWithFolders(testing.allocator, "workspace", &.{path});

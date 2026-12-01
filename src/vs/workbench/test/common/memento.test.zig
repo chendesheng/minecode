@@ -28,7 +28,7 @@ test "Loading and Saving Memento with Scopes" {
     var store = MementoStore.init(allocator);
     defer store.deinit();
 
-    var memento = try Memento.init(allocator, "memento.test", &storage, &store);
+    var memento = try Memento.init(allocator, "memento.test", storage, &store);
     defer memento.deinit();
 
     // Application
@@ -45,9 +45,9 @@ test "Loading and Saving Memento with Scopes" {
     try scoped.put("foo", .{ .string = "Hello World" });
 
     try memento.saveMemento();
-    try expectStored(&storage, .application, "{\"foo\":1}");
-    try expectStored(&storage, .profile, "{\"foo\":4}");
-    try expectStored(&storage, .workspace, "{\"foo\":\"Hello World\"}");
+    try expectStored(storage, .application, "{\"foo\":1}");
+    try expectStored(storage, .profile, "{\"foo\":4}");
+    try expectStored(storage, .workspace, "{\"foo\":\"Hello World\"}");
 
     // Delete all values and save: the keys are removed from storage.
     scoped = try memento.getMemento(.application, .machine);
@@ -73,7 +73,7 @@ test "Save and Load" {
     var store = MementoStore.init(allocator);
     defer store.deinit();
 
-    var memento = try Memento.init(allocator, "memento.test", &storage, &store);
+    var memento = try Memento.init(allocator, "memento.test", storage, &store);
     defer memento.deinit();
 
     var profile = try memento.getMemento(.profile, .machine);
@@ -92,8 +92,8 @@ test "Save and Load" {
     try workspace.put("foo", .{ .string = "World Hello" });
 
     try memento.saveMemento();
-    try expectStored(&storage, .profile, "{\"foo\":4}");
-    try expectStored(&storage, .workspace, "{\"foo\":\"World Hello\"}");
+    try expectStored(storage, .profile, "{\"foo\":4}");
+    try expectStored(storage, .workspace, "{\"foo\":\"World Hello\"}");
 
     profile.remove("foo");
     workspace.remove("foo");
@@ -109,9 +109,9 @@ test "Save and Load - 2 Components with same id" {
     var store = MementoStore.init(allocator);
     defer store.deinit();
 
-    var first = try Memento.init(allocator, "memento.test", &storage, &store);
+    var first = try Memento.init(allocator, "memento.test", storage, &store);
     defer first.deinit();
-    var second = try Memento.init(allocator, "memento.test", &storage, &store);
+    var second = try Memento.init(allocator, "memento.test", storage, &store);
     defer second.deinit();
 
     var profile = try first.getMemento(.profile, .machine);
@@ -145,7 +145,7 @@ test "Clear Memento" {
     var store = MementoStore.init(allocator);
     defer store.deinit();
 
-    var memento = try Memento.init(allocator, "memento.test", &storage, &store);
+    var memento = try Memento.init(allocator, "memento.test", storage, &store);
     defer memento.deinit();
 
     var profile = try memento.getMemento(.profile, .machine);
@@ -160,7 +160,7 @@ test "Clear Memento" {
     store.clear(.profile);
     store.clear(.workspace);
 
-    var reloaded = try Memento.init(allocator, "memento.test", &new_storage, &store);
+    var reloaded = try Memento.init(allocator, "memento.test", new_storage, &store);
     defer reloaded.deinit();
     try std.testing.expectEqual(@as(usize, 0), (try reloaded.getMemento(.profile, .machine)).count());
     try std.testing.expectEqual(@as(usize, 0), (try reloaded.getMemento(.workspace, .machine)).count());

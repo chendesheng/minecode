@@ -131,17 +131,17 @@ test "does not persist generated colors or affect another theme instance" {
     });
     defer theme.deinit();
 
-    try theme.toStorage(&storage);
+    try theme.toStorage(storage);
     const original_storage = try allocator.dupe(u8, storage.get(ColorThemeData.STORAGE_KEY, .profile, null) orelse return error.MissingStorage);
     defer allocator.free(original_storage);
 
-    const other_window = (try ColorThemeData.fromStorageData(allocator, &fixture.registry, &storage)).?;
+    const other_window = (try ColorThemeData.fromStorageData(allocator, &fixture.registry, storage)).?;
     defer other_window.deinit();
 
     try theme.setTransientColors(&.{.{ editor_background, "#28221e" }});
-    try theme.toStorage(&storage);
+    try theme.toStorage(storage);
 
-    const restored = (try ColorThemeData.fromStorageData(allocator, &fixture.registry, &storage)).?;
+    const restored = (try ColorThemeData.fromStorageData(allocator, &fixture.registry, storage)).?;
     defer restored.deinit();
 
     try expectHex(theme.getColor(editor_background, true), 0x28, 0x22, 0x1e);
