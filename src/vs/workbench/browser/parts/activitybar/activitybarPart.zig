@@ -34,6 +34,16 @@ pub const ActivityBarPart = struct {
     visible: bool = false,
     compact: bool = false,
     on_did_change: Emitter(void),
+    dom_root: ?*ui.Node = null,
+    dom_doc: ?*ui.Document = null,
+    dom_dirty: bool = true,
+    dom_active: usize = 0,
+    dom_focused: bool = false,
+    dom_palette: ?*const theme_colors_mod.ThemeColors = null,
+    dom_width: usize = 0,
+    dom_height: usize = 0,
+    dom_overflow: bool = false,
+    dom_visible: bool = false,
 
     /// Upstream `ACTIVITYBAR_WIDTH` is 48 px; the terminal rail is 3 cells.
     pub const default_width: usize = 3;
@@ -50,6 +60,11 @@ pub const ActivityBarPart = struct {
     }
 
     pub fn deinit(self: *ActivityBarPart) void {
+        if (self.dom_root) |root| {
+            if (self.dom_doc) |doc| doc.destroy(root);
+        }
+        self.dom_root = null;
+        self.dom_doc = null;
         self.base.deinit();
         self.on_did_change.deinit();
         self.activities.deinit();
@@ -98,9 +113,15 @@ pub const ActivityBarPart = struct {
         return std.math.maxInt(usize);
     }
 
+    /// Marks the retained DOM stale after a model/theme change.
+    pub fn markDirty(self: *ActivityBarPart) void {
+        self.dom_dirty = true;
+    }
+
     pub fn setVisible(self: *ActivityBarPart, visible: bool) !void {
         if (self.visible == visible) return;
         self.visible = visible;
+        self.dom_dirty = true;
         try self.base.setVisible(visible);
         try self.on_did_change.fire({});
     }
@@ -108,10 +129,12 @@ pub const ActivityBarPart = struct {
     pub fn setCompact(self: *ActivityBarPart, compact: bool) !void {
         if (self.compact == compact) return;
         self.compact = compact;
+        self.dom_dirty = true;
         try self.on_did_change.fire({});
     }
 
     pub fn addActivity(self: *ActivityBarPart, activity: Activity) !void {
+        self.dom_dirty = true;
         for (self.activities.items, 0..) |*existing, index| {
             if (std.mem.eql(u8, existing.id, activity.id)) {
                 existing.* = activity;
@@ -131,6 +154,7 @@ pub const ActivityBarPart = struct {
     }
 
     pub fn removeActivity(self: *ActivityBarPart, id: []const u8) !void {
+        self.dom_dirty = true;
         for (self.activities.items, 0..) |activity, index| {
             if (!std.mem.eql(u8, activity.id, id)) continue;
             _ = self.activities.orderedRemove(index);
@@ -182,6 +206,8 @@ pub const ActivityBarPart = struct {
     }
 
     pub fn setActive(self: *ActivityBarPart, id: []const u8) !bool {
+        self.dom_dirty = true;
+        self.dom_dirty = true;
         for (self.activities.items) |activity| {
             if (!std.mem.eql(u8, activity.id, id) or !activity.visible) continue;
             self.active_id = activity.id;
@@ -290,68 +316,167 @@ pub fn hitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) ?u
     return index;
 }
 
-pub fn render(
-    part: *const ActivityBarPart,
+pub fn renderDom(
+    part: *ActivityBarPart,
     service: ?*const ActivityService,
-    grid: *CellGrid,
+    doc: *ui.Document,
     rect: ui.Rect,
     active: usize,
     focused: bool,
     palette: ?*const theme_colors_mod.ThemeColors,
-) void {
-    if (!part.visible) return;
-    const x = ui.cell.snap(rect.x);
-    const y = ui.cell.snap(rect.y);
+) !void {
+    const container = part.base.parent orelse return;
     const width = ui.cell.snap(rect.w);
     const height = ui.cell.snap(rect.h);
-    if (width == 0 or height == 0) return;
-
-    var base = PaintStyle{
-        .fg = ui.cell.packColor(.{ .r = 130, .g = 130, .b = 135 }),
-        .bg = ui.cell.packColor(.{ .r = 30, .g = 30, .b = 33 }),
-    };
-    var active_style = PaintStyle{
-        .fg = ui.cell.packColor(.{ .r = 245, .g = 245, .b = 245 }),
-        .bg = ui.cell.packColor(.{ .r = 45, .g = 45, .b = 50 }),
-    };
-    var badge_foreground = ui.cell.packColor(.{ .r = 250, .g = 200, .b = 80 });
-    if (palette) |colors| {
-        base = .{
-            .fg = ui.cell.packColor(colors.color("activityBar.inactiveForeground", .{ 130, 130, 135 })),
-            .bg = ui.cell.packColor(colors.color("activityBar.background", .{ 30, 30, 33 })),
-        };
-        active_style = .{
-            .fg = ui.cell.packColor(colors.color("activityBar.foreground", .{ 245, 245, 245 })),
-            .bg = ui.cell.packColor(colors.color("activityBar.activeBackground", .{ 45, 45, 50 })),
-        };
-        badge_foreground = ui.cell.packColor(colors.color("activityBarBadge.foreground", .{ 250, 200, 80 }));
+    if (!part.visible or width == 0 or height == 0) {
+        if (part.dom_root) |root| {
+            if (part.dom_doc == doc and part.dom_visible) {
+                root.setStyle(.{ .display = .none });
+                part.dom_visible = false;
+            }
+        }
+        return;
     }
-    grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), base);
 
-    const capacity = visibleCapacity(rect);
+    if (part.dom_doc != doc) {
+        if (part.dom_root) |root| {
+            if (part.dom_doc) |old| old.destroy(root);
+        }
+        part.dom_root = null;
+        part.dom_doc = doc;
+        part.dom_dirty = true;
+    }
+    if (part.dom_root == null) {
+        const root = try doc.createElement(.div);
+        _ = try container.appendChild(root);
+        part.dom_root = root;
+        part.dom_dirty = true;
+    }
+    const root = part.dom_root.?;
+
+    const colors = activityColors(palette);
     const overflow = overflowVisible(part, rect);
+    if (part.dom_dirty or
+        active != part.dom_active or
+        focused != part.dom_focused or
+        palette != part.dom_palette or
+        width != part.dom_width or
+        height != part.dom_height or
+        overflow != part.dom_overflow)
+    {
+        root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(height) },
+            .background = colors.background,
+            .overflow = .hidden,
+            .display = .block,
+        });
+        doc.destroyChildren(root);
+        try buildActivityRows(part, service, doc, root, rect, active, focused, colors, overflow);
+        part.dom_dirty = false;
+        part.dom_active = active;
+        part.dom_focused = focused;
+        part.dom_palette = palette;
+        part.dom_width = width;
+        part.dom_height = height;
+        part.dom_overflow = overflow;
+        part.dom_visible = true;
+    } else if (!part.dom_visible) {
+        root.setStyle(.{ .display = .block });
+        part.dom_visible = true;
+    }
+}
+
+const ActivityColors = struct {
+    background: ui.Color,
+    foreground: ui.Color,
+    active_background: ui.Color,
+    active_foreground: ui.Color,
+    badge_foreground: ui.Color,
+};
+
+fn activityColors(palette: ?*const theme_colors_mod.ThemeColors) ActivityColors {
+    if (palette) |colors| {
+        return .{
+            .background = colors.color("activityBar.background", .{ 30, 30, 33 }),
+            .foreground = colors.color("activityBar.inactiveForeground", .{ 130, 130, 135 }),
+            .active_background = colors.color("activityBar.activeBackground", .{ 45, 45, 50 }),
+            .active_foreground = colors.color("activityBar.foreground", .{ 245, 245, 245 }),
+            .badge_foreground = colors.color("activityBarBadge.foreground", .{ 250, 200, 80 }),
+        };
+    }
+    return .{
+        .background = .{ .r = 30, .g = 30, .b = 33 },
+        .foreground = .{ .r = 130, .g = 130, .b = 135 },
+        .active_background = .{ .r = 45, .g = 45, .b = 50 },
+        .active_foreground = .{ .r = 245, .g = 245, .b = 245 },
+        .badge_foreground = .{ .r = 250, .g = 200, .b = 80 },
+    };
+}
+
+fn buildActivityRows(
+    part: *ActivityBarPart,
+    service: ?*const ActivityService,
+    doc: *ui.Document,
+    root: *ui.Node,
+    rect: ui.Rect,
+    active: usize,
+    focused: bool,
+    colors: ActivityColors,
+    overflow: bool,
+) !void {
+    const width = ui.cell.snap(rect.w);
+    const height = ui.cell.snap(rect.h);
+    const capacity = visibleCapacity(rect);
     const entry_capacity = if (overflow) capacity -| 1 else capacity;
     var visible_index: usize = 0;
+    var active_row: ?usize = null;
     for (part.activities.items) |activity| {
         if (!activity.visible) continue;
         if (visible_index >= entry_capacity) break;
-        const row = y + 1 + visible_index;
-        const paint = if (visible_index == active) active_style else base;
-        if (visible_index == active) {
-            grid.fillRect(@floatFromInt(x), @floatFromInt(row), @floatFromInt(width), 1, paint);
+        const row = 1 + visible_index;
+        const is_active = visible_index == active;
+        if (is_active) active_row = row;
+        if (is_active) {
+            const selection = try doc.createElement(.div);
+            selection.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(row) },
+                .width = .{ .cells = @floatFromInt(width) },
+                .height = .{ .cells = 1 },
+                .background = colors.active_background,
+            });
+            _ = try root.appendChild(selection);
         }
-        const glyph_width = ui.dom.defaultMeasureWidth(activity.glyph);
-        const col = x + (width -| glyph_width) / 2;
-        grid.putCodepoint(col, row, activity.glyph, glyph_width, paint);
+        const foreground = if (is_active) colors.active_foreground else colors.foreground;
+        const background = if (is_active) colors.active_background else colors.background;
+        try appendGlyph(
+            doc,
+            root,
+            (width -| ui.dom.defaultMeasureWidth(activity.glyph)) / 2,
+            row,
+            activity.glyph,
+            foreground,
+            background,
+            false,
+        );
         if (service) |activity_service| {
             if (activity_service.getContainerBadgeDescription(activity.id)) |description| {
                 if (description.len > 0 and width > 0) {
-                    const badge_col = x + width - 1;
-                    grid.putCodepoint(badge_col, row, badgeGlyph(description), 1, .{
-                        .fg = badge_foreground,
-                        .bg = paint.bg,
-                        .attrs = ui.cell.Attr.bold,
-                    });
+                    try appendGlyph(
+                        doc,
+                        root,
+                        width - 1,
+                        row,
+                        badgeGlyph(description),
+                        colors.badge_foreground,
+                        background,
+                        true,
+                    );
                 }
             }
         }
@@ -359,14 +484,52 @@ pub fn render(
     }
 
     if (overflow and capacity > 0) {
-        const row = y + height - 1;
-        grid.fillRect(@floatFromInt(x), @floatFromInt(row), @floatFromInt(width), 1, base);
-        const col = x + (width -| 1) / 2;
-        grid.putCodepoint(col, row, 0x2026, 1, base);
+        const row = height - 1;
+        try appendGlyph(
+            doc,
+            root,
+            (width -| 1) / 2,
+            row,
+            0x2026,
+            colors.foreground,
+            colors.background,
+            false,
+        );
     }
     if (focused and visible_index > 0 and active < visible_index) {
-        grid.putCodepoint(x, y + 1 + active, '▎', 1, active_style);
+        if (active_row) |row| {
+            try appendGlyph(doc, root, 0, row, 0x258E, colors.active_foreground, colors.active_background, false);
+        }
     }
+}
+
+fn appendGlyph(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    left: usize,
+    top: usize,
+    codepoint: u21,
+    foreground: ui.Color,
+    background: ui.Color,
+    bold: bool,
+) !void {
+    var buffer: [4]u8 = undefined;
+    const length = std.unicode.utf8Encode(codepoint, &buffer) catch return;
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .height = .{ .cells = 1 },
+        .width = .{ .cells = 1 },
+        .white_space = .nowrap,
+        .background = background,
+        .pointer = .pointer,
+    });
+    const text = try doc.createText(buffer[0..length]);
+    text.setStyle(.{ .color = foreground, .bold = bold });
+    _ = try span.appendChild(text);
+    _ = try parent.appendChild(span);
 }
 
 /// Single terminal cell standing in for the activity badge, shared with the
@@ -396,17 +559,29 @@ test "activityBar: hit testing and cycling use the ported model" {
 
 test "activityBar: draws the active entry from the model" {
     const allocator = std.testing.allocator;
-    var grid = try CellGrid.init(allocator, 3, 4);
-    defer grid.deinit();
+    var surface = try ui.Surface.init(allocator, .{ .cols = 3, .rows = 4 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 3 },
+        .height = .{ .cells = 4 },
+    });
+    doc.setRoot(root);
 
     var part = ActivityBarPart.init(allocator);
     defer part.deinit();
     for (default_activities) |activity| try part.addActivity(activity);
     try part.setVisible(true);
+    part.base.parent = root;
 
-    render(&part, null, &grid, .{ .x = 0, .y = 0, .w = 3, .h = 4 }, 1, true, null);
-    try std.testing.expectEqual(@as(u32, default_activities[1].glyph), grid.cluster[grid.index(1, 2)]);
-    try std.testing.expectEqual(@as(u32, '▎'), grid.cluster[grid.index(0, 2)]);
+    try renderDom(&part, null, doc, .{ .x = 0, .y = 0, .w = 3, .h = 4 }, 1, true, null);
+    try surface.paintFrame();
+    try std.testing.expectEqual(@as(u32, default_activities[1].glyph), surface.grid().cluster[surface.grid().index(1, 2)]);
+    try std.testing.expectEqual(@as(u32, '▎'), surface.grid().cluster[surface.grid().index(0, 2)]);
 
     var service = ActivityService.init(allocator);
     defer service.deinit();
@@ -414,13 +589,14 @@ test "activityBar: draws the active entry from the model" {
         .id = "search.results",
         .badge = .{ .description = "572" },
     });
-    render(&part, &service, &grid, .{ .x = 0, .y = 0, .w = 3, .h = 4 }, 1, true, null);
-    try std.testing.expectEqual(@as(u32, '•'), grid.cluster[grid.index(2, 2)]);
+    part.markDirty();
+    try renderDom(&part, &service, doc, .{ .x = 0, .y = 0, .w = 3, .h = 4 }, 1, true, null);
+    try surface.paintFrame();
+    try std.testing.expectEqual(@as(u32, '•'), surface.grid().cluster[surface.grid().index(2, 2)]);
 }
 
 test "activityBar: overflow row lists hidden entries" {
     var part = ActivityBarPart.init(std.testing.allocator);
-    defer part.deinit();
     var index: usize = 0;
     const ids = [_][]const u8{ "a", "b", "c", "d", "e", "f" };
     while (index < 6) : (index += 1) {
@@ -431,13 +607,26 @@ test "activityBar: overflow row lists hidden entries" {
     try std.testing.expect(overflowVisible(&part, rect));
     try std.testing.expectEqual(@as(usize, 3), visibleCapacity(rect));
 
-    var grid = try CellGrid.init(std.testing.allocator, 3, 4);
-    defer grid.deinit();
-    render(&part, null, &grid, rect, 0, false, null);
-    try std.testing.expectEqual(@as(u32, 0x2026), grid.cluster[grid.index(1, 3)]);
+    var surface = try ui.Surface.init(std.testing.allocator, .{ .cols = 3, .rows = 4 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 3 },
+        .height = .{ .cells = 4 },
+    });
+    doc.setRoot(root);
+    part.base.parent = root;
+    try renderDom(&part, null, doc, rect, 0, false, null);
+    try surface.paintFrame();
+    try std.testing.expectEqual(@as(u32, 0x2026), surface.grid().cluster[surface.grid().index(1, 3)]);
     try std.testing.expect(overflowHitAt(&part, 1, 3, rect));
     try std.testing.expectEqual(@as(?usize, null), hitAt(&part, 1, 3, rect));
     try std.testing.expectEqual(@as(?usize, 1), hitAt(&part, 1, 2, rect));
+    part.deinit();
 }
 
 // The upstream activity-bar contribution registers the same

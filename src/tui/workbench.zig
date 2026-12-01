@@ -335,7 +335,15 @@ fn paintActivityBar(self: *Workbench) void {
     // side bar is hidden (default location) and moves into the side bar
     // title area for the top/bottom locations.
     if (self.geometry().workbenchGridLayout().activity_bar.w > 0) {
-        activity_bar_mod.render(&self.activity_bar_part, &self.activity_service, &self.frame.next, self.geometry().workbenchGridLayout().activity_bar, self.activeActivity(), self.focus == .sidebar, self.theme_palette);
+        activity_bar_mod.renderDom(
+            &self.activity_bar_part,
+            &self.activity_service,
+            self.editor_surface.document(),
+            self.geometry().workbenchGridLayout().activity_bar,
+            self.activeActivity(),
+            self.focus == .sidebar,
+            self.theme_palette,
+        ) catch |err| std.log.scoped(.workbench).err("activity bar render failed: {s}", .{@errorName(err)});
     }
 }
 

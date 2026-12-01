@@ -1078,10 +1078,10 @@ TUI resolution: nodes built on the `ui` tree express their shape in `Style`
 (editor content `.text`, input boxes `.text`, links/buttons/list rows/status
 entries `.pointer`, sashes `.ew_resize`/`.ns_resize`, editor drags
 `.grabbing`, `.copy` or `.no_drop`).
-Direct-painted chrome (activity bar, tab strip, panel tabs, status bar, sidebar
-title, sashes, dialog buttons, quick-pick rows, terminal tabs) has no style
-tree; the workbench maps its existing hit-test results to the same shapes in
-its mouse handlers. The sash cursors come from the hand-ported `sash_css.zig`
+Direct-painted chrome (tab strip, panel tabs, status bar rows, sashes,
+quick-pick rows, terminal tabs) has no style tree; the workbench maps its
+existing hit-test results to the same shapes in its mouse handlers. The
+activity bar and dialogs are DOM nodes and declare their own pointers. The sash cursors come from the hand-ported `sash_css.zig`
 sheet, which also styles the find widget's resize node. For sidebar and editor
 sashes the workbench paints the `sash.hoverBorder` color on the divider when
 hovered or grabbed. `app.zig` resets the shape to `default` before routing each
@@ -1816,7 +1816,11 @@ Library constraints:
   (`src/vs/workbench/browser/parts/activitybar/activitybarPart.zig`), the
   activity service model
   (`src/vs/workbench/services/activity/browser/activityService.zig`) and the
-  terminal view (`src/vs/workbench/browser/parts/activitybar/activitybarPart.zig`). The Search activity shows a badge
+  retained `ui` view (`src/vs/workbench/browser/parts/activitybar/activitybarPart.zig`).
+  The rail builds one row node per visible activity under its part container
+  and rebuilds only when the model, theme, focus or size changes; badge
+  changes arrive through the activity service's `onDidChangeActivity` event,
+  not a render-time scan. The Search activity shows a badge
   dot while matches are present (the exact count is in the panel); the service
   also supports view and global badges. It switches fixed Explorer, Search,
   Source Control and Extensions containers. There is no Settings container:

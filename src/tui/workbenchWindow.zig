@@ -512,6 +512,7 @@ pub const TerminalWorkbench = struct {
     focus: Focus = .editor,
     focus_subscriptions: [5]?@import("../vs/base/common/event.zig").SignalSubscription = .{ null, null, null, null, null },
     terminal_focus_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
+    activity_bar_subscription: ?@import("../vs/base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
     terminal_service: ?*TerminalService = null,
     terminal_input: terminal_input_mod.Encoder = .{},
@@ -1321,6 +1322,7 @@ pub const TerminalWorkbench = struct {
         self.focus_subscriptions[2] = try self.quick_input_api.on_show.listenSignal(self, updatePartFocus);
         self.focus_subscriptions[3] = try self.quick_input_api.on_hide.listenSignal(self, updatePartFocus);
         self.focus_subscriptions[4] = try self.activity_bar_part.on_did_change.listenSignal(self, updatePartFocus);
+        self.activity_bar_subscription = try self.activity_service.on_did_change_activity.listenSignal(self, updateActivityBar);
         _ = try self.layout.on_did_change.listen(self, onGridChanged);
         self.menu_service.useContextService(self.context_keys.?);
         try self.part.attachTitleMenus(.{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext(), .context = self, .request_frame = requestWorkbenchFrame });
@@ -1978,6 +1980,8 @@ pub const TerminalWorkbench = struct {
         for (self.focus_subscriptions) |subscription| if (subscription) |value| value.dispose();
         if (self.terminal_focus_subscription) |subscription| subscription.dispose();
         self.terminal_tabbed_view.on_list_focus = null;
+        if (self.activity_bar_subscription) |subscription| subscription.dispose();
+        self.activity_bar_subscription = null;
         self.core.cancelRestoreTimer();
         // Title menus subscribe to the shared registry and scoped contexts.
         // Detach them before those services are disposed, not with the later
@@ -4841,7 +4845,13 @@ pub const TerminalWorkbench = struct {
         self.updatePartFocus() catch {};
     }
 
+    fn updateActivityBar(self: *TerminalWorkbench) !void {
+        self.activity_bar_part.markDirty();
+        self.requestFrame();
+    }
+
     fn updatePartFocus(self: *TerminalWorkbench) !void {
+        self.activity_bar_part.markDirty();
         const blocked = self.isDialogOpen() or self.quick_access.isOpen();
         self.part.setEditorFocus(!blocked and self.focus == .editor);
         self.panel_part.setFocused(!blocked and self.focus == .panel);
