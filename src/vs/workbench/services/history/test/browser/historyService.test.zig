@@ -59,6 +59,8 @@ test "historyService: group and editor scoped stacks are independent" {
     var service = history.HistoryService.init(std.testing.allocator);
     defer service.deinit();
 
+    // The configured scope decides which stack records and navigates.
+    service.setNavigationScope(.EDITOR_GROUP);
     try service.recordNavigation(1, "/a", try selection(std.testing.allocator, 1), 1, .USER);
     try service.recordNavigation(1, "/a2", try selection(std.testing.allocator, 2), 1, .USER);
     try service.recordNavigation(2, "/b", try selection(std.testing.allocator, 3), 1, .USER);
@@ -66,8 +68,43 @@ test "historyService: group and editor scoped stacks are independent" {
 
     const group_back = service.goBack(.EDITOR_GROUP, .NONE, 1, "/a2").?;
     try std.testing.expectEqualStrings("/a", group_back.path);
+
+    service.setNavigationScope(.EDITOR);
+    try service.recordNavigation(2, "/b", try selection(std.testing.allocator, 3), 1, .USER);
+    try service.recordNavigation(2, "/b", try selection(std.testing.allocator, 4), 1, .USER);
     const editor_back = service.goBack(.EDITOR, .NONE, 2, "/b").?;
     try std.testing.expectEqualStrings("/b", editor_back.path);
+}
+
+test "historyService: changing the navigation scope starts fresh stacks" {
+    var service = history.HistoryService.init(std.testing.allocator);
+    defer service.deinit();
+
+    try service.recordNavigation(1, "/a", try selection(std.testing.allocator, 1), 1, .USER);
+    try service.recordNavigation(1, "/b", try selection(std.testing.allocator, 2), 1, .USER);
+    try std.testing.expect(service.goBack(.DEFAULT, .NONE, 1, "/b") != null);
+
+    service.setNavigationScope(.EDITOR_GROUP);
+    try std.testing.expect(service.goBack(.DEFAULT, .NONE, 1, "/b") == null);
+    try std.testing.expect(service.goBack(.EDITOR_GROUP, .NONE, 1, "/b") == null);
+
+    service.setNavigationScope(.DEFAULT);
+    try std.testing.expect(service.goBack(.DEFAULT, .NONE, 1, "/b") == null);
+}
+
+test "historyService: editor scoped stacks are per editor" {
+    var service = history.HistoryService.init(std.testing.allocator);
+    defer service.deinit();
+    service.setNavigationScope(.EDITOR);
+
+    try service.recordNavigation(1, "/a", try selection(std.testing.allocator, 1), 1, .USER);
+    try service.recordNavigation(1, "/a", try selection(std.testing.allocator, 2), 1, .USER);
+    try service.recordNavigation(1, "/b", try selection(std.testing.allocator, 3), 1, .USER);
+
+    const back = service.goBack(.EDITOR, .NONE, 1, "/a").?;
+    try std.testing.expectEqualStrings("/a", back.path);
+    // The /b stack only has its initial entry.
+    try std.testing.expect(service.goBack(.EDITOR, .NONE, 1, "/b") == null);
 }
 
 test "loadHistory keeps opened editors first and appends stored files in saved MRU order" {

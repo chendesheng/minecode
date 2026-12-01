@@ -1789,7 +1789,9 @@ in [terminal-ui.md](terminal-ui.md).
   entries, saved on will-save-state), so opening another folder never lists the
   previous folder's files. Resources matching `files.exclude`/`search.exclude`
   stay out of the list, and deleted files/folders are pruned when the file
-  watcher reports them. The command selector
+  watcher reports them. `workbench.editor.navigationScope` chooses the
+  default, per-group or per-editor navigation stacks, and changing it starts
+  fresh stacks, as upstream does. The command selector
   opens with the upstream `F1` binding. The terminal also supports `Alt-P`
   because a plain terminal reports `Ctrl-Shift-P` as `Ctrl-P`.
   Ctrl-N/Ctrl-P select the next/previous item (the terminal form of the macOS

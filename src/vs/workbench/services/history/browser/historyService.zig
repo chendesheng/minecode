@@ -146,6 +146,8 @@ pub const HistoryService = struct {
     paths: std.array_list.Managed([]u8),
     max: usize = max_history_items,
     storage: ?storage_mod.IStorageService = null,
+    /// Upstream `workbench.editor.navigationScope`.
+    navigation_scope: GoScope = .DEFAULT,
     exclude_provider: ?ExcludeProvider = null,
     exclude_matcher: ?glob.ParsedExcludeExpression = null,
     history_loaded: bool = false,
@@ -302,7 +304,7 @@ pub const HistoryService = struct {
         // The active location is the destination of a forward navigation and
         // must be in the stack before stepping back.
         self.recordActiveNavigation(.NAVIGATION);
-        const entry = self.goBack(.DEFAULT, .NONE, group_id, tab.editor.path) orelse return false;
+        const entry = self.goBack(self.navigation_scope, .NONE, group_id, tab.editor.path) orelse return false;
         self.restoreNavigation(entry);
         return true;
     }
@@ -310,7 +312,7 @@ pub const HistoryService = struct {
     pub fn goForwardInHistory(self: *HistoryService) bool {
         const tab = self.activeTab() orelse return false;
         const group_id = self.editor_host.?.part.service.activeGroup().id;
-        const entry = self.goForward(.DEFAULT, .NONE, group_id, tab.editor.path) orelse return false;
+        const entry = self.goForward(self.navigation_scope, .NONE, group_id, tab.editor.path) orelse return false;
         self.restoreNavigation(entry);
         return true;
     }
@@ -623,6 +625,36 @@ pub const HistoryService = struct {
         return self.paths.items;
     }
 
+    /// Upstream `getStack`: the configured navigation scope selects the stack
+    /// used by every navigation operation.
+    pub fn setNavigationScope(self: *HistoryService, scope: GoScope) void {
+        if (self.navigation_scope == scope) return;
+        self.navigation_scope = scope;
+        self.clearNavigationStacks();
+    }
+
+    fn clearNavigationStacks(self: *HistoryService) void {
+        self.default_stacks.clear();
+        var group_values = self.group_stacks.valueIterator();
+        while (group_values.next()) |stacks| {
+            stacks.*.deinit();
+            self.allocator.destroy(stacks.*);
+        }
+        self.group_stacks.clearRetainingCapacity();
+        var editor_keys = self.editor_stacks.keyIterator();
+        while (editor_keys.next()) |key| self.allocator.free(key.*);
+        var editor_values = self.editor_stacks.valueIterator();
+        while (editor_values.next()) |stacks| {
+            stacks.*.deinit();
+            self.allocator.destroy(stacks.*);
+        }
+        self.editor_stacks.clearRetainingCapacity();
+    }
+
+    fn currentStacks(self: *HistoryService, group_id: editor_common.GroupIdentifier, path: []const u8) !*EditorNavigationStacks {
+        return self.stacksForScope(self.navigation_scope, group_id, path);
+    }
+
     fn stacksForScope(self: *HistoryService, scope: GoScope, group_id: editor_common.GroupIdentifier, path: []const u8) !*EditorNavigationStacks {
         switch (scope) {
             .DEFAULT => return &self.default_stacks,
@@ -662,12 +694,9 @@ pub const HistoryService = struct {
         const owned_path = try self.allocator.dupe(u8, path);
         errdefer self.allocator.free(owned_path);
         entry.* = .{ .group_id = group_id, .path = owned_path, .selection = selection, .top_view_line = top_view_line };
-        const group_stacks = try self.stacksForScope(.EDITOR_GROUP, group_id, path);
-        const editor_stacks = try self.stacksForScope(.EDITOR, group_id, path);
+        const stacks = try self.currentStacks(group_id, path);
         try self.entries.append(entry);
-        self.default_stacks.record(entry, reason);
-        group_stacks.record(entry, reason);
-        editor_stacks.record(entry, reason);
+        stacks.record(entry, reason);
     }
 
     pub fn goBack(self: *HistoryService, scope: GoScope, filter: GoFilter, group_id: editor_common.GroupIdentifier, path: []const u8) ?*EditorNavigationStackEntry {

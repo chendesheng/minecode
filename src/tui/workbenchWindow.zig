@@ -74,6 +74,7 @@ const statusbar_types = @import("../vs/workbench/services/statusbar/browser/stat
 const ActivityService = @import("../vs/workbench/services/activity/browser/activityService.zig").ActivityService;
 const history_mod = @import("../vs/workbench/services/history/browser/historyService.zig");
 const HistoryService = history_mod.HistoryService;
+const history_common = @import("../vs/workbench/services/history/common/history.zig");
 const commands_mod = @import("../vs/workbench/browser/commands.zig");
 const CommandRegistry = commands_mod.CommandRegistry;
 const SimpleBrowserManager = @import("../extensions/simple-browser/src/simpleBrowserManager.zig").SimpleBrowserManager;
@@ -2342,7 +2343,10 @@ pub const TerminalWorkbench = struct {
             },
         );
         self.configuration.?.attachWindow(&self.window_events);
-        if (self.history_initialized) self.history.refreshExcludes();
+        if (self.history_initialized) {
+            self.history.setNavigationScope(historyNavigationScope(self.configuration.?));
+            self.history.refreshExcludes();
+        }
         try self.configuration_binding.bind(self.configuration);
         const themes = try self.ensureThemeService();
         try themes.setConfiguration(self.configuration.?);
@@ -2391,6 +2395,9 @@ pub const TerminalWorkbench = struct {
             config.affectsConfiguration(change, "search.exclude"))
         {
             self.history.refreshExcludes();
+        }
+        if (config.affectsConfiguration(change, "workbench.editor.navigationScope")) {
+            self.history.setNavigationScope(historyNavigationScope(self.configuration.?));
         }
         if (config.affectsConfiguration(change, "json") or
             config.affectsConfiguration(change, "http") or
@@ -5194,6 +5201,17 @@ fn accessibilityKeybindingLabel(context: *anyopaque, arena: Allocator, id: []con
 fn accessibilityVisibilityChanged(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.updateContextKeys();
+}
+
+fn historyNavigationScope(configuration: *configuration_mod.ConfigurationService) history_common.GoScope {
+    const value = configuration.getValue("workbench.editor.navigationScope", .{}) orelse return .DEFAULT;
+    const raw = switch (value.*) {
+        .string => |text| text,
+        else => return .DEFAULT,
+    };
+    if (std.mem.eql(u8, raw, "editorGroup")) return .EDITOR_GROUP;
+    if (std.mem.eql(u8, raw, "editor")) return .EDITOR;
+    return .DEFAULT;
 }
 
 fn historyGetExcludes(context: *anyopaque, allocator: Allocator) anyerror![]glob.ExcludeEntry {

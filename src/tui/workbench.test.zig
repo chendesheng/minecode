@@ -15061,3 +15061,28 @@ test "Workbench: ExtensionHostRuntime.startAsync fails fast when extensionHost.m
     try std.testing.expect(host == null);
     try std.testing.expect(runtime.pending_start == null);
 }
+
+test "Workbench: workbench.editor.navigationScope selects the history stack" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const GoScope = @import("../vs/workbench/services/history/common/history.zig").GoScope;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings);
+    const wb_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    const wb = wb_window.workbench;
+    defer wb_window.deinit();
+    try wb.setUserSettingsPaths(&.{settings});
+    wb.ensureConfigurationReady();
+
+    try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "editorGroup" });
+    try wb.configuration.?.reload();
+    try std.testing.expectEqual(GoScope.EDITOR_GROUP, wb.history.navigation_scope);
+    try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "editor" });
+    try wb.configuration.?.reload();
+    try std.testing.expectEqual(GoScope.EDITOR, wb.history.navigation_scope);
+    try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "default" });
+    try wb.configuration.?.reload();
+    try std.testing.expectEqual(GoScope.DEFAULT, wb.history.navigation_scope);
+}
