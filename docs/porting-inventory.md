@@ -1419,3 +1419,15 @@ configuration, quick input, notification, status and terminal service inputs.
 `extensionHostServices.zig` is the transitional Zig composition adapter for
 window actions still owned by the terminal shell; neither runtime adapter
 imports the Workbench shell.
+
+
+## CLI port status (vscode-cli-port worktree)
+
+The desktop CLI entry path is ported: `minimist` 1.2.8 as a standalone package,
+the upstream option table and `parseArgs` normalization, help/version
+formatting, `argvHelper` validation, headless extension management dispatch,
+`--goto`, `--diff` and `--merge`. The merge editor model and both upstream model
+suites are ported; its browser view/commands/serializer remain terminal gaps
+described in `docs/design.md`. The `src/tui/app.zig` handwritten argument loop
+was removed. Extension management uses the default profile and the existing
+scanner/installer/Open VSX owners.

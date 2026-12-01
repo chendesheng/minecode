@@ -39,6 +39,11 @@
         .ui = .{
             .path = "ui",
         },
+        // Standalone port of the minimist 1.2.8 release locked by VS Code's
+        // pnpm-lock.yaml and used by its argv parser.
+        .minimist = .{
+            .path = "minimist",
+        },
         // In-progress faithful port of microsoft/vscode-textmate.
         .vscode_textmate = .{
             .path = "textmate",

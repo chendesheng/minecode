@@ -111,3 +111,13 @@ provides them.
 Release archives that include `lib/minecode/node_modules` also include the npm
 packages required by the pinned Node extension host. Their license files are
 preserved in the installed packages under `node_modules`.
+
+## minimist
+
+- Project: <https://github.com/minimistjs/minimist>
+- License: MIT (see `minimist/test/reference/LICENSE`; the vendored reference
+  release is `minimist/test/reference/minimist.js`)
+- Use: standalone Zig port in `minimist/` of the `minimist` 1.2.8 release
+  pinned by VS Code's `vscode/pnpm-lock.yaml` and imported by
+  `src/vs/platform/environment/node/argv.ts`. The port and its tests mirror the
+  upstream library and reuse the upstream MIT-licensed test vectors.

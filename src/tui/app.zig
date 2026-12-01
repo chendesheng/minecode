@@ -38,6 +38,13 @@ const Selection = @import("../vs/editor/common/core/selection.zig").Selection;
 const time_compat = @import("../vs/base/common/timeCompat.zig");
 const logger = @import("../vs/platform/log/common/fileLog.zig");
 const log_module = @import("../vs/platform/log/common/log.zig");
+const cli_mod = @import("../vs/code/node/cli.zig");
+const env_argv = @import("../vs/platform/environment/node/argv.zig");
+const env_argv_helper = @import("../vs/platform/environment/node/argvHelper.zig");
+const product = @import("../vs/platform/product/common/product.zig");
+const extpath = @import("../vs/base/common/extpath.zig");
+const MergeEditorSession = @import("../vs/workbench/contrib/mergeEditor/browser/mergeEditorSession.zig").MergeEditorSession;
+const merge_model = @import("../vs/workbench/contrib/mergeEditor/browser/model/modifiedBaseRange.zig");
 const languages = @import("../vs/editor/common/languages.zig");
 const hoverTypes = @import("../vs/editor/contrib/hover/browser/hoverTypes.zig");
 const ContentHoverController = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
@@ -149,101 +156,30 @@ fn infoLog(log_service: ?log_module.ILogger, comptime fmt: []const u8, args: any
     logger_value.info(text, &.{}) catch {};
 }
 
-const Args = struct {
-    preview: bool = false,
-    session: ?[]const u8 = null,
-    extensions_dir: ?[]const u8 = null,
-    user_data_dir: ?[]const u8 = null,
-    logs_path: ?[]const u8 = null,
-    enabled_proposed_api: std.ArrayList([]const u8) = .empty,
-    enable_all_proposed_api: bool = false,
-};
-
-/// Parses upstream VS Code's path switches (`--user-data-dir`,
-/// `--extensions-dir`, `--logsPath`), `--preview`, `--session <file>` and the
-/// remaining paths. `--preview` is only valid with exactly one path;
-/// `--session` restores the saved group when the file exists and otherwise
-/// opens the given paths.
-/// Returns the value of `--name=value`, the form upstream's argv parser also
-/// accepts for string options.
-fn inlineOption(arg: []const u8, name: []const u8) ?[]const u8 {
-    if (arg.len <= name.len or !std.mem.startsWith(u8, arg, name) or arg[name.len] != '=') return null;
-    return arg[name.len + 1 ..];
-}
-
-fn parseArgs(allocator: std.mem.Allocator, args: std.process.Args, paths: *ArrayList([]const u8)) !Args {
-    var it = try std.process.Args.Iterator.initAllocator(args, allocator);
-    defer it.deinit();
-    _ = it.next(); // executable name
-
-    var parsed: Args = .{};
-    errdefer if (parsed.session) |session_path| allocator.free(session_path);
-    errdefer if (parsed.extensions_dir) |path| allocator.free(path);
-    errdefer if (parsed.user_data_dir) |path| allocator.free(path);
-    errdefer if (parsed.logs_path) |path| allocator.free(path);
-    errdefer {
-        for (parsed.enabled_proposed_api.items) |id| allocator.free(id);
-        parsed.enabled_proposed_api.deinit(allocator);
-    }
-    var pending: ?[]const u8 = null;
-    while (pending orelse it.next()) |arg| {
-        pending = null;
-        if (std.mem.eql(u8, arg, "--preview")) {
-            parsed.preview = true;
-        } else if (std.mem.eql(u8, arg, "--session")) {
-            const value = it.next() orelse return error.MissingSessionPath;
-            if (parsed.session) |old| allocator.free(old);
-            parsed.session = try allocator.dupe(u8, value);
-        } else if (inlineOption(arg, "--extensions-dir") orelse (if (std.mem.eql(u8, arg, "--extensions-dir")) it.next() orelse return error.MissingExtensionsDir else null)) |value| {
-            if (parsed.extensions_dir) |old| allocator.free(old);
-            parsed.extensions_dir = try allocator.dupe(u8, value);
-        } else if (inlineOption(arg, "--user-data-dir") orelse (if (std.mem.eql(u8, arg, "--user-data-dir")) it.next() orelse return error.MissingUserDataDir else null)) |value| {
-            if (parsed.user_data_dir) |old| allocator.free(old);
-            parsed.user_data_dir = try allocator.dupe(u8, value);
-        } else if (inlineOption(arg, "--enable-proposed-api")) |id| {
-            if (id.len == 0) {
-                parsed.enable_all_proposed_api = true;
-            } else {
-                const owned = try allocator.dupe(u8, id);
-                errdefer allocator.free(owned);
-                try parsed.enabled_proposed_api.append(allocator, owned);
-            }
-        } else if (std.mem.eql(u8, arg, "--enable-proposed-api")) {
-            if (it.next()) |id| {
-                if (std.mem.startsWith(u8, id, "--")) {
-                    parsed.enable_all_proposed_api = true;
-                    pending = id;
-                } else {
-                    const owned = try allocator.dupe(u8, id);
-                    errdefer allocator.free(owned);
-                    try parsed.enabled_proposed_api.append(allocator, owned);
-                }
-            } else parsed.enable_all_proposed_api = true;
-        } else if (inlineOption(arg, "--logsPath") orelse (if (std.mem.eql(u8, arg, "--logsPath")) it.next() orelse return error.MissingLogsPath else null)) |value| {
-            if (parsed.logs_path) |old| allocator.free(old);
-            parsed.logs_path = try allocator.dupe(u8, value);
-        } else {
-            const copy = try allocator.dupe(u8, arg);
-            errdefer allocator.free(copy);
-            try paths.append(copy);
-        }
-    }
-
-    if (parsed.preview and parsed.session != null) return error.PreviewWithSession;
-    if (parsed.preview and paths.items.len != 1) return error.InvalidPreviewPaths;
-    return parsed;
-}
-
 /// A terminal launch always has a working directory, so a command line with no
 /// paths opens it as the workspace folder. Upstream `code` shows an empty
 /// window instead; `--preview` already requires a file, and `--session`
 /// restores its own editor group and keeps the empty-workspace fallback for a
 /// session file that does not exist yet.
-fn appendDefaultPath(allocator: std.mem.Allocator, paths: *ArrayList([]const u8), session_path: ?[]const u8) !void {
+fn appendDefaultPath(paths: *ArrayList([]const u8), session_path: ?[]const u8) !void {
     if (paths.items.len != 0 or session_path != null) return;
-    const default_path = try allocator.dupe(u8, ".");
-    errdefer allocator.free(default_path);
-    try paths.append(default_path);
+    try paths.append(".");
+}
+
+/// `--goto` operands are already syntax-checked by argvHelper; this applies
+/// the upstream `parseLineAndColumnAware` split and carries the selection into
+/// the editor-open request so the first display reveals the caret.
+fn openGotoPath(allocator: std.mem.Allocator, workbench: *Workbench, path: []const u8) !void {
+    var parsed = try extpath.parseLineAndColumnAware(allocator, path);
+    defer parsed.deinit(allocator);
+    if (parsed.path.len == 0) return error.InvalidGotoArgument;
+    var options: Workbench.OpenOptions = .{};
+    if (parsed.line) |line| {
+        const line_number = @max(line, 1);
+        const column = @max(parsed.column orelse 1, 1);
+        options.selection_model = Range.init(line_number, column, line_number, column);
+    }
+    try workbench.openPathWithOptions(parsed.path, options);
 }
 
 /// Splits the command-line paths into workspace folders (existing directories)
@@ -302,23 +238,20 @@ test "app: Ghostty and Rex environments enable Unicode placeholders" {
 
 test "app: a path-less command line opens the current directory" {
     var paths = ArrayList([]const u8).init(std.testing.allocator);
-    defer {
-        for (paths.items) |path| std.testing.allocator.free(path);
-        paths.deinit();
-    }
+    defer paths.deinit();
 
-    try appendDefaultPath(std.testing.allocator, &paths, null);
+    try appendDefaultPath(&paths, null);
     try std.testing.expectEqual(@as(usize, 1), paths.items.len);
     try std.testing.expectEqualStrings(".", paths.items[0]);
 
     // An explicit path is never replaced.
-    try appendDefaultPath(std.testing.allocator, &paths, null);
+    try appendDefaultPath(&paths, null);
     try std.testing.expectEqual(@as(usize, 1), paths.items.len);
 
     // `--session` supplies its own editor group even without a path.
     var session_paths = ArrayList([]const u8).init(std.testing.allocator);
     defer session_paths.deinit();
-    try appendDefaultPath(std.testing.allocator, &session_paths, "session.json");
+    try appendDefaultPath(&session_paths, "session.json");
     try std.testing.expectEqual(@as(usize, 0), session_paths.items.len);
 }
 
@@ -330,11 +263,8 @@ test "app: a path-less command line resolves the current directory as a folder" 
     try std.testing.expect(cwd_len != 0);
 
     var paths = ArrayList([]const u8).init(std.testing.allocator);
-    defer {
-        for (paths.items) |path| std.testing.allocator.free(path);
-        paths.deinit();
-    }
-    try appendDefaultPath(std.testing.allocator, &paths, null);
+    defer paths.deinit();
+    try appendDefaultPath(&paths, null);
 
     var folders = ArrayList([]u8).init(std.testing.allocator);
     defer {
@@ -377,7 +307,7 @@ var app_debug_allocator: std.heap.DebugAllocator(.{
     .stack_trace_frames = if (@hasDecl(app_build_options, "allocator_stack_traces") and app_build_options.allocator_stack_traces) 16 else 0,
 }) = .{};
 
-pub fn main(init: std.process.Init) !void {
+pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const allocator = if (comptime builtin.mode == .debug) app_debug_allocator.allocator() else init.gpa;
     defer if (comptime builtin.mode == .debug) {
@@ -387,38 +317,63 @@ pub fn main(init: std.process.Init) !void {
     };
     const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
 
-    var paths = ArrayList([]const u8).init(allocator);
-    defer {
-        for (paths.items) |path| allocator.free(path);
-        paths.deinit();
-    }
+    // Raw arguments without the executable name. `initAllocator` owns the
+    // copies, so they stay valid until `argument_iterator` is deinitialized at
+    // the end of the launch.
+    var argument_iterator = try std.process.Args.Iterator.initAllocator(init.minimal.args, allocator);
+    defer argument_iterator.deinit();
+    _ = argument_iterator.next();
+    var raw_args = ArrayList([]const u8).init(allocator);
+    defer raw_args.deinit();
+    while (argument_iterator.next()) |arg| try raw_args.append(arg);
 
-    const args = parseArgs(allocator, init.minimal.args, &paths) catch {
-        std.debug.print(
-            "usage: zig <folder> [<file>...]\n       zig <file>...\n       zig --session <file> [<folder>] [<file>...]\n       zig --preview <file>\n       zig [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <dir>] [--enable-proposed-api <id>] [<folder>|<file>...]\n",
-            .{},
-        );
-        return;
+    // Standard streams remain available until the TUI takes over the
+    // alternate screen. `--help`, `--version` and headless extension commands
+    // write here; the interactive launch does not use these writers.
+    var stdout_buffer: [8192]u8 = undefined;
+    var stdout_file_writer = std.Io.File.stdout().writer(io, &stdout_buffer);
+    defer stdout_file_writer.interface.flush() catch {};
+    var stderr_buffer: [8192]u8 = undefined;
+    var stderr_file_writer = std.Io.File.stderr().writer(io, &stderr_buffer);
+    defer stderr_file_writer.interface.flush() catch {};
+    const report_warnings = !env_argv_helper.isLaunchedFromCli(init.environ_map);
+    const stream_columns = if (std.Io.File.stdout().isTty(io) catch false) blk: {
+        const terminal_size = tui.getTerminalSize() catch break :blk 80;
+        break :blk terminal_size.width;
+    } else 80;
+    const streams = cli_mod.Streams{
+        .stdout = &stdout_file_writer.interface,
+        .stderr = &stderr_file_writer.interface,
+        .columns = stream_columns,
     };
-    defer if (args.session) |session_path| allocator.free(session_path);
-    defer if (args.extensions_dir) |path| allocator.free(path);
-    defer if (args.user_data_dir) |path| allocator.free(path);
-    defer if (args.logs_path) |path| allocator.free(path);
-    defer {
-        for (args.enabled_proposed_api.items) |id| allocator.free(id);
-        allocator.free(args.enabled_proposed_api.allocatedSlice());
-    }
 
-    try appendDefaultPath(allocator, &paths, args.session);
+    // Pre-parse without diagnostics: profile discovery needs the directory
+    // overrides, and the dispatcher below owns the single warning pass.
+    var pre_args = try env_argv.parseNativeArgs(allocator, raw_args.items, null);
+    defer pre_args.deinit();
+
+    // Help, version and an unsupported native subcommand never touch the
+    // profile or the terminal.
+    if (pre_args.help or pre_args.version or pre_args.subcommand != null) {
+        const early = try cli_mod.dispatch(allocator, io, raw_args.items, .{}, streams, report_warnings);
+        switch (early) {
+            .handled => |status| return status,
+            .launch => |launched| {
+                var launch = launched;
+                launch.deinit();
+                return 0;
+            },
+        }
+    }
 
     // Profile discovery resolves the TUI user-data dir with upstream's
-    // `MINECODE_PORTABLE`/`VSCODE_APPDATA`/`--user-data-dir` precedence and the
+    // `MINECODE_PORTABLE`/`VSCODE_APPData`/`--user-data-dir` precedence and the
     // extensions path with `--extensions-dir`/`MINECODE_EXTENSIONS`/
     // `MINECODE_PORTABLE`. The VS Code `Code/User` profile is the base layer.
     var vscode_environment = vscode_profile.Environment.fromProcess(init.environ_map);
-    vscode_environment.cli_extensions_dir = args.extensions_dir;
-    vscode_environment.cli_user_data_dir = args.user_data_dir;
-    vscode_environment.cli_logs_path = args.logs_path;
+    vscode_environment.cli_extensions_dir = pre_args.extensions_dir;
+    vscode_environment.cli_user_data_dir = pre_args.user_data_dir;
+    vscode_environment.cli_logs_path = pre_args.logs_path;
     var profile = try vscode_profile.discover(allocator, vscode_environment);
     defer profile.deinit();
 
@@ -438,16 +393,39 @@ pub fn main(init: std.process.Init) !void {
     std_log_sink = log_service;
     defer std_log_sink = null;
     defer infoLog(log_service, "exit", .{});
-    infoLog(log_service, "starting: preview={} session={s} paths={d}", .{
-        args.preview,
-        args.session orelse "-",
-        paths.items.len,
-    });
 
     const executable_dir = try std.process.executableDirPathAlloc(io, allocator);
     defer allocator.free(executable_dir);
     const installed_extensions = try std.fs.path.resolveAlloc(allocator, &.{ executable_dir, "../share/minecode/extensions" });
     defer allocator.free(installed_extensions);
+
+    // Headless extension management uses the same profile directories as an
+    // interactive launch and runs before the terminal is initialized.
+    const cli_environment = cli_mod.Environment{
+        .system_extensions_dir = installed_extensions,
+        .extensions_dir = profile.extensions_dir,
+        .gallery_url = init.environ_map.get("MINECODE_EXTENSION_GALLERY_URL") orelse product.extension_gallery_service_url,
+    };
+    const dispatched = try cli_mod.dispatch(allocator, io, raw_args.items, cli_environment, streams, report_warnings);
+    var args = switch (dispatched) {
+        .handled => |status| return status,
+        .launch => |launch| launch,
+    };
+    defer args.deinit();
+
+    if (args.preview and (args.session != null or args.positionals.len != 1)) {
+        try streams.stderr.print("Usage: minecode [options] [paths...]\n", .{});
+        return 0;
+    }
+    var paths = ArrayList([]const u8).init(allocator);
+    defer paths.deinit();
+    try paths.appendSlice(args.positionals);
+    try appendDefaultPath(&paths, args.session);
+    infoLog(log_service, "starting: preview={} session={s} paths={d}", .{
+        args.preview,
+        args.session orelse "-",
+        paths.items.len,
+    });
 
     var folders = ArrayList([]u8).init(allocator);
     defer {
@@ -463,6 +441,23 @@ pub fn main(init: std.process.Init) !void {
     const cwd_path = cwd_buffer[0..cwd_len];
 
     try classifyPaths(allocator, io, cwd_path, paths.items, &folders, &files);
+
+    const merge_request: ?struct { input1: []const u8, input2: []const u8, base: []const u8, result: []const u8 } =
+        if (files.items.len == 4 and folders.items.len == 0)
+            .{ .input1 = files.items[0], .input2 = files.items[1], .base = files.items[2], .result = files.items[3] }
+        else
+            null;
+    if (args.merge and merge_request != null) {
+        // The workspace merge mode opens the result resource and rewrites it
+        // from the model; VS Code requires the file to exist, so a missing
+        // result operand is created empty first.
+        const result_path = merge_request.?.result;
+        if (cwd.statFile(io, result_path, .{}) catch null) |_| {} else {
+            if (cwd.createFile(io, result_path, .{})) |file| {
+                file.close(io);
+            } else |_| {}
+        }
+    }
 
     // Extension inventory: installed built-ins plus the effective VS Code
     // extensions directory. The scanner owns the manifests; the enablement
@@ -583,7 +578,7 @@ pub fn main(init: std.process.Init) !void {
             allocator.destroy(editor);
         }
         try runPreview(allocator, io, out, editor, size, json_client);
-        return;
+        return 0;
     }
 
     // Pipeline both capability queries under a single DA1 sentinel and overlap
@@ -659,7 +654,7 @@ pub fn main(init: std.process.Init) !void {
     if (!restored) {
         if (files.items.len == 0 and folders.items.len == 0) {
             report(log_service, "no files or folders to open and no restorable session", .{});
-            return;
+            return 0;
         }
         workbench = try startWorkbenchWithOptions(allocator, io, &surface, &.{}, if (registry) |*value| .{ .registry = value } else null, startup_options);
     }
@@ -722,8 +717,37 @@ pub fn main(init: std.process.Init) !void {
     }
 
     try workbench.initSidebarFromWorkspace();
+    const diff_request: ?struct { original: []const u8, modified: []const u8 } =
+        if (files.items.len == 2 and folders.items.len == 0) .{ .original = files.items[0], .modified = files.items[1] } else null;
+    var merge_session: ?*MergeEditorSession = null;
+    defer if (merge_session) |value| value.deinit();
     if (!restored) {
-        for (files.items) |path| try workbench.openPath(path);
+        if (args.merge and merge_request != null) {
+            try workbench.openPath(merge_request.?.result);
+            if (workbench.findOpenInput(merge_request.?.result)) |file_input| {
+                merge_session = try MergeEditorSession.create(
+                    allocator,
+                    io,
+                    merge_request.?.base,
+                    merge_request.?.input1,
+                    merge_request.?.input2,
+                    merge_request.?.result,
+                    file_input.editor.document,
+                );
+                var status_buffer: [128]u8 = undefined;
+                workbench.setStatusHint("{s}", .{merge_session.?.stateText(&status_buffer)});
+            }
+        } else if (args.diff and diff_request != null) {
+            try workbench.openFileDiff(diff_request.?.original, diff_request.?.modified);
+        } else {
+            for (files.items) |path| {
+                if (args.goto) {
+                    try openGotoPath(allocator, workbench, path);
+                } else {
+                    try workbench.openPath(path);
+                }
+            }
+        }
     }
 
     // Native Vim and Helix are compiled-in modal built-ins. Their runtimes
@@ -803,8 +827,8 @@ pub fn main(init: std.process.Init) !void {
     });
 
     const proposal_policy: @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ProposalPolicy = .{
-        .enabled_extensions = args.enabled_proposed_api.items,
-        .enable_all = args.enable_all_proposed_api,
+        .enabled_extensions = args.proposedApiIds(),
+        .enable_all = args.enablesAllProposedApi(),
     };
     var extension_host: ?*extensions.Extensions = null;
     defer if (extension_host) |ext| ext.deinit();
@@ -991,10 +1015,19 @@ pub fn main(init: std.process.Init) !void {
                         needs_render = true;
                         continue;
                     }
+                    // Merge editor commands are active while the merge result
+                    // tab is the launch session. They precede normal key
+                    // dispatch so F7/F8/Alt+1/Alt+2 cannot be consumed as text.
+                    if (merge_session) |merge| {
+                        if (handleMergeKey(merge, workbench, event.*)) {
+                            needs_render = true;
+                            continue;
+                        }
+                    }
                     // The save confirmation is modal: it owns every key,
                     // including the global quit shortcut.
                     if (terminal_workbench.handleDialogKey(workbench, event)) {
-                        if (workbench.shouldQuit()) return;
+                        if (workbench.shouldQuit()) return 0;
                         continue;
                     }
                     if (workbench.context_menu_service.handleKey(event)) continue;
@@ -1004,7 +1037,7 @@ pub fn main(init: std.process.Init) !void {
                         if (try workbench.accessible_view.handleKey(event)) continue;
                     }
                     if (isCtrlQ(event.*)) {
-                        if (workbench.requestQuit()) return;
+                        if (workbench.requestQuit()) return 0;
                         continue;
                     }
                     workbench.statusbar.main_part.clearHover();
@@ -1038,7 +1071,7 @@ pub fn main(init: std.process.Init) !void {
                     if (try terminal_workbench.handleGlobalKey(workbench, event)) continue;
 
                     switch (try terminal_workbench.handleTabKey(workbench, event)) {
-                        .quit => return,
+                        .quit => return 0,
                         .handled => continue,
                         .unhandled => {},
                     }
@@ -1090,7 +1123,7 @@ pub fn main(init: std.process.Init) !void {
                             }
                         }
                     }
-                    if (try current.handleEditorKey(event, &workbench.is_pasting, now_ms, null)) return;
+                    if (try current.handleEditorKey(event, &workbench.is_pasting, now_ms, null)) return 0;
                 },
                 .mouse => |*event| {
                     switch (event.kind) {
@@ -1122,7 +1155,7 @@ pub fn main(init: std.process.Init) !void {
                     // click on a row does not flicker back to the arrow.
                     if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
                     if (terminal_workbench.handleDialogMouse(workbench, event)) {
-                        if (workbench.shouldQuit()) return;
+                        if (workbench.shouldQuit()) return 0;
                         continue;
                     }
                     if (workbench.context_menu_service.handleMouse(event, &workbench.pointer)) continue;
@@ -1465,6 +1498,58 @@ fn handlePreviewMouse(editor: *Editor, view: *View, event: ui.MouseEvent) bool {
     if (!changed) return false;
     view.refresh() catch return false;
     return true;
+}
+
+/// TUI keybindings for the merge session. Upstream exposes these actions
+/// through the command palette/toolbars without default keybindings; the
+/// terminal launch needs direct keys until command registration is wired.
+fn handleMergeKey(merge: *MergeEditorSession, workbench: *Workbench, event: input.KeyEvent) bool {
+    var changed = false;
+    if (event.mods.ctrl and !event.mods.alt) {
+        switch (event.key) {
+            .char => |ch| if (ch == 's' or ch == 'S') {
+                // The merge result is an ordinary file editor, but no default
+                // Ctrl+S keybinding is ported yet. Save the model directly so
+                // the `--merge` result operand can always be written.
+                merge.save() catch {};
+                workbench.setStatusHint("Merge result saved to {s}", .{std.fs.path.basename(merge.result_path)});
+                changed = true;
+            },
+            else => {},
+        }
+    } else if (event.mods.alt and !event.mods.ctrl) {
+        switch (event.key) {
+            .char => |ch| switch (ch) {
+                '1' => {
+                    merge.toggleConflict(merge.active_conflict, merge_model.InputNumber.input1) catch {};
+                    changed = true;
+                },
+                '2' => {
+                    merge.toggleConflict(merge.active_conflict, merge_model.InputNumber.input2) catch {};
+                    changed = true;
+                },
+                else => {},
+            },
+            else => {},
+        }
+    } else if (!event.mods.alt and !event.mods.ctrl) {
+        switch (event.key) {
+            .f8 => {
+                _ = merge.nextConflict();
+                changed = true;
+            },
+            .f7 => {
+                _ = merge.previousConflict();
+                changed = true;
+            },
+            else => {},
+        }
+    }
+    if (changed) {
+        var status_buffer: [128]u8 = undefined;
+        workbench.setStatusHint("{s}", .{merge.stateText(&status_buffer)});
+    }
+    return changed;
 }
 
 fn isCtrlQ(event: input.KeyEvent) bool {

@@ -407,3 +407,56 @@ fn containsIdentifier(identifiers: []const []const u8, identifier: []const u8) b
 pub fn uninstall(allocator: Allocator, io: std.Io, location: []const u8, identifier: []const u8) !void {
     return uninstallMany(allocator, io, location, &.{identifier});
 }
+
+/// Identity of a VSIX archive on disk, resolved from its packaged manifest.
+/// Upstream `IExtensionManagementService.getManifest` serves the same purpose
+/// for `--uninstall-extension <path.vsix>` and for downgrade validation.
+pub const VSIXIdentity = struct {
+    publisher: []u8,
+    name: []u8,
+    version: []u8,
+    identifier: []u8,
+
+    pub fn deinit(self: VSIXIdentity, allocator: Allocator) void {
+        allocator.free(self.publisher);
+        allocator.free(self.name);
+        allocator.free(self.version);
+        allocator.free(self.identifier);
+    }
+};
+
+pub fn readVSIXIdentity(allocator: Allocator, io: std.Io, path: []const u8) !VSIXIdentity {
+    var archive = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return error.VSIXNotFound,
+        else => return err,
+    };
+    defer archive.close(io);
+    var buffer: [8192]u8 = undefined;
+    var reader = archive.reader(io, &buffer);
+    var iterator = try std.zip.Iterator.init(&reader);
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    while (try iterator.next()) |entry| {
+        const filename = try entry.getFilename(&reader, &path_buf, .{});
+        if (!std.mem.eql(u8, filename, "extension/package.json")) continue;
+        if (entry.uncompressed_size > 16 * 1024 * 1024) return error.VSIXTooLarge;
+        const data = try allocator.alloc(u8, @intCast(entry.uncompressed_size));
+        defer allocator.free(data);
+        var writer: std.Io.Writer = .fixed(data);
+        try entry.extractTo(&reader, &writer);
+        if (writer.end != data.len or std.hash.Crc32.hash(data) != entry.crc32) return error.InvalidVSIXChecksum;
+        const manifest = try std.json.parseFromSlice(Manifest, allocator, data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+        defer manifest.deinit();
+        const value = manifest.value;
+        if (!validName(value.publisher) or !validName(value.name)) return error.InvalidExtensionIdentifier;
+        _ = std.SemanticVersion.parse(value.version) catch return error.InvalidExtensionVersion;
+        const publisher = try allocator.dupe(u8, value.publisher);
+        errdefer allocator.free(publisher);
+        const name = try allocator.dupe(u8, value.name);
+        errdefer allocator.free(name);
+        const version = try allocator.dupe(u8, value.version);
+        errdefer allocator.free(version);
+        const identifier = try util.getGalleryExtensionId(allocator, value.publisher, value.name);
+        return .{ .publisher = publisher, .name = name, .version = version, .identifier = identifier };
+    }
+    return error.InvalidVSIXManifest;
+}

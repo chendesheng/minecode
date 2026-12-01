@@ -230,3 +230,14 @@ depend on terminal cells. No backend parameter or px unit is added yet.
 - `visibility: hidden` now skips the element's background, border and text in
   the painter; layout and hit testing are unchanged, and a descendant with
   `visibility: visible` still paints.
+
+
+## Merge editor stylesheet
+
+The upstream merge editor stylesheet
+(`vscode/src/vs/workbench/contrib/mergeEditor/browser/view/media/mergeEditor.css`)
+is not ported: the terminal launch resolves conflicts against the result editor
+and has no three-pane merge view, gutter or conflict-action widgets yet. No
+class-ID range is allocated in this document. A future merge view port must
+assign a disjoint `u16` range, add a `view/media/mergeEditor_css.zig` sheet, and
+record the omitted selectors here.

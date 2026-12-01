@@ -126,3 +126,111 @@ test "areSameExtensions ignores id case" {
     try std.testing.expect(areSameExtensions("example.extension", "Example.Extension"));
     try std.testing.expect(!areSameExtensions("example.extension", "example.extension-other"));
 }
+
+/// Port of `getIdAndVersion` from `extensionManagementUtil.ts`. A trailing
+/// `@prerelease` or `@<semver>` is split off only when the whole input matches
+/// upstream's identifier-with-version expression; otherwise the complete input
+/// is the (lowercased) identifier.
+pub const IdAndVersion = struct {
+    id: []u8,
+    version: ?[]u8,
+
+    pub fn deinit(self: IdAndVersion, allocator: Allocator) void {
+        allocator.free(self.id);
+        if (self.version) |version| allocator.free(version);
+    }
+};
+
+pub fn getIdAndVersion(allocator: Allocator, raw: []const u8) Allocator.Error!IdAndVersion {
+    var index = raw.len;
+    while (index > 0) : (index -= 1) {
+        if (raw[index - 1] != '@') continue;
+        const id_part = raw[0 .. index - 1];
+        const version_part = raw[index..];
+        if (!isIdentifierWithoutVersion(id_part)) continue;
+        if (!isVersionSuffix(version_part)) continue;
+        const id = try std.ascii.allocLowerString(allocator, id_part);
+        errdefer allocator.free(id);
+        const version = try allocator.dupe(u8, version_part);
+        return .{ .id = id, .version = version };
+    }
+    return .{ .id = try std.ascii.allocLowerString(allocator, raw), .version = null };
+}
+
+fn isIdentifierWithoutVersion(value: []const u8) bool {
+    if (std.mem.indexOfScalar(u8, value, '\n') != null) return false;
+    const dot = std.mem.indexOfScalar(u8, value, '.') orelse return false;
+    return dot > 0 and dot + 1 < value.len;
+}
+
+fn isVersionSuffix(value: []const u8) bool {
+    if (std.mem.eql(u8, value, "prerelease")) return true;
+    const without_prerelease = if (std.mem.indexOfScalar(u8, value, '-')) |dash| value[0..dash] else value;
+    var parts = std.mem.splitScalar(u8, without_prerelease, '.');
+    var count: usize = 0;
+    while (parts.next()) |part| {
+        count += 1;
+        if (part.len == 0) return false;
+        for (part) |ch| if (!std.ascii.isDigit(ch)) return false;
+    }
+    return count == 3;
+}
+
+/// Port of `EXTENSION_IDENTIFIER_PATTERN` matching.
+pub fn isValidExtensionIdentifier(value: []const u8) bool {
+    const dot = std.mem.indexOfScalar(u8, value, '.') orelse return false;
+    if (dot == 0 or dot + 1 >= value.len) return false;
+    if (std.mem.indexOfScalarPos(u8, value, dot + 1, '.') != null) return false;
+    return isValidIdentifierSegment(value[0..dot]) and isValidIdentifierSegment(value[dot + 1 ..]);
+}
+
+fn isValidIdentifierSegment(segment: []const u8) bool {
+    if (segment.len == 0) return false;
+    if (!std.ascii.isAlphanumeric(segment[0])) return false;
+    for (segment[1..]) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '-') return false;
+    return true;
+}
+
+test "extensionManagementUtil: getIdAndVersion follows the upstream regex" {
+    const allocator = std.testing.allocator;
+    {
+        const parsed = try getIdAndVersion(allocator, "MS-Python.Python@1.2.3");
+        defer parsed.deinit(allocator);
+        try std.testing.expectEqualStrings("ms-python.python", parsed.id);
+        try std.testing.expectEqualStrings("1.2.3", parsed.version.?);
+    }
+    {
+        const parsed = try getIdAndVersion(allocator, "pub.ext@prerelease");
+        defer parsed.deinit(allocator);
+        try std.testing.expectEqualStrings("pub.ext", parsed.id);
+        try std.testing.expectEqualStrings("prerelease", parsed.version.?);
+    }
+    {
+        const parsed = try getIdAndVersion(allocator, "pub.ext@1.2");
+        defer parsed.deinit(allocator);
+        try std.testing.expectEqualStrings("pub.ext@1.2", parsed.id);
+        try std.testing.expect(parsed.version == null);
+    }
+    {
+        const parsed = try getIdAndVersion(allocator, "Pub.Ext");
+        defer parsed.deinit(allocator);
+        try std.testing.expectEqualStrings("pub.ext", parsed.id);
+        try std.testing.expect(parsed.version == null);
+    }
+    {
+        const parsed = try getIdAndVersion(allocator, "pub.ext@2.0.0-beta.1");
+        defer parsed.deinit(allocator);
+        try std.testing.expectEqualStrings("pub.ext", parsed.id);
+        try std.testing.expectEqualStrings("2.0.0-beta.1", parsed.version.?);
+    }
+}
+
+test "extensionManagementUtil: validates extension identifiers" {
+    try std.testing.expect(isValidExtensionIdentifier("ms-python.python"));
+    try std.testing.expect(isValidExtensionIdentifier("a.b"));
+    try std.testing.expect(!isValidExtensionIdentifier("publisher"));
+    try std.testing.expect(!isValidExtensionIdentifier(".name"));
+    try std.testing.expect(!isValidExtensionIdentifier("pub..name"));
+    try std.testing.expect(!isValidExtensionIdentifier("pub.na me"));
+    try std.testing.expect(!isValidExtensionIdentifier("-pub.name"));
+}

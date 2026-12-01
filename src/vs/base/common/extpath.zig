@@ -152,35 +152,79 @@ pub const LineAndColumn = struct {
     path: []const u8,
     line: ?usize = null,
     column: ?usize = null,
+    owned_path: ?[]u8 = null,
+
+    /// Release the joined path when the input contained colon-separated path
+    /// segments (for example a Windows drive prefix).
+    pub fn deinit(self: *LineAndColumn, allocator: Allocator) void {
+        if (self.owned_path) |path| allocator.free(path);
+        self.* = undefined;
+    }
 };
 
-pub fn parseLineAndColumnAware(line: []const u8) LineAndColumn {
-    var path = line;
-    var parsed_line: ?usize = null;
-    var parsed_column: ?usize = null;
-    if (lastNumber(path)) |last| {
-        path = path[0..last.start];
-        if (lastNumber(path)) |preceding| {
-            parsed_line = preceding.value;
-            parsed_column = last.value;
-            path = path[0..preceding.start];
+/// Port of upstream `parseLineAndColumnAware`: every colon-separated numeric
+/// segment is a line/column, and the remaining segments are rejoined into the
+/// path. Numeric positions are converted to unsigned indices; validated
+/// `--goto` operands only contain decimal digits. An empty path means the
+/// input had no non-numeric segment and the caller must reject it.
+pub fn parseLineAndColumnAware(allocator: Allocator, raw_path: []const u8) !LineAndColumn {
+    var path_segments = std.array_list.Managed([]const u8).init(allocator);
+    defer path_segments.deinit();
+
+    var line: ?usize = null;
+    var column: ?usize = null;
+    var segments = std.mem.splitScalar(u8, raw_path, ':');
+    while (segments.next()) |segment| {
+        if (jsNumber(segment)) |number| {
+            const position = jsPosition(number);
+            if (line == null) {
+                line = position;
+            } else if (column == null) {
+                column = position;
+            }
         } else {
-            parsed_line = last.value;
-            parsed_column = 1;
-            path = path[0..last.start];
+            try path_segments.append(segment);
         }
     }
-    return .{ .path = path, .line = parsed_line, .column = parsed_column };
+
+    var result = LineAndColumn{ .path = raw_path };
+    if (path_segments.items.len > 0) {
+        result.owned_path = try std.mem.join(allocator, ":", path_segments.items);
+        result.path = result.owned_path.?;
+    } else {
+        result.path = "";
+    }
+    result.line = line;
+    result.column = if (column) |value| value else if (line != null) 1 else null;
+    return result;
 }
 
-fn lastNumber(text: []const u8) ?struct { start: usize, value: usize } {
-    if (text.len == 0 or text[text.len - 1] < '0' or text[text.len - 1] > '9') return null;
-    var index = text.len;
-    while (index > 0 and text[index - 1] >= '0' and text[index - 1] <= '9') index -= 1;
-    if (index == 0 or text[index - 1] != ':') return null;
-    if (index - 1 == 0) return null;
-    const value = std.fmt.parseInt(usize, text[index..], 10) catch return null;
-    return .{ .start = index - 1, .value = value };
+/// JavaScript `Number(segment)` for the forms upstream accepts. Returns null
+/// for non-numeric segments (the path part of the input).
+fn jsNumber(segment: []const u8) ?f64 {
+    const trimmed = std.mem.trim(u8, segment, " \t\n\r");
+    if (trimmed.len == 0) return 0;
+    if (trimmed.len > 2 and trimmed[0] == '0' and (trimmed[1] == 'x' or trimmed[1] == 'X')) {
+        var value: u64 = 0;
+        for (trimmed[2..]) |ch| {
+            const digit = std.fmt.charToDigit(ch, 16) catch return null;
+            value = std.math.mul(u64, value, 16) catch return null;
+            value = std.math.add(u64, value, digit) catch return null;
+        }
+        return @floatFromInt(value);
+    }
+    const value = std.fmt.parseFloat(f64, trimmed) catch return null;
+    if (std.math.isNan(value)) return null;
+    return value;
+}
+
+/// Upstream keeps a JS number. Editor positions are integral, so truncate
+/// toward zero and clamp to the unsigned range used by the port.
+fn jsPosition(value: f64) usize {
+    if (!(value >= 0)) return 0;
+    const max: f64 = @floatFromInt(std.math.maxInt(usize));
+    if (value >= max) return std.math.maxInt(usize);
+    return @intFromFloat(value);
 }
 
 test "extpath toSlashes and getRoot" {
@@ -204,20 +248,50 @@ test "extpath basename validation and path index" {
 }
 
 test "extpath parseLineAndColumnAware" {
-    const plain = parseLineAndColumnAware("/foo/bar");
+    const allocator = std.testing.allocator;
+    var plain = try parseLineAndColumnAware(allocator, "/foo/bar");
+    defer plain.deinit(allocator);
     try std.testing.expectEqualStrings("/foo/bar", plain.path);
     try std.testing.expect(plain.line == null);
-    const line = parseLineAndColumnAware("/foo/bar:33");
+
+    var line = try parseLineAndColumnAware(allocator, "/foo/bar:33");
+    defer line.deinit(allocator);
     try std.testing.expectEqualStrings("/foo/bar", line.path);
     try std.testing.expectEqual(@as(?usize, 33), line.line);
     try std.testing.expectEqual(@as(?usize, 1), line.column);
-    const both = parseLineAndColumnAware("/foo/bar:33:34");
+
+    var both = try parseLineAndColumnAware(allocator, "/foo/bar:33:34");
+    defer both.deinit(allocator);
     try std.testing.expectEqualStrings("/foo/bar", both.path);
     try std.testing.expectEqual(@as(?usize, 33), both.line);
     try std.testing.expectEqual(@as(?usize, 34), both.column);
-    const invalid = parseLineAndColumnAware("/foo/bar:abb");
+
+    var invalid = try parseLineAndColumnAware(allocator, "/foo/bar:abb");
+    defer invalid.deinit(allocator);
     try std.testing.expectEqualStrings("/foo/bar:abb", invalid.path);
     try std.testing.expect(invalid.line == null);
+
+    // Windows drive letters: the colon belongs to the path, not to the
+    // line/column suffix.
+    var windows = try parseLineAndColumnAware(allocator, "C:\\file.txt:33:34");
+    defer windows.deinit(allocator);
+    try std.testing.expectEqualStrings("C:\\file.txt", windows.path);
+    try std.testing.expectEqual(@as(?usize, 33), windows.line);
+    try std.testing.expectEqual(@as(?usize, 34), windows.column);
+
+    // A colon inside a path is preserved when its segment is not numeric.
+    var colon_path = try parseLineAndColumnAware(allocator, "foo:12:bar");
+    defer colon_path.deinit(allocator);
+    try std.testing.expectEqualStrings("foo:bar", colon_path.path);
+    try std.testing.expectEqual(@as(?usize, 12), colon_path.line);
+    try std.testing.expectEqual(@as(?usize, 1), colon_path.column);
+
+    // Extra numeric segments are ignored, matching the upstream loop.
+    var extra = try parseLineAndColumnAware(allocator, "file:1:2:3");
+    defer extra.deinit(allocator);
+    try std.testing.expectEqualStrings("file", extra.path);
+    try std.testing.expectEqual(@as(?usize, 1), extra.line);
+    try std.testing.expectEqual(@as(?usize, 2), extra.column);
 }
 
 test "extpath drive letters and roots" {

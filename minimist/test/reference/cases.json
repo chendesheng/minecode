@@ -1,0 +1,2372 @@
+{
+  "upstream": "minimist@1.2.8",
+  "description": "Shared conformance vectors for the Zig minimist port and the vendored JavaScript release. Expected values were produced by executing test/reference/minimist.js (minimist 1.2.8).",
+  "cases": [
+    {
+      "name": "all_bool: all --args are boolean",
+      "argv": [
+        "moo",
+        "--honk",
+        "cow"
+      ],
+      "options": {
+        "boolean": true
+      },
+      "expected": {
+        "_": [
+          "moo",
+          "cow"
+        ],
+        "honk": true
+      }
+    },
+    {
+      "name": "all_bool: equals signs opt out",
+      "argv": [
+        "moo",
+        "--honk",
+        "cow",
+        "-p",
+        "55",
+        "--tacos=good"
+      ],
+      "options": {
+        "boolean": true
+      },
+      "expected": {
+        "_": [
+          "moo",
+          "cow"
+        ],
+        "honk": true,
+        "p": 55,
+        "tacos": "good"
+      }
+    },
+    {
+      "name": "bool: boolean default false",
+      "argv": [
+        "moo"
+      ],
+      "options": {
+        "boolean": [
+          "t",
+          "verbose"
+        ],
+        "default": {
+          "verbose": false,
+          "t": false
+        }
+      },
+      "expected": {
+        "_": [
+          "moo"
+        ],
+        "t": false,
+        "verbose": false
+      }
+    },
+    {
+      "name": "bool: boolean groups",
+      "argv": [
+        "-x",
+        "-z",
+        "one",
+        "two",
+        "three"
+      ],
+      "options": {
+        "boolean": [
+          "x",
+          "y",
+          "z"
+        ]
+      },
+      "expected": {
+        "_": [
+          "one",
+          "two",
+          "three"
+        ],
+        "x": true,
+        "y": false,
+        "z": true
+      }
+    },
+    {
+      "name": "bool: alias chainable api (short)",
+      "argv": [
+        "-h",
+        "derp"
+      ],
+      "options": {
+        "boolean": [
+          "herp"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [
+          "derp"
+        ],
+        "herp": true,
+        "h": true
+      }
+    },
+    {
+      "name": "bool: alias chainable api (long)",
+      "argv": [
+        "--herp",
+        "derp"
+      ],
+      "options": {
+        "boolean": [
+          "herp"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [
+          "derp"
+        ],
+        "herp": true,
+        "h": true
+      }
+    },
+    {
+      "name": "bool: alias options hash (short)",
+      "argv": [
+        "-h",
+        "derp"
+      ],
+      "options": {
+        "boolean": [
+          "herp"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [
+          "derp"
+        ],
+        "herp": true,
+        "h": true
+      }
+    },
+    {
+      "name": "bool: alias options hash (long)",
+      "argv": [
+        "--herp",
+        "derp"
+      ],
+      "options": {
+        "boolean": [
+          "herp"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [
+          "derp"
+        ],
+        "herp": true,
+        "h": true
+      }
+    },
+    {
+      "name": "bool: alias array (short)",
+      "argv": [
+        "-h",
+        "derp"
+      ],
+      "options": {
+        "boolean": [
+          "h"
+        ],
+        "alias": {
+          "h": [
+            "herp",
+            "harp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [
+          "derp"
+        ],
+        "h": true,
+        "herp": true,
+        "harp": true
+      }
+    },
+    {
+      "name": "bool: alias array (long)",
+      "argv": [
+        "--herp",
+        "derp"
+      ],
+      "options": {
+        "boolean": [
+          "h"
+        ],
+        "alias": {
+          "h": [
+            "herp",
+            "harp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [
+          "derp"
+        ],
+        "h": true,
+        "herp": true,
+        "harp": true
+      }
+    },
+    {
+      "name": "bool: alias array (other member)",
+      "argv": [
+        "--harp",
+        "derp"
+      ],
+      "options": {
+        "boolean": [
+          "h"
+        ],
+        "alias": {
+          "h": [
+            "herp",
+            "harp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [
+          "derp"
+        ],
+        "h": true,
+        "herp": true,
+        "harp": true
+      }
+    },
+    {
+      "name": "bool: alias explicit true (short)",
+      "argv": [
+        "-h",
+        "true"
+      ],
+      "options": {
+        "boolean": [
+          "h"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "h": true,
+        "herp": true
+      }
+    },
+    {
+      "name": "bool: alias explicit true (long)",
+      "argv": [
+        "--herp",
+        "true"
+      ],
+      "options": {
+        "boolean": [
+          "h"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "h": true,
+        "herp": true
+      }
+    },
+    {
+      "name": "bool: --x=true on other flag",
+      "argv": [
+        "--boool",
+        "--other=true"
+      ],
+      "options": {
+        "boolean": [
+          "boool"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "boool": true,
+        "other": "true"
+      }
+    },
+    {
+      "name": "bool: --x=false on other flag",
+      "argv": [
+        "--boool",
+        "--other=false"
+      ],
+      "options": {
+        "boolean": [
+          "boool"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "boool": true,
+        "other": "false"
+      }
+    },
+    {
+      "name": "bool: --boool=true with default false",
+      "argv": [
+        "--boool=true"
+      ],
+      "options": {
+        "boolean": [
+          "boool"
+        ],
+        "default": {
+          "boool": false
+        }
+      },
+      "expected": {
+        "_": [],
+        "boool": true
+      }
+    },
+    {
+      "name": "bool: --boool=false with default true",
+      "argv": [
+        "--boool=false"
+      ],
+      "options": {
+        "boolean": [
+          "boool"
+        ],
+        "default": {
+          "boool": true
+        }
+      },
+      "expected": {
+        "_": [],
+        "boool": false
+      }
+    },
+    {
+      "name": "bool: something similar to true",
+      "argv": [
+        "-h",
+        "true.txt"
+      ],
+      "options": {
+        "boolean": [
+          "h"
+        ]
+      },
+      "expected": {
+        "_": [
+          "true.txt"
+        ],
+        "h": true
+      }
+    },
+    {
+      "name": "bool: alias boolean detection through alias member",
+      "argv": [
+        "--h",
+        "derp"
+      ],
+      "options": {
+        "boolean": [
+          "herp"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [
+          "derp"
+        ],
+        "herp": true,
+        "h": true
+      }
+    },
+    {
+      "name": "bool: chained alias declarations keep upstream order",
+      "argv": [
+        "--h",
+        "value"
+      ],
+      "options": {
+        "alias": {
+          "h": [
+            "herp"
+          ],
+          "herp": [
+            "harp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "h": "value",
+        "herp": "value"
+      }
+    },
+    {
+      "name": "dash: -n -",
+      "argv": [
+        "-n",
+        "-"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "n": "-"
+      }
+    },
+    {
+      "name": "dash: --nnn -",
+      "argv": [
+        "--nnn",
+        "-"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "nnn": "-"
+      }
+    },
+    {
+      "name": "dash: bare dash positional",
+      "argv": [
+        "-"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "-"
+        ]
+      }
+    },
+    {
+      "name": "dash: -f-",
+      "argv": [
+        "-f-"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "f": "-"
+      }
+    },
+    {
+      "name": "dash: boolean does not consume dash",
+      "argv": [
+        "-b",
+        "-"
+      ],
+      "options": {
+        "boolean": [
+          "b"
+        ]
+      },
+      "expected": {
+        "_": [
+          "-"
+        ],
+        "b": true
+      }
+    },
+    {
+      "name": "dash: string consumes dash",
+      "argv": [
+        "-s",
+        "-"
+      ],
+      "options": {
+        "string": [
+          "s"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "s": "-"
+      }
+    },
+    {
+      "name": "dash: -a -- b",
+      "argv": [
+        "-a",
+        "--",
+        "b"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "b"
+        ],
+        "a": true
+      }
+    },
+    {
+      "name": "dash: --a -- b",
+      "argv": [
+        "--a",
+        "--",
+        "b"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "b"
+        ],
+        "a": true
+      }
+    },
+    {
+      "name": "dash: collect after --",
+      "argv": [
+        "--name",
+        "John",
+        "before",
+        "--",
+        "after"
+      ],
+      "options": {
+        "--": true
+      },
+      "expected": {
+        "_": [
+          "before"
+        ],
+        "name": "John",
+        "--": [
+          "after"
+        ]
+      }
+    },
+    {
+      "name": "dash: -n ---",
+      "argv": [
+        "-n",
+        "---"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "n": "---"
+      }
+    },
+    {
+      "name": "dash: --nnn ---",
+      "argv": [
+        "--nnn",
+        "---"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "nnn": "---"
+      }
+    },
+    {
+      "name": "default_bool: true",
+      "argv": [],
+      "options": {
+        "boolean": [
+          "sometrue"
+        ],
+        "default": {
+          "sometrue": true
+        }
+      },
+      "expected": {
+        "_": [],
+        "sometrue": true
+      }
+    },
+    {
+      "name": "default_bool: false",
+      "argv": [],
+      "options": {
+        "boolean": [
+          "somefalse"
+        ],
+        "default": {
+          "somefalse": false
+        }
+      },
+      "expected": {
+        "_": [],
+        "somefalse": false
+      }
+    },
+    {
+      "name": "default_bool: null",
+      "argv": [],
+      "options": {
+        "boolean": [
+          "maybe"
+        ],
+        "default": {
+          "maybe": null
+        }
+      },
+      "expected": {
+        "_": [],
+        "maybe": null
+      }
+    },
+    {
+      "name": "default_bool: null then flag",
+      "argv": [
+        "--maybe"
+      ],
+      "options": {
+        "boolean": [
+          "maybe"
+        ],
+        "default": {
+          "maybe": null
+        }
+      },
+      "expected": {
+        "_": [],
+        "maybe": true
+      }
+    },
+    {
+      "name": "dotted: alias",
+      "argv": [
+        "--a.b",
+        "22"
+      ],
+      "options": {
+        "alias": {
+          "a.b": [
+            "aa.bb"
+          ]
+        },
+        "default": {
+          "a.b": 11
+        }
+      },
+      "expected": {
+        "_": [],
+        "a": {
+          "b": 22
+        },
+        "aa": {
+          "bb": 22
+        }
+      }
+    },
+    {
+      "name": "dotted: default",
+      "argv": [],
+      "options": {
+        "alias": {
+          "a.b": [
+            "aa.bb"
+          ]
+        },
+        "default": {
+          "a.b": 11
+        }
+      },
+      "expected": {
+        "_": [],
+        "a": {
+          "b": 11
+        },
+        "aa": {
+          "bb": 11
+        }
+      }
+    },
+    {
+      "name": "dotted: default without alias",
+      "argv": [],
+      "options": {
+        "default": {
+          "a.b": 11
+        }
+      },
+      "expected": {
+        "_": [],
+        "a": {
+          "b": 11
+        }
+      }
+    },
+    {
+      "name": "dotted: inline value",
+      "argv": [
+        "--foo.bar=3"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "foo": {
+          "bar": 3
+        }
+      }
+    },
+    {
+      "name": "dotted: nested keys",
+      "argv": [
+        "--foo.quux.quibble",
+        "5",
+        "--foo.quux.o_O",
+        "--beep.boop"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "foo": {
+          "quux": {
+            "quibble": 5,
+            "o_O": true
+          }
+        },
+        "beep": {
+          "boop": true
+        }
+      }
+    },
+    {
+      "name": "kv_short: -k=v",
+      "argv": [
+        "-b=123"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "b": 123
+      }
+    },
+    {
+      "name": "kv_short: multiple",
+      "argv": [
+        "-a=whatever",
+        "-b=robots"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "a": "whatever",
+        "b": "robots"
+      }
+    },
+    {
+      "name": "kv_short: embedded equals",
+      "argv": [
+        "-k=a=b"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "k": "a=b"
+      }
+    },
+    {
+      "name": "kv_short: later equals",
+      "argv": [
+        "-ab=c"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "a": true,
+        "b": "c"
+      }
+    },
+    {
+      "name": "long: boolean",
+      "argv": [
+        "--bool"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "bool": true
+      }
+    },
+    {
+      "name": "long: capture space",
+      "argv": [
+        "--pow",
+        "xixxle"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "pow": "xixxle"
+      }
+    },
+    {
+      "name": "long: capture equals",
+      "argv": [
+        "--pow=xixxle"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "pow": "xixxle"
+      }
+    },
+    {
+      "name": "long: captures spaces",
+      "argv": [
+        "--host",
+        "localhost",
+        "--port",
+        "555"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "host": "localhost",
+        "port": 555
+      }
+    },
+    {
+      "name": "long: captures equals",
+      "argv": [
+        "--host=localhost",
+        "--port=555"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "host": "localhost",
+        "port": 555
+      }
+    },
+    {
+      "name": "long: empty inline value",
+      "argv": [
+        "--empty="
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "empty": ""
+      }
+    },
+    {
+      "name": "long: empty next value is consumed",
+      "argv": [
+        "--empty",
+        ""
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "empty": ""
+      }
+    },
+    {
+      "name": "num: nums",
+      "argv": [
+        "-x",
+        "1234",
+        "-y",
+        "5.67",
+        "-z",
+        "1e7",
+        "-w",
+        "10f",
+        "--hex",
+        "0xdeadbeef",
+        "789"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          789
+        ],
+        "x": 1234,
+        "y": 5.67,
+        "z": 10000000,
+        "w": "10f",
+        "hex": 3735928559
+      }
+    },
+    {
+      "name": "num: already a number (string spelling)",
+      "argv": [
+        "-x",
+        "1234",
+        "789"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          789
+        ],
+        "x": 1234
+      }
+    },
+    {
+      "name": "num: negative inline",
+      "argv": [
+        "--num=-5"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "num": -5
+      }
+    },
+    {
+      "name": "num: negative attached short",
+      "argv": [
+        "-n-5"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "n": -5
+      }
+    },
+    {
+      "name": "num: positive sign",
+      "argv": [
+        "-x",
+        "+5"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": 5
+      }
+    },
+    {
+      "name": "num: leading dot",
+      "argv": [
+        "-x",
+        ".5"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": 0.5
+      }
+    },
+    {
+      "name": "num: trailing dot",
+      "argv": [
+        "-x",
+        "5."
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": 5
+      }
+    },
+    {
+      "name": "num: small exponent",
+      "argv": [
+        "-x",
+        "1e-7"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": 1e-7
+      }
+    },
+    {
+      "name": "num: positive exponent",
+      "argv": [
+        "-x",
+        "1e+7"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": 10000000
+      }
+    },
+    {
+      "name": "num: uppercase exponent stays string",
+      "argv": [
+        "-x",
+        "1E7"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": "1E7"
+      }
+    },
+    {
+      "name": "num: hex uppercase prefix",
+      "argv": [
+        "--hex",
+        "0XDEAD"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "hex": 57005
+      }
+    },
+    {
+      "name": "num: declared string keeps digits",
+      "argv": [
+        "-s",
+        "0001234"
+      ],
+      "options": {
+        "string": [
+          "s"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "s": "0001234"
+      }
+    },
+    {
+      "name": "num: declared string keeps inline digits",
+      "argv": [
+        "--s=1234"
+      ],
+      "options": {
+        "string": [
+          "s"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "s": "1234"
+      }
+    },
+    {
+      "name": "num: numeric suffix attached short",
+      "argv": [
+        "-x123abc"
+      ],
+      "options": {},
+      "expected": {
+        "1": true,
+        "2": true,
+        "3": true,
+        "_": [],
+        "x": true,
+        "a": true,
+        "b": true,
+        "c": true
+      }
+    },
+    {
+      "name": "parse: no prefix",
+      "argv": [
+        "--no-moo"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "moo": false
+      }
+    },
+    {
+      "name": "parse: repeated short values",
+      "argv": [
+        "-v",
+        "a",
+        "-v",
+        "b",
+        "-v",
+        "c"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "v": [
+          "a",
+          "b",
+          "c"
+        ]
+      }
+    },
+    {
+      "name": "parse: comprehensive",
+      "argv": [
+        "--name=meowmers",
+        "bare",
+        "-cats",
+        "woo",
+        "-h",
+        "awesome",
+        "--multi=quux",
+        "--key",
+        "value",
+        "-b",
+        "--bool",
+        "--no-meep",
+        "--multi=baz",
+        "--",
+        "--not-a-flag",
+        "eek"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "bare",
+          "--not-a-flag",
+          "eek"
+        ],
+        "name": "meowmers",
+        "c": true,
+        "a": true,
+        "t": true,
+        "s": "woo",
+        "h": "awesome",
+        "multi": [
+          "quux",
+          "baz"
+        ],
+        "key": "value",
+        "b": true,
+        "bool": true,
+        "meep": false
+      }
+    },
+    {
+      "name": "parse: flag boolean",
+      "argv": [
+        "-t",
+        "moo"
+      ],
+      "options": {
+        "boolean": [
+          "t"
+        ]
+      },
+      "expected": {
+        "_": [
+          "moo"
+        ],
+        "t": true
+      }
+    },
+    {
+      "name": "parse: flag boolean value",
+      "argv": [
+        "--verbose",
+        "false",
+        "moo",
+        "-t",
+        "true"
+      ],
+      "options": {
+        "boolean": [
+          "t",
+          "verbose"
+        ],
+        "default": {
+          "verbose": true
+        }
+      },
+      "expected": {
+        "_": [
+          "moo"
+        ],
+        "t": true,
+        "verbose": false
+      }
+    },
+    {
+      "name": "parse: newlines short",
+      "argv": [
+        "-s",
+        "X\nX"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "s": "X\nX"
+      }
+    },
+    {
+      "name": "parse: newlines long",
+      "argv": [
+        "--s=X\nX"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "s": "X\nX"
+      }
+    },
+    {
+      "name": "parse: strings s",
+      "argv": [
+        "-s",
+        "0001234"
+      ],
+      "options": {
+        "string": [
+          "s"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "s": "0001234"
+      }
+    },
+    {
+      "name": "parse: strings x",
+      "argv": [
+        "-x",
+        "56"
+      ],
+      "options": {
+        "string": [
+          "x"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "x": "56"
+      }
+    },
+    {
+      "name": "parse: string positional",
+      "argv": [
+        "  ",
+        "  "
+      ],
+      "options": {
+        "string": [
+          "_"
+        ]
+      },
+      "expected": {
+        "_": [
+          "  ",
+          "  "
+        ]
+      }
+    },
+    {
+      "name": "parse: empty short string",
+      "argv": [
+        "-s"
+      ],
+      "options": {
+        "string": [
+          "s"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "s": ""
+      }
+    },
+    {
+      "name": "parse: empty long string",
+      "argv": [
+        "--str"
+      ],
+      "options": {
+        "string": [
+          "str"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "str": ""
+      }
+    },
+    {
+      "name": "parse: empty grouped strings",
+      "argv": [
+        "-art"
+      ],
+      "options": {
+        "string": [
+          "a",
+          "t"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "a": "",
+        "r": true,
+        "t": ""
+      }
+    },
+    {
+      "name": "parse: string alias long",
+      "argv": [
+        "--str",
+        "000123"
+      ],
+      "options": {
+        "string": [
+          "s"
+        ],
+        "alias": {
+          "s": [
+            "str"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "str": "000123",
+        "s": "000123"
+      }
+    },
+    {
+      "name": "parse: string alias short",
+      "argv": [
+        "-s",
+        "000123"
+      ],
+      "options": {
+        "string": [
+          "str"
+        ],
+        "alias": {
+          "str": [
+            "s"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "s": "000123",
+        "str": "000123"
+      }
+    },
+    {
+      "name": "parse: string multiple aliases",
+      "argv": [
+        "-s123"
+      ],
+      "options": {
+        "string": [
+          "str"
+        ],
+        "alias": {
+          "str": [
+            "s",
+            "S"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "s": "123",
+        "str": "123",
+        "S": "123"
+      }
+    },
+    {
+      "name": "parse: slash break single",
+      "argv": [
+        "-I/foo/bar/baz"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "I": "/foo/bar/baz"
+      }
+    },
+    {
+      "name": "parse: slash break grouped",
+      "argv": [
+        "-xyz/foo/bar/baz"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": true,
+        "y": true,
+        "z": "/foo/bar/baz"
+      }
+    },
+    {
+      "name": "parse: alias",
+      "argv": [
+        "-f",
+        "11",
+        "--zoom",
+        "55"
+      ],
+      "options": {
+        "alias": {
+          "z": [
+            "zoom"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "f": 11,
+        "zoom": 55,
+        "z": 55
+      }
+    },
+    {
+      "name": "parse: multiple aliases",
+      "argv": [
+        "-f",
+        "11",
+        "--zoom",
+        "55"
+      ],
+      "options": {
+        "alias": {
+          "z": [
+            "zm",
+            "zoom"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "f": 11,
+        "zoom": 55,
+        "z": 55,
+        "zm": 55
+      }
+    },
+    {
+      "name": "parse_modified: boolean captures positional number",
+      "argv": [
+        "-b",
+        "123"
+      ],
+      "options": {
+        "boolean": [
+          "b"
+        ]
+      },
+      "expected": {
+        "_": [
+          123
+        ],
+        "b": true
+      }
+    },
+    {
+      "name": "proto: __proto__",
+      "argv": [
+        "--__proto__.x",
+        "123"
+      ],
+      "options": {},
+      "expected": {
+        "_": []
+      }
+    },
+    {
+      "name": "proto: array",
+      "argv": [
+        "--x",
+        "4",
+        "--x",
+        "5",
+        "--x.__proto__.z",
+        "789"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": [
+          4,
+          5
+        ]
+      }
+    },
+    {
+      "name": "proto: number",
+      "argv": [
+        "--x",
+        "5",
+        "--x.__proto__.z",
+        "100"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": 5
+      }
+    },
+    {
+      "name": "proto: string",
+      "argv": [
+        "--x",
+        "abc",
+        "--x.__proto__.z",
+        "def"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": "abc"
+      }
+    },
+    {
+      "name": "proto: constructor",
+      "argv": [
+        "--constructor.prototype.y",
+        "123"
+      ],
+      "options": {},
+      "expected": {
+        "_": []
+      }
+    },
+    {
+      "name": "proto: constructor function",
+      "argv": [
+        "--_.concat.constructor.prototype.y",
+        "123"
+      ],
+      "options": {},
+      "expected": {
+        "_": []
+      }
+    },
+    {
+      "name": "proto: constructor snyk",
+      "argv": [
+        "--_.constructor.constructor.prototype.foo",
+        "bar"
+      ],
+      "options": {},
+      "expected": {
+        "_": []
+      }
+    },
+    {
+      "name": "short: numeric",
+      "argv": [
+        "-n123"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "n": 123
+      }
+    },
+    {
+      "name": "short: numeric group",
+      "argv": [
+        "-123",
+        "456"
+      ],
+      "options": {},
+      "expected": {
+        "1": true,
+        "2": true,
+        "3": 456,
+        "_": []
+      }
+    },
+    {
+      "name": "short: boolean",
+      "argv": [
+        "-b"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "b": true
+      }
+    },
+    {
+      "name": "short: bare",
+      "argv": [
+        "foo",
+        "bar",
+        "baz"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "foo",
+          "bar",
+          "baz"
+        ]
+      }
+    },
+    {
+      "name": "short: group",
+      "argv": [
+        "-cats"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "c": true,
+        "a": true,
+        "t": true,
+        "s": true
+      }
+    },
+    {
+      "name": "short: group next",
+      "argv": [
+        "-cats",
+        "meow"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "c": true,
+        "a": true,
+        "t": true,
+        "s": "meow"
+      }
+    },
+    {
+      "name": "short: capture",
+      "argv": [
+        "-h",
+        "localhost"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "h": "localhost"
+      }
+    },
+    {
+      "name": "short: captures",
+      "argv": [
+        "-h",
+        "localhost",
+        "-p",
+        "555"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "h": "localhost",
+        "p": 555
+      }
+    },
+    {
+      "name": "short: mixed group and capture",
+      "argv": [
+        "-h",
+        "localhost",
+        "-fp",
+        "555",
+        "script.js"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "script.js"
+        ],
+        "h": "localhost",
+        "f": true,
+        "p": 555
+      }
+    },
+    {
+      "name": "stop_early: stops on first positional",
+      "argv": [
+        "--aaa",
+        "bbb",
+        "ccc",
+        "--ddd"
+      ],
+      "options": {
+        "stopEarly": true
+      },
+      "expected": {
+        "_": [
+          "ccc",
+          "--ddd"
+        ],
+        "aaa": "bbb"
+      }
+    },
+    {
+      "name": "stop_early: with terminator",
+      "argv": [
+        "keep",
+        "--",
+        "rest"
+      ],
+      "options": {
+        "stopEarly": true
+      },
+      "expected": {
+        "_": [
+          "keep",
+          "rest"
+        ]
+      }
+    },
+    {
+      "name": "unknown: boolean alias short",
+      "argv": [
+        "-h",
+        "true",
+        "--derp",
+        "true"
+      ],
+      "options": {
+        "boolean": [
+          "h"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "h": true,
+        "herp": true
+      },
+      "unknown": {
+        "returns": false
+      },
+      "unknownCalls": [
+        "--derp"
+      ]
+    },
+    {
+      "name": "unknown: boolean alias long",
+      "argv": [
+        "--herp",
+        "true",
+        "-d",
+        "true"
+      ],
+      "options": {
+        "boolean": [
+          "h"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "h": true,
+        "herp": true
+      },
+      "unknown": {
+        "returns": false
+      },
+      "unknownCalls": [
+        "-d"
+      ]
+    },
+    {
+      "name": "unknown: all boolean",
+      "argv": [
+        "--honk",
+        "--tacos=good",
+        "cow",
+        "-p",
+        "55"
+      ],
+      "options": {
+        "boolean": true
+      },
+      "expected": {
+        "_": [],
+        "honk": true
+      },
+      "unknown": {
+        "returns": false
+      },
+      "unknownCalls": [
+        "--tacos=good",
+        "cow",
+        "-p"
+      ]
+    },
+    {
+      "name": "unknown: string alias short",
+      "argv": [
+        "-h",
+        "hello",
+        "--derp",
+        "goodbye"
+      ],
+      "options": {
+        "string": [
+          "h"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "h": "hello",
+        "herp": "hello"
+      },
+      "unknown": {
+        "returns": false
+      },
+      "unknownCalls": [
+        "--derp"
+      ]
+    },
+    {
+      "name": "unknown: string alias long",
+      "argv": [
+        "--herp",
+        "hello",
+        "-d",
+        "moon"
+      ],
+      "options": {
+        "string": [
+          "h"
+        ],
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "herp": "hello",
+        "h": "hello"
+      },
+      "unknown": {
+        "returns": false
+      },
+      "unknownCalls": [
+        "-d"
+      ]
+    },
+    {
+      "name": "unknown: default alias short",
+      "argv": [
+        "-h",
+        "hello"
+      ],
+      "options": {
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        },
+        "default": {
+          "h": "bar"
+        }
+      },
+      "expected": {
+        "_": [],
+        "h": "hello",
+        "herp": "hello"
+      },
+      "unknown": {
+        "returns": false
+      },
+      "unknownCalls": []
+    },
+    {
+      "name": "unknown: default alias long",
+      "argv": [
+        "--herp",
+        "hello"
+      ],
+      "options": {
+        "alias": {
+          "h": [
+            "herp"
+          ]
+        },
+        "default": {
+          "h": "bar"
+        }
+      },
+      "expected": {
+        "_": [],
+        "herp": "hello",
+        "h": "hello"
+      },
+      "unknown": {
+        "returns": false
+      },
+      "unknownCalls": []
+    },
+    {
+      "name": "unknown: value after --",
+      "argv": [
+        "--bad",
+        "--",
+        "good",
+        "arg"
+      ],
+      "options": {
+        "--": true
+      },
+      "expected": {
+        "_": [],
+        "--": [
+          "good",
+          "arg"
+        ]
+      },
+      "unknown": {
+        "returns": false
+      },
+      "unknownCalls": [
+        "--bad"
+      ]
+    },
+    {
+      "name": "unknown: callback returning true keeps value",
+      "argv": [
+        "--keep",
+        "value"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "keep": "value"
+      },
+      "unknown": {
+        "returns": true
+      },
+      "unknownCalls": [
+        "--keep"
+      ]
+    },
+    {
+      "name": "whitespace: tab value",
+      "argv": [
+        "-x",
+        "\t"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": "\t"
+      }
+    },
+    {
+      "name": "extra: empty positional string",
+      "argv": [
+        ""
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "extra: whitespace positionals",
+      "argv": [
+        "  ",
+        "  "
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "  ",
+          "  "
+        ]
+      }
+    },
+    {
+      "name": "extra: dash positional",
+      "argv": [
+        "-n",
+        "-",
+        "-"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "-"
+        ],
+        "n": "-"
+      }
+    },
+    {
+      "name": "extra: -- makes negative numbers positional",
+      "argv": [
+        "--",
+        "-5",
+        "-6"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "-5",
+          "-6"
+        ]
+      }
+    },
+    {
+      "name": "extra: single dash numeric flag",
+      "argv": [
+        "-5"
+      ],
+      "options": {},
+      "expected": {
+        "5": true,
+        "_": []
+      }
+    },
+    {
+      "name": "extra: number after -- stays string",
+      "argv": [
+        "--",
+        "5"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "5"
+        ]
+      }
+    },
+    {
+      "name": "extra: terminator after flags",
+      "argv": [
+        "--x",
+        "1",
+        "--",
+        "--x=2"
+      ],
+      "options": {},
+      "expected": {
+        "_": [
+          "--x=2"
+        ],
+        "x": 1
+      }
+    },
+    {
+      "name": "extra: terminator collection empty",
+      "argv": [
+        "--"
+      ],
+      "options": {
+        "--": true
+      },
+      "expected": {
+        "_": [],
+        "--": []
+      }
+    },
+    {
+      "name": "extra: repeated long values",
+      "argv": [
+        "--x=1",
+        "--x=2"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "name": "extra: repeated dotted values",
+      "argv": [
+        "--x.y",
+        "a",
+        "--x.y",
+        "b"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "x": {
+          "y": [
+            "a",
+            "b"
+          ]
+        }
+      }
+    },
+    {
+      "name": "extra: repeated boolean replaces",
+      "argv": [
+        "--flag",
+        "--flag"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "flag": true
+      }
+    },
+    {
+      "name": "extra: boolean then value replaces",
+      "argv": [
+        "--x",
+        "5"
+      ],
+      "options": {
+        "boolean": [
+          "x"
+        ]
+      },
+      "expected": {
+        "_": [
+          5
+        ],
+        "x": true
+      }
+    },
+    {
+      "name": "extra: value then boolean replaces",
+      "argv": [
+        "--x=5",
+        "--x"
+      ],
+      "options": {
+        "boolean": [
+          "x"
+        ]
+      },
+      "expected": {
+        "_": [],
+        "x": true
+      }
+    },
+    {
+      "name": "extra: negation of dotted key",
+      "argv": [
+        "--no-a.b"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "a": {
+          "b": false
+        }
+      }
+    },
+    {
+      "name": "extra: inline no- key is a normal key",
+      "argv": [
+        "--no-x=1"
+      ],
+      "options": {},
+      "expected": {
+        "_": [],
+        "no-x": 1
+      }
+    },
+    {
+      "name": "extra: all boolean with equals and positional",
+      "argv": [
+        "--one",
+        "two",
+        "--three=4"
+      ],
+      "options": {
+        "boolean": true
+      },
+      "expected": {
+        "_": [
+          "two"
+        ],
+        "one": true,
+        "three": 4
+      }
+    },
+    {
+      "name": "extra: default number",
+      "argv": [],
+      "options": {
+        "default": {
+          "n": 7.5
+        }
+      },
+      "expected": {
+        "_": [],
+        "n": 7.5
+      }
+    },
+    {
+      "name": "extra: default string",
+      "argv": [],
+      "options": {
+        "default": {
+          "s": "hello"
+        }
+      },
+      "expected": {
+        "_": [],
+        "s": "hello"
+      }
+    },
+    {
+      "name": "extra: default array",
+      "argv": [],
+      "options": {
+        "default": {
+          "list": [
+            1,
+            "two"
+          ]
+        }
+      },
+      "expected": {
+        "_": [],
+        "list": [
+          1,
+          "two"
+        ]
+      }
+    },
+    {
+      "name": "extra: default object",
+      "argv": [],
+      "options": {
+        "default": {
+          "obj": {
+            "a": 1
+          }
+        }
+      },
+      "expected": {
+        "_": [],
+        "obj": {
+          "a": 1
+        }
+      }
+    },
+    {
+      "name": "extra: default alias propagation",
+      "argv": [],
+      "options": {
+        "alias": {
+          "z": [
+            "zoom"
+          ]
+        },
+        "default": {
+          "z": 5
+        }
+      },
+      "expected": {
+        "_": [],
+        "z": 5,
+        "zoom": 5
+      }
+    },
+    {
+      "name": "extra: default only when absent",
+      "argv": [
+        "--a.b",
+        "22"
+      ],
+      "options": {
+        "default": {
+          "a.b": 11
+        }
+      },
+      "expected": {
+        "_": [],
+        "a": {
+          "b": 22
+        }
+      }
+    },
+    {
+      "name": "extra: string underscores",
+      "argv": [
+        "-",
+        "5",
+        "x"
+      ],
+      "options": {
+        "string": [
+          "_"
+        ]
+      },
+      "expected": {
+        "_": [
+          "-",
+          "5",
+          "x"
+        ]
+      }
+    },
+    {
+      "name": "extra: unknown false drops positional but stopEarly still copies",
+      "argv": [
+        "bad",
+        "later",
+        "--flag"
+      ],
+      "options": {
+        "stopEarly": true
+      },
+      "expected": {
+        "_": [
+          "later",
+          "--flag"
+        ]
+      },
+      "unknown": {
+        "returns": false
+      },
+      "unknownCalls": [
+        "bad"
+      ]
+    }
+  ]
+}

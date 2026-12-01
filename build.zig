@@ -57,6 +57,8 @@ pub fn build(b: *std.Build) void {
         const vscode_textmate = vscode_textmate_dep.module("vscode_textmate");
         const ui_dep = b.dependency("ui", .{ .target = target, .optimize = optimize });
         const ui = ui_dep.module("ui");
+        const minimist_dep = b.dependency("minimist", .{ .target = target, .optimize = optimize });
+        const minimist = minimist_dep.module("minimist");
         const markdown = markdownModule(b, target, optimize);
         const vscode_syntax = vscodeSyntaxAssets(b, target, optimize);
         const ghostty_vt = ghosttyVtModule(b, target);
@@ -74,11 +76,14 @@ pub fn build(b: *std.Build) void {
         const app_build_options = b.addOptions();
         app_build_options.addOption(bool, "e2e", false);
         app_build_options.addOption(bool, "fsevents", enable_fsevents);
+        app_build_options.addOption([]const u8, "version", b.option([]const u8, "version", "Product version printed by --version") orelse "0.4.0");
+        app_build_options.addOption([]const u8, "commit", b.option([]const u8, "commit", "Revision printed by --version") orelse "Unknown commit");
         app_build_options.addOption(bool, "allocator_stack_traces", b.option(bool, "allocator-stack-traces", "Record allocation stack traces in Debug editor builds") orelse false);
         exe.root_module.addOptions("build_options", app_build_options);
         exe.root_module.addImport("oniguruma", onig);
         exe.root_module.addImport("vscode_textmate", vscode_textmate);
         exe.root_module.addImport("ui", ui);
+        exe.root_module.addImport("minimist", minimist);
         exe.root_module.addImport("markdown", markdown);
         exe.root_module.addImport("vscode-syntax", vscode_syntax);
         exe.root_module.addImport("ghostty-vt", ghostty_vt);
@@ -111,7 +116,7 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        setupTests(b, target, optimize, onig, vscode_textmate, ui, markdown, vscode_syntax, ghostty_vt, onig_paths, onig_static, gallery_test_step);
+        setupTests(b, target, optimize, onig, vscode_textmate, ui, minimist, markdown, vscode_syntax, ghostty_vt, onig_paths, onig_static, gallery_test_step);
     }
 
     setupWatcherTests(b, target, optimize);
@@ -802,6 +807,7 @@ fn createTestRootModule(
     onig: *std.Build.Module,
     vscode_textmate: *std.Build.Module,
     ui: *std.Build.Module,
+    minimist: *std.Build.Module,
     markdown: *std.Build.Module,
     vscode_syntax: *std.Build.Module,
     ghostty_vt: *std.Build.Module,
@@ -820,6 +826,7 @@ fn createTestRootModule(
     module.addImport("oniguruma", onig);
     module.addImport("vscode_textmate", vscode_textmate);
     module.addImport("ui", ui);
+    module.addImport("minimist", minimist);
     module.addImport("markdown", markdown);
     module.addImport("vscode-syntax", vscode_syntax);
     module.addImport("ghostty-vt", ghostty_vt);
@@ -840,7 +847,7 @@ fn createTestRootModule(
     return module;
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, ghostty_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step) void {
+fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, ghostty_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step) void {
     const test_step = b.step("test", "Run all tests");
     const bench_file = b.option(
         []const u8,
@@ -857,6 +864,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             onig,
             vscode_textmate,
             ui,
+            minimist,
             markdown,
             vscode_syntax,
             ghostty_vt,
@@ -882,6 +890,29 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const run_media_image_tests = b.addRunArtifact(media_image_tests);
     const media_image_step = b.step("test-media-image", "Run terminal image decoder parity tests");
     media_image_step.dependOn(&run_media_image_tests.step);
+    // Standalone minimist package tests run with the normal test target.
+    const minimist_test_module = b.createModule(.{
+        .root_source_file = b.path("minimist/test/tests.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    minimist_test_module.addImport("minimist", minimist);
+    const minimist_tests = b.addTest(.{
+        .name = "minimist_tests",
+        .root_module = minimist_test_module,
+    });
+    test_step.dependOn(&b.addRunArtifact(minimist_tests).step);
+
+    // Focused runner for the VS Code CLI parser and extension-management
+    // command suites.
+    const cli_tests = b.addTest(.{
+        .name = "cli_tests",
+        .root_module = tests.root_module,
+        .filters = &.{ "formatOptions", "parseArgs", "argvHelper", "ExtensionManagementCLI", "merge editor model", "mapping:", "mergeEditorSession", "app:" },
+    });
+    const run_cli_tests = b.addRunArtifact(cli_tests);
+    const cli_test_step = b.step("test-cli", "Run CLI argument and extension-management tests");
+    cli_test_step.dependOn(&run_cli_tests.step);
 
     // Focused runner for the editor core (`src/vs/editor/common/core`).
     const core_tests = b.addTest(.{
@@ -934,6 +965,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         onig,
         vscode_textmate,
         ui,
+        minimist,
         markdown,
         vscode_syntax,
         ghostty_vt,
@@ -1024,6 +1056,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             onig,
             vscode_textmate,
             ui,
+            minimist,
             markdown,
             vscode_syntax,
             ghostty_vt,
@@ -1106,6 +1139,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             onig,
             vscode_textmate,
             ui,
+            minimist,
             markdown,
             vscode_syntax,
             ghostty_vt,
@@ -1131,6 +1165,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             onig,
             vscode_textmate,
             ui,
+            minimist,
             markdown,
             vscode_syntax,
             ghostty_vt,

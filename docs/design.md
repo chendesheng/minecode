@@ -2839,3 +2839,43 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   bar positioning are not available; the terminal keeps the bell in its status
   bar. The modal extension prompt still uses the quick-input adapter, and the
   per-source filter picker and full command-URI arguments remain unported.
+
+
+## VS Code CLI port
+
+The command line is ported from the pinned desktop CLI instead of being
+hand-written in the terminal shell:
+
+- `minimist/` is a standalone Zig package mirroring the locked `minimist`
+  1.2.8 release, with the upstream test suites and shared JavaScript/Zig
+  conformance vectors. `src/vs/platform/environment/node/argv.zig` ports
+  VS Code's option table, alias/deprecation/empty-value normalization,
+  unknown-option diagnostics, `formatOptions`, help and version formatting.
+- `src/vs/platform/environment/common/argv.zig` owns the typed
+  `NativeParsedArgs` result. `argvHelper.zig` ports `parseAndValidate`, the
+  `--goto` assertion, `addArg` and the CLI-launch environment check.
+- `src/vs/code/node/cli.zig` selects help, version, extension management or an
+  interactive launch before terminal setup. `cliProcessMain.zig` composes the
+  scanner, installer and Open VSX gallery for the headless commands, returning
+  the process status. `src/tui/app.zig` only collects process arguments and
+  hands the launch result to the workbench; the previous argument loop is gone.
+- `--goto` uses `parseLineAndColumnAware` with upstream segment semantics and
+  routes the caret through the editor service's selection options. `--diff`
+  reads both operands into the existing diff pane (`DiffEditorInput`), keeping
+  original/modified order. `--merge` opens the result operand and attaches the
+  ported `MergeEditorModel` through `mergeEditorSession.zig`.
+- The extension-management CLI lives in
+  `src/vs/platform/extensionManagement/common/extensionManagementCLI.zig` and
+  uses `extensionsScannerService`, the transactional installer and the Open VSX
+  adapter. List/install/uninstall/update precedence, messages, exact versions,
+  prerelease channels, force behavior and partial outcomes follow upstream.
+
+The merge editor is a model-first port: `browser/model/` contains the upstream
+diff computation, mappings, modified base ranges, conflict state and result
+editing, with the observable framework replaced by synchronous recomputation
+and explicit diff listeners. `mergeEditorSession.zig` adapts the browser input
+model to the terminal by driving the already-open result editor. The three-pane
+merge view, pane alignment, gutter, conflict-action widgets, merge commands
+palette registration and serializer are not ported; the result document stays
+editable and `Ctrl+S` (a TUI-added binding) writes the result operand. The three
+source files are read-only. See `docs/usage.md#command-line` for the key map.

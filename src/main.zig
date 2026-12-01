@@ -20,6 +20,6 @@ pub const debug = struct {
 /// (libghostty-vt's parser included) into the workbench log file instead.
 pub const std_options: std.Options = .{ .logFn = app.logStd };
 
-pub fn main(init: std.process.Init) !void {
-    try app.main(init);
+pub fn main(init: std.process.Init) !u8 {
+    return app.main(init);
 }

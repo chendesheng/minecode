@@ -795,11 +795,15 @@ comptime {
     _ = @import("./vs/workbench/contrib/extensions/browser/extensionsWidgets.zig");
     _ = @import("./vs/workbench/services/extensions/common/abstractExtensionService.zig");
     _ = @import("./vs/platform/environment/common/environmentService.zig");
+    _ = @import("./vs/platform/environment/common/argv.zig");
+    _ = @import("./vs/platform/environment/node/argvHelper.zig");
+    _ = @import("./vs/platform/environment/test/node/argv.test.zig");
     _ = @import("./vs/platform/extensionManagement/common/extensionManagementUtil.zig");
     _ = @import("./vs/platform/extensionManagement/test/node/extensionsScannerService.test.zig");
     _ = @import("./vs/platform/extensionManagement/test/common/extensionNls.test.zig");
     _ = @import("./vs/workbench/services/extensions/common/extensionsRegistry.zig");
     _ = @import("./vs/platform/extensionManagement/test/common/extensionGalleryService.test.zig");
+    _ = @import("./vs/platform/extensionManagement/test/common/extensionManagementCLI.test.zig");
     _ = @import("./vs/platform/extensionManagement/test/node/extensionManagementService.test.zig");
     _ = @import("./vs/platform/extensions/test/common/extensionValidator.test.zig");
     _ = @import("./vs/workbench/contrib/extensions/test/browser/extensionEditor.test.zig");
@@ -876,6 +880,9 @@ comptime {
     _ = @import("./vs/platform/request/test/node/requestService.test.zig");
 }
 comptime {
+    _ = @import("./vs/workbench/contrib/mergeEditor/test/browser/mapping.test.zig");
+    _ = @import("./vs/workbench/contrib/mergeEditor/test/browser/model.test.zig");
+    _ = @import("./vs/workbench/contrib/mergeEditor/test/browser/mergeEditorSession.test.zig");
     _ = @import("./vs/workbench/contrib/debug/test/browser/debugSession.test.zig");
     _ = @import("./vs/workbench/contrib/testing/common/testId.zig");
     _ = @import("./vs/workbench/contrib/testing/common/testTypes.zig");

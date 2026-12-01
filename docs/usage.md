@@ -35,6 +35,14 @@ minecode                              # open the current directory
 minecode [<folder>] [<file>...]
 minecode --session <file> [<folder>] [<file>...]
 minecode --preview <file>
+minecode -g <file:line[:character]> [<file>...]
+minecode -d <original> <modified>
+minecode -m <input1> <input2> <base> <result>
+minecode --help | --version
+minecode --list-extensions [--show-versions] [--category <name>]
+minecode --install-extension <id|vsix>... [--pre-release] [--force]
+minecode --uninstall-extension <id|vsix>... [--force]
+minecode --update-extensions
 minecode [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <dir>] [<file>...]
 ```
 
@@ -46,6 +54,50 @@ matching upstream VS Code. `--session` restores the saved tab/group session
 and writes it back on exit; a missing session file falls back to the given
 paths, so `--session` still needs a restorable file or a path of its own and
 does not add the current directory. `--preview` opens a single file read-only.
+
+`--help`, `-h`, `--version` and `-v` print to stdout and exit successfully with
+redirected streams and no TTY. The help text is generated from the same option
+table the parser uses; only implemented switches are listed. Unknown switches
+produce the upstream warning on stderr. Malformed `--goto` operands print the
+upstream validation message and exit like the pinned CLI.
+
+`-g`/`--goto` splits a trailing `:line[:character]` (Windows drive letters are
+preserved), opens the file, and reveals the one-based caret position. `-d`/
+`--diff` opens one diff editor with the original operand on the left and the
+modified operand on the right. With an operand count other than two it falls
+back to opening the operands normally, matching the desktop CLI.
+
+`-m`/`--merge` takes two modified inputs, the common base and the result file,
+then opens the result in the workbench with the ported merge model attached.
+The result is reset from base + auto-merge only when it contains conflict
+markers. The TUI merge commands are:
+
+| Key | Action |
+| --- | --- |
+| `Alt+1` | Toggle the current conflict's input 1 change |
+| `Alt+2` | Toggle the current conflict's input 2 change |
+| `F8` / `F7` | Next / previous unhandled conflict |
+| `Ctrl+S` | Save the result operand |
+
+The three source operands are read-only inputs and are never written. The
+multi-pane merge view, gutter, conflict-action widgets and merge serializer
+from the browser workbench are not ported; the result editor, conflict state
+and save path are functional. Merge keybindings are TUI-specific (upstream
+exposes the commands through menus without default keys).
+
+Headless extension management writes command output to stdout and failures to
+stderr, returning exit status 1 when a command fails. It uses the default
+profile's extensions directory and the same `--extensions-dir` override as an
+interactive launch. `--list-extensions` sorts and deduplicates IDs;
+`--show-versions` appends `@<version>`; `--category ''` lists the valid
+categories and an invalid category prints the upstream message. Install accepts
+repeated IDs or VSIX paths, exact `@<version>` selectors, `@prerelease` and
+`--pre-release`. Update queries the Open VSX gallery for compatible versions,
+honors each installed extension's release channel and reports per-extension
+outcomes. Uninstall accepts IDs or VSIX paths and refuses system extensions and
+user-installed extensions marked built-in unless `--force` is given. The native
+`tunnel`, `serve-web`, `agent` and `chat` subcommands are not supported and are
+rejected with the upstream message.
 
 The TUI user-data directory is selected in upstream order: `MINECODE_PORTABLE`
 (`<portable>/user-data`), `VSCODE_APPDATA` (`<appdata>/minecode`),

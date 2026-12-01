@@ -2709,3 +2709,14 @@ state; Tab moves focus between the history and the scrollable output. The
 current output projection is plain text, preserving Unicode and filtering
 terminal marker/control sequences. Full ANSI styling, marked-range selection,
 rich diff/Markdown and stack-frame navigation remain unported.
+
+
+## Merge editor terminal adaptation
+
+The merge editor currently uses the normal terminal editor for its result pane.
+Conflict commands (`Alt+1`, `Alt+2`, `F7`, `F8`, `Ctrl+S`) operate on the
+ported merge model; there is no multi-pane merge layout, conflict gutter,
+scroll synchronization or `View`/`ViewPart` merge view yet. The result editor
+is the ordinary text editor, so its caret, selection, scrolling and repaint
+behavior are the existing terminal editor behavior rather than a merge-specific
+view adaptation.
