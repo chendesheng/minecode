@@ -2846,18 +2846,23 @@ test "Workbench: list keybindings route to the focused sidebar" {
 
     const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     defer allocator.free(root);
+    const path_a = try std.fmt.allocPrint(allocator, "{s}/a.txt", .{root});
+    defer allocator.free(path_a);
     var file_a = try tmp.dir.createFile(io, "a.txt", .{});
     try file_a.writeStreamingAll(io, "a");
     file_a.close(io);
     var file_b = try tmp.dir.createFile(io, "b.txt", .{});
     try file_b.writeStreamingAll(io, "b");
     file_b.close(io);
+    var file_c = try tmp.dir.createFile(io, "c.txt", .{});
+    try file_c.writeStreamingAll(io, "c");
+    file_c.close(io);
 
     const keybindings_path = try std.fmt.allocPrint(allocator, "{s}/list-keybindings.json", .{root});
     defer allocator.free(keybindings_path);
     var keybindings = try std.Io.Dir.cwd().createFile(io, keybindings_path, .{});
     try keybindings.writeStreamingAll(io,
-        \\[ { "key": "j", "command": "list.focusDown", "when": "listFocus" } ]
+        \\[ { "key": "y", "command": "list.focusDown", "when": "listFocus" } ]
     );
     keybindings.close(io);
 
@@ -2868,20 +2873,26 @@ test "Workbench: list keybindings route to the focused sidebar" {
     try workbench.initSidebarFromWorkspace();
     pumpSidebarForTests(workbench);
     try workbench.setKeybindingsPaths(&.{keybindings_path});
+    try workbench.openPath(path_a);
+    pumpSidebarForTests(workbench);
+    workbench.focusSidebar();
+    try std.testing.expectEqualStrings("a.txt", workbench.sidebar.?.selectedNode().?.name);
 
-    var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
+    var y = ui.KeyEvent{ .key = .{ .char = 'y' } };
     // The binding is gated by `listFocus`; the editor does not match it.
     workbench.focusEditor();
-    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &j)));
+    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &y)));
     workbench.focusSidebar();
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &j));
+    // Unhandled side bar keys reach the keybinding resolver, like DOM bubbling.
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &y));
+    try std.testing.expectEqualStrings("b.txt", workbench.sidebar.?.selectedNode().?.name);
 
     // File-service notifications schedule the user-keybinding owner's reload
     // independently of settings.json, even while the editor is idle.
     const old = workbench.user_keybindings.current;
     try std.Io.Dir.cwd().writeFile(io, .{
         .sub_path = keybindings_path,
-        .data = "[{ \"key\": \"k\", \"command\": \"list.focusDown\", \"when\": \"listFocus\" }]",
+        .data = "[{ \"key\": \"z\", \"command\": \"list.focusDown\", \"when\": \"listFocus\" }]",
     });
     try workbench.file_watcher_service.?.on_did_change.fire(&.{.{ .type = .UPDATED, .resource = keybindings_path }});
     var guard: usize = 0;
@@ -2890,9 +2901,281 @@ test "Workbench: list keybindings route to the focused sidebar" {
         std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
     }
     try std.testing.expect(old != workbench.user_keybindings.current);
-    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &j)));
+    workbench.focusEditor();
+    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &y)));
+    workbench.focusSidebar();
+    // The removed user binding no longer moves the selection; the reloaded one does.
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &y));
+    try std.testing.expectEqualStrings("b.txt", workbench.sidebar.?.selectedNode().?.name);
+    var z = ui.KeyEvent{ .key = .{ .char = 'z' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &z));
+    try std.testing.expectEqualStrings("c.txt", workbench.sidebar.?.selectedNode().?.name);
+}
+
+test "Workbench: Vim list keys navigate the focused Explorer" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const names = [_][]const u8{
+        "f00.txt", "f01.txt", "f02.txt", "f03.txt", "f04.txt", "f05.txt",
+        "f06.txt", "f07.txt", "f08.txt", "f09.txt", "f10.txt", "f11.txt",
+    };
+    for (names) |name| {
+        var file = try tmp.dir.createFile(io, name, .{});
+        try file.writeStreamingAll(io, "x");
+        file.close(io);
+    }
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const first_path = try std.fmt.allocPrint(allocator, "{s}/f00.txt", .{root});
+    defer allocator.free(first_path);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 10);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    try wb.openPath(first_path);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    try std.testing.expectEqualStrings("f00.txt", wb.sidebar.?.selectedNode().?.name);
+
+    var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &j));
+    try std.testing.expectEqualStrings("f01.txt", wb.sidebar.?.selectedNode().?.name);
     var k = ui.KeyEvent{ .key = .{ .char = 'k' } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &k));
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &k));
+    try std.testing.expectEqualStrings("f00.txt", wb.sidebar.?.selectedNode().?.name);
+
+    var shift_g = ui.KeyEvent{ .key = .{ .char = 'G' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &shift_g));
+    try std.testing.expectEqualStrings("f11.txt", wb.sidebar.?.selectedNode().?.name);
+    var g = ui.KeyEvent{ .key = .{ .char = 'g' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &g));
+    try std.testing.expectEqualStrings("f11.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &g));
+    try std.testing.expectEqualStrings("f00.txt", wb.sidebar.?.selectedNode().?.name);
+
+    var ctrl_d = ui.KeyEvent{ .key = .{ .char = 'd' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &ctrl_d));
+    const after_page_down = wb.sidebar.?.selectedNode().?.name;
+    try std.testing.expect(std.mem.order(u8, "f00.txt", after_page_down) == .lt);
+    var ctrl_u = ui.KeyEvent{ .key = .{ .char = 'u' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &ctrl_u));
+    const after_page_up = wb.sidebar.?.selectedNode().?.name;
+    try std.testing.expect(std.mem.order(u8, after_page_up, after_page_down) == .lt);
+
+    // l is list.select: on a file it opens the editor.
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &g));
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &g));
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &j));
+    var l = ui.KeyEvent{ .key = .{ .char = 'l' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &l));
+    pumpOpenForTests(wb);
+    try std.testing.expect(wb.activeTab() != null);
+    try std.testing.expectEqualStrings("f01.txt", wb.activeTab().?.input.getName());
+}
+
+test "Workbench: Vim list keys collapse and expand Explorer folders" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "dir");
+    var inside = try tmp.dir.createFile(io, "dir/inside.txt", .{});
+    try inside.writeStreamingAll(io, "i");
+    inside.close(io);
+    var file_a = try tmp.dir.createFile(io, "a.txt", .{});
+    try file_a.writeStreamingAll(io, "a");
+    file_a.close(io);
+
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const path_a = try std.fmt.allocPrint(allocator, "{s}/a.txt", .{root});
+    defer allocator.free(path_a);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 10);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    try wb.openPath(path_a);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+
+    // Directories sort first, so `k` from a.txt selects the folder.
+    var k = ui.KeyEvent{ .key = .{ .char = 'k' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &k));
+    try std.testing.expectEqualStrings("dir", wb.sidebar.?.selectedNode().?.name);
+    var l = ui.KeyEvent{ .key = .{ .char = 'l' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &l));
+    try std.testing.expect(wb.sidebar.?.isExpanded(wb.sidebar.?.selectedNode().?));
+    pumpSidebarForTests(wb);
+
+    var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &j));
+    try std.testing.expectEqualStrings("inside.txt", wb.sidebar.?.selectedNode().?.name);
+    var h = ui.KeyEvent{ .key = .{ .char = 'h' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &h));
+    try std.testing.expectEqualStrings("dir", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &h));
+    try std.testing.expect(!wb.sidebar.?.isExpanded(wb.sidebar.?.selectedNode().?));
+
+    var o = ui.KeyEvent{ .key = .{ .char = 'o' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &o));
+    try std.testing.expect(wb.sidebar.?.isExpanded(wb.sidebar.?.selectedNode().?));
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &o));
+    try std.testing.expect(!wb.sidebar.?.isExpanded(wb.sidebar.?.selectedNode().?));
+
+    // `o` on a file only selects; it does not open an editor.
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &j));
+    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+    const tabs = wb.tabCount();
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &o));
+    try std.testing.expectEqual(tabs, wb.tabCount());
+}
+
+test "Workbench: Vim list keys ignore text inputs and unregistered lists" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const path_a = try std.fmt.allocPrint(allocator, "{s}/a.txt", .{root});
+    defer allocator.free(path_a);
+    var file_a = try tmp.dir.createFile(io, "a.txt", .{});
+    try file_a.writeStreamingAll(io, "a");
+    file_a.close(io);
+    var file_b = try tmp.dir.createFile(io, "b.txt", .{});
+    try file_b.writeStreamingAll(io, "b");
+    file_b.close(io);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    try wb.openPath(path_a);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+
+    const keys = try wb.ensureContextKeys();
+    var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
+
+    // The search input owns the keyboard; the list bindings do not match.
+    _ = try wb.showActivityById("search");
+    wb.focusSidebar();
+    try std.testing.expect(keys.getValue("inputFocus").boolean);
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &j));
+    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+
+    // The Extensions view has no list registered with IListService.
+    _ = try wb.showActivityById("extensions");
+    wb.focusSidebar();
+    try std.testing.expect(!keys.getValue("explorerViewletFocus").boolean);
+    try std.testing.expect(!keys.getValue("searchViewFocus").boolean);
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &j));
+    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+}
+
+test "Workbench: slash search jumps through the focused Explorer" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const names = [_][]const u8{ "alpha.txt", "beta.txt", "gamma.txt", "delta.txt" };
+    for (names) |name| {
+        var file = try tmp.dir.createFile(io, name, .{});
+        try file.writeStreamingAll(io, "x");
+        file.close(io);
+    }
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const first_path = try std.fmt.allocPrint(allocator, "{s}/alpha.txt", .{root});
+    defer allocator.free(first_path);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    try wb.openPath(first_path);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
+
+    var slash = ui.KeyEvent{ .key = .{ .char = '/' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &slash));
+    try std.testing.expect(shell.listSearchActive(wb));
+
+    var g = ui.KeyEvent{ .key = .{ .char = 'g' } };
+    var a = ui.KeyEvent{ .key = .{ .char = 'a' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &g));
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &a));
+    try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &enter));
+    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+
+    // Escape restores the selection from before the search.
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &slash));
+    var d = ui.KeyEvent{ .key = .{ .char = 'd' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &d));
+    try std.testing.expectEqualStrings("delta.txt", wb.sidebar.?.selectedNode().?.name);
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &escape));
+    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+
+    // The input replaces the side bar title row while it is open.
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &slash));
+    var z = ui.KeyEvent{ .key = .{ .char = 'z' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &z));
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &z));
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const title = sidebar_part_mod.layout(&wb.sidebar_part, wb.geometry().sidebarRect()).title;
+    const title_text = try wb.frame.present().rowText(allocator, ui.cell.snap(title.y));
+    defer allocator.free(title_text);
+    try std.testing.expect(std.mem.indexOf(u8, title_text, "/zz") != null);
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &escape));
+    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+}
+
+test "Workbench: unhandled sidebar keys reach global shortcuts" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    var file_a = try tmp.dir.createFile(io, "a.txt", .{});
+    try file_a.writeStreamingAll(io, "a");
+    file_a.close(io);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+
+    const shown = wb.geometry().panelShown();
+    var ctrl_j = ui.KeyEvent{ .key = .{ .char = 'j' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &ctrl_j));
+    try std.testing.expect(shown != wb.geometry().panelShown());
 }
 
 test "Workbench: color theme settings load a registered theme palette" {

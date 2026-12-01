@@ -180,7 +180,43 @@ pub const OutlinePane = struct {
     }
 
     pub fn registerList(self: *OutlinePane, service: *list_service.ListService) !void {
-        try service.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
+        try service.register(.{
+            .context = self,
+            .focus = &self.list_focus,
+            .run = runListCommand,
+            .type_navigation = .{
+                .context = self,
+                .count = typeNavigationCount,
+                .label = typeNavigationLabel,
+                .selected_index = typeNavigationSelected,
+                .select_index = typeNavigationSelect,
+            },
+        });
+    }
+
+    fn typeNavigationCount(context: *anyopaque) usize {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        return self.rowCount();
+    }
+
+    fn typeNavigationLabel(context: *anyopaque, index: usize) ?[]const u8 {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        return self.rowLabel(index);
+    }
+
+    fn typeNavigationSelected(context: *anyopaque) ?usize {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        const selected = self.selectionElement() orelse return null;
+        for (0..self.rowCount()) |index| {
+            if (self.renderedElement(index) == selected) return index;
+        }
+        return null;
+    }
+
+    fn typeNavigationSelect(context: *anyopaque, index: usize) void {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        const element = self.renderedElement(index) orelse return;
+        self.setSelectionElement(element);
     }
 
     pub fn setPaneFocused(self: *OutlinePane, focused: bool) void {

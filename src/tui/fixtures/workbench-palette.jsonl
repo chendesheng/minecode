@@ -18,6 +18,7 @@
 ["workbench.action.editor.changeLanguageMode","Change Language Mode","Editor","",true,false,false,true,true]
 ["workbench.action.files.save","Save","File","",true,false,false,true,true]
 ["workbench.action.files.revert","Revert File","File","",true,false,false,true,true]
+["list.triggerTypeNavigation","Trigger Type Navigation","List","",false,false,false,false,false]
 ["list.focusUp","Focus Previous Item","List","",true,false,false,true,true]
 ["list.focusDown","Focus Next Item","List","",true,false,false,true,true]
 ["list.focusFirst","Focus First Item","List","",true,false,false,true,true]

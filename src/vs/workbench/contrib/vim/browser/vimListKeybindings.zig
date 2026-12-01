@@ -1,0 +1,53 @@
+// VSCodeVim-compatible list navigation defaults.
+//
+// VS Code core has no h/j/k/l list bindings. VSCodeVim contributes these from
+// its package.json `contributes.keybindings` with
+// `when: "listFocus && !inputFocus"`. The terminal ships the same defaults,
+// always on and independent of the native Vim built-in, a product difference
+// recorded in docs/vim.md.
+//
+// The extra view-focus disjunction keeps the bindings off lists that do not
+// register with IListService: `listFocus` is currently derived from side bar
+// focus, so without it an unregistered view (Extensions, Timeline) could move
+// a stale last-focused list. `/` is omitted because it maps to list type
+// navigation (`list.triggerTypeNavigation`), which is not ported.
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const keybinding_registry = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+
+const list_focus = contextkey.Expr{ .Defined = "listFocus" };
+const no_input_focus = contextkey.Expr{ .Not = "inputFocus" };
+const explorer_focus = contextkey.Expr{ .Defined = "explorerViewletFocus" };
+const search_focus = contextkey.Expr{ .Defined = "searchViewFocus" };
+const scm_focus = contextkey.Expr{ .Defined = "scmViewFocus" };
+const multi_diff_focus = contextkey.Expr{ .Defined = "multiDiffEditorFileListFocus" };
+const list_view_focus = contextkey.Expr{ .Or = @constCast(&[_]*const contextkey.Expr{
+    &explorer_focus,
+    &search_focus,
+    &scm_focus,
+    &multi_diff_focus,
+}) };
+const when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{
+    &list_focus,
+    &no_input_focus,
+    &list_view_focus,
+}) };
+const slash_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{
+    &when,
+    &explorer_focus,
+}) };
+
+const weight = @backingInt(keybinding_registry.KeybindingWeight.BuiltinExtension);
+
+pub const rules = [_]keybinding_registry.IKeybindingRule{
+    .{ .id = "list.focusDown", .weight = weight, .when = &when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyJ) } },
+    .{ .id = "list.focusUp", .weight = weight, .when = &when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyK) } },
+    .{ .id = "list.collapse", .weight = weight, .when = &when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyH) } },
+    .{ .id = "list.select", .weight = weight, .when = &when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyL) } },
+    .{ .id = "list.toggleExpand", .weight = weight, .when = &when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyO) } },
+    .{ .id = "list.focusFirst", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyChord(@backingInt(key_codes.KeyCode.KeyG), @backingInt(key_codes.KeyCode.KeyG)) } },
+    .{ .id = "list.focusLast", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyG) } },
+    .{ .id = "list.focusPageDown", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyD) } },
+    .{ .id = "list.focusPageUp", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyU) } },
+    .{ .id = "list.triggerTypeNavigation", .weight = weight, .when = &slash_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Slash) } },
+};

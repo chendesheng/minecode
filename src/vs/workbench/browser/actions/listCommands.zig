@@ -20,7 +20,24 @@ fn listAction(comptime id: []const u8, title: []const u8, comptime operation: li
     };
 }
 
+/// Upstream `list.triggerTypeNavigation` (the deprecated
+/// `list.toggleKeyboardNavigation` alias points here). The terminal host owns
+/// the visible input; unsupported lists simply have no `type_navigation`.
+pub const trigger_type_navigation: actions.Action2 = .{
+    .command = .{ .id = "list.triggerTypeNavigation", .title = "Trigger Type Navigation", .category = "List" },
+    .context = @constCast(&{}),
+    .run_fn = struct {
+        fn run(_: *anyopaque, accessor: ServicesAccessor) !void {
+            const service = try accessor.get(lists.list_service_id);
+            const widget = service.lastFocusedList() orelse return;
+            const search = try accessor.get(lists.list_search_service_id);
+            try search.start(widget);
+        }
+    }.run,
+};
+
 pub const list_actions = [_]actions.Action2{
+    trigger_type_navigation,
     listAction("list.focusUp", "Focus Previous Item", .focus_previous),
     listAction("list.focusDown", "Focus Next Item", .focus_next),
     listAction("list.focusFirst", "Focus First Item", .focus_first),

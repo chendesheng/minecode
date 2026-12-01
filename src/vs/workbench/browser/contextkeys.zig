@@ -38,6 +38,7 @@ pub const WindowContextState = struct {
     sidebar_visible: bool,
     active_activity: []const u8,
     search_results_focused: bool,
+    list_search_active: bool = false,
     statusbar_focused: bool,
     terminal_focused: bool,
     panel_focused: bool,
@@ -322,9 +323,9 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.text_input_focus.set(.{ .boolean = state.editor_text_focused });
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
-        keys.list_focus.set(.{ .boolean = state.bulk_edit_preview_focused or state.multi_diff_file_list_focused or (state.sidebar_focused and (!search_active or state.search_results_focused)) });
+        keys.list_focus.set(.{ .boolean = state.bulk_edit_preview_focused or state.multi_diff_file_list_focused or (state.sidebar_focused and (!search_active or state.search_results_focused) and !state.list_search_active) });
         keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused) "refactorPreview" else "" });
-        keys.input_focus.set(.{ .boolean = state.sidebar_focused and search_active and !state.search_results_focused });
+        keys.input_focus.set(.{ .boolean = state.list_search_active or (state.sidebar_focused and search_active and !state.search_results_focused) });
         keys.status_bar_focus.set(.{ .boolean = state.statusbar_focused });
         keys.legacy_status_bar_focus.set(.{ .boolean = state.statusbar_focused });
         keys.terminal_focus.set(.{ .boolean = state.terminal_focused });

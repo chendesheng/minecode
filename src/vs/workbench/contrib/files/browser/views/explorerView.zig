@@ -334,7 +334,45 @@ pub const Sidebar = struct {
 
     pub fn registerList(self: *Sidebar, service: *list_service.ListService, editors: *const IEditorService) !void {
         self.list_editors = editors;
-        try service.register(.{ .context = self, .focus = &self.list_focus, .run = runListCommand });
+        try service.register(.{
+            .context = self,
+            .focus = &self.list_focus,
+            .run = runListCommand,
+            .type_navigation = .{
+                .context = self,
+                .count = typeNavigationCount,
+                .label = typeNavigationLabel,
+                .selected_index = typeNavigationSelected,
+                .select_index = typeNavigationSelect,
+            },
+        });
+    }
+
+    fn typeNavigationCount(context: *anyopaque) usize {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        return self.count();
+    }
+
+    fn typeNavigationLabel(context: *anyopaque, index: usize) ?[]const u8 {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        const item = self.renderedItem(index) orelse return null;
+        return item.name;
+    }
+
+    fn typeNavigationSelected(context: *anyopaque) ?usize {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        const selected = self.selectedNode() orelse return null;
+        for (0..self.count()) |index| {
+            if (self.renderedItem(index) == selected) return index;
+        }
+        return null;
+    }
+
+    fn typeNavigationSelect(context: *anyopaque, index: usize) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        const item = self.renderedItem(index) orelse return;
+        self.tree.setFocus(true);
+        self.selectElement(item);
     }
 
     /// Upstream ExplorerView subscribes to active editor changes when its
@@ -370,6 +408,14 @@ pub const Sidebar = struct {
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
         const self: *Sidebar = @ptrCast(@alignCast(context));
         self.tree.setFocus(true);
+        // Upstream `list.toggleExpand` only toggles collapsible tree elements;
+        // on a file it selects without opening. The terminal's Space path
+        // opens files, so keep the Vim `o` command from opening one.
+        if (operation == .toggle_expand and !self.tree.stickyScrollFocused()) {
+            if (self.tree.selectionNode()) |node| if (node.element) |item| {
+                if (!item.is_directory) return;
+            };
+        }
         const action = try self.handleKey(&.{ .key = operation.key() });
         switch (action) {
             .open => |path| if (self.list_editors) |editors| try editors.requestOpenEditor(path, .{}, .active),

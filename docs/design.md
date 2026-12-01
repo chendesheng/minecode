@@ -1161,7 +1161,18 @@ in [terminal-ui.md](terminal-ui.md).
   Search or Source Control view (`focusUp/Down/First/Last/PageUp/PageDown`,
   `collapse`, `expand`, `toggleExpand`, `select`); Explorer file-operation
   commands (rename/delete/copy/cut/paste/new file/folder) remain unported and
-  are filtered as unknown.
+  are filtered as unknown. A focused side bar view now passes keys it did not
+  handle to the global resolver before consuming them, so `listFocus` bindings
+  work on the real input path. The native Vim contribution ships VSCodeVim's
+  list bindings as always-on defaults
+  (`src/vs/workbench/contrib/vim/browser/vimListKeybindings.zig`) gated on
+  `listFocus && !inputFocus` and the Explorer/Search/SCM/multi-diff view focus
+  keys. `list.triggerTypeNavigation` is a terminal adaptation: the host paints
+  a one-row input over the side bar title and the focused list exposes its
+  visible labels and selection through `ListTypeNavigation` (Explorer and
+  Outline today). Prefix matching mirrors upstream's invisible type-ahead, and
+  `listSupportsKeyboardNavigation` is unnecessary because the command only
+  starts for lists that provide the callbacks.
 
 ### Workspace watcher
 

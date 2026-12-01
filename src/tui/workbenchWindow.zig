@@ -38,6 +38,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const ui = @import("ui");
+const list_service = @import("../vs/platform/list/browser/listService.zig");
 const editor_css = @import("../vs/editor/browser/editorCss.zig");
 const grid_mod = @import("../vs/base/browser/ui/grid/grid.zig");
 const sash_css = @import("../vs/base/browser/ui/sash/sash_css.zig");
@@ -273,11 +274,24 @@ const views_service = @import("../vs/workbench/services/views/common/viewsServic
 const ViewsService = @import("../vs/workbench/services/views/browser/viewsService.zig").ViewsService;
 const ViewRegistration = @import("../vs/workbench/services/views/browser/viewsService.zig").ViewRegistration;
 
+/// Terminal type-navigation (`/`) state. The query is rendered in the side bar
+/// title row and matched against the focused list's visible labels.
+const ListSearch = struct {
+    active: bool = false,
+    query: [128]u8 = undefined,
+    query_len: usize = 0,
+    /// Visible index selected when the input opened; Escape restores it.
+    origin: ?usize = null,
+    widget: ?list_service.WorkbenchListWidget = null,
+};
+
 pub const TerminalWorkbench = struct {
     core: workbench_core.Workbench,
     previous_state: ?PreviousState,
     lists: @import("../vs/platform/list/browser/listService.zig").ListService,
     list_api: @import("../vs/platform/list/browser/listService.zig").IListService,
+    list_search_api: list_service.IListSearchService,
+    list_search: ListSearch = .{},
     host_service: @import("../vs/workbench/services/host/browser/browserHostService.zig").BrowserHostService,
     host_api: @import("../vs/workbench/services/host/browser/host.zig").IHostService,
     storage_api: storage_mod.IStorageService,
@@ -571,6 +585,7 @@ pub const TerminalWorkbench = struct {
         self.pointer_shapes = false;
         self.media_status = null;
         self.focus = .editor;
+        self.list_search = .{};
         self.sidebar = null;
         self.hovered_sash = null;
         self.explorer_container = null;
@@ -1331,6 +1346,8 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(sidebar_part_mod.sidebar_view_menus_id, &self.sidebar_menus);
         self.list_api = self.lists.interface();
         _ = try self.services.set(@import("../vs/platform/list/browser/listService.zig").list_service_id, &self.list_api);
+        self.list_search_api = .{ .context = self, .start_fn = startListSearch };
+        _ = try self.services.set(list_service.list_search_service_id, &self.list_search_api);
 
         self.lifecycle_api = self.lifecycle.interface();
         self.layout_api = self.layout.interface();
@@ -1477,6 +1494,7 @@ pub const TerminalWorkbench = struct {
     fn initShellModels(self: *TerminalWorkbench, parent: *ui.Node, options: IWorkbenchOptions, has_previous_state: bool) !void {
         self.lists = .init(self.allocator);
         errdefer self.lists.deinit();
+        self.list_search = .{};
         self.host_service = .init(self.allocator);
         errdefer self.host_service.deinit();
         self.dialog_service = .init(self.allocator);
@@ -4413,6 +4431,7 @@ pub const TerminalWorkbench = struct {
             .sidebar_visible = geometry_value.sidebarShown(),
             .active_activity = self.activity_bar_part.active_id orelse "",
             .search_results_focused = if (self.search_window.view) |view| view.results_focused else false,
+            .list_search_active = self.list_search.active,
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminalFocused(),
             .panel_focused = (self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .panel) and geometry_value.panelShown(),
@@ -4761,6 +4780,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn setFocus(self: *TerminalWorkbench, focus: Focus) void {
+        if (focus != .sidebar and self.list_search.active) stopListSearch(self, false);
         self.focus = focus;
         self.sidebar_part.setFocused(focus == .sidebar);
         self.updatePartFocus() catch {};
@@ -5001,7 +5021,10 @@ fn explorerPaneHandleKey(context: *anyopaque, event: *ui.KeyEvent) !bool {
             self.setFocus(.editor);
             return true;
         },
-        .handled, .none => return true,
+        .handled => return true,
+        // Unhandled keys fall through to the workbench keybinding resolver in
+        // `handleSidebarKey`, matching the browser's DOM bubbling order.
+        .none => return false,
     }
 }
 
@@ -5270,7 +5293,7 @@ const markdown_language_when = Expr{ .Regex = .{ .key = "editorLangId", .source 
 const markdown_source_when = Expr{ .And = @constCast(&[_]*const Expr{ &.{ .Defined = "editorFocus" }, &markdown_language_when }) };
 const markdown_toggle_when = Expr{ .Or = @constCast(&[_]*const Expr{ &markdown_source_when, &.{ .Equals = .{ .key = "activeCustomEditorId", .value = .{ .string = "vscode.markdown.preview.editor" } } } }) };
 
-const global_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
+const base_global_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "workbench.action.splitEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Backslash) } },
     .{ .id = terminal_common.TerminalCommandId.split, .weight = 201, .when = &terminal_focus_when, .bindings = .{
         .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Backslash),
@@ -5305,6 +5328,105 @@ const global_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
         .secondary = &.{key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyO)},
     } },
 };
+
+/// VSCodeVim-compatible list navigation defaults (see the module header).
+const global_keybinding_rules = base_global_keybinding_rules ++
+    @import("../vs/workbench/contrib/vim/browser/vimListKeybindings.zig").rules;
+
+/// Starts the terminal's visible type-navigation input for a registered list.
+/// Lists without `type_navigation` ignore the command.
+fn startListSearch(context: *anyopaque, widget: list_service.WorkbenchListWidget) anyerror!void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const navigation = widget.type_navigation orelse return;
+    if (self.list_search.active) return;
+    // A palette invocation must not open the input over an unfocused or hidden
+    // side bar; the `/` keybinding already requires `listFocus`.
+    if (!widget.focus.focused or !self.geometry().sidebarShown()) return;
+    self.list_search = .{
+        .active = true,
+        .widget = widget,
+        .origin = navigation.selected_index(navigation.context),
+    };
+    self.updateContextKeys();
+    self.requestFrame();
+}
+
+pub fn listSearchActive(self: *const TerminalWorkbench) bool {
+    return self.list_search.active;
+}
+
+/// Routes one key to the `/` input. Returns false for keys the input does not
+/// own, so the regular side bar handling continues.
+pub fn handleListSearchKey(self: *TerminalWorkbench, event: *const ui.KeyEvent) bool {
+    if (!self.list_search.active) return false;
+    switch (event.key) {
+        .escape => {
+            stopListSearch(self, true);
+            return true;
+        },
+        .enter => {
+            stopListSearch(self, false);
+            return true;
+        },
+        .backspace => {
+            removeListSearchCodepoint(self);
+            applyListSearch(self);
+            return true;
+        },
+        .char => |codepoint| {
+            if (event.mods.ctrl or event.mods.alt) return false;
+            appendListSearch(self, codepoint);
+            applyListSearch(self);
+            return true;
+        },
+        else => return false,
+    }
+}
+
+fn stopListSearch(self: *TerminalWorkbench, restore: bool) void {
+    if (!self.list_search.active) return;
+    if (restore) if (self.list_search.widget) |widget| if (widget.type_navigation) |navigation| {
+        if (self.list_search.origin) |index| navigation.select_index(navigation.context, index);
+    };
+    self.list_search = .{};
+    self.updateContextKeys();
+    self.requestFrame();
+}
+
+fn appendListSearch(self: *TerminalWorkbench, codepoint: u21) void {
+    var buffer: [4]u8 = undefined;
+    const len = std.unicode.utf8Encode(codepoint, &buffer) catch return;
+    if (self.list_search.query_len + len > self.list_search.query.len) return;
+    @memcpy(self.list_search.query[self.list_search.query_len..][0..len], buffer[0..len]);
+    self.list_search.query_len += len;
+}
+
+fn removeListSearchCodepoint(self: *TerminalWorkbench) void {
+    if (self.list_search.query_len == 0) return;
+    var index = self.list_search.query_len - 1;
+    while (index > 0 and (self.list_search.query[index] & 0xC0) == 0x80) index -= 1;
+    self.list_search.query_len = index;
+}
+
+/// Prefix match over the focused list's visible labels, starting at the current
+/// selection and wrapping once (upstream `TypeNavigationController.onInput`).
+fn applyListSearch(self: *TerminalWorkbench) void {
+    const widget = self.list_search.widget orelse return;
+    const navigation = widget.type_navigation orelse return;
+    if (self.list_search.query_len == 0) return;
+    const count = navigation.count(navigation.context);
+    if (count == 0) return;
+    const query = self.list_search.query[0..self.list_search.query_len];
+    const start = navigation.selected_index(navigation.context) orelse 0;
+    for (0..count) |offset| {
+        const index = (start + offset) % count;
+        const label = navigation.label(navigation.context, index) orelse continue;
+        if (label.len < query.len) continue;
+        if (!std.ascii.eqlIgnoreCase(label[0..query.len], query)) continue;
+        navigation.select_index(navigation.context, index);
+        return;
+    }
+}
 
 fn executeTabCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));

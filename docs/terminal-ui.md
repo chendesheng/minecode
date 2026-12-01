@@ -1926,7 +1926,13 @@ Library constraints:
   shortcut hosts on change. User commands that the terminal does not register
   are filtered out (documented deviation) so they cannot swallow typing.
   The `list.*` navigation ids are registered as a bridge that synthesizes the
-  matching list key for the focused Explorer/Search/Source Control view.
+  matching list key for the focused Explorer/Search/Source Control view. A
+  focused side bar view passes keys it did not handle to the global resolver
+  before consuming them, so `listFocus` bindings run on the real input path;
+  the native Vim contribution ships VSCodeVim's list defaults. `/` starts a
+  host-owned type-navigation input painted over the side bar title row; while
+  it is open `inputFocus` is set and the host consumes text, Backspace, Enter
+  and Escape before the side bar view.
   Extension-contributed keybindings remain unported.
 
 - Color themes are registered from the `theme-defaults` declarative scan and

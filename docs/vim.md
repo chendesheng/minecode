@@ -105,6 +105,43 @@ Command surface:
 - `<C-w>` window prefix and `gt`/`gT`.
 - `:` and `/` prompts render in the Vim status entry.
 
+## List navigation
+
+VSCodeVim contributes the `h`/`j`/`k`/`l`/`o` list bindings from its
+`package.json`; VS Code core has none. The terminal ships the same defaults for
+lists registered with `IListService` (Explorer/Outline, Search results, Source
+Control changes/history and the multi-diff file list), always on and
+independent of `vim.enabled`, because an installed VSCodeVim also applies them
+outside Vim mode:
+
+| Key | Command |
+| --- | --- |
+| `j` / `k` | `list.focusDown` / `list.focusUp` |
+| `h` | `list.collapse` |
+| `l` | `list.select` |
+| `o` | `list.toggleExpand` |
+| `g g` / `Shift+G` | `list.focusFirst` / `list.focusLast` |
+| `Ctrl+D` / `Ctrl+U` | `list.focusPageDown` / `list.focusPageUp` |
+| `/` | `list.triggerTypeNavigation` |
+
+`h` collapses the focused tree element (or selects its parent), `l` selects and
+opens a file or toggles a folder, `o` toggles a folder, `g g`/`G` go to the
+first/last row and `Ctrl+D`/`Ctrl+U` page. On a file, `o` only selects; it does
+not open an editor. The keys are skipped while a text input owns the keyboard
+(`inputFocus`) and in views without a registered list (Extensions, Timeline and
+the panel lists).
+
+`/` opens the terminal's type-navigation input over the side bar title row for
+the focused list (currently the Explorer and Outline). Typing prefix-matches
+the visible labels case-insensitively and moves the selection; Backspace edits
+the query, Enter keeps the match, and Escape restores the selection from before
+the search. This is the terminal's visible adaptation of upstream
+`List.triggerTypeNavigation` (an invisible 800 ms type-ahead); lists without
+type-navigation callbacks ignore the command.
+
+The bindings are ordinary `list.*` defaults, so `keybindings.json` can override
+or remove them.
+
 ## Editor navigation history
 
 `Ctrl-O` and `Ctrl-I` use the ported VS Code editor navigation history, not a

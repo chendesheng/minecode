@@ -651,6 +651,15 @@ Vim uses the editor's own state instead of a parallel history:
 - Visual selections and cursor positions live in the editor's selection state.
   Vim keeps only command state (pending count/operator, registers, search).
 
+Vim-style list navigation mirrors VSCodeVim and works regardless of
+`vim.enabled`: with the Explorer, Search results, Source Control, Outline or
+multi-diff file list focused, `j`/`k`, `h`/`l`/`o`, `g g`/`G` and
+`Ctrl-D`/`Ctrl-U` run the ported `list.*` commands. Pressing `/` in the
+Explorer or Outline opens a search input in the side bar title row; typing
+jumps to the first visible label with that prefix, Enter keeps the match and
+Escape restores the previous selection. Text inputs and views without a
+registered list ignore the list keys. Override the keys in `keybindings.json`.
+
 The status bar shows `-- NORMAL --`, `-- INSERT --`, `-- VISUAL --`, pending
 keys and the `:`/`/` prompt. See [vim.md](vim.md) for the supported feature list
 and the deliberate non-goals (Vimscript, plugins and `.vimrc`).

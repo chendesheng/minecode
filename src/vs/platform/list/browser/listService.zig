@@ -62,7 +62,32 @@ pub const WorkbenchListWidget = struct {
     context: *anyopaque,
     focus: *ListFocus,
     run: *const fn (*anyopaque, Navigation) anyerror!void,
+    /// Optional type-navigation support. The terminal host owns the `/` input,
+    /// matching and input row; the focused widget supplies its visible rows.
+    type_navigation: ?ListTypeNavigation = null,
 };
+
+/// The visible-row access a list exposes to the terminal's type-navigation
+/// input. Upstream `List.triggerTypeNavigation` is an invisible type-ahead; the
+/// terminal renders the query in the side bar title row instead.
+pub const ListTypeNavigation = struct {
+    context: *anyopaque,
+    count: *const fn (context: *anyopaque) usize,
+    label: *const fn (context: *anyopaque, index: usize) ?[]const u8,
+    selected_index: *const fn (context: *anyopaque) ?usize,
+    select_index: *const fn (context: *anyopaque, index: usize) void,
+};
+
+pub const IListSearchService = struct {
+    context: *anyopaque,
+    start_fn: *const fn (context: *anyopaque, widget: WorkbenchListWidget) anyerror!void,
+
+    pub fn start(self: IListSearchService, widget: WorkbenchListWidget) !void {
+        return self.start_fn(self.context, widget);
+    }
+};
+
+pub const list_search_service_id = instantiation.ServiceIdentifier(IListSearchService, "listSearchService");
 
 pub const IListService = struct {
     context: *anyopaque,

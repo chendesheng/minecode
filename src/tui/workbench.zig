@@ -273,6 +273,7 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
 }
 
 pub fn cursorCell(workbench: *Workbench) ?@import("editorView.zig").Cell {
+    if (workbench.list_search.active) return listSearchCursor(workbench);
     if (workbench.core.notification_controller) |controller| if (controller.focusedItem() != null or (controller.center.is_visible and controller.center_focus)) return null;
     if (workbench.quick_access.isOpen()) return null;
     if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
@@ -298,6 +299,25 @@ pub fn cursorCell(workbench: *Workbench) ?@import("editorView.zig").Cell {
     return .{ .row = row, .col = col };
 }
 
+/// Caret cell for the `/` title-row input.
+fn listSearchCursor(workbench: *Workbench) ?@import("editorView.zig").Cell {
+    const title = sidebar_part_mod.layout(&workbench.sidebar_part, workbench.geometry().sidebarRect()).title;
+    if (title.h == 0) return null;
+    const x = ui.cell.snap(title.x);
+    const y = ui.cell.snap(title.y);
+    const width = ui.cell.snap(title.w);
+    var col = x + 2;
+    const query = workbench.list_search.query[0..workbench.list_search.query_len];
+    var offset: usize = 0;
+    while (offset < query.len) {
+        const decoded = ui.dom.decodeAt(query, offset);
+        offset += decoded.len;
+        col += ui.dom.defaultMeasureWidth(decoded.cp);
+    }
+    if (col >= x + width) return null;
+    return .{ .row = y, .col = col };
+}
+
 fn syncCursor(workbench: *Workbench, out: *std.Io.Writer) !void {
     if (cursorCell(workbench)) |cell| {
         try ui.screen.moveCursor(out, cell.row + 1, cell.col + 1);
@@ -316,6 +336,40 @@ fn paintActivityBar(self: *Workbench) void {
     }
 }
 
+/// Paints the `/` type-navigation query over the side bar title row, keeping
+/// the input on top of the section header as requested.
+fn paintListSearch(self: *Workbench, sidebar_rect: ui.Rect) void {
+    const title = sidebar_part_mod.layout(&self.sidebar_part, sidebar_rect).title;
+    if (title.h == 0) return;
+    const x = ui.cell.snap(title.x);
+    const y = ui.cell.snap(title.y);
+    const width = ui.cell.snap(title.w);
+    if (width == 0) return;
+    const style = ui.cell.PaintStyle{
+        .fg = ui.cell.packColor(self.themeColor("input.foreground", .{ 204, 204, 204 })),
+        .bg = ui.cell.packColor(self.themeColor("input.background", .{ 60, 60, 60 })),
+    };
+    self.frame.next.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), 1, style);
+    const query = self.list_search.query[0..self.list_search.query_len];
+    _ = paintText(&self.frame.next, x + 1, y, x + width -| 1, "/", style);
+    _ = paintText(&self.frame.next, x + 2, y, x + width -| 1, query, style);
+}
+
+/// Draws UTF-8 text and returns the next cell column.
+fn paintText(grid: *ui.CellGrid, start: usize, row: usize, max: usize, text: []const u8, style: ui.cell.PaintStyle) usize {
+    var col = start;
+    var offset: usize = 0;
+    while (offset < text.len and col < max) {
+        const decoded = ui.dom.decodeAt(text, offset);
+        offset += decoded.len;
+        const width = ui.dom.defaultMeasureWidth(decoded.cp);
+        if (col + width > max) break;
+        grid.putCodepoint(col, row, decoded.cp, width, style);
+        col += width;
+    }
+    return col;
+}
+
 fn paintSidebarContents(self: *Workbench) !void {
     const focused = self.focus == .sidebar;
     const rect = self.geometry().sidebarRect();
@@ -332,6 +386,7 @@ fn paintSidebarContents(self: *Workbench) !void {
         self.theme_palette,
         sidebarBadges(self, &badge_texts, &badges),
     );
+    if (self.list_search.active) paintListSearch(self, rect);
     const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
     const active_id = self.activity_bar_part.active_id orelse "";
     if (std.mem.eql(u8, active_id, "explorer")) {
@@ -1776,6 +1831,8 @@ pub fn handleStatusbarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
 }
 
 pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
+    // The `/` input owns text, Backspace, Enter and Escape while it is open.
+    if (self.list_search.active and shell.handleListSearchKey(self, event)) return true;
     if (isCtrlChar(event, 'b')) {
         try self.toggleSidebar();
         return true;
@@ -1848,7 +1905,7 @@ pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     const active_id = self.activity_bar_part.active_id orelse "";
     if (!std.mem.eql(u8, active_id, "explorer") and !std.mem.eql(u8, active_id, "search")) {
         if (self.activeSidebarViewContainer()) |container| {
-            _ = container.handleKey(@constCast(event)) catch {};
+            if (!(container.handleKey(@constCast(event)) catch false)) _ = try handleGlobalKey(self, event);
             return true;
         }
         const current = self.activeActivity();
@@ -1865,13 +1922,16 @@ pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
                     if (self.activeTab()) |tab| tab.focusEditor();
                     return true;
                 },
-                .unhandled => return true,
+                .unhandled => {
+                    _ = try handleGlobalKey(self, event);
+                    return true;
+                },
             }
         }
         return true;
     }
     if (self.explorer_container) |container| {
-        _ = container.handleKey(@constCast(event)) catch {};
+        if (!(container.handleKey(@constCast(event)) catch false)) _ = try handleGlobalKey(self, event);
         return true;
     }
     if (self.sidebar == null) return false;
@@ -1881,7 +1941,11 @@ pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
             self.setFocus(.editor);
             return true;
         },
-        .handled, .none => return true,
+        .handled => return true,
+        .none => {
+            _ = try handleGlobalKey(self, event);
+            return true;
+        },
     }
 }
 
