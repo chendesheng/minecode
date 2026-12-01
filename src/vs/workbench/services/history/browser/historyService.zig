@@ -10,9 +10,20 @@ const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const glob = @import("../../../../base/common/glob.zig");
 const files = @import("../../../../platform/files/common/files.zig");
+const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 
 const GoFilter = @import("../common/history.zig").GoFilter;
 const GoScope = @import("../common/history.zig").GoScope;
+
+fn matchesLocalResource(scheme_filter: ?[]const u8, authority_filter: ?[]const u8) bool {
+    if (scheme_filter) |scheme| {
+        if (!std.mem.eql(u8, scheme, "file")) return false;
+    }
+    if (authority_filter) |authority| {
+        if (authority.len != 0) return false;
+    }
+    return true;
+}
 
 fn freeExcludeEntries(allocator: Allocator, entries: []glob.ExcludeEntry) void {
     for (entries) |entry| {
@@ -146,6 +157,7 @@ pub const HistoryService = struct {
     paths: std.array_list.Managed([]u8),
     max: usize = max_history_items,
     storage: ?storage_mod.IStorageService = null,
+    workspace: ?*WorkspaceContextService = null,
     /// Upstream `workbench.editor.navigationScope`.
     navigation_scope: GoScope = .DEFAULT,
     exclude_provider: ?ExcludeProvider = null,
@@ -435,6 +447,10 @@ pub const HistoryService = struct {
     /// Upstream `HistoryService` receives `IStorageService` through the
     /// constructor; the terminal workbench resolves the concrete service after
     /// it is registered, so it is attached here instead.
+    pub fn setWorkspaceContext(self: *HistoryService, workspace: *WorkspaceContextService) void {
+        self.workspace = workspace;
+    }
+
     pub fn setStorageService(self: *HistoryService, storage: storage_mod.IStorageService) void {
         self.storage = storage;
         _ = storage.on_will_save_state.listen(self, onWillSaveState) catch {};
@@ -623,6 +639,29 @@ pub const HistoryService = struct {
     pub fn getHistory(self: *HistoryService) []const []u8 {
         self.ensureHistoryLoaded();
         return self.paths.items;
+    }
+
+    /// Upstream `getLastActiveWorkspaceRoot`. Terminal resources are local
+    /// paths, so only the `file` scheme (with an empty authority) matches.
+    pub fn getLastActiveWorkspaceRoot(self: *HistoryService, scheme_filter: ?[]const u8, authority_filter: ?[]const u8) ?[]const u8 {
+        if (!matchesLocalResource(scheme_filter, authority_filter)) return null;
+        const workspace = self.workspace orelse return null;
+        const folders = workspace.getWorkspace().folders.items;
+        if (folders.len == 0) return null;
+        if (folders.len == 1) return folders[0].resource;
+
+        self.ensureHistoryLoaded();
+        for (self.paths.items) |path| {
+            if (workspace.getWorkspaceFolder(path)) |folder| return folder.resource;
+        }
+        return folders[0].resource;
+    }
+
+    /// Upstream `getLastActiveFile`.
+    pub fn getLastActiveFile(self: *HistoryService, scheme_filter: ?[]const u8, authority_filter: ?[]const u8) ?[]const u8 {
+        if (!matchesLocalResource(scheme_filter, authority_filter)) return null;
+        self.ensureHistoryLoaded();
+        return if (self.paths.items.len > 0) self.paths.items[0] else null;
     }
 
     /// Upstream `getStack`: the configured navigation scope selects the stack

@@ -1788,6 +1788,7 @@ pub const TerminalWorkbench = struct {
         self.history = HistoryService.init(self.allocator);
         errdefer self.history.deinit();
         self.history.setExcludeProvider(.{ .context = self, .get = historyGetExcludes });
+        self.history.setWorkspaceContext(self.workspace);
         self.history_initialized = true;
 
         self.commands = CommandRegistry.init(self.allocator);

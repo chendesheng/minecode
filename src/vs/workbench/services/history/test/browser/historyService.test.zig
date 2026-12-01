@@ -235,3 +235,40 @@ test "historyService: deleted files and folders leave the recent list" {
     try std.testing.expectEqual(@as(usize, 1), entries.len);
     try std.testing.expectEqualStrings("/w/ab.zig", entries[0]);
 }
+
+const WorkspaceContextService = @import("../../../workspaces/common/workspaceContextService.zig").WorkspaceContextService;
+
+test "historyService: last active workspace root and file" {
+    const allocator = std.testing.allocator;
+    const workspace = try WorkspaceContextService.initWithFolders(allocator, "test", &.{ "/w/a", "/w/b" });
+    defer workspace.deinit();
+    var service = history.HistoryService.init(allocator);
+    defer service.deinit();
+    service.setWorkspaceContext(workspace);
+
+    try service.add("/w/a/x.zig");
+    try service.add("/w/b/y.zig");
+
+    try std.testing.expectEqualStrings("/w/b", service.getLastActiveWorkspaceRoot(null, null).?);
+    try std.testing.expectEqualStrings("/w/b/y.zig", service.getLastActiveFile(null, null).?);
+    try std.testing.expect(service.getLastActiveWorkspaceRoot("vscode-userdata", null) == null);
+    try std.testing.expect(service.getLastActiveFile("vscode-userdata", null) == null);
+    try std.testing.expect(service.getLastActiveWorkspaceRoot("file", "authority") == null);
+    try std.testing.expect(service.getLastActiveWorkspaceRoot("file", "") != null);
+}
+
+test "historyService: last active root for single and empty workspaces" {
+    const allocator = std.testing.allocator;
+    const single = try WorkspaceContextService.initWithFolders(allocator, "test", &.{"/w/only"});
+    defer single.deinit();
+    var service = history.HistoryService.init(allocator);
+    defer service.deinit();
+    service.setWorkspaceContext(single);
+    try std.testing.expectEqualStrings("/w/only", service.getLastActiveWorkspaceRoot(null, null).?);
+    try std.testing.expect(service.getLastActiveFile(null, null) == null);
+
+    const empty = try WorkspaceContextService.initEmpty(allocator, "test");
+    defer empty.deinit();
+    service.setWorkspaceContext(empty);
+    try std.testing.expect(service.getLastActiveWorkspaceRoot(null, null) == null);
+}
