@@ -1,6 +1,8 @@
 # DOM widget migration plan
 
-**Status:** proposed. No code changes are part of this document.
+**Status:** implemented through phase 5; phase 6 cleanup is tracked below.
+The conversion notes and deviations are recorded in the implementation status
+at the end of this document.
 
 **Proposed outcome.** Replace hand-painted terminal cells in UI widgets with
 the in-repo DOM-like tree (`ui.Document`, `ui.Node`, `Style`, class sheets,
@@ -337,3 +339,49 @@ Per phase:
 - CSS is hand-ported to `_css.zig`; no parser or selector engine is added.
 - The program is multi-phase. Phase 0 and phase 1 are the first implementation
   candidates.
+
+## 10. Implementation status
+
+Implemented:
+
+- **Phase 0.** The window overlay surface (`ui.OverlayStack`), the workbench CSS
+  registry (`src/vs/workbench/browser/workbenchCss.zig`), the retained DOM row
+  host (`ui/src/widgets/list_view_dom.zig`, used by `ListView`), and the
+  space-preserving golden-frame harness (`src/tui/test/goldenFrame.zig`) are in
+  place. Frame paint order is documented and tested.
+- **Phase 1.** Context menu, dialog and the breadcrumb picker render as overlay
+  DOM nodes. The dialog backdrop uses the terminal-only `dim_backdrop` paint
+  declaration. Drag/drop ghosts remain cell content (see remaining below).
+- **Phase 2.** Activity bar, editor tab strip, breadcrumbs, breadcrumb picker,
+  terminal/panel tabs, notifications and the status-bar tooltip are DOM. The
+  editor tab strip keeps a retained root under the group title node; the
+  status bar keeps its retained surface and moved its tooltip to DOM.
+- **Phase 3.** Explorer rows use DOM templates under a `ScrollView`; shared
+  `ListView`/tree views use the retained `ui.RowHost` window with the
+  `DomRenderer` template contract.
+- **Phase 4.** Search results, extension tree views, Outline, Problems, Output,
+  Testing explorer/results, bulk edit, the multi-diff file list, the
+  accessibility caption, the Extensions views and the extension editor body
+  build DOM bodies. The shared `src/vs/base/browser/ui/domViewSurface.zig`
+  helper owns the per-view surface (with `src/vs/base/browser/ui/domText.zig`
+  for cell-budgeted text runs).
+- **Phase 5.** Diff gutter/toolbar buttons, moved-block connectors, overview
+  ruler lanes and the multi-diff binary placeholder build DOM nodes on a
+  retained diff chrome surface; editor line grids stay cell content.
+
+Remaining phase 6 cleanup and documented exceptions:
+
+- The tab drag image is still a `ui.CellGrid`; drop targets paint their cell
+  rectangles. Only the insertion-boundary indicator is DOM.
+- The integrated terminal emulator/PTY grids, kitty images and the cell-border
+  frame protocol remain cell content. The accessible view's embedded editor
+  grid and editor line grids are blitted as cell content.
+- `src/tui/workbench.zig` still paints the `/` list-search input and the
+  empty-view placeholder text as cells; these are TUI-specific host overlays.
+- Sashes, the panel/title frames and the tab drag image keep their cell
+  geometry. Scrolling and hit testing for all converted views remain in their
+  ported owners; the DOM is the surface only.
+- The quick pick was listed as "already DOM" in section 2; the audit found its
+  list still cell-painted, so it was converted in phase 4 and now keeps a
+  retained widget surface. Only its progress-underline fallback and native
+  cell-border pen remain cell attributes.

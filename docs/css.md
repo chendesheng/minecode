@@ -141,7 +141,7 @@ Rules:
   | `splitview.css` | `0x0060` | split-view-view, hidden view |
   | `editorgroupview.css` | `0x0070` | editor-group-container, title, editor-instance, empty editor container, grid-view-container, editor group watermark and shortcut rows |
   | `editor.css` (viewport) | `0x0080` | monaco-editor, overflow-guard |
-  | `searchview.css` | `0x0090` | search-view, search-widgets-container, search-widget, search/replace containers, query details and file types |
+  | `searchview.css` | `0x0090` | search-view, search-widgets-container, search-widget, search/replace containers, query details, file types and the DOM result rows (folder/file/line matches, replace preview, find-in-file match) |
   | `searchEditor.css` | `0x00a0` | search-editor, context line input and toggle |
   | `scm.css` | `0x00b0` | commit input and split action button, Graph labels and badges |
   | Workbench `style.css` | `0x00c0` | main container, platform and modal-dialog visibility classes |
@@ -164,13 +164,16 @@ Rules:
   | Base tree `tree.css` | `0x01d0` | flex tree row, twistie and contents clipping; descendant selectors, ::before codicons, pixel indentation and overlay z-index are omitted. Registered by the Explorer surface |
 
   The multi-diff changed-files list's
-  `media/multiDiffEditorWithFileList.css` is projected directly through the
-  shared tree row renderer: clipped file/folder labels, one-cell spacing and
-  trailing Git status color. It has no DOM row class IDs; font and selector
-  rules are browser-only. Its geometry uses the shared SplitView.
+  `media/multiDiffEditorWithFileList.css` is projected by the converted DOM
+  row builder: clipped file/folder labels, one-cell spacing, twisties and the
+  trailing Git status color. It has no DOM row class IDs (the geometry and
+  theme colors are inline `Style`s); font and selector rules are browser-only,
+  and its geometry uses the shared SplitView.
 
 - The editor registers every sheet once in `View.init` through
-  `editorCss.register(document)`. `Document.clear()` preserves them.
+  `editorCss.register(document)`; the workbench registers its own sheets in
+  `src/vs/workbench/browser/workbenchCss.zig` from `renderWorkbench`.
+  `Document.clear()` preserves them.
 - Theme variables (`var(--vscode-...)`) are an editor-boundary problem. A themed
   port exposes a `Colors` input and builds its `styles` outside the static table;
   the TUI resolves theme IDs and re-registers the sheet range. The first ports

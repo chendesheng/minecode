@@ -164,6 +164,12 @@ keeps its immutable text while edits invalidate the tree’s reference.
   grid and skip the clear + flex layout when their content, width, theme,
   focus and hover state are unchanged, matching the editor's retained line
   DOM: a scroll in the editor renders only the lines that moved or entered.
+  Activity bar, editor tabs, breadcrumbs, terminal tabs, notifications and
+  quick pick keep a retained DOM document instead and rebuild only on the
+  model/theme/focus/size events their owner already emits. View bodies use the
+  shared `domViewSurface.BodySurface` helper (`begin`/`finish`) and blit their
+  DOM-painted rows into the frame; `ListView`/`ui.RowHost` retain a pooled
+  visible window for the shared list/tree views.
 - The Unicode line-break property tables are decoded at compile time instead
   of rebuilt on every `layoutTree` call, which removes a fixed per-layout cost
   from every surface. The paint path also has an ASCII fast path.
@@ -887,7 +893,7 @@ in [terminal-ui.md](terminal-ui.md).
   its own `Editor`, `View` and lazy editor contributions; only the active view is
   composited under the two chrome rows, so switching tabs preserves scroll
   position and decorations. Tabs show the Explorer's Nerd Font file icon (the
-  terminal adaptation of the file icon theme), preview italics, a close cell
+  terminal adaptation of the file icon theme), preview italics, a close glyph
   and a dirty dot; tab hover, borders, the last-pinned separator and the
   active-tab top border use their theme ids (the top border only when the
   terminal supports cell borders), right-click opens the terminal tab context
@@ -1846,8 +1852,29 @@ in [terminal-ui.md](terminal-ui.md).
 - Visible text editors and the two sides of a diff share the workbench's editor
   document and layout tree. The split grid positions the group elements, and
   each group mounts its active editor below the title. The port registers the
-  grid, split, group and editor viewport styles on that document. Tabs,
-  breadcrumbs, separators and terminal-backed previews use their cell painters.
+  grid, split, group and editor viewport styles on that document. Tabs and
+  breadcrumbs are retained DOM roots under each group's title node; separators
+  and terminal-backed previews keep their cell painters.
+
+### DOM widget migration
+
+The DOM widget migration plan is implemented through phase 5: workbench
+chrome and view bodies render retained `ui` nodes instead of writing cells.
+Context menu, dialog, breadcrumb picker, editor group tab strip, breadcrumbs,
+activity bar, terminal tabs, notifications, quick pick, the status-bar tooltip
+and the diff editor gutter/overview/moved-block/binary-placeholder chrome build
+DOM subtrees that the window's main or overlay surface paints. Explorer,
+Source Control, Extensions, Search results, Outline, Problems, Output, Testing,
+bulk edit, multi-diff file list, extension tree views, the accessibility
+caption and the extension editor body use the shared
+`src/vs/base/browser/ui/domViewSurface.zig` body surface (or the retained
+`ui.RowHost` window for the shared list/tree contract). The window paints in
+this order: background, UI surface, cell content (terminal emulator, kitty
+images, cell-border frames), overlay surface, ANSI diff. Editor line grids,
+the terminal grid, accessible diff viewer and image cells remain documented
+cell content. The migration guide in
+[dom-view-conversion-guide.md](dom-view-conversion-guide.md) records the row
+template and shared helpers.
 
 ### Mouse input
 
@@ -1868,8 +1895,11 @@ in [terminal-ui.md](terminal-ui.md).
   `ew-resize`/`ns-resize`, and editor drags show `grabbing`, `copy` or
   `no-drop` according to the target. Leaving the app
   restores `default`. The shape is resolved from the inherited
-  `ui.Style.pointer` field by hit testing, with direct-painted chrome mapped at
-  its existing hit tests. Drag the panel divider along its sizing axis to
+  `ui.Style.pointer` field by hit testing. Activity bar, editor tabs,
+  breadcrumbs, breadcrumb picker, terminal tabs, notifications, quick pick,
+  dialogs and view rows declare their pointers on the DOM nodes; the remaining
+  direct-painted chrome (sashes, placeholders, the tab drag image) maps its
+  existing hit tests. Drag the panel divider along its sizing axis to
   resize the panel. The sidebar, panel and editor sashes highlight with
   `sash.hoverBorder` on hover and during a drag. Terminals without OSC 22 ignore
   the pointer sequence.

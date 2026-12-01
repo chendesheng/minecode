@@ -17,9 +17,10 @@ Terminal cells supply part bounds and pointer input. Browser DOM
 font measurement, macOS font smoothing, auxiliary windows, floating panels,
 traffic-light title controls, ARIA live regions/accessible view and browser-managed
 text selection and IME lack equivalent
-host APIs here. Notification center and toast rows use terminal cell bounds,
-explicit link and button hit regions, and the status-bar bell in lieu of the
-browser title bar. Notification deadlines use the shared window scheduler;
+host APIs here. Notification center and toast rows are DOM boxes in a retained
+notification surface (wrapped message/link spans, severity glyph and action
+buttons), with terminal cell bounds, explicit link and button hit regions, and
+the status-bar bell in lieu of the browser title bar. Notification deadlines use the shared window scheduler;
 there is no notification-state poll. The terminal routes tab, sash and quick
 input hit testing and terminal pixel/capability changes in `src/tui/workbench.zig`.
 The editor pane accepts an explicit view factory and an IEditorView handle;
@@ -732,11 +733,16 @@ breadcrumb bar. The editor content starts below both rows; the pane's outline
 still surrounds the whole chrome+content rectangle, and the cursor/mouse
 coordinate translation subtracts the same chrome height.
 
-The tab strip is the cell adaptation of `editorTabsControl.ts`/
-`multiEditorTabsControl.ts`: the file icon theme is the Explorer's Nerd Font
-file glyph and color (one cell plus a gap), preview tabs are italic, the active
-tab uses the active background and bold text, and every tab reserves action
-space. The active or hovered tab paints `×`; a modified tab paints `●` in the
+The tab strip is `multiEditorTabsControl.drawDom`, a retained DOM root under
+the editor group's `title` node: per-tab background, icon, label/description
+and close/dirty glyph are absolutely positioned spans, and layout, hit
+rectangles, overflow/reveal and toolbar slots keep the ported
+`editorTabsControl.ts`/`multiEditorTabsControl.ts` math. The file icon theme is
+the Explorer's Nerd Font file glyph and color (one cell plus a gap), preview
+tabs are italic, the active tab uses the active background and bold text, and
+every tab reserves action space. The active-tab top border and the drag drop
+boundary use the cell-border protocol when the surface supports it and a
+`0x258F` glyph otherwise; the tab drag image itself is still a cell grid. The active or hovered tab paints `×`; a modified tab paints `●` in the
 same cell (hovering it paints `×`). Clicking that cell or middle-clicking the
 tab closes it; a dirty
 tab first opens the modal save confirmation and `Ctrl-W` takes the same close
@@ -1078,10 +1084,11 @@ TUI resolution: nodes built on the `ui` tree express their shape in `Style`
 (editor content `.text`, input boxes `.text`, links/buttons/list rows/status
 entries `.pointer`, sashes `.ew_resize`/`.ns_resize`, editor drags
 `.grabbing`, `.copy` or `.no_drop`).
-Direct-painted chrome (tab strip, panel tabs, status bar rows, sashes,
-quick-pick rows, terminal tabs) has no style tree; the workbench maps its
-existing hit-test results to the same shapes in its mouse handlers. The
-activity bar and dialogs are DOM nodes and declare their own pointers. The sash cursors come from the hand-ported `sash_css.zig`
+Direct-painted chrome that remains (sashes, empty-view placeholders, the tab
+drag image) has no style tree; the workbench maps its existing hit-test
+results to the same shapes in its mouse handlers. Activity bar, editor tabs,
+breadcrumbs, breadcrumb picker, terminal tabs, notifications, quick pick,
+dialogs and views are DOM nodes and declare their own pointers. The sash cursors come from the hand-ported `sash_css.zig`
 sheet, which also styles the find widget's resize node. For sidebar and editor
 sashes the workbench paints the `sash.hoverBorder` color on the divider when
 hovered or grabbed. `app.zig` resets the shape to `default` before routing each
@@ -1318,10 +1325,12 @@ Library constraints:
   controller (`src/vs/platform/quickinput/browser/quickAccess.zig`) owns one
   persistent `QuickPick` model and selects a provider from
   `src/vs/platform/quickinput/common/quickAccess.zig`; the terminal view
-  (`src/vs/platform/quickinput/browser/quickInputList.zig`) renders the input row with a one-row `ui.Surface`
-  and paints the list rows directly into the workbench grid. The workbench
-  composites it after every pane and the tab strip, and hides the hardware
-  cursor while it is open. `Ctrl-P` opens Go to File, `>` switches to the
+  (`src/vs/platform/quickinput/browser/quickInputList.zig`) builds the picker,
+  input, visible list rows, header/footer, buttons, scrollbar and progress as
+  DOM nodes in a retained widget surface; the workbench composites it after
+  every pane and the tab strip, and hides the hardware cursor while it is
+  open. Only the progress underline fallback and the native cell-border
+  frame/pen remain cell attributes. `Ctrl-P` opens Go to File, `>` switches to the
   command provider, and `F1` executes Show All Commands through the workbench
   keybinding service. `Alt-P` also opens the palette on terminals where
   `Ctrl-Shift-P` sends the same bytes as `Ctrl-P`. While a picker is open,
@@ -2011,9 +2020,12 @@ keep the full panel area for the title and content. With box-drawing glyphs,
 the panel reserves a one-cell frame when the title and at least one content
 row fit inside. The tab list takes a configurable left or right column, and
 its visibility follows instance and group counts. List and split
-sashes measure widths in whole cells. `TerminalTabList` paints one row per
-instance and uses branch markers for split group members. Its glyphs stand in
-for the browser's codicons.
+sashes measure widths in whole cells. `TerminalTabList` builds one DOM row per
+instance (twistie, icon, title, description, split/kill actions) and
+`TerminalTabbedView` builds the tab strip, right-side action strip and
+sash/split dividers as DOM cells; the terminal emulator content stays a cell
+grid. Branch markers identify split group members, and its glyphs stand in for
+the browser's codicons.
 
 `TerminalEditorInput` gives the same instance an editor resource and label.
 The editor group supplies the viewport, while `TerminalEditor` attaches the
@@ -2041,7 +2053,8 @@ The engine is libghostty-vt, not a port of xterm.js:
   bytes while the terminal has focus because the editor decoder intentionally
   turns pasted control bytes into key events.
 - The panel always paints the terminal into `Frame.next`; the existing frame
-  diff still limits ANSI output to changed cells. Synchronized output (mode
+  diff still limits ANSI output to changed cells. Tab/action/divider chrome is
+  DOM and is composited as exact sub-rects around the emulator cells. Synchronized output (mode
   2026) holds are captured at the start of the hold and released by the engine.
 
 `ui.CellGrid` now has a grapheme plane next to the first-codepoint plane. A
@@ -2305,6 +2318,11 @@ Terminal substitutions and their reasons:
   translucent CSS backgrounds. Cells have no alpha, so the gutter, whole-line
   and inline colors are pre-composited over the dark editor background
   (`quickDiff.zig`, `diffEditorDecorations.zig`, `src/tui/editorView.zig`).
+  The diff gutter and action buttons, moved-block connectors, overview-ruler
+  lanes and the multi-diff binary placeholder are DOM nodes on a retained
+  diff chrome surface (`diffEditorChromeSurface.zig`); the editor line grids
+  remain cell content and the chrome surface copies only the rectangles it
+  painted into the frame.
   `scm.diffDecorationsGutterPattern` is represented by dimming; the pattern,
   minimap and gutter-width settings cannot be represented as cells.
 - **Changes rows as cells.** Upstream rows are 22px flex DOM rows with icons
@@ -2463,6 +2481,31 @@ Hide-unchanged-region drag uses the window dispatcher pointer capture so
 motion outside the pane still resizes the model-anchored region. Accessibility
 help is exposed through the same read-only Accessible View service; browser
 screen reader detection and native ARIA traversal are not available.
+
+### 8.3 DOM view bodies
+
+Every workbench view body now renders through `ui` DOM nodes. The shared
+`src/vs/base/browser/ui/domViewSurface.zig` helper owns the per-view surface:
+`begin` resizes it, clears the document and installs a full-body root;
+`finish` lays it out, paints it and blits the result into the frame at the
+view rectangle. The view's ported owner keeps its model, range map,
+selection/focus/hover, scrolling, hit testing and commands; only the row/text
+surface is DOM. Explorer, Source Control, Extensions, Search results, Outline,
+Problems, Output, Testing (explorer, results tree/output/content), bulk edit,
+the multi-diff changed-files list, extension tree views and the accessibility
+caption use this path. Rows are one-cell absolute boxes with text spans;
+twisties, icons, indent guides, badges, highlights, strike-through and
+selection colors keep their cell geometry and theme colors.
+
+Retention differs by owner: `ListView`/`ui.RowHost` keep a pooled window and
+only materialize visible rows; the per-view `BodySurface` clears and rebuilds
+its bounded visible window each paint. Chrome (activity bar, tabs,
+breadcrumbs, terminal tabs, notifications, quick pick) keeps a retained
+document and rebuilds only when its model/theme/focus/size changes. The
+terminal emulator grid, kitty images, cell-border frames and the embedded
+editor line grids remain cell content: they are blitted into the frame before
+or after the DOM bodies, and views reserve their rectangles instead of
+building text nodes for them.
 
 ## 9. POC acceptance
 
@@ -2713,9 +2756,10 @@ interactive tooltip links/commands remain portable work, not terminal limits.
 
 The Output panel selects a file-backed channel and follows channel visibility and
 model-change events. Up/down and Page Up/Down scroll, Home/End jump, and left/right
-cycle channels when the panel has focus. The terminal currently paints a read-only
-file slice instead of mounting an editor; editor-backed selection, links,
-filtering and the channel dropdown remain portable work.
+cycle channels when the panel has focus. The channel title and visible output
+lines are a DOM body surface; the terminal currently renders a read-only file
+slice instead of mounting an editor. Editor-backed selection, links, filtering
+and the channel dropdown remain portable work.
 
 ### Extension progress
 
@@ -2745,7 +2789,8 @@ as native DOM elements inside a `ScrollView`, built through the
 by `extensionsViewlet_css.zig`. The terminal detail editor replaces the
 browser README/changelog webview with the existing Markdown document layout,
 uses a text action bar and navbar, and opens supported external links via the
-native opener. Extension icon assets and browser-only webview styles are not
+native opener. The detail body (header, feature rows, dividers and Markdown
+paragraphs/rules) is a retained `BodySurface` DOM subtree. Extension icon assets and browser-only webview styles are not
 rendered in this port; the generic extension codicon is used for list rows
 and editor tabs. The pre-release bookmark uses the cell below the list icon
 (instead of a browser overlay), with the upstream visibility and theme color.
@@ -2758,8 +2803,9 @@ for portable gaps.
 ## Testing results panel
 
 The Test Results panel shows the inspected task or test message beside the
-shared result-history tree. Terminal cells replace the browser split-view and
-embedded xterm/editor widgets. The history has native selection and collapse
+shared result-history tree. Both the history tree and the output projection are
+DOM body surfaces; the browser split-view and embedded xterm/editor widgets are
+replaced by terminal cells around those bodies. The history has native selection and collapse
 state; Tab moves focus between the history and the scrollable output. The
 current output projection is plain text, preserving Unicode and filtering
 terminal marker/control sequences. Full ANSI styling, marked-range selection,
