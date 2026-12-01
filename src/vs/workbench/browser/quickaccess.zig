@@ -427,8 +427,13 @@ pub const QuickAccessService = struct {
             self.animation.schedule(null);
             return;
         };
-        _ = try self.widget.render(picker, grid);
         const now = time_compat.milliTimestamp(if (self.animation.queue) |queue| queue.io else self.io);
+        // The quick pick owns a retained `ui.Surface` sized to its overlay
+        // rect and composites only the painted rect into the frame. The TUI
+        // window keeps its overlay document private to `src/tui`, so the
+        // widget-surface fallback is used here instead of `renderDom` on the
+        // window overlay.
+        _ = try self.widget.renderAt(picker, grid, now);
         const limit = std.math.maxInt(i32);
         const delay = self.widget.animationTimeout(picker, now, limit);
         self.animation.schedule(if (delay < limit) now + delay else null);

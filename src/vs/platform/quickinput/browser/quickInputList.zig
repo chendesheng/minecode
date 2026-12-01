@@ -2,12 +2,21 @@
 // `src/vs/platform/quickinput/browser/quickInput.ts` +
 // `quickInputList.ts`.
 //
-// The input row is a real `ui.InputBox` rendered into a one-row `ui.Surface`;
-// the cell list mirrors the upstream inline separators, action bar and
-// keybinding labels. Native cell borders or box-drawing glyphs frame it.
+// The picker is a DOM subtree on a retained `ui.Surface` sized to its overlay
+// rect: the rounded frame, input row (a real `ui.InputBox` node), header and
+// footer rows, visible list rows, inline separators, action buttons, keybinding
+// hints, checkboxes, scrollbar and progress bar are absolutely positioned
+// `ui.Node`s. `renderDom` rebuilds that subtree only when a state/theme/size
+// fingerprint changes; the retained surface is then painted and only the
+// painted rect is blitted into the workbench frame. The picker is an overlay of
+// the workbench, not an editor overlay: it is blitted after every pane and the
+// tab strip.
 //
-// The picker is an overlay of the workbench, not an editor overlay: it is
-// blitted after every pane and the tab strip.
+// Terminal adaptations: the narrow progress underline fallback (terminals
+// without the cell-border pen) is applied to the painted surface grid after the
+// DOM paint, because an SGR underline over the existing input glyphs cannot be
+// expressed without overwriting them. The rounded frame still uses the native
+// cell-border protocol when available and box-drawing glyphs otherwise.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -16,6 +25,7 @@ const theme_colors_mod = @import("../../../workbench/browser/themeColors.zig");
 const QuickPick = @import("./quickInput.zig").QuickPick;
 
 const model = @import("../common/quickInput.zig");
+const Match = @import("../../../base/common/filters.zig").Match;
 pub const ItemAction = model.ItemAction;
 const ScrollbarState = @import("../../../base/browser/ui/scrollbar/scrollbarState.zig").ScrollbarState;
 const clock = @import("../../../base/common/timeCompat.zig");
@@ -78,8 +88,13 @@ pub const QuickPickWidget = struct {
     action_context: ?*anyopaque = null,
     on_action: ?*const fn (*anyopaque, *QuickPick, usize, model.ItemAction) void = null,
     input: ui.InputBox,
-    input_surface: ?ui.Surface = null,
-    input_surface_width: usize = 0,
+    /// Retained DOM view: a surface sized to the overlay rect, its root and the
+    /// state fingerprint the current subtree was built from.
+    dom_surface: ?ui.Surface = null,
+    dom_document: ?*ui.Document = null,
+    dom_root: ?*ui.Node = null,
+    dom_fingerprint: u64 = 0,
+    dom_dirty: bool = true,
     layout: Layout = .{},
     hover_index: ?usize = null,
     syncing: bool = false,
@@ -99,7 +114,12 @@ pub const QuickPickWidget = struct {
     }
 
     pub fn setThemeColors(self: *QuickPickWidget, palette: ?*const theme_colors_mod.ThemeColors) void {
+        if (self.theme == palette) return;
         self.theme = palette;
+        // The fingerprint only tracks the picker's five base colors; the
+        // border, keybinding, scrollbar and progress ids are resolved straight
+        // from the palette and need an explicit rebuild when it changes.
+        self.dom_dirty = true;
     }
 
     fn resolveColors(self: *const QuickPickWidget) Colors {
@@ -114,7 +134,7 @@ pub const QuickPickWidget = struct {
     }
 
     pub fn deinit(self: *QuickPickWidget) void {
-        if (self.input_surface) |*surface| surface.deinit();
+        if (self.dom_surface) |*surface| surface.deinit();
         self.input.deinit();
         self.allocator.destroy(self);
     }
@@ -159,50 +179,573 @@ pub const QuickPickWidget = struct {
         return self.renderAt(picker, grid, clock.milliTimestamp(picker.io));
     }
 
-    fn renderAt(self: *QuickPickWidget, picker: *QuickPick, grid: *ui.CellGrid, now: i64) !Layout {
+    /// Composites the picker: computes its overlay layout, builds the retained
+    /// DOM subtree, paints the widget surface and blits only the painted rect.
+    pub fn renderAt(self: *QuickPickWidget, picker: *QuickPick, grid: *ui.CellGrid, now: i64) !Layout {
         self.active_picker = picker;
-        self.colors = self.resolveColors();
         const layout = self.computeLayout(picker, grid.cols, grid.rows);
         if (layout.width == 0 or layout.height == 0) return layout;
 
-        // The picker is an overlay: it must not inherit a split divider's cell
-        // border on cells it covers.
-        const rect = ui.Rect{ .x = @floatFromInt(layout.x), .y = @floatFromInt(layout.y), .w = @floatFromInt(layout.width), .h = @floatFromInt(layout.height) };
-        const native = if (layout.inset != 0 and self.caps.has(.round)) ui.cell.RoundedCellFrame.capture(grid, rect) else null;
-        grid.clearBordersRect(rect.x, rect.y, rect.w, rect.h);
-        const border = self.themeColor("widget.border", .{ .r = 69, .g = 69, .b = 69 });
-        grid.fillRect(rect.x, rect.y, rect.w, rect.h, .{ .bg = ui.cell.packColor(self.colors.background) });
-        if (native) |frame| {
-            frame.paint(grid, self.caps, .{ .rgb = border });
-        } else if (layout.inset != 0) {
-            grid.paintRoundedFrame(rect, .{ .fg = ui.cell.packColor(border), .bg = ui.cell.packColor(self.colors.background) });
-        }
+        const surface = try self.ensureSurface(layout);
+        _ = try self.renderDom(surface.document(), picker, layout, now);
+        try surface.paintFrame();
+        self.paintProgressFallback(surface.presentedGrid(), layout);
+        try grid.blit(surface.grid(), layout.x, layout.y, layout.width, layout.height);
+        return layout;
+    }
 
-        const full = layout.content();
-        const inner = layout.inputContent();
-        const text_style = ui.cell.PaintStyle{ .fg = ui.cell.packColor(self.colors.foreground), .bg = ui.cell.packColor(self.colors.background) };
+    fn ensureSurface(self: *QuickPickWidget, layout: Layout) !*ui.Surface {
+        if (self.dom_surface == null) {
+            self.dom_surface = try ui.Surface.init(self.allocator, .{
+                .cols = layout.width,
+                .rows = layout.height,
+            });
+        }
+        const surface = &self.dom_surface.?;
+        try surface.resize(layout.width, layout.height);
+        // The progress bar and separator lines use the cell-border pen when the
+        // terminal has one; rounded frames need `round` and are painted by the
+        // box tree from `border_capabilities` in either mode.
+        surface.setCellBorders(self.caps.has(.pen));
+        surface.border_capabilities = self.caps;
+        return surface;
+    }
+
+    /// Builds the picker as a retained DOM subtree in `doc` and returns the
+    /// overlay layout. `doc` belongs to the retained surface and is sized to
+    /// `layout.width` x `layout.height`; nodes are positioned in overlay-local
+    /// cells. The subtree is rebuilt only when the state/theme/size fingerprint
+    /// changes, so scroll, hover and progress updates reuse its nodes.
+    pub fn renderDom(
+        self: *QuickPickWidget,
+        doc: *ui.Document,
+        picker: *QuickPick,
+        layout: Layout,
+        now: i64,
+    ) !Layout {
+        self.active_picker = picker;
+        self.colors = self.resolveColors();
+        self.syncInput(picker);
+        if (layout.list_rows > 0 and picker.rows.items.len > 0) {
+            picker.scroll_top = @min(picker.scroll_top, picker.rows.items.len -| layout.list_rows);
+        }
+        self.updateScrollbar(picker, layout, now);
+        self.progress_frame = progressFrame(picker, now);
+
+        const root = try self.ensureRoot(doc);
+        const state_hash = self.fingerprint(picker, layout);
+        if (self.dom_dirty or state_hash != self.dom_fingerprint) {
+            root.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(layout.width) },
+                .height = .{ .cells = @floatFromInt(layout.height) },
+                .overflow = .hidden,
+                .background = self.colors.background,
+            });
+            doc.destroyChildren(root);
+            try self.buildDom(doc, root, picker, layout);
+            self.dom_fingerprint = state_hash;
+            self.dom_dirty = false;
+        }
+        return layout;
+    }
+
+    fn ensureRoot(self: *QuickPickWidget, doc: *ui.Document) !*ui.Node {
+        if (self.dom_root == null or self.dom_document != doc) {
+            if (self.dom_root) |old| {
+                if (self.dom_document) |old_doc| old_doc.destroy(old);
+            }
+            const root = try doc.createElement(.div);
+            doc.setRoot(root);
+            self.dom_root = root;
+            self.dom_document = doc;
+            self.dom_dirty = true;
+        }
+        return self.dom_root.?;
+    }
+
+    fn buildDom(self: *QuickPickWidget, doc: *ui.Document, root: *ui.Node, picker: *QuickPick, layout: Layout) !void {
+        const content = layout.content();
+        const full_x = content.x - layout.x;
+        const full_y = content.y - layout.y;
+        const full_width = content.width;
+        const full_height = content.height;
+        try self.buildFrame(doc, root, layout);
+
         if (layout.header_rows > 0) {
-            const count = buttonCount(picker.buttons, full.width);
-            const title_width = full.width - count * 3;
-            _ = drawText(grid, full.x, full.y, title_width, picker.title, text_style, &.{});
-            self.renderButtons(grid, picker.buttons[0..count], full.x + title_width, full.y, null, text_style);
+            const count = buttonCount(picker.buttons, full_width);
+            const title_width = full_width - count * 3;
+            if (try addTextSpan(doc, root, full_x, full_y, title_width, picker.title, .{ .fg = self.colors.foreground }, &.{})) |title|
+                try title.setAttribute("data-part", "title");
+            try self.buildButtons(doc, root, picker.buttons[0..count], full_x + title_width, full_y, null, .{ .fg = self.colors.foreground });
         }
         if (layout.footer_rows > 0) {
             const tooltip = if (self.focusedButton(picker)) |button| button.tooltip else "";
             const message = if (picker.validation_message.len > 0) picker.validation_message else if (tooltip.len > 0) tooltip else picker.prompt;
-            _ = drawText(grid, full.x, full.y + full.height - 1, full.width, message, text_style, &.{});
+            if (try addTextSpan(doc, root, full_x, full_y + full_height - 1, full_width, message, .{ .fg = self.colors.foreground }, &.{})) |footer|
+                try footer.setAttribute("data-part", "footer");
         }
-        self.syncInput(picker);
-        try self.renderInput(grid, inner);
+
+        const inner = layout.inputContent();
+        const inner_x = inner.x - layout.x;
+        const inner_y = inner.y - layout.y;
+        try self.buildInput(doc, root, inner_x, inner_y, inner.width);
         if (self.caps.has(.round)) {
-            const input_rect = ui.Rect{ .x = @floatFromInt(inner.x), .y = @floatFromInt(inner.y), .w = @floatFromInt(inner.width), .h = 1 };
-            if (ui.cell.RoundedCellFrame.capture(grid, input_rect)) |frame| frame.paint(grid, self.caps, .{ .rgb = self.themeColor("focusBorder", .{ .r = 0, .g = 122, .b = 204 }) });
+            const focus = try doc.createElement(.div);
+            focus.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(inner_x) },
+                .top = .{ .cells = @floatFromInt(inner_y) },
+                .width = .{ .cells = @floatFromInt(inner.width) },
+                .height = .{ .cells = 1 },
+                .border = ui.EdgeDecl.all(2),
+                .border_style = .rounded,
+                .border_color = self.themeColor("focusBorder", .{ .r = 0, .g = 122, .b = 204 }),
+            });
+            _ = try root.appendChild(focus);
         }
-        self.renderList(picker, grid, inner);
-        self.renderScrollbar(grid, picker, inner, now);
-        self.progress_frame = progressFrame(picker, now);
-        if (self.progress_frame) |step| self.paintProgress(grid, inner, step);
-        return layout;
+
+        try self.buildList(doc, root, picker, layout, inner_y);
+        try self.buildScrollbar(doc, root, layout, inner_x, inner_y, inner.width);
+        try self.buildProgress(doc, root, layout);
+    }
+
+    fn buildFrame(self: *QuickPickWidget, doc: *ui.Document, root: *ui.Node, layout: Layout) !void {
+        if (layout.inset == 0) return;
+        const border = self.themeColor("widget.border", .{ .r = 69, .g = 69, .b = 69 });
+        const frame = try doc.createElement(.div);
+        var frame_style = ui.Style{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(layout.width) },
+            .height = .{ .cells = @floatFromInt(layout.height) },
+            .background = self.colors.background,
+            .overflow = .hidden,
+        };
+        if (self.caps.has(.round)) {
+            // Two cells maps to the 32/256-cell native stroke the cell painter
+            // used for the rounded frame.
+            frame_style.border = ui.EdgeDecl.all(2);
+            frame_style.border_style = .rounded;
+            frame_style.border_color = border;
+        }
+        frame.setStyle(frame_style);
+        _ = try root.appendChild(frame);
+        if (!self.caps.has(.round)) try buildGlyphFrame(doc, frame, layout.width, layout.height, border);
+    }
+
+    fn buildInput(
+        self: *QuickPickWidget,
+        doc: *ui.Document,
+        root: *ui.Node,
+        x: usize,
+        y: usize,
+        width: usize,
+    ) !void {
+        const row = try doc.createElement(.div);
+        row.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(x) },
+            .top = .{ .cells = @floatFromInt(y) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .background = self.themeColor("input.background", self.colors.background),
+            .color = self.colors.foreground,
+        });
+        try row.setAttribute("data-part", "input");
+        _ = try root.appendChild(row);
+        const input_node = try self.input.build(doc, width);
+        _ = try row.appendChild(input_node);
+        _ = doc.focus(input_node);
+    }
+
+    fn buildButtons(
+        self: *QuickPickWidget,
+        doc: *ui.Document,
+        parent: *ui.Node,
+        buttons: []const model.Button,
+        x: usize,
+        y: usize,
+        item: ?usize,
+        paint: SpanPaint,
+    ) !void {
+        for (buttons, 0..) |button, index| {
+            var button_paint = paint;
+            if (self.focused_button) |focus| {
+                if (focus.item == item and focus.index == index) button_paint.reverse = true;
+            }
+            if (try appendGlyph(doc, parent, x + index * 3 + 1, y, buttonGlyph(button), button_paint)) |node|
+                try node.setAttribute("data-part", "button");
+        }
+    }
+
+    fn buildList(
+        self: *QuickPickWidget,
+        doc: *ui.Document,
+        root: *ui.Node,
+        picker: *QuickPick,
+        layout: Layout,
+        inner_y: usize,
+    ) !void {
+        if (layout.list_rows == 0 or layout.list_rows > picker.rows.items.len) return;
+        const top = picker.scroll_top;
+        for (picker.rows.items[top..][0..layout.list_rows], 0..) |index, visible| {
+            if (index >= picker.items.items.len) continue;
+            const entry = picker.items.items[index].item;
+            try self.buildRow(doc, root, picker, entry, index, inner_y + 1 + visible, layout.width);
+        }
+    }
+
+    fn buildRow(
+        self: *QuickPickWidget,
+        doc: *ui.Document,
+        root: *ui.Node,
+        picker: *QuickPick,
+        entry: model.Item,
+        index: usize,
+        row_top: usize,
+        row_width: usize,
+    ) !void {
+        const is_active = picker.active_index == index;
+        const is_hover = self.hover_index == index and !is_active;
+        const row_bg = if (is_active)
+            self.colors.active_background
+        else if (is_hover)
+            self.colors.hover_background
+        else
+            self.colors.background;
+        const row_fg = if (is_active) self.colors.foreground else self.colors.dim_foreground;
+        const detail_fg = if (is_active) self.colors.foreground else self.colors.dim_foreground;
+
+        const row = try doc.createElement(.div);
+        row.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = @floatFromInt(row_top) },
+            .width = .{ .cells = @floatFromInt(row_width) },
+            .height = .{ .cells = 1 },
+            .background = row_bg,
+            .color = row_fg,
+            .overflow = .hidden,
+        });
+        try row.setAttribute("role", "option");
+        try row.setAttribute("data-part", "row");
+        if (is_active) try row.setAttribute("aria-selected", "true");
+        _ = try root.appendChild(row);
+
+        var right: usize = row_width - 1;
+        var left: usize = @min(1, right);
+        const buttons = actionCount(entry, is_active or is_hover, row_width);
+        right -= buttons * 3;
+        for (entry.actions[0..buttons], 0..) |action, action_index| {
+            const glyph: u21 = switch (action) {
+                .open_side => if (self.open_to_bottom) '⊟' else '◫',
+                .configure_keybinding => '⚙',
+                .remove_history => '×',
+            };
+            if (try appendGlyph(doc, row, right + action_index * 3 + 1, 0, glyph, .{
+                .fg = row_fg,
+                .reverse = is_active and self.focused_action == action_index,
+            })) |node| try node.setAttribute("data-part", "action");
+        }
+
+        if (picker.can_select_many and right - left >= 4) {
+            const checked = picker.isChecked(entry.id);
+            if (try addTextSpan(doc, row, left, 0, 4, if (checked) "[x] " else "[ ] ", .{ .fg = row_fg }, &.{})) |node|
+                try node.setAttribute("data-part", "checkbox");
+            left += 4;
+        }
+        const extension_buttons = buttonCount(entry.buttons, right - left);
+        right -= extension_buttons * 3;
+        try self.buildButtons(doc, row, entry.buttons[0..extension_buttons], right, 0, index, .{ .fg = row_fg });
+
+        if (index > 0 and picker.items.items[index - 1] == .separator) {
+            if (index != picker.rows.items[0] and self.caps.has(.pen)) {
+                const line = try doc.createElement(.div);
+                line.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = @floatFromInt(row_top) },
+                    .width = .{ .cells = @floatFromInt(row_width) },
+                    .height = .{ .cells = 1 },
+                    .border = .{ .top = 1 },
+                    .border_color = self.themeColor("pickerGroup.border", self.colors.dim_foreground),
+                });
+                _ = try root.appendChild(line);
+            }
+            const group = picker.items.items[index - 1].separator.label;
+            const group_width = textWidth(group);
+            if (group_width + 2 < right - left) {
+                right -= group_width;
+                if (try addTextSpan(doc, row, right, 0, group_width, group, .{ .fg = detail_fg }, &.{})) |node|
+                    try node.setAttribute("data-part", "separator");
+                right -= 1;
+            }
+        }
+
+        var keys_width: usize = 0;
+        for (entry.keycaps) |key| keys_width += textWidth(key) + 3;
+        if (keys_width < right - left) {
+            right -= keys_width;
+            const key_bg = self.themeColor("keybindingLabel.background", .{ .r = 55, .g = 55, .b = 55 });
+            const key_fg = self.themeColor("keybindingLabel.foreground", self.colors.foreground);
+            var key_x = right + 1;
+            for (entry.keycaps) |key| {
+                const key_width = textWidth(key);
+                const background = try doc.createElement(.div);
+                background.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = @floatFromInt(key_x) },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .cells = @floatFromInt(key_width + 2) },
+                    .height = .{ .cells = 1 },
+                    .background = key_bg,
+                });
+                _ = try row.appendChild(background);
+                if (try addTextSpan(doc, row, key_x + 1, 0, key_width, key, .{ .fg = key_fg }, &.{})) |node|
+                    try node.setAttribute("data-part", "keycap");
+                key_x += key_width + 3;
+            }
+        }
+
+        if (entry.file_icon and right - left > 2) {
+            const icon = file_icons.file(entry.label);
+            _ = try appendGlyph(doc, row, left, 0, icon.glyph, .{ .fg = icon.color });
+            left += 2;
+        }
+        const label_width = right - left;
+        if (try addTextSpan(doc, row, left, 0, label_width, entry.label, .{ .fg = self.colors.foreground }, entry.highlights.label)) |node|
+            try node.setAttribute("data-part", "label");
+        left += clampedTextWidth(entry.label, label_width);
+        if (left < right) {
+            const description_width = right - left - 1;
+            if (try addTextSpan(doc, row, left + 1, 0, description_width, entry.description, .{ .fg = detail_fg }, entry.highlights.description)) |node|
+                try node.setAttribute("data-part", "description");
+            left += 1 + clampedTextWidth(entry.description, description_width);
+        }
+        if (left < right and entry.detail.len > 0) {
+            if (try addTextSpan(doc, row, left + 1, 0, right - left - 1, entry.detail, .{ .fg = detail_fg }, &.{})) |node|
+                try node.setAttribute("data-part", "detail");
+        }
+    }
+
+    fn buildScrollbar(
+        self: *QuickPickWidget,
+        doc: *ui.Document,
+        root: *ui.Node,
+        layout: Layout,
+        inner_x: usize,
+        inner_y: usize,
+        inner_width: usize,
+    ) !void {
+        const state = self.scrollbar orelse return;
+        if (!self.scrollbar_visible or inner_width < 2 or layout.list_rows == 0) return;
+        const y = @as(f64, @floatFromInt(inner_y + 1)) + state.getSliderPosition();
+        const top = ui.cell.snap(y);
+        const bottom = ui.cell.snap(y + state.getSliderSize());
+        const height = @max(bottom -| top, @as(usize, 1));
+        const bar = try doc.createElement(.div);
+        bar.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(inner_x + inner_width - 1) },
+            .top = .{ .cells = @floatFromInt(top) },
+            .width = .{ .cells = 1 },
+            .height = .{ .cells = @floatFromInt(height) },
+            .background = self.scrollbarColor(),
+        });
+        try bar.setAttribute("data-part", "scrollbar");
+        _ = try root.appendChild(bar);
+    }
+
+    fn buildProgress(self: *QuickPickWidget, doc: *ui.Document, root: *ui.Node, layout: Layout) !void {
+        const step = self.progress_frame orelse return;
+        const geometry = progressGeometry(layout, step) orelse return;
+        const node = try doc.createElement(.div);
+        var node_style = ui.Style{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(geometry.x) },
+            .top = .{ .cells = @floatFromInt(geometry.y) },
+            .width = .{ .cells = @floatFromInt(geometry.width) },
+            .height = .{ .cells = 1 },
+        };
+        if (self.caps.has(.pen)) {
+            // The cell-border stroke width is derived from the border width;
+            // three cells maps to the 48/256-cell pen the cell painter used.
+            node_style.border = .{ .bottom = 3 };
+            node_style.border_color = self.progressColor();
+        }
+        node.setStyle(node_style);
+        node.setPointerEvents(false);
+        try node.setAttribute("data-part", "progress");
+        _ = try root.appendChild(node);
+    }
+
+    /// The `progressBar.background` theme color.
+    fn progressColor(self: *QuickPickWidget) ui.Color {
+        return self.themeColor("progressBar.background", .{ .r = 14, .g = 112, .b = 192 });
+    }
+
+    fn paintProgressFallback(self: *QuickPickWidget, grid: *ui.CellGrid, layout: Layout) void {
+        if (self.caps.has(.pen)) return;
+        const step = self.progress_frame orelse return;
+        const geometry = progressGeometry(layout, step) orelse return;
+        if (geometry.y >= grid.rows) return;
+        const color = ui.cell.packColor(self.progressColor());
+        for (geometry.x..geometry.x + geometry.width) |col| {
+            if (col >= grid.cols) break;
+            const index = grid.index(col, geometry.y);
+            grid.attrs[index] |= ui.cell.Attr.underline;
+            grid.fg[index] = color;
+        }
+    }
+
+    fn scrollbarColor(self: *QuickPickWidget) ui.Color {
+        if (self.drag != null) return self.themeColor("scrollbarSlider.activeBackground", .{ .r = 165, .g = 165, .b = 165 });
+        if (self.over_thumb) return self.themeColor("scrollbarSlider.hoverBackground", .{ .r = 130, .g = 130, .b = 130 });
+        return self.themeColor("scrollbarSlider.background", .{ .r = 90, .g = 90, .b = 90 });
+    }
+
+    /// Cheap state hash of everything the built subtree reads. A change of any
+    /// input, selection, scroll, hover, theme, capability or visible-item field
+    /// marks the retained DOM for a rebuild; unchanged frames reuse its nodes.
+    fn fingerprint(self: *const QuickPickWidget, picker: *const QuickPick, layout: Layout) u64 {
+        var fp = Fingerprint{};
+        fp.addInt(layout.width);
+        fp.addInt(layout.height);
+        fp.addInt(layout.list_rows);
+        fp.addInt(layout.inset);
+        fp.addInt(layout.header_rows);
+        fp.addInt(layout.footer_rows);
+        fp.addU64(self.caps.version);
+        fp.addU64(self.caps.features);
+        fp.addColor(self.colors.background);
+        fp.addColor(self.colors.foreground);
+        fp.addColor(self.colors.dim_foreground);
+        fp.addColor(self.colors.active_background);
+        fp.addColor(self.colors.hover_background);
+        fp.addBool(self.open_to_bottom);
+        if (self.focused_action) |index| {
+            fp.addBool(true);
+            fp.addInt(index);
+        } else fp.addBool(false);
+        if (self.focused_button) |focus| {
+            fp.addBool(true);
+            if (focus.item) |item| {
+                fp.addBool(true);
+                fp.addInt(item);
+            } else fp.addBool(false);
+            fp.addInt(focus.index);
+        } else fp.addBool(false);
+        if (self.hover_index) |index| {
+            fp.addBool(true);
+            fp.addInt(index);
+        } else fp.addBool(false);
+        fp.addBool(self.drag != null);
+        fp.addBool(self.over_thumb);
+        fp.addBool(self.scrollbar_visible);
+        if (self.scrollbar) |state| {
+            fp.addBool(true);
+            fp.addFloat(state._visibleSize);
+            fp.addFloat(state._scrollSize);
+            fp.addFloat(state.getScrollPosition());
+            fp.addFloat(state.getSliderPosition());
+            fp.addFloat(state.getSliderSize());
+        } else fp.addBool(false);
+        if (self.progress_frame) |step| {
+            fp.addBool(true);
+            fp.addInt(step);
+        } else fp.addBool(false);
+
+        fp.addStr(picker.title);
+        fp.addStr(picker.prompt);
+        fp.addStr(picker.validation_message);
+        fp.addStr(picker.placeholder);
+        fp.addBool(picker.busy);
+        fp.addBool(picker.can_select_many);
+        fp.addBool(picker.password);
+        fp.addBool(picker.enabled);
+        if (picker.active_index) |index| {
+            fp.addBool(true);
+            fp.addInt(index);
+        } else fp.addBool(false);
+        fp.addInt(picker.scroll_top);
+        fp.addInt(picker.rows.items.len);
+        fp.addInt(picker.items.items.len);
+        fp.addInt(picker.buttons.len);
+        for (picker.buttons) |button| {
+            fp.addU64(@bitCast(button.handle));
+            fp.addStr(button.tooltip);
+            if (button.checked) |checked| {
+                fp.addBool(true);
+                fp.addBool(checked);
+            } else fp.addBool(false);
+            fp.addInt(button.glyph);
+        }
+        const top = @min(picker.scroll_top, picker.rows.items.len);
+        const visible = @min(layout.list_rows, picker.rows.items.len - top);
+        for (picker.rows.items[top..][0..visible]) |index| {
+            fp.addInt(index);
+            if (index >= picker.items.items.len) continue;
+            switch (picker.items.items[index]) {
+                .item => |entry| {
+                    fp.addBool(true);
+                    fp.addStr(entry.id);
+                    fp.addStr(entry.label);
+                    fp.addStr(entry.description);
+                    fp.addStr(entry.detail);
+                    fp.addBool(entry.file_icon);
+                    fp.addInt(entry.keycaps.len);
+                    for (entry.keycaps) |key| fp.addStr(key);
+                    fp.addInt(entry.actions.len);
+                    for (entry.actions) |action| fp.addU64(@backingInt(action));
+                    fp.addInt(entry.buttons.len);
+                    for (entry.buttons) |button| {
+                        fp.addU64(@bitCast(button.handle));
+                        fp.addInt(button.glyph);
+                        if (button.checked) |checked| {
+                            fp.addBool(true);
+                            fp.addBool(checked);
+                        } else fp.addBool(false);
+                    }
+                    fp.addInt(entry.highlights.label.len);
+                    for (entry.highlights.label) |match| {
+                        fp.addInt(match.start);
+                        fp.addInt(match.end);
+                    }
+                    fp.addInt(entry.highlights.description.len);
+                    for (entry.highlights.description) |match| {
+                        fp.addInt(match.start);
+                        fp.addInt(match.end);
+                    }
+                    fp.addBool(picker.isChecked(entry.id));
+                },
+                .separator => |separator| {
+                    fp.addBool(false);
+                    fp.addStr(separator.id);
+                    fp.addStr(separator.label);
+                },
+            }
+            if (index > 0 and picker.items.items[index - 1] == .separator) {
+                fp.addBool(true);
+                fp.addStr(picker.items.items[index - 1].separator.label);
+            } else fp.addBool(false);
+        }
+
+        fp.addStr(self.input.getValue());
+        fp.addInt(self.input.cursor);
+        fp.addInt(self.input.anchor);
+        fp.addInt(self.input.view_start);
+        fp.addInt(self.input.scroll_x.offset);
+        fp.addBool(self.input.focused);
+        fp.addBool(self.input.enabled);
+        fp.addBool(self.input.password);
+        fp.addStr(self.input.placeholder);
+        return fp.finish();
     }
 
     // quickInput.ts delays ProgressBar.infinite() for 800 ms. Quantize the
@@ -212,23 +755,6 @@ pub const QuickPickWidget = struct {
         const elapsed = now - picker.busy_since_ms - busy_delay_ms;
         if (elapsed < 0) return null;
         return @intCast(@divTrunc(@mod(elapsed, 4000), progress_frame_ms));
-    }
-
-    fn paintProgress(self: *QuickPickWidget, grid: *ui.CellGrid, inner: Layout, step: usize) void {
-        const frames = 4000 / progress_frame_ms;
-        const bit = @max(1, inner.width / 50);
-        const width = @min(inner.width, bit + 4 * bit * @min(step, frames - step) / frames);
-        const start = inner.x + (inner.width - width) * step / (frames - 1);
-        const color = self.themeColor("progressBar.background", .{ .r = 14, .g = 112, .b = 192 });
-        for (start..start + width) |col| {
-            if (self.caps.has(.pen)) {
-                grid.addBorder(col, inner.y, ui.cell_border.Segment.bottom, .{ .width = 48, .color = .{ .rgb = color }, .placement = .inside, .priority = 3 });
-            } else {
-                const i = grid.index(col, inner.y);
-                grid.attrs[i] |= ui.cell.Attr.underline;
-                grid.fg[i] = ui.cell.packColor(color);
-            }
-        }
     }
 
     pub fn needsAnimationFrame(self: *const QuickPickWidget, picker: *const QuickPick, now: i64) bool {
@@ -250,7 +776,8 @@ pub const QuickPickWidget = struct {
         return self.scrollbar != null and (self.over_list or self.drag != null or now < self.scrollbar_hide_at);
     }
 
-    fn renderScrollbar(self: *QuickPickWidget, grid: *ui.CellGrid, picker: *QuickPick, inner: Layout, now: i64) void {
+    fn updateScrollbar(self: *QuickPickWidget, picker: *QuickPick, layout: Layout, now: i64) void {
+        const inner = layout.inputContent();
         const state = ScrollbarState.initWithMinimumSliderSize(0, 1, 0, @floatFromInt(inner.list_rows), @floatFromInt(picker.rows.items.len), @floatFromInt(picker.scroll_top), 1);
         if (inner.width < 2 or inner.list_rows == 0 or !state.isNeeded()) {
             self.scrollbar = null;
@@ -263,14 +790,6 @@ pub const QuickPickWidget = struct {
             self.scrollbar_hide_at = now + scrollbar_hide_ms;
         self.scrollbar = state;
         self.scrollbar_visible = self.showScrollbar(now);
-        if (!self.scrollbar_visible) return;
-        const color = if (self.drag != null)
-            self.themeColor("scrollbarSlider.activeBackground", .{ .r = 165, .g = 165, .b = 165 })
-        else if (self.over_thumb)
-            self.themeColor("scrollbarSlider.hoverBackground", .{ .r = 130, .g = 130, .b = 130 })
-        else
-            self.themeColor("scrollbarSlider.background", .{ .r = 90, .g = 90, .b = 90 });
-        grid.fillRect(@floatFromInt(inner.x + inner.width - 1), @as(f64, @floatFromInt(inner.y + 1)) + state.getSliderPosition(), 1, state.getSliderSize(), .{ .bg = ui.cell.packColor(color) });
     }
 
     pub fn resetInteraction(self: *QuickPickWidget) void {
@@ -306,153 +825,6 @@ pub const QuickPickWidget = struct {
         self.input.color = self.colors.foreground;
         self.input.placeholder_color = self.colors.dim_foreground;
         self.input.focused = self.focused_action == null and self.focused_button == null;
-    }
-
-    fn renderInput(
-        self: *QuickPickWidget,
-        grid: *ui.CellGrid,
-        layout: Layout,
-    ) !void {
-        if (self.input_surface == null or self.input_surface_width != layout.width) {
-            if (self.input_surface) |*surface| surface.deinit();
-            self.input_surface = try ui.Surface.init(self.allocator, .{
-                .cols = layout.width,
-                .rows = 1,
-            });
-            self.input_surface_width = layout.width;
-        }
-
-        const surface = &self.input_surface.?;
-        const doc = surface.document();
-        doc.clear();
-        const root = try doc.createElement(.div);
-        root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
-            .height = .{ .cells = 1 },
-            .white_space = .pre,
-            .overflow = .hidden,
-            .background = self.themeColor("input.background", self.colors.background),
-            .color = self.colors.foreground,
-        });
-        const input_node = try self.input.build(doc, layout.width);
-        _ = try root.appendChild(input_node);
-        doc.setRoot(root);
-        _ = doc.focus(input_node);
-        try surface.paintFrame();
-        try grid.blit(surface.grid(), layout.x, layout.y, layout.width, 1);
-    }
-
-    fn renderList(
-        self: *QuickPickWidget,
-        picker: *QuickPick,
-        grid: *ui.CellGrid,
-        layout: Layout,
-    ) void {
-        if (layout.list_rows == 0) return;
-
-        const top = @min(picker.scroll_top, picker.rows.items.len - layout.list_rows);
-        picker.scroll_top = top;
-        for (picker.rows.items[top..][0..layout.list_rows], 0..) |index, visible| {
-            const row = layout.y + 1 + visible;
-            const entry = picker.items.items[index].item;
-            const is_active = picker.active_index == index;
-            const is_hover = self.hover_index == index and !is_active;
-            const row_bg = if (is_active)
-                self.colors.active_background
-            else if (is_hover)
-                self.colors.hover_background
-            else
-                self.colors.background;
-            const row_style = ui.cell.PaintStyle{
-                .fg = ui.cell.packColor(if (is_active) self.colors.foreground else self.colors.dim_foreground),
-                .bg = ui.cell.packColor(row_bg),
-            };
-            grid.fillRect(
-                @floatFromInt(layout.x),
-                @floatFromInt(row),
-                @floatFromInt(layout.width),
-                1,
-                row_style,
-            );
-
-            var right = layout.x + layout.width - 1;
-            var left = @min(layout.x + 1, right);
-            const buttons = actionCount(entry, is_active or is_hover, layout.width);
-            right -= buttons * 3;
-            for (entry.actions[0..buttons], 0..) |action, i| {
-                const glyph: u21 = switch (action) {
-                    .open_side => if (self.open_to_bottom) '⊟' else '◫',
-                    .configure_keybinding => '⚙',
-                    .remove_history => '×',
-                };
-                var button_style = row_style;
-                if (is_active and self.focused_action == i) button_style.attrs |= ui.cell.Attr.inverse;
-                grid.putCodepoint(right + i * 3 + 1, row, glyph, 1, button_style);
-            }
-
-            if (picker.can_select_many and right - left >= 4) {
-                left += drawText(grid, left, row, 4, if (picker.isChecked(entry.id)) "[x] " else "[ ] ", row_style, &.{});
-            }
-            const extension_buttons = buttonCount(entry.buttons, right - left);
-            right -= extension_buttons * 3;
-            self.renderButtons(grid, entry.buttons[0..extension_buttons], right, row, index, row_style);
-            const detail_style = ui.cell.PaintStyle{ .fg = ui.cell.packColor(if (is_active) self.colors.foreground else self.colors.dim_foreground), .bg = row_style.bg };
-            if (index > 0 and picker.items.items[index - 1] == .separator) {
-                if (index != picker.rows.items[0] and self.caps.has(.pen)) {
-                    const stroke = ui.cell_border.Stroke{ .color = .{ .rgb = self.themeColor("pickerGroup.border", self.colors.dim_foreground) }, .width = 16, .placement = .inside };
-                    for (layout.x..layout.x + layout.width) |col| grid.addBorder(col, row, ui.cell_border.Segment.top, stroke);
-                }
-                const group = picker.items.items[index - 1].separator.label;
-                const width = textWidth(group);
-                if (width + 2 < right - left) {
-                    right -= width;
-                    _ = drawText(grid, right, row, width, group, detail_style, &.{});
-                    right -= 1;
-                }
-            }
-            var keys_width: usize = 0;
-            for (entry.keycaps) |key| keys_width += textWidth(key) + 3;
-            if (keys_width < right - left) {
-                right -= keys_width;
-                var x = right + 1;
-                const key_style = ui.cell.PaintStyle{
-                    .fg = ui.cell.packColor(self.themeColor("keybindingLabel.foreground", self.colors.foreground)),
-                    .bg = ui.cell.packColor(self.themeColor("keybindingLabel.background", .{ .r = 55, .g = 55, .b = 55 })),
-                };
-                for (entry.keycaps) |key| {
-                    const width = textWidth(key);
-                    grid.fillRect(@floatFromInt(x), @floatFromInt(row), @floatFromInt(width + 2), 1, key_style);
-                    _ = drawText(grid, x + 1, row, width, key, key_style, &.{});
-                    x += width + 3;
-                }
-            }
-            if (entry.file_icon and right - left > 2) {
-                const icon = file_icons.file(entry.label);
-                grid.putCodepoint(left, row, icon.glyph, 1, .{ .fg = ui.cell.packColor(icon.color), .bg = row_style.bg });
-                left += 2;
-            }
-            left += drawText(grid, left, row, right - left, entry.label, .{ .fg = ui.cell.packColor(self.colors.foreground), .bg = row_style.bg }, entry.highlights.label);
-            if (left < right) left += 1 + drawText(grid, left + 1, row, right - left - 1, entry.description, detail_style, entry.highlights.description);
-            if (left < right and entry.detail.len > 0) _ = drawText(grid, left + 1, row, right - left - 1, entry.detail, detail_style, &.{});
-        }
-    }
-
-    fn buttonCount(buttons: []const model.Button, width: usize) usize {
-        return @min(buttons.len, (width -| 3) / 3);
-    }
-
-    fn renderButtons(self: *QuickPickWidget, grid: *ui.CellGrid, buttons: []const model.Button, x: usize, row: usize, item: ?usize, style: ui.cell.PaintStyle) void {
-        for (buttons, 0..) |button, i| {
-            var button_style = style;
-            if (self.focused_button) |focus| if (focus.item == item and focus.index == i) {
-                button_style.attrs |= ui.cell.Attr.inverse;
-            };
-            const glyph = if (button.checked) |checked| if (checked) @as(u21, '☑') else '☐' else button.glyph;
-            grid.putCodepoint(x + i * 3 + 1, row, glyph, 1, button_style);
-        }
     }
 
     fn focusedButton(self: *const QuickPickWidget, picker: *const QuickPick) ?model.Button {
@@ -630,12 +1002,16 @@ pub const QuickPickWidget = struct {
         if (y == 0) {
             self.leaveList();
             self.syncInput(picker);
-            if (self.input_surface) |*surface| {
+            // The input row is part of the picker's retained DOM document now;
+            // translate the overlay-relative cell into that document.
+            if (self.dom_surface) |*surface| {
                 const doc = surface.document();
-                const target = (surface.elementFromPoint(x, 0) catch null) orelse doc.root orelse return true;
+                const local_x = event.x - self.layout.x;
+                const local_y = event.y - self.layout.y;
+                const target = (surface.elementFromPoint(local_x, local_y) catch null) orelse doc.root orelse return true;
                 var local = event.*;
-                local.x = x;
-                local.y = 0;
+                local.x = local_x;
+                local.y = local_y;
                 doc.dispatchMouse(target, &local);
             }
             return true;
@@ -754,36 +1130,216 @@ fn textWidth(text: []const u8) usize {
     return width;
 }
 
-fn drawText(
-    grid: *ui.CellGrid,
-    x: usize,
-    y: usize,
-    max_width: usize,
-    text: []const u8,
-    style: ui.cell.PaintStyle,
-    matches: []const @import("../../../base/common/filters.zig").Match,
-) usize {
-    var col = x;
+/// Width of the prefix the old cell `drawText` could fit in `max_width` cells.
+/// The DOM span clips the rest; this keeps the description/detail columns on the
+/// same cells the cell painter used.
+fn clampedTextWidth(text: []const u8, max_width: usize) usize {
+    var width: usize = 0;
     var offset: usize = 0;
-    while (offset < text.len and col < x + max_width) {
+    while (offset < text.len and width < max_width) {
         const decoded = ui.dom.decodeAt(text, offset);
         if (decoded.len == 0) break;
-        const width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (col + width > x + max_width) break;
-        var paint = style;
-        if (isMatched(matches, offset)) paint.attrs |= ui.cell.Attr.bold;
-        grid.putCodepoint(col, y, decoded.cp, width, paint);
-        col += width;
+        const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
+        if (width + cell_width > max_width) break;
+        width += cell_width;
         offset += decoded.len;
     }
-    return col - x;
+    return width;
 }
 
-fn isMatched(matches: []const @import("../../../base/common/filters.zig").Match, offset: usize) bool {
+fn isMatched(matches: []const Match, offset: usize) bool {
     for (matches) |match| {
         if (offset >= match.start and offset < match.end) return true;
     }
     return false;
+}
+
+const SpanPaint = struct {
+    fg: ui.Color,
+    bold: bool = false,
+    dim: bool = false,
+    reverse: bool = false,
+};
+
+/// Appends one absolutely positioned, single-row text span. The optional
+/// `matches` mark label/description ranges that the cell painter rendered bold.
+fn addTextSpan(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    x: usize,
+    y: usize,
+    max_width: usize,
+    text: []const u8,
+    paint: SpanPaint,
+    matches: []const Match,
+) !?*ui.Node {
+    if (max_width == 0 or text.len == 0) return null;
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(x) },
+        .top = .{ .cells = @floatFromInt(y) },
+        .width = .{ .cells = @floatFromInt(max_width) },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .color = paint.fg,
+        .bold = if (paint.bold) true else null,
+        .dim = if (paint.dim) true else null,
+        .reverse = if (paint.reverse) true else null,
+    });
+    try appendTextRuns(doc, span, text, matches, paint);
+    _ = try parent.appendChild(span);
+    return span;
+}
+
+fn appendTextRuns(doc: *ui.Document, span: *ui.Node, text: []const u8, matches: []const Match, paint: SpanPaint) !void {
+    if (matches.len == 0) {
+        try appendRun(doc, span, text, paint, paint.bold);
+        return;
+    }
+    var start: usize = 0;
+    var offset: usize = 0;
+    var bold = paint.bold or isMatched(matches, 0);
+    while (offset < text.len) {
+        const decoded = ui.dom.decodeAt(text, offset);
+        if (decoded.len == 0) break;
+        offset += decoded.len;
+        const next_bold = paint.bold or (offset < text.len and isMatched(matches, offset));
+        if (next_bold != bold or offset == text.len) {
+            try appendRun(doc, span, text[start..offset], paint, bold);
+            start = offset;
+            bold = next_bold;
+        }
+    }
+}
+
+fn appendRun(doc: *ui.Document, span: *ui.Node, text: []const u8, paint: SpanPaint, bold: bool) !void {
+    if (text.len == 0) return;
+    const node = try doc.createText(text);
+    node.setStyle(.{
+        .color = paint.fg,
+        .bold = if (bold) true else null,
+        .dim = if (paint.dim) true else null,
+        .reverse = if (paint.reverse) true else null,
+    });
+    _ = try span.appendChild(node);
+}
+
+fn appendGlyph(doc: *ui.Document, parent: *ui.Node, x: usize, y: usize, glyph: u21, paint: SpanPaint) !?*ui.Node {
+    var buffer: [4]u8 = undefined;
+    const length = std.unicode.utf8Encode(glyph, &buffer) catch return null;
+    return addTextSpan(doc, parent, x, y, 1, buffer[0..length], paint, &.{});
+}
+
+fn buttonCount(buttons: []const model.Button, width: usize) usize {
+    return @min(buttons.len, (width -| 3) / 3);
+}
+
+fn buttonGlyph(button: model.Button) u21 {
+    if (button.checked) |checked| return if (checked) '☑' else '☐';
+    return button.glyph;
+}
+
+fn glyphLine(allocator: Allocator, left: []const u8, middle: []const u8, right: []const u8, count: usize) ![]u8 {
+    var out = std.array_list.Managed(u8).init(allocator);
+    errdefer out.deinit();
+    try out.appendSlice(left);
+    for (0..count) |_| try out.appendSlice(middle);
+    try out.appendSlice(right);
+    return out.toOwnedSlice();
+}
+
+/// Box-drawing frame used when the terminal has no native rounded cell border.
+fn buildGlyphFrame(doc: *ui.Document, frame: *ui.Node, width: usize, height: usize, color: ui.Color) !void {
+    if (width < 2 or height < 2) return;
+    const allocator = doc.arena.allocator();
+    const top = try glyphLine(allocator, "╭", "─", "╮", width - 2);
+    const bottom = try glyphLine(allocator, "╰", "─", "╯", width - 2);
+    _ = try addTextSpan(doc, frame, 0, 0, width, top, .{ .fg = color }, &.{});
+    _ = try addTextSpan(doc, frame, 0, height - 1, width, bottom, .{ .fg = color }, &.{});
+    for (1..height - 1) |row| {
+        _ = try addTextSpan(doc, frame, 0, row, 1, "│", .{ .fg = color }, &.{});
+        _ = try addTextSpan(doc, frame, width - 1, row, 1, "│", .{ .fg = color }, &.{});
+    }
+}
+
+const ProgressGeometry = struct {
+    x: usize,
+    y: usize,
+    width: usize,
+};
+
+/// The quantized progress bar cells along the bottom edge of the input row.
+fn progressGeometry(layout: Layout, step: usize) ?ProgressGeometry {
+    const inner = layout.inputContent();
+    if (inner.width == 0) return null;
+    const frames = 4000 / progress_frame_ms;
+    const bit = @max(1, inner.width / 50);
+    const width = @min(inner.width, bit + 4 * bit * @min(step, frames - step) / frames);
+    const x = (inner.x - layout.x) + (inner.width - width) * step / (frames - 1);
+    return .{ .x = x, .y = inner.y - layout.y, .width = width };
+}
+
+/// Streaming state hash for the rendered picker subtree.
+const Fingerprint = struct {
+    hasher: std.hash.Wyhash = std.hash.Wyhash.init(0),
+
+    fn addRaw(self: *Fingerprint, value: u64) void {
+        var bytes: [8]u8 = undefined;
+        std.mem.writeInt(u64, &bytes, value, .little);
+        self.hasher.update(&bytes);
+    }
+
+    fn addInt(self: *Fingerprint, value: usize) void {
+        self.addRaw(@intCast(value));
+    }
+
+    fn addU64(self: *Fingerprint, value: u64) void {
+        self.addRaw(value);
+    }
+
+    fn addBool(self: *Fingerprint, value: bool) void {
+        self.addRaw(@intFromBool(value));
+    }
+
+    fn addStr(self: *Fingerprint, value: []const u8) void {
+        self.addInt(value.len);
+        self.hasher.update(value);
+    }
+
+    fn addColor(self: *Fingerprint, value: ui.Color) void {
+        self.addRaw((@as(u64, value.r) << 16) | (@as(u64, value.g) << 8) | value.b);
+    }
+
+    fn addFloat(self: *Fingerprint, value: f64) void {
+        self.addRaw(@bitCast(value));
+    }
+
+    fn finish(self: *Fingerprint) u64 {
+        return self.hasher.final();
+    }
+};
+
+fn findPart(node: *ui.Node, part: []const u8) ?*ui.Node {
+    if (node.kind == .element) {
+        if (node.getAttribute("data-part")) |value| {
+            if (std.mem.eql(u8, value, part)) return node;
+        }
+    }
+    var child = node.firstChild();
+    while (child) |current| : (child = current.nextSibling()) {
+        if (findPart(current, part)) |found| return found;
+    }
+    return null;
+}
+
+fn countPart(node: *ui.Node, part: []const u8) usize {
+    var count: usize = if (node.kind == .element and node.getAttribute("data-part") != null and
+        std.mem.eql(u8, node.getAttribute("data-part").?, part)) 1 else 0;
+    var child = node.firstChild();
+    while (child) |current| : (child = current.nextSibling()) count += countPart(current, part);
+    return count;
 }
 
 test "QuickPickWidget: a full results page leaves room for the input and frame" {
@@ -1027,4 +1583,90 @@ test "QuickPickWidget: multi-select and extension buttons are reachable by keybo
     try std.testing.expect(widget.handleKey(&picker, &enter));
     try std.testing.expectEqual(@as(?i64, 2), receiver.handle);
     try std.testing.expect(receiver.is_item);
+}
+
+test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
+    const allocator = std.testing.allocator;
+    var picker = QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    const keys = [_][]const u8{"Ctrl+P"};
+    var items: [20]model.QuickPickItem = undefined;
+    items[0] = .{ .separator = .{ .label = "Group" } };
+    items[1] = .{ .item = .{
+        .id = "a",
+        .label = "alpha",
+        .description = "src",
+        .keycaps = &keys,
+        .file_icon = true,
+        .actions = &.{.open_side},
+        .buttons = &.{.{ .handle = 2, .tooltip = "Configure", .glyph = '⚙' }},
+    } };
+    for (items[2..]) |*item| item.* = .{ .item = .{ .label = "file" } };
+    try picker.setItems(&items);
+    picker.can_select_many = true;
+    try picker.toggleActiveChecked();
+    picker.buttons = &.{.{ .handle = 9, .tooltip = "Back", .glyph = '←' }};
+    picker.setBusy(true);
+
+    const widget = try QuickPickWidget.init(allocator);
+    defer widget.deinit();
+    widget.caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
+
+    var frame = try ui.Frame.init(allocator, 50, 12);
+    defer frame.deinit();
+    frame.begin();
+    const now = picker.busy_since_ms + 1000;
+    const layout = try widget.renderAt(&picker, &frame.next, now);
+    try std.testing.expect(layout.list_rows > 0);
+    try std.testing.expect(picker.rows.items.len > layout.list_rows);
+
+    // The retained surface grid is the composited DOM output the host blits.
+    const surface_row = try widget.dom_surface.?.grid().rowText(allocator, layout.inputContent().y - layout.y + 1);
+    defer allocator.free(surface_row);
+    try std.testing.expect(std.mem.indexOf(u8, surface_row, "alpha") != null);
+
+    const doc = widget.dom_surface.?.document();
+    const root = doc.root.?;
+    try std.testing.expectEqual(@as(usize, layout.list_rows), countPart(root, "row"));
+    try std.testing.expect(findPart(root, "input") != null);
+    try std.testing.expect(findPart(root, "progress") != null);
+    try std.testing.expect(findPart(root, "scrollbar") != null);
+    try std.testing.expect(findPart(root, "action") != null);
+    try std.testing.expect(findPart(root, "button") != null);
+    try std.testing.expect(findPart(root, "keycap") != null);
+
+    const checkbox = findPart(root, "checkbox").?;
+    const checkbox_text = try checkbox.textContentAlloc(allocator);
+    defer allocator.free(checkbox_text);
+    try std.testing.expectEqualStrings("[x] ", checkbox_text);
+
+    const label = findPart(root, "label").?;
+    const label_text = try label.textContentAlloc(allocator);
+    defer allocator.free(label_text);
+    try std.testing.expectEqualStrings("alpha", label_text);
+    // One-cell inset + one-cell row start + checkbox (4) + file icon (2).
+    try std.testing.expectEqual(@as(usize, 7), ui.cell.snap(label.asElement().rect.x));
+
+    const keycap = findPart(root, "keycap").?;
+    const keycap_text = try keycap.textContentAlloc(allocator);
+    defer allocator.free(keycap_text);
+    try std.testing.expectEqualStrings("Ctrl+P", keycap_text);
+
+    // Pointer shapes still come from the widget hit geometry over the DOM rows.
+    try std.testing.expectEqual(ui.Pointer.pointer, widget.pointerAt(&picker, layout.x + 2, layout.inputContent().y + 1));
+    try std.testing.expectEqual(ui.Pointer.text, widget.pointerAt(&picker, layout.x + 2, layout.inputContent().y));
+
+    // Unchanged state reuses the retained subtree; flipping the check state
+    // rebuilds it in place.
+    const fingerprint = widget.dom_fingerprint;
+    frame.begin();
+    _ = try widget.renderAt(&picker, &frame.next, now);
+    try std.testing.expectEqual(fingerprint, widget.dom_fingerprint);
+    try std.testing.expect(findPart(root, "label").? == label);
+    try picker.toggleActiveChecked();
+    frame.begin();
+    _ = try widget.renderAt(&picker, &frame.next, now);
+    const unchecked = try findPart(root, "checkbox").?.textContentAlloc(allocator);
+    defer allocator.free(unchecked);
+    try std.testing.expectEqualStrings("[ ] ", unchecked);
 }
