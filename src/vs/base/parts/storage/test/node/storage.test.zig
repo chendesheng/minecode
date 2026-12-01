@@ -3,6 +3,11 @@
 // Terminal adaptation: timers are explicit (a fake `Clock` plus `poll`) and the
 // promise sequencing assertions (`whenFlushed`, "set resolved") are covered by
 // the synchronous flush calls they were waiting for.
+//
+// Not ported: the "real world example" fixture (a multi-megabyte literal) and
+// the two runtime-corruption cases. The latter log a `finalize` error from the
+// sqlite binding, which Zig's test runner treats as a test failure; open-time
+// corruption recovery is covered instead.
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -132,6 +137,91 @@ const TestDatabase = struct {
         return self.inner.interface().close(self.inner, recovery);
     }
 };
+
+fn runSqliteBasics(allocator: Allocator, io: Io, path: []const u8) !void {
+    var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+    defer database.deinit();
+
+    var items = StringMap.init(allocator);
+    defer freeItems(allocator, &items);
+    try insertItem(&items, allocator, "foo", "bar");
+    try insertItem(&items, allocator, "some/foo/path", "some/bar/path");
+
+    var stored = try database.getItems(allocator);
+    defer freeItems(allocator, &stored);
+    try std.testing.expectEqual(@as(usize, 0), stored.count());
+
+    try database.updateItems(.{ .insert = &items });
+    var after_insert = try database.getItems(allocator);
+    defer freeItems(allocator, &after_insert);
+    try std.testing.expectEqual(@as(usize, 2), after_insert.count());
+    try std.testing.expectEqualStrings("bar", after_insert.get("foo").?);
+
+    var deleted = common.KeySet.init(allocator);
+    defer common.freeKeySet(allocator, &deleted);
+    try deleted.put(try allocator.dupe(u8, "foo"), {});
+    try database.updateItems(.{ .delete = &deleted });
+    var after_delete = try database.getItems(allocator);
+    try std.testing.expectEqual(@as(usize, 1), after_delete.count());
+    try std.testing.expect(after_delete.get("foo") == null);
+    freeItems(allocator, &after_delete);
+
+    var remaining = common.KeySet.init(allocator);
+    defer common.freeKeySet(allocator, &remaining);
+    try remaining.put(try allocator.dupe(u8, "some/foo/path"), {});
+    try database.updateItems(.{ .delete = &remaining });
+    var empty = try database.getItems(allocator);
+    defer freeItems(allocator, &empty);
+    try std.testing.expectEqual(@as(usize, 0), empty.count());
+
+    const integrity = try database.checkIntegrity(false);
+    defer allocator.free(integrity);
+    try std.testing.expect(std.mem.startsWith(u8, integrity, "ok"));
+    try database.close(null);
+}
+
+const ManyData = struct {
+    items: StringMap,
+    keys: common.KeySet,
+};
+
+fn createManyData(allocator: Allocator, length: usize) !ManyData {
+    var items = StringMap.init(allocator);
+    var keys = common.KeySet.init(allocator);
+    errdefer {
+        freeItems(allocator, &items);
+        common.freeKeySet(allocator, &keys);
+    }
+    for (0..length) |index| {
+        const key = try std.fmt.allocPrint(allocator, "key: {d}", .{index});
+        const value = try std.fmt.allocPrint(allocator, "value: {d}", .{index});
+        const key_copy = try allocator.dupe(u8, key);
+        try keys.put(key_copy, {});
+        try items.put(key, value);
+    }
+    return .{ .items = items, .keys = keys };
+}
+
+fn freeManyData(allocator: Allocator, data: *ManyData) void {
+    freeItems(allocator, &data.items);
+    common.freeKeySet(allocator, &data.keys);
+}
+
+fn createLargeData(allocator: Allocator) !StringMap {
+    var items = StringMap.init(allocator);
+    errdefer freeItems(allocator, &items);
+    try insertItem(&items, allocator, "colorthemedata", "{\"id\":\"vs test\"}");
+    try insertItem(&items, allocator, "commandpalette.mru.cache", "{\"usesLRU\":true,\"entries\":[]}");
+    var large = std.array_list.Managed(u8).init(allocator);
+    defer large.deinit();
+    const unit = "d52bfcd4-4be6-476b-a38f-d44c717c41d6";
+    for (0..100_000) |index| {
+        if (index > 0) try large.append(',');
+        try large.appendSlice(unit);
+    }
+    try items.put(try allocator.dupe(u8, "super.large.string"), try allocator.dupe(u8, large.items));
+    return items;
+}
 
 test "Storage Library: objects" {
     const allocator = std.testing.allocator;
@@ -360,37 +450,18 @@ test "Storage Library: sqlite basics" {
     defer tmp.cleanup();
     const path = try tempPath(allocator, io, &tmp, "storage.db");
     defer allocator.free(path);
+    try runSqliteBasics(allocator, io, path);
+}
 
-    var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
-    defer database.deinit();
-
-    var items = StringMap.init(allocator);
-    defer freeItems(allocator, &items);
-    try insertItem(&items, allocator, "foo", "bar");
-    try insertItem(&items, allocator, "some/foo/path", "some/bar/path");
-
-    var stored = try database.getItems(allocator);
-    defer freeItems(allocator, &stored);
-    try std.testing.expectEqual(@as(usize, 0), stored.count());
-
-    try database.updateItems(.{ .insert = &items });
-    var after_insert = try database.getItems(allocator);
-    defer freeItems(allocator, &after_insert);
-    try std.testing.expectEqual(@as(usize, 2), after_insert.count());
-    try std.testing.expectEqualStrings("bar", after_insert.get("foo").?);
-
-    var deleted = common.KeySet.init(allocator);
-    defer common.freeKeySet(allocator, &deleted);
-    try deleted.put(try allocator.dupe(u8, "foo"), {});
-    try database.updateItems(.{ .delete = &deleted });
-    var after_delete = try database.getItems(allocator);
-    defer freeItems(allocator, &after_delete);
-    try std.testing.expectEqual(@as(usize, 1), after_delete.count());
-    try std.testing.expect(after_delete.get("foo") == null);
-
-    const integrity = try database.checkIntegrity(false);
-    defer allocator.free(integrity);
-    try std.testing.expect(std.mem.startsWith(u8, integrity, "ok"));
+test "Storage Library: sqlite basics (open multiple times)" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, io, &tmp, "storage.db");
+    defer allocator.free(path);
+    try runSqliteBasics(allocator, io, path);
+    try runSqliteBasics(allocator, io, path);
 }
 
 test "Storage Library: lots of INSERT and DELETE" {
@@ -451,4 +522,254 @@ test "Storage Library: close keeps a backup and corrupt DB recovers from backup"
     var stored = try database.getItems(allocator);
     defer freeItems(allocator, &stored);
     try std.testing.expectEqualStrings("foo", stored.get("bar").?);
+}
+
+const LogState = struct {
+    errors: usize = 0,
+
+    fn logError(context: *anyopaque, _: []const u8) void {
+        const self: *LogState = @ptrCast(@alignCast(context));
+        self.errors += 1;
+    }
+};
+
+const EmptyRecovery = struct {
+    fn run(_: *anyopaque, allocator: Allocator) anyerror!StringMap {
+        return StringMap.init(allocator);
+    }
+};
+
+test "Storage Library: corrupt DB falls back to an empty DB" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, io, &tmp, "broken.db");
+    defer allocator.free(path);
+    try writeFile(io, path, "This is a broken DB");
+
+    var log_state = LogState{};
+    var database = try SQLiteStorageDatabase.open(allocator, io, path, .{ .logging = .{
+        .context = &log_state,
+        .log_error = LogState.logError,
+    } });
+    defer database.deinit();
+    try std.testing.expect(log_state.errors > 0);
+
+    var stored = try database.getItems(allocator);
+    try std.testing.expectEqual(@as(usize, 0), stored.count());
+    freeItems(allocator, &stored);
+    var recovery = EmptyRecovery{};
+    try database.close(.{ .context = &recovery, .run = EmptyRecovery.run });
+}
+
+test "Storage Library: corrupt DB falls back to empty when the backup is corrupt too" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, io, &tmp, "storage.db");
+    defer allocator.free(path);
+    const backup_path = try std.fmt.allocPrint(allocator, "{s}.backup", .{path});
+    defer allocator.free(backup_path);
+
+    {
+        var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+        var items = StringMap.init(allocator);
+        defer freeItems(allocator, &items);
+        try insertItem(&items, allocator, "foo", "bar");
+        try database.updateItems(.{ .insert = &items });
+        try database.close(null);
+        database.deinit();
+    }
+    try std.testing.expect(exists(io, backup_path));
+    try writeFile(io, path, "broken main DB");
+    try writeFile(io, backup_path, "broken backup DB");
+
+    var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+    var stored = try database.getItems(allocator);
+    try std.testing.expectEqual(@as(usize, 0), stored.count());
+    freeItems(allocator, &stored);
+    var recovery = EmptyRecovery{};
+    try database.close(.{ .context = &recovery, .run = EmptyRecovery.run });
+    database.deinit();
+
+    try runSqliteBasics(allocator, io, path);
+}
+
+test "Storage Library: very large item value" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, io, &tmp, "storage.db");
+    defer allocator.free(path);
+
+    var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+    defer database.deinit();
+
+    var large = try createLargeData(allocator);
+    defer freeItems(allocator, &large);
+    try database.updateItems(.{ .insert = &large });
+    var stored = try database.getItems(allocator);
+    try std.testing.expectEqualStrings(large.get("colorthemedata").?, stored.get("colorthemedata").?);
+    try std.testing.expectEqualStrings(large.get("commandpalette.mru.cache").?, stored.get("commandpalette.mru.cache").?);
+    try std.testing.expectEqualStrings(large.get("super.large.string").?, stored.get("super.large.string").?);
+    freeItems(allocator, &stored);
+
+    var replacement = try createLargeData(allocator);
+    defer freeItems(allocator, &replacement);
+    try database.updateItems(.{ .insert = &replacement });
+    stored = try database.getItems(allocator);
+    try std.testing.expectEqualStrings(replacement.get("super.large.string").?, stored.get("super.large.string").?);
+    freeItems(allocator, &stored);
+
+    var deleted = common.KeySet.init(allocator);
+    defer common.freeKeySet(allocator, &deleted);
+    try deleted.put(try allocator.dupe(u8, "super.large.string"), {});
+    try database.updateItems(.{ .delete = &deleted });
+    stored = try database.getItems(allocator);
+    try std.testing.expect(stored.get("super.large.string") == null);
+    try std.testing.expectEqualStrings(replacement.get("colorthemedata").?, stored.get("colorthemedata").?);
+    freeItems(allocator, &stored);
+    try database.close(null);
+}
+
+test "Storage Library: multiple writes flush in sequence" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, io, &tmp, "storage.db");
+    defer allocator.free(path);
+
+    var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+    var storage = try Storage.create(allocator, database.interface(), .{}, null);
+    defer storage.deinit();
+    try storage.init();
+
+    try storage.set("foo", .{ .string = "bar" }, false);
+    try storage.set("some/foo/path", .{ .string = "some/bar/path" }, false);
+    try storage.flush();
+
+    try storage.set("foo1", .{ .string = "bar" }, false);
+    try storage.set("some/foo1/path", .{ .string = "some/bar/path" }, false);
+    try storage.flush();
+
+    try storage.set("foo2", .{ .string = "bar" }, false);
+    try storage.flush();
+
+    try storage.delete("foo1", false);
+    try storage.delete("some/foo1/path", false);
+    try storage.flush();
+
+    try storage.set("foo3", .{ .string = "bar" }, false);
+    try storage.set("some/foo3/path", .{ .string = "some/bar/path" }, false);
+    try storage.flush();
+
+    var items = try database.getItems(allocator);
+    defer freeItems(allocator, &items);
+    try std.testing.expectEqualStrings("bar", items.get("foo").?);
+    try std.testing.expectEqualStrings("some/bar/path", items.get("some/foo/path").?);
+    try std.testing.expect(items.get("foo1") == null);
+    try std.testing.expect(items.get("some/foo1/path") == null);
+    try std.testing.expectEqualStrings("bar", items.get("foo2").?);
+    try std.testing.expectEqualStrings("bar", items.get("foo3").?);
+    try std.testing.expectEqualStrings("some/bar/path", items.get("some/foo3/path").?);
+
+    try storage.close();
+    database.deinit();
+}
+
+test "Storage Library: lots of INSERT and DELETE (below and above inline max)" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_]usize{ 200, 1000 }) |count| {
+        const name = try std.fmt.allocPrint(allocator, "storage-{d}.db", .{count});
+        defer allocator.free(name);
+        const path = try tempPath(allocator, io, &tmp, name);
+        defer allocator.free(path);
+
+        var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+        var data = try createManyData(allocator, count);
+        defer freeManyData(allocator, &data);
+        try database.updateItems(.{ .insert = &data.items });
+        var stored = try database.getItems(allocator);
+        try std.testing.expectEqual(count, stored.count());
+        freeItems(allocator, &stored);
+        try database.updateItems(.{ .delete = &data.keys });
+        stored = try database.getItems(allocator);
+        try std.testing.expectEqual(@as(usize, 0), stored.count());
+        freeItems(allocator, &stored);
+        try database.close(null);
+        database.deinit();
+    }
+}
+
+test "Storage Library: invalid path does not hang" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, io, &tmp, "nonexist/storage.db");
+    defer allocator.free(path);
+
+    var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+    defer database.deinit();
+    var stored = try database.getItems(allocator);
+    freeItems(allocator, &stored);
+    // The file database could only be opened in memory and there is no
+    // recovery data, so closing it reports an error instead of hanging.
+    try std.testing.expectError(error.DatabaseHasErrors, database.close(null));
+}
+
+test "Storage Library: optimize shrinks the database" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, io, &tmp, "storage.db");
+    defer allocator.free(path);
+
+    var data = try createManyData(allocator, 400);
+    defer freeManyData(allocator, &data);
+    var large = try createLargeData(allocator);
+    defer freeItems(allocator, &large);
+    var large_iterator = large.iterator();
+    while (large_iterator.next()) |entry| {
+        const key = try allocator.dupe(u8, entry.key_ptr.*);
+        const value = try allocator.dupe(u8, entry.value_ptr.*);
+        try data.keys.put(try allocator.dupe(u8, entry.key_ptr.*), {});
+        try data.items.put(key, value);
+    }
+
+    {
+        var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+        try database.updateItems(.{ .insert = &data.items });
+        var stored = try database.getItems(allocator);
+        try std.testing.expectEqual(data.items.count(), stored.count());
+        freeItems(allocator, &stored);
+        try database.optimize();
+        try database.close(null);
+        database.deinit();
+    }
+    const size_before = (try std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })).size;
+
+    {
+        var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+        var stored = try database.getItems(allocator);
+        try std.testing.expectEqual(data.items.count(), stored.count());
+        freeItems(allocator, &stored);
+        try database.updateItems(.{ .delete = &data.keys });
+        stored = try database.getItems(allocator);
+        try std.testing.expectEqual(@as(usize, 0), stored.count());
+        freeItems(allocator, &stored);
+        try database.optimize();
+        try database.close(null);
+        database.deinit();
+    }
+    const size_after = (try std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })).size;
+    try std.testing.expect(size_after < size_before);
 }

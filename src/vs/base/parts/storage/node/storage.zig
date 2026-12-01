@@ -294,7 +294,9 @@ pub const SQLiteStorageDatabase = struct {
             return;
         }
 
-        if (was_erroneous) return error.DatabaseHasErrors;
+        // Upstream rejects here: the database had errors or the requested file
+        // database could only be opened in memory and no recovery data exists.
+        return error.DatabaseHasErrors;
     }
 
     fn backup(self: *SQLiteStorageDatabase) !void {
