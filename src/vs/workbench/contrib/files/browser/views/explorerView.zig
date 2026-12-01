@@ -159,6 +159,7 @@ pub const Sidebar = struct {
     /// Retained DOM surface for the virtualized row body. Rows are real `ui`
     /// element nodes inside a `ScrollView`; the grid is only the blit target.
     surface: ?ui.Surface = null,
+    header_surface: ?ui.Surface = null,
     list_scroll_view: ui.ScrollView = undefined,
     /// Rows above the tree: one while the view paints its own section header,
     /// zero when the side bar part paints the title.
@@ -227,7 +228,7 @@ pub const Sidebar = struct {
         self.data_source.delivery = .{ .queue = window, .context = self, .run = onChildrenResolved, .progress = true };
         self.tree = try AsyncTree.init(allocator, "explorer", self.data_source.interface(), .{
             .context = @ptrCast(self),
-            .render = renderRow,
+            .render = skipCellRow,
         }, .{
             .compression_enabled = compression_enabled,
             .auto_expand_compressed_children = true,
@@ -274,6 +275,7 @@ pub const Sidebar = struct {
         if (self.pending_reveal) |path| self.allocator.free(path);
         self.tree.deinit();
         if (self.surface) |*surface| surface.deinit();
+        if (self.header_surface) |*surface| surface.deinit();
         self.data_source.delivery.schedule(null);
         self.files_filter.deinit();
         self.model.deinit();
@@ -684,18 +686,11 @@ pub const Sidebar = struct {
 
         // Upstream the Explorer view pane container has no section header: the
         // side bar title area shows `EXPLORER` and its actions. The header
-        // remains for standalone preview/test rendering.
+        // remains for standalone preview/test rendering and is DOM like the
+        // rows.
         self.header_rows = if (options.show_header) 1 else 0;
         self.cell_borders = options.cell_borders;
-        if (options.show_header) {
-            const header_style_local = if (self.theme) |palette| ui.cell.PaintStyle{
-                .fg = ui.cell.packColor(palette.color("sideBarSectionHeader.foreground", .{ 200, 200, 200 })),
-                .bg = ui.cell.packColor(palette.color("sideBarSectionHeader.background", .{ 38, 38, 42 })),
-            } else header_style;
-            const header = if (focused) " EXPLORER " else " Explorer ";
-            grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), 1, header_style_local);
-            _ = drawText(grid, x + 1, y, width - 2, header, header_style_local);
-        }
+        if (options.show_header) try self.renderHeaderDom(grid, x, y, width, focused);
 
         if (height <= self.header_rows) return;
         const rows = height - self.header_rows;
@@ -705,6 +700,48 @@ pub const Sidebar = struct {
             const list_width = ui.ScrollView.contentWidth(width, rows, self.tree.count());
             renderStickyScrollBorder(self, grid, x, y + self.header_rows, list_width, rows);
         }
+    }
+
+    fn renderHeaderDom(self: *Sidebar, grid: *CellGrid, x: usize, y: usize, width: usize, focused: bool) !void {
+        const surface = if (self.header_surface) |*value| blk: {
+            if (value.doc.cols != width or value.doc.rows != 1) try value.resize(width, 1);
+            break :blk value;
+        } else blk: {
+            self.header_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = 1 });
+            break :blk &self.header_surface.?;
+        };
+        const doc = surface.document();
+        doc.clear();
+        const HeaderColors = struct { fg: ui.Color, bg: ui.Color };
+        const colors: HeaderColors = if (self.theme) |palette| .{
+            .fg = palette.color("sideBarSectionHeader.foreground", .{ 200, 200, 200 }),
+            .bg = palette.color("sideBarSectionHeader.background", .{ 38, 38, 42 }),
+        } else .{ .fg = ui.cell.unpackColor(header_style.fg), .bg = ui.cell.unpackColor(header_style.bg) };
+        const root = try doc.createElement(.div);
+        root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .background = colors.bg,
+        });
+        doc.setRoot(root);
+        const span = try doc.createElement(.span);
+        span.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 1 },
+            .top = .{ .cells = 0 },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+        });
+        const text = try doc.createText(if (focused) " EXPLORER " else " Explorer ");
+        text.setStyle(.{ .color = colors.fg });
+        _ = try span.appendChild(text);
+        _ = try root.appendChild(span);
+        try surface.paintFrame();
+        try grid.blit(surface.grid(), x, y, width, 1);
     }
 
     fn ensureSurface(self: *Sidebar, width: usize, rows: usize) !*ui.Surface {
@@ -1168,173 +1205,9 @@ fn readRenderIndentGuides(configuration: *ConfigurationService) abstract_tree.Re
 const row_padding = 2;
 const label_offset = row_padding + 4;
 
-fn renderRow(
-    context: *anyopaque,
-    row: *const list.Row,
-    node: *AsyncNode,
-    elements: []const *AsyncNode,
-) void {
-    const sidebar: *Sidebar = @ptrCast(@alignCast(context));
-    const item = node.element orelse return;
-    if (elements.len == 0) return;
-    const collapsed = row.collapsed;
-    const selected = row.selected;
-    const sticky_highlight = row.sticky and (row.sticky_hovered or row.sticky_focused);
-    var paint = if (selected)
-        (if (item.is_directory)
-            (if (row.focused) selected_dir_style else unfocused_dir_selection_style)
-        else
-            (if (row.focused) selected_style else unfocused_selection_style))
-    else if (item.is_directory)
-        dir_style
-    else
-        text_style;
-    if (sidebar.theme) |palette| {
-        // Unselected rows must repeat the side bar background on every painted
-        // cell; the row is otherwise transparent over the container fill.
-        const row_background = sidebarBackground(sidebar.theme).bg;
-        paint = if (selected) .{
-            .fg = ui.cell.packColor(palette.color(
-                if (row.focused) "list.activeSelectionForeground" else "list.inactiveSelectionForeground",
-                .{ 245, 245, 245 },
-            )),
-            .bg = ui.cell.packColor(palette.color(
-                if (row.focused) "list.activeSelectionBackground" else "list.inactiveSelectionBackground",
-                .{ 55, 65, 80 },
-            )),
-        } else if (item.is_directory) .{
-            .fg = ui.cell.packColor(palette.color("symbolIcon.folderForeground", .{ 170, 190, 210 })),
-            .bg = row_background,
-        } else .{
-            .fg = ui.cell.packColor(palette.color("sideBar.foreground", .{ 190, 190, 190 })),
-            .bg = row_background,
-        };
-    }
-
-    if (row.sticky and !sticky_highlight) {
-        paint.bg = ui.cell.packColor(stickyRowBackground(sidebar.theme));
-    }
-    if (row.sticky_last and !sidebar.cell_borders) {
-        // Fallback for terminals without the cell-border protocol: underline
-        // the whole bottom pinned row, which draws the separator on the
-        // existing row instead of reserving one.
-        paint.attrs |= ui.cell.Attr.underline;
-    }
-
-    if (sticky_highlight) {
-        // Upstream sticky rows use `list.hoverBackground` on `:hover` and a
-        // focus outline when the sticky widget has focus. The terminal paints
-        // the hover background for both and bolds the focused row, the same
-        // adaptation the editor sticky-scroll widget uses.
-        const color = if (sidebar.theme) |palette|
-            palette.color("list.hoverBackground", .{ 42, 45, 46 })
-        else
-            ui.Color{ .r = 42, .g = 45, .b = 46 };
-        paint = .{
-            .fg = paint.fg,
-            .bg = ui.cell.packColor(color),
-            .attrs = (if (row.sticky_focused) ui.cell.Attr.bold else 0) | (paint.attrs & ui.cell.Attr.underline),
-        };
-    }
-
-    // Sticky rows overlay list rows, so they must cover the whole row; a
-    // partial paint would leave the row underneath visible past the label.
-    if (selected or sticky_highlight or row.sticky) {
-        row.grid.fillRect(
-            @floatFromInt(row.x),
-            @floatFromInt(row.y),
-            @floatFromInt(row.width),
-            1,
-            paint,
-        );
-    }
-
-    var col = row.x + row_padding;
-    const indent_width = (row.depth -| 1) * row.indent;
-    var indent: usize = 0;
-    while (indent < indent_width and col < row.x + row.width) : (indent += 1) {
-        // One guide per ancestor level, painted at the first cell of its
-        // indent slot. The terminal has no CSS borders, so the vertical
-        // `│` is the same one-cell adaptation the pane borders use.
-        if (row.render_indent_guides and indent % row.indent == 0) {
-            const guide_color = if (sidebar.theme) |palette|
-                palette.color("tree.indentGuidesStroke", .{ 80, 80, 80 })
-            else
-                ui.Color{ .r = 80, .g = 80, .b = 80 };
-            const guide_paint = PaintStyle{ .fg = ui.cell.packColor(guide_color), .bg = paint.bg, .attrs = paint.attrs };
-            row.grid.putCodepoint(col, row.y, '│', 1, guide_paint);
-        } else {
-            row.grid.putSpace(col, row.y, paint);
-        }
-        col += 1;
-    }
-
-    if (col < row.x + row.width) {
-        const glyph: u21 = if (item.is_directory)
-            (if (collapsed) '▸' else '▾')
-        else
-            ' ';
-        row.grid.putCodepoint(col, row.y, glyph, 1, paint);
-        col += 1;
-    }
-    if (col < row.x + row.width) {
-        row.grid.putSpace(col, row.y, paint);
-        col += 1;
-    }
-
-    // Nerd Font file/folder icon, after the twistie and its gap, matching the
-    // Explorer row order (twistie, file icon, label).
-    const icons: file_icon.FileIconThemeData = if (sidebar.theme_service) |service| service.getFileIconTheme() else .{};
-    if (!icons.disabled) {
-        const icon = if (item.is_directory)
-            icons.forFolder(item.name, !collapsed)
-        else
-            icons.forFile(item.name, null);
-        if (col < row.x + row.width) {
-            var icon_paint = PaintStyle{
-                .fg = ui.cell.packColor(icon.color),
-                .bg = paint.bg,
-            };
-            icon_paint.attrs = paint.attrs;
-            row.grid.putCodepoint(col, row.y, icon.glyph, 1, icon_paint);
-            col += 1;
-        }
-        if (col < row.x + row.width) {
-            row.grid.putSpace(col, row.y, paint);
-            col += 1;
-        }
-    }
-
-    // `renderCompressedElements`: join the compressed path with `/`. A single
-    // element renders exactly like the uncompressed `renderElement` path.
-    var remaining = (row.x + row.width) -| col;
-    for (elements, 0..) |element_node, index| {
-        const element = element_node.element orelse continue;
-        if (index > 0) {
-            if (remaining == 0) break;
-            row.grid.putCodepoint(col, row.y, '/', 1, paint);
-            col += 1;
-            remaining -= 1;
-        }
-        const used = drawText(row.grid, col, row.y, remaining, element.name, paint);
-        col += used;
-        remaining -= used;
-    }
-}
-
-fn drawText(grid: *CellGrid, x: usize, y: usize, max_width: usize, text: []const u8, paint: PaintStyle) usize {
-    var col = x;
-    var offset: usize = 0;
-    while (offset < text.len and col < x + max_width) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        const width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (col + width > x + max_width) break;
-        grid.putCodepoint(col, y, decoded.cp, width, paint);
-        col += width;
-        offset += decoded.len;
-    }
-    return col - x;
-}
+/// The Explorer body is built from DOM row templates (`renderDomBody`); the
+/// tree's cell renderer is not part of the normal paint path.
+fn skipCellRow(_: *anyopaque, _: *const list.Row, _: *AsyncNode, _: []const *AsyncNode) void {}
 
 /// Drives the async tree and data source until the initial listing (or a
 /// requested expansion/reveal) has landed. Tests use it in place of the old

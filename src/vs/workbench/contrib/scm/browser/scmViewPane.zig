@@ -267,6 +267,7 @@ pub const SCMViewPane = struct {
     input_box: ui.InputBox,
     input_surface: ?ui.Surface = null,
     list_surface: ?ui.Surface = null,
+    header_surface: ?ui.Surface = null,
     list_scroll_view: ui.ScrollView = undefined,
     input_focused: bool = false,
     input_rows: usize = 0,
@@ -298,6 +299,7 @@ pub const SCMViewPane = struct {
         self.input_box.deinit();
         if (self.input_surface) |*surface| surface.deinit();
         if (self.list_surface) |*surface| surface.deinit();
+        if (self.header_surface) |*surface| surface.deinit();
         self.arena.deinit();
         freeMapKeys(&self.collapsed_repositories, self.allocator);
         freeMapKeys(&self.collapsed_groups, self.allocator);
@@ -1460,7 +1462,7 @@ pub const SCMViewPane = struct {
         });
 
         self.header_rows = if (options.show_header) 2 else 0;
-        if (options.show_header) renderHeader(grid, x, y, width, height, focused, palette);
+        if (options.show_header) try self.renderHeaderDom(grid, x, y, width, height, focused, palette);
 
         self.input_rows = self.inputRowCount();
         const list_top = y + self.header_rows;
@@ -1519,7 +1521,8 @@ pub const SCMViewPane = struct {
     /// `ScrollView`. The input/action rows keep their own surface; the list
     /// body starts below the visible input rows, while the scrollbar is
     /// painted over the full list rectangle.
-    fn renderHeader(
+    fn renderHeaderDom(
+        self: *SCMViewPane,
         grid: *ui.CellGrid,
         x: usize,
         y: usize,
@@ -1527,22 +1530,62 @@ pub const SCMViewPane = struct {
         height: usize,
         focused: bool,
         palette: Colors,
-    ) void {
-        const style = ui.cell.PaintStyle{
-            .fg = ui.cell.packColor(palette.foreground),
-            .bg = ui.cell.packColor(palette.background),
-            .attrs = if (focused) ui.cell.Attr.bold else 0,
+    ) !void {
+        const rows = @min(height, 2);
+        if (rows == 0) return;
+        const surface = if (self.header_surface) |*value| blk: {
+            if (value.doc.cols != width or value.doc.rows != rows) try value.resize(width, rows);
+            break :blk value;
+        } else blk: {
+            self.header_surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = rows });
+            break :blk &self.header_surface.?;
         };
-        drawText(grid, x + 1, y, width -| 2, "SOURCE CONTROL", style);
-        if (width > 0 and height > 1) {
-            var divider: usize = 0;
-            while (divider < width) : (divider += 1) {
-                grid.putCodepoint(x + divider, y + 1, '\u{2500}', 1, .{
-                    .fg = ui.cell.packColor(palette.dim),
-                    .bg = ui.cell.packColor(palette.background),
-                });
-            }
+        const doc = surface.document();
+        doc.clear();
+        const root = try doc.createElement(.div);
+        root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(rows) },
+            .background = palette.background,
+        });
+        doc.setRoot(root);
+        const title = try doc.createElement(.span);
+        title.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 1 },
+            .top = .{ .cells = 0 },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+        });
+        const title_text = try doc.createText("SOURCE CONTROL");
+        title_text.setStyle(.{ .color = palette.foreground, .bold = focused });
+        _ = try title.appendChild(title_text);
+        _ = try root.appendChild(title);
+        if (rows > 1 and width > 0) {
+            const divider = try doc.createElement(.span);
+            divider.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 1 },
+                .height = .{ .cells = 1 },
+                .white_space = .pre,
+                .overflow = .hidden,
+            });
+            var buffer: std.ArrayList(u8) = .empty;
+            defer buffer.deinit(self.allocator);
+            var index: usize = 0;
+            while (index < width) : (index += 1) try buffer.appendSlice(self.allocator, "─");
+            const divider_text = try doc.createText(buffer.items);
+            divider_text.setStyle(.{ .color = palette.dim });
+            _ = try divider.appendChild(divider_text);
+            _ = try root.appendChild(divider);
         }
+        try surface.paintFrame();
+        try grid.blit(surface.grid(), x, y, width, rows);
     }
 
     /// The input and Git action button use the same horizontal inset.
@@ -2285,25 +2328,6 @@ fn mixChannel(background: u8, foreground: u8, alpha: f32) u8 {
     const blended = @as(f32, @floatFromInt(foreground)) * alpha +
         @as(f32, @floatFromInt(background)) * (1 - alpha);
     return @intFromFloat(@round(std.math.clamp(blended, 0, 255)));
-}
-
-fn drawText(grid: *ui.CellGrid, x: usize, y: usize, width: usize, text: []const u8, style: ui.cell.PaintStyle) void {
-    if (width == 0) return;
-    var column: usize = 0;
-    var index: usize = 0;
-    while (index < text.len and column < width) {
-        const decoded = ui.dom.decodeAt(text, index);
-        if (decoded.len == 0) break;
-        const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (cell_width == 0) {
-            index += decoded.len;
-            continue;
-        }
-        if (column + cell_width > width) break;
-        grid.putCodepoint(x + column, y, decoded.cp, cell_width, style);
-        column += cell_width;
-        index += decoded.len;
-    }
 }
 
 // ---------------------------------------------------------------------------
