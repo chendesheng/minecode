@@ -2,6 +2,7 @@ const std = @import("std");
 const Config = @import("../../common/terminalConfiguration.zig").Config;
 const TerminalTabbedView = @import("../../browser/terminalTabbedView.zig").TerminalTabbedView;
 const TerminalTabList = @import("../../browser/terminalTabsList.zig").TerminalTabList;
+const tabs_mod = @import("../../browser/terminalTabsList.zig");
 const ui = @import("ui");
 
 test "terminal tabs live beside the terminal and hide for a single instance by default" {
@@ -69,4 +70,104 @@ test "terminal tab list restores its width from the user profile" {
     defer restored.deinit(allocator);
     try restored.setProfileStorage(allocator, io, profile);
     try std.testing.expectEqual(@as(usize, 23), restored.tab_list.width);
+}
+
+const Allocator = std.mem.Allocator;
+const TerminalService = @import("../../browser/terminalService.zig").TerminalService;
+const TerminalInstance = @import("../../browser/terminalInstance.zig").TerminalInstance;
+const ext_host = @import("../../browser/terminalProcessExtHostProxy.zig");
+
+fn launchFakeTerminal(service: *TerminalService, allocator: Allocator) anyerror!*TerminalInstance {
+    const instance = try TerminalInstance.create(allocator, service.io, service.next_id, .{
+        .shell = "shell",
+        .profile_name = "shell",
+        .extension_pty = .{ .context = undefined, .request = noopHostRequest },
+    });
+    service.next_id += 1;
+    return instance;
+}
+
+fn noopHostRequest(_: *anyopaque, _: usize, _: ext_host.Request) anyerror!void {}
+
+test "terminal tabbed view paints the tab strip, toolbar and split dividers as retained DOM" {
+    const allocator = std.testing.allocator;
+    const service = try TerminalService.init(allocator, std.testing.io, .{ .launch = launchFakeTerminal });
+    defer service.deinit();
+    _ = try service.create();
+    _ = try service.create();
+
+    var view: TerminalTabbedView = .{};
+    defer view.deinit(allocator);
+    var grid = try ui.CellGrid.init(allocator, 80, 20);
+    defer grid.deinit();
+    const rect: ui.Rect = .{ .x = 3, .y = 8, .w = 70, .h = 9 };
+    const title_end: usize = 10;
+    const title_right: usize = 73;
+
+    try view.render(&grid, service, rect, title_end, title_right, null);
+    const layout = view.layoutForService(rect, service);
+    const sash = layout.sash_x orelse return error.MissingSash;
+    const tabs_row = ui.cell.snap(layout.tabs.y);
+    const first_row = try grid.rowText(allocator, tabs_row);
+    defer allocator.free(first_row);
+    try std.testing.expect(std.mem.indexOf(u8, first_row, "shell") != null);
+    // The tab strip/sash divider is the DOM `│` column.
+    try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(sash, tabs_row)]);
+    try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(sash, tabs_row + 1)]);
+
+    // The tree is retained across unchanged frames (same root serial).
+    const retained = view.dom_root.?.serial;
+    try view.render(&grid, service, rect, title_end, title_right, null);
+    try std.testing.expectEqual(retained, view.dom_root.?.serial);
+
+    // Hover repaints the hovered, not-active tab row with the list hover
+    // color; the active row keeps the active-selection background.
+    view.tab_list.hovered = 0;
+    try view.render(&grid, service, rect, title_end, title_right, null);
+    const hover_bg = ui.cell.packColor(ui.Color{ .r = 41, .g = 45, .b = 46 });
+    const active_bg = ui.cell.packColor(ui.Color{ .r = 55, .g = 55, .b = 60 });
+    try std.testing.expectEqual(hover_bg, grid.bg[grid.index(ui.cell.snap(layout.tabs.x), tabs_row)]);
+    try std.testing.expectEqual(active_bg, grid.bg[grid.index(ui.cell.snap(layout.tabs.x), tabs_row + 1)]);
+    try std.testing.expectEqual(ui.Pointer.pointer, view.dom_root.?.first_child.?.first_child.?.computedStyle().pointer);
+    view.tab_list.hovered = null;
+
+    // Splitting the two instances adds a DOM pane divider inside the terminal
+    // area and enables the narrow tab list's action toolbar.
+    const first = service.at(0).?;
+    const second = service.at(1).?;
+    try service.group.joinInstances(&.{ first, second });
+    view.tab_list.resize(6);
+    try view.render(&grid, service, rect, title_end, title_right, null);
+    const narrow = view.layoutForService(rect, service);
+    const content = narrow.terminal;
+    const first_pane = service.group.paneRect(content, service.group.groupRange(service.group.active).first);
+    const divider = ui.cell.snap(first_pane.right());
+    const divider_text = grid.cluster[grid.index(divider, ui.cell.snap(content.y))];
+    try std.testing.expectEqual(@as(u32, '│'), divider_text);
+
+    // The right-side action strip is a DOM span set: picker/title, new
+    // terminal, profiles, split and kill, with the hit boxes unchanged.
+    const title_row = try grid.rowText(allocator, ui.cell.snap(rect.y));
+    defer allocator.free(title_row);
+    try std.testing.expect(std.mem.indexOf(u8, title_row, tabs_mod.terminal_icon) != null);
+    try std.testing.expect(std.mem.indexOf(u8, title_row, "+") != null);
+    try std.testing.expect(std.mem.indexOf(u8, title_row, tabs_mod.split_icon) != null);
+    try std.testing.expect(std.mem.indexOf(u8, title_row, tabs_mod.kill_icon) != null);
+    var new_terminal: ?usize = null;
+    var split_x: ?usize = null;
+    for (ui.cell.snap(rect.x)..ui.cell.snap(rect.right())) |x| {
+        switch (view.hitTest(service, rect, title_end, title_right, x, ui.cell.snap(rect.y))) {
+            .new_terminal => new_terminal = x,
+            .split => split_x = x,
+            else => {},
+        }
+    }
+    try std.testing.expect(new_terminal != null);
+    try std.testing.expect(split_x != null);
+    try std.testing.expectEqual(@as(u32, '+'), grid.cluster[grid.index(new_terminal.?, ui.cell.snap(rect.y))]);
+    try std.testing.expectEqual(@as(u32, try std.unicode.utf8Decode(tabs_mod.split_icon)), grid.cluster[grid.index(split_x.?, ui.cell.snap(rect.y))]);
+    // The toolbar starts to the right of the tab strip layout boundary.
+    const end = @min(ui.cell.snap(rect.right()), title_right) -| 1;
+    try std.testing.expectEqual(end - 3, split_x.?);
+    try std.testing.expectEqual(end - 7, new_terminal.?);
 }

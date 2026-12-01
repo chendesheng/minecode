@@ -258,6 +258,12 @@ pub const NotificationsController = struct {
         return true;
     }
     pub fn render(self: *NotificationsController, doc: *const ui.Document, grid: *ui.CellGrid, theme: ?*const ThemeColors) !void {
+        // Terminal adaptation: the list builds its own widget document because
+        // it composites after the editor surface has already been painted into
+        // the frame. The host document is still passed by the workbench for
+        // API fidelity and measurement parity; both documents use the default
+        // cell measurement.
+        _ = doc;
         self.list.clear();
         const width = @min(grid.cols -| 2, 56);
         const max_height = grid.rows -| 2;
@@ -277,24 +283,27 @@ pub const NotificationsController = struct {
                 self.center.scroll_index += 1;
             }
             const y = if (self.position == .top_right) 0 else grid.rows -| height -| 1;
-            try self.list.renderHeader(&self.service.model, doc, grid, rectangle(x, y, width, 1), theme);
+            try self.list.beginFrame(x, 0, width, grid.rows);
+            try self.list.renderHeader(&self.service.model, rectangle(x, y, width, 1), theme);
             var row = y + 1;
             for (items[self.center.scroll_index..], self.center.scroll_index..) |item, index| {
                 if (row >= y + height) break;
                 const row_height = @min(y + height - row, List.rowHeight(item, width, 2));
-                try self.list.renderItem(item, doc, grid, rectangle(x, row, width, row_height), theme, self.center_focus and self.center.focus_index == index);
+                try self.list.renderItem(item, rectangle(x, row, width, row_height), theme, self.center_focus and self.center.focus_index == index);
                 row += row_height;
             }
         } else {
+            try self.list.beginFrame(x, 0, width, grid.rows);
             var row = if (self.position == .top_right) @as(usize, 0) else grid.rows -| 1;
             for (self.toasts.toasts.items, 0..) |toast, index| {
                 if (!toast.visible) continue;
                 const height = self.toasts.heightFor(toast.item);
                 const y = if (self.position == .top_right) row else row -| height;
-                try self.list.renderItem(toast.item, doc, grid, rectangle(x, y, width, height), theme, self.toasts.focus_index == index);
+                try self.list.renderItem(toast.item, rectangle(x, y, width, height), theme, self.toasts.focus_index == index);
                 row = if (self.position == .top_right) row + height else y;
             }
         }
+        try self.list.endFrame(grid);
     }
     fn rectangle(x: usize, y: usize, width: usize, height: usize) ui.Rect {
         return .{ .x = @floatFromInt(x), .y = @floatFromInt(y), .w = @floatFromInt(width), .h = @floatFromInt(height) };

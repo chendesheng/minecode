@@ -113,6 +113,33 @@ test "StatusbarPart: focus skips hidden entries and tooltip paints above" {
     const tooltip = try rowText(&grid, 0);
     defer std.testing.allocator.free(tooltip);
     try std.testing.expect(std.mem.indexOf(u8, tooltip, "first tooltip") != null);
+
+    // The tooltip is a DOM box in its own one-row widget document, positioned
+    // absolutely above the bar and filled with the editor-widget colors.
+    const surface = &part.tooltip_surface.?;
+    const doc = surface.document();
+    const frame = doc.root orelse return error.MissingTooltipRoot;
+    try std.testing.expectEqual(ui.Position.absolute, frame.computedStyle().position);
+    try std.testing.expectEqual(ui.Dimension{ .cells = 1 }, frame.computedStyle().height);
+    const root = frame.first_child orelse return error.MissingTooltipBox;
+    const root_style = root.computedStyle();
+    try std.testing.expectEqual(ui.Position.absolute, root_style.position);
+    try std.testing.expectEqual(ui.Dimension{ .cells = 1 }, root_style.height);
+    try std.testing.expectEqual(
+        ui.cell.packColor(ui.Color{ .r = 37, .g = 37, .b = 38 }),
+        ui.cell.packColor(root_style.background.?),
+    );
+    const content = try root.textContentAlloc(std.testing.allocator);
+    defer std.testing.allocator.free(content);
+    try std.testing.expectEqualStrings("first tooltip", content);
+
+    // The tooltip cells above the bar are filled with the widget background.
+    try std.testing.expectEqual(
+        ui.cell.packColor(ui.Color{ .r = 37, .g = 37, .b = 38 }),
+        grid.bg[grid.index(1, 0)],
+    );
+    // Hover still drives hit testing and focus is unchanged.
+    try std.testing.expectEqualStrings("first", part.focusedEntry().?.id);
 }
 
 test "StatusbarPart: style override priority" {

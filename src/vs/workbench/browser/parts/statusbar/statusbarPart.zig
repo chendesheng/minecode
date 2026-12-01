@@ -14,10 +14,16 @@
 // equivalent of `max-width: 40vw`. CSS outline/pseudo-elements are replaced by
 // underline/prefix glyphs; window focus events, auxiliary
 // parts and scoped services have no terminal counterpart.
+//
+// The hover tooltip is also DOM: `renderTooltipDom` builds an absolutely
+// positioned editor-widget box in the tooltip surface document, and
+// `paintTooltip` composites that one-row surface at the part's row above the
+// bar. There is no cell-painted tooltip path left.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
+const domText = @import("../../../../base/browser/ui/domText.zig");
 
 const hash = @import("../../../../base/common/hash.zig");
 
@@ -126,6 +132,10 @@ pub const StatusbarPart = struct {
     allocator: Allocator,
     model: StatusbarModel,
     surface: ui.Surface,
+    /// One-row widget document for the hover tooltip above the bar. The bar
+    /// document is only one row tall; the tooltip is composited at the row
+    /// above the part, so it owns a separate retained surface.
+    tooltip_surface: ?ui.Surface = null,
     base_entries: std.array_list.Managed(BaseEntry),
     entry_overrides: std.array_list.Managed(EntryOverrideEntry),
     style_overrides: std.array_list.Managed(StyleOverrideEntry),
@@ -222,6 +232,8 @@ pub const StatusbarPart = struct {
     }
 
     pub fn deinit(self: *StatusbarPart) void {
+        if (self.tooltip_surface) |*surface| surface.deinit();
+        self.tooltip_surface = null;
         self.base.deinit();
         self.nodes.deinit();
         self.style_overrides.deinit();
@@ -476,7 +488,7 @@ pub const StatusbarPart = struct {
         const signature = hasher.final();
         if (self.render_signature == signature) {
             try grid.blit(self.surface.grid(), x, y, width, 1);
-            self.paintTooltip(grid);
+            try self.paintTooltip(grid);
             return;
         }
 
@@ -567,7 +579,7 @@ pub const StatusbarPart = struct {
             const hit_right = @min(width, text_x + text_width + 1);
             node_entry.hit_width = hit_right -| node_entry.hit_x;
         }
-        self.paintTooltip(grid);
+        try self.paintTooltip(grid);
     }
 
     fn appendItem(
@@ -640,7 +652,44 @@ pub const StatusbarPart = struct {
         return false;
     }
 
-    fn paintTooltip(self: *StatusbarPart, grid: *ui.CellGrid) void {
+    /// Builds the hover tooltip as an absolutely positioned DOM box in `doc`.
+    /// The box is `width` cells wide and owns the editor-widget colors; the
+    /// text is fitted to the one-cell padding on both sides exactly like the
+    /// former clipped cell run. The box is appended to the document root (the
+    /// one-row widget surface created here), so a host that keeps an overlay
+    /// document can call this without replacing that document's root. The
+    /// caller places the doc origin at the tooltip's frame column.
+    pub fn renderTooltipDom(self: *StatusbarPart, doc: *ui.Document, width: usize, text: []const u8) !void {
+        if (width == 0) return;
+        const background = self.color("editorWidget.background", tooltip_background);
+        const foreground = self.color("editorWidget.foreground", tooltip_foreground);
+        if (doc.root == null) {
+            const frame = try doc.createElement(.div);
+            frame.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(width) },
+                .height = .{ .cells = 1 },
+            });
+            doc.setRoot(frame);
+        }
+        const root = try doc.createElement(.div);
+        root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .background = background,
+            .color = foreground,
+            .overflow = .hidden,
+        });
+        _ = try domText.append(doc, root, 1, 0, width -| 2, text, .{ .color = foreground });
+        _ = try doc.root.?.appendChild(root);
+    }
+
+    fn paintTooltip(self: *StatusbarPart, grid: *ui.CellGrid) !void {
         const handle = self.hovered orelse return;
         const entry = self.model.findByHandle(handle) orelse return;
         const text = entry.item.tooltip() orelse return;
@@ -654,28 +703,16 @@ pub const StatusbarPart = struct {
         const row = ui.cell.snap(self.rect.y);
         if (row == 0) return;
         const x = @min(global_x, grid.cols - tooltip_width);
-        grid.fillRect(
-            @floatFromInt(x),
-            @floatFromInt(row - 1),
-            @floatFromInt(tooltip_width),
-            1,
-            .{
-                .fg = ui.cell.packColor(self.color("editorWidget.foreground", tooltip_foreground)),
-                .bg = ui.cell.packColor(self.color("editorWidget.background", tooltip_background)),
-            },
-        );
-        drawClippedText(
-            &self.surface.doc,
-            grid,
-            x + 1,
-            row - 1,
-            tooltip_width - 2,
-            text,
-            .{
-                .fg = ui.cell.packColor(self.color("editorWidget.foreground", tooltip_foreground)),
-                .bg = ui.cell.packColor(self.color("editorWidget.background", tooltip_background)),
-            },
-        );
+        if (self.tooltip_surface) |*surface| {
+            try surface.resize(tooltip_width, 1);
+        } else {
+            self.tooltip_surface = try ui.Surface.init(self.allocator, .{ .cols = tooltip_width, .rows = 1 });
+        }
+        const surface = &self.tooltip_surface.?;
+        surface.document().clear();
+        try self.renderTooltipDom(surface.document(), tooltip_width, text);
+        try surface.paintFrame();
+        try grid.blit(surface.grid(), x, row - 1, tooltip_width, 1);
     }
 
     fn nodeFor(self: *const StatusbarPart, handle: EntryHandle) ?NodeEntry {
@@ -776,30 +813,6 @@ fn statusbarTheme(palette: ?*const theme_colors_mod.ThemeColors) item_mod.Theme 
 
 fn colorFromRgb(rgb: [3]u8) ui.Color {
     return .{ .r = rgb[0], .g = rgb[1], .b = rgb[2] };
-}
-
-fn drawClippedText(
-    doc: *const ui.Document,
-    grid: *ui.CellGrid,
-    x: usize,
-    y: usize,
-    max_width: usize,
-    text: []const u8,
-    paint: ui.cell.PaintStyle,
-) void {
-    if (max_width == 0 or y >= grid.rows) return;
-    var offset: usize = 0;
-    var column = x;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        var cp = decoded.cp;
-        if (cp < 0x20 or cp == 0x7f) cp = ' ';
-        const width = doc.measure_width(cp);
-        if (column + width > x + max_width) break;
-        grid.putCodepoint(column, y, cp, width, paint);
-        column += width;
-        offset += if (decoded.len == 0) 1 else decoded.len;
-    }
 }
 
 /// Single-window TUI service. The browser service also creates auxiliary and

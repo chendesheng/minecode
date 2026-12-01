@@ -1,8 +1,16 @@
 // Port of terminalTabsList.ts row layout and SplitView width thresholds.
-// One cell row represents one list entry; codicons use single-cell glyphs.
+//
+// Terminal adaptation: one cell row still represents one list entry, and
+// codicons remain single-cell glyphs, but the rows are built as retained DOM
+// nodes (group marker, terminal icon, title, description and the split/kill
+// action spans) instead of direct cell painting. The tab strip's root node
+// owns the panel background for rows that are not visible. Layout, scrolling,
+// selection and hit testing stay with `TerminalTabList`/`TerminalTabbedView`;
+// the DOM only renders the state they already computed.
 
 const std = @import("std");
 const ui = @import("ui");
+const domText = @import("../../../../base/browser/ui/domText.zig");
 const TerminalService = @import("./terminalService.zig").TerminalService;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 
@@ -49,57 +57,6 @@ pub const TerminalTabList = struct {
             std.math.clamp(width, wide_view_minimum_width, maximum_width);
     }
 
-    pub fn render(self: *const TerminalTabList, grid: *ui.CellGrid, service: *const TerminalService, rect: ui.Rect, palette: ?*const ThemeColors) void {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
-        const first = @min(self.first_visible, service.count() -| height);
-        const has_text = width >= midpoint_view_width;
-        for (first..@min(first + height, service.count())) |index| {
-            const row = y + index - first;
-            const instance = service.at(index).?;
-            const active = service.group.active == index or instance.tab_selected;
-            const hovered = self.hovered == index;
-            const bg = if (active)
-                color(palette, if (self.focused) "list.activeSelectionBackground" else "list.inactiveSelectionBackground", .{ 55, 55, 60 })
-            else if (hovered)
-                color(palette, "list.hoverBackground", .{ 41, 45, 46 })
-            else
-                color(palette, "panel.background", .{ 30, 30, 33 });
-            const fg = color(palette, if (active) "list.activeSelectionForeground" else "foreground", .{ 204, 204, 204 });
-            const style: ui.cell.PaintStyle = .{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg) };
-            grid.fillRect(rect.x, @floatFromInt(row), rect.w, 1, style);
-            if (self.drag_target == index and self.dragged_instance != instance.id) {
-                grid.putCodepoint(x, row, '▸', 1, style);
-            }
-            const actions = hasActionBar(width) and (hovered or (active and self.focused));
-            const end = width -| if (actions) @as(usize, 4) else 0;
-            const group = service.group.groupRange(index);
-            var used: usize = @min(1, end);
-            if (group.end - group.first > 1) {
-                const prefix = if (index == group.first) "┌ " else if (index + 1 == group.end) "└ " else "├ ";
-                used += drawText(grid, x + used, row, end -| used, prefix, style);
-            }
-            used += drawText(grid, x + used, row, end -| used, if (instance.isRunning()) terminal_icon else "!", style);
-            if (has_text and used + 1 < end) {
-                used += 1;
-                used += drawText(grid, x + used, row, end -| used, instance.displayTitle(), style);
-                if (instance.labels.description.len > 0 and used + 1 < end) {
-                    const description = color(palette, "descriptionForeground", .{ 150, 150, 150 });
-                    _ = drawText(grid, x + used + 1, row, end -| (used + 1), instance.labels.description, .{
-                        .fg = ui.cell.packColor(description),
-                        .bg = style.bg,
-                    });
-                }
-            }
-            if (actions) {
-                _ = drawText(grid, x + width - 4, row, 1, split_icon, style);
-                _ = drawText(grid, x + width - 2, row, 1, kill_icon, style);
-            }
-        }
-    }
-
     pub fn idealWidth(service: *const TerminalService) usize {
         var width: usize = wide_view_minimum_width;
         for (0..service.count()) |index| {
@@ -116,6 +73,131 @@ pub const TerminalTabList = struct {
     }
 };
 
+/// The state one painted tab row needs. `TerminalTabList.renderDom` derives it
+/// from the terminal service; tests build it directly so row painting can be
+/// asserted without a process-backed service.
+pub const TabRow = struct {
+    title: []const u8,
+    description: []const u8 = "",
+    running: bool = true,
+    active: bool = false,
+    focused: bool = false,
+    hovered: bool = false,
+    drag_target: bool = false,
+    group_first: bool = false,
+    group_last: bool = false,
+    in_group: bool = false,
+};
+
+/// Builds the tab strip under `parent` in surface-local coordinates. The
+/// caller owns the surface and rebuilds the tree when its signature changes;
+/// this function does not retain anything.
+pub fn renderDom(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    service: *const TerminalService,
+    list: *const TerminalTabList,
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+    palette: ?*const ThemeColors,
+) !void {
+    const strip = try doc.createElement(.div);
+    strip.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = @floatFromInt(height) },
+        .background = color(palette, "panel.background", .{ 30, 30, 33 }),
+        .overflow = .hidden,
+    });
+    _ = try parent.appendChild(strip);
+
+    const first = @min(list.first_visible, service.count() -| height);
+    const end = @min(first + height, service.count());
+    var index = first;
+    while (index < end) : (index += 1) {
+        const instance = service.at(index).?;
+        const group = service.group.groupRange(index);
+        const in_group = group.end - group.first > 1;
+        try appendRow(doc, strip, 0, index - first, width, .{
+            .title = instance.displayTitle(),
+            .description = instance.labels.description,
+            .running = instance.isRunning(),
+            .active = service.group.active == index or instance.tab_selected,
+            .focused = list.focused,
+            .hovered = list.hovered == index,
+            .drag_target = list.drag_target == index and list.dragged_instance != instance.id,
+            .group_first = in_group and index == group.first,
+            .group_last = in_group and index + 1 == group.end,
+            .in_group = in_group,
+        }, palette);
+    }
+}
+
+/// Appends one tab row at (left, top). The row background covers the whole tab
+/// strip width, matching the former full-row cell fill, so the action strip
+/// shares the active/hover background.
+pub fn appendRow(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    left: usize,
+    top: usize,
+    width: usize,
+    row: TabRow,
+    palette: ?*const ThemeColors,
+) !void {
+    const bg = if (row.active)
+        color(palette, if (row.focused) "list.activeSelectionBackground" else "list.inactiveSelectionBackground", .{ 55, 55, 60 })
+    else if (row.hovered)
+        color(palette, "list.hoverBackground", .{ 41, 45, 46 })
+    else
+        color(palette, "panel.background", .{ 30, 30, 33 });
+    const fg = color(palette, if (row.active) "list.activeSelectionForeground" else "foreground", .{ 204, 204, 204 });
+    const description_fg = color(palette, "descriptionForeground", .{ 150, 150, 150 });
+
+    const node = try doc.createElement(.div);
+    node.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .background = bg,
+        .color = fg,
+        .overflow = .hidden,
+        .pointer = .pointer,
+    });
+    _ = try parent.appendChild(node);
+
+    const actions = TerminalTabList.hasActionBar(width) and (row.hovered or (row.active and row.focused));
+    const end = width -| if (actions) @as(usize, 4) else 0;
+
+    if (row.drag_target) {
+        _ = try domText.append(doc, node, 0, 0, 1, "▸", .{ .color = fg });
+    }
+
+    var used: usize = @min(1, end);
+    if (row.in_group) {
+        const prefix = if (row.group_first) "┌ " else if (row.group_last) "└ " else "├ ";
+        used += try domText.append(doc, node, used, 0, end -| used, prefix, .{ .color = fg });
+    }
+    used += try domText.append(doc, node, used, 0, end -| used, if (row.running) terminal_icon else "!", .{ .color = fg });
+    if (width >= midpoint_view_width and used + 1 < end) {
+        used += 1;
+        used += try domText.append(doc, node, used, 0, end -| used, row.title, .{ .color = fg });
+        if (row.description.len > 0 and used + 1 < end) {
+            _ = try domText.append(doc, node, used + 1, 0, end -| (used + 1), row.description, .{ .color = description_fg });
+        }
+    }
+    if (actions) {
+        _ = try domText.append(doc, node, width - 4, 0, 1, split_icon, .{ .color = fg });
+        _ = try domText.append(doc, node, width - 2, 0, 1, kill_icon, .{ .color = fg });
+    }
+}
+
 pub fn color(palette: ?*const ThemeColors, key: []const u8, fallback: [3]u8) ui.Color {
     return if (palette) |colors| colors.color(key, fallback) else ui.Color{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
 }
@@ -128,15 +210,56 @@ fn textWidth(text: []const u8) usize {
     return width;
 }
 
-pub fn drawText(grid: *ui.CellGrid, x: usize, y: usize, max_width: usize, text: []const u8, style: ui.cell.PaintStyle) usize {
-    var col: usize = 0;
-    var view = std.unicode.Utf8View.init(text) catch return 0;
-    var iterator = view.iterator();
-    while (iterator.nextCodepoint()) |codepoint| {
-        const width = ui.dom.defaultMeasureWidth(codepoint);
-        if (col + width > max_width) break;
-        grid.putCodepoint(x + col, y, codepoint, width, style);
-        col += width;
-    }
-    return col;
+test "terminal tabs: rows render as DOM spans with hover, focus and action accents" {
+    const allocator = std.testing.allocator;
+    var surface = try ui.Surface.init(allocator, .{ .cols = 20, .rows = 3 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 20 },
+        .height = .{ .cells = 3 },
+    });
+    doc.setRoot(root);
+
+    try appendRow(doc, root, 0, 0, 20, .{
+        .title = "bash",
+        .description = "~",
+        .running = true,
+        .active = true,
+        .focused = true,
+    }, null);
+    try appendRow(doc, root, 0, 1, 20, .{ .title = "zsh", .hovered = true }, null);
+    try appendRow(doc, root, 0, 2, 20, .{ .title = "dead", .running = false }, null);
+    try surface.paintFrame();
+
+    const active_row = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(active_row);
+    try std.testing.expect(std.mem.indexOf(u8, active_row, terminal_icon) != null);
+    try std.testing.expect(std.mem.indexOf(u8, active_row, "bash") != null);
+    try std.testing.expect(std.mem.indexOf(u8, active_row, "~") != null);
+    try std.testing.expect(std.mem.indexOf(u8, active_row, split_icon) != null);
+    try std.testing.expect(std.mem.indexOf(u8, active_row, kill_icon) != null);
+
+    // The active and focused row uses the active-selection background; the
+    // hovered row uses the hover background.
+    const active_bg = ui.cell.packColor(ui.Color{ .r = 55, .g = 55, .b = 60 });
+    const hover_bg = ui.cell.packColor(ui.Color{ .r = 41, .g = 45, .b = 46 });
+    try std.testing.expectEqual(active_bg, surface.grid().bg[surface.grid().index(0, 0)]);
+    try std.testing.expectEqual(hover_bg, surface.grid().bg[surface.grid().index(0, 1)]);
+
+    const dead_row = try surface.grid().rowText(allocator, 2);
+    defer allocator.free(dead_row);
+    try std.testing.expect(std.mem.indexOf(u8, dead_row, "!") != null);
+
+    // The row is a pointer target and its title/description are text nodes.
+    const row_node = root.first_child.?;
+    try std.testing.expectEqual(ui.Pointer.pointer, row_node.computedStyle().pointer);
+    const content = try row_node.textContentAlloc(allocator);
+    defer allocator.free(content);
+    try std.testing.expect(std.mem.indexOf(u8, content, "bash") != null);
+    try std.testing.expect(std.mem.indexOf(u8, content, "~") != null);
 }
