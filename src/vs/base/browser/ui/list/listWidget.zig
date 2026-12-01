@@ -86,8 +86,15 @@ pub const ListWidget = struct {
         return self.view.hovered != null;
     }
 
-    pub fn render(self: *ListWidget, grid: *ui.CellGrid, rect: ui.Rect) void {
+    /// Updates viewport and hit-test geometry without painting. DOM-backed
+    /// hosts call this before building their own row nodes.
+    pub fn prepareRender(self: *ListWidget, rect: ui.Rect) void {
         self.last_rect = rect;
+        self.view.setViewportHeight(@floatFromInt(ui.cell.snap(rect.h)));
+    }
+
+    pub fn render(self: *ListWidget, grid: *ui.CellGrid, rect: ui.Rect) void {
+        self.prepareRender(rect);
         self.view.focused = self.focused;
         self.view.render(grid, rect);
     }

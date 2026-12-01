@@ -482,6 +482,37 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             return compressedLast(&compressed_node);
         }
 
+        pub const RenderedRow = struct {
+            depth: usize,
+            collapsed: bool,
+            elements: []const *NodeType,
+        };
+
+        /// Rendered row projection for a DOM renderer: the depth/collapse
+        /// state belongs to the tree node, while the compressed path carries
+        /// every folder segment.
+        pub fn renderedRow(self: *Self, index: usize) ?RenderedRow {
+            const model_node = self.tree.renderedNode(index) orelse return null;
+            const compressed_node = model_node.element orelse return null;
+            return .{
+                .depth = model_node.depth,
+                .collapsed = model_node.collapsed,
+                .elements = compressed_node.elements,
+            };
+        }
+
+        pub fn stickyRenderedRow(self: *Self, index: usize) ?RenderedRow {
+            const sticky = self.stickyScrollNodes();
+            if (index >= sticky.len) return null;
+            const model_node = sticky[index].node;
+            const compressed_node = model_node.element orelse return null;
+            return .{
+                .depth = model_node.depth,
+                .collapsed = model_node.collapsed,
+                .elements = compressed_node.elements,
+            };
+        }
+
         pub fn selectionElement(self: *Self) ?T {
             const node = self.selectionNode() orelse return null;
             return node.element;
@@ -1065,6 +1096,10 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
 
         pub fn stickyScrollFocused(self: *const Self) bool {
             return self.tree.view.stickyScrollFocused();
+        }
+
+        pub fn stickyScrollHovered(self: *const Self) ?usize {
+            return self.tree.view.stickyScrollHovered();
         }
 
         pub fn stickyRowAt(self: *const Self, x: usize, y: usize) ?usize {

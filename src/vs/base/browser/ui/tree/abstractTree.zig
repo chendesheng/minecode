@@ -280,6 +280,10 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return self.sticky_nodes.items[index].node;
         }
 
+        pub fn stickyScrollHovered(self: *const AbstractTreeForModel(T, Model)) ?usize {
+            return self.sticky_hovered_index;
+        }
+
         /// Port of `AbstractTree.handleStickyScrollMouseEvent`: a click on a
         /// pinned row reveals and selects the original node in the tree, so
         /// the row jumps back into the list under the remaining sticky rows.
@@ -944,9 +948,18 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         }
 
         pub fn render(self: *AbstractTreeForModel(T, Model), grid: *ui.CellGrid, rect: ui.Rect) void {
+            self.prepareRender(rect);
             self.widget.render(grid, rect);
-            self.updateStickyScroll();
             self.renderStickyScroll(grid, rect);
+        }
+
+        /// Updates viewport geometry and the sticky-scroll projection without
+        /// painting rows. DOM-backed hosts call this before building their own
+        /// row elements.
+        pub fn prepareRender(self: *AbstractTreeForModel(T, Model), rect: ui.Rect) void {
+            self.widget.prepareRender(rect);
+            self.sticky_rect = rect;
+            self.updateStickyScroll();
         }
 
         /// Port of `StickyScrollWidget.renderState`: paint each sticky row

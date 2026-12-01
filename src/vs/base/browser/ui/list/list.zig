@@ -1,8 +1,9 @@
 // Port of the portable list contracts in `src/vs/base/browser/ui/list/list.ts`.
 //
-// The terminal has no DOM rows or templates. Elements are carried as opaque
-// pointers and the renderer draws a `Row` directly into the shared `CellGrid`;
-// virtualization, scrolling and row geometry stay in `listView.zig`.
+// Elements are carried as opaque pointers. The cell `Renderer` paints a `Row`
+// into a `CellGrid` for terminal-native views; `DomRenderer` ports the browser
+// `IListRenderer` template contract for DOM-backed lists. Virtualization,
+// scrolling and row geometry stay in `listView.zig`.
 
 const ui = @import("ui");
 
@@ -72,4 +73,35 @@ pub const Renderer = struct {
     pub fn renderRow(self: Renderer, row: *const Row, element: Element) void {
         self.render(self.context, row, element);
     }
+};
+
+/// Port of `IListRenderer` for DOM rows. The terminal keeps templates as
+/// opaque pointers built from `ui` nodes; `renderTemplate` creates the row
+/// structure once and `renderElement` updates it for an item.
+pub const DomRowDetails = struct {
+    selected: bool = false,
+    focused: bool = false,
+    hovered: bool = false,
+    list_hovered: bool = false,
+    render_indent_guides: bool = false,
+    sticky: bool = false,
+    sticky_focused: bool = false,
+    sticky_hovered: bool = false,
+    sticky_last: bool = false,
+    sticky_index: ?usize = null,
+};
+
+pub const DomRenderer = struct {
+    context: *anyopaque,
+    template_id: usize = 0,
+    render_template: *const fn (context: *anyopaque, container: *ui.Node) anyerror!*anyopaque,
+    render_element: *const fn (
+        context: *anyopaque,
+        element: Element,
+        index: usize,
+        template: *anyopaque,
+        details: DomRowDetails,
+    ) anyerror!void,
+    dispose_element: ?*const fn (context: *anyopaque, element: Element, index: usize, template: *anyopaque) void = null,
+    dispose_template: ?*const fn (context: *anyopaque, template: *anyopaque) void = null,
 };

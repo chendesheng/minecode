@@ -181,3 +181,105 @@ test "ListView: splice replaces and deletes rows" {
     try view.splice(0, 2, &.{});
     try testing.expectEqual(@as(usize, 0), view.count());
 }
+
+const DomCounter = struct {
+    templates: usize = 0,
+    elements: usize = 0,
+    disposed: usize = 0,
+    disposed_elements: usize = 0,
+};
+
+fn domTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    const counter: *DomCounter = @ptrCast(@alignCast(context));
+    counter.templates += 1;
+    _ = try container.appendText("row");
+    return context;
+}
+
+fn domElement(
+    context: *anyopaque,
+    _: list.Element,
+    _: usize,
+    _: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const counter: *DomCounter = @ptrCast(@alignCast(context));
+    counter.elements += 1;
+}
+
+fn domDisposeTemplate(context: *anyopaque, _: *anyopaque) void {
+    const counter: *DomCounter = @ptrCast(@alignCast(context));
+    counter.disposed += 1;
+}
+
+fn domDisposeElement(context: *anyopaque, _: list.Element, _: usize, _: *anyopaque) void {
+    const counter: *DomCounter = @ptrCast(@alignCast(context));
+    counter.disposed_elements += 1;
+}
+
+test "ListView: DOM rows reuse their template while the window is stable" {
+    const allocator = testing.allocator;
+    var view = makeView(allocator);
+
+    var items = [_]Item{
+        .{ .label = 'a' },
+        .{ .label = 'b' },
+        .{ .label = 'c' },
+        .{ .label = 'd' },
+        .{ .label = 'e' },
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, 0..) |*item, i| refs[i] = @ptrCast(item);
+    try view.splice(0, 0, &refs);
+
+    var counter = DomCounter{};
+    view.setDomRenderer(.{
+        .context = @ptrCast(&counter),
+        .render_template = domTemplate,
+        .render_element = domElement,
+        .dispose_template = domDisposeTemplate,
+        .dispose_element = domDisposeElement,
+    });
+
+    var doc = try ui.Document.init(allocator, .{ .cols = 10, .rows = 3 });
+    defer doc.deinit();
+    defer view.deinit();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 10 },
+        .height = .{ .cells = 3 },
+    });
+    doc.setRoot(root);
+
+    try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
+    try testing.expectEqual(@as(usize, 3), counter.templates);
+    try testing.expectEqual(@as(usize, 3), counter.elements);
+    try testing.expectEqual(@as(usize, 3), view.dom_rows.items.len);
+
+    // A repaint over the same window reuses every row template.
+    try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
+    try testing.expectEqual(@as(usize, 3), counter.templates);
+    try testing.expectEqual(@as(usize, 6), counter.elements);
+    try testing.expectEqual(@as(usize, 3), view.dom_rows.items.len);
+
+    // Scrolling removes the row that left the window and creates only the
+    // entering row; the shared rows keep their templates.
+    view.scrollBy(1);
+    try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
+    try testing.expectEqual(@as(usize, 4), counter.templates);
+    try testing.expectEqual(@as(usize, 1), counter.disposed);
+    try testing.expectEqual(@as(usize, 3), view.dom_rows.items.len);
+
+    // Replacing an element disposes its old template and element binding; the
+    // other visible rows keep their nodes.
+    counter.disposed_elements = 0;
+    var replacement = Item{ .label = 'f' };
+    try view.splice(2, 1, &.{@ptrCast(&replacement)});
+    try view.renderDom(&doc, root, .{ .x = 0, .y = 0, .w = 10, .h = 3 }, null);
+    try testing.expectEqual(@as(usize, 1), counter.disposed_elements);
+    try testing.expectEqual(@as(usize, 5), counter.templates);
+    try testing.expectEqual(@as(usize, 3), view.dom_rows.items.len);
+}
