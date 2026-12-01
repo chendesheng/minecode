@@ -40,6 +40,55 @@ pub const Modifiers = struct {
     }
 };
 
+/// A browser-shaped keyboard event. TermDOM builds the same shape from a
+/// terminal's `WireKey` (`src/internal/input.ts`), so the workbench and the
+/// ported keybinding/editor code can consume the DOM contract instead of a
+/// terminal-only key union.
+pub const KeyboardEvent = struct {
+    pub const Type = enum { key_down, key_press };
+
+    type: Type = .key_down,
+    /// `KeyboardEvent.key`: a named key ("ArrowUp") or the produced character.
+    key: []const u8 = "",
+    /// `KeyboardEvent.code`: the physical key, US layout where the terminal
+    /// only reports the produced character.
+    code: []const u8 = "",
+    /// Legacy `KeyboardEvent.keyCode`; `EVENT_KEY_CODE_MAP` maps this value.
+    key_code: u32 = 0,
+    char_code: u32 = 0,
+    which: u32 = 0,
+    location: u32 = 0,
+    ctrl_key: bool = false,
+    shift_key: bool = false,
+    alt_key: bool = false,
+    meta_key: bool = false,
+    alt_graph_key: bool = false,
+    is_composing: bool = false,
+    repeat: bool = false,
+    bubbles: bool = true,
+    cancelable: bool = true,
+    composed: bool = true,
+    default_prevented: bool = false,
+    propagation_stopped: bool = false,
+
+    pub fn getModifierState(self: *const KeyboardEvent, modifier: []const u8) bool {
+        if (std.mem.eql(u8, modifier, "AltGraph")) return self.alt_graph_key;
+        if (std.mem.eql(u8, modifier, "Control")) return self.ctrl_key;
+        if (std.mem.eql(u8, modifier, "Shift")) return self.shift_key;
+        if (std.mem.eql(u8, modifier, "Alt")) return self.alt_key;
+        if (std.mem.eql(u8, modifier, "Meta")) return self.meta_key;
+        return false;
+    }
+
+    pub fn preventDefault(self: *KeyboardEvent) void {
+        self.default_prevented = true;
+    }
+
+    pub fn stopPropagation(self: *KeyboardEvent) void {
+        self.propagation_stopped = true;
+    }
+};
+
 /// A decoded key. `text` carries a printable run (bulk typing or paste);
 /// `char` carries one character, including control-modified characters.
 pub const Key = union(enum) {
@@ -76,11 +125,184 @@ pub const Key = union(enum) {
     paste_end,
 };
 
+const NamedKeyInfo = struct {
+    key: []const u8,
+    code: []const u8,
+    key_code: u32,
+};
+
+fn namedKeyInfo(key: Key) ?NamedKeyInfo {
+    return switch (key) {
+        .enter => .{ .key = "Enter", .code = "Enter", .key_code = 13 },
+        .tab => .{ .key = "Tab", .code = "Tab", .key_code = 9 },
+        .backtab => .{ .key = "Tab", .code = "Tab", .key_code = 9 },
+        .backspace => .{ .key = "Backspace", .code = "Backspace", .key_code = 8 },
+        .escape => .{ .key = "Escape", .code = "Escape", .key_code = 27 },
+        .left => .{ .key = "ArrowLeft", .code = "ArrowLeft", .key_code = 37 },
+        .up => .{ .key = "ArrowUp", .code = "ArrowUp", .key_code = 38 },
+        .right => .{ .key = "ArrowRight", .code = "ArrowRight", .key_code = 39 },
+        .down => .{ .key = "ArrowDown", .code = "ArrowDown", .key_code = 40 },
+        .home => .{ .key = "Home", .code = "Home", .key_code = 36 },
+        .end => .{ .key = "End", .code = "End", .key_code = 35 },
+        .insert => .{ .key = "Insert", .code = "Insert", .key_code = 45 },
+        .delete => .{ .key = "Delete", .code = "Delete", .key_code = 46 },
+        .page_up => .{ .key = "PageUp", .code = "PageUp", .key_code = 33 },
+        .page_down => .{ .key = "PageDown", .code = "PageDown", .key_code = 34 },
+        .f1 => .{ .key = "F1", .code = "F1", .key_code = 112 },
+        .f2 => .{ .key = "F2", .code = "F2", .key_code = 113 },
+        .f3 => .{ .key = "F3", .code = "F3", .key_code = 114 },
+        .f4 => .{ .key = "F4", .code = "F4", .key_code = 115 },
+        .f5 => .{ .key = "F5", .code = "F5", .key_code = 116 },
+        .f6 => .{ .key = "F6", .code = "F6", .key_code = 117 },
+        .f7 => .{ .key = "F7", .code = "F7", .key_code = 118 },
+        .f8 => .{ .key = "F8", .code = "F8", .key_code = 119 },
+        .f9 => .{ .key = "F9", .code = "F9", .key_code = 120 },
+        .f10 => .{ .key = "F10", .code = "F10", .key_code = 121 },
+        .f11 => .{ .key = "F11", .code = "F11", .key_code = 122 },
+        .f12 => .{ .key = "F12", .code = "F12", .key_code = 123 },
+        else => null,
+    };
+}
+
+const letter_codes = [_][]const u8{
+    "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI",
+    "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR",
+    "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ",
+};
+const digit_codes = [_][]const u8{
+    "Digit0", "Digit1", "Digit2", "Digit3", "Digit4",
+    "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
+};
+
+/// The DOM `code` for a character on a US layout. A terminal reports the
+/// produced character, not the physical key, so punctuation is a US-layout
+/// guess and a character off the layout has no code. This mirrors TermDOM's
+/// `getDOMCode`.
+fn domCodeFor(codepoint: u21) ?[]const u8 {
+    if (codepoint == ' ') return "Space";
+    if (codepoint >= 'a' and codepoint <= 'z') return letter_codes[@intCast(codepoint - 'a')];
+    if (codepoint >= 'A' and codepoint <= 'Z') return letter_codes[@intCast(codepoint - 'A')];
+    if (codepoint >= '0' and codepoint <= '9') return digit_codes[@intCast(codepoint - '0')];
+    return switch (codepoint) {
+        '`', '~' => "Backquote",
+        '-', '_' => "Minus",
+        '=', '+' => "Equal",
+        '[', '{' => "BracketLeft",
+        ']', '}' => "BracketRight",
+        '\\', '|' => "Backslash",
+        ';', ':' => "Semicolon",
+        '\'', '"' => "Quote",
+        ',', '<' => "Comma",
+        '.', '>' => "Period",
+        '/', '?' => "Slash",
+        '!' => "Digit1",
+        '@' => "Digit2",
+        '#' => "Digit3",
+        '$' => "Digit4",
+        '%' => "Digit5",
+        '^' => "Digit6",
+        '&' => "Digit7",
+        '*' => "Digit8",
+        '(' => "Digit9",
+        ')' => "Digit0",
+        else => null,
+    };
+}
+
+/// The legacy `keyCode` a browser reports on keydown. A key's code is the
+/// key's, not the produced character's: an uppercase letter still maps to its
+/// letter key, and Shift+1 maps to Digit1. This mirrors TermDOM's
+/// `getLegacyKeyCode`.
+fn legacyKeyCodeFor(codepoint: u21) u32 {
+    if (codepoint >= 'a' and codepoint <= 'z') return @intCast(codepoint - 32);
+    if (codepoint >= 'A' and codepoint <= 'Z') return @intCast(codepoint);
+    if (codepoint >= '0' and codepoint <= '9') return @intCast(codepoint);
+    if (codepoint == ' ') return 32;
+    const code = domCodeFor(codepoint) orelse return 0;
+    if (std.mem.startsWith(u8, code, "Digit")) return code[5];
+    if (std.mem.eql(u8, code, "Semicolon")) return 186;
+    if (std.mem.eql(u8, code, "Equal")) return 187;
+    if (std.mem.eql(u8, code, "Comma")) return 188;
+    if (std.mem.eql(u8, code, "Minus")) return 189;
+    if (std.mem.eql(u8, code, "Period")) return 190;
+    if (std.mem.eql(u8, code, "Slash")) return 191;
+    if (std.mem.eql(u8, code, "Backquote")) return 192;
+    if (std.mem.eql(u8, code, "BracketLeft")) return 219;
+    if (std.mem.eql(u8, code, "Backslash")) return 220;
+    if (std.mem.eql(u8, code, "BracketRight")) return 221;
+    if (std.mem.eql(u8, code, "Quote")) return 222;
+    return 0;
+}
+
+fn infersShift(codepoint: u21) bool {
+    if (codepoint >= 'A' and codepoint <= 'Z') return true;
+    if (codepoint > 127) return false;
+    return std.mem.indexOfScalar(u8, "~!@#$%^&*()_+{}|:\"<>?", @intCast(codepoint)) != null;
+}
+
+const ascii_key_bytes = blk: {
+    var table: [128][1]u8 = undefined;
+    for (&table, 0..) |*entry, index| entry[0] = @intCast(index);
+    break :blk table;
+};
+
+fn asciiKey(codepoint: u21) []const u8 {
+    if (codepoint > 127) return "";
+    return ascii_key_bytes[@intCast(codepoint)][0..];
+}
+
+fn setCharacter(out: *KeyboardEvent, key_text: []const u8, codepoint: u21, mods: Modifiers) void {
+    out.key = key_text;
+    out.code = domCodeFor(codepoint) orelse "";
+    out.key_code = legacyKeyCodeFor(codepoint);
+    out.which = out.key_code;
+    out.shift_key = mods.shift or infersShift(codepoint);
+    out.ctrl_key = mods.ctrl;
+    out.alt_key = mods.alt;
+}
+
+/// Builds the browser-shaped keydown event for one decoded terminal key.
+/// `key` is the DOM key name or produced character, matching TermDOM's
+/// `WireKey`; `char`/keypress is the separate text phase.
+pub fn keyboardEventFor(key: Key, mods: Modifiers) KeyboardEvent {
+    var out = KeyboardEvent{
+        .ctrl_key = mods.ctrl,
+        .alt_key = mods.alt,
+    };
+    if (namedKeyInfo(key)) |named| {
+        out.key = named.key;
+        out.code = named.code;
+        out.key_code = named.key_code;
+        out.which = named.key_code;
+        out.shift_key = mods.shift or key == .backtab;
+        return out;
+    }
+    switch (key) {
+        .char => |codepoint| setCharacter(&out, asciiKey(codepoint), codepoint, mods),
+        .text => |text| {
+            if (text.len == 1) {
+                setCharacter(&out, text, text[0], mods);
+            } else if (text.len > 1) {
+                // A paste/IME text run is not one DOM key. The host delivers
+                // it to the text surface without running keybindings.
+                out.key = text;
+                out.shift_key = mods.shift;
+            }
+        },
+        else => {},
+    }
+    return out;
+}
+
 pub const Phase = enum { capture, target, bubble };
 
 pub const KeyEvent = struct {
     key: Key,
     mods: Modifiers = .{},
+    /// Bracketed-paste content is text input, not a key press: the host must
+    /// deliver it to the focused text surface without running keybindings or
+    /// treating its first character as a shortcut.
+    from_paste: bool = false,
     /// The node the event was dispatched to; the focused element or the root.
     target: ?*dom.Node = null,
     /// The node whose listeners are running.
@@ -101,6 +323,12 @@ pub const KeyEvent = struct {
     pub fn stopImmediatePropagation(self: *KeyEvent) void {
         self.propagation_stopped = true;
         self.immediate_stopped = true;
+    }
+
+    /// The browser-shaped keydown event for this decoded terminal key. The
+    /// text phase (keypress/beforeinput) is separate.
+    pub fn asKeyboardEvent(self: *const KeyEvent) KeyboardEvent {
+        return keyboardEventFor(self.key, self.mods);
     }
 };
 

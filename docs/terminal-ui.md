@@ -332,10 +332,15 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
 - The decoded editor key path is in `codeEditorWidgetTerminalInput.zig`;
   the terminal view implements `IEditorKeyTarget` for focused widget events.
   The host still owns raw input decoding and quit.
-- `ui/src/terminal/input.zig` decodes terminal bytes into key and mouse events: printable
-  runs, control bytes, cursor/editing keys (including modifier parameters),
-  bracketed paste, and SGR mouse reports (`CSI < b ; x ; y M/m`). Text runs
-  borrow the input buffer. Extended keyboard protocols (CSI u, kitty), key
+- `ui/src/terminal/input.zig` decodes terminal bytes into key and mouse events:
+  one key event per printable codepoint, control bytes, cursor/editing keys
+  (including modifier parameters), bracketed paste, and SGR mouse reports
+  (`CSI < b ; x ; y M/m`). Each key event carries a browser-shaped
+  `KeyboardEvent` (`key`, `code`, `keyCode`, `charCode`, modifiers) derived with
+  TermDOM's US-layout tables; `src/vs/base/browser/keyboardEvent.zig` ports
+  upstream `StandardKeyboardEvent` on top of it. Bracketed paste is one text
+  run flagged `from_paste` and never runs keybindings. Text runs borrow the
+  input buffer. Extended keyboard protocols (CSI u, kitty), key
   release/repeat, legacy X10 mouse reports and terminal focus reporting are not
   decoded yet.
 

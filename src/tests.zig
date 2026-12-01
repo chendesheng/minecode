@@ -631,6 +631,7 @@ comptime {
     _ = @import("./vs/base/common/fuzzyScorer.zig");
     _ = @import("./vs/base/test/common/fuzzyScorer.test.zig");
     _ = @import("./vs/base/test/browser/comparers.test.zig");
+    _ = @import("./vs/base/test/browser/keyboardEvent.test.zig");
     _ = @import("./vs/base/common/severity.zig");
     _ = @import("./vs/platform/progress/common/progress.zig");
     _ = @import("./vs/base/test/common/linkedText.test.zig");
