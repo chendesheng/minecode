@@ -11,6 +11,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const input = @import("ui").input;
+const keyboard_event = @import("../../../../base/browser/keyboardEvent.zig");
 const platform = @import("../../../../base/common/platform.zig");
 const key_codes = @import("../../../../base/common/keyCodes.zig");
 const key_bindings = @import("../../../../base/common/keybindings.zig");
@@ -172,16 +173,16 @@ pub const KeybindingService = struct {
     /// Dispatches a decoded terminal key. Returns whether the key was consumed.
     pub fn dispatch(self: *KeybindingService, event: input.KeyEvent) bool {
         self.last_command = null;
-        const keyboard = toKeyboardEvent(event) orelse return false;
-        const prevented = self.service.dispatchEvent(keyboard);
+        const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
+        const prevented = self.service.dispatchEvent(keyboard.interface());
         return prevented or self.last_command != null or self.service.inChordMode();
     }
 
     /// Resolve the same key without consuming a chord or executing a command.
     pub fn softDispatch(self: *KeybindingService, event: input.KeyEvent) @import("../../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult {
         const resolver = @import("../../../../platform/keybinding/common/keybindingResolver.zig");
-        const keyboard = toKeyboardEvent(event) orelse return resolver.no_matching_kb;
-        return self.service.softDispatch(self.allocator, keyboard) catch resolver.no_matching_kb;
+        const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
+        return self.service.softDispatch(self.allocator, keyboard.interface()) catch resolver.no_matching_kb;
     }
 
     pub fn lastCommand(self: *const KeybindingService) ?[]const u8 {
@@ -231,82 +232,9 @@ pub const KeybindingService = struct {
     }
 };
 
-// ---------------------------------------------------------------------------
-// Terminal key decoding
-//
-// `ui.input.KeyEvent` is the terminal's keyboard event; the workbench
-// keybinding service consumes the VS Code shape. The mapping lives here so the
-// service and its host adapter have one owner. There is no browser analogue:
-// upstream gets `StandardKeyboardEvent` from a DOM `KeyboardEvent`.
-// ---------------------------------------------------------------------------
-
-pub fn keyCodeFor(event: input.KeyEvent) ?key_codes.KeyCode {
-    return switch (event.key) {
-        .enter => .Enter,
-        .tab, .backtab => .Tab,
-        .escape => .Escape,
-        .backspace => .Backspace,
-        .delete => .Delete,
-        .insert => .Insert,
-        .left => .LeftArrow,
-        .right => .RightArrow,
-        .up => .UpArrow,
-        .down => .DownArrow,
-        .home => .Home,
-        .end => .End,
-        .page_up => .PageUp,
-        .page_down => .PageDown,
-        .f1 => .F1,
-        .f2 => .F2,
-        .f3 => .F3,
-        .f4 => .F4,
-        .f5 => .F5,
-        .f6 => .F6,
-        .f7 => .F7,
-        .f8 => .F8,
-        .f9 => .F9,
-        .f10 => .F10,
-        .f11 => .F11,
-        .f12 => .F12,
-        .char => |codepoint| charKeyCode(codepoint),
-        // The terminal decoder emits ordinary printable input as a text run,
-        // not a char key event. A one-character run is one key press for
-        // shortcut resolution; longer runs keep their text behavior and are
-        // delivered to text surfaces unchanged.
-        .text => |text| if (text.len == 1) charKeyCode(text[0]) else null,
-        .paste_start, .paste_end => null,
-    };
-}
-
-fn charKeyCode(codepoint: u21) ?key_codes.KeyCode {
-    if (codepoint > 127) return null;
-    const character: u8 = @intCast(codepoint);
-
-    if (character >= 'a' and character <= 'z') {
-        return @fromBackingInt(@intCast(@backingInt(key_codes.KeyCode.KeyA) + (character - 'a')));
-    }
-    if (character >= 'A' and character <= 'Z') {
-        return @fromBackingInt(@intCast(@backingInt(key_codes.KeyCode.KeyA) + (character - 'A')));
-    }
-    if (character >= '0' and character <= '9') {
-        return @fromBackingInt(@intCast(@backingInt(key_codes.KeyCode.Digit0) + (character - '0')));
-    }
-    return switch (character) {
-        ' ' => .Space,
-        ';' => .Semicolon,
-        '=' => .Equal,
-        ',' => .Comma,
-        '-' => .Minus,
-        '.' => .Period,
-        '/' => .Slash,
-        '`' => .Backquote,
-        '[' => .BracketLeft,
-        '\\' => .Backslash,
-        ']' => .BracketRight,
-        '\'' => .Quote,
-        else => null,
-    };
-}
+// The browser-shaped source event and the faithful `StandardKeyboardEvent`
+// live in `src/vs/base/browser/keyboardEvent.zig`; the service above only
+// adapts its ported platform event shape.
 
 fn notificationService(service: *KeybindingService) notification_mod.INotificationService {
     return .{
@@ -333,22 +261,6 @@ fn noopStatus(context: *anyopaque, _: notification_mod.NotificationMessage, _: ?
     return .{ .context = context, .close_fn = noopClose };
 }
 fn noopClose(_: *anyopaque) void {}
-
-fn toKeyboardEvent(event: input.KeyEvent) ?keybinding_mod.IKeyboardEvent {
-    const key_code = keyCodeFor(event) orelse return null;
-    const uppercase = switch (event.key) {
-        .char => |codepoint| codepoint >= 'A' and codepoint <= 'Z',
-        .text => |text| text.len == 1 and text[0] >= 'A' and text[0] <= 'Z',
-        else => false,
-    };
-    return .{
-        .ctrl = event.mods.ctrl,
-        .shift = event.mods.shift or uppercase or std.meta.activeTag(event.key) == .backtab,
-        .alt = event.mods.alt,
-        .meta = false,
-        .key_code = key_code,
-    };
-}
 
 test "keybinding service dispatches single and multi-chord bindings" {
     const allocator = std.testing.allocator;

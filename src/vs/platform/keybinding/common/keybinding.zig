@@ -23,15 +23,7 @@ pub const IUserFriendlyKeybinding = struct {
     system_wide: bool = false,
 };
 
-pub const IKeyboardEvent = struct {
-    ctrl: bool,
-    shift: bool,
-    alt: bool,
-    meta: bool,
-    alt_graph: bool = false,
-    key_code: KeyCode,
-    code: []const u8 = "",
-};
+pub const IKeyboardEvent = @import("../../../base/browser/keyboardEvent.zig").IKeyboardEvent;
 
 pub const IKeybindingService = struct {
     context: *anyopaque,
