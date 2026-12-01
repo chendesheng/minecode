@@ -108,7 +108,9 @@ fn dialogStep(state: *State, index: usize) !void {
     };
     try state.grid.blit(&state.base, 0, 0, 100, 40);
     if (index % 2 == 0) state.dialog.focusNext() else state.dialog.focusPrevious();
-    state.dialog.renderWithBorderCapabilities(&state.grid, caps);
+    try state.dialog.renderDom(state.surface.document(), true);
+    state.surface.border_capabilities = caps;
+    try state.surface.paintInto(&state.grid);
 }
 
 pub const scenario = harness.Scenario{

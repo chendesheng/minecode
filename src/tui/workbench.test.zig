@@ -15257,3 +15257,37 @@ test "golden frame: workspace chrome at 80x24" {
     };
     try golden.expectFrameNormalized(allocator, wb, "chrome-workspace-80x24", &replacements);
 }
+
+test "golden frame: dirty close dialog over the workspace chrome" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "close.txt", .data = "one\ntwo\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "other.txt", .data = "other\n" });
+
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const file = try std.fmt.allocPrint(allocator, "{s}/close.txt", .{root});
+    defer allocator.free(file);
+
+    const wb_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    defer wb_window.deinit();
+    const wb = wb_window.workbench;
+    try wb.setWorkspaceFolders(&.{root});
+    try wb.initSidebarFromWorkspace();
+    pumpSidebarForTests(wb);
+    try wb.openPath(file);
+    pumpOpenForTests(wb);
+    try wb.activeTab().?.ensureControllers();
+    try wb.activeTab().?.editor.insertText("x");
+    _ = try wb.closeTab(wb.activePane().?, wb.activeTab().?);
+    try std.testing.expect(wb.isDialogOpen());
+
+    const golden = @import("test/goldenFrame.zig");
+    const replacements = [_]golden.Replacement{
+        .{ .from = root, .to = "<ws>" },
+        .{ .from = &tmp.sub_path, .to = "<tmp>" },
+    };
+    try golden.expectFrameNormalized(allocator, wb, "chrome-dialog-80x24", &replacements);
+}

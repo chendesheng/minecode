@@ -1,0 +1,24 @@
+   ╭───────────────────────────╮╭──────────────────────────────────────────────╮
+  │ EXPLORER                  ││  close.txt ●                                │
+  │ ⌄ Explorer                ││ close.txt                                   │
+  │     close.txt            ││   1xone                                  ▝▀│
+  │     other.txt            ││   2two                                    │
+   │           ╭────────────────────────────────────────────────╮             │
+   │           │                                                │             │
+   │           │  ⚠                                             │             │
+   │           │  Do you want to save the changes you made to   │             │
+   │           │  close.txt?                                    │             │
+   │           │                                                │             │
+   │           │  Your changes will be lost if you don't save   │             │
+   │           │  them.                                         │             │
+   │           │                                                │             │
+   │           │                      Save                      │             │
+   │           │                   Don't Save                   │             │
+   │           │                     Cancel                     │             │
+   │           │                                                │             │
+   │           ╰────────────────────────────────────────────────╯             │
+   │                           ││   ~                                        │
+   │                           ││   ~                                        │
+   │ › Outline                 ││   ~                                        │
+   ╰───────────────────────────╯╰──────────────────────────────────────────────╯
+                               Ln 1, Col 2  Spaces: 4  UTF-8  LF  Plain Text  🔔

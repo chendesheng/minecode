@@ -351,6 +351,11 @@ pub const Style = struct {
     strikethrough: ?bool = null,
     dim: ?bool = null,
     reverse: ?bool = null,
+    /// Terminal-only dimming overlay: the painter adds the dim attribute to
+    /// every cell in the box rectangle. This is the cell equivalent of a
+    /// semi-transparent browser backdrop (modal dialogs build four boxes
+    /// around the dialog for the "hole").
+    dim_backdrop: ?bool = null,
 
     pointer: ?Pointer = null,
 
@@ -477,6 +482,7 @@ pub const ComputedStyle = struct {
     strikethrough: ?bool = null,
     dim: ?bool = null,
     reverse: ?bool = null,
+    dim_backdrop: bool = false,
 
     pointer: Pointer = .default,
 

@@ -765,7 +765,12 @@ sheet from VS Code: a warning glyph above the bold, wrapped
 "Your changes will be lost if you don't save them." detail, and full-width
 buttons stacked vertically. A terminal shorter than the stacked layout turns
 the buttons into one row and drops the icon and blank separators; the dialog is
-centered, bordered and dims every cell outside its rectangle. Modal extension
+centered, bordered and dims every cell outside its rectangle. The dialog builds
+its backdrop, frame, wrapped text and buttons as DOM nodes in the window
+overlay document (`Dialog.renderDom`); four backdrop boxes carry the
+terminal-only `dim_backdrop` style, which the painter turns into the dim cell
+attribute because cells have no alpha. Rebuilding happens only when focus,
+hover or a viewport/layout input changes. Modal extension
 messages share the same queued dialog service, with severity-specific glyphs
 and the upstream cancel choice. When more choices fit vertically, they stack;
 otherwise keyboard navigation brings the focused button into the visible row.

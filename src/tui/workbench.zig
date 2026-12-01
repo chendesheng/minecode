@@ -458,7 +458,10 @@ fn paintOverlaysAndStatus(self: *Workbench) !void {
         menu.popup.?.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
             std.log.scoped(.workbench).err("context menu render failed: {s}", .{@errorName(err)});
     }
-    if (self.dialog_handler.current) |dialog| dialog.renderWithBorderCapabilities(&self.frame.next, self.part.cell_border_capabilities);
+    if (self.dialog_handler.current) |dialog| {
+        dialog.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
+            std.log.scoped(.workbench).err("dialog render failed: {s}", .{@errorName(err)});
+    }
     try self.editor_drop_target.editor_drag.paintImage(&self.frame.next, self.editor_drop_target.drag_tab_drop != null);
 }
 
