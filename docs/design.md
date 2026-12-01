@@ -1860,8 +1860,8 @@ in [terminal-ui.md](terminal-ui.md).
 
 The DOM widget migration plan is implemented through phase 5: workbench
 chrome and view bodies render retained `ui` nodes instead of writing cells.
-Context menu, dialog, breadcrumb picker, editor group tab strip, breadcrumbs,
-activity bar, terminal tabs, notifications, quick pick, the status-bar tooltip
+Breadcrumb picker, editor group tab strip, breadcrumbs, activity bar, terminal
+tabs, notifications, quick pick, the status-bar tooltip
 and the diff editor gutter/overview/moved-block/binary-placeholder chrome build
 DOM subtrees that the window's main or overlay surface paints. Explorer,
 Source Control, Extensions, Search results, Outline, Problems, Output, Testing,
@@ -1891,15 +1891,16 @@ template and shared helpers.
   bar so the keyboard returns to the editor. Mouse pointer shapes use the
   kitty/xterm OSC 22 protocol: editor text and Markdown content show the I-beam,
   Markdown links, widget buttons/rows, tabs, status/activity/panel entries,
-  quick-pick rows and dialog buttons show the hand, pane/sidebar sashes show
+  quick-pick rows show the hand, dialog buttons show the hand (cell hit test),
+  pane/sidebar sashes show
   `ew-resize`/`ns-resize`, and editor drags show `grabbing`, `copy` or
   `no-drop` according to the target. Leaving the app
   restores `default`. The shape is resolved from the inherited
   `ui.Style.pointer` field by hit testing. Activity bar, editor tabs,
   breadcrumbs, breadcrumb picker, terminal tabs, notifications, quick pick,
-  dialogs and view rows declare their pointers on the DOM nodes; the remaining
-  direct-painted chrome (sashes, placeholders, the tab drag image) maps its
-  existing hit tests. Drag the panel divider along its sizing axis to
+  view rows and DOM chrome declare their pointers on the DOM nodes; the
+  remaining direct-painted chrome (sashes, placeholders, context menu, dialog)
+  maps its existing hit tests. Drag the panel divider along its sizing axis to
   resize the panel. The sidebar, panel and editor sashes highlight with
   `sash.hoverBorder` on hover and during a drag. Terminals without OSC 22 ignore
   the pointer sequence.

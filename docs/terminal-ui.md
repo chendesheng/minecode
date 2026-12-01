@@ -775,12 +775,9 @@ sheet from VS Code: a warning glyph above the bold, wrapped
 "Your changes will be lost if you don't save them." detail, and full-width
 buttons stacked vertically. A terminal shorter than the stacked layout turns
 the buttons into one row and drops the icon and blank separators; the dialog is
-centered, bordered and dims every cell outside its rectangle. The dialog builds
-its backdrop, frame, wrapped text and buttons as DOM nodes in the window
-overlay document (`Dialog.renderDom`); four backdrop boxes carry the
-terminal-only `dim_backdrop` style, which the painter turns into the dim cell
-attribute because cells have no alpha. Rebuilding happens only when focus,
-hover or a viewport/layout input changes. Modal extension
+centered, bordered and dims every cell outside its rectangle. The browser dialog
+is native (the workbench dialog service), so the terminal keeps this as a
+host-composited cell widget rather than a DOM node. Modal extension
 messages share the same queued dialog service, with severity-specific glyphs
 and the upstream cancel choice. When more choices fit vertically, they stack;
 otherwise keyboard navigation brings the focused button into the visible row.
@@ -829,15 +826,14 @@ before running the selected action. Outline and Source Control resolve pane
 menus through MenuService. Registered group titles appear as disabled rows.
 The status bar builds its entry actions from the live StatusbarModel.
 
-The menu is built as DOM nodes in the window overlay document
-(`ContextMenu.renderDom`). State changes rebuild its small subtree; a stable
-frame reuses it. The host still routes every key/mouse event to the menu while
-it is open, like `Dialog`, so DOM focus/tab order is not involved yet. The
-native rounded border protocol is used when it is available (the overlay
-surface paints the frame boxes with `border_style: rounded`), and glyph corners
-are the fallback. `Surface.renderWithOverlay` remains the standalone `Surface`
-hook for cell-composited overlays; the workbench paints the overlay surface
-after the UI surface and cell content.
+The menu is deliberately not part of the DOM: it does not enter
+`Document.activeElement`, node listeners or tab order. It paints into a host
+`CellGrid` after the normal UI and the host routes every key/mouse event to it
+while it is open, like `Dialog`. Vertical slices and the context menu are
+native surfaces upstream too; only the browser Menu widget is DOM. `Surface.renderWithOverlay` is the standalone
+`Surface` hook for that compositing step; the workbench path is the same
+`renderWithBorderCapabilities(&frame.next, caps)` call used for dialogs and
+other native overlays.
 
 Popup levels use one reserved border cell (rounded glyphs or native cell-border
 rounding), a check/radio gutter, a right-aligned accelerator, a submenu arrow,
@@ -1723,9 +1719,9 @@ Library constraints:
   paints the editor tree into the workbench frame. The window also owns a
   dedicated overlay `ui.Surface`, painted last in
   `src/tui/workbench.zig:renderFrame` after the UI surface and the
-  terminal/image/border cell rects; popups are nodes in that document and are
-  stacked by `ui.OverlayStack`, which records the modal flag and the DOM focus
-  to restore when the last popup closes. This is the documented frame order
+  terminal/image/border cell rects; DOM popups (breadcrumb picker, drag ghost,
+  drop preview, quick pick) are absolutely positioned nodes in that document,
+  in document order. This is the documented frame order
   (background, UI surface, cell content, overlay surface, diff). Text and diff views hit-test
   against that same tree, and wheel listeners run through DOM propagation.
   Each tab keeps its scroll position and decorations while detached. The

@@ -30,9 +30,10 @@ ownership.
   `src/vs/workbench/browser/parts/activitybar/activitybarPart.zig`
   (`renderDom`): builds nodes once under the part container; a dirty bit plus
   model/theme/viewport changes rebuilds only when needed.
-- Overlay widgets in `ui/src/widgets/contextmenu.zig` and
-  `ui/src/widgets/dialog.zig`: `renderDom(doc, cell_borders)` builds a small
-  subtree in the window overlay document and rebuilds only on state changes.
+- Overlay DOM in `src/vs/workbench/browser/parts/editor/breadcrumbsPicker.zig`
+  and `editorDropTarget.zig`: popup/ghost nodes are absolutely positioned in
+  the window overlay document. Context menus and confirm dialogs are
+  deliberately not DOM (native surfaces upstream) and stay cell widgets.
 
 ## Shared body helper
 

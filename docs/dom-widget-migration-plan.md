@@ -344,14 +344,19 @@ Per phase:
 
 Implemented:
 
-- **Phase 0.** The window overlay surface (`ui.OverlayStack`), the workbench CSS
+- **Phase 0.** The window overlay surface (a dedicated `ui.Surface` with a
+  full-viewport root), the workbench CSS
   registry (`src/vs/workbench/browser/workbenchCss.zig`), the retained DOM row
   host (`ui/src/widgets/list_view_dom.zig`, used by `ListView`), and the
   space-preserving golden-frame harness (`src/tui/test/goldenFrame.zig`) are in
   place. Frame paint order is documented and tested.
-- **Phase 1.** Context menu, dialog, the breadcrumb picker, the editor tab drag
-  ghost and the editor drop-zone preview render as overlay DOM nodes. The
-  dialog backdrop uses the terminal-only `dim_backdrop` paint declaration.
+- **Phase 1 (revised for fidelity).** The breadcrumb picker, editor tab drag
+  ghost and editor drop-zone preview render as overlay DOM nodes. The context
+  menu and confirm dialog stay host-composited cell widgets: the browser
+  `Menu` widget and dialogs are native surfaces upstream, not DOM, so making
+  them DOM nodes would not be faithful. `ui.OverlayStack` was removed; the
+  overlay document root is the only popup contract and document order is paint
+  order.
 - **Phase 2.** Activity bar, editor tab strip, breadcrumbs, breadcrumb picker,
   terminal/panel tabs, notifications and the status-bar tooltip are DOM. The
   editor tab strip keeps a retained root under the group title node; the
@@ -390,8 +395,8 @@ Remaining phase 6 cleanup and documented exceptions:
   cell-border pen remain cell attributes.
 - DOM focus-driven context keys (`editorFocus`, `listFocus`, `inputFocus`,
   viewlet keys) were not moved off the workbench focus model in this pass.
-  Converted widgets declare focus/hover/pointer state and the overlay stack has
-  a focus scope, but the VSCodeVim list bindings and `/` search still consume
+  Converted widgets declare focus/hover/pointer state, but the VSCodeVim list
+  bindings and `/` search still consume
   the existing owner focus state. A follow-up should route focus/blur through
   the DOM documents and derive the context keys from them.
 - The performance budget in section 5.6 was not measured against the removed

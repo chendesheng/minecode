@@ -32,9 +32,7 @@ Paint properties stay declarations in `ComputedStyle`; the painter inherits
 them down the live box chain. This keeps hover overlays composable: a hover
 color on an ancestor still reaches a child that did not declare its own color.
 An explicit `false` clears an inherited paint attribute. `background` is never
-inherited. `dim_backdrop` is a terminal-only, non-inherited paint declaration:
-the painter adds the dim attribute to every cell in the box rectangle, which is
-how modal dialogs shade the content behind them without alpha compositing.
+inherited.
 
 Initial values are the previous `Style` defaults. `display` defaults per tag:
 `div`/`generic` are block, `span` and `img` are inline. `border_style` keeps the
