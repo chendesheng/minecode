@@ -48,6 +48,15 @@ pub const SQLiteStorageDatabase = struct {
         }
     };
 
+    const RawStatement = struct {
+        stmt: *sqlite.c.sqlite3_stmt,
+        db: *sqlite.c.sqlite3,
+
+        fn finalize(self: RawStatement) void {
+            _ = sqlite.c.sqlite3_finalize(self.stmt);
+        }
+    };
+
     allocator: Allocator,
     io: std.Io,
     path: []u8,
@@ -99,30 +108,50 @@ pub const SQLiteStorageDatabase = struct {
     }
 
     pub fn getItems(self: *SQLiteStorageDatabase, allocator: Allocator) !common.StringMap {
-        var stmt = self.connection.db.prepare("SELECT * FROM ItemTable") catch |err| {
-            self.handleSQLiteError("all() failed");
-            return err;
-        };
-        defer stmt.deinit();
-        const rows = stmt.all(Row, allocator, .{}, .{}) catch |err| {
-            self.handleSQLiteError("all() failed");
-            return err;
-        };
-        defer allocator.free(rows);
+        // Raw statements keep runtime-corruption failures out of the binding's
+        // finalize logging, matching node-sqlite3's error reporting.
+        const stmt = self.prepareRaw(&self.connection, "SELECT * FROM ItemTable") catch |err| return err;
+        defer stmt.finalize();
 
         var items = common.StringMap.init(allocator);
         errdefer common.freeStringMap(allocator, &items);
-        for (rows) |row| {
-            // `all` allocated both fields; the map takes ownership.
-            items.put(row.key, @constCast(row.value)) catch |err| {
-                allocator.free(row.key);
-                allocator.free(row.value);
-                return err;
-            };
+
+        while (true) {
+            const result = sqlite.c.sqlite3_step(stmt.stmt);
+            if (result == sqlite.c.SQLITE_DONE) break;
+            if (result != sqlite.c.SQLITE_ROW) {
+                self.handleSQLiteError("all() failed");
+                return sqlite.errorFromResultCode(result);
+            }
+            const key_length: usize = @intCast(sqlite.c.sqlite3_column_bytes(stmt.stmt, 0));
+            const value_length: usize = @intCast(sqlite.c.sqlite3_column_bytes(stmt.stmt, 1));
+            const key_pointer = sqlite.c.sqlite3_column_text(stmt.stmt, 0);
+            const value_pointer = sqlite.c.sqlite3_column_text(stmt.stmt, 1);
+            const key = try allocator.dupe(u8, if (key_pointer) |pointer| pointer[0..key_length] else "");
+            errdefer allocator.free(key);
+            const value = try allocator.dupe(u8, if (value_pointer) |pointer| pointer[0..value_length] else "");
+            errdefer allocator.free(value);
+            try items.put(key, value);
         }
 
         if (self.logger.isTracing()) self.logger.traceFmt(self.allocator, "[storage {s}] getItems(): {d} rows", .{ self.name(), items.count() });
         return items;
+    }
+
+    fn prepareRaw(self: *SQLiteStorageDatabase, connection: *Connection, sql: []const u8) !RawStatement {
+        const sql_z = try self.allocator.allocSentinel(u8, sql.len, 0);
+        defer self.allocator.free(sql_z);
+        @memcpy(sql_z, sql);
+        var statement: ?*sqlite.c.sqlite3_stmt = null;
+        const result = sqlite.c.sqlite3_prepare_v2(connection.db.db, sql_z, @intCast(sql.len), &statement, null);
+        if (statement != null) {
+            if (result != sqlite.c.SQLITE_OK) _ = sqlite.c.sqlite3_finalize(statement.?);
+        }
+        if (result != sqlite.c.SQLITE_OK or statement == null) {
+            self.handleSQLiteError("prepare() failed");
+            return sqlite.errorFromResultCode(result);
+        }
+        return .{ .stmt = statement.?, .db = connection.db.db };
     }
 
     fn interfaceUpdateItems(context: *anyopaque, request: common.IUpdateRequest) anyerror!void {
@@ -221,11 +250,8 @@ pub const SQLiteStorageDatabase = struct {
     }
 
     fn runStatement(self: *SQLiteStorageDatabase, connection: *Connection, sql: []const u8, texts: []const []const u8) !void {
-        var stmt = connection.db.prepareDynamic(sql) catch |err| {
-            self.handleSQLiteError("prepare() failed");
-            return err;
-        };
-        defer stmt.deinit();
+        const stmt = self.prepareRaw(connection, sql) catch |err| return err;
+        defer stmt.finalize();
         for (texts, 0..) |text, index| {
             // The slice outlives the step call, so SQLITE_STATIC (null
             // destructor) is enough.
@@ -291,6 +317,9 @@ pub const SQLiteStorageDatabase = struct {
             };
             defer common.freeStringMap(self.allocator, &items);
             try self.doUpdateItems(&fresh, .{ .insert = &items });
+            // The recovered database is healthily closed by upstream, which
+            // also refreshes the backup copy.
+            self.backup() catch |err| self.logger.errorFmt(self.allocator, "[storage {s}] backup(): {s}", .{ self.name(), @errorName(err) });
             return;
         }
 
@@ -307,25 +336,31 @@ pub const SQLiteStorageDatabase = struct {
 
     pub fn checkIntegrity(self: *SQLiteStorageDatabase, full: bool) ![]u8 {
         const sql = if (full) "PRAGMA integrity_check" else "PRAGMA quick_check";
-        var stmt = self.connection.db.prepareDynamic(sql) catch |err| {
+        const stmt = self.prepareRaw(&self.connection, sql) catch |err| return err;
+        defer stmt.finalize();
+        const result = sqlite.c.sqlite3_step(stmt.stmt);
+        if (result != sqlite.c.SQLITE_ROW and result != sqlite.c.SQLITE_DONE) {
             self.handleSQLiteError("get() failed");
-            return err;
-        };
-        defer stmt.deinit();
-        const value = stmt.oneAlloc([]const u8, self.allocator, .{}, .{}) catch |err| {
-            self.handleSQLiteError("get() failed");
-            return err;
-        };
-        defer if (value) |text| self.allocator.free(text);
-        const integrity = value orelse "";
+            return sqlite.errorFromResultCode(result);
+        }
+        const integrity: []u8 = if (result == sqlite.c.SQLITE_ROW) blk: {
+            const length: usize = @intCast(sqlite.c.sqlite3_column_bytes(stmt.stmt, 0));
+            const pointer = sqlite.c.sqlite3_column_text(stmt.stmt, 0);
+            break :blk try self.allocator.dupe(u8, if (pointer) |value| value[0..length] else "");
+        } else try self.allocator.dupe(u8, "");
+        errdefer self.allocator.free(integrity);
 
         if (self.connection.is_erroneous) {
-            return std.fmt.allocPrint(self.allocator, "{s} (last error: {s})", .{ integrity, self.connection.last_error orelse "" });
+            const out = try std.fmt.allocPrint(self.allocator, "{s} (last error: {s})", .{ integrity, self.connection.last_error orelse "" });
+            self.allocator.free(integrity);
+            return out;
         }
         if (self.connection.is_in_memory) {
-            return std.fmt.allocPrint(self.allocator, "{s} (in-memory!)", .{integrity});
+            const out = try std.fmt.allocPrint(self.allocator, "{s} (in-memory!)", .{integrity});
+            self.allocator.free(integrity);
+            return out;
         }
-        return self.allocator.dupe(u8, integrity);
+        return integrity;
     }
 
     fn connect(self: *SQLiteStorageDatabase, path: []const u8, retry_on_busy: bool) !Connection {
