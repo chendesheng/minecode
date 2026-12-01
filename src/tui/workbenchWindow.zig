@@ -1848,6 +1848,7 @@ pub const TerminalWorkbench = struct {
                 .cancel_popups = quickCancelPopups,
                 .get_excludes = quickGetExcludes,
                 .get_file_search_settings = quickGetFileSearchSettings,
+                .file_icon_theme = quickFileIconTheme,
             },
         );
         errdefer self.quick_access.deinit();
@@ -5285,6 +5286,11 @@ fn quickGetExcludes(context: *anyopaque, allocator: Allocator) anyerror![]glob.E
         configuration.getValue("files.exclude", .{}),
         configuration.getValue("search.exclude", .{}),
     );
+}
+
+fn quickFileIconTheme(context: *anyopaque) file_icon.FileIconThemeData {
+    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    return host.getFileIconTheme();
 }
 
 fn quickGetFileSearchSettings(context: *anyopaque) search_types.FileSearchSettings {

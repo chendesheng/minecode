@@ -84,6 +84,9 @@ pub const Host = struct {
     /// `files.exclude` + `search.exclude`, owned by the caller.
     get_excludes: ?*const fn (context: *anyopaque, allocator: Allocator) anyerror![]glob.ExcludeEntry = null,
     get_file_search_settings: ?*const fn (context: *anyopaque) search_common.FileSearchSettings = null,
+    /// The workbench file-icon theme for file rows (labels, associations and
+    /// colors), matching editor tabs and the Explorer.
+    file_icon_theme: ?*const fn (context: *anyopaque) @import("../services/themes/browser/fileIconThemeData.zig").FileIconThemeData = null,
 };
 
 pub const Options = struct {
@@ -427,6 +430,7 @@ pub const QuickAccessService = struct {
             self.animation.schedule(null);
             return;
         };
+        if (self.host.file_icon_theme) |get| self.widget.file_icon_theme = get(self.host.context);
         const now = time_compat.milliTimestamp(if (self.animation.queue) |queue| queue.io else self.io);
         // The quick pick owns a retained `ui.Surface` sized to its overlay
         // rect and composites only the painted rect into the frame. The TUI

@@ -99,6 +99,10 @@ pub const QuickPickWidget = struct {
     hover_index: ?usize = null,
     syncing: bool = false,
     active_picker: ?*QuickPick = null,
+    /// The workbench file-icon theme, so quick-pick rows use the same
+    /// associations and colors as editor tabs and the Explorer. The static
+    /// fallback table lacks most language associations (for example `.cs`).
+    file_icon_theme: ?file_icons.FileIconThemeData = null,
 
     pub fn init(allocator: Allocator) !*QuickPickWidget {
         const self = try allocator.create(QuickPickWidget);
@@ -514,8 +518,12 @@ pub const QuickPickWidget = struct {
         }
 
         if (entry.file_icon and right - left > 2) {
-            const icon = file_icons.file(entry.label);
-            _ = try appendGlyph(doc, row, left, 0, icon.glyph, .{ .fg = icon.color });
+            const icon = if (self.file_icon_theme) |theme|
+                theme.forFile(entry.label, null)
+            else
+                file_icons.file(entry.label);
+            if (try appendGlyph(doc, row, left, 0, icon.glyph, .{ .fg = icon.color })) |node|
+                try node.setAttribute("data-part", "file-icon");
             left += 2;
         }
         const label_width = right - left;
@@ -1669,4 +1677,57 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     const unchecked = try findPart(root, "checkbox").?.textContentAlloc(allocator);
     defer allocator.free(unchecked);
     try std.testing.expectEqualStrings("[ ] ", unchecked);
+}
+
+test "QuickPickWidget: file rows use the workbench icon theme and full labels" {
+    const allocator = std.testing.allocator;
+    var picker = QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    const items = [_]model.QuickPickItem{
+        .{ .item = .{
+            .id = "audio",
+            .label = "AudioDiagnostics.cs",
+            .description = "Speech",
+            .file_icon = true,
+            .highlights = .{ .label = &.{.{ .start = 0, .end = 3 }} },
+        } },
+        .{ .item = .{ .label = "PcmCapture.cs", .file_icon = true } },
+    };
+    try picker.setItems(&items);
+
+    var theme_json = try std.json.parseFromSlice(
+        std.json.Value,
+        allocator,
+        "{\"iconDefinitions\":{\"_c_sharp\":{\"fontColor\":\"#68217a\"}},\"fileExtensions\":{\"cs\":\"_c_sharp\"}}",
+        .{},
+    );
+    defer theme_json.deinit();
+
+    const widget = try QuickPickWidget.init(allocator);
+    defer widget.deinit();
+    widget.file_icon_theme = .{ .theme = theme_json.value, .foreground = .{ .r = 200, .g = 200, .b = 200 } };
+
+    var frame = try ui.Frame.init(allocator, 60, 8);
+    defer frame.deinit();
+    frame.begin();
+    const layout = try widget.renderAt(&picker, &frame.next, picker.busy_since_ms);
+
+    const doc = widget.dom_surface.?.document();
+    const root = doc.root.?;
+    const label = findPart(root, "label").?;
+    const label_text = try label.textContentAlloc(allocator);
+    defer allocator.free(label_text);
+    try std.testing.expectEqualStrings("AudioDiagnostics.cs", label_text);
+
+    const icon = findPart(root, "file-icon").?;
+    const icon_text = try icon.textContentAlloc(allocator);
+    defer allocator.free(icon_text);
+    var expected: [4]u8 = undefined;
+    const expected_len = try std.unicode.utf8Encode(0xE648, &expected);
+    try std.testing.expectEqualStrings(expected[0..expected_len], icon_text);
+
+    const row = try widget.dom_surface.?.grid().rowText(allocator, layout.inputContent().y - layout.y + 1);
+    defer allocator.free(row);
+    try std.testing.expect(std.mem.indexOf(u8, row, "AudioDiagnostics.cs") != null);
+    try std.testing.expect(std.mem.indexOf(u8, row, "Speech") != null);
 }
