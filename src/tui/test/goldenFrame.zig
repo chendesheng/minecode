@@ -102,12 +102,20 @@ pub fn expectFrameNormalized(
         else => return err,
     };
     defer allocator.free(expected);
+    // A Windows checkout may normalize the fixture to CRLF even though the
+    // harness compares frame rows with LF. Normalize the fixture side so the
+    // snapshot is platform-independent.
+    const normalized = if (std.mem.indexOf(u8, expected, "\r\n") != null)
+        try replaceAll(allocator, expected, "\r\n", "\n")
+    else
+        try allocator.dupe(u8, expected);
+    defer allocator.free(normalized);
 
-    if (!std.mem.eql(u8, expected, actual)) {
+    if (!std.mem.eql(u8, normalized, actual)) {
         std.debug.print("golden frame '{s}' differs (expected {d} bytes, actual {d} bytes)\n", .{
             name, expected.len, actual.len,
         });
-        printFirstDifference(expected, actual);
+        printFirstDifference(normalized, actual);
         return error.GoldenFrameMismatch;
     }
 }

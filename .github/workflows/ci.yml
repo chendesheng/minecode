@@ -167,8 +167,23 @@ jobs:
           $out | Write-Output
           if ($code -ne 0) {
             "### Test failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $out | Select-String -Pattern 'FAIL|panic:|error:|expected|Segmentation' | Select-Object -First 40 | ForEach-Object { "::error::$_" }
+            $out | Select-Object -Last 300 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            # Publish the failing lines and the following stderr so a crash's
+            # stack trace reaches the check-run annotations (the step log
+            # itself is not downloadable without repository admin rights).
+            $lines = @($out | ForEach-Object { [string]$_ })
+            $annotated = 0
+            for ($i = 0; $i -lt $lines.Count -and $annotated -lt 10; $i++) {
+              if ($lines[$i] -match '\.\.\.FAIL|terminated with signal|Segmentation fault|panic:|zig test error') {
+                for ($j = 0; $j -le 7 -and ($i + $j) -lt $lines.Count -and $annotated -lt 10; $j++) {
+                  $msg = $lines[$i + $j] -replace "`r", '' -replace '%', '%25' -replace "`n", ' '
+                  if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+                  Write-Output ("::error::" + $msg)
+                  $annotated++
+                }
+                $i += 7
+              }
+            }
             exit $code
           }
       - name: Preserve extension-host logs on failure
