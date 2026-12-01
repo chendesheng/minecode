@@ -5423,6 +5423,20 @@ pub fn handleListSearchKey(self: *TerminalWorkbench, event: *const ui.KeyEvent) 
             applyListSearch(self);
             return true;
         },
+        // Terminal printable input arrives as a text run, not one char event.
+        .text => |text| {
+            if (event.mods.ctrl or event.mods.alt) return false;
+            var index: usize = 0;
+            while (index < text.len) {
+                const len = std.unicode.utf8ByteSequenceLength(text[index]) catch break;
+                if (index + len > text.len) break;
+                const codepoint = std.unicode.utf8Decode(text[index..][0..len]) catch break;
+                appendListSearch(self, codepoint);
+                index += len;
+            }
+            applyListSearch(self);
+            return true;
+        },
         else => return false,
     }
 }

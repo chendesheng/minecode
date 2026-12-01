@@ -3172,14 +3172,14 @@ test "Workbench: slash search jumps through the focused Explorer" {
     wb.focusSidebar();
     try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
 
-    var slash = ui.KeyEvent{ .key = .{ .char = '/' } };
+    // The terminal decoder emits printable input as text runs: `/` opens the
+    // input and the typed run filters the list.
+    var slash = ui.KeyEvent{ .key = .{ .text = "/" } };
     try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &slash));
     try std.testing.expect(shell.listSearchActive(wb));
 
-    var g = ui.KeyEvent{ .key = .{ .char = 'g' } };
-    var a = ui.KeyEvent{ .key = .{ .char = 'a' } };
-    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &g));
-    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &a));
+    var ga = ui.KeyEvent{ .key = .{ .text = "ga" } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &ga));
     try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
 
     var enter = ui.KeyEvent{ .key = .enter };
@@ -3189,7 +3189,7 @@ test "Workbench: slash search jumps through the focused Explorer" {
 
     // Escape restores the selection from before the search.
     try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &slash));
-    var d = ui.KeyEvent{ .key = .{ .char = 'd' } };
+    var d = ui.KeyEvent{ .key = .{ .text = "d" } };
     try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &d));
     try std.testing.expectEqualStrings("delta.txt", wb.sidebar.?.selectedNode().?.name);
     var escape = ui.KeyEvent{ .key = .escape };
@@ -3199,9 +3199,8 @@ test "Workbench: slash search jumps through the focused Explorer" {
 
     // The input replaces the side bar title row while it is open.
     try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &slash));
-    var z = ui.KeyEvent{ .key = .{ .char = 'z' } };
-    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &z));
-    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &z));
+    var zz = ui.KeyEvent{ .key = .{ .text = "zz" } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &zz));
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(wb, &out.writer);
