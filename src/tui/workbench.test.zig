@@ -1832,7 +1832,8 @@ test "Workbench: sidebar renders and opens a file" {
     pumpOpenForTests(workbench);
     try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
     try std.testing.expectEqualStrings("side_open.txt", workbench.activeTab().?.input.getName());
-    try std.testing.expectEqual(Focus.editor, workbench.focus);
+    // A single click previews the file without moving focus out of the tree.
+    try std.testing.expectEqual(Focus.sidebar, workbench.focus);
 
     const ctrl_b = ui.KeyEvent{ .key = .{ .char = 'b' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &ctrl_b));
@@ -2551,6 +2552,50 @@ test "Workbench: opens a folder workspace with no initial tabs" {
     pumpOpenForTests(workbench);
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expectEqualStrings("folder_file.txt", workbench.activeTab().?.input.getName());
+}
+
+test "Workbench: Explorer click keeps list focus and j/k navigation" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var file_a = try tmp.dir.createFile(io, "a.txt", .{});
+    try file_a.writeStreamingAll(io, "a");
+    file_a.close(io);
+    var file_b = try tmp.dir.createFile(io, "b.txt", .{});
+    try file_b.writeStreamingAll(io, "b");
+    file_b.close(io);
+
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setWorkspaceFolders(&.{root});
+    try wb.initSidebarFromWorkspace();
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+
+    const body = wb.explorer_container.?.bodyRect("explorer").?;
+    const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = ui.cell.snap(body.y) };
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &click));
+    pumpOpenForTests(wb);
+    try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+    try std.testing.expectEqualStrings("a.txt", wb.activeTab().?.input.getName());
+    // A single click previews the file but keeps the Explorer focused.
+    try std.testing.expectEqual(Focus.sidebar, wb.focus);
+
+    var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &j));
+    try std.testing.expectEqualStrings("b.txt", wb.sidebar.?.selectedNode().?.name);
+    var k = ui.KeyEvent{ .key = .{ .char = 'k' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &k));
+    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
 }
 
 test "Workbench: Ctrl-P opens a file and Alt-P runs a command" {
@@ -4648,6 +4693,38 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try std.testing.expect(workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(workbench.breadcrumbs.picker.?.file.?.selectedPath() != null);
     try std.testing.expect(terminal_workbench.handleBreadcrumbPopupKey(workbench, &escape));
+}
+
+test "Workbench: breadcrumb picker j/k navigate the list" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "src");
+    const path_a = try seedFile(allocator, io, &tmp, "src/a.ts", "a");
+    defer allocator.free(path_a);
+    const path_b = try seedFile(allocator, io, &tmp, "src/b.ts", "b");
+    defer allocator.free(path_b);
+
+    const window = try TestWindow.init(allocator, io, &.{path_a}, 90, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.commands.execute("breadcrumbs.focusAndSelect");
+    try std.testing.expect(wb.breadcrumbs.pickerVisible());
+    const picker = wb.breadcrumbs.picker.?.file.?;
+    const before = try allocator.dupe(u8, picker.selectedPath().?);
+    defer allocator.free(before);
+
+    var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
+    try std.testing.expect(terminal_workbench.handleBreadcrumbPopupKey(wb, &j));
+    const after = try allocator.dupe(u8, picker.selectedPath().?);
+    defer allocator.free(after);
+    try std.testing.expect(!std.mem.eql(u8, before, after));
+
+    var k = ui.KeyEvent{ .key = .{ .char = 'k' } };
+    try std.testing.expect(terminal_workbench.handleBreadcrumbPopupKey(wb, &k));
+    try std.testing.expectEqualStrings(before, picker.selectedPath().?);
 }
 
 test "Workbench: breadcrumb symbols come from a registered outline provider" {

@@ -563,6 +563,22 @@ pub const Picker = struct {
     }
 
     pub fn handleKey(self: *Picker, event: *const ui.KeyEvent) bool {
+        // VSCodeVim's list j/k bindings require IListService focus; the
+        // anchored breadcrumb picker is outside that registry, so translate the
+        // two navigation keys into its tree keys here. The picker has no text
+        // input, so this cannot steal typing.
+        if (!event.mods.ctrl and !event.mods.alt and !event.mods.shift) {
+            switch (event.key) {
+                .char => |codepoint| if (codepoint == 'j' or codepoint == 'k') {
+                    var translated = event.*;
+                    translated.key = if (codepoint == 'j') .down else .up;
+                    if (self.file) |picker| if (picker.isVisible()) return picker.handleKey(&translated);
+                    if (self.outline) |picker| if (picker.isVisible()) return picker.handleKey(&translated);
+                    return false;
+                },
+                else => {},
+            }
+        }
         if (self.file) |picker| if (picker.isVisible()) return picker.handleKey(event);
         if (self.outline) |picker| if (picker.isVisible()) return picker.handleKey(event);
         return false;

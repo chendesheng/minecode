@@ -2137,10 +2137,10 @@ fn handleExplorerBodyMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (explorerPreviewPress(event)) {
         if (sidebar.handleClickPreview(event.x, event.y) catch null) |path| {
             // A single Explorer click opens a preview through the async
-            // text-open job, like Enter. The status hint reports a failed
-            // read when the read completes.
+            // text-open job. Upstream keeps the tree's keyboard focus on a
+            // single click (only an explicit open focuses the editor), so the
+            // side bar stays focused for list navigation.
             self.requestOpenPathWithOptions(path, .{ .pinned = false });
-            self.setFocus(.editor);
         }
     }
     return true;
