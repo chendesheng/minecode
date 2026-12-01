@@ -1,10 +1,8 @@
 // Reusable modal message dialog for terminal hosts.
 //
-// A host supplies a message, a detail line and button labels. The dialog owns
-// focus, layout, DOM construction and hit testing; it builds its nodes in the
-// window overlay document (renderDom), which the host paints after the
-// underlying content. The terminal lacks alpha, so four backdrop boxes with
-// the `dim_backdrop` paint declaration dim the cells outside the dialog. The interaction rules
+// A host supplies a message, a detail line and button labels. The
+// dialog owns focus, layout, painting and hit testing; it is composited into
+// the host's `CellGrid` after the underlying content. The interaction rules
 // follow the modal save-confirmation pattern used by VS Code's browser dialog:
 //
 // - the primary (first) button is focused when the dialog opens;
@@ -126,13 +124,6 @@ pub const Dialog = struct {
     button_rects: []ButtonRect,
     theme: Theme = .{},
     severity: Severity = .warning,
-    doc: ?*dom.Document = null,
-    root: ?*dom.Node = null,
-    dirty: bool = true,
-    visible: bool = false,
-    built_cols: usize = 0,
-    built_rows: usize = 0,
-    built_cell_borders: bool = false,
 
     fn backgroundPaint(self: *const Dialog) PaintStyle {
         return .{ .fg = cell.packColor(self.theme.text), .bg = cell.packColor(self.theme.background) };
@@ -191,11 +182,6 @@ pub const Dialog = struct {
     }
 
     pub fn deinit(self: *Dialog) void {
-        if (self.root) |root| {
-            if (self.doc) |doc| doc.destroy(root);
-        }
-        self.root = null;
-        self.doc = null;
         for (self.buttons[0..self.button_count]) |label| self.allocator.free(label);
         self.allocator.free(self.buttons);
         self.allocator.free(self.button_rects);
@@ -226,13 +212,11 @@ pub const Dialog = struct {
     pub fn focusNext(self: *Dialog) void {
         if (self.button_count == 0) return;
         self.focused = (self.focused + 1) % self.button_count;
-        self.dirty = true;
     }
 
     pub fn focusPrevious(self: *Dialog) void {
         if (self.button_count == 0) return;
         self.focused = if (self.focused == 0) self.button_count - 1 else self.focused - 1;
-        self.dirty = true;
     }
 
     /// Portable dialog keyboard handling. The host consumes every key while
@@ -277,19 +261,16 @@ pub const Dialog = struct {
         switch (event.kind) {
             .move => {
                 self.hovered = self.buttonAt(event.x, event.y);
-                self.dirty = true;
                 return null;
             },
             .down => {
                 self.pressed = if (event.button == .left) self.buttonAt(event.x, event.y) else null;
                 if (self.pressed) |index| self.focused = index;
-                self.dirty = true;
                 return null;
             },
             .up => {
                 const pressed = self.pressed;
                 self.pressed = null;
-                self.dirty = true;
                 if (event.button != .left) return null;
                 const index = pressed orelse return null;
                 if (self.buttonAt(event.x, event.y) != index) return null;
@@ -300,6 +281,38 @@ pub const Dialog = struct {
                 return self.buttonAt(event.x, event.y);
             },
             .wheel => return null,
+        }
+    }
+
+    /// Lays out and paints the dialog. The previous frame is cleared by the
+    /// host, so the modal dim outside the rectangle is recomputed each frame.
+    pub fn render(self: *Dialog, grid: *CellGrid) void {
+        self.renderWithBorderCapabilities(grid, .{});
+    }
+
+    pub fn renderWithBorderCapabilities(self: *Dialog, grid: *CellGrid, caps: cell_border.Capabilities) void {
+        const frame_cells = if (caps.has(.round)) @as(usize, 0) else border_width;
+        const layout = self.computeLayout(grid.cols, grid.rows, frame_cells);
+        self.layout = layout;
+        @memset(self.button_rects, .{});
+        if (layout.width == 0 or layout.height == 0) return;
+
+        self.dimBackdrop(grid, layout);
+        const rect: style.Rect = .{
+            .x = @floatFromInt(layout.x),
+            .y = @floatFromInt(layout.y),
+            .w = @floatFromInt(layout.width),
+            .h = @floatFromInt(layout.height),
+        };
+        const frame = if (frame_cells == 0) cell.RoundedCellFrame.capture(grid, rect) else null;
+        grid.clearBordersRect(rect.x, rect.y, rect.w, rect.h);
+        grid.fillRect(rect.x, rect.y, rect.w, rect.h, self.backgroundPaint());
+
+        self.renderContent(grid, layout);
+        if (frame) |native| {
+            native.paint(grid, caps, .{ .rgb = self.theme.border });
+        } else {
+            grid.paintRoundedFrame(rect, .{ .fg = cell.packColor(self.theme.border), .bg = cell.packColor(self.theme.background) });
         }
     }
 
@@ -337,308 +350,68 @@ pub const Dialog = struct {
         };
     }
 
-    /// Builds the modal as overlay DOM nodes. The host calls this each frame
-    /// while the dialog is open; only a state or viewport change rebuilds the
-    /// small subtree. `cell_borders` selects the native rounded border
-    /// protocol instead of glyph corners.
-    pub fn renderDom(self: *Dialog, doc: *dom.Document, cell_borders: bool) !void {
-        const frame_cells: usize = if (cell_borders) 0 else border_width;
-        const layout = self.computeLayout(doc.cols, doc.rows, frame_cells);
-        self.layout = layout;
-        @memset(self.button_rects, .{});
-        if (layout.width == 0 or layout.height == 0) {
-            if (self.root) |root| {
-                if (self.visible) {
-                    root.setStyle(.{ .display = .none });
-                    self.visible = false;
-                }
-            }
-            return;
-        }
-        if (self.doc != doc) {
-            if (self.root) |root| {
-                if (self.doc) |old| old.destroy(root);
-            }
-            self.root = null;
-            self.doc = doc;
-            self.dirty = true;
-        }
-        if (self.root == null) {
-            const root = try doc.createElement(.div);
-            root.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .percent = 100 },
-                .height = .{ .percent = 100 },
-            });
-            const parent = doc.root orelse blk: {
-                const document_root = try doc.createElement(.div);
-                document_root.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = 0 },
-                    .width = .{ .percent = 100 },
-                    .height = .{ .percent = 100 },
-                });
-                doc.setRoot(document_root);
-                break :blk document_root;
-            };
-            _ = try parent.appendChild(root);
-            self.root = root;
-            self.dirty = true;
-        }
-        if (doc.cols != self.built_cols or doc.rows != self.built_rows or
-            cell_borders != self.built_cell_borders)
-        {
-            self.dirty = true;
-        }
-        const root = self.root.?;
-        if (self.dirty) {
-            doc.destroyChildren(root);
-            try self.buildContent(doc, root, layout, cell_borders);
-            self.dirty = false;
-            self.built_cols = doc.cols;
-            self.built_rows = doc.rows;
-            self.built_cell_borders = cell_borders;
-        }
-        if (!self.visible) {
-            root.setStyle(.{ .display = .block });
-            self.visible = true;
-        }
-    }
-
-    const ContentLayout = struct {
-        icon_row: ?usize = null,
-        message_row: usize = 0,
-        message_visible: usize = 0,
-        detail_row: ?usize = null,
-        detail_visible: usize = 0,
-        button_row: usize = 0,
-    };
-
-    fn computeContent(self: *const Dialog, layout: Layout) ContentLayout {
-        _ = self;
+    fn renderContent(self: *Dialog, grid: *CellGrid, layout: Layout) void {
+        const inner_x = layout.x + layout.frame_cells + horizontal_padding;
         const content_bottom = layout.y + layout.height -| layout.frame_cells;
         var row = layout.y + layout.frame_cells + vertical_padding;
-        var content = ContentLayout{};
+
         if (!layout.compact) {
             if (row < content_bottom) {
-                content.icon_row = row;
+                grid.putCodepoint(inner_x, row, switch (self.severity) {
+                    .warning => warning_glyph,
+                    .info => 0x2139,
+                    .err => 0x2716,
+                }, 1, self.warningPaint());
                 row += 1;
             }
         }
+
         const text_bottom = if (layout.compact) content_bottom -| 1 else content_bottom;
-        content.message_row = row;
-        content.message_visible = @min(layout.message_rows, text_bottom -| row);
-        row += content.message_visible;
-        if (content.message_visible < layout.message_rows) {
-            content.button_row = text_bottom;
-            return content;
+        const message_start = row;
+        const message_drawn = drawWrapped(
+            grid,
+            inner_x,
+            row,
+            layout.content_width,
+            text_bottom -| row,
+            self.message,
+            self.messagePaint(),
+        );
+        row = message_start + message_drawn;
+        if (message_drawn < layout.message_rows) {
+            if (layout.compact) self.renderButtons(grid, layout, text_bottom, content_bottom);
+            return;
         }
+
         if (layout.detail_rows > 0) {
             if (!layout.compact and row < content_bottom) row += 1;
-            content.detail_row = row;
-            content.detail_visible = @min(layout.detail_rows, text_bottom -| row);
-            row += content.detail_visible;
-            if (content.detail_visible < layout.detail_rows) {
-                content.button_row = text_bottom;
-                return content;
+            const detail_start = row;
+            const detail_drawn = drawWrapped(
+                grid,
+                inner_x,
+                row,
+                layout.content_width,
+                text_bottom -| row,
+                self.detail,
+                self.detailPaint(),
+            );
+            row = detail_start + detail_drawn;
+            if (detail_drawn < layout.detail_rows) {
+                if (layout.compact) self.renderButtons(grid, layout, text_bottom, content_bottom);
+                return;
             }
         }
+
         if (!layout.compact and row < content_bottom) row += 1;
-        content.button_row = row;
-        return content;
+        self.renderButtons(grid, layout, row, content_bottom);
     }
 
-    fn buildContent(
-        self: *Dialog,
-        doc: *dom.Document,
-        root: *dom.Node,
-        layout: Layout,
-        cell_borders: bool,
-    ) !void {
-        const content = self.computeContent(layout);
-        self.layoutButtons(layout, content.button_row);
-
-        try self.buildBackdrops(doc, root, layout);
-
-        const frame = try doc.createElement(.div);
-        frame.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = @floatFromInt(layout.x) },
-            .top = .{ .cells = @floatFromInt(layout.y) },
-            .width = .{ .cells = @floatFromInt(layout.width) },
-            .height = .{ .cells = @floatFromInt(layout.height) },
-            .background = self.theme.background,
-            .overflow = .hidden,
-        });
-        if (cell_borders) {
-            frame.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(layout.x) },
-                .top = .{ .cells = @floatFromInt(layout.y) },
-                .width = .{ .cells = @floatFromInt(layout.width) },
-                .height = .{ .cells = @floatFromInt(layout.height) },
-                .background = self.theme.background,
-                .overflow = .hidden,
-                .border = .all(1),
-                .border_style = .rounded,
-                .border_color = self.theme.border,
-            });
-        }
-        _ = try root.appendChild(frame);
-
-        if (!cell_borders) try buildGlyphFrame(doc, frame, layout.width, layout.height, self.theme.border);
-        if (content.icon_row) |icon_row| {
-            const glyph = switch (self.severity) {
-                .warning => "⚠",
-                .info => "ℹ",
-                .err => "✖",
-            };
-            _ = try dialogTextSpan(doc, frame, self.innerX(layout), icon_row - layout.y, glyph, .{
-                .color = self.warningColor(),
-                .bold = true,
-            });
-        }
-
-        const inner_x = self.innerX(layout);
-        var message_row = content.message_row;
-        var start: usize = 0;
-        var line_index: usize = 0;
-        while (start < self.message.len and line_index < content.message_visible) : (line_index += 1) {
-            const line = wrapLine(self.message, start, layout.content_width);
-            if (line.next <= start) break;
-            if (line.text.len > 0) {
-                _ = try dialogTextSpan(doc, frame, inner_x, message_row - layout.y, line.text, .{
-                    .color = self.theme.text,
-                    .bold = true,
-                });
-            }
-            message_row += 1;
-            start = line.next;
-        }
-
-        if (content.detail_row) |detail_row| {
-            var row = detail_row;
-            start = 0;
-            line_index = 0;
-            while (start < self.detail.len and line_index < content.detail_visible) : (line_index += 1) {
-                const line = wrapLine(self.detail, start, layout.content_width);
-                if (line.next <= start) break;
-                if (line.text.len > 0) {
-                    _ = try dialogTextSpan(doc, frame, inner_x, row - layout.y, line.text, .{
-                        .color = self.theme.detail,
-                    });
-                }
-                row += 1;
-                start = line.next;
-            }
-        }
-
-        for (self.button_rects[0..self.button_count], 0..) |rect, index| {
-            if (rect.width == 0 or rect.height == 0) continue;
-            try self.buildButton(doc, frame, layout, rect, index);
-        }
-    }
-
-    fn buildBackdrops(self: *Dialog, doc: *dom.Document, root: *dom.Node, layout: Layout) !void {
-        _ = self;
-        const rows = doc.rows;
-        const cols = doc.cols;
-        const shade: style.Style = .{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(cols) },
-            .height = .{ .cells = @floatFromInt(rows) },
-            .dim_backdrop = true,
-        };
-        const regions = [_]struct { x: usize, y: usize, w: usize, h: usize }{
-            .{ .x = 0, .y = 0, .w = cols, .h = layout.y },
-            .{ .x = 0, .y = layout.y + layout.height, .w = cols, .h = rows -| (layout.y + layout.height) },
-            .{ .x = 0, .y = layout.y, .w = layout.x, .h = layout.height },
-            .{ .x = layout.x + layout.width, .y = layout.y, .w = cols -| (layout.x + layout.width), .h = layout.height },
-        };
-        for (regions) |region| {
-            if (region.w == 0 or region.h == 0) continue;
-            var region_style = shade;
-            region_style.left = .{ .cells = @floatFromInt(region.x) };
-            region_style.top = .{ .cells = @floatFromInt(region.y) };
-            region_style.width = .{ .cells = @floatFromInt(region.w) };
-            region_style.height = .{ .cells = @floatFromInt(region.h) };
-            const node = try doc.createElement(.div);
-            node.setStyle(region_style);
-            _ = try root.appendChild(node);
-        }
-    }
-
-    fn buildButton(self: *Dialog, doc: *dom.Document, frame: *dom.Node, layout: Layout, rect: ButtonRect, index: usize) !void {
-        const primary = index == 0;
-        const focused = index == self.focused;
-        const hovered = self.hovered != null and self.hovered.? == index;
-        var background = if (primary) self.theme.primary_background else self.theme.secondary_background;
-        if (hovered or focused) {
-            background = if (primary) self.theme.primary_focused_background else self.theme.secondary_focused_background;
-        }
-        const button = try doc.createElement(.div);
-        button.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = @floatFromInt(rect.x -| layout.x) },
-            .top = .{ .cells = @floatFromInt(rect.y -| layout.y) },
-            .width = .{ .cells = @floatFromInt(rect.width) },
-            .height = .{ .cells = @floatFromInt(rect.height) },
-            .background = background,
-            .overflow = .hidden,
-        });
-        _ = try frame.appendChild(button);
-
-        const available = rect.width -| 2;
-        if (available == 0) return;
-        var visible: []const u8 = self.buttons[index];
-        var truncated = false;
-        if (textWidth(visible) > available) {
-            if (available <= 1) {
-                visible = visible[0..0];
-            } else {
-                visible = truncateLabel(visible, available - 1);
-            }
-            truncated = true;
-        }
-        const label_width = textWidth(visible) + if (truncated) @as(usize, 1) else 0;
-        const start = (rect.width -| label_width) / 2;
-        _ = try dialogTextSpan(doc, button, start, 0, visible, .{
-            .color = if (primary) self.theme.primary_foreground else self.theme.secondary_foreground,
-            .bold = focused,
-        });
-        if (truncated) {
-            _ = try dialogTextSpan(doc, button, start + textWidth(visible), 0, "…", .{
-                .color = if (primary) self.theme.primary_foreground else self.theme.secondary_foreground,
-                .bold = focused,
-            });
-        }
-    }
-
-    fn innerX(self: *const Dialog, layout: Layout) usize {
-        _ = self;
-        return layout.frame_cells + horizontal_padding;
-    }
-
-    fn warningColor(self: *const Dialog) style.Color {
-        return switch (self.severity) {
-            .warning => self.theme.warning,
-            .info => self.theme.information,
-            .err => self.theme.err,
-        };
-    }
-
-    /// Computes the button rectangles without painting, matching the vertical
-    /// or compact one-row shape. `buttonAt`/`pointerAt` stay valid after
-    /// `renderDom`.
-    fn layoutButtons(self: *Dialog, layout: Layout, row: usize) void {
-        const content_bottom = layout.y + layout.height -| layout.frame_cells;
+    fn renderButtons(self: *Dialog, grid: *CellGrid, layout: Layout, row: usize, content_bottom: usize) void {
         if (row >= content_bottom) return;
+
         if (layout.compact) {
+            // A narrow terminal cannot show arbitrarily many buttons at
+            // once. Keep keyboard focus visible in a window of buttons.
             const count = @min(self.button_count, @max(1, (layout.content_width + 1) / 4));
             const start = @min((self.focused / count) * count, self.button_count - count);
             const labels = self.buttons[start..][0..count];
@@ -655,21 +428,72 @@ pub const Dialog = struct {
                 else
                     usable / count + @as(usize, @intFromBool(index - start < usable % count));
                 if (width == 0) continue;
-                self.button_rects[index] = .{ .x = col, .y = row, .width = width, .height = 1 };
+                const rect = ButtonRect{ .x = col, .y = row, .width = width, .height = 1 };
+                self.button_rects[index] = rect;
+                self.paintButton(grid, rect, index);
                 col += width + 1;
             }
             return;
         }
+
         const inner_x = layout.x + layout.frame_cells + horizontal_padding;
         for (0..self.button_count) |index| {
             const y = row + index;
             if (y >= content_bottom) break;
-            self.button_rects[index] = .{
+            const rect = ButtonRect{
                 .x = inner_x,
                 .y = y,
                 .width = layout.content_width,
                 .height = 1,
             };
+            self.button_rects[index] = rect;
+            self.paintButton(grid, rect, index);
+        }
+    }
+
+    fn paintButton(self: *const Dialog, grid: *CellGrid, rect: ButtonRect, index: usize) void {
+        const primary = index == 0;
+        const focused = index == self.focused;
+        const hovered = self.hovered != null and self.hovered.? == index;
+
+        var background = if (primary) self.theme.primary_background else self.theme.secondary_background;
+        if (hovered or focused) {
+            background = if (primary) self.theme.primary_focused_background else self.theme.secondary_focused_background;
+        }
+        const paint = PaintStyle{
+            .fg = cell.packColor(if (primary) self.theme.primary_foreground else self.theme.secondary_foreground),
+            .bg = cell.packColor(background),
+            .attrs = if (focused) cell.Attr.bold else 0,
+        };
+
+        grid.fillRect(
+            @floatFromInt(rect.x),
+            @floatFromInt(rect.y),
+            @floatFromInt(rect.width),
+            1,
+            paint,
+        );
+        drawButtonLabel(grid, rect, self.buttons[index], paint);
+    }
+
+    fn dimBackdrop(self: *const Dialog, grid: *CellGrid, layout: Layout) void {
+        _ = self;
+        var row: usize = 0;
+        while (row < grid.rows) : (row += 1) {
+            if (row >= layout.y and row < layout.y + layout.height) {
+                if (layout.x > 0) {
+                    const start = row * grid.cols;
+                    for (grid.attrs[start .. start + layout.x]) |*attr| attr.* |= cell.Attr.dim;
+                }
+                const after = layout.x + layout.width;
+                if (after < grid.cols) {
+                    const start = row * grid.cols + after;
+                    for (grid.attrs[start .. (row + 1) * grid.cols]) |*attr| attr.* |= cell.Attr.dim;
+                }
+                continue;
+            }
+            const start = row * grid.cols;
+            for (grid.attrs[start .. (row + 1) * grid.cols]) |*attr| attr.* |= cell.Attr.dim;
         }
     }
 
@@ -691,6 +515,50 @@ fn dialogWidth(cols: usize) usize {
 
 fn contentWidth(width: usize, frame_cells: usize) usize {
     return @max(width -| (2 * frame_cells) -| (2 * horizontal_padding), 1);
+}
+
+fn drawButtonLabel(grid: *CellGrid, rect: ButtonRect, label: []const u8, paint: PaintStyle) void {
+    const available = rect.width -| 2;
+    if (available == 0) return;
+
+    var visible = label;
+    var truncated = false;
+    if (textWidth(label) > available) {
+        if (available <= 1) {
+            visible = label[0..0];
+        } else {
+            visible = truncateLabel(label, available - 1);
+        }
+        truncated = true;
+    }
+
+    const label_width = textWidth(visible) + if (truncated) @as(usize, 1) else 0;
+    const start = rect.x + (rect.width -| label_width) / 2;
+    drawText(grid, start, rect.y, available, visible, paint);
+    if (truncated) {
+        grid.putCodepoint(start + textWidth(visible), rect.y, ellipsis, 1, paint);
+    }
+}
+
+fn drawWrapped(
+    grid: *CellGrid,
+    x: usize,
+    y: usize,
+    width: usize,
+    max_rows: usize,
+    text: []const u8,
+    paint: PaintStyle,
+) usize {
+    var rows: usize = 0;
+    var start: usize = 0;
+    while (start < text.len and rows < max_rows) {
+        const line = wrapLine(text, start, width);
+        if (line.next <= start) break;
+        drawText(grid, x, y + rows, width, line.text, paint);
+        rows += 1;
+        start = line.next;
+    }
+    return rows;
 }
 
 fn countWrappedLines(text: []const u8, width: usize) usize {
@@ -825,59 +693,23 @@ fn truncateLabel(label: []const u8, max_cells: usize) []const u8 {
     return label[0..offset];
 }
 
-const SpanText = struct {
-    color: style.Color,
-    bold: bool = false,
-};
-
-fn dialogTextSpan(
-    doc: *dom.Document,
-    parent: *dom.Node,
-    left: usize,
-    top: usize,
-    value: []const u8,
-    paint: SpanText,
-) !*dom.Node {
-    const span = try doc.createElement(.span);
-    span.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = @floatFromInt(top) },
-        .height = .{ .cells = 1 },
-        .white_space = .nowrap,
-        .overflow = .hidden,
-    });
-    const text = try doc.createText(value);
-    text.setStyle(.{
-        .color = paint.color,
-        .bold = paint.bold,
-    });
-    _ = try span.appendChild(text);
-    _ = try parent.appendChild(span);
-    return span;
-}
-
-fn buildGlyphFrame(doc: *dom.Document, frame: *dom.Node, width: usize, height: usize, color: style.Color) !void {
-    if (width < 2 or height < 2) return;
-    const allocator = doc.arena.allocator();
-    var top: std.ArrayList(u8) = .empty;
-    defer top.deinit(allocator);
-    try top.appendSlice(allocator, "╭");
-    var index: usize = 0;
-    while (index < width - 2) : (index += 1) try top.appendSlice(allocator, "─");
-    try top.appendSlice(allocator, "╮");
-    var bottom: std.ArrayList(u8) = .empty;
-    defer bottom.deinit(allocator);
-    try bottom.appendSlice(allocator, "╰");
-    index = 0;
-    while (index < width - 2) : (index += 1) try bottom.appendSlice(allocator, "─");
-    try bottom.appendSlice(allocator, "╯");
-    _ = try dialogTextSpan(doc, frame, 0, 0, top.items, .{ .color = color });
-    _ = try dialogTextSpan(doc, frame, 0, height - 1, bottom.items, .{ .color = color });
-    if (height > 2) {
-        for (1..height - 1) |row| {
-            _ = try dialogTextSpan(doc, frame, 0, row, "│", .{ .color = color });
-            _ = try dialogTextSpan(doc, frame, width - 1, row, "│", .{ .color = color });
-        }
+fn drawText(
+    grid: *CellGrid,
+    x: usize,
+    y: usize,
+    cell_width: usize,
+    text: []const u8,
+    paint: PaintStyle,
+) void {
+    var col = x;
+    var offset: usize = 0;
+    while (offset < text.len and col < x + cell_width) {
+        const decoded = dom.decodeAt(text, offset);
+        if (decoded.len == 0) break;
+        const char_width = dom.defaultMeasureWidth(decoded.cp);
+        if (col + char_width > x + cell_width) break;
+        grid.putCodepoint(col, y, decoded.cp, char_width, paint);
+        col += char_width;
+        offset += decoded.len;
     }
 }

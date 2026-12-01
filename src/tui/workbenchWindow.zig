@@ -352,7 +352,6 @@ pub const TerminalWorkbench = struct {
     /// Dedicated document painted after the UI surface and cell content.
     /// Popups live here so their nodes are above terminal/image/border cells.
     overlay_surface: ui.Surface,
-    overlay: ui.OverlayStack,
 
     editor_drop_target: editor_drop_target.EditorDropTarget,
     sidebar: ?*Sidebar = null,
@@ -569,7 +568,6 @@ pub const TerminalWorkbench = struct {
         });
         errdefer self.overlay_surface.deinit();
         const overlay_root = try self.overlay_surface.document().createElement(.div);
-        self.overlay = ui.OverlayStack.init(allocator, self.overlay_surface.document(), overlay_root);
         overlay_root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -2116,7 +2114,6 @@ pub const TerminalWorkbench = struct {
         self.resource_file_service.deinit();
         self.window_events.deinitWindowEvents();
         if (self.layout.main_container) |main| main.document.destroy(main);
-        self.overlay.deinit();
         self.overlay_surface.deinit();
         self.terminal_tabbed_view.deinit(self.allocator);
         if (self.terminal_service) |service| {
@@ -5055,16 +5052,11 @@ pub const TerminalWorkbench = struct {
         self.pointer_shapes = enabled;
     }
 
-    /// The window-level overlay document. Popups are appended to this
-    /// document's root by `ui.OverlayStack` so they paint above the UI surface
-    /// and above terminal/image/border cells.
+    /// The window-level overlay document. DOM popups (breadcrumb picker, drag
+    /// ghost, drop preview and quick pick) build absolutely positioned nodes
+    /// under this document's root; document order is paint order.
     pub fn overlayDocument(self: *TerminalWorkbench) *ui.Document {
         return self.overlay_surface.document();
-    }
-
-    /// The popup stack, modal flag and focus-restore target.
-    pub fn overlayLayer(self: *TerminalWorkbench) *ui.OverlayStack {
-        return &self.overlay;
     }
 
     /// The shape the next frame requests; the renderer diffs it against the

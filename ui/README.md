@@ -98,17 +98,15 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   vertical scrolling keep their own view-model state.
 - A reusable modal `Dialog` for confirmations: a warning icon, wrapped message
   and detail, up to three focusable buttons, keyboard wrapping and mouse
-  press/release activation. It builds its frame, wrapped text and buttons as
-  DOM nodes in a host overlay document; four `dim_backdrop` boxes dim the
-  cells behind it because terminal cells have no alpha.
+  press/release activation. It composites into a host `CellGrid` and dims the
+  cells behind it. Browsers use a native dialog surface, so this is not a DOM
+  widget.
 - A host-composited native `ContextMenu`: the VS Code native context-menu item
   model (`label`, `type`, `accelerator`, `enabled`, `visible`, `checked`,
   `click`, `submenu`), rounded bordered popup levels, check/radio marks,
   separators, accelerators, submenus, keyboard navigation and mouse
-  press/release handling. The popup rows are DOM nodes (`renderDom`); the host
-  routes input to it while open.
-- `OverlayStack`, the window-level popup stack: modal flag, focus-scope node
-  and restore-focus target for the dedicated overlay surface.
+  press/release handling. It is not a DOM node: the host renders it over its
+  frame and routes input to it while open.
 - `RowHost`, the retained virtualized DOM row host used by the shared list/tree
   contract: pooled visible rows, template disposal and a sticky-row overlay.
 - A double-buffered `CellGrid` renderer that emits only the ANSI frame diff.

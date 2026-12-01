@@ -465,14 +465,10 @@ fn paintOverlaysAndStatus(self: *Workbench) !void {
         popup.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
             std.log.scoped(.workbench).err("breadcrumb picker render failed: {s}", .{@errorName(err)});
     }
-    if (self.context_menu_service.current) |menu| {
-        menu.popup.?.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
-            std.log.scoped(.workbench).err("context menu render failed: {s}", .{@errorName(err)});
-    }
-    if (self.dialog_handler.current) |dialog| {
-        dialog.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
-            std.log.scoped(.workbench).err("dialog render failed: {s}", .{@errorName(err)});
-    }
+    // Upstream context menus and confirm dialogs are native OS surfaces, not
+    // DOM; the terminal keeps them as host-composited cell widgets.
+    if (self.context_menu_service.current) |menu| menu.popup.?.renderWithBorderCapabilities(&self.frame.next, self.part.cell_border_capabilities);
+    if (self.dialog_handler.current) |dialog| dialog.renderWithBorderCapabilities(&self.frame.next, self.part.cell_border_capabilities);
     self.editor_drop_target.renderDom(
         self.part.cell_borders,
         editor_drop_target_mod.animationsEnabled(if (self.configuration) |config| config.interface() else null),

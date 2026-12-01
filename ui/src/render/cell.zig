@@ -763,20 +763,6 @@ pub const CellGrid = struct {
     /// colors. Overlays such as a quick pick must call this where they paint,
     /// because the normal text/background primitives preserve a parent's
     /// border attribute (the terminal draws a pen-set border under/over text).
-    /// Adds the dim attribute to every cell in a rectangle. Used by terminal
-    /// modal backdrops, which have no alpha to composite.
-    pub fn dimRect(self: *CellGrid, x: f64, y: f64, w: f64, h: f64) void {
-        if (w <= 0 or h <= 0) return;
-        const left = @min(self.cols, snap(x));
-        const top = @min(self.rows, snap(y));
-        const right = @min(self.cols, snap(x + w));
-        const bottom = @min(self.rows, snap(y + h));
-        var row = top;
-        while (row < bottom) : (row += 1) {
-            for (self.attrs[row * self.cols + left .. row * self.cols + right]) |*attr| attr.* |= Attr.dim;
-        }
-    }
-
     pub fn clearBordersRect(self: *CellGrid, x: f64, y: f64, w: f64, h: f64) void {
         if (w <= 0 or h <= 0) return;
         const left = @min(self.cols, snap(x));

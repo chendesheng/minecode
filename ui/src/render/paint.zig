@@ -122,10 +122,6 @@ fn paintBox(
             if (visible) {
                 const paints_background = style.background != null or (style.reverse orelse false) or
                     (hover != null and (hover.?.background != null or (hover.?.reverse orelse false)));
-                if (style.dim_backdrop) {
-                    const shade = Rect.intersect(rect, clip);
-                    grid.dimRect(shade.x, shade.y, shade.w, shade.h);
-                }
                 const border = style_mod.borderWidthsPtr(style);
                 const border_color = if (hover) |value|
                     value.border_color orelse style.border_color

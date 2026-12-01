@@ -15223,16 +15223,14 @@ test "overlay surface paints popups above the UI surface and cell content" {
         .height = .{ .cells = 1 },
     });
     _ = try popup.appendChild(try doc.createText("OVERLAY"));
-    try wb.overlayLayer().open(popup, false);
+    _ = try doc.root.?.appendChild(popup);
 
     try renderFrame(wb, &out.writer);
     const painted = try wb.frame.prev.rowText(allocator, 0);
     defer allocator.free(painted);
     try std.testing.expect(std.mem.indexOf(u8, painted, "OVERLAY") != null);
 
-    // Closing the last popup restores the pre-popup frame.
-    const closed = wb.overlayLayer().close().?;
-    try std.testing.expect(closed == popup);
+    // Removing the node restores the pre-popup frame.
     doc.destroy(popup);
     try renderFrame(wb, &out.writer);
     const after = try wb.frame.prev.rowText(allocator, 0);

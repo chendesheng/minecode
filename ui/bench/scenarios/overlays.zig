@@ -17,7 +17,6 @@ const State = struct {
     allocator: std.mem.Allocator,
     base: ui.CellGrid,
     grid: ui.CellGrid,
-    surface: ui.Surface,
     menu: *ui.ContextMenu,
     dialog: *ui.Dialog,
 
@@ -61,7 +60,6 @@ const State = struct {
             .allocator = allocator,
             .base = base,
             .grid = grid,
-            .surface = try ui.Surface.init(allocator, .{ .cols = 100, .rows = 40 }),
             .menu = menu,
             .dialog = dialog,
         };
@@ -70,7 +68,6 @@ const State = struct {
     fn deinit(self: *State) void {
         self.dialog.deinit();
         self.menu.deinit();
-        self.surface.deinit();
         self.grid.deinit();
         self.base.deinit();
     }
@@ -93,9 +90,7 @@ fn contextMenuStep(state: *State, index: usize) !void {
     if (index % 4 == 2) _ = state.menu.handleKey(&left);
     const hover = ui.MouseEvent{ .kind = .move, .x = 18, .y = 6 + (index % 15) };
     _ = state.menu.handleMouse(&hover);
-    try state.menu.renderDom(state.surface.document(), true);
-    state.surface.border_capabilities = caps;
-    try state.surface.paintInto(&state.grid);
+    state.menu.renderWithBorderCapabilities(&state.grid, caps);
 }
 
 fn dialogStep(state: *State, index: usize) !void {
@@ -108,9 +103,7 @@ fn dialogStep(state: *State, index: usize) !void {
     };
     try state.grid.blit(&state.base, 0, 0, 100, 40);
     if (index % 2 == 0) state.dialog.focusNext() else state.dialog.focusPrevious();
-    try state.dialog.renderDom(state.surface.document(), true);
-    state.surface.border_capabilities = caps;
-    try state.surface.paintInto(&state.grid);
+    state.dialog.renderWithBorderCapabilities(&state.grid, caps);
 }
 
 pub const scenario = harness.Scenario{
