@@ -7,6 +7,13 @@ zig-pkg/
 .zig-global-cache/
 .zig-cache-global/
 
+# Zig global-cache buckets, if ZIG_GLOBAL_CACHE_DIR ever points at the repo
+# root (b/, h/, o/, z/ were committed by accident in 8d8359fb).
+/b/
+/h/
+/o/
+/z/
+
 .zhome/
 .cache-ext/
 host/node_modules/
