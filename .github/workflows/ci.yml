@@ -156,32 +156,68 @@ jobs:
       - name: Test extension-host and language-server interoperability
         timeout-minutes: 20
         shell: pwsh
-        run: zig build test-e2e -De2e-progress=true --summary all
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          Remove-Item e2e.out, e2e.err -ErrorAction SilentlyContinue
+          & zig build test-e2e -De2e-progress=true --summary all > e2e.out 2> e2e.err
+          $code = $LASTEXITCODE
+          if (Test-Path e2e.out) { Get-Content e2e.out | Write-Output }
+          if (Test-Path e2e.err) { Get-Content e2e.err | Write-Output }
+          if ($code -ne 0) {
+            $annotated = 0
+            foreach ($file in @('e2e.out', 'e2e.err')) {
+              if (-not (Test-Path $file)) { continue }
+              foreach ($line in Get-Content $file) {
+                if ($annotated -ge 10) { break }
+                if ($line -match '\.\.\.FAIL|panic:|Segmentation|terminated with signal|error:') {
+                  $msg = $line -replace "`r", '' -replace '%', '%25'
+                  if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+                  Write-Output ("::error::" + $msg)
+                  $annotated++
+                }
+              }
+            }
+            exit $code
+          }
       - name: Test
         if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          $out = & zig build test --summary all 2>&1
+          Remove-Item test.out, test.err -ErrorAction SilentlyContinue
+          & zig build test --summary all > test.out 2> test.err
           $code = $LASTEXITCODE
-          $out | Write-Output
+          if (Test-Path test.out) { Get-Content test.out | Write-Output }
+          if (Test-Path test.err) { Get-Content test.err | Write-Output }
           if ($code -ne 0) {
             "### Test failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $out | Select-Object -Last 300 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            # Publish the failing lines and the following stderr so a crash's
-            # stack trace reaches the check-run annotations (the step log
-            # itself is not downloadable without repository admin rights).
-            $lines = @($out | ForEach-Object { [string]$_ })
+            if (Test-Path test.out) { Get-Content test.out | Select-Object -Last 300 | Add-Content -Path $env:GITHUB_STEP_SUMMARY }
+            if (Test-Path test.err) { Get-Content test.err | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY }
+            # Publish the failing lines and the crash stderr so the check-run
+            # annotations carry the stack trace (the step log itself is not
+            # downloadable without repository admin rights).
             $annotated = 0
-            for ($i = 0; $i -lt $lines.Count -and $annotated -lt 10; $i++) {
-              if ($lines[$i] -match '\.\.\.FAIL|terminated with signal|Segmentation fault|panic:|zig test error') {
-                for ($j = 0; $j -le 7 -and ($i + $j) -lt $lines.Count -and $annotated -lt 10; $j++) {
-                  $msg = $lines[$i + $j] -replace "`r", '' -replace '%', '%25' -replace "`n", ' '
+            $errLines = @()
+            if (Test-Path test.err) { $errLines = @(Get-Content test.err | ForEach-Object { [string]$_ }) }
+            for ($i = 0; $i -lt $errLines.Count -and $annotated -lt 10; $i++) {
+              if ($errLines[$i] -match 'terminated with signal|Segmentation fault|panic:|reached unreachable') {
+                for ($j = 0; $j -le 9 -and ($i + $j) -lt $errLines.Count -and $annotated -lt 10; $j++) {
+                  $msg = $errLines[$i + $j] -replace "`r", '' -replace '%', '%25' -replace "`n", ' '
                   if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
                   Write-Output ("::error::" + $msg)
                   $annotated++
                 }
-                $i += 7
+                $i += 9
+              }
+            }
+            $outLines = @()
+            if (Test-Path test.out) { $outLines = @(Get-Content test.out | ForEach-Object { [string]$_ }) }
+            for ($i = 0; $i -lt $outLines.Count -and $annotated -lt 10; $i++) {
+              if ($outLines[$i] -match '\.\.\.FAIL') {
+                $msg = $outLines[$i] -replace "`r", '' -replace '%', '%25'
+                if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+                Write-Output ("::error::" + $msg)
+                $annotated++
               }
             }
             exit $code
