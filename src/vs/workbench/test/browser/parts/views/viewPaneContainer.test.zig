@@ -485,3 +485,117 @@ test "ViewPaneContainer: late descriptor mounts and removes a pane before render
     try testing.expectEqual(@as(usize, 2), probe.events);
     try testing.expectEqual(@as(usize, 0), container.sections.items.len);
 }
+
+const tree_view_mod = @import("../../../../browser/parts/views/treeView.zig");
+const tree_css = @import("../../../../../base/browser/ui/tree/media/tree_css.zig");
+const IDisposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
+
+const TreeViewFixture = struct {
+    fn activate(_: *anyopaque, _: []const u8) void {}
+    fn changed(_: *anyopaque) void {}
+    fn visibility(_: *anyopaque, _: *tree_view_mod.CustomTreeView, _: bool) void {}
+    fn selection(_: *anyopaque, _: *tree_view_mod.CustomTreeView, _: ?[]const u8) void {}
+    fn expansion(_: *anyopaque, _: *tree_view_mod.CustomTreeView, _: []const u8, _: bool) void {}
+    fn checkbox(_: *anyopaque, _: *tree_view_mod.CustomTreeView, _: []const u8, _: bool) void {}
+    fn execute(_: *anyopaque, _: *const tree_view_mod.Item) void {}
+
+    const ProviderContext = struct {
+        root_items: [2]*tree_view_mod.Item = undefined,
+    };
+
+    fn requestChildren(
+        context: *anyopaque,
+        view: *tree_view_mod.CustomTreeView,
+        parent: ?[]const u8,
+        completion: tree_view_mod.Completion,
+    ) anyerror!IDisposable {
+        const provider: *ProviderContext = @ptrCast(@alignCast(context));
+        if (parent == null) {
+            provider.root_items[0] = try view.intern("one", .{ .label = "Alpha", .description = "first" });
+            provider.root_items[1] = try view.intern("two", .{ .label = "Beta", .checked = true });
+            completion.complete(completion.context, .{ .items = &provider.root_items });
+        } else {
+            completion.complete(completion.context, .{ .items = &.{} });
+        }
+        return IDisposable.none;
+    }
+};
+
+test "Tree View: DOM rows keep selection, hover and message output" {
+    const allocator = testing.allocator;
+    var host_context: u8 = 0;
+    const view = try tree_view_mod.CustomTreeView.create(allocator, "dom.tree", "DOM Tree", .{
+        .context = &host_context,
+        .activate = TreeViewFixture.activate,
+        .changed = TreeViewFixture.changed,
+    });
+    defer view.deinit();
+
+    var provider_context: TreeViewFixture.ProviderContext = .{};
+    view.body_visible = true;
+    try view.setDataProvider(.{
+        .context = &provider_context,
+        .request_children = TreeViewFixture.requestChildren,
+        .visibility = TreeViewFixture.visibility,
+        .selection = TreeViewFixture.selection,
+        .expansion = TreeViewFixture.expansion,
+        .checkbox = TreeViewFixture.checkbox,
+        .execute = TreeViewFixture.execute,
+    }, false);
+    try testing.expectEqual(@as(usize, 2), view.tree.count());
+
+    const one = view.items.get("one") orelse return error.ExpectedItem;
+    view.tree.setSelectionElement(one);
+    view.tree.setFocus(true);
+
+    const pane = view.pane();
+    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 6 };
+    var grid = try ui.CellGrid.init(allocator, 40, 6);
+    defer grid.deinit();
+    try pane.render_body(pane.context, &grid, rect, true);
+
+    const first_row = try grid.rowText(allocator, 0);
+    defer allocator.free(first_row);
+    try testing.expect(std.mem.indexOf(u8, first_row, "Alpha") != null);
+    try testing.expect(std.mem.indexOf(u8, first_row, "first") != null);
+    const second_row = try grid.rowText(allocator, 1);
+    defer allocator.free(second_row);
+    try testing.expect(std.mem.indexOf(u8, second_row, "Beta") != null);
+    try testing.expect(std.mem.indexOf(u8, second_row, "☑") != null);
+
+    // Structure: the first row is a DOM node carrying the ported tree row
+    // class, and the row window is the scroll view's content node.
+    const doc = view.dom_body.?.document().?;
+    var last: *ui.Node = doc.root.?.first_child orelse return error.ExpectedBody;
+    while (last.next) |next| last = next;
+    const viewport = last.first_child orelse return error.ExpectedViewport;
+    const content = viewport.first_child orelse return error.ExpectedContent;
+    const row_node = content.first_child orelse return error.ExpectedRow;
+    try testing.expect(std.mem.indexOfScalar(
+        u16,
+        row_node.asElement().classes.items,
+        @backingInt(tree_css.Class.monaco_tl_row),
+    ) != null);
+
+    // Focused selection background.
+    const selected_bg = ui.cell.packColor(ui.Color{ .r = 4, .g = 57, .b = 94 });
+    try testing.expectEqual(selected_bg, grid.bg[grid.index(0, 0)]);
+
+    // Hover uses the list's hover row state; indent guides follow the list's
+    // hover state too, exactly like the cell renderer.
+    view.tree.tree.view.widget.view.hovered = 1;
+    view.tree.tree.view.widget.view.mouse_inside = true;
+    try pane.render_body(pane.context, &grid, rect, true);
+    const hover_bg = ui.cell.packColor(ui.Color{ .r = 42, .g = 46, .b = 46 });
+    try testing.expectEqual(hover_bg, grid.bg[grid.index(0, 1)]);
+
+    // The empty/limit message sits above the rows instead of replacing them.
+    try view.setMessage("No tree data");
+    try pane.render_body(pane.context, &grid, rect, true);
+    const message_row = try grid.rowText(allocator, 0);
+    defer allocator.free(message_row);
+    try testing.expect(std.mem.indexOf(u8, message_row, "No tree data") != null);
+    const shifted_row = try grid.rowText(allocator, 1);
+    defer allocator.free(shifted_row);
+    try testing.expect(std.mem.indexOf(u8, shifted_row, "Alpha") != null);
+}

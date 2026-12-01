@@ -45,3 +45,149 @@ test "Search View: replace-all confirmation and after messages" {
     defer allocator.free(after2);
     try std.testing.expectEqualStrings("Replaced 0 occurrences across 0 files.", after2);
 }
+
+const ui = @import("ui");
+const search = @import("../../../../services/search/common/search.zig");
+const workspace_mod = @import("../../../../services/workspaces/common/workspaceContextService.zig");
+const configuration_mod = @import("../../../../services/configuration/browser/configurationService.zig");
+const search_configuration = @import("../../common/searchConfiguration.zig");
+const terminal_view = @import("../../browser/searchViewTerminal.zig");
+const searchview_css = @import("../../browser/media/searchview_css.zig");
+const SearchRange = search.SearchRange;
+
+const SearchDomFixture = struct {
+    var context_byte: u8 = 0;
+
+    fn startTextSearch(_: *anyopaque, _: *const search.TextQuery) anyerror!search.ISearchJob {
+        return error.NoSearchService;
+    }
+    fn openResults(_: *anyopaque, _: @import("../../../searchEditor/browser/searchEditor.zig").Config, _: @import("../../../searchEditor/browser/searchEditorSerialization.zig").Snapshot) anyerror!void {}
+    fn openMatch(_: *anyopaque, _: []const u8, _: ?@import("../../../../../editor/common/core/range.zig").Range) anyerror!void {}
+    fn highlightRange(_: *anyopaque, _: []const u8, _: ?@import("../../../../../editor/common/core/range.zig").Range) void {}
+    fn readFile(_: *anyopaque, _: std.mem.Allocator, _: []const u8) anyerror!?[]u8 {
+        return null;
+    }
+    fn extraFiles(_: *anyopaque, allocator: std.mem.Allocator) anyerror![][]u8 {
+        return try allocator.alloc([]u8, 0);
+    }
+    fn freePaths(_: *anyopaque, allocator: std.mem.Allocator, paths: [][]u8) void {
+        allocator.free(paths);
+    }
+    fn applyEdits(_: *anyopaque, _: []const u8, _: []const @import("../../browser/replaceService.zig").Edit) anyerror!void {}
+    fn saveFile(_: *anyopaque, _: []const u8) anyerror!void {}
+    fn activeSelectionText(_: *anyopaque, _: std.mem.Allocator) anyerror!?[]u8 {
+        return null;
+    }
+    fn confirmReplaceAll(_: *anyopaque, _: []const u8) anyerror!void {}
+};
+
+test "Search View: result body is DOM and keeps focus, hover and status link output" {
+    const allocator = std.testing.allocator;
+    const workspace = try workspace_mod.WorkspaceContextService.initEmpty(allocator, "search-dom-test");
+    defer workspace.deinit();
+    const configuration = try configuration_mod.ConfigurationService.init(allocator, std.testing.io, workspace, .{
+        .defaults_json = &.{ search_configuration.defaults_json, "{\"search\":{\"showLineNumbers\":true}}" },
+    });
+    defer configuration.deinit();
+
+    var query = try search.TextQuery.init(allocator, "alpha", &.{"/root"}, "", "", &.{});
+    defer query.deinit();
+
+    const search_view = try terminal_view.SearchView.init(
+        allocator,
+        std.testing.io,
+        workspace,
+        configuration,
+        .{ .context = &SearchDomFixture.context_byte, .start_text_search = SearchDomFixture.startTextSearch },
+        .{
+            .context = &SearchDomFixture.context_byte,
+            .open_results = SearchDomFixture.openResults,
+            .open_match = SearchDomFixture.openMatch,
+            .highlight_range = SearchDomFixture.highlightRange,
+            .read_file = SearchDomFixture.readFile,
+            .extra_files = SearchDomFixture.extraFiles,
+            .free_paths = SearchDomFixture.freePaths,
+            .apply_edits = SearchDomFixture.applyEdits,
+            .save_file = SearchDomFixture.saveFile,
+            .active_selection_text = SearchDomFixture.activeSelectionText,
+            .confirm_replace_all = SearchDomFixture.confirmReplaceAll,
+        },
+    );
+    defer search_view.deinit();
+
+    search_view.model.result.setQuery(&query);
+    try search_view.controller.messages.append(.{
+        .text = try allocator.dupe(u8, "2 results in 1 file"),
+    });
+
+    const ranges = [_]SearchRange{SearchRange.init(0, 0, 0, 5)};
+    const raw_match = try search.TextSearchMatch.init(allocator, "alpha beta", &ranges, .{ .match_lines = 1, .chars_per_line = 1000 });
+    var raw_file = search.SearchFileResult{
+        .allocator = allocator,
+        .resource = try allocator.dupe(u8, "/root/a.txt"),
+        .results = try allocator.alloc(search.TextSearchMatch, 1),
+    };
+    raw_file.results[0] = raw_match;
+    defer {
+        for (raw_file.results) |*item| item.deinit();
+        allocator.free(raw_file.results);
+        allocator.free(raw_file.resource);
+    }
+    try search_view.model.result.add(&.{raw_file}, false);
+    search_view.controller.viewer.refreshView();
+    try std.testing.expectEqual(@as(usize, 2), search_view.rows.items.len);
+
+    const rect = ui.Rect{ .x = 0, .y = 0, .w = 60, .h = 20 };
+    var grid = try ui.CellGrid.init(allocator, 60, 20);
+    defer grid.deinit();
+    try search_view.render(&grid, rect, .{ .show_header = false });
+
+    // Structure: the body document owns the header/status/list subtree, and
+    // the first result row is the file row with its ported CSS class.
+    const doc = search_view.dom_body.?.document().?;
+    try std.testing.expect(doc.root != null);
+    var last: *ui.Node = doc.root.?.first_child orelse return error.ExpectedBody;
+    while (last.next) |next| last = next;
+    const viewport = last.first_child orelse return error.ExpectedViewport;
+    const content = viewport.first_child orelse return error.ExpectedContent;
+    const file_row = content.first_child orelse return error.ExpectedRow;
+    try std.testing.expect(std.mem.indexOfScalar(
+        u16,
+        file_row.asElement().classes.items,
+        @backingInt(searchview_css.Class.file_match),
+    ) != null);
+
+    // Composited frame: file label, match label and the match highlight span.
+    const file_text = try grid.rowText(allocator, search_view.results_y);
+    defer allocator.free(file_text);
+    try std.testing.expect(std.mem.indexOf(u8, file_text, "a.txt") != null);
+    const match_text = try grid.rowText(allocator, search_view.results_y + 1);
+    defer allocator.free(match_text);
+    try std.testing.expect(std.mem.indexOf(u8, match_text, "alpha") != null);
+    const status_row = try grid.rowText(allocator, search_view.results_y - 1);
+    defer allocator.free(status_row);
+    try std.testing.expect(std.mem.indexOf(u8, status_row, "2 results in 1 file - Open in editor") != null);
+    try std.testing.expect(std.mem.indexOf(u8, match_text, "1: alpha beta") != null);
+    const match_bg = ui.cell.packColor(ui.Color{ .r = 88, .g = 71, .b = 47 });
+    try std.testing.expectEqual(match_bg, grid.bg[grid.index(6, search_view.results_y + 1)]);
+
+    // Hover: the row background and the action pointer come from the view's
+    // existing hover tracking, not from the DOM.
+    try std.testing.expect(search_view.handleMouse(&.{ .kind = .move, .x = 2, .y = search_view.results_y }));
+    try search_view.render(&grid, rect, .{ .show_header = false });
+    const hover_bg = ui.cell.packColor(ui.Color{ .r = 42, .g = 42, .b = 46 });
+    try std.testing.expectEqual(hover_bg, grid.bg[grid.index(2, search_view.results_y)]);
+    try std.testing.expectEqual(ui.Pointer.pointer, search_view.pointerAt(58, search_view.results_y));
+
+    // Focus: the selected row uses the active-selection background and the
+    // status link exposes its hit rect and pointer.
+    search_view.focusResults();
+    try search_view.render(&grid, rect, .{ .show_header = false });
+    const selected_bg = ui.cell.packColor(ui.Color{ .r = 55, .g = 65, .b = 80 });
+    try std.testing.expectEqual(selected_bg, grid.bg[grid.index(2, search_view.results_y)]);
+    try std.testing.expectEqual(@as(f64, "Open in editor".len), search_view.open_in_editor_rect.w);
+    try std.testing.expectEqual(ui.Pointer.pointer, search_view.pointerAt(
+        ui.cell.snap(search_view.open_in_editor_rect.x),
+        ui.cell.snap(search_view.open_in_editor_rect.y),
+    ));
+}

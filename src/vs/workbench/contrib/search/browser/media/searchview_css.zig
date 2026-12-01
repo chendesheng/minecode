@@ -2,7 +2,8 @@
 // The terminal uses cell dimensions and single-line input boxes. Browser
 // textarea mirrors, scrollbar selectors, font metrics, pixel/subpixel spacing,
 // box sizing, radii, and high-contrast dashed borders have no direct equivalent.
-// The result adapter applies the row rules to its windowed cell grid.
+// The result adapter attaches the result-row rules to the DOM body rows; the
+// match/replacement highlight colors stay inline because they are theme values.
 
 const ui = @import("ui");
 
@@ -27,6 +28,20 @@ pub const Class = enum(u16) {
     file_types,
     file_types_heading,
     disabled,
+    /// `.search-view .textsearchresult`
+    text_search_result,
+    /// `.search-view .foldermatch`
+    folder_match,
+    /// `.search-view .filematch`
+    file_match,
+    /// `.search-view .linematch`
+    line_match,
+    /// `.search-view .linematch > .match`
+    line_match_text,
+    /// `.search-view .findInFileMatch`
+    find_in_file_match,
+    /// `.search-view .replaceMatch`
+    replace_match,
 };
 
 const styles = [_]ui.Style{
@@ -53,6 +68,13 @@ const styles = [_]ui.Style{
     .{ .position = .absolute, .left = .{ .cells = input_indent }, .height = .{ .cells = 1 }, .overflow = .hidden },
     .{ .position = .absolute, .left = .{ .cells = input_indent }, .height = .{ .cells = 1 }, .white_space = .nowrap, .overflow = .hidden },
     .{ .display = .none },
+    .{ .position = .relative, .display = .flex, .bold = true },
+    .{ .position = .relative, .display = .flex },
+    .{ .position = .relative, .display = .flex },
+    .{ .position = .relative, .display = .flex, .overflow = .hidden },
+    .{ .overflow = .hidden, .white_space = .pre },
+    .{ .white_space = .pre },
+    .{ .white_space = .pre },
 };
 
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };
@@ -60,11 +82,3 @@ pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };
 pub const count_badge_margin_right = 1;
 pub const action_bar_padding_right = 1;
 pub const action_bar_item_spacing = 2;
-
-pub fn findInFileMatch(background: u32, removed: bool) ui.cell.PaintStyle {
-    return .{ .bg = background, .attrs = if (removed) ui.cell.Attr.strikethrough else 0 };
-}
-
-pub fn replaceMatch(background: u32) ui.cell.PaintStyle {
-    return .{ .bg = background };
-}

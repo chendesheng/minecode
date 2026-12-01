@@ -4,12 +4,13 @@
 // The query lifecycle, messages, focus state, data source, ordering and action
 // helpers live under `src/vs/workbench/contrib/search` and
 // `src/vs/workbench/services/search`. This file owns terminal layout, focus,
-// flattened row painting, mouse handling and the workbench callbacks that open
+// the DOM result body, mouse handling and the workbench callbacks that open
 // editors or apply replacement edits.
 //
 // Terminal adaptations:
-// - the result tree is flattened into one windowed column instead of a
-//   virtualized DOM tree;
+// - the result tree is flattened into one windowed column; the visible rows,
+//   header and status/link are `ui` DOM nodes under a per-view `BodySurface`
+//   (the model, row range map, focus/hover and hit testing stay above);
 // - the input rows are a small `ui.Surface` built by `contrib/search/browser/searchWidget.zig`;
 // - folder compression, multi-selection, context menus and drag/drop are not
 //   ported;
@@ -50,6 +51,7 @@ const ChangeEvent = tree.ChangeEvent;
 const replace_service = @import("./replaceService.zig");
 const Edit = replace_service.Edit;
 const css = @import("media/searchview_css.zig");
+const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
 const widget_mod = @import("./searchWidget.zig");
 const SearchWidget = widget_mod.SearchWidget;
@@ -194,6 +196,10 @@ pub const SearchView = struct {
     activity_service: ?*ActivityService = null,
     activity_listener: ?usize = null,
     badge_buf: [32]u8 = undefined,
+    /// The result body is a DOM subtree painted into this per-view surface;
+    /// the host grid is only the blit target.
+    dom_body: ?dom_view_surface.BodySurface = null,
+    list_scroll_view: ui.ScrollView = undefined,
 
     pub fn init(
         allocator: Allocator,
@@ -288,6 +294,8 @@ pub const SearchView = struct {
         self.detachActivity();
         self.clearHighlight();
         self.clearReplaceConfirmation();
+        if (self.dom_body) |*body| body.deinit();
+        self.dom_body = null;
         self.controller.deinit();
         self.widget.deinit();
         self.rows.deinit();
@@ -1217,18 +1225,15 @@ pub const SearchView = struct {
             scrollbar_thumb_color = palette.colorOr("scrollbarSlider.background", base_scrollbar_thumb_color);
         }
 
-        const base = ui.cell.PaintStyle{ .fg = ui.cell.packColor(foreground), .bg = ui.cell.packColor(background) };
-        grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), base);
-
+        // The body is one DOM subtree: header, status/link and the virtualized
+        // result rows. The Search widget above the status keeps its own cell
+        // surface (searchWidget.zig) and is blitted last, so the input fields
+        // stay in their existing owner.
+        //
         // Upstream the Search view pane container has no section header: the
         // side bar title area shows `SEARCH` and its actions. The header stays
         // for standalone preview/test rendering.
         self.header_rows = if (options.show_header) 1 else 0;
-        if (options.show_header) {
-            const header_style = ui.cell.PaintStyle{ .fg = ui.cell.packColor(foreground), .bg = ui.cell.packColor(header_background) };
-            grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), 1, header_style);
-            _ = drawText(grid, x + 1, y, width -| 1, if (self.panel_focused) " SEARCH " else " Search ", header_style);
-        }
 
         // The caret belongs to the field only while the view owns input focus;
         // results navigation and leaving the side bar both hide it.
@@ -1236,8 +1241,29 @@ pub const SearchView = struct {
         self.widget.cell_borders = options.cell_borders;
         self.widget.colors = resolveWidgetColors(self.theme, background, foreground);
         try self.widget.render(width);
-        try grid.blit(self.widget.grid(), x, y + self.header_rows, width, @min(self.widget.layout.height, height -| self.header_rows));
-        const status_y = y + self.header_rows + self.widget.layout.height;
+
+        const doc = try self.bodySurface().begin(width, height, background) orelse return;
+        _ = try doc.registerSheet(css.sheet);
+        // Nerd Font file/folder glyphs are private-use codepoints. The cell
+        // renderer forced a one-cell advance for them; the text layout must
+        // measure them the same way or the icon would combine into the gap.
+        doc.measure_width = searchMeasureWidth;
+        const root = doc.root orelse return;
+
+        if (self.header_rows > 0) {
+            const header = try doc.createElement(.div);
+            header.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(width) },
+                .height = .{ .cells = 1 },
+                .background = header_background,
+            });
+            _ = try root.appendChild(header);
+            _ = try appendCellText(doc, header, 1, 0, width -| 1, if (self.panel_focused) " SEARCH " else " Search ", .{ .fg = foreground });
+        }
+
         var status_buffer: [240]u8 = undefined;
         var status = self.controller.messageText(&status_buffer);
         if (status.len == 0) {
@@ -1254,35 +1280,50 @@ pub const SearchView = struct {
                 else => {},
             }
         }
-        const status_style = ui.cell.PaintStyle{
-            .fg = ui.cell.packColor(if (is_error) ui.Color{ .r = 240, .g = 120, .b = 120 } else dim),
-            .bg = ui.cell.packColor(background),
+        const status_paint = DomTextStyle{
+            .fg = if (is_error) ui.Color{ .r = 240, .g = 120, .b = 120 } else dim,
         };
+        const status_y = self.header_rows + self.widget.layout.height;
         var top = status_y + 1;
         const message_width = width -| 2;
-        if (status_y < y + height) {
-            _ = drawTextEllipsis(grid, x + 1, status_y, message_width, &.{.{ .text = status, .style = status_style }}, status_style);
+        if (status_y < height) {
+            _ = try appendEllipsisText(
+                doc,
+                root,
+                1,
+                status_y,
+                message_width,
+                &.{.{ .text = status, .paint = status_paint }},
+                status_paint,
+            );
             if (self.matchCount() > 0 and !is_error and message_width > 0) {
                 const link = "Open in editor";
                 const status_width = textWidth(status);
                 const inline_link = status_width + " - ".len + link.len <= message_width;
                 const link_y = status_y + @intFromBool(!inline_link);
-                if (link_y < y + height) {
-                    var link_x = x + 1;
+                if (link_y < height) {
+                    var link_x: usize = 1;
                     if (inline_link) {
                         link_x += status_width;
-                        link_x += drawText(grid, link_x, link_y, " - ".len, " - ", status_style);
+                        link_x += try appendCellText(doc, root, link_x, link_y, " - ".len, " - ", status_paint);
                     }
-                    const link_style: ui.cell.PaintStyle = .{
-                        .fg = ui.cell.packColor(self.color(if (self.open_in_editor_hovered) "textLink.activeForeground" else "textLink.foreground", .{ .r = 83, .g = 168, .b = 215 })),
-                        .bg = status_style.bg,
-                        .attrs = if (self.open_in_editor_hovered) ui.cell.Attr.underline else 0,
+                    const link_paint = DomTextStyle{
+                        .fg = self.color(if (self.open_in_editor_hovered) "textLink.activeForeground" else "textLink.foreground", .{ .r = 83, .g = 168, .b = 215 }),
+                        .underline = self.open_in_editor_hovered,
                     };
-                    const link_width = @min(link.len, x + width -| 1 -| link_x);
-                    _ = drawTextEllipsis(grid, link_x, link_y, link_width, &.{.{ .text = link, .style = link_style }}, link_style);
+                    const link_width = @min(link.len, width -| 1 -| link_x);
+                    _ = try appendEllipsisText(
+                        doc,
+                        root,
+                        link_x,
+                        link_y,
+                        link_width,
+                        &.{.{ .text = link, .paint = link_paint }},
+                        link_paint,
+                    );
                     self.open_in_editor_rect = .{
-                        .x = @floatFromInt(link_x),
-                        .y = @floatFromInt(link_y),
+                        .x = @floatFromInt(x + link_x),
+                        .y = @floatFromInt(y + link_y),
                         .w = @floatFromInt(link_width),
                         .h = 1,
                     };
@@ -1290,11 +1331,10 @@ pub const SearchView = struct {
                 }
             }
         }
-        self.results_y = top - y;
-        const rows = if (top < y + height) y + height - top else 0;
+        self.results_y = top;
+        const rows = height -| top;
         self.visible_rows = rows;
         self.clampScroll();
-        if (rows == 0) return;
 
         const guide_setting = self.configuration.getValue("workbench.tree.renderIndentGuides", .{});
         const guides = if (guide_setting) |setting| switch (setting.*) {
@@ -1304,50 +1344,76 @@ pub const SearchView = struct {
         const show_inactive = guides == .always or (guides == .on_hover and self.results_hovered);
         const active_guide = if (guides != .none and self.results_focused) self.activeGuide() else null;
         const native_center = options.cell_borders and options.border_capabilities.has(.center);
+        const row_width = width - @intFromBool(width > 1 and self.rows.items.len > rows);
 
-        var visible: usize = 0;
-        while (visible < rows) : (visible += 1) {
-            const index = self.scroll + visible;
-            if (index >= self.rows.items.len) break;
-            const row_y = top + visible;
-            const selected = self.results_focused and index == self.selected;
-            const hovered = index == self.hovered_row;
-            const row_bg = if (selected)
-                selected_background
-            else if (hovered)
-                self.color("list.hoverBackground", base_hover_background)
-            else
-                background;
-            const row_fg = if (selected) self.color("list.activeSelectionForeground", foreground) else foreground;
-            if (selected or hovered) {
-                grid.fillRect(@floatFromInt(x), @floatFromInt(row_y), @floatFromInt(width), 1, .{
-                    .fg = ui.cell.packColor(row_fg),
-                    .bg = ui.cell.packColor(row_bg),
+        if (rows > 0) {
+            try self.list_scroll_view.init(doc, root, .{
+                .top = @floatFromInt(top),
+                .width = width,
+                .height = rows,
+                .content_height = self.rows.items.len,
+                .initial_scroll = self.scroll,
+                .scrollbar = width > 1,
+                .track_color = scrollbar_track_color,
+                .thumb_color = scrollbar_thumb_color,
+            });
+            const content = self.list_scroll_view.contentNode();
+            var visible: usize = 0;
+            while (visible < rows) : (visible += 1) {
+                const index = self.scroll + visible;
+                if (index >= self.rows.items.len) break;
+                const selected = self.results_focused and index == self.selected;
+                const hovered = index == self.hovered_row;
+                const row_bg = if (selected)
+                    selected_background
+                else if (hovered)
+                    self.color("list.hoverBackground", base_hover_background)
+                else
+                    background;
+                const row_fg = if (selected) self.color("list.activeSelectionForeground", foreground) else foreground;
+                const row_node = try doc.createElement(.div);
+                switch (self.rows.items[index]) {
+                    .heading => try row_node.addClass(css.Class.text_search_result),
+                    .folder => try row_node.addClass(css.Class.folder_match),
+                    .file => try row_node.addClass(css.Class.file_match),
+                    .match => try row_node.addClass(css.Class.line_match),
+                }
+                row_node.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = @floatFromInt(index) },
+                    .width = .{ .cells = @floatFromInt(width) },
+                    .height = .{ .cells = 1 },
+                    .overflow = .hidden,
+                    .background = row_bg,
                 });
+                _ = try content.appendChild(row_node);
+                try self.renderRowDom(doc, row_node, index, row_width, row_fg, show_inactive, active_guide, native_center);
             }
-            const row_width = width - @intFromBool(width > 1 and self.rows.items.len > self.visible_rows);
-            self.renderRow(grid, x, row_y, row_width, index, row_fg, row_bg);
-            self.renderIndentGuides(grid, x, row_y, row_width, index, row_bg, show_inactive, active_guide, native_center);
         }
 
-        if (width > 1 and self.rows.items.len > self.visible_rows and self.visible_rows > 0) {
-            const scrollbar_x = x + width - 1;
-            grid.fillRect(@floatFromInt(scrollbar_x), @floatFromInt(top), 1, @floatFromInt(self.visible_rows), .{
-                .bg = ui.cell.packColor(scrollbar_track_color),
-            });
-            const max_scroll = self.maxScroll();
-            const thumb_height = @min(
-                self.visible_rows,
-                @max(@as(usize, 1), (self.visible_rows * self.visible_rows) / self.rows.items.len),
-            );
-            const thumb_top = if (max_scroll == 0 or self.visible_rows <= thumb_height)
-                0
-            else
-                (self.scroll * (self.visible_rows - thumb_height)) / max_scroll;
-            grid.fillRect(@floatFromInt(scrollbar_x), @floatFromInt(top + thumb_top), 1, @floatFromInt(thumb_height), .{
-                .bg = ui.cell.packColor(scrollbar_thumb_color),
-            });
+        try self.bodySurface().finish(grid, x, y, width, height);
+
+        // Sticky rows can be drawn by the DOM above the scrolling content; the
+        // Search view has none, and its guides are the only cell-border
+        // exception. The cell-border protocol stays cell-based (see the
+        // migration plan), so guide segments are added after the DOM blit.
+        if (native_center) {
+            var visible: usize = 0;
+            while (visible < rows) : (visible += 1) {
+                const index = self.scroll + visible;
+                if (index >= self.rows.items.len) break;
+                self.paintIndentGuideBorders(grid, x, y + top + visible, row_width, index, show_inactive, active_guide);
+            }
         }
+
+        const widget_height = @min(self.widget.layout.height, height -| self.header_rows);
+        if (widget_height > 0) try grid.blit(self.widget.grid(), x, y + self.header_rows, width, widget_height);
+    }
+
+    fn bodySurface(self: *SearchView) *dom_view_surface.BodySurface {
+        if (self.dom_body == null) self.dom_body = dom_view_surface.BodySurface.init(self.allocator);
+        return &self.dom_body.?;
     }
 
     const ActiveGuide = struct { depth: usize, first: usize, end: usize };
@@ -1369,17 +1435,15 @@ pub const SearchView = struct {
         return .{ .depth = depth, .first = parent + 1, .end = end };
     }
 
-    fn renderIndentGuides(
+    fn paintIndentGuideBorders(
         self: *const SearchView,
         grid: *ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,
         index: usize,
-        bg: ui.Color,
         show_inactive: bool,
         active: ?ActiveGuide,
-        native_center: bool,
     ) void {
         for (0..self.depths.items[index]) |level| {
             // The guide belongs to the ancestor's twistie column.
@@ -1394,11 +1458,32 @@ pub const SearchView = struct {
                 self.color("tree.indentGuidesStroke", .{ .r = 88, .g = 88, .b = 88 })
             else
                 self.color("tree.inactiveIndentGuidesStroke", .{ .r = 57, .g = 57, .b = 57 });
-            if (native_center) {
-                grid.addBorder(x + col, y, ui.cell_border.Segment.vertical, .{ .width = 16, .color = .{ .rgb = stroke } });
-            } else {
-                grid.putCodepoint(x + col, y, '│', 1, .{ .fg = ui.cell.packColor(stroke), .bg = ui.cell.packColor(bg) });
-            }
+            grid.addBorder(x + col, y, ui.cell_border.Segment.vertical, .{ .width = 16, .color = .{ .rgb = stroke } });
+        }
+    }
+
+    fn appendIndentGuidesDom(
+        self: *const SearchView,
+        doc: *ui.Document,
+        row_node: *ui.Node,
+        index: usize,
+        width: usize,
+        show_inactive: bool,
+        active: ?ActiveGuide,
+    ) !void {
+        for (0..self.depths.items[index]) |level| {
+            const col = results_view.indentCells(level);
+            if (col >= width) break;
+            const is_active = if (active) |guide|
+                guide.depth == level and index >= guide.first and index < guide.end
+            else
+                false;
+            if (!show_inactive and !is_active) continue;
+            const stroke = if (is_active)
+                self.color("tree.indentGuidesStroke", .{ .r = 88, .g = 88, .b = 88 })
+            else
+                self.color("tree.inactiveIndentGuidesStroke", .{ .r = 57, .g = 57, .b = 57 });
+            _ = try appendCellText(doc, row_node, col, 0, 1, "│", .{ .fg = stroke });
         }
     }
 
@@ -1423,54 +1508,58 @@ pub const SearchView = struct {
         return if (self.theme) |theme| theme.colorOr(id, fallback) else fallback;
     }
 
-    fn renderRow(
+    fn renderRowDom(
         self: *SearchView,
-        grid: *ui.CellGrid,
-        x: usize,
-        y: usize,
-        width: usize,
+        doc: *ui.Document,
+        row_node: *ui.Node,
         index: usize,
+        width: usize,
         fg: ui.Color,
-        bg: ui.Color,
-    ) void {
+        show_inactive: bool,
+        active: ?ActiveGuide,
+        native_center: bool,
+    ) !void {
         const row = self.rows.items[index];
         const depth = self.depths.items[index];
-        const base = ui.cell.PaintStyle{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg) };
-        const dim = ui.cell.PaintStyle{
-            .fg = ui.cell.packColor(self.color("descriptionForeground", base_dim)),
-            .bg = base.bg,
-        };
+        const base = DomTextStyle{ .fg = fg };
+        const dim = DomTextStyle{ .fg = self.color("descriptionForeground", base_dim) };
         const data = results_view.rowData(row, .{
             .mode = self.controller.viewMode(),
             .show_line_numbers = self.controller.showLineNumbers(),
         });
         const actions = self.showRowActions(index) and row != .heading;
-        const end = if (actions) blk: {
+        const end: usize = if (actions) blk: {
             const right = width -| css.action_bar_padding_right;
             const remove = right -| css.action_bar_item_spacing;
-            if (right > 0) _ = drawText(grid, x + remove, y, right - remove, "×", base);
+            if (right > 0) _ = try appendCellText(doc, row_node, remove, 0, right - remove, "×", base);
             const replace = remove -| css.action_bar_item_spacing;
             if (self.model.isReplaceActive()) {
-                _ = drawText(grid, x + replace, y, remove - replace, if (row == .match) "→" else "⇄", base);
-                break :blk x + replace;
+                _ = try appendCellText(doc, row_node, replace, 0, remove - replace, if (row == .match) "→" else "⇄", base);
+                break :blk replace;
             }
-            break :blk x + remove;
-        } else x + (width -| css.count_badge_margin_right);
+            break :blk remove;
+        } else width -| css.count_badge_margin_right;
 
         switch (row) {
-            .heading => _ = drawText(grid, x + 1, y, end -| (x + 1), data.label, .{ .fg = base.fg, .bg = base.bg, .attrs = ui.cell.Attr.bold }),
+            .heading => _ = try appendCellText(doc, row_node, 1, 0, end -| 1, data.label, .{ .fg = fg, .bold = true }),
             .folder, .file => {
                 const expanded = self.rowExpanded(row);
                 const indent = results_view.indentCells(depth);
-                var col = x + indent;
-                if (data.collapsible) _ = drawText(grid, col, y, end -| col, if (expanded) "⌄" else "›", base);
+                var col = indent;
+                if (data.collapsible) {
+                    _ = try appendCellText(doc, row_node, col, 0, end -| col, if (expanded) "⌄" else "›", base);
+                }
                 col += 2;
                 const icon = switch (row) {
                     .folder => file_icon.folder(expanded),
                     .file => file_icon.file(data.label),
                     else => unreachable,
                 };
-                if (col < end) grid.putCodepoint(col, y, icon.glyph, 1, .{ .fg = ui.cell.packColor(icon.color), .bg = base.bg });
+                var icon_buf: [4]u8 = undefined;
+                const icon_len = std.unicode.utf8Encode(icon.glyph, &icon_buf) catch 0;
+                if (col < end and icon_len > 0) {
+                    _ = try appendCellText(doc, row_node, col, 0, 1, icon_buf[0..icon_len], .{ .fg = icon.color });
+                }
                 col += 2;
 
                 var count_buf: [32]u8 = undefined;
@@ -1478,17 +1567,17 @@ pub const SearchView = struct {
                 var label_end = end;
                 if (!actions and end -| col > count.len) {
                     label_end = end - count.len - 1;
-                    _ = drawText(grid, end - count.len, y, count.len, count, .{
-                        .fg = ui.cell.packColor(self.color("badge.foreground", fg)),
-                        .bg = ui.cell.packColor(self.color("badge.background", base_badge_background)),
+                    _ = try appendCellText(doc, row_node, end - count.len, 0, count.len, count, .{
+                        .fg = self.color("badge.foreground", fg),
+                        .bg = self.color("badge.background", base_badge_background),
                     });
                 }
-                const label_runs = [_]TextRun{
-                    .{ .text = data.label, .style = base },
-                    .{ .text = if (data.description.len > 0) " " else "", .style = base },
-                    .{ .text = data.description, .style = dim },
+                const label_runs = [_]DomTextRun{
+                    .{ .text = data.label, .paint = base },
+                    .{ .text = if (data.description.len > 0) " " else "", .paint = base },
+                    .{ .text = data.description, .paint = dim },
                 };
-                _ = drawTextEllipsis(grid, col, y, label_end -| col, &label_runs, base);
+                _ = try appendEllipsisText(doc, row_node, col, 0, label_end -| col, &label_runs, base);
             },
             .match => |match| {
                 var replacement: ?[]u8 = null;
@@ -1499,32 +1588,53 @@ pub const SearchView = struct {
                     }
                 }
                 const removed = replacement != null;
-                var match_paint = css.findInFileMatch(ui.cell.packColor(if (removed)
-                    self.color("diffEditor.removedTextBackground", base_removed_background)
-                else
-                    self.color("editor.findMatchHighlightBackground", base_match_background)), removed);
-                match_paint.fg = base.fg;
-                var replace_paint = css.replaceMatch(ui.cell.packColor(self.color("diffEditor.insertedTextBackground", base_replace_background)));
-                replace_paint.fg = base.fg;
+                const match_paint = DomTextStyle{
+                    .fg = fg,
+                    .bg = if (removed)
+                        self.color("diffEditor.removedTextBackground", base_removed_background)
+                    else
+                        self.color("editor.findMatchHighlightBackground", base_match_background),
+                    .strikethrough = removed,
+                };
+                const replace_paint = DomTextStyle{
+                    .fg = fg,
+                    .bg = self.color("diffEditor.insertedTextBackground", base_replace_background),
+                };
 
-                var col = x + results_view.matchIndentCells(depth);
+                const content = try doc.createElement(.div);
+                try content.addClass(css.Class.line_match_text);
+                content.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .cells = @floatFromInt(width) },
+                    .height = .{ .cells = 1 },
+                    .overflow = .hidden,
+                });
+                _ = try row_node.appendChild(content);
+
+                var col = results_view.matchIndentCells(depth);
                 var line_buffer: [48]u8 = undefined;
                 const line = data.lineLabel(&line_buffer);
-                if (line.len > 0) col += drawText(grid, col, y, end -| col, line, dim) + 1;
+                if (line.len > 0) col += (try appendCellText(doc, content, col, 0, end -| col, line, dim)) + 1;
                 const room = end -| col;
                 const prefix_room = room -| @min(textWidth(data.inside) + @intFromBool(data.after.len != 0), room);
                 const before_width = textWidth(data.before);
                 const leading = (data.before_truncated or before_width > prefix_room) and prefix_room > 0;
                 const before = trimLeftToFit(data.before, prefix_room -| @intFromBool(leading));
-                const runs = [_]TextRun{
-                    .{ .text = if (leading) "…" else "", .style = base },
-                    .{ .text = before, .style = base },
-                    .{ .text = data.inside, .style = match_paint },
-                    .{ .text = replacement orelse "", .style = replace_paint },
-                    .{ .text = data.after, .style = base },
+                const runs = [_]DomTextRun{
+                    .{ .text = if (leading) "…" else "", .paint = base },
+                    .{ .text = before, .paint = base },
+                    .{ .text = data.inside, .paint = match_paint },
+                    .{ .text = replacement orelse "", .paint = replace_paint },
+                    .{ .text = data.after, .paint = base },
                 };
-                _ = drawTextEllipsis(grid, col, y, room, &runs, base);
+                _ = try appendEllipsisText(doc, content, col, 0, room, &runs, base);
             },
+        }
+
+        if (!native_center) {
+            try self.appendIndentGuidesDom(doc, row_node, index, width, show_inactive, active);
         }
     }
 
@@ -1891,22 +2001,101 @@ fn pointInRect(rect: ui.Rect, x: usize, y: usize) bool {
         y >= ui.cell.snap(rect.y) and y < ui.cell.snap(rect.bottom());
 }
 
-const TextRun = struct { text: []const u8, style: ui.cell.PaintStyle };
+/// One styled run of cells for the DOM body. Colors and attributes are end
+/// states computed by this view (theme values and focus/selection state); the
+/// terminal has no CSS custom-property engine.
+const DomTextStyle = struct {
+    fg: ui.Color,
+    bg: ?ui.Color = null,
+    bold: bool = false,
+    underline: bool = false,
+    strikethrough: bool = false,
+};
 
-fn drawTextEllipsis(grid: *ui.CellGrid, x: usize, y: usize, width: usize, runs: []const TextRun, style: ui.cell.PaintStyle) usize {
+const DomTextRun = struct { text: []const u8, paint: DomTextStyle };
+
+/// Appends one absolutely positioned text span and returns the cells it used.
+/// Layout and truncation stay in this view (the DOM has no CSS measure pass);
+/// the span is clipped to the cells that `trimRightToFit` accepted.
+fn appendCellText(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    left: usize,
+    top: usize,
+    width: usize,
+    text: []const u8,
+    paint: DomTextStyle,
+) !usize {
+    const clipped = trimRightToFit(text, width);
+    const used = textWidth(clipped);
+    if (used == 0) return 0;
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(used) },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .background = paint.bg,
+    });
+    const node = try doc.createText(clipped);
+    node.setStyle(.{
+        .color = paint.fg,
+        .bold = paint.bold,
+        .underline = paint.underline,
+        .strikethrough = paint.strikethrough,
+    });
+    _ = try span.appendChild(node);
+    _ = try parent.appendChild(span);
+    return used;
+}
+
+/// Port of `drawTextEllipsis` for DOM text: reserves the last cell for `…`
+/// when the runs overflow, exactly like the previous cell painter.
+fn appendEllipsisText(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    left: usize,
+    top: usize,
+    width: usize,
+    runs: []const DomTextRun,
+    base: DomTextStyle,
+) !usize {
     if (width == 0) return 0;
     var total: usize = 0;
     for (runs) |run| total += textWidth(run.text);
     const truncated = total > width;
-    const end = x + width - @intFromBool(truncated);
-    var col = x;
+    const end = left + width - @intFromBool(truncated);
+    var cursor = left;
+    var used: usize = 0;
     for (runs) |run| {
-        const used = drawText(grid, col, y, end - col, run.text, run.style);
-        col += used;
-        if (used < textWidth(run.text)) break;
+        const available = end -| cursor;
+        const taken = trimRightToFit(run.text, available);
+        const cells = textWidth(taken);
+        _ = try appendCellText(doc, parent, cursor, top, available, taken, run.paint);
+        cursor += cells;
+        used += cells;
+        if (cells < textWidth(run.text)) break;
     }
-    if (truncated) col += drawText(grid, col, y, 1, "…", style);
-    return col - x;
+    if (truncated) used += try appendCellText(doc, parent, cursor, top, 1, "…", base);
+    return used;
+}
+
+/// Width measurement for the DOM body. Private-use codepoints (file/folder
+/// icons) occupy one cell even when the terminal database reports no width;
+/// the cell renderer used an explicit one-cell put for the same glyphs.
+fn searchMeasureWidth(cp: u21) u2 {
+    const measured = ui.dom.defaultMeasureWidth(cp);
+    if (measured == 0 and isPrivateUse(cp)) return 1;
+    return measured;
+}
+
+fn isPrivateUse(cp: u21) bool {
+    return (cp >= 0xE000 and cp <= 0xF8FF) or
+        (cp >= 0xF0000 and cp <= 0xFFFFD) or
+        (cp >= 0x100000 and cp <= 0x10FFFD);
 }
 
 fn textWidth(text: []const u8) usize {
@@ -1914,7 +2103,7 @@ fn textWidth(text: []const u8) usize {
     var offset: usize = 0;
     while (offset < text.len) {
         const decoded = ui.dom.decodeAt(text, offset);
-        width += ui.dom.defaultMeasureWidth(decoded.cp);
+        width += searchMeasureWidth(decoded.cp);
         offset += decoded.len;
     }
     return width;
@@ -1925,29 +2114,23 @@ fn trimLeftToFit(text: []const u8, width: usize) []const u8 {
     var offset: usize = 0;
     while (remaining > width and offset < text.len) {
         const decoded = ui.dom.decodeAt(text, offset);
-        remaining -= ui.dom.defaultMeasureWidth(decoded.cp);
+        remaining -= searchMeasureWidth(decoded.cp);
         offset += decoded.len;
     }
     return text[offset..];
 }
 
-fn drawText(grid: *ui.CellGrid, x: usize, y: usize, max_width: usize, text: []const u8, style: ui.cell.PaintStyle) usize {
-    var col = x;
+fn trimRightToFit(text: []const u8, width: usize) []const u8 {
+    var remaining = width;
     var offset: usize = 0;
-    while (offset < text.len and col < x + max_width) {
+    while (offset < text.len) {
         const decoded = ui.dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        const width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (width == 0) {
-            offset += decoded.len;
-            continue;
-        }
-        if (col + width > x + max_width) break;
-        grid.putCodepoint(col, y, decoded.cp, width, style);
-        col += width;
+        const cells = searchMeasureWidth(decoded.cp);
+        if (cells > remaining) break;
+        remaining -= cells;
         offset += decoded.len;
     }
-    return col - x;
+    return text[0..offset];
 }
 
 const search_keybinding_rules = [_]keybinding_registry.IKeybindingRule{

@@ -1,12 +1,16 @@
 // Port of the CustomTreeView/TreeViewPane boundary in
 // src/vs/workbench/browser/parts/views/treeView.ts. Extension providers
 // populate the existing AsyncDataTree, with window-dispatched completions.
-// Terminal rows replace icon/label DOM widgets; drag/drop and rich tooltips
-// are not implemented by this port.
+// The message and visible tree rows are `ui` DOM nodes under a per-view
+// `BodySurface` and `ui.ScrollView` (ported tree row classes); the tree model,
+// range map, selection, focus, hover, wheel handling and commands stay in the
+// shared AsyncDataTree. Drag/drop and rich tooltips are not implemented.
 const std = @import("std");
 const ui = @import("ui");
 const async_tree = @import("../../../../base/browser/ui/tree/asyncDataTree.zig");
 const Row = @import("../../../../base/browser/ui/list/list.zig").Row;
+const tree_css = @import("../../../../base/browser/ui/tree/media/tree_css.zig");
+const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const Pane = @import("viewPaneContainer.zig").Pane;
 const views = @import("../../../common/views.zig");
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
@@ -112,6 +116,11 @@ pub const CustomTreeView = struct {
     message: []u8,
     show_collapse_all: bool = false,
     reveals: std.ArrayList(Reveal) = .empty,
+    /// Visible rows are DOM nodes under this per-view surface; the host grid
+    /// is only the blit target. The tree/list range map, selection, focus,
+    /// hover, wheel handling and commands stay in the shared tree.
+    dom_body: ?dom_view_surface.BodySurface = null,
+    list_scroll_view: ui.ScrollView = undefined,
 
     pub fn create(a: Allocator, id: []const u8, name: []const u8, host: Host) !*CustomTreeView {
         const self = try a.create(CustomTreeView);
@@ -125,11 +134,14 @@ pub const CustomTreeView = struct {
             .message = try a.dupe(u8, ""),
         };
         errdefer a.free(self.message);
+        // Rows are built as DOM nodes by `renderDomBody`; the tree's cell
+        // renderer is never used but the shared tree still requires the
+        // contract at construction.
         self.tree = try Tree.init(a, id, .{
             .context = self,
             .has_children = hasChildren,
             .get_children = getChildren,
-        }, .{ .context = self, .render = renderRow }, .{ .compression_enabled = false });
+        }, .{ .context = self, .render = ignoreCellRow }, .{ .compression_enabled = false });
         self.tree.setCollapseByDefault(.{ .context = self, .callback = defaultCollapsed });
         self.tree.setActivateHandler(self, activateItem);
         self.tree.on_change = .{ .context = self, .callback = treeChanged };
@@ -139,6 +151,8 @@ pub const CustomTreeView = struct {
     pub fn deinit(self: *CustomTreeView) void {
         self.cancelReveals();
         self.reveals.deinit(self.allocator);
+        if (self.dom_body) |*body| body.deinit();
+        self.dom_body = null;
         self.tree.deinit();
         self.clearItems();
         self.items.deinit(self.allocator);
@@ -429,52 +443,266 @@ pub const CustomTreeView = struct {
     fn renderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
         const self: *CustomTreeView = @ptrCast(@alignCast(context));
         _ = focused;
-        var body = rect;
-        const message = if (self.message.len > 0) self.message else if (self.tree.count() == 0) if (self.tree.hasPending()) "Loading..." else "No items" else "";
-        if (message.len > 0 and body.h >= 1) {
-            _ = drawText(grid, ui.cell.snap(body.x) + 1, ui.cell.snap(body.y), ui.cell.snap(body.w) -| 1, message, .{ .fg = ui.cell.packColor(.{ .r = 160, .g = 160, .b = 160 }) });
-            body.y += 1;
-            body.h -= 1;
-        }
-        self.tree.render(grid, body);
+        try self.renderDomBody(grid, rect);
     }
 
-    fn renderRow(context: *anyopaque, row: *const Row, node: *Tree.Node, _: []const *Tree.Node) void {
-        const self: *CustomTreeView = @ptrCast(@alignCast(context));
+    fn bodySurface(self: *CustomTreeView) *dom_view_surface.BodySurface {
+        if (self.dom_body == null) self.dom_body = dom_view_surface.BodySurface.init(self.allocator);
+        return &self.dom_body.?;
+    }
+
+    /// Builds the message row and the visible extension-tree rows as DOM
+    /// elements under a `ui.ScrollView`, paints that surface and blits it into
+    /// the host grid. Tree/list state and input stay in the ported tree; this
+    /// method replaces only the cell-row painting path.
+    fn renderDomBody(self: *CustomTreeView, grid: *ui.CellGrid, rect: ui.Rect) !void {
+        const x = ui.cell.snap(rect.x);
+        const y = ui.cell.snap(rect.y);
+        const width = ui.cell.snap(rect.w);
+        const height = ui.cell.snap(rect.h);
+        if (width == 0 or height == 0) return;
+
+        const message = if (self.message.len > 0)
+            self.message
+        else if (self.tree.count() == 0)
+            if (self.tree.hasPending()) "Loading..." else "No items"
+        else
+            "";
+        const message_rows: usize = @intFromBool(message.len > 0 and height >= 1);
+
+        const doc = try self.bodySurface().begin(width, height, tree_row_background) orelse return;
+        _ = try doc.registerSheet(tree_css.sheet);
+        const root = doc.root orelse return;
+
+        if (message_rows > 0) {
+            _ = try appendCellText(doc, root, 1, 0, width -| 1, message, .{ .fg = tree_message_foreground });
+        }
+
+        const rows = height -| message_rows;
+        if (rows > 0) {
+            const list_rect = ui.Rect{
+                .x = rect.x,
+                .y = rect.y + @as(f64, @floatFromInt(message_rows)),
+                .w = rect.w,
+                .h = @floatFromInt(rows),
+            };
+            self.tree.tree.view.prepareRender(list_rect);
+
+            const total = self.tree.count();
+            const scroll_top = @min(ui.cell.snap(self.tree.scrollTop()), total);
+            // The extension tree never painted a cell scrollbar; the wheel and
+            // keyboard scrolling stay in the tree, so the viewport keeps the
+            // full width and `ScrollView` only translates/clips the content.
+            try self.list_scroll_view.init(doc, root, .{
+                .top = @floatFromInt(message_rows),
+                .width = width,
+                .height = rows,
+                .content_height = total,
+                .initial_scroll = scroll_top,
+                .scrollbar = false,
+                .background = null,
+            });
+
+            const view = &self.tree.tree.view.widget.view;
+            const selected = view.selection();
+            const list_focused = view.focused;
+            const hovered = view.hovered;
+            const list_hovered = view.mouse_inside;
+            const guides = switch (self.tree.tree.view.options.render_indent_guides) {
+                .none => false,
+                .always => true,
+                .on_hover => list_hovered,
+            };
+            const content = self.list_scroll_view.contentNode();
+            var index = scroll_top;
+            const end = @min(scroll_top + rows, total);
+            while (index < end) : (index += 1) {
+                const node = self.tree.renderedNode(index) orelse continue;
+                const is_selected = selected != null and selected.? == index;
+                const row_bg = if (is_selected)
+                    (if (list_focused) tree_selected_background else tree_inactive_selected_background)
+                else if (hovered != null and hovered.? == index)
+                    tree_hover_background
+                else
+                    tree_row_background;
+                const row_node = try doc.createElement(.div);
+                try row_node.addClass(tree_css.Class.monaco_tl_row);
+                row_node.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = @floatFromInt(index) },
+                    .width = .{ .cells = @floatFromInt(width) },
+                    .height = .{ .cells = 1 },
+                    .overflow = .hidden,
+                    .background = row_bg,
+                });
+                _ = try content.appendChild(row_node);
+                try self.renderRowDom(doc, row_node, node, width, tree_row_foreground, guides);
+            }
+
+            // Sticky ancestor rows are a separate overlay above the scrolling
+            // content. The tree's sticky projection is disabled by default but
+            // the paint path stays available when a view enables it.
+            const sticky = self.tree.tree.stickyScrollNodes();
+            if (sticky.len > 0) {
+                const overlay = try doc.createElement(.div);
+                overlay.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = @floatFromInt(message_rows) },
+                    .width = .{ .cells = @floatFromInt(width) },
+                    .height = .{ .cells = @floatFromInt(rows) },
+                    .overflow = .hidden,
+                });
+                _ = try root.appendChild(overlay);
+                const sticky_hovered = self.tree.tree.view.stickyScrollHovered();
+                for (sticky, 0..) |sticky_node, sticky_index| {
+                    const visible_top = @ceil(sticky_node.position);
+                    const visible_bottom = @floor(sticky_node.position + sticky_node.height);
+                    if (visible_bottom <= 0 or visible_top >= @as(f64, @floatFromInt(rows))) continue;
+                    const clipped_top = @max(visible_top, 0);
+                    const clipped_bottom = @min(visible_bottom, @as(f64, @floatFromInt(rows)));
+                    if (clipped_bottom <= clipped_top) continue;
+                    const compressed = sticky_node.node.element orelse continue;
+                    if (compressed.elements.len == 0) continue;
+                    const node = compressed.elements[compressed.elements.len - 1];
+                    const sticky_row = try doc.createElement(.div);
+                    try sticky_row.addClass(tree_css.Class.monaco_tl_row);
+                    sticky_row.setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .cells = 0 },
+                        .top = .{ .cells = clipped_top },
+                        .width = .{ .cells = @floatFromInt(width) },
+                        .height = .{ .cells = clipped_bottom - clipped_top },
+                        .overflow = .hidden,
+                        .background = if (sticky_hovered == sticky_index) tree_hover_background else tree_row_background,
+                    });
+                    _ = try overlay.appendChild(sticky_row);
+                    try self.renderRowDom(doc, sticky_row, node, width, tree_row_foreground, guides);
+                }
+            }
+        }
+
+        try self.bodySurface().finish(grid, x, y, width, height);
+    }
+
+    fn renderRowDom(
+        self: *CustomTreeView,
+        doc: *ui.Document,
+        row_node: *ui.Node,
+        node: *const Tree.Node,
+        width: usize,
+        fg: ui.Color,
+        render_indent_guides: bool,
+    ) !void {
         const item = node.element orelse return;
-        const bg: ui.Color = if (row.selected) if (row.focused_selection) .{ .r = 4, .g = 57, .b = 94 } else .{ .r = 55, .g = 55, .b = 61 } else if (row.hovered) .{ .r = 42, .g = 45, .b = 46 } else .{ .r = 30, .g = 30, .b = 33 };
-        const style: ui.cell.PaintStyle = .{ .fg = ui.cell.packColor(.{ .r = 204, .g = 204, .b = 204 }), .bg = ui.cell.packColor(bg) };
-        row.grid.fillRect(@floatFromInt(row.x), @floatFromInt(row.y), @floatFromInt(row.width), 1, style);
-        const right = row.x + row.width;
-        var x = @min(right, row.x + 1);
-        for (0..node.depth -| 1) |_| {
-            if (x >= right) break;
-            if (row.render_indent_guides) row.grid.putCodepoint(x, row.y, '│', 1, style);
-            x = @min(right, x + 2);
+        const base = DomTextStyle{ .fg = fg };
+        const right = width;
+        if (render_indent_guides and node.depth > 1 and right > 1) {
+            const guides_width = @min((node.depth -| 1) * 2, right - 1);
+            var guides = std.array_list.Managed(u8).init(self.allocator);
+            defer guides.deinit();
+            for (0..node.depth -| 1) |_| {
+                try guides.appendSlice("│ ");
+            }
+            _ = try appendCellText(doc, row_node, 1, 0, guides_width, guides.items, base);
         }
-        if (x < right) {
-            row.grid.putCodepoint(x, row.y, if (node.has_children) if (self.tree.isCollapsed(item)) '▸' else '▾' else ' ', 1, style);
-            x = @min(right, x + 2);
-        }
+        var x: usize = @min(right, 1 + (node.depth -| 1) * 2);
+        if (x >= right) return;
+        _ = try appendCellText(doc, row_node, x, 0, right - x, if (node.has_children)
+            (if (self.tree.isCollapsed(item)) "▸" else "▾")
+        else
+            " ", base);
+        x = @min(right, x + 2);
         if (item.data.checked) |checked| if (x < right) {
-            row.grid.putCodepoint(x, row.y, if (checked) '☑' else '☐', 1, style);
+            _ = try appendCellText(doc, row_node, x, 0, right - x, if (checked) "☑" else "☐", base);
             x = @min(right, x + 2);
         };
-        x += drawText(row.grid, x, row.y, right - x, item.data.label, style);
-        if (x < right and item.data.description.len > 0) _ = drawText(row.grid, x + 1, row.y, right - x - 1, item.data.description, .{ .fg = ui.cell.packColor(.{ .r = 145, .g = 145, .b = 145 }), .bg = style.bg });
+        x += try appendCellText(doc, row_node, x, 0, right - x, item.data.label, base);
+        if (x < right and item.data.description.len > 0) {
+            _ = try appendCellText(doc, row_node, x + 1, 0, right - x - 1, item.data.description, .{ .fg = tree_description_foreground });
+        }
     }
 };
 
-fn drawText(grid: *ui.CellGrid, x: usize, y: usize, width: usize, text: []const u8, style: ui.cell.PaintStyle) usize {
-    var col: usize = 0;
+fn ignoreCellRow(_: *anyopaque, _: *const Row, _: *Tree.Node, _: []const *Tree.Node) void {}
+
+/// One styled run of cells for the DOM row body. Colors and attributes are the
+/// same terminal theme end states the cell renderer used.
+const DomTextStyle = struct {
+    fg: ui.Color,
+    bg: ?ui.Color = null,
+    bold: bool = false,
+    underline: bool = false,
+    strikethrough: bool = false,
+};
+
+/// Appends one absolutely positioned text span and returns the cells it used.
+/// The tree row is a cell layout: indentation, twisties and labels are placed
+/// by this view, and the DOM span is clipped to the accepted cells.
+fn appendCellText(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    left: usize,
+    top: usize,
+    width: usize,
+    text: []const u8,
+    paint: DomTextStyle,
+) !usize {
+    const clipped = trimRightToFit(text, width);
+    const used = textWidth(clipped);
+    if (used == 0) return 0;
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(used) },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .background = paint.bg,
+    });
+    const node = try doc.createText(clipped);
+    node.setStyle(.{
+        .color = paint.fg,
+        .bold = paint.bold,
+        .underline = paint.underline,
+        .strikethrough = paint.strikethrough,
+    });
+    _ = try span.appendChild(node);
+    _ = try parent.appendChild(span);
+    return used;
+}
+
+fn textWidth(text: []const u8) usize {
+    var width: usize = 0;
     var offset: usize = 0;
-    while (offset < text.len and col < width) {
+    while (offset < text.len) {
         const decoded = ui.dom.decodeAt(text, offset);
-        const cells = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (col + cells > width) break;
-        grid.putCodepoint(x + col, y, decoded.cp, cells, style);
-        col += cells;
+        width += ui.dom.defaultMeasureWidth(decoded.cp);
         offset += decoded.len;
     }
-    return col;
+    return width;
 }
+
+fn trimRightToFit(text: []const u8, width: usize) []const u8 {
+    var remaining = width;
+    var offset: usize = 0;
+    while (offset < text.len) {
+        const decoded = ui.dom.decodeAt(text, offset);
+        const cells = ui.dom.defaultMeasureWidth(decoded.cp);
+        if (cells > remaining) break;
+        remaining -= cells;
+        offset += decoded.len;
+    }
+    return text[0..offset];
+}
+
+const tree_row_foreground = ui.Color{ .r = 204, .g = 204, .b = 204 };
+const tree_description_foreground = ui.Color{ .r = 145, .g = 145, .b = 145 };
+const tree_message_foreground = ui.Color{ .r = 160, .g = 160, .b = 160 };
+const tree_row_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
+const tree_selected_background = ui.Color{ .r = 4, .g = 57, .b = 94 };
+const tree_inactive_selected_background = ui.Color{ .r = 55, .g = 55, .b = 61 };
+const tree_hover_background = ui.Color{ .r = 42, .g = 46, .b = 46 };
