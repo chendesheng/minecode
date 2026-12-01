@@ -845,8 +845,20 @@ pub const TerminalWorkbench = struct {
             }.run,
         });
         errdefer self.breadcrumbs.deinit();
-        self.editor_drop_target.init(allocator, self.part, &self.window_events, &self.configuration, &self.theme_palette, &self.frame, &self.pointer, .{
+        self.editor_drop_target.init(allocator, self.part, &self.window_events, &self.configuration, &self.theme_palette, &self.pointer, .{
             .context = self,
+            .overlay_document = struct {
+                fn run(context: *anyopaque) *ui.Document {
+                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                    return host.overlayDocument();
+                }
+            }.run,
+            .file_icon_theme = struct {
+                fn run(context: *anyopaque) file_icon.FileIconThemeData {
+                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                    return host.getFileIconTheme();
+                }
+            }.run,
             .terminal_panel_rect = struct {
                 fn run(context: *anyopaque) ?ui.Rect {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));

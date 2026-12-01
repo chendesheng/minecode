@@ -25,6 +25,7 @@ const sidebar_part_mod = @import("../vs/workbench/browser/parts/sidebar/sidebarP
 const panel_part_mod = @import("../vs/workbench/browser/parts/panel/panelPart.zig");
 const pane_composite_mod = @import("../vs/workbench/browser/parts/paneCompositePart.zig");
 const tab_bar = @import("../vs/workbench/browser/parts/editor/multiEditorTabsControl.zig");
+const editor_drop_target_mod = @import("../vs/workbench/browser/parts/editor/editorDropTarget.zig");
 const search_view_mod = @import("../vs/workbench/contrib/search/browser/searchViewTerminal.zig");
 const PROBLEMS_CONTAINER_ID = @import("../vs/workbench/contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID;
 const BulkEditPane = @import("../vs/workbench/contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
@@ -238,7 +239,6 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
         try paintEditorGroups(workbench, editor_surface);
         renderEditorFrame(workbench);
         if (workbench.part.maximized_group == null) renderDividers(workbench, workbench.part.root);
-        if (workbench.editor_drop_target.drag_target) |target| target.paint(&workbench.frame.next, workbench.theme_palette, workbench.part.cell_borders, @import("../vs/workbench/browser/parts/editor/editorDropTarget.zig").animationsEnabled(if (workbench.configuration) |config| config.interface() else null), time_compat.milliTimestamp(workbench.async_io));
     }
     if (workbench.geometry().panelShown()) {
         try renderPanel(workbench);
@@ -473,7 +473,11 @@ fn paintOverlaysAndStatus(self: *Workbench) !void {
         dialog.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
             std.log.scoped(.workbench).err("dialog render failed: {s}", .{@errorName(err)});
     }
-    try self.editor_drop_target.editor_drag.paintImage(&self.frame.next, self.editor_drop_target.drag_tab_drop != null);
+    self.editor_drop_target.renderDom(
+        self.part.cell_borders,
+        editor_drop_target_mod.animationsEnabled(if (self.configuration) |config| config.interface() else null),
+        time_compat.milliTimestamp(self.async_io),
+    ) catch |err| std.log.scoped(.workbench).err("drag overlay render failed: {s}", .{@errorName(err)});
 }
 
 /// Paints the panel title (composite bar) and the active container's

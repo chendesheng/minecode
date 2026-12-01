@@ -7177,8 +7177,27 @@ test "Workbench: editor drag paints all four destinations and uses the release c
         if (workbench.editor_drop_target.drag_target) |*overlay| overlay.fade_start -= 150;
         const overlay = workbench.editor_drop_target.drag_target orelse return error.MissingDropOverlay;
         try std.testing.expectEqual(zone, overlay.zone);
-        try std.testing.expect(workbench.editor_drop_target.editor_drag.data_transfer.image != null);
+
+        // The drag image and the drop zone are retained overlay DOM nodes, not
+        // cell grids, and the drop zone paints under the ghost.
+        const overlays = workbench.overlayDocument();
+        const ghost = workbench.editor_drop_target.drag_ghost orelse return error.MissingDragGhost;
+        try std.testing.expect(workbench.editor_drop_target.editor_drag.data_transfer.image == null);
+        try std.testing.expect(ghost.parent == overlays.root);
+        try std.testing.expectEqual(@as(f64, 1), ghost.style().height.?.cells);
+        try std.testing.expectEqual(ui.Pointer.grabbing, workbench.pointerShape());
         try renderFrame(workbench, &out.writer);
+
+        // The drop zone is a sibling overlay box that paints under the ghost.
+        const preview = workbench.editor_drop_target.drop_preview orelse return error.MissingDropPreview;
+        try std.testing.expect(preview.parent == overlays.root);
+        try std.testing.expect(preview.nextSibling() == ghost);
+        try std.testing.expectEqual(overlay.rect.w, preview.style().width.?.cells);
+
+        // DOM geometry follows the drag pointer and viewport clamp.
+        const ghost_width: usize = @intFromFloat(ghost.style().width.?.cells);
+        try std.testing.expectEqual(@as(f64, @floatFromInt(@min(edge_x, workbench.cols - ghost_width))), ghost.style().left.?.cells);
+        try std.testing.expectEqual(@as(f64, @floatFromInt(edge_y)), ghost.style().top.?.cells);
 
         const sample_x = ui.cell.snap(overlay.rect.x + overlay.rect.w / 3);
         const sample_y = ui.cell.snap(overlay.rect.y + overlay.rect.h / 3);
@@ -7201,6 +7220,7 @@ test "Workbench: editor drag paints all four destinations and uses the release c
         }
         try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
         try std.testing.expect(workbench.editor_drop_target.drag_target == null and workbench.editor_drop_target.editor_drag.source == null);
+        try std.testing.expect(workbench.editor_drop_target.drag_ghost == null and workbench.editor_drop_target.drop_preview == null);
     }
 }
 

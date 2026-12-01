@@ -337,6 +337,73 @@ test "tabBar: hover background and last-pinned separator" {
     );
 }
 
+test "tabBar: drag image renders the dragged tab as an overlay DOM row" {
+    const allocator = std.testing.allocator;
+    var strip = try Strip.init(allocator, 24, true);
+    defer strip.deinit();
+
+    const doc = strip.document();
+    const ghost = try doc.createElement(.div);
+    ghost.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 12 },
+        .height = .{ .cells = 1 },
+        .overflow = .hidden,
+    });
+    _ = try strip.root.appendChild(ghost);
+    try tabs_control.drawDragImage(doc, ghost, .{
+        .tab = .{ .label = "b.ts", .file_name = "b.ts", .dirty = true },
+        .width = 12,
+    }, null, true);
+    try strip.surface.paintFrame();
+
+    const grid = strip.surface.grid();
+    const text = try grid.rowText(allocator, 0);
+    defer allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "b.ts") != null);
+    // The active tab background and its icon/label come from the strip theme.
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 30, .g = 30, .b = 30 }), grid.bg[grid.index(1, 0)]);
+    try std.testing.expectEqual(@as(u32, 0xE628), grid.cluster[grid.index(1, 0)]);
+    // A dirty tab shows its dot in the reserved close cell.
+    try std.testing.expectEqual(@as(u32, 0x25CF), grid.cluster[grid.index(10, 0)]);
+    // The overlay node is a pointer target like the tab row it mirrors.
+    try std.testing.expectEqual(ui.Pointer.pointer, (try strip.surface.pointerAt(2, 0)).?);
+    try std.testing.expect(ghost.style().border == null);
+}
+
+test "tabBar: label drag image truncates and uses the focus outline" {
+    const allocator = std.testing.allocator;
+    var strip = try Strip.init(allocator, 14, true);
+    defer strip.deinit();
+
+    const doc = strip.document();
+    const ghost = try doc.createElement(.div);
+    ghost.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 10 },
+        .height = .{ .cells = 1 },
+        .overflow = .hidden,
+    });
+    _ = try strip.root.appendChild(ghost);
+    try tabs_control.drawDragImage(doc, ghost, .{
+        .label = "very-long-name.ts",
+        .width = 10,
+    }, null, true);
+    try strip.surface.paintFrame();
+
+    const grid = strip.surface.grid();
+    try std.testing.expectEqual(@as(u32, 0x2026), grid.cluster[grid.index(9, 0)]);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 4, .g = 57, .b = 94 }), grid.bg[grid.index(1, 0)]);
+    // The .monaco-drag-image outline becomes a one-cell protocol border.
+    try std.testing.expectEqual(@as(f64, 1), ghost.style().border.?.top.?);
+    try std.testing.expect(grid.borderSetAt(0, 0).strokeAt(ui.cell_border.Segment.top) != null);
+    try std.testing.expect(grid.borderSetAt(9, 0).strokeAt(ui.cell_border.Segment.right) != null);
+}
+
 test "Workbench: tab close button honors the off setting" {
     try std.testing.expect(tabCloseButtonVisible("right"));
     try std.testing.expect(tabCloseButtonVisible("left"));

@@ -147,17 +147,27 @@ pub fn DragSession(comptime Source: type, comptime Target: type, comptime Payloa
             _ = ended.emit(host, .dragend, source, null, null);
         }
 
-        pub fn paintImage(self: *const Self, grid: *cell.CellGrid, preserve_pointer_row: bool) !void {
-            const image = if (self.data_transfer.image) |*image| image else return;
-            const x = @min(coordinate(self.position.x, self.data_transfer.offset_x), grid.cols -| image.cols);
-            var y = @min(coordinate(self.position.y, self.data_transfer.offset_y), grid.rows -| image.rows);
-            if (preserve_pointer_row and y <= self.position.y and y + image.rows > self.position.y) {
-                y = if (self.position.y + 1 + image.rows <= grid.rows)
+        pub const ImageOrigin = struct { x: usize, y: usize };
+
+        /// Top-left cell of an image of `image_cols` x `image_rows` at the
+        /// current pointer, clamped to the viewport. `preserve_pointer_row`
+        /// moves the image below the pointer row when it would cover it.
+        pub fn dragImageOrigin(self: *const Self, cols: usize, rows: usize, image_cols: usize, image_rows: usize, preserve_pointer_row: bool) ImageOrigin {
+            const x = @min(coordinate(self.position.x, self.data_transfer.offset_x), cols -| image_cols);
+            var y = @min(coordinate(self.position.y, self.data_transfer.offset_y), rows -| image_rows);
+            if (preserve_pointer_row and y <= self.position.y and y + image_rows > self.position.y) {
+                y = if (self.position.y + 1 + image_rows <= rows)
                     self.position.y + 1
                 else
-                    self.position.y -| image.rows;
+                    self.position.y -| image_rows;
             }
-            try grid.paintImage(image, x, y);
+            return .{ .x = x, .y = y };
+        }
+
+        pub fn paintImage(self: *const Self, grid: *cell.CellGrid, preserve_pointer_row: bool) !void {
+            const image = if (self.data_transfer.image) |*image| image else return;
+            const origin = self.dragImageOrigin(grid.cols, grid.rows, image.cols, image.rows, preserve_pointer_row);
+            try grid.paintImage(image, origin.x, origin.y);
         }
 
         fn coordinate(position: usize, offset: isize) usize {

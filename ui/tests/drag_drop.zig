@@ -49,3 +49,28 @@ test "drag and drop follows the release target and ends exactly once" {
     try std.testing.expectEqual(Kind.dragend, host.events.items[host.events.items.len - 1]);
     try std.testing.expect(session.source == null and session.data_transfer.image == null);
 }
+
+test "drag image origin follows the pointer, clamps and preserves the pointer row" {
+    const Session = DragSession(u8, usize, void);
+    var session: Session = .{};
+    session.position = .{ .kind = .move, .x = 5, .y = 3 };
+    var origin = session.dragImageOrigin(20, 10, 4, 1, false);
+    try std.testing.expectEqual(@as(usize, 5), origin.x);
+    try std.testing.expectEqual(@as(usize, 3), origin.y);
+
+    session.data_transfer.offset_x = -1;
+    session.data_transfer.offset_y = -1;
+    origin = session.dragImageOrigin(20, 10, 4, 1, false);
+    try std.testing.expectEqual(@as(usize, 6), origin.x);
+    try std.testing.expectEqual(@as(usize, 4), origin.y);
+
+    session.position = .{ .kind = .move, .x = 19, .y = 9 };
+    origin = session.dragImageOrigin(20, 10, 4, 2, false);
+    try std.testing.expectEqual(@as(usize, 16), origin.x);
+    try std.testing.expectEqual(@as(usize, 8), origin.y);
+    session.position = .{ .kind = .move, .x = 5, .y = 3 };
+    session.data_transfer.offset_x = 0;
+    session.data_transfer.offset_y = 0;
+    origin = session.dragImageOrigin(20, 10, 4, 2, true);
+    try std.testing.expectEqual(@as(usize, 4), origin.y);
+}

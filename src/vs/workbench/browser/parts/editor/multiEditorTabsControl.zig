@@ -32,8 +32,10 @@
 //! - Overflow clips leading tabs behind an ellipsis and reveals the active tab
 //!   with its close cell, instead of a horizontal scrollbar.
 //!
-//! The tab drag image (`editorTabsControl.applyDragImage`) is still painted
-//! into a `ui.CellGrid` by the drop target; it is not part of the strip DOM.
+//! The tab drag image is an overlay DOM node built from the same tab geometry
+//! and theme colors (`drawDragImage`); the drop target positions it at the
+//! pointer on the window overlay surface. Drop-zone rectangles are overlay
+//! boxes painted by `editorDropTarget`.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -228,6 +230,47 @@ fn stringSetting(configuration: ?*ConfigurationService, key: []const u8, fallbac
 
 pub fn tabSizing(config: ?*ConfigurationService) TabSizing {
     return std.meta.stringToEnum(TabSizing, stringSetting(config, "workbench.editor.tabSizing", "fit")) orelse .fit;
+}
+
+pub const CloseButton = struct {
+    visible: bool,
+    left: bool,
+};
+
+/// The `workbench.editor.tabCloseButton` option, shared by the strip and the
+/// drag image so both reserve the same close cell.
+pub fn closeButton(configuration: ?*ConfigurationService) CloseButton {
+    const setting = stringSetting(configuration, "workbench.editor.tabCloseButton", "right");
+    return .{ .visible = tabCloseButtonVisible(setting), .left = std.mem.eql(u8, setting, "left") };
+}
+
+/// Base label/icon state for one tab, shared by the strip and the drag image.
+/// The caller adds the group-model state (pinned/sticky/selected) and the
+/// description, which depend on the group and the label format.
+pub fn baseTabInfo(tab: *const Tab, palette: ?*const theme_colors_mod.ThemeColors, icons: file_icon.FileIconThemeData, close_visible: bool) TabInfo {
+    var info: TabInfo = .{
+        .label = tab.input.getName(),
+        .file_name = std.fs.path.basename(tab.editor.path),
+        .dirty = tab.input.isDirty(),
+        .closeable = close_visible and !tab.input.hasCapability(editor.EditorInputCapabilities.CannotClose),
+    };
+    if (tab.search_editor_input != null) {
+        info.file_name = "";
+        info.icon = .{ .glyph = 0xf002, .color = if (palette) |colors| colors.color("tab.activeForeground", .{ 110, 164, 118 }) else .{ .r = 110, .g = 164, .b = 118 } };
+    } else if (tab.extension_input != null) {
+        info.file_name = "";
+        info.icon = .{ .glyph = 0xEAE6, .color = if (palette) |colors| colors.color("icon.foreground", .{ 197, 197, 197 }) else .{ .r = 197, .g = 197, .b = 197 } };
+    } else if (tab.markdown_panel != null) {
+        info.file_name = "";
+    } else if (tab.terminal_input != null) {
+        info.file_name = "";
+        info.icon = .{ .glyph = '❯', .color = .{ .r = 204, .g = 204, .b = 204 } };
+    } else if (icons.disabled) {
+        info.file_name = "";
+    } else if (info.file_name.len > 0) {
+        info.icon = icons.forFile(info.file_name, tab.editor.languageId());
+    }
+    return info;
 }
 
 /// The themed strip background (upstream `editorGroupHeader.tabsBackground`).
@@ -676,6 +719,139 @@ pub const TabDom = struct {
     }
 };
 
+/// Upstream `.monaco-drag-image` caps the label image at 120px; the terminal
+/// equivalent is this cell width (the old cell drag image used the same cap).
+pub const drag_image_max_width: usize = 18;
+
+/// Width of the label-only drag image: `min(text + 2, 18)`, like upstream
+/// `applyDragImage` and the cell image it replaced.
+pub fn dragImageWidth(label: []const u8) usize {
+    var text_width: usize = 0;
+    var offset: usize = 0;
+    while (offset < label.len and text_width < drag_image_max_width) {
+        const decoded = ui.dom.decodeAt(label, offset);
+        text_width += ui.dom.defaultMeasureWidth(decoded.cp);
+        offset += decoded.len;
+    }
+    return @min(text_width + 2, drag_image_max_width);
+}
+
+/// The drag image contents: either the dragged tab's row (upstream uses the
+/// tab element as the drag image when sizing is not `shrink`) or a label-only
+/// image (the `applyDragImage` path used for multiple selected editors).
+pub const DragImage = struct {
+    label: []const u8 = "",
+    /// The tab's icon/label/dirty/close cells; null builds the label image.
+    tab: ?TabInfo = null,
+    width: usize,
+    /// The dragged tab is the group's active tab.
+    active: bool = true,
+    close_button_left: bool = false,
+};
+
+/// Draws the one-row drag image under `root`, which the drop target already
+/// positioned on the window overlay surface. This is the DOM replacement for
+/// `editorTabsControl.applyDragImage` and for the captured tab row: the same
+/// tab theme colors, icon, truncated label and dirty/close cell.
+pub fn drawDragImage(
+    doc: *ui.Document,
+    root: *ui.Node,
+    image: DragImage,
+    palette: ?*const theme_colors_mod.ThemeColors,
+    cell_borders: bool,
+) !void {
+    if (image.width == 0) return;
+    var dom = TabDom.init(doc, root, 0, 0, image.width, 1);
+    if (dom.width == 0) return;
+    const width = dom.width;
+
+    if (image.tab) |tab| {
+        const paint = dragTabPaint(tab, image.active, palette);
+        try dom.fill(0, width, paint);
+        var cursor: usize = 1 + if (image.close_button_left) closeWidth(tab) else 0;
+        if (iconFor(tab)) |icon| {
+            if (cursor + 2 <= width -| (if (image.close_button_left) 0 else closeWidth(tab))) {
+                try dom.glyph(cursor, icon.glyph, .{
+                    .fg = ui.cell.packColor(icon.color),
+                    .bg = paint.bg,
+                });
+                cursor += 1;
+                try dom.glyph(cursor, ' ', paint);
+                cursor += 1;
+            }
+        }
+        const reserved_close = closeWidth(tab);
+        const label_end = if (image.close_button_left) width -| 1 else width -| reserved_close -| 1;
+        const label_cells = label_end -| cursor;
+        var label_paint = paint;
+        if (!tab.pinned) label_paint.attrs |= ui.cell.Attr.italic;
+        const drawn = try dom.label(cursor, tab.label, label_cells, label_paint);
+        if (drawn < textWidth(tab.label) and cursor + drawn < label_end) {
+            try dom.glyph(cursor + drawn, 0x2026, label_paint);
+        }
+        // The strip shows the close action on the active, hovered or dirty tab;
+        // the drag image has no hover, so it mirrors the active/dirty states.
+        if (reserved_close == 2 and width >= 4 and (image.active or tab.dirty)) {
+            const close_col = if (image.close_button_left) 0 else width - 2;
+            const glyph: u21 = if (tab.dirty) 0x25CF else 0x00D7;
+            const close_paint = if (tab.dirty)
+                PaintStyle{
+                    .fg = ui.cell.packColor(if (palette) |colors| colors.color("gitDecoration.modifiedResourceForeground", .{ 230, 170, 70 }) else .{ .r = 230, .g = 170, .b = 70 }),
+                    .bg = paint.bg,
+                    .attrs = ui.cell.Attr.bold,
+                }
+            else
+                PaintStyle{ .fg = paint.fg, .bg = paint.bg };
+            try dom.glyph(close_col, glyph, close_paint);
+        }
+        return;
+    }
+
+    const fg: ui.Color = if (palette) |colors| colors.color("list.activeSelectionForeground", .{ 255, 255, 255 }) else .{ .r = 255, .g = 255, .b = 255 };
+    const bg: ui.Color = if (palette) |colors| colors.color("list.activeSelectionBackground", .{ 4, 57, 94 }) else .{ .r = 4, .g = 57, .b = 94 };
+    const paint: PaintStyle = .{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg) };
+    try dom.fill(0, width, paint);
+    const drawn = try dom.label(1, image.label, width -| 2, paint);
+    if (drawn < textWidth(image.label) and 1 + drawn < width) {
+        try dom.glyph(1 + drawn, 0x2026, paint);
+    }
+    if (cell_borders) {
+        // Upstream draws a 1px outline; the protocol stroke is one cell wide.
+        var style = root.style().*;
+        style.border = .all(1);
+        style.border_style = .single;
+        style.border_color = if (palette) |colors| colors.color("list.focusOutline", .{ 0, 127, 212 }) else ui.Color{ .r = 0, .g = 127, .b = 212 };
+        root.setStyle(style);
+    }
+}
+
+/// The tab's strip colors, reduced to the states a drag image can show: the
+/// dragged tab is active or an inactive selected tab. Unfocused-group hover
+/// variants are irrelevant because the drag starts in the focused group.
+fn dragTabPaint(tab: TabInfo, active: bool, palette: ?*const theme_colors_mod.ThemeColors) PaintStyle {
+    if (palette) |colors| {
+        if (active) return .{
+            .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 245, 245, 245 })),
+            .bg = ui.cell.packColor(colors.color("tab.activeBackground", .{ 30, 30, 30 })),
+            .attrs = ui.cell.Attr.bold,
+        };
+        if (tab.selected) return .{
+            .fg = ui.cell.packColor(colors.color("tab.selectedForeground", .{ 245, 245, 245 })),
+            .bg = ui.cell.packColor(colors.color("tab.selectedBackground", .{ 55, 55, 61 })),
+        };
+        return .{
+            .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 150, 150, 150 })),
+            .bg = ui.cell.packColor(colors.color("tab.inactiveBackground", .{ 37, 37, 38 })),
+        };
+    }
+    if (active) return base_active_style;
+    if (tab.selected) return .{
+        .fg = ui.cell.packColor(.{ .r = 245, .g = 245, .b = 245 }),
+        .bg = ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 }),
+    };
+    return base_inactive_style;
+}
+
 fn textPaint(paint: PaintStyle) ui.Style {
     return .{
         .color = if (paint.fg == 0) null else ui.cell.unpackColor(paint.fg),
@@ -812,32 +988,11 @@ fn computeTabLabels(scratch: std.mem.Allocator, pane: *GroupView, ordered: []con
     var duplicates: std.StringArrayHashMapUnmanaged(std.ArrayList(usize)) = .empty;
     const icons: file_icon.FileIconThemeData = if (options.theme_service) |service| service.getFileIconTheme() else .{};
     for (ordered, infos, 0..) |tab, *info, index| {
-        const name = tab.input.getName();
-        info.* = .{
-            .label = name,
-            .file_name = std.fs.path.basename(tab.editor.path),
-            .dirty = tab.input.isDirty(),
-            .pinned = pane.group.model.isPinned(.{ .editor = tab.input }),
-            .sticky = pane.group.model.isSticky(.{ .editor = tab.input }),
-            .selected = pane.group.model.isSelected(.{ .editor = tab.input }),
-            .closeable = close_visible and !tab.input.hasCapability(editor.EditorInputCapabilities.CannotClose),
-        };
-        if (tab.search_editor_input != null) {
-            info.file_name = "";
-            info.icon = .{ .glyph = 0xf002, .color = if (options.palette) |palette| palette.color("tab.activeForeground", .{ 110, 164, 118 }) else .{ .r = 110, .g = 164, .b = 118 } };
-        } else if (tab.extension_input != null) {
-            info.file_name = "";
-            info.icon = .{ .glyph = 0xEAE6, .color = if (options.palette) |palette| palette.color("icon.foreground", .{ 197, 197, 197 }) else .{ .r = 197, .g = 197, .b = 197 } };
-        } else if (tab.markdown_panel != null) {
-            info.file_name = "";
-        } else if (tab.terminal_input != null) {
-            info.file_name = "";
-            info.icon = .{ .glyph = '❯', .color = .{ .r = 204, .g = 204, .b = 204 } };
-        } else if (icons.disabled) {
-            info.file_name = "";
-        } else if (info.file_name.len > 0) {
-            info.icon = icons.forFile(info.file_name, tab.editor.languageId());
-        }
+        info.* = baseTabInfo(tab, options.palette, icons, close_visible);
+        info.pinned = pane.group.model.isPinned(.{ .editor = tab.input });
+        info.sticky = pane.group.model.isSticky(.{ .editor = tab.input });
+        info.selected = pane.group.model.isSelected(.{ .editor = tab.input });
+        const name = info.label;
         const description = (try tabDescription(scratch, tab, verbosity, options.workspace)) orelse continue;
         info.description = description;
         if (shorten_duplicates) {

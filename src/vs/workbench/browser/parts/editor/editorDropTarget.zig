@@ -2,8 +2,20 @@
 // `src/vs/workbench/browser/parts/editor/editorDropTarget.ts` and the drop
 // locations of `src/vs/base/browser/ui/grid/grid.ts`.
 //
-// The browser overlay is painted into the terminal cell grid. The group and
-// editor targets share upstream's drop-area and split-direction decisions.
+// Terminal adaptation: upstream appends the drag image and the drop overlay as
+// browser DOM nodes. Here they are retained `ui` nodes on the window overlay
+// surface (`renderDom`), so they paint above the UI surface and cell content.
+// Cells have no alpha, so the translucent `editorGroup.dropBackground` tint is
+// pre-composited over the theme background and the fill therefore covers the
+// editor text underneath during the drag; the active-contrast dashed outline
+// becomes a solid cell-border-protocol box at the default stroke priority
+// because DOM borders expose only a solid stroke. The generic `ui.DragSession`
+// still stores a cell drag image for non-editor consumers, but this target no
+// longer sets one.
+//
+// The group and editor targets share upstream's drop-area and split-direction
+// decisions and keep the drag session, hover deadline and drop behavior
+// unchanged.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -86,9 +98,11 @@ pub fn DropOverlay(comptime Pane: type) type {
             };
         }
 
-        /// Port of updateStyles and the overlay's CSS fade and move. A text
-        /// terminal implements the translucent background by blending colors.
-        pub fn paint(self: Self, cells: *ui.CellGrid, theme: ?*const ThemeColors, borders: bool, animate: bool, now: i64) void {
+        /// Port of updateStyles and the overlay's CSS fade and move. Cells
+        /// have no alpha, so the translucent drop background is pre-composited
+        /// over the theme background; the contrast outline becomes a solid
+        /// protocol border because DOM borders expose no dashed stroke.
+        pub fn applyDom(self: Self, node: *ui.Node, theme: ?*const ThemeColors, cell_borders: bool, animate: bool, now: i64) void {
             const rect = if (animate) self.rectangle(now) else self.rect;
             const progress: f32 = if (animate) @floatCast(easeOut(now, self.fade_start, fade_duration)) else 1;
             const scheme = if (theme) |colors| colors.theme.theme_type else .DARK;
@@ -103,20 +117,36 @@ pub fn DropOverlay(comptime Pane: type) type {
                 .HIGH_CONTRAST_DARK => 0,
                 else => 0.5,
             };
-            const defaults: ui.cell.PaintStyle = .{
-                .fg = ui.cell.packColor(if (theme) |colors| colors.foreground else .{ .r = 204, .g = 204, .b = 204 }),
-                .bg = ui.cell.packColor(if (theme) |colors| colors.background else .{ .r = 30, .g = 30, .b = 30 }),
-            };
-            cells.tintRect(rect, color, alpha * progress, defaults);
+            const background: ui.Color = if (theme) |colors| colors.background else .{ .r = 30, .g = 30, .b = 30 };
+            var fill: ?ui.Color = null;
+            const effective = alpha * progress;
+            if (effective > 0.001) fill = blend(background, color, effective);
+            var outline: ?ui.Color = null;
             if (scheme == .HIGH_CONTRAST_DARK or scheme == .HIGH_CONTRAST_LIGHT) {
                 const fallback: [3]u8 = if (scheme == .HIGH_CONTRAST_LIGHT) .{ 0x0f, 0x4a, 0x85 } else .{ 0xf3, 0x85, 0x18 };
                 const contrast = theme.?.color("contrastActiveBorder", fallback);
-                if (borders) {
-                    paintContrastOutline(cells, rect, contrast);
-                } else if (alpha == 0) {
-                    cells.tintRect(rect, contrast, 0.25 * progress, defaults);
+                if (cell_borders) {
+                    outline = contrast;
+                } else if (alpha == 0 and 0.25 * progress > 0.001) {
+                    fill = blend(background, contrast, 0.25 * progress);
                 }
             }
+            var style: ui.Style = .{
+                .position = .absolute,
+                .left = .{ .cells = rect.x },
+                .top = .{ .cells = rect.y },
+                .width = .{ .cells = rect.w },
+                .height = .{ .cells = rect.h },
+                .overflow = .hidden,
+                .background = fill,
+            };
+            if (outline) |stroke| {
+                // 3 cells -> 48/256, the direct cell painter's stroke width.
+                style.border = .all(3);
+                style.border_style = .single;
+                style.border_color = stroke;
+            }
+            if (!std.meta.eql(node.style().*, style)) node.setStyle(style);
         }
     };
 }
@@ -128,22 +158,20 @@ fn easeOut(now: i64, start: i64, duration: i64) f64 {
     return 1 - remaining * remaining * remaining;
 }
 
-fn paintContrastOutline(cells: *ui.CellGrid, rect: ui.Rect, color: ui.Color) void {
-    const stroke: ui.cell_border.Stroke = .{ .width = 48, .color = .{ .rgb = color }, .priority = 3, .style = .dashed };
-    const edge = ui.cell_border.Segment;
-    const left = ui.cell.snap(rect.x);
-    const top = ui.cell.snap(rect.y);
-    const right = ui.cell.snap(rect.right());
-    const bottom = ui.cell.snap(rect.bottom());
-    if (left >= right or top >= bottom) return;
-    for (left..right) |col| {
-        cells.addBorder(col, top, edge.top, stroke);
-        cells.addBorder(col, bottom - 1, edge.bottom, stroke);
-    }
-    for (top..bottom) |row| {
-        cells.addBorder(left, row, edge.left, stroke);
-        cells.addBorder(right - 1, row, edge.right, stroke);
-    }
+/// Composites a translucent theme color over the surface background, the
+/// terminal equivalent of the browser's overlay tint.
+fn blend(background: ui.Color, foreground: ui.Color, alpha: f32) ui.Color {
+    return .{
+        .r = mix(background.r, foreground.r, alpha),
+        .g = mix(background.g, foreground.g, alpha),
+        .b = mix(background.b, foreground.b, alpha),
+    };
+}
+
+fn mix(background: u8, foreground: u8, alpha: f32) u8 {
+    const blended = @as(f32, @floatFromInt(foreground)) * alpha +
+        @as(f32, @floatFromInt(background)) * (1 - alpha);
+    return @intFromFloat(@round(std.math.clamp(blended, 0, 255)));
 }
 
 pub fn dropArea(rect: ui.Rect, tab_offset: usize) ui.Rect {
@@ -242,6 +270,7 @@ const ConfigurationService = @import("../../../services/configuration/browser/co
 const window = @import("../../../../base/common/windowDispatch.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const terminal_panel = @import("../../../contrib/terminal/browser/terminalTabbedView.zig");
+const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
 const builtin = @import("builtin");
 
 const DragSource = struct { pane: *GroupPane, tab: ?*Tab };
@@ -270,14 +299,14 @@ const TabClick = struct {
 
 /// The drop target owns the drag, hover activation deadline and overlay. The
 /// terminal uses DragSession instead of browser DragEvent/DataTransfer. It
-/// supplies the current frame and pointer for drag-image projection, plus
-/// narrow lifetime/focus adapters for groups and terminal input transfers.
+/// supplies the pointer for drag-image projection, the window overlay document
+/// the ghost and drop zone live in, plus narrow lifetime/focus adapters for
+/// groups and terminal input transfers.
 pub const EditorDropTarget = struct {
     allocator: std.mem.Allocator,
     part: *EditorPart,
     configuration: *?*ConfigurationService,
     theme_palette: *?*ThemeColors,
-    frame: *ui.Frame,
     pointer: *ui.Pointer,
     host: Host,
     editor_drag: EditorDrag = .{},
@@ -285,11 +314,20 @@ pub const EditorDropTarget = struct {
     drag_tab_drop: ?TabDrop = null,
     drag_hover: ?DragHover = null,
     drag_task: window.Task,
+    /// Retained drag image node on the window overlay surface.
+    drag_ghost: ?*ui.Node = null,
+    drag_ghost_width: usize = 0,
+    /// Retained drop-zone rectangle on the window overlay surface.
+    drop_preview: ?*ui.Node = null,
     tab_selection_anchor: ?struct { pane: *GroupPane, tab: *Tab } = null,
     last_tab_click: ?TabClick = null,
 
     pub const Host = struct {
         context: *anyopaque,
+        /// The window-level overlay document painted after the UI surface.
+        overlay_document: *const fn (*anyopaque) *ui.Document,
+        /// The active file-icon theme, so the drag image matches the tab strip.
+        file_icon_theme: *const fn (*anyopaque) file_icon.FileIconThemeData,
         terminal_panel_rect: *const fn (*anyopaque) ?ui.Rect,
         clear_hover: *const fn (*anyopaque) void,
         activate_index: *const fn (*anyopaque, usize) anyerror!void,
@@ -301,12 +339,13 @@ pub const EditorDropTarget = struct {
         focus_pane: *const fn (*anyopaque, *GroupPane) anyerror!void,
     };
 
-    pub fn init(self: *EditorDropTarget, allocator: std.mem.Allocator, part: *EditorPart, queue: *window.Queue, configuration: *?*ConfigurationService, theme_palette: *?*ThemeColors, frame: *ui.Frame, pointer: *ui.Pointer, host: Host) void {
-        self.* = .{ .allocator = allocator, .part = part, .configuration = configuration, .theme_palette = theme_palette, .frame = frame, .pointer = pointer, .host = host, .drag_task = .{ .queue = queue, .context = self, .run = onEditorDragDeadline } };
+    pub fn init(self: *EditorDropTarget, allocator: std.mem.Allocator, part: *EditorPart, queue: *window.Queue, configuration: *?*ConfigurationService, theme_palette: *?*ThemeColors, pointer: *ui.Pointer, host: Host) void {
+        self.* = .{ .allocator = allocator, .part = part, .configuration = configuration, .theme_palette = theme_palette, .pointer = pointer, .host = host, .drag_task = .{ .queue = queue, .context = self, .run = onEditorDragDeadline } };
     }
 
     pub fn deinit(self: *EditorDropTarget) void {
         self.clearTabDrag();
+        self.destroyDragNodes();
         self.drag_task.schedule(null);
     }
 
@@ -389,6 +428,7 @@ pub const EditorDropTarget = struct {
                 self.drag_hover = null;
                 self.drag_target = null;
                 self.drag_tab_drop = null;
+                self.destroyDropPreview();
             },
             .drag => self.pointer.* = .no_drop,
             .dragover => self.onEditorDragOver(event),
@@ -400,11 +440,15 @@ pub const EditorDropTarget = struct {
                 self.drag_target = null;
                 self.drag_tab_drop = null;
                 self.drag_hover = null;
+                self.destroyDragNodes();
                 self.pointer.* = .default;
             },
         }
     }
 
+    /// Builds upstream's drag image as a retained overlay node. A single tab
+    /// keeps its strip row (icon, label, dirty/close); multiple selected
+    /// editors use the label-only `.monaco-drag-image` form.
     fn onEditorDragStart(self: *EditorDropTarget, event: *EditorDrag.Event) !void {
         const source = event.source;
         self.host.clear_hover(self.host.context);
@@ -424,16 +468,19 @@ pub const EditorDropTarget = struct {
         if (tabs.items.len == 0) return error.EmptyDrag;
         event.data_transfer.payload = try tabs.toOwnedSlice();
 
-        const frame = if (self.frame.have_prev) &self.frame.prev else &self.frame.next;
-        if (source.tab != null and event.data_transfer.payload.?.len == 1 and
-            tab_bar.tabSizing(self.configuration.*) != .shrink)
-        {
-            const row = ui.cell.snap(source.pane.rect.y);
-            for (source.pane.hits.items) |hit| {
-                if (source.pane.tabAtIndex(self.allocator, hit.index) != source.tab) continue;
-                if (hit.end > hit.start and hit.end <= frame.cols and row < frame.rows) {
-                    const image = try frame.captureRow(self.allocator, hit.start, row, hit.end - hit.start);
-                    event.data_transfer.setDragImage(image, 0, 0);
+        const close = tab_bar.closeButton(self.configuration.*);
+        if (source.tab) |dragged| {
+            if (event.data_transfer.payload.?.len == 1 and tab_bar.tabSizing(self.configuration.*) != .shrink) {
+                for (source.pane.hits.items) |hit| {
+                    if (source.pane.tabAtIndex(self.allocator, hit.index) != dragged) continue;
+                    if (hit.end <= hit.start) continue;
+                    const info = tab_bar.baseTabInfo(dragged, self.theme_palette.*, self.host.file_icon_theme(self.host.context), close.visible);
+                    try self.createDragGhost(.{
+                        .tab = info,
+                        .width = hit.end - hit.start,
+                        .active = source.pane.activeTab() == dragged,
+                        .close_button_left = close.left,
+                    }, 0);
                     return;
                 }
             }
@@ -446,8 +493,94 @@ pub const EditorDropTarget = struct {
         else
             try std.fmt.allocPrint(self.allocator, "{s} + {d}", .{ name, count - 1 });
         defer if (count > 1) self.allocator.free(label);
-        const image = try editor_tabs_control.applyDragImage(self.allocator, label, self.theme_palette.*, self.part.cell_borders);
-        event.data_transfer.setDragImage(image, -1, -1);
+        try self.createDragGhost(.{ .label = label, .width = tab_bar.dragImageWidth(label) }, -1);
+    }
+
+    /// Creates the one-row ghost under the overlay document root. `offset`
+    /// matches the old `DataTransfer.setDragImage` values: 0 keeps the tab row
+    /// under the pointer, -1 places the label image one cell down and right.
+    fn createDragGhost(self: *EditorDropTarget, image: tab_bar.DragImage, offset: isize) !void {
+        const doc = self.host.overlay_document(self.host.context);
+        const root = doc.root orelse return error.MissingOverlayRoot;
+        const width = @min(image.width, doc.cols);
+        if (width == 0) return error.EmptyDragImage;
+        self.destroyDragGhost();
+        const node = try doc.createElement(.div);
+        errdefer doc.destroy(node);
+        node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .overflow = .hidden,
+        });
+        var spec = image;
+        spec.width = width;
+        try tab_bar.drawDragImage(doc, node, spec, self.theme_palette.*, self.part.cell_borders);
+        _ = try root.appendChild(node);
+        self.drag_ghost = node;
+        self.drag_ghost_width = width;
+        self.editor_drag.data_transfer.offset_x = offset;
+        self.editor_drag.data_transfer.offset_y = offset;
+        self.positionDragGhost(doc);
+    }
+
+    /// Projects the ghost to the current pointer, the DOM equivalent of
+    /// `DragSession.paintImage`.
+    fn positionDragGhost(self: *EditorDropTarget, doc: *ui.Document) void {
+        const ghost = self.drag_ghost orelse return;
+        const origin = self.editor_drag.dragImageOrigin(doc.cols, doc.rows, self.drag_ghost_width, 1, self.drag_tab_drop != null);
+        var style = ghost.style().*;
+        style.left = .{ .cells = @floatFromInt(origin.x) };
+        style.top = .{ .cells = @floatFromInt(origin.y) };
+        if (!std.meta.eql(style, ghost.style().*)) ghost.setStyle(style);
+    }
+
+    fn destroyDragGhost(self: *EditorDropTarget) void {
+        const node = self.drag_ghost orelse return;
+        self.drag_ghost = null;
+        self.drag_ghost_width = 0;
+        node.document.destroy(node);
+    }
+
+    fn destroyDropPreview(self: *EditorDropTarget) void {
+        const node = self.drop_preview orelse return;
+        self.drop_preview = null;
+        node.document.destroy(node);
+    }
+
+    fn destroyDragNodes(self: *EditorDropTarget) void {
+        self.destroyDragGhost();
+        self.destroyDropPreview();
+    }
+
+    /// Paints the drag image and drop zone as retained overlay DOM nodes. The
+    /// host calls this once per frame before the overlay surface is painted.
+    pub fn renderDom(self: *EditorDropTarget, cell_borders: bool, animate: bool, now: i64) !void {
+        const doc = self.host.overlay_document(self.host.context);
+        if (self.drag_ghost != null) self.positionDragGhost(doc);
+        if (self.drag_target) |overlay| {
+            try self.ensureDropPreview(doc);
+            overlay.applyDom(self.drop_preview.?, self.theme_palette.*, cell_borders, animate, now);
+        } else {
+            self.destroyDropPreview();
+        }
+    }
+
+    /// The drop zone paints under the ghost; keep the ghost last so it stays
+    /// above the highlighted rectangle (paint order is DOM child order).
+    fn ensureDropPreview(self: *EditorDropTarget, doc: *ui.Document) !void {
+        if (self.drop_preview != null) return;
+        const root = doc.root orelse return error.MissingOverlayRoot;
+        const node = try doc.createElement(.div);
+        errdefer doc.destroy(node);
+        if (self.drag_ghost) |ghost| {
+            _ = try root.insertBefore(node, ghost);
+        } else {
+            _ = try root.appendChild(node);
+        }
+        self.drop_preview = node;
     }
 
     fn onEditorDragOver(self: *EditorDropTarget, event: *EditorDrag.Event) void {
