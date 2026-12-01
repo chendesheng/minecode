@@ -1,14 +1,26 @@
 // Port of the file history and navigation stack portions of
 // `src/vs/workbench/services/history/browser/historyService.ts`.
 // Terminal editor inputs identify local resources by their native paths.
+// Excludes are resolved once for the whole configuration instead of per
+// workspace root, and deleted paths are pruned from the file watcher events.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const editor_common = @import("../../../common/editor.zig");
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const glob = @import("../../../../base/common/glob.zig");
+const files = @import("../../../../platform/files/common/files.zig");
 
 const GoFilter = @import("../common/history.zig").GoFilter;
 const GoScope = @import("../common/history.zig").GoScope;
+
+fn freeExcludeEntries(allocator: Allocator, entries: []glob.ExcludeEntry) void {
+    for (entries) |entry| {
+        allocator.free(entry.pattern);
+        if (entry.when) |when| allocator.free(when);
+    }
+    allocator.free(entries);
+}
 
 pub const EditorNavigationStackEntry = struct {
     group_id: editor_common.GroupIdentifier,
@@ -134,6 +146,8 @@ pub const HistoryService = struct {
     paths: std.array_list.Managed([]u8),
     max: usize = max_history_items,
     storage: ?storage_mod.IStorageService = null,
+    exclude_provider: ?ExcludeProvider = null,
+    exclude_matcher: ?glob.ParsedExcludeExpression = null,
     history_loaded: bool = false,
     /// All navigation entries are owned by this pool and shared by the
     /// default, group and editor scoped stacks.
@@ -390,6 +404,9 @@ pub const HistoryService = struct {
         // The storage service owns the save-state emitter and the workbench
         // disposes it before this service, so the listener dies with it.
         self.storage = null;
+        self.exclude_provider = null;
+        if (self.exclude_matcher) |*matcher| matcher.deinit();
+        self.exclude_matcher = null;
         for (self.paths.items) |path| self.allocator.free(path);
         self.paths.deinit();
         self.default_stacks.deinit();
@@ -423,6 +440,70 @@ pub const HistoryService = struct {
 
     fn onWillSaveState(_: storage_mod.IWillSaveStateEvent, self: *HistoryService) anyerror!void {
         self.saveState();
+    }
+
+    pub const ExcludeProvider = struct {
+        context: *anyopaque,
+        get: *const fn (*anyopaque, Allocator) anyerror![]glob.ExcludeEntry,
+    };
+
+    /// Upstream `ExcludeResourceGlobMatcher`: `files.exclude`/`search.exclude`
+    /// keep resources out of the recently opened list.
+    pub fn setExcludeProvider(self: *HistoryService, provider: ExcludeProvider) void {
+        self.exclude_provider = provider;
+        if (self.exclude_matcher) |*matcher| matcher.deinit();
+        self.exclude_matcher = null;
+    }
+
+    pub fn refreshExcludes(self: *HistoryService) void {
+        if (self.exclude_matcher) |*matcher| matcher.deinit();
+        self.exclude_matcher = null;
+        self.ensureExcludeMatcher();
+        self.removeExcludedFromHistory();
+    }
+
+    fn ensureExcludeMatcher(self: *HistoryService) void {
+        if (self.exclude_matcher != null) return;
+        const provider = self.exclude_provider orelse return;
+        const entries = provider.get(provider.context, self.allocator) catch return;
+        defer freeExcludeEntries(self.allocator, entries);
+        self.exclude_matcher = glob.parseExcludeExpression(self.allocator, entries, .{}) catch null;
+    }
+
+    fn included(self: *HistoryService, path: []const u8) bool {
+        self.ensureExcludeMatcher();
+        const matcher = if (self.exclude_matcher) |*value| value else return true;
+        return !matcher.matches(path, std.fs.path.basename(path));
+    }
+
+    fn removeExcludedFromHistory(self: *HistoryService) void {
+        if (!self.history_loaded) return;
+        var index: usize = 0;
+        while (index < self.paths.items.len) {
+            if (self.included(self.paths.items[index])) {
+                index += 1;
+                continue;
+            }
+            const removed = self.paths.orderedRemove(index);
+            self.allocator.free(removed);
+        }
+    }
+
+    /// Upstream `onDidFilesChange` deletion handling: removes the file and any
+    /// history entry beneath a deleted folder. The terminal watcher does not
+    /// carry a case-sensitivity flag, so paths match exactly.
+    pub fn removeDeleted(self: *HistoryService, path: []const u8) void {
+        self.ensureHistoryLoaded();
+        var index: usize = 0;
+        while (index < self.paths.items.len) {
+            const entry = self.paths.items[index];
+            if (std.mem.eql(u8, entry, path) or files.isParent(entry, path, false)) {
+                const removed = self.paths.orderedRemove(index);
+                self.allocator.free(removed);
+            } else {
+                index += 1;
+            }
+        }
     }
 
     /// Upstream `ensureHistoryLoaded`: on first use the stored recently-opened
@@ -463,6 +544,7 @@ pub const HistoryService = struct {
     }
 
     fn appendHistory(self: *HistoryService, path: []const u8) !void {
+        if (!self.included(path)) return;
         for (self.paths.items) |existing| {
             if (std.mem.eql(u8, existing, path)) return;
         }
@@ -492,6 +574,7 @@ pub const HistoryService = struct {
 
     /// Moves `path` to the front, deduplicating by exact path.
     pub fn add(self: *HistoryService, path: []const u8) !void {
+        if (!self.included(path)) return;
         self.ensureHistoryLoaded();
         for (self.paths.items, 0..) |existing, index| {
             if (std.mem.eql(u8, existing, path)) {

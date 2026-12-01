@@ -379,6 +379,7 @@ pub const TerminalWorkbench = struct {
     language_status_contribution: ?*@import("../vs/workbench/contrib/languageStatus/browser/languageStatus.zig").LanguageStatusContribution,
     statusbar_api: statusbar_types.IStatusbarService,
     notification_storage: *storage_mod.StorageService,
+    history_initialized: bool = false,
     notification_service: *@import("../vs/workbench/services/notification/common/notificationService.zig").NotificationService,
     notification_api: @import("../vs/platform/notification/common/notification.zig").INotificationService,
     images: ui.image.Runtime,
@@ -1785,6 +1786,8 @@ pub const TerminalWorkbench = struct {
         self.sidebar_action_anchor = null;
         self.history = HistoryService.init(self.allocator);
         errdefer self.history.deinit();
+        self.history.setExcludeProvider(.{ .context = self, .get = historyGetExcludes });
+        self.history_initialized = true;
 
         self.commands = CommandRegistry.init(self.allocator);
         self.working_copy_service = WorkingCopyService.init(self.allocator);
@@ -2339,6 +2342,7 @@ pub const TerminalWorkbench = struct {
             },
         );
         self.configuration.?.attachWindow(&self.window_events);
+        if (self.history_initialized) self.history.refreshExcludes();
         try self.configuration_binding.bind(self.configuration);
         const themes = try self.ensureThemeService();
         try themes.setConfiguration(self.configuration.?);
@@ -2383,6 +2387,11 @@ pub const TerminalWorkbench = struct {
         {
             try self.layout.centerMainEditorLayout(self.layout.isMainEditorCentered(), false);
         }
+        if (config.affectsConfiguration(change, "files.exclude") or
+            config.affectsConfiguration(change, "search.exclude"))
+        {
+            self.history.refreshExcludes();
+        }
         if (config.affectsConfiguration(change, "json") or
             config.affectsConfiguration(change, "http") or
             config.affectsConfiguration(change, "editor.foldingMaximumRegions") or
@@ -2393,6 +2402,9 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn handleFileChanges(self: *TerminalWorkbench, changes: []const @import("../vs/platform/files/common/files.zig").FileChange) void {
+        for (changes) |change| {
+            if (change.type == .DELETED) self.history.removeDeleted(change.resource);
+        }
         self.editor_opening.handleFileChanges(changes);
         if (self.json_client) |client| {
             var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -5182,6 +5194,16 @@ fn accessibilityKeybindingLabel(context: *anyopaque, arena: Allocator, id: []con
 fn accessibilityVisibilityChanged(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.updateContextKeys();
+}
+
+fn historyGetExcludes(context: *anyopaque, allocator: Allocator) anyerror![]glob.ExcludeEntry {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const configuration = self.configuration orelse return allocator.alloc(glob.ExcludeEntry, 0);
+    return search_types.getExcludes(
+        allocator,
+        configuration.getValue("files.exclude", .{}),
+        configuration.getValue("search.exclude", .{}),
+    );
 }
 
 fn quickGetExcludes(context: *anyopaque, allocator: Allocator) anyerror![]glob.ExcludeEntry {

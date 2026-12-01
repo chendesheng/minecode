@@ -134,3 +134,67 @@ test "historyService: history.entries is workspace-scoped storage" {
         try std.testing.expectEqualStrings("/first/a.zig", entries[1]);
     }
 }
+
+const glob = @import("../../../../../base/common/glob.zig");
+
+const ToggleExclude = struct {
+    exclude: bool = false,
+
+    fn get(context: *anyopaque, allocator: std.mem.Allocator) anyerror![]glob.ExcludeEntry {
+        const self: *ToggleExclude = @ptrCast(@alignCast(context));
+        if (!self.exclude) return allocator.alloc(glob.ExcludeEntry, 0);
+        const entries = try allocator.alloc(glob.ExcludeEntry, 1);
+        errdefer allocator.free(entries);
+        entries[0] = .{ .pattern = try allocator.dupe(u8, "**/node_modules/**") };
+        return entries;
+    }
+};
+
+test "historyService: excludes keep resources out of the recent list" {
+    var service = history.HistoryService.init(std.testing.allocator);
+    defer service.deinit();
+    var state = ToggleExclude{ .exclude = true };
+    service.setExcludeProvider(.{ .context = &state, .get = ToggleExclude.get });
+
+    try service.add("/w/src/main.zig");
+    try service.add("/w/node_modules/dep/index.zig");
+    const entries = service.getHistory();
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    try std.testing.expectEqualStrings("/w/src/main.zig", entries[0]);
+}
+
+test "historyService: changing excludes removes entries from the list" {
+    var service = history.HistoryService.init(std.testing.allocator);
+    defer service.deinit();
+    var state = ToggleExclude{};
+    service.setExcludeProvider(.{ .context = &state, .get = ToggleExclude.get });
+
+    try service.add("/w/src/main.zig");
+    try service.add("/w/node_modules/dep/index.zig");
+    try std.testing.expectEqual(@as(usize, 2), service.getHistory().len);
+
+    state.exclude = true;
+    service.refreshExcludes();
+    const entries = service.getHistory();
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    try std.testing.expectEqualStrings("/w/src/main.zig", entries[0]);
+}
+
+test "historyService: deleted files and folders leave the recent list" {
+    var service = history.HistoryService.init(std.testing.allocator);
+    defer service.deinit();
+    try service.add("/w/dir/b.zig");
+    try service.add("/w/a.zig");
+    try service.add("/w/ab.zig");
+
+    service.removeDeleted("/w/dir");
+    var entries = service.getHistory();
+    try std.testing.expectEqual(@as(usize, 2), entries.len);
+    try std.testing.expectEqualStrings("/w/ab.zig", entries[0]);
+    try std.testing.expectEqualStrings("/w/a.zig", entries[1]);
+
+    service.removeDeleted("/w/a.zig");
+    entries = service.getHistory();
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    try std.testing.expectEqualStrings("/w/ab.zig", entries[0]);
+}

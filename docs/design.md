@@ -1787,7 +1787,9 @@ in [terminal-ui.md](terminal-ui.md).
   typed, and typing `>` switches to the command selector. Recent editors come
   from `HistoryService`'s workspace-scoped `history.entries` storage (up to 200
   entries, saved on will-save-state), so opening another folder never lists the
-  previous folder's files. The command selector
+  previous folder's files. Resources matching `files.exclude`/`search.exclude`
+  stay out of the list, and deleted files/folders are pruned when the file
+  watcher reports them. The command selector
   opens with the upstream `F1` binding. The terminal also supports `Alt-P`
   because a plain terminal reports `Ctrl-Shift-P` as `Ctrl-P`.
   Ctrl-N/Ctrl-P select the next/previous item (the terminal form of the macOS
