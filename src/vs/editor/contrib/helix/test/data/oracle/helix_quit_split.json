@@ -26,5 +26,32 @@
       }
     ]
   },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            1
+          ],
+          "name": "a.txt",
+          "text": "alpha"
+        }
+      ],
+      "layout": {
+        "active_group": 0,
+        "groups": [
+          {
+            "active_tab": 0,
+            "tabs": [
+              "a.txt"
+            ]
+          }
+        ],
+        "split": "none"
+      }
+    }
+  ],
   "width": 80
 }
