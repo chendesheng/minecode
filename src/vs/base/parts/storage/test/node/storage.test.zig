@@ -4,10 +4,9 @@
 // promise sequencing assertions (`whenFlushed`, "set resolved") are covered by
 // the synchronous flush calls they were waiting for.
 //
-// Not ported: the "real world example" fixture (a multi-megabyte literal) and
-// the two runtime-corruption cases. The latter log a `finalize` error from the
-// sqlite binding, which Zig's test runner treats as a test failure; open-time
-// corruption recovery is covered instead.
+// Not ported: the "real world example" fixture (a multi-megabyte literal).
+// Runtime-corruption cases use the raw SQLite statements so the binding's
+// finalize logging cannot fail the test runner.
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -772,4 +771,149 @@ test "Storage Library: optimize shrinks the database" {
     }
     const size_after = (try std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })).size;
     try std.testing.expect(size_after < size_before);
+}
+
+const RecoveryItems = struct {
+    items: *const StringMap,
+
+    fn run(context: *anyopaque, allocator: Allocator) anyerror!StringMap {
+        const self: *RecoveryItems = @ptrCast(@alignCast(context));
+        return common.cloneStringMap(allocator, self.items);
+    }
+};
+
+test "Storage Library: corrupt DB recovers from the cached values" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, io, &tmp, "storage.db");
+    defer allocator.free(path);
+
+    {
+        var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+        var storage = try Storage.create(allocator, database.interface(), .{}, null);
+        defer storage.deinit();
+        try storage.init();
+        try storage.set("bar", .{ .string = "foo" }, false);
+
+        // Corrupt the database while the connection is still open.
+        try writeFile(io, path, "This is a broken DB");
+
+        // The cache keeps the previous state even when the write fails.
+        _ = storage.set("foo", .{ .string = "bar" }, false) catch {};
+        try std.testing.expectEqualStrings("foo", storage.get("bar").?);
+        try std.testing.expectEqualStrings("bar", storage.get("foo").?);
+
+        try storage.close();
+        database.deinit();
+    }
+
+    var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+    defer database.deinit();
+    var storage = try Storage.create(allocator, database.interface(), .{}, null);
+    defer storage.deinit();
+    try storage.init();
+    try std.testing.expectEqualStrings("foo", storage.get("bar").?);
+    try std.testing.expectEqualStrings("bar", storage.get("foo").?);
+    try storage.close();
+}
+
+test "Storage Library: DB corrupt during runtime restores the cached state on close" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, io, &tmp, "storage.db");
+    defer allocator.free(path);
+    const backup_path = try std.fmt.allocPrint(allocator, "{s}.backup", .{path});
+    defer allocator.free(backup_path);
+
+    var items = StringMap.init(allocator);
+    defer freeItems(allocator, &items);
+    try insertItem(&items, allocator, "foo", "bar");
+    try insertItem(&items, allocator, "some/foo/path", "some/bar/path");
+
+    {
+        var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+        try database.updateItems(.{ .insert = &items });
+        try database.close(null);
+        database.deinit();
+    }
+    try std.testing.expect(exists(io, backup_path));
+
+    {
+        var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+        defer database.deinit();
+        var stored = try database.getItems(allocator);
+        freeItems(allocator, &stored);
+
+        // Corrupt the live database, notice it through an integrity check and
+        // remove the old backup so closing has to recover from the cache.
+        try writeFile(io, path, "This is now a broken DB");
+        _ = database.checkIntegrity(true) catch {};
+        try std.Io.Dir.cwd().deleteFile(io, backup_path);
+
+        var recovery = RecoveryItems{ .items = &items };
+        try database.close(.{ .context = &recovery, .run = RecoveryItems.run });
+        try std.testing.expect(exists(io, backup_path));
+    }
+
+    var database = try SQLiteStorageDatabase.open(allocator, io, path, .{});
+    defer database.deinit();
+    var stored = try database.getItems(allocator);
+    defer freeItems(allocator, &stored);
+    try std.testing.expectEqualStrings("bar", stored.get("foo").?);
+    try std.testing.expectEqualStrings("some/bar/path", stored.get("some/foo/path").?);
+}
+
+test "Storage Library: MigratingStorage migrates keys from the fallback" {
+    const allocator = std.testing.allocator;
+    var fallback_database = common.InMemoryStorageDatabase.init(allocator);
+    defer fallback_database.deinit();
+    var fallback = try Storage.create(allocator, fallback_database.interface(), .{}, null);
+    defer fallback.deinit();
+    try fallback.init();
+    try fallback.set("foo", .{ .string = "bar" }, false);
+    try fallback.set("__$__internal", .{ .string = "skip" }, false);
+
+    var migrated_database = common.InMemoryStorageDatabase.init(allocator);
+    defer migrated_database.deinit();
+    var migrating = try common.MigratingStorage.create(allocator, migrated_database.interface(), .{}, null);
+    defer migrating.deinit();
+    try migrating.init();
+    migrating.setFallbackStorage(&fallback, false);
+
+    try std.testing.expectEqualStrings("bar", migrating.get("foo").?);
+    // The writable fallback is drained and a marker row is persisted.
+    try std.testing.expect(fallback.get("foo") == null);
+    try std.testing.expect(migrating.storage.get(common.migrated_key) != null);
+    // Internal keys never migrate.
+    try std.testing.expect(migrating.get("__$__internal") == null);
+
+    // A key deleted after migration is not resurrected from the fallback.
+    try migrating.delete("foo", false);
+    try fallback.set("foo", .{ .string = "again" }, false);
+    try std.testing.expect(migrating.get("foo") == null);
+}
+
+test "Storage Library: MigratingStorage keeps a readonly fallback intact" {
+    const allocator = std.testing.allocator;
+    var fallback_database = common.InMemoryStorageDatabase.init(allocator);
+    defer fallback_database.deinit();
+    var fallback = try Storage.create(allocator, fallback_database.interface(), .{}, null);
+    defer fallback.deinit();
+    try fallback.init();
+    try fallback.set("foo", .{ .string = "bar" }, false);
+
+    var migrated_database = common.InMemoryStorageDatabase.init(allocator);
+    defer migrated_database.deinit();
+    var migrating = try common.MigratingStorage.create(allocator, migrated_database.interface(), .{}, null);
+    defer migrating.deinit();
+    try migrating.init();
+    migrating.setFallbackStorage(&fallback, true);
+
+    try std.testing.expectEqualStrings("bar", migrating.get("foo").?);
+    try std.testing.expectEqualStrings("bar", fallback.get("foo").?);
+    try std.testing.expectEqualStrings("bar", migrating.storage.get("foo").?);
 }

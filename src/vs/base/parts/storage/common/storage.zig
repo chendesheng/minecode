@@ -393,6 +393,151 @@ pub const Storage = struct {
     }
 };
 
+/// Upstream `MIGRATED_KEY`: the JSON array of keys already moved from the
+/// fallback storage.
+pub const migrated_key = "__$__migratedStorageMarker";
+
+/// Port of upstream `MigratingStorage`: lazily copies keys from a fallback
+/// `Storage` into the new one on first read, so a storage home can move
+/// without losing data. The fallback may be read-only; either way a key that
+/// was deleted after migration is not resurrected.
+pub const MigratingStorage = struct {
+    const INTERNAL_KEY_PREFIX = "__$__";
+
+    storage: Storage,
+    migrated_keys: KeySet,
+    fallback: ?*Storage = null,
+    fallback_readonly: bool = true,
+
+    pub fn create(allocator: Allocator, database: IStorageDatabase, options: IStorageOptions, clock: ?Clock) !MigratingStorage {
+        return .{
+            .storage = try Storage.create(allocator, database, options, clock),
+            .migrated_keys = KeySet.init(allocator),
+        };
+    }
+
+    pub fn deinit(self: *MigratingStorage) void {
+        freeKeySet(self.storage.allocator, &self.migrated_keys);
+        self.storage.deinit();
+        self.* = undefined;
+    }
+
+    pub fn init(self: *MigratingStorage) !void {
+        try self.storage.init();
+        freeKeySet(self.storage.allocator, &self.migrated_keys);
+        self.migrated_keys = try self.loadMigratedKeys();
+    }
+
+    pub fn setFallbackStorage(self: *MigratingStorage, fallback: *Storage, readonly: bool) void {
+        self.fallback = fallback;
+        self.fallback_readonly = readonly;
+    }
+
+    pub fn get(self: *MigratingStorage, key: []const u8) ?[]const u8 {
+        if (!std.mem.startsWith(u8, key, INTERNAL_KEY_PREFIX) and
+            !self.migrated_keys.contains(key) and
+            self.storage.get(key) == null)
+        {
+            // Mark the key immediately so a deleted-after-migration key is
+            // never resurrected from the fallback.
+            const owned_key = self.storage.allocator.dupe(u8, key) catch return self.storage.get(key);
+            self.migrated_keys.put(owned_key, {}) catch {
+                self.storage.allocator.free(owned_key);
+                return self.storage.get(key);
+            };
+            if (self.fallback) |fallback| {
+                if (fallback.get(key)) |value| {
+                    self.storage.set(key, .{ .string = value }, false) catch return self.storage.get(key);
+                    if (!self.fallback_readonly) fallback.delete(key, false) catch {};
+                    self.persistMigratedKeys();
+                }
+            }
+        }
+        return self.storage.get(key);
+    }
+
+    pub fn getBoolean(self: *MigratingStorage, key: []const u8) ?bool {
+        const value = self.get(key) orelse return null;
+        return std.mem.eql(u8, value, "true");
+    }
+
+    pub fn getNumber(self: *MigratingStorage, key: []const u8) ?f64 {
+        const value = self.get(key) orelse return null;
+        const parsed = std.fmt.parseInt(i64, value, 10) catch return null;
+        return @floatFromInt(parsed);
+    }
+
+    pub fn getObject(self: *MigratingStorage, allocator: Allocator, key: []const u8) !?std.json.Parsed(std.json.Value) {
+        const value = self.get(key) orelse return null;
+        return try std.json.parseFromSlice(std.json.Value, allocator, value, .{});
+    }
+
+    pub fn set(self: *MigratingStorage, key: []const u8, value: StorageValue, external: bool) !void {
+        return self.storage.set(key, value, external);
+    }
+
+    pub fn delete(self: *MigratingStorage, key: []const u8, external: bool) !void {
+        return self.storage.delete(key, external);
+    }
+
+    pub fn items(self: *const MigratingStorage) *const StringMap {
+        return self.storage.items();
+    }
+
+    pub fn size(self: *const MigratingStorage) usize {
+        return self.storage.size();
+    }
+
+    pub fn hasPending(self: *const MigratingStorage) bool {
+        return self.storage.hasPending();
+    }
+
+    pub fn flush(self: *MigratingStorage) !void {
+        return self.storage.flush();
+    }
+
+    pub fn poll(self: *MigratingStorage, now_ms: i64) !bool {
+        return self.storage.poll(now_ms);
+    }
+
+    pub fn optimize(self: *MigratingStorage) !void {
+        return self.storage.optimize();
+    }
+
+    pub fn close(self: *MigratingStorage) !void {
+        return self.storage.close();
+    }
+
+    fn loadMigratedKeys(self: *MigratingStorage) !KeySet {
+        var keys = KeySet.init(self.storage.allocator);
+        errdefer freeKeySet(self.storage.allocator, &keys);
+        const raw = self.storage.get(migrated_key) orelse return keys;
+        const parsed = std.json.parseFromSlice([]const []const u8, self.storage.allocator, raw, .{ .allocate = .alloc_always }) catch return keys;
+        defer parsed.deinit();
+        for (parsed.value) |key| {
+            const owned = try self.storage.allocator.dupe(u8, key);
+            errdefer self.storage.allocator.free(owned);
+            try keys.put(owned, {});
+        }
+        return keys;
+    }
+
+    fn persistMigratedKeys(self: *MigratingStorage) void {
+        var out: std.Io.Writer.Allocating = .init(self.storage.allocator);
+        defer out.deinit();
+        out.writer.writeByte('[') catch return;
+        var first = true;
+        var iterator = self.migrated_keys.iterator();
+        while (iterator.next()) |entry| {
+            if (!first) out.writer.writeByte(',') catch return;
+            first = false;
+            std.json.Stringify.value(entry.key_ptr.*, .{}, &out.writer) catch return;
+        }
+        out.writer.writeByte(']') catch return;
+        self.storage.set(migrated_key, .{ .string = out.written() }, false) catch {};
+    }
+};
+
 pub const InMemoryStorageDatabase = struct {
     allocator: Allocator,
     items: StringMap,

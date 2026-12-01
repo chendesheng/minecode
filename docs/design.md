@@ -1186,6 +1186,11 @@ in [terminal-ui.md](terminal-ui.md).
   PROFILE (`User/globalStorage/state.vscdb`) and APPLICATION
   (`User/globalStorage/application.state.vscdb`) scopes use SQLite as well;
   their former JSON state files are imported once and renamed `.migrated`.
+  `MigratingStorage` is ported (lazy per-key migration with a marker) but the
+  terminal keeps the one-shot import instead. Not applicable in the terminal:
+  profile/workspace switching, application-shared storage and cross-window
+  propagation (one profile, no shared-storage database, one window per
+  process), and the periodic flush-when-idle scheduler.
   Storage flushes on window focus loss and during shutdown
   (`WillSaveStateReason.SHUTDOWN`), when services such as `HistoryService`
   persist their state.
@@ -1791,7 +1796,8 @@ in [terminal-ui.md](terminal-ui.md).
   stay out of the list, and deleted files/folders are pruned when the file
   watcher reports them. `workbench.editor.navigationScope` chooses the
   default, per-group or per-editor navigation stacks, and changing it starts
-  fresh stacks, as upstream does. The command selector
+  fresh stacks, as upstream does. Mouse back/forward navigation is not wired
+  because terminal pointer events do not report back/forward buttons. The command selector
   opens with the upstream `F1` binding. The terminal also supports `Alt-P`
   because a plain terminal reports `Ctrl-Shift-P` as `Ctrl-P`.
   Ctrl-N/Ctrl-P select the next/previous item (the terminal form of the macOS
