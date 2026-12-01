@@ -114,6 +114,8 @@ pub const BreadcrumbsControl = struct {
     focused: bool = false,
     group_id: GroupIdentifier = 0,
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    /// Retained DOM row under the group title node. The document owns it.
+    dom_row: ?*ui.Node = null,
 
     pub fn init(
         allocator: Allocator,
@@ -142,6 +144,7 @@ pub const BreadcrumbsControl = struct {
     pub fn deinit(self: *BreadcrumbsControl) void {
         self.disposeModel();
         self.widget.deinit();
+        self.dom_row = null;
         self.allocator.destroy(self);
     }
 
@@ -271,12 +274,18 @@ pub const BreadcrumbsControl = struct {
         self.host.request_render(self.host.context);
     }
 
-    pub fn draw(self: *BreadcrumbsControl, grid: *ui.CellGrid, rect: ui.Rect, active_group: bool) !void {
-        if (!self.visible) return;
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        if (width == 0) return;
+    /// Builds the breadcrumb row under the group title node. `top` is the row
+    /// offset inside the title; `x` remains the absolute viewport column so
+    /// the widget's hit rectangles match the host mouse coordinates.
+    pub fn drawDom(
+        self: *BreadcrumbsControl,
+        doc: *ui.Document,
+        title: *ui.Node,
+        top: usize,
+        x: usize,
+        width: usize,
+        active_group: bool,
+    ) !void {
         var background = base_background;
         var inactive_background = base_inactive_background;
         var focused_style = base_focused_style;
@@ -324,7 +333,23 @@ pub const BreadcrumbsControl = struct {
             .separator = separator_style,
             .icon = icon_style,
         };
-        try self.widget.draw(grid, x, y, width, style, self.focused);
+        if (self.dom_row == null or self.dom_row.?.parent != title) {
+            const row = try doc.createElement(.div);
+            _ = try title.appendChild(row);
+            self.dom_row = row;
+        }
+        const row = self.dom_row.?;
+        row.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = @floatFromInt(top) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .overflow = .hidden,
+            .background = ui.cell.unpackColor(base.bg),
+        });
+        doc.destroyChildren(row);
+        try self.widget.drawDom(doc, row, x, width, style, self.focused);
     }
 
     pub fn hitAt(self: *const BreadcrumbsControl, x: usize) ?usize {
@@ -693,11 +718,26 @@ pub const BreadcrumbsControlCollection = struct {
         self.host.request_render(self.host.context);
     }
 
-    pub fn draw(self: *const BreadcrumbsControlCollection, grid: *ui.CellGrid, pane: *GroupPane, rect: ui.Rect, active_group: bool) !void {
+    pub fn drawDom(self: *const BreadcrumbsControlCollection, doc: *ui.Document, pane: *GroupPane, rect: ui.Rect, active_group: bool) !void {
         if (!self.settings.enabled or rect.w == 0) return;
+        const dom = pane.dom orelse return;
         const background = if (self.theme) |theme| theme.color("breadcrumb.background", .{ 37, 37, 38 }) else ui.Color{ .r = 37, .g = 37, .b = 38 };
-        grid.fillRect(rect.x, rect.y, rect.w, rect.h, .{ .bg = ui.cell.packColor(background) });
-        if (self.getControl(pane)) |control| try control.draw(grid, rect, active_group);
+        const top = ui.cell.snap(rect.y) -| ui.cell.snap(pane.rect.y);
+        if (self.getControl(pane)) |control| {
+            try control.drawDom(doc, dom.title, top, ui.cell.snap(rect.x), ui.cell.snap(rect.w), active_group);
+        } else {
+            const row = try doc.createElement(.div);
+            row.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(top) },
+                .width = .{ .cells = @floatFromInt(ui.cell.snap(rect.w)) },
+                .height = .{ .cells = 1 },
+                .background = background,
+            });
+            _ = try dom.title.appendChild(row);
+            doc.destroyChildren(row);
+        }
     }
 };
 

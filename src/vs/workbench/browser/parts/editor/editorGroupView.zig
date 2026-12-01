@@ -89,6 +89,11 @@ pub fn EditorGroupView(comptime View: type) type {
         tabs_visible: bool = true,
         panes: editorPanes.EditorPanes(View) = .{},
         dom: ?GroupDom = null,
+        /// Retained root of the tab strip's DOM subtree under `dom.title`.
+        /// The tab control clears and rebuilds its children on every redraw;
+        /// the node itself survives the frame so the group can move and clip
+        /// with its title row.
+        tab_dom_root: ?*ui.Node = null,
         watermark: ?EditorGroupWatermark = null,
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         /// Upstream `EditorGroupView.onDidFocus`. The part listens to this to

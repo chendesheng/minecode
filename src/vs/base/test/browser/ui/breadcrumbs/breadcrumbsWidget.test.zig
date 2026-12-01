@@ -11,10 +11,50 @@ const BreadcrumbsWidget = widget_mod.BreadcrumbsWidget;
 const Item = widget_mod.Item;
 const Style = widget_mod.Style;
 
+const TestRow = struct {
+    surface: ui.Surface,
+    width: usize,
+
+    /// Must be called on a stable address: the document points back at the
+    /// surface, so a by-value return would leave every node's document
+    /// pointer dangling.
+    fn init(self: *TestRow, allocator: std.mem.Allocator, width: usize) !void {
+        self.* = .{ .surface = try ui.Surface.init(allocator, .{ .cols = width, .rows = 1 }), .width = width };
+        errdefer self.surface.deinit();
+        const doc = self.surface.document();
+        const root = try doc.createElement(.div);
+        root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+        });
+        doc.setRoot(root);
+    }
+
+    fn deinit(self: *TestRow) void {
+        self.surface.deinit();
+    }
+
+    fn draw(self: *TestRow, widget: *BreadcrumbsWidget, style: Style, focused: bool) !void {
+        const doc = self.surface.document();
+        const root = doc.root.?;
+        doc.destroyChildren(root);
+        try widget.drawDom(doc, root, 0, self.width, style, focused);
+        try self.surface.paintFrame();
+    }
+
+    fn grid(self: *TestRow) *const ui.CellGrid {
+        return self.surface.grid();
+    }
+};
+
 test "breadcrumbsWidget draws items, separators and hits" {
     const allocator = std.testing.allocator;
-    var grid = try ui.CellGrid.init(allocator, 40, 1);
-    defer grid.deinit();
+    var row: TestRow = undefined;
+    try row.init(allocator, 40);
+    defer row.deinit();
 
     var widget = BreadcrumbsWidget.init(allocator);
     defer widget.deinit();
@@ -33,9 +73,9 @@ test "breadcrumbsWidget draws items, separators and hits" {
         .separator = .{},
         .icon = .{},
     };
-    try widget.draw(&grid, 0, 0, grid.cols, style, true);
+    try row.draw(&widget, style, true);
 
-    const text = try grid.rowText(allocator, 0);
+    const text = try row.grid().rowText(allocator, 0);
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "src") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "file.ts") != null);
@@ -47,8 +87,9 @@ test "breadcrumbsWidget draws items, separators and hits" {
 
 test "breadcrumbsWidget hides leading items and reveals the last" {
     const allocator = std.testing.allocator;
-    var grid = try ui.CellGrid.init(allocator, 16, 1);
-    defer grid.deinit();
+    var row: TestRow = undefined;
+    try row.init(allocator, 16);
+    defer row.deinit();
 
     var widget = BreadcrumbsWidget.init(allocator);
     defer widget.deinit();
@@ -69,8 +110,8 @@ test "breadcrumbsWidget hides leading items and reveals the last" {
         .separator = .{},
         .icon = .{},
     };
-    try widget.draw(&grid, 0, 0, grid.cols, style, true);
-    const text = try grid.rowText(allocator, 0);
+    try row.draw(&widget, style, true);
+    const text = try row.grid().rowText(allocator, 0);
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "file.ts") != null or std.mem.indexOf(u8, text, ">") != null);
     try std.testing.expect(widget.first_visible > 0);
@@ -78,8 +119,9 @@ test "breadcrumbsWidget hides leading items and reveals the last" {
 
 test "breadcrumbsWidget paints a coloured file glyph" {
     const allocator = std.testing.allocator;
-    var grid = try ui.CellGrid.init(allocator, 20, 1);
-    defer grid.deinit();
+    var row: TestRow = undefined;
+    try row.init(allocator, 20);
+    defer row.deinit();
 
     var widget = BreadcrumbsWidget.init(allocator);
     defer widget.deinit();
@@ -97,9 +139,9 @@ test "breadcrumbsWidget paints a coloured file glyph" {
         .separator = .{},
         .icon = .{},
     };
-    try widget.draw(&grid, 0, 0, grid.cols, style, true);
+    try row.draw(&widget, style, true);
 
-    try std.testing.expectEqual(@as(u32, 0xE628), grid.cluster[grid.index(0, 0)]);
-    try std.testing.expectEqual(ui.cell.packColor(color), grid.fg[grid.index(0, 0)]);
+    try std.testing.expectEqual(@as(u32, 0xE628), row.grid().cluster[row.grid().index(0, 0)]);
+    try std.testing.expectEqual(ui.cell.packColor(color), row.grid().fg[row.grid().index(0, 0)]);
     try std.testing.expectEqual(@as(usize, 1 + 1 + "file.ts".len), widget_mod.itemWidth(items[0]));
 }

@@ -4,7 +4,8 @@
 // each ending in a chevron separator; it tracks focus/selection and delegates
 // rendering to `BreadcrumbsItem.render`. The terminal widget keeps the same
 // state machine (items, focused index, selected index, minimal reveal) and
-// replaces DOM nodes with one painted cell row.
+// builds one DOM row of item/separator spans (`drawDom`). The host mounts the
+// row under the editor group's title node.
 //
 // Terminal adaptations, documented in `docs/terminal-ui.md`:
 // - No horizontal scrollbar: overflow drops leading items behind a leading
@@ -217,21 +218,33 @@ pub const BreadcrumbsWidget = struct {
 
     /// Paints the widget. `row_style` is the base row background/foreground;
     /// `focus`/`hover` styling is applied per item.
-    pub fn draw(
+    /// Builds the breadcrumb row under `parent`, which the host positions at
+    /// the row's left edge. `x` is the absolute viewport column of that edge;
+    /// hits stay in viewport coordinates for the host's mouse routing.
+    pub fn drawDom(
         self: *BreadcrumbsWidget,
-        grid: *CellGrid,
+        doc: *ui.Document,
+        parent: *ui.Node,
         x: usize,
-        row: usize,
         width: usize,
         style: Style,
         focused_widget: bool,
     ) !void {
         self.hits.clearRetainingCapacity();
-        if (row >= grid.rows or x >= grid.cols or width == 0) return;
-        const cols = @min(width, grid.cols - x);
-        if (cols == 0) return;
+        if (width == 0) return;
+        const cols = width;
 
-        grid.fillRect(@floatFromInt(x), @floatFromInt(row), @floatFromInt(cols), 1, style.background);
+        const root = try doc.createElement(.div);
+        root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(cols) },
+            .height = .{ .cells = 1 },
+            .overflow = .hidden,
+            .background = ui.cell.unpackColor(style.background.bg),
+        });
+        _ = try parent.appendChild(root);
         if (self.items.items.len == 0) return;
 
         const widths = try self.allocator.alloc(usize, self.items.items.len);
@@ -258,7 +271,7 @@ pub const BreadcrumbsWidget = struct {
         var col: usize = 0;
         if (first > 0) {
             if (cols < leading_ellipsis_width) return;
-            grid.putCodepoint(x, row, 0x2026, 1, style.separator);
+            _ = try textSpan(doc, root, col, "…", style.separator, null);
             col = leading_ellipsis_width;
         }
 
@@ -266,9 +279,7 @@ pub const BreadcrumbsWidget = struct {
         while (index < self.items.items.len and col < cols) : (index += 1) {
             if (index > first) {
                 if (col + separator_width > cols) break;
-                grid.putCodepoint(x + col, row, ' ', 1, style.separator);
-                grid.putCodepoint(x + col + 1, row, '>', 1, style.separator);
-                grid.putCodepoint(x + col + 2, row, ' ', 1, style.separator);
+                _ = try textSpan(doc, root, col, " > ", style.separator, null);
                 col += separator_width;
             }
 
@@ -288,36 +299,38 @@ pub const BreadcrumbsWidget = struct {
                 .none => {},
                 .glyph => |icon| {
                     if (cols -| col >= 1) {
-                        grid.putCodepoint(x + col, row, icon.codepoint, 1, .{
-                            .fg = ui.cell.packColor(icon.color),
-                            .bg = style.icon.bg,
-                            .attrs = style.icon.attrs,
-                        });
-                        icon_width = 1;
+                        var buffer: [4]u8 = undefined;
+                        const length = std.unicode.utf8Encode(icon.codepoint, &buffer) catch 0;
+                        if (length > 0) {
+                            _ = try textSpan(doc, root, col, buffer[0..length], .{
+                                .fg = ui.cell.packColor(icon.color),
+                                .bg = style.icon.bg,
+                                .attrs = style.icon.attrs,
+                            }, null);
+                            icon_width = 1;
+                        }
                     }
                 },
                 .text => |text| {
                     if (text.len > 0) {
-                        icon_width = drawIcon(grid, x + col, row, text, cols -| col, style.icon);
+                        _ = try textSpan(doc, root, col, text, style.icon, null);
+                        icon_width = textWidth(text);
+                        if (icon_width > cols -| col) icon_width = cols -| col;
                     }
                 },
             }
             col += icon_width;
-            if (icon_width > 0 and col < cols) {
-                grid.putCodepoint(x + col, row, ' ', 1, style.background);
-                col += 1;
-            }
+            if (icon_width > 0 and col < cols) col += 1;
 
             const available = cols -| col;
             if (available == 0) break;
             const label = truncateText(item.label, available);
-            const label_width = drawText(grid, x + col, row, label, paint);
+            _ = try textSpan(doc, root, col, label, paint, null);
+            const label_width = textWidth(label);
             col += label_width;
             if (label_width < textWidth(item.label)) {
-                // Trailing ellipsis when the label was truncated and a cell is
-                // still available; otherwise the clip itself is the ellipsis.
                 if (col < cols) {
-                    grid.putCodepoint(x + col, row, 0x2026, 1, paint);
+                    _ = try textSpan(doc, root, col, "…", paint, null);
                     col += 1;
                 }
             }
@@ -326,24 +339,47 @@ pub const BreadcrumbsWidget = struct {
     }
 };
 
-fn drawIcon(grid: *CellGrid, x: usize, row: usize, icon: []const u8, max_cells: usize, style: PaintStyle) usize {
-    var col: usize = 0;
-    var offset: usize = 0;
-    while (offset < icon.len and col < max_cells) {
-        const decoded = ui.dom.decodeAt(icon, offset);
-        const width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (col + width > max_cells) break;
-        grid.putCodepoint(x + col, row, decoded.cp, width, style);
-        col += width;
-        offset += decoded.len;
-    }
-    return col;
-}
+const SpanPaint = struct {
+    background: PaintStyle,
+    item: PaintStyle,
+    focused: PaintStyle,
+    focused_selected: PaintStyle,
+    hovered: PaintStyle,
+    separator: PaintStyle,
+    icon: PaintStyle,
+};
 
-fn iconWidth(icon: Icon) usize {
-    return icon.width();
+fn textSpan(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    left: usize,
+    value: []const u8,
+    paint: PaintStyle,
+    background: ?ui.Color,
+) !*ui.Node {
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = 0 },
+        .height = .{ .cells = 1 },
+        .white_space = .nowrap,
+        .overflow = .hidden,
+        .background = background,
+        .pointer = .pointer,
+    });
+    const text = try doc.createText(value);
+    text.setStyle(.{
+        .color = ui.cell.unpackColor(paint.fg),
+        .bold = paint.attrs & ui.cell.Attr.bold != 0,
+        .italic = paint.attrs & ui.cell.Attr.italic != 0,
+        .dim = paint.attrs & ui.cell.Attr.dim != 0,
+        .underline = paint.attrs & ui.cell.Attr.underline != 0,
+    });
+    _ = try span.appendChild(text);
+    _ = try parent.appendChild(span);
+    return span;
 }
-
 pub fn textWidth(text: []const u8) usize {
     var width: usize = 0;
     var offset: usize = 0;
@@ -356,7 +392,7 @@ pub fn textWidth(text: []const u8) usize {
 }
 
 pub fn itemWidth(item: Item) usize {
-    const width = iconWidth(item.icon);
+    const width = item.icon.width();
     return width + @as(usize, if (width > 0) 1 else 0) + textWidth(item.label);
 }
 
@@ -373,19 +409,6 @@ fn truncateText(text: []const u8, max_cells: usize) []const u8 {
     return text[0..offset];
 }
 
-fn drawText(grid: *CellGrid, x: usize, row: usize, text: []const u8, paint: PaintStyle) usize {
-    var col: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        const width = ui.dom.defaultMeasureWidth(decoded.cp);
-        grid.putCodepoint(x + col, row, decoded.cp, width, paint);
-        col += width;
-        offset += decoded.len;
-    }
-    return col;
-}
-
 test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     const allocator = std.testing.allocator;
     var widget = BreadcrumbsWidget.init(allocator);
@@ -396,8 +419,18 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     };
     try widget.setItems(&items);
 
-    var grid = try CellGrid.init(allocator, 20, 1);
-    defer grid.deinit();
+    var surface = try ui.Surface.init(allocator, .{ .cols = 20, .rows = 1 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 20 },
+        .height = .{ .cells = 1 },
+    });
+    doc.setRoot(root);
     const red = PaintStyle{ .fg = ui.cell.packColor(.{ .r = 10, .g = 0, .b = 0 }) };
     const green = PaintStyle{ .fg = ui.cell.packColor(.{ .r = 0, .g = 10, .b = 0 }) };
     const blue = PaintStyle{ .fg = ui.cell.packColor(.{ .r = 0, .g = 0, .b = 10 }) };
@@ -415,13 +448,16 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     widget.setFocused(0);
     widget.setSelection(0);
     widget.hovered = 1;
-    try widget.draw(&grid, 0, 0, 20, style, true);
-    try std.testing.expectEqual(blue.fg, grid.fg[grid.index(0, 0)]);
+    try widget.drawDom(doc, root, 0, 20, style, true);
+    try surface.paintFrame();
+    try std.testing.expectEqual(blue.fg, surface.grid().fg[surface.grid().index(0, 0)]);
 
     widget.setSelection(null);
     widget.hovered = 0;
-    try widget.draw(&grid, 0, 0, 20, style, true);
-    try std.testing.expectEqual(green.fg, grid.fg[grid.index(0, 0)]);
+    doc.destroyChildren(root);
+    try widget.drawDom(doc, root, 0, 20, style, true);
+    try surface.paintFrame();
+    try std.testing.expectEqual(green.fg, surface.grid().fg[surface.grid().index(0, 0)]);
 
     try std.testing.expect(widget.hitAt(0) != null);
     widget.setEnabled(false);

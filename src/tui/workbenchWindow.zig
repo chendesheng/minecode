@@ -5032,6 +5032,7 @@ pub const TerminalWorkbench = struct {
 
     pub fn setCellBorderCapabilities(self: *TerminalWorkbench, capabilities: ?ui.cell_border.Capabilities) void {
         self.part.cell_border_capabilities = capabilities orelse .{};
+        self.overlay_surface.border_capabilities = self.part.cell_border_capabilities;
         self.setCellBorders(capabilities != null);
     }
 

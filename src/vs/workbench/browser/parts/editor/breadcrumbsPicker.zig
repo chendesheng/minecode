@@ -10,9 +10,11 @@
 //
 // Terminal adaptations: `IFileService.resolve` becomes direct `Io.Dir`
 // iteration with synchronous children; the browser context view is replaced by
-// an anchored cell overlay with a continuous rounded frame because the
-// terminal has no DOM/CSS context view or CSS pointer.
-// The tree behavior and data flow stay upstream-shaped.
+// an anchored `ui` DOM overlay (a rounded cell-border frame when the terminal
+// supports it, glyph corners otherwise) because the terminal has no CSS context
+// view or CSS pointer. Rows are one-cell text spans; the tree still owns
+// scrolling, selection, expansion and input. The tree behavior and data flow
+// stay upstream-shaped.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -118,11 +120,13 @@ test "breadcrumb picker: parent directory stops at the root" {
 // Terminal breadcrumb picker
 //
 // Upstream `BreadcrumbsPicker` is a tree anchored under the clicked breadcrumb
-// in a context view. The terminal equivalent is a cell popup anchored under
+// in a context view. The terminal equivalent is an overlay popup anchored under
 // the item: a bordered list of the directory's children (or an outline
-// element's siblings), navigated with the list widget. It replaces the
-// quick-pick fallback used by earlier terminal ports; selecting a file,
-// folder or symbol is still reported through the workbench callback.
+// element's siblings), navigated with the list widget. The popup is built as a
+// `ui` DOM subtree (`renderDom`) in the window overlay document, like the
+// context menu and dialog. It replaces the quick-pick fallback used by earlier
+// terminal ports; selecting a file, folder or symbol is still reported through
+// the workbench callback.
 // ---------------------------------------------------------------------------
 
 const ui = @import("ui");
@@ -135,11 +139,12 @@ const file_icon_mod = @import("../../../services/themes/browser/fileIconThemeDat
 //
 // Port of `BreadcrumbsFilePicker` and `BreadcrumbsOutlinePicker` from
 // `breadcrumbsPicker.ts`. Both upstream classes use a workbench data tree in an
-// anchored context view. The terminal replaces the DOM context view with an
-// anchored cell overlay, but keeps the tree pipeline: `AsyncDataTree` for the
-// file picker (lazy directory children) and `AsyncDataTree` over the outline
-// tree snapshot for symbols. Expansion, selection, keyboard navigation and
-// activation are the ported tree's behavior, not a parallel flat-list model.
+// anchored context view. The terminal replaces the CSS context view with an
+// anchored `ui` DOM overlay, but keeps the tree pipeline: `AsyncDataTree` for
+// the file picker (lazy directory children) and `AsyncDataTree` over the
+// outline tree snapshot for symbols. Expansion, selection, keyboard navigation
+// and activation are the ported tree's behavior, not a parallel flat-list
+// model; the DOM builder only reads the visible row projection.
 // ---------------------------------------------------------------------------
 
 const async_tree_mod = @import("../../../../base/browser/ui/tree/asyncDataTree.zig");
@@ -192,6 +197,113 @@ pub const OutlineHost = struct {
 const FileTree = async_tree_mod.AsyncDataTree(FileInput, *const FileNode);
 const OutlineTree = async_tree_mod.AsyncDataTree(*outline_mod.IOutline, *const outline_mod.TreeElement);
 
+/// Retained overlay layer shared by both picker views. The layer is a
+/// full-viewport transparent node under the overlay document's root; the
+/// picker's frame is rebuilt inside it only when its state changes, matching
+/// the context-menu/dialog `renderDom` pattern. Closing hides the layer so
+/// reopening reuses the document node.
+const DomLayer = struct {
+    document: ?*ui.Document = null,
+    node: ?*ui.Node = null,
+    visible: bool = false,
+    dirty: bool = true,
+    cols: usize = 0,
+    rows: usize = 0,
+    cell_borders: bool = false,
+
+    const Prepared = struct { node: *ui.Node, rebuild: bool };
+
+    fn deinit(self: *DomLayer) void {
+        if (self.node) |node| if (self.document) |document| document.destroy(node);
+        self.node = null;
+        self.document = null;
+        self.visible = false;
+        self.dirty = true;
+    }
+
+    fn hide(self: *DomLayer, document: *ui.Document) void {
+        const node = self.node orelse return;
+        if (!self.visible or self.document != document) return;
+        node.setStyle(.{ .display = .none });
+        self.visible = false;
+    }
+
+    /// Returns the layer node and whether the caller must rebuild its content.
+    fn prepare(
+        self: *DomLayer,
+        document: *ui.Document,
+        cols: usize,
+        rows: usize,
+        cell_borders: bool,
+    ) !Prepared {
+        if (self.document != document) {
+            if (self.node) |node| if (self.document) |old| old.destroy(node);
+            self.node = null;
+            self.document = document;
+            self.visible = false;
+            self.dirty = true;
+        }
+        if (self.node == null) {
+            const parent = document.root orelse blk: {
+                const document_root = try document.createElement(.div);
+                document_root.setStyle(layerStyle());
+                document.setRoot(document_root);
+                break :blk document_root;
+            };
+            const node = try document.createElement(.div);
+            node.setStyle(layerStyle());
+            _ = try parent.appendChild(node);
+            self.node = node;
+            self.dirty = true;
+        }
+        const node = self.node.?;
+        const rebuild = self.dirty or
+            self.cols != cols or
+            self.rows != rows or
+            self.cell_borders != cell_borders;
+        if (rebuild) {
+            document.destroyChildren(node);
+            self.dirty = false;
+            self.cols = cols;
+            self.rows = rows;
+            self.cell_borders = cell_borders;
+        }
+        return .{ .node = node, .rebuild = rebuild };
+    }
+
+    fn show(self: *DomLayer, node: *ui.Node) void {
+        if (self.visible) return;
+        node.setStyle(layerStyle());
+        self.visible = true;
+    }
+};
+
+fn layerStyle() ui.Style {
+    return .{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    };
+}
+
+const RowState = struct {
+    selected: bool = false,
+    hovered: bool = false,
+    render_indent_guides: bool = false,
+};
+
+const RowColors = struct {
+    fg: ui.Color,
+    bg: ui.Color,
+};
+
+const TextPaint = struct {
+    color: ui.Color,
+    dim: bool = false,
+};
+
 pub const FilePicker = struct {
     allocator: Allocator,
     host: FileHost,
@@ -202,6 +314,9 @@ pub const FilePicker = struct {
     rect: ui.Rect = .{},
     visible: bool = false,
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    /// Retained overlay subtree. Painting only; input and tree state stay in
+    /// the picker and the ported tree.
+    dom: DomLayer = .{},
 
     pub fn init(allocator: Allocator, host: FileHost) !*FilePicker {
         const self = try allocator.create(FilePicker);
@@ -217,7 +332,7 @@ pub const FilePicker = struct {
             .get_children = fileGetChildren,
         }, .{
             .context = @ptrCast(self),
-            .render = renderFileRow,
+            .render = ignoreFileRow,
         }, .{
             .compression_enabled = false,
             .indent = 2,
@@ -227,16 +342,24 @@ pub const FilePicker = struct {
     }
 
     pub fn deinit(self: *FilePicker) void {
+        self.dom.deinit();
         self.tree.deinit();
         self.allocator.destroy(self);
     }
 
     pub fn setThemeColors(self: *FilePicker, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
+        self.dom.dirty = true;
     }
 
     pub fn isVisible(self: *const FilePicker) bool {
         return self.visible;
+    }
+
+    /// The overlay layer node, for a host that wants to push it on its popup
+    /// stack. The layer exists after the first `renderDom` call.
+    pub fn rootNode(self: *const FilePicker) ?*ui.Node {
+        return self.dom.node;
     }
 
     pub fn showWorkspace(self: *FilePicker, folders: []const FolderRef, focus_path: ?[]const u8) !void {
@@ -255,11 +378,13 @@ pub const FilePicker = struct {
         self.tree.setFocus(true);
         if (focus_path) |path| self.selectPath(path);
         self.visible = true;
+        self.dom.dirty = true;
     }
 
     pub fn close(self: *FilePicker) void {
         if (!self.visible) return;
         self.visible = false;
+        self.dom.dirty = true;
         self.tree.setFocus(false);
         self.tree.clearHover();
     }
@@ -283,20 +408,145 @@ pub const FilePicker = struct {
         }
     }
 
-    pub fn render(self: *FilePicker, grid: *ui.CellGrid) !void {
-        return self.renderWithBorderCapabilities(grid, .{});
+    /// Builds the picker as overlay DOM nodes. The host calls this each frame
+    /// while the picker may be open; only a state change rebuilds the subtree,
+    /// like `ContextMenu.renderDom`. `cell_borders` selects the native rounded
+    /// cell-border frame instead of glyph corners.
+    pub fn renderDom(self: *FilePicker, doc: *ui.Document, cell_borders: bool) !void {
+        if (!self.visible) {
+            self.dom.hide(doc);
+            return;
+        }
+        self.rect = overlayLayout(self.anchor, self.anchor_y, doc.cols, doc.rows);
+        const width = ui.cell.snap(self.rect.w);
+        const height = ui.cell.snap(self.rect.h);
+        if (width < 3 or height < 3) {
+            self.dom.hide(doc);
+            return;
+        }
+        const prepared = try self.dom.prepare(doc, doc.cols, doc.rows, cell_borders);
+        if (prepared.rebuild) try self.buildDom(doc, prepared.node, width, height, cell_borders);
+        self.dom.show(prepared.node);
     }
 
-    fn renderWithBorderCapabilities(self: *FilePicker, grid: *ui.CellGrid, caps: ui.cell_border.Capabilities) !void {
-        if (!self.visible) return;
-        self.rect = overlayLayout(self.anchor, self.anchor_y, grid.cols, grid.rows);
-        if (ui.cell.snap(self.rect.w) < 3 or ui.cell.snap(self.rect.h) < 3) return;
-        renderOverlayFrame(grid, self.rect, self.theme, caps);
-        self.tree.render(grid, innerRect(self.rect));
+    fn buildDom(
+        self: *FilePicker,
+        doc: *ui.Document,
+        layer: *ui.Node,
+        width: usize,
+        height: usize,
+        cell_borders: bool,
+    ) !void {
+        const x = ui.cell.snap(self.rect.x);
+        const y = ui.cell.snap(self.rect.y);
+        const colors = frameColors(self.theme);
+        const frame = try doc.createElement(.div);
+        var frame_style = frameStyle(x, y, width, height, colors.background);
+        if (cell_borders) {
+            frame_style.border = .all(1);
+            frame_style.border_style = .rounded;
+            frame_style.border_color = colors.border;
+        }
+        frame.setStyle(frame_style);
+        _ = try layer.appendChild(frame);
+        if (!cell_borders) try buildGlyphFrame(doc, frame, width, height, colors.border);
+
+        const inner_width = width -| 2;
+        const inner_height = height -| 2;
+        if (inner_width == 0 or inner_height == 0) return;
+        self.tree.tree.view.prepareRender(.{
+            .x = @floatFromInt(x + 1),
+            .y = @floatFromInt(y + 1),
+            .w = @floatFromInt(inner_width),
+            .h = @floatFromInt(inner_height),
+        });
+        const view = &self.tree.tree.view.widget.view;
+        const scroll_top = view.scroll_top;
+        const start: usize = @intCast(@max(0, view.range_map.indexAt(scroll_top)));
+        const total = self.tree.count();
+        const guides = switch (self.tree.tree.view.options.render_indent_guides) {
+            .none => false,
+            .always => true,
+            .on_hover => view.mouse_inside,
+        };
+        var index = start;
+        while (index < total) : (index += 1) {
+            const node = self.tree.renderedNode(index) orelse continue;
+            const top = view.range_map.positionAt(@intCast(index)) - scroll_top;
+            if (top >= @as(f64, @floatFromInt(inner_height))) break;
+            if (top + 1 <= 0) continue;
+            const row_top: usize = @intFromFloat(@max(0, @ceil(top)));
+            try self.buildRow(doc, frame, node, row_top, inner_width, .{
+                .selected = view.selected != null and view.selected.? == index,
+                .hovered = view.hovered != null and view.hovered.? == index,
+                .render_indent_guides = guides,
+            });
+        }
+    }
+
+    fn buildRow(
+        self: *FilePicker,
+        doc: *ui.Document,
+        frame: *ui.Node,
+        node: *const FileTree.Node,
+        row_top: usize,
+        inner_width: usize,
+        state: RowState,
+    ) !void {
+        const item = node.element orelse return;
+        const colors = rowColors(self.theme, state.selected, state.hovered);
+        const row = try doc.createElement(.div);
+        row.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 1 },
+            .top = .{ .cells = @floatFromInt(row_top + 1) },
+            .width = .{ .cells = @floatFromInt(inner_width) },
+            .height = .{ .cells = 1 },
+            .background = colors.bg,
+            .overflow = .hidden,
+        });
+        _ = try frame.appendChild(row);
+
+        var col: usize = @min(2, inner_width);
+        const indent_width = (node.depth -| 1) * 2;
+        var indent: usize = 0;
+        while (indent < indent_width and col < inner_width) : (indent += 1) {
+            if (state.render_indent_guides and indent % 2 == 0) {
+                _ = try textSpan(doc, row, col, 0, "│", .{
+                    .color = themeColor(self.theme, "tree.indentGuidesStroke", .{ 80, 80, 80 }),
+                });
+            }
+            col += 1;
+        }
+        if (col < inner_width) {
+            if (node.has_children) {
+                _ = try textSpan(doc, row, col, 0, if (node.collapsed) "▸" else "▾", .{ .color = colors.fg });
+            }
+            col += 1;
+            if (col < inner_width) col += 1;
+        }
+        // Match the Explorer row: an expanded folder uses the open-folder glyph,
+        // a collapsed folder the closed one. File icons keep their per-file glyph.
+        if (col < inner_width) {
+            const icon = if (item.is_dir) file_icon_mod.folder(!node.collapsed) else self.host.file_icon(self.host.context, item.path);
+            var buffer: [4]u8 = undefined;
+            const length = std.unicode.utf8Encode(icon.glyph, &buffer) catch 0;
+            if (length > 0) _ = try textSpan(doc, row, col, 0, buffer[0..length], .{ .color = icon.color });
+            col += 1;
+            if (col < inner_width) col += 1;
+        }
+        const label_width = inner_width -| col;
+        if (label_width > 0 and item.name.len > 0) {
+            const allocator = doc.arena.allocator();
+            const visible = try clippedText(allocator, item.name, label_width);
+            defer allocator.free(visible);
+            _ = try textSpan(doc, row, col, 0, visible, .{ .color = colors.fg });
+        }
     }
 
     pub fn handleKey(self: *FilePicker, event: *const ui.KeyEvent) bool {
         if (!self.visible) return false;
+        self.dom.dirty = true;
         if (event.key == .escape) {
             self.close();
             return true;
@@ -306,6 +556,7 @@ pub const FilePicker = struct {
 
     pub fn handleMouse(self: *FilePicker, event: *const ui.MouseEvent) bool {
         if (!self.visible) return false;
+        self.dom.dirty = true;
         const x = ui.cell.snap(self.rect.x);
         const y = ui.cell.snap(self.rect.y);
         const width = ui.cell.snap(self.rect.w);
@@ -340,6 +591,9 @@ pub const OutlinePicker = struct {
     rect: ui.Rect = .{},
     visible: bool = false,
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    /// Retained overlay subtree. Painting only; input and tree state stay in
+    /// the picker and the ported tree.
+    dom: DomLayer = .{},
 
     pub fn init(allocator: Allocator, host: OutlineHost) !*OutlinePicker {
         const self = try allocator.create(OutlinePicker);
@@ -355,7 +609,7 @@ pub const OutlinePicker = struct {
             .get_children = outlineGetChildren,
         }, .{
             .context = @ptrCast(self),
-            .render = renderOutlineRow,
+            .render = ignoreOutlineRow,
         }, .{
             .compression_enabled = false,
             .indent = 2,
@@ -365,6 +619,7 @@ pub const OutlinePicker = struct {
     }
 
     pub fn deinit(self: *OutlinePicker) void {
+        self.dom.deinit();
         self.tree.deinit();
         if (self.owned_input) |input| input.dispose();
         self.allocator.destroy(self);
@@ -372,13 +627,21 @@ pub const OutlinePicker = struct {
 
     pub fn setThemeColors(self: *OutlinePicker, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
+        self.dom.dirty = true;
     }
 
     pub fn isVisible(self: *const OutlinePicker) bool {
         return self.visible;
     }
 
+    /// The overlay layer node, for a host that wants to push it on its popup
+    /// stack. The layer exists after the first `renderDom` call.
+    pub fn rootNode(self: *const OutlinePicker) ?*ui.Node {
+        return self.dom.node;
+    }
+
     pub fn show(self: *OutlinePicker, live_outline: *outline_mod.IOutline, element: *anyopaque) !void {
+        self.dom.dirty = true;
         const owned_input = if (live_outline.retain_picker_input) |retain| try retain(live_outline.context) else null;
         const outline = owned_input orelse live_outline;
         const previous = self.owned_input;
@@ -415,6 +678,7 @@ pub const OutlinePicker = struct {
     pub fn close(self: *OutlinePicker) void {
         if (!self.visible) return;
         self.visible = false;
+        self.dom.dirty = true;
         self.tree.setFocus(false);
         self.tree.clearHover();
         self.outline = null;
@@ -429,16 +693,159 @@ pub const OutlinePicker = struct {
         return element.label;
     }
 
-    pub fn render(self: *OutlinePicker, grid: *ui.CellGrid, caps: ui.cell_border.Capabilities) !void {
-        if (!self.visible) return;
-        self.rect = overlayLayout(self.anchor, self.anchor_y, grid.cols, grid.rows);
-        if (ui.cell.snap(self.rect.w) < 3 or ui.cell.snap(self.rect.h) < 3) return;
-        renderOverlayFrame(grid, self.rect, self.theme, caps);
-        self.tree.render(grid, innerRect(self.rect));
+    /// Builds the picker as overlay DOM nodes. See `FilePicker.renderDom`.
+    pub fn renderDom(self: *OutlinePicker, doc: *ui.Document, cell_borders: bool) !void {
+        if (!self.visible) {
+            self.dom.hide(doc);
+            return;
+        }
+        self.rect = overlayLayout(self.anchor, self.anchor_y, doc.cols, doc.rows);
+        const width = ui.cell.snap(self.rect.w);
+        const height = ui.cell.snap(self.rect.h);
+        if (width < 3 or height < 3) {
+            self.dom.hide(doc);
+            return;
+        }
+        const prepared = try self.dom.prepare(doc, doc.cols, doc.rows, cell_borders);
+        if (prepared.rebuild) try self.buildDom(doc, prepared.node, width, height, cell_borders);
+        self.dom.show(prepared.node);
+    }
+
+    fn buildDom(
+        self: *OutlinePicker,
+        doc: *ui.Document,
+        layer: *ui.Node,
+        width: usize,
+        height: usize,
+        cell_borders: bool,
+    ) !void {
+        const x = ui.cell.snap(self.rect.x);
+        const y = ui.cell.snap(self.rect.y);
+        const colors = frameColors(self.theme);
+        const frame = try doc.createElement(.div);
+        var frame_style = frameStyle(x, y, width, height, colors.background);
+        if (cell_borders) {
+            frame_style.border = .all(1);
+            frame_style.border_style = .rounded;
+            frame_style.border_color = colors.border;
+        }
+        frame.setStyle(frame_style);
+        _ = try layer.appendChild(frame);
+        if (!cell_borders) try buildGlyphFrame(doc, frame, width, height, colors.border);
+
+        const inner_width = width -| 2;
+        const inner_height = height -| 2;
+        if (inner_width == 0 or inner_height == 0) return;
+        self.tree.tree.view.prepareRender(.{
+            .x = @floatFromInt(x + 1),
+            .y = @floatFromInt(y + 1),
+            .w = @floatFromInt(inner_width),
+            .h = @floatFromInt(inner_height),
+        });
+        const view = &self.tree.tree.view.widget.view;
+        const scroll_top = view.scroll_top;
+        const start: usize = @intCast(@max(0, view.range_map.indexAt(scroll_top)));
+        const total = self.tree.count();
+        const guides = switch (self.tree.tree.view.options.render_indent_guides) {
+            .none => false,
+            .always => true,
+            .on_hover => view.mouse_inside,
+        };
+        var index = start;
+        while (index < total) : (index += 1) {
+            const node = self.tree.renderedNode(index) orelse continue;
+            const top = view.range_map.positionAt(@intCast(index)) - scroll_top;
+            if (top >= @as(f64, @floatFromInt(inner_height))) break;
+            if (top + 1 <= 0) continue;
+            const row_top: usize = @intFromFloat(@max(0, @ceil(top)));
+            try self.buildRow(doc, frame, node, row_top, inner_width, .{
+                .selected = view.selected != null and view.selected.? == index,
+                .hovered = view.hovered != null and view.hovered.? == index,
+                .render_indent_guides = guides,
+            });
+        }
+    }
+
+    fn buildRow(
+        self: *OutlinePicker,
+        doc: *ui.Document,
+        frame: *ui.Node,
+        node: *const OutlineTree.Node,
+        row_top: usize,
+        inner_width: usize,
+        state: RowState,
+    ) !void {
+        const item = node.element orelse return;
+        const colors = rowColors(self.theme, state.selected, state.hovered);
+        const row = try doc.createElement(.div);
+        row.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 1 },
+            .top = .{ .cells = @floatFromInt(row_top + 1) },
+            .width = .{ .cells = @floatFromInt(inner_width) },
+            .height = .{ .cells = 1 },
+            .background = colors.bg,
+            .overflow = .hidden,
+        });
+        _ = try frame.appendChild(row);
+
+        var col: usize = @min(2, inner_width);
+        const indent_width = (node.depth -| 1) * 2;
+        var indent: usize = 0;
+        while (indent < indent_width and col < inner_width) : (indent += 1) {
+            if (state.render_indent_guides and indent % 2 == 0) {
+                _ = try textSpan(doc, row, col, 0, "│", .{
+                    .color = themeColor(self.theme, "tree.indentGuidesStroke", .{ 80, 80, 80 }),
+                });
+            }
+            col += 1;
+        }
+        if (col < inner_width) {
+            if (node.has_children) {
+                _ = try textSpan(doc, row, col, 0, if (node.collapsed) "▸" else "▾", .{ .color = colors.fg });
+            }
+            col += 1;
+            if (col < inner_width) col += 1;
+        }
+        if (col < inner_width) {
+            const glyph = goto_symbol.glyph(item.symbol_kind orelse 0);
+            if (glyph.len > 0) {
+                const allocator = doc.arena.allocator();
+                const visible = try clippedText(allocator, glyph, inner_width -| col);
+                defer allocator.free(visible);
+                _ = try textSpan(doc, row, col, 0, visible, .{ .color = colors.fg });
+                col += textWidth(visible);
+            }
+            if (col < inner_width) col += 1;
+        }
+        const label_width = inner_width -| col;
+        if (label_width > 0 and item.label.len > 0) {
+            const allocator = doc.arena.allocator();
+            const visible = try clippedText(allocator, item.label, label_width);
+            defer allocator.free(visible);
+            _ = try textSpan(doc, row, col, 0, visible, .{ .color = colors.fg });
+        }
+        if (item.marker_severity) |severity| {
+            var buffer: [8]u8 = undefined;
+            const badge = if (item.marker_count > 0)
+                std.fmt.bufPrint(&buffer, "{d}", .{@min(item.marker_count, 9)}) catch "+"
+            else
+                "\u{25CF}";
+            const badge_width = textWidth(badge);
+            if (inner_width > badge_width + 1) {
+                const badge_col = inner_width -| badge_width -| 1;
+                const color = if (severity == markerSeverity.Error)
+                    themeColor(self.theme, "list.errorForeground", .{ 244, 135, 113 })
+                else
+                    themeColor(self.theme, "list.warningForeground", .{ 204, 167, 0 });
+                _ = try textSpan(doc, row, badge_col, 0, badge, .{ .color = color });
+            }
+        }
     }
 
     pub fn handleKey(self: *OutlinePicker, event: *const ui.KeyEvent) bool {
         if (!self.visible) return false;
+        self.dom.dirty = true;
         if (event.key == .escape) {
             self.close();
             return true;
@@ -448,6 +855,7 @@ pub const OutlinePicker = struct {
 
     pub fn handleMouse(self: *OutlinePicker, event: *const ui.MouseEvent) bool {
         if (!self.visible) return false;
+        self.dom.dirty = true;
         const x = ui.cell.snap(self.rect.x);
         const y = ui.cell.snap(self.rect.y);
         const width = ui.cell.snap(self.rect.w);
@@ -557,9 +965,12 @@ pub const Picker = struct {
         if (self.outline) |picker| picker.close();
     }
 
-    pub fn render(self: *Picker, grid: *ui.CellGrid, caps: ui.cell_border.Capabilities) !void {
-        if (self.file) |picker| if (picker.isVisible()) return picker.renderWithBorderCapabilities(grid, caps);
-        if (self.outline) |picker| if (picker.isVisible()) return picker.render(grid, caps);
+    /// Builds the picker as overlay DOM nodes. Both picker kinds are visited
+    /// so a hidden one hides its retained frame instead of leaving stale cells
+    /// in the overlay document.
+    pub fn renderDom(self: *Picker, doc: *ui.Document, cell_borders: bool) !void {
+        if (self.file) |picker| try picker.renderDom(doc, cell_borders);
+        if (self.outline) |picker| try picker.renderDom(doc, cell_borders);
     }
 
     /// VSCodeVim's list j/k bindings require IListService focus; the anchored
@@ -638,58 +1049,10 @@ fn appendDirectory(self: *FilePicker, result: *std.array_list.Managed(*const Fil
     }
 }
 
-fn renderFileRow(context: *anyopaque, row: *const list_mod.Row, node: *const FileTree.Node, elements: []const *FileTree.Node) void {
-    _ = elements;
-    const self: *FilePicker = @ptrCast(@alignCast(context));
-    const item = node.element orelse return;
-    const base = rowPaint(self.theme, row);
-    row.grid.fillRect(@floatFromInt(row.x), @floatFromInt(row.y), @floatFromInt(row.width), 1, base);
-    var col = row.x + @min(2, row.width);
-    const indent_width = (node.depth -| 1) * 2;
-    var indent: usize = 0;
-    while (indent < indent_width and col < row.x + row.width) : (indent += 1) {
-        if (row.render_indent_guides and indent % 2 == 0) {
-            const guide_color = if (self.theme) |theme|
-                theme.color("tree.indentGuidesStroke", .{ 80, 80, 80 })
-            else
-                ui.Color{ .r = 80, .g = 80, .b = 80 };
-            row.grid.putCodepoint(col, row.y, 0x2502, 1, .{
-                .fg = ui.cell.packColor(guide_color),
-                .bg = base.bg,
-            });
-        } else {
-            row.grid.putSpace(col, row.y, base);
-        }
-        col += 1;
-    }
-    if (col < row.x + row.width) {
-        if (node.has_children) {
-            row.grid.putCodepoint(col, row.y, if (node.collapsed) 0x25B8 else 0x25BE, 1, base);
-        } else {
-            row.grid.putCodepoint(col, row.y, ' ', 1, base);
-        }
-        col += 1;
-        if (col < row.x + row.width) {
-            row.grid.putCodepoint(col, row.y, ' ', 1, base);
-            col += 1;
-        }
-    }
-    // Match the Explorer row: an expanded folder uses the open-folder glyph,
-    // a collapsed folder the closed one. File icons keep their per-file glyph.
-    const icon = if (item.is_dir) file_icon_mod.folder(!node.collapsed) else self.host.file_icon(self.host.context, item.path);
-    if (col < row.x + row.width) {
-        row.grid.putCodepoint(col, row.y, icon.glyph, 1, .{
-            .fg = ui.cell.packColor(icon.color),
-            .bg = base.bg,
-        });
-        col += 1;
-        if (col < row.x + row.width) {
-            row.grid.putCodepoint(col, row.y, ' ', 1, base);
-            col += 1;
-        }
-    }
-    _ = drawTextClipped(row.grid, col, row.y, row.x + row.width -| col, item.name, base);
-}
+/// The ported async tree still requires a cell-row renderer contract, but the
+/// picker paints rows as DOM nodes in `renderDom`; the tree only supplies the
+/// visible row projection, selection and expansion state.
+fn ignoreFileRow(_: *anyopaque, _: *const list_mod.Row, _: *const FileTree.Node, _: []const *FileTree.Node) void {}
 
 fn fileActivate(context: ?*anyopaque, element: *const FileNode) void {
     const self: *FilePicker = @ptrCast(@alignCast(context orelse return));
@@ -719,70 +1082,7 @@ fn outlineGetChildren(context: *anyopaque, element: async_tree_mod.DataElement(*
     return .{ .items = result };
 }
 
-fn renderOutlineRow(context: *anyopaque, row: *const list_mod.Row, node: *const OutlineTree.Node, elements: []const *OutlineTree.Node) void {
-    _ = elements;
-    const self: *OutlinePicker = @ptrCast(@alignCast(context));
-    const item = node.element orelse return;
-    const base = rowPaint(self.theme, row);
-    row.grid.fillRect(@floatFromInt(row.x), @floatFromInt(row.y), @floatFromInt(row.width), 1, base);
-    var col = row.x + @min(2, row.width);
-    const indent_width = (node.depth -| 1) * 2;
-    var indent: usize = 0;
-    while (indent < indent_width and col < row.x + row.width) : (indent += 1) {
-        if (row.render_indent_guides and indent % 2 == 0) {
-            const guide_color = if (self.theme) |theme|
-                theme.color("tree.indentGuidesStroke", .{ 80, 80, 80 })
-            else
-                ui.Color{ .r = 80, .g = 80, .b = 80 };
-            row.grid.putCodepoint(col, row.y, 0x2502, 1, .{
-                .fg = ui.cell.packColor(guide_color),
-                .bg = base.bg,
-            });
-        } else {
-            row.grid.putSpace(col, row.y, base);
-        }
-        col += 1;
-    }
-    if (col < row.x + row.width) {
-        if (node.has_children) {
-            row.grid.putCodepoint(col, row.y, if (node.collapsed) 0x25B8 else 0x25BE, 1, base);
-        } else {
-            row.grid.putCodepoint(col, row.y, ' ', 1, base);
-        }
-        col += 1;
-        if (col < row.x + row.width) {
-            row.grid.putCodepoint(col, row.y, ' ', 1, base);
-            col += 1;
-        }
-    }
-    if (col < row.x + row.width) {
-        const glyph = goto_symbol.glyph(item.symbol_kind orelse 0);
-        col += drawTextClipped(row.grid, col, row.y, row.x + row.width -| col, glyph, base);
-        if (col < row.x + row.width) {
-            row.grid.putCodepoint(col, row.y, ' ', 1, base);
-            col += 1;
-        }
-    }
-    col += drawTextClipped(row.grid, col, row.y, row.x + row.width -| col, item.label, base);
-    if (item.marker_severity) |severity| {
-        var buf: [8]u8 = undefined;
-        const badge = if (item.marker_count > 0)
-            std.fmt.bufPrint(&buf, "{d}", .{@min(item.marker_count, 9)}) catch "+"
-        else
-            "\u{25CF}";
-        const badge_width = textWidth(badge);
-        if (row.x + row.width > badge_width + 1) {
-            const badge_col = row.x + row.width -| badge_width -| 1;
-            const color = if (severity == markerSeverity.Error)
-                if (self.theme) |theme| theme.color("list.errorForeground", .{ 244, 135, 113 }) else ui.Color{ .r = 244, .g = 135, .b = 113 }
-            else if (self.theme) |theme| theme.color("list.warningForeground", .{ 204, 167, 0 }) else ui.Color{ .r = 204, .g = 167, .b = 0 };
-            _ = drawTextClipped(row.grid, badge_col, row.y, row.width -| (badge_col - row.x), badge, .{
-                .fg = ui.cell.packColor(color),
-                .bg = base.bg,
-            });
-        }
-    }
-}
+fn ignoreOutlineRow(_: *anyopaque, _: *const list_mod.Row, _: *const OutlineTree.Node, _: []const *OutlineTree.Node) void {}
 
 fn outlineActivate(context: ?*anyopaque, element: *const outline_mod.TreeElement) void {
     const self: *OutlinePicker = @ptrCast(@alignCast(context orelse return));
@@ -791,16 +1091,119 @@ fn outlineActivate(context: ?*anyopaque, element: *const outline_mod.TreeElement
     self.host.reveal(self.host.context, outline, element.element) catch {};
 }
 
-fn rowPaint(theme: ?*const theme_colors_mod.ThemeColors, row: *const list_mod.Row) ui.cell.PaintStyle {
-    var bg = if (theme) |palette| palette.color("menu.background", .{ 37, 37, 38 }) else ui.Color{ .r = 37, .g = 37, .b = 38 };
-    var fg = if (theme) |palette| palette.color("menu.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
-    if (row.selected) {
-        bg = if (theme) |palette| palette.color("list.activeSelectionBackground", .{ 4, 57, 94 }) else ui.Color{ .r = 4, .g = 57, .b = 94 };
+fn themeColor(theme: ?*const theme_colors_mod.ThemeColors, key: []const u8, fallback: [3]u8) ui.Color {
+    return if (theme) |palette| palette.color(key, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+}
+
+fn rowColors(theme: ?*const theme_colors_mod.ThemeColors, selected: bool, hovered: bool) RowColors {
+    var bg = themeColor(theme, "menu.background", .{ 37, 37, 38 });
+    var fg = themeColor(theme, "menu.foreground", .{ 204, 204, 204 });
+    if (selected) {
+        bg = themeColor(theme, "list.activeSelectionBackground", .{ 4, 57, 94 });
         fg = .{ .r = 255, .g = 255, .b = 255 };
-    } else if (row.hovered) {
-        bg = if (theme) |palette| palette.color("list.hoverBackground", .{ 42, 45, 46 }) else ui.Color{ .r = 42, .g = 45, .b = 46 };
+    } else if (hovered) {
+        bg = themeColor(theme, "list.hoverBackground", .{ 42, 45, 46 });
     }
-    return .{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg) };
+    return .{ .fg = fg, .bg = bg };
+}
+
+const FrameColors = struct {
+    background: ui.Color,
+    border: ui.Color,
+};
+
+fn frameColors(theme: ?*const theme_colors_mod.ThemeColors) FrameColors {
+    return .{
+        .background = themeColor(theme, "menu.background", .{ 37, 37, 38 }),
+        .border = themeColor(theme, "widget.border", .{ 69, 69, 69 }),
+    };
+}
+
+fn frameStyle(x: usize, y: usize, width: usize, height: usize, background: ui.Color) ui.Style {
+    return .{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(x) },
+        .top = .{ .cells = @floatFromInt(y) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = @floatFromInt(height) },
+        .background = background,
+        .overflow = .hidden,
+    };
+}
+
+/// An absolutely positioned, clipped span of picker text. Text nodes cannot be
+/// positioned themselves, so each glyph or label gets one span.
+fn textSpan(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    left: usize,
+    top: usize,
+    value: []const u8,
+    paint: TextPaint,
+) !*ui.Node {
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .height = .{ .cells = 1 },
+        .white_space = .nowrap,
+        .overflow = .hidden,
+    });
+    const text = try doc.createText(value);
+    text.setStyle(.{ .color = paint.color, .dim = paint.dim });
+    _ = try span.appendChild(text);
+    _ = try parent.appendChild(span);
+    return span;
+}
+
+/// Mirrors the old cell `paintRoundedFrame` for the sizes the picker renders:
+/// a full `─` top/bottom row with rounded corners and `│` sides.
+fn buildGlyphFrame(doc: *ui.Document, frame: *ui.Node, width: usize, height: usize, color: ui.Color) !void {
+    if (width < 2 or height < 2) return;
+    const allocator = doc.arena.allocator();
+    var top: std.ArrayList(u8) = .empty;
+    defer top.deinit(allocator);
+    try top.appendSlice(allocator, "╭");
+    try appendHorizontal(&top, allocator, width - 2);
+    try top.appendSlice(allocator, "╮");
+    var bottom: std.ArrayList(u8) = .empty;
+    defer bottom.deinit(allocator);
+    try bottom.appendSlice(allocator, "╰");
+    try appendHorizontal(&bottom, allocator, width - 2);
+    try bottom.appendSlice(allocator, "╯");
+    _ = try textSpan(doc, frame, 0, 0, top.items, .{ .color = color });
+    _ = try textSpan(doc, frame, 0, height - 1, bottom.items, .{ .color = color });
+    if (height > 2) {
+        for (1..height - 1) |row| {
+            _ = try textSpan(doc, frame, 0, row, "│", .{ .color = color });
+            _ = try textSpan(doc, frame, width - 1, row, "│", .{ .color = color });
+        }
+    }
+}
+
+fn appendHorizontal(out: *std.ArrayList(u8), allocator: Allocator, count: usize) !void {
+    var index: usize = 0;
+    while (index < count) : (index += 1) try out.appendSlice(allocator, "─");
+}
+
+/// Mirrors the old `drawTextClipped`: keep every codepoint that fits and add
+/// the ellipsis only when at least one cell remains after the last full glyph.
+fn clippedText(allocator: Allocator, text: []const u8, max_width: usize) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var column: usize = 0;
+    var offset: usize = 0;
+    while (offset < text.len and column < max_width) {
+        const decoded = ui.dom.decodeAt(text, offset);
+        const width = ui.dom.defaultMeasureWidth(decoded.cp);
+        if (column + width > max_width) break;
+        try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
+        column += width;
+        offset += decoded.len;
+    }
+    if (offset < text.len and column < max_width) try out.appendSlice(allocator, "…");
+    return out.toOwnedSlice(allocator);
 }
 
 /// Port of the context-view anchor math. Keep the anchor column within the
@@ -819,31 +1222,6 @@ fn overlayLayout(anchor: Anchor, anchor_y: usize, cols: usize, rows: usize) ui.R
         .w = @floatFromInt(width),
         .h = @floatFromInt(height),
     };
-}
-
-fn innerRect(rect: ui.Rect) ui.Rect {
-    return .{
-        .x = rect.x + 1,
-        .y = rect.y + 1,
-        .w = @max(rect.w - 2, 1),
-        .h = @max(rect.h - 2, 1),
-    };
-}
-
-fn renderOverlayFrame(grid: *ui.CellGrid, rect: ui.Rect, theme: ?*const theme_colors_mod.ThemeColors, caps: ui.cell_border.Capabilities) void {
-    const bg = if (theme) |palette| palette.color("menu.background", .{ 37, 37, 38 }) else ui.Color{ .r = 37, .g = 37, .b = 38 };
-    const fg = if (theme) |palette| palette.color("menu.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
-    const border = if (theme) |palette| palette.color("widget.border", .{ 69, 69, 69 }) else ui.Color{ .r = 69, .g = 69, .b = 69 };
-    const background = ui.cell.PaintStyle{ .bg = ui.cell.packColor(bg), .fg = ui.cell.packColor(fg) };
-    const border_style = ui.cell.PaintStyle{ .bg = ui.cell.packColor(bg), .fg = ui.cell.packColor(border) };
-    const frame = if (caps.has(.round)) ui.cell.RoundedCellFrame.capture(grid, rect) else null;
-    grid.clearBordersRect(rect.x, rect.y, rect.w, rect.h);
-    grid.fillRect(rect.x, rect.y, rect.w, rect.h, background);
-    if (frame) |native| {
-        native.paint(grid, caps, .{ .rgb = border });
-    } else {
-        grid.paintRoundedFrame(rect, border_style);
-    }
 }
 
 fn findElementInTree(roots: []const outline_mod.TreeElement, element: *anyopaque) ?outline_mod.TreeElement {
@@ -879,24 +1257,6 @@ fn appendPath(path: *std.array_list.Managed(*const outline_mod.TreeElement), ele
     }
     _ = path.pop();
     return false;
-}
-
-fn drawTextClipped(grid: *ui.CellGrid, x: usize, y: usize, max_width: usize, text: []const u8, style: ui.cell.PaintStyle) usize {
-    var col: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len and col < max_width) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        const width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (col + width > max_width) break;
-        grid.putCodepoint(x + col, y, decoded.cp, width, style);
-        col += width;
-        offset += decoded.len;
-    }
-    if (offset < text.len and col < max_width) {
-        grid.putCodepoint(x + col, y, 0x2026, 1, style);
-        col += 1;
-    }
-    return col;
 }
 
 fn textWidth(text: []const u8) usize {

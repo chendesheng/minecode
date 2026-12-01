@@ -2,21 +2,27 @@
 //!
 //! This is the TUI adaptation of the workbench title/tabs control
 //! (`src/vs/workbench/browser/parts/editor/editorTabsControl.ts` and
-//! `multiEditorTabsControl.ts`): it paints the labels into the top cell row
-//! and reports the hit rectangle of every visible tab and of its close action.
-//! The model owns order, MRU, preview/pinned/sticky state and activation; this
-//! file only decides how the labels are laid out in cells.
+//! `multiEditorTabsControl.ts`): it builds the labels as a DOM row under the
+//! editor group's `title` node and reports the hit rectangle of every visible
+//! tab and of its close action. The model owns order, MRU, preview/pinned/
+//! sticky state and activation; this file only decides how the labels are laid
+//! out in cells.
 //!
 //! Terminal adaptations, documented in `README.md` and `docs/terminal-ui.md`:
+//! - The strip is a retained root under the group title node. Its coordinate
+//!   origin is the group rectangle, so the tab container owns row 0 while the
+//!   hit rectangles stay in absolute viewport columns for the host's mouse
+//!   routing (`TabDom.x`).
 //! - The file icon theme is adapted as the Explorer's Nerd Font glyphs; tabs
 //!   reuse `fileIconThemeData.zig`, so the header and the breadcrumb row paint the same
 //!   glyph and color for one file.
 //! - A live tab drag over the strip paints upstream's `drop-target-left`/
-//!   `drop-target-right` insertion feedback: a thin cell-border stroke where
-//!   the terminal supports it, or a one-eighth block glyph otherwise.
-//! - The browser's 1px active-tab top border becomes a one-cell top stroke
-//!   when the terminal supports cell borders, and the active tab's background
-//!   and bold text otherwise.
+//!   `drop-target-right` insertion feedback: a one-cell node with a left/right
+//!   cell-border stroke where the terminal supports the protocol, or a
+//!   one-eighth block glyph otherwise.
+//! - The browser's 1px active-tab top border becomes a one-row node with a top
+//!   cell-border stroke when the terminal supports cell borders, and the
+//!   active tab's background and bold text otherwise.
 //! - Tab hover, `tab.border` and `tab.lastPinnedBorder` are painted from the
 //!   theme; right-click opens the terminal context menu instead of closing or
 //!   activating a tab.
@@ -25,6 +31,9 @@
 //!   or the close glyph closes the tab.
 //! - Overflow clips leading tabs behind an ellipsis and reveals the active tab
 //!   with its close cell, instead of a horizontal scrollbar.
+//!
+//! The tab drag image (`editorTabsControl.applyDragImage`) is still painted
+//! into a `ui.CellGrid` by the drop target; it is not part of the strip DOM.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -33,7 +42,6 @@ const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zi
 const editor_group_view = @import("./editorGroupView.zig");
 const title_control = @import("editorTitleControl.zig");
 
-const CellGrid = ui.CellGrid;
 const PaintStyle = ui.cell.PaintStyle;
 
 pub const TabInfo = struct {
@@ -191,20 +199,6 @@ fn truncateLabel(label: []const u8, max_cells: usize) []const u8 {
     return label[0..offset];
 }
 
-fn drawLabel(grid: *CellGrid, label: []const u8, start: usize, row: usize, max_cells: usize, paint: PaintStyle) usize {
-    const visible = truncateLabel(label, max_cells);
-    var col = start;
-    var offset: usize = 0;
-    while (offset < visible.len) {
-        const decoded = ui.dom.decodeAt(visible, offset);
-        const width = ui.dom.defaultMeasureWidth(decoded.cp);
-        grid.putCodepoint(col, row, decoded.cp, width, paint);
-        col += width;
-        offset += decoded.len;
-    }
-    return col - start;
-}
-
 const Tab = @import("editorPane.zig").Tab;
 const Workspace = @import("../../../../platform/workspace/common/workspace.zig").Workspace;
 const resource_input = @import("../../../common/editor/resourceEditorInput.zig");
@@ -236,8 +230,485 @@ pub fn tabSizing(config: ?*ConfigurationService) TabSizing {
     return std.meta.stringToEnum(TabSizing, stringSetting(config, "workbench.editor.tabSizing", "fit")) orelse .fit;
 }
 
-pub fn redraw(pane: *GroupView, grid: *CellGrid, options: RedrawOptions) !void {
+/// The themed strip background (upstream `editorGroupHeader.tabsBackground`).
+pub fn stripBackground(palette: ?*const theme_colors_mod.ThemeColors) PaintStyle {
+    if (palette) |colors| return .{
+        .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 190, 190, 190 })),
+        .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
+    };
+    return base_strip_background;
+}
+
+/// Builds the tab strip row as nodes under a retained container. Coordinates
+/// are cells relative to `root`; `x`/`y` are the absolute viewport origin used
+/// for the hit rectangles the host routes mouse events with.
+pub const TabDom = struct {
+    doc: *ui.Document,
+    root: *ui.Node,
+    x: usize,
+    y: usize,
+    /// Visible strip size in cells, clamped to the document viewport.
+    width: usize,
+    height: usize,
+
+    pub fn init(doc: *ui.Document, root: *ui.Node, x: usize, y: usize, width: usize, height: usize) TabDom {
+        const cols = if (x >= doc.cols) 0 else @min(width, doc.cols - x);
+        const rows = if (y >= doc.rows) 0 else @min(height, doc.rows - y);
+        return .{ .doc = doc, .root = root, .x = x, .y = y, .width = cols, .height = rows };
+    }
+
+    /// One row background fill; `fillRect`'s cell equivalent.
+    fn fill(self: *TabDom, col: usize, width: usize, paint: PaintStyle) !void {
+        if (self.height == 0 or col >= self.width) return;
+        const visible = @min(width, self.width - col);
+        if (visible == 0) return;
+        const node = try self.doc.createElement(.div);
+        node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(col) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(visible) },
+            .height = .{ .cells = 1 },
+            .overflow = .hidden,
+            .background = if (paint.bg == 0) null else ui.cell.unpackColor(paint.bg),
+            .color = if (paint.fg == 0) null else ui.cell.unpackColor(paint.fg),
+            .bold = paint.attrs & ui.cell.Attr.bold != 0,
+            .italic = paint.attrs & ui.cell.Attr.italic != 0,
+            .underline = paint.attrs & ui.cell.Attr.underline != 0,
+            .strikethrough = paint.attrs & ui.cell.Attr.strikethrough != 0,
+            .dim = paint.attrs & ui.cell.Attr.dim != 0,
+            .reverse = paint.attrs & ui.cell.Attr.inverse != 0,
+            .pointer = .pointer,
+        });
+        _ = try self.root.appendChild(node);
+    }
+
+    /// One glyph at `col`; `grid.putCodepoint`'s cell equivalent.
+    fn glyph(self: *TabDom, col: usize, codepoint: u21, paint: PaintStyle) !void {
+        if (self.height == 0 or col >= self.width) return;
+        var buffer: [4]u8 = undefined;
+        const length = std.unicode.utf8Encode(codepoint, &buffer) catch return;
+        try self.glyphText(col, buffer[0..length], paint);
+    }
+
+    fn glyphText(self: *TabDom, col: usize, value: []const u8, paint: PaintStyle) !void {
+        if (value.len == 0 or self.height == 0 or col >= self.width) return;
+        const span = try self.doc.createElement(.span);
+        span.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(col) },
+            .top = .{ .cells = 0 },
+            .height = .{ .cells = 1 },
+            .white_space = .nowrap,
+            .overflow = .hidden,
+            .pointer = .pointer,
+        });
+        const text = try self.doc.createText(value);
+        text.setStyle(textPaint(paint));
+        _ = try span.appendChild(text);
+        _ = try self.root.appendChild(span);
+    }
+
+    /// Truncated label text; returns the cells it occupies, like the cell
+    /// painter's `drawLabel`.
+    fn label(self: *TabDom, col: usize, value: []const u8, max_cells: usize, paint: PaintStyle) !usize {
+        const limit = @min(max_cells, self.width -| col);
+        const visible = truncateLabel(value, limit);
+        const width = textWidth(visible);
+        if (visible.len > 0 and self.height > 0 and col < self.width) {
+            try self.glyphText(col, visible, paint);
+        }
+        return width;
+    }
+
+    /// The active tab's top border: a one-row node with a protocol top stroke.
+    fn borderTop(self: *TabDom, col: usize, width: usize, color: ui.Color) !void {
+        if (self.height == 0 or col >= self.width) return;
+        const visible = @min(width, self.width - col);
+        if (visible == 0) return;
+        const node = try self.doc.createElement(.div);
+        node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(col) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(visible) },
+            .height = .{ .cells = 1 },
+            .border = .{ .top = border_stroke_cells },
+            .border_style = .single,
+            .border_color = color,
+        });
+        _ = try self.root.appendChild(node);
+    }
+
+    /// The drop insertion boundary: a one-cell node whose left or right
+    /// protocol stroke marks upstream's `drop-target-left`/`right`.
+    fn borderSegment(self: *TabDom, col: usize, segment: u12, color: ui.Color) !void {
+        if (self.height == 0 or col >= self.width) return;
+        const node = try self.doc.createElement(.div);
+        node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(col) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = 1 },
+            .height = .{ .cells = 1 },
+            .border = if (segment == ui.cell_border.Segment.left)
+                .{ .left = border_stroke_cells }
+            else
+                .{ .right = border_stroke_cells },
+            .border_style = .single,
+            .border_color = color,
+        });
+        _ = try self.root.appendChild(node);
+    }
+
+    /// The cell-border writer caps a stroke at 64/256 cells; the old direct
+    /// painter used 96/256 (about two thirds of a cell), so ask for that
+    /// width and let the writer clamp it.
+    const border_stroke_cells: f64 = 6;
+
+    fn drawDropIndicator(
+        self: *TabDom,
+        layout_cols: usize,
+        hits: []const Hit,
+        drop_index: usize,
+        style: PaintStyle,
+        cell_borders: bool,
+    ) !void {
+        if (hits.len == 0 or layout_cols == 0) return;
+        const strip_end = self.x + layout_cols;
+        const boundary = dropBoundary(hits, drop_index) orelse return;
+        if (boundary.cell < self.x or boundary.cell >= strip_end) return;
+
+        if (cell_borders) {
+            try self.borderSegment(boundary.cell - self.x, boundary.segment, ui.cell.unpackColor(style.fg));
+            return;
+        }
+
+        // Without the cell-border protocol a one-eighth block stands in for the
+        // browser's 2px line. Between tabs it replaces the tab's leading padding;
+        // at the end it uses the free cell after the last tab when there is one.
+        var cell = boundary.cell;
+        if (boundary.segment == ui.cell_border.Segment.right and boundary.free_cell < strip_end) {
+            cell = boundary.free_cell;
+        }
+        if (cell < self.x or cell >= strip_end) return;
+        try self.glyph(cell - self.x, 0x258F, .{ .fg = style.fg });
+    }
+
+    /// Builds the strip under `root` and fills `hits` with the visible tab
+    /// rectangles. `active` is an index into `tabs`; when it does not fit, the
+    /// strip scrolls so the active tab is visible on the right.
+    pub fn drawDom(
+        self: *TabDom,
+        tabs: []const TabInfo,
+        active: usize,
+        hits: *std.array_list.Managed(Hit),
+        options: DrawOptions,
+        palette: ?*const theme_colors_mod.ThemeColors,
+    ) !?TitleActionHit {
+        hits.clearRetainingCapacity();
+        if (options.toolbar_hits) |toolbar_hits| toolbar_hits.clearRetainingCapacity();
+        if (self.height == 0 or self.width == 0) return null;
+
+        const cols = self.width;
+        var active_style = base_active_style;
+        var inactive_group_active_style = base_inactive_group_active_style;
+        var inactive_style = base_inactive_style;
+        var hover_style = base_hover_style;
+        var unfocused_hover_style = base_unfocused_hover_style;
+        var separator_style = base_separator_style;
+        var last_pinned_style = base_last_pinned_style;
+        var active_top_color: ?ui.Color = null;
+        var dirty_style = base_dirty_style;
+        var title_action_style = base_title_action_style;
+        var title_action_hover_style = base_title_action_hover_style;
+        var title_action_active_style = base_title_action_active_style;
+        var drop_style = base_drop_style;
+        var description_color: ui.Color = .{ .r = 150, .g = 150, .b = 150 };
+        if (palette) |colors| {
+            active_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 245, 245, 245 })),
+                .bg = ui.cell.packColor(colors.color("tab.activeBackground", .{ 30, 30, 30 })),
+                .attrs = ui.cell.Attr.bold,
+            };
+            inactive_group_active_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.unfocusedActiveForeground", .{ 205, 205, 205 })),
+                .bg = ui.cell.packColor(colors.color("tab.unfocusedActiveBackground", .{ 45, 45, 45 })),
+            };
+            inactive_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 150, 150, 150 })),
+                .bg = ui.cell.packColor(colors.color("tab.inactiveBackground", .{ 37, 37, 38 })),
+            };
+            hover_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.hoverForeground", .{ 235, 235, 235 })),
+                .bg = ui.cell.packColor(colors.color("tab.hoverBackground", .{ 31, 31, 31 })),
+            };
+            unfocused_hover_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.unfocusedHoverForeground", .{ 205, 205, 205 })),
+                .bg = ui.cell.packColor(colors.color("tab.unfocusedHoverBackground", .{ 45, 45, 45 })),
+            };
+            separator_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.border", .{ 37, 37, 38 })),
+                .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
+            };
+            last_pinned_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.lastPinnedBorder", .{ 204, 195, 195 })),
+                .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
+            };
+            const top_id = if (options.group_active) "tab.activeBorderTop" else "tab.unfocusedActiveBorderTop";
+            if (colors.rawColor(top_id)) |raw| {
+                if (raw.a > 0.001) active_top_color = colors.compositeColor(raw);
+            }
+            dirty_style = .{
+                .fg = ui.cell.packColor(colors.color("gitDecoration.modifiedResourceForeground", .{ 230, 170, 70 })),
+                .attrs = ui.cell.Attr.bold,
+            };
+            title_action_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 150, 150, 150 })),
+                .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
+            };
+            title_action_hover_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 235, 235, 235 })),
+                .bg = ui.cell.packColor(colors.color("toolbar.hoverBackground", .{ 55, 55, 58 })),
+            };
+            title_action_active_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 255, 255, 255 })),
+                .bg = ui.cell.packColor(colors.color("toolbar.activeBackground", .{ 75, 75, 78 })),
+            };
+            drop_style = .{
+                .fg = ui.cell.packColor(colors.color("tab.dragAndDropBorder", .{ 245, 245, 245 })),
+            };
+            description_color = colors.color("descriptionForeground", .{ 150, 150, 150 });
+        }
+        if (tabs.len == 0) return null;
+
+        const toolbar = options.title_toolbar;
+        const primary_actions = if (toolbar) |control| control.primaryActions() else &.{};
+        var primary_count: usize = 0;
+        for (primary_actions) |action| if (title_control.EditorTitleControl.actionVisible(action)) {
+            primary_count += 1;
+        };
+        const has_secondary = if (toolbar) |control| control.hasSecondaryActions() else false;
+        // Keep the active label intact whenever the title row has room, then
+        // move excess primary actions into the overflow rather than clipping it.
+        const active_width = if (active < tabs.len) tabWidth(tabs[active], cols, if (options.tab_sizing == .fixed) .fixed else .shrink, 1) else 5;
+        const reserved_tab_width = @max(@min(active_width, cols -| 3), 5);
+        const max_slots = (cols -| reserved_tab_width) / 3;
+        const use_toolbar = (primary_count > 0 or has_secondary) and max_slots > 0;
+        const show_overflow = use_toolbar and (has_secondary or primary_count > max_slots);
+        const visible_primary = if (use_toolbar) @min(primary_count, max_slots -| @intFromBool(show_overflow)) else 0;
+        const legacy_action = !use_toolbar and options.title_action != null and cols >= 16;
+        const action_width = if (use_toolbar) 3 * (visible_primary + @intFromBool(show_overflow)) else if (legacy_action) @as(usize, 3) else 0;
+        const layout_cols = cols -| action_width;
+        const widths = try self.doc.allocator.alloc(usize, tabs.len);
+        defer self.doc.allocator.free(widths);
+        for (tabs, 0..) |tab, index| {
+            const sizing = if (use_toolbar and index == active and options.tab_sizing != .fixed) .shrink else options.tab_sizing;
+            widths[index] = tabWidth(tab, layout_cols, sizing, tabs.len);
+        }
+
+        // Find the first tab to paint. Start at zero unless the active tab would
+        // be clipped, in which case walk backwards until it fits.
+        var first: usize = 0;
+        if (active < tabs.len) {
+            first = revealFirst(tabs.len, widths, active, layout_cols);
+        }
+        if (first > 0) {
+            // Reserve the leading ellipsis and re-walk with the reduced width.
+            const reduced = layout_cols -| 2;
+            if (active < tabs.len) first = revealFirst(tabs.len, widths, active, reduced);
+            try self.glyph(0, 0x2026, separator_style);
+        }
+
+        var col: usize = if (first > 0) 2 else 0;
+        var index = first;
+        while (index < tabs.len and col < layout_cols) : (index += 1) {
+            if (index > first) {
+                if (col >= layout_cols) break;
+                const separator = if (index > 0 and tabs[index - 1].pinned and !tabs[index].pinned)
+                    last_pinned_style
+                else
+                    separator_style;
+                try self.fill(col, 1, separator);
+                col += 1;
+                if (col >= layout_cols) break;
+            }
+
+            const tab = tabs[index];
+            const tab_width = @min(widths[index], layout_cols - col);
+            if (tab_width < 2) break;
+
+            const is_active = index == active;
+            const hovered = options.hovered == index;
+            const paint = if (is_active)
+                (if (options.group_active) active_style else inactive_group_active_style)
+            else if (hovered)
+                (if (options.group_active) hover_style else unfocused_hover_style)
+            else if (tab.selected)
+                (if (palette) |colors| PaintStyle{
+                    .fg = ui.cell.packColor(colors.color("tab.selectedForeground", .{ 245, 245, 245 })),
+                    .bg = ui.cell.packColor(colors.color("tab.selectedBackground", .{ 55, 55, 61 })),
+                } else PaintStyle{
+                    .fg = ui.cell.packColor(.{ .r = 245, .g = 245, .b = 245 }),
+                    .bg = ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 }),
+                })
+            else
+                inactive_style;
+            try self.fill(col, tab_width, paint);
+            if (is_active and options.cell_borders) {
+                if (active_top_color) |border_color| try self.borderTop(col, tab_width, border_color);
+            }
+
+            var cursor = col + 1 + (if (options.close_button_left) closeWidth(tab) else 0);
+
+            // Explorer file icon, then a gap.
+            if (iconFor(tab)) |icon| {
+                if (cursor + 2 <= col + tab_width -| (if (options.close_button_left) 0 else closeWidth(tab))) {
+                    try self.glyph(cursor, icon.glyph, .{
+                        .fg = ui.cell.packColor(icon.color),
+                        .bg = paint.bg,
+                    });
+                    cursor += 1;
+                    try self.glyph(cursor, ' ', paint);
+                    cursor += 1;
+                }
+            }
+
+            const reserved_close = closeWidth(tab);
+            const label_end = if (options.close_button_left)
+                col + tab_width -| 1
+            else
+                col + tab_width -| reserved_close -| 1;
+            const label_cells = label_end -| cursor;
+            var label_paint = paint;
+            if (!tab.pinned) label_paint.attrs |= ui.cell.Attr.italic;
+            const drawn = try self.label(cursor, tab.label, label_cells, label_paint);
+            if (drawn < textWidth(tab.label) and cursor + drawn < label_end) {
+                try self.glyph(cursor + drawn, 0x2026, label_paint);
+            } else if (tab.description.len > 0 and cursor + drawn + 1 < label_end) {
+                const desc_start = cursor + drawn + 1;
+                const desc_cells = label_end - desc_start;
+                const desc_paint = PaintStyle{ .fg = ui.cell.packColor(description_color), .bg = paint.bg };
+                const desc_drawn = try self.label(desc_start, tab.description, desc_cells, desc_paint);
+                if (desc_drawn < textWidth(tab.description) and desc_start + desc_drawn < label_end) {
+                    try self.glyph(desc_start + desc_drawn, 0x2026, desc_paint);
+                }
+            }
+
+            if (reserved_close == 2 and tab_width >= 4) {
+                const close_col = if (options.close_button_left) col else col + tab_width - 2;
+                const show_close = tab.closeable and (is_active or hovered or tab.dirty);
+                if (show_close) {
+                    const close_glyph: u21 = if (tab.dirty and !hovered) 0x25CF else 0x00D7;
+                    const close_paint = if (tab.dirty and !hovered)
+                        PaintStyle{ .fg = dirty_style.fg, .bg = paint.bg, .attrs = dirty_style.attrs }
+                    else
+                        PaintStyle{ .fg = paint.fg, .bg = paint.bg };
+                    try self.glyph(close_col, close_glyph, close_paint);
+                    try hits.append(.{
+                        .start = self.x + col,
+                        .end = self.x + col + tab_width,
+                        .index = index,
+                        .close_start = self.x + close_col,
+                        .close_end = self.x + close_col + 1,
+                    });
+                    col += tab_width;
+                    continue;
+                }
+            }
+
+            try hits.append(.{ .start = self.x + col, .end = self.x + col + tab_width, .index = index });
+            col += tab_width;
+        }
+
+        // Upstream `updateDropFeedback`: preview the insertion boundary of a live
+        // tab drag. The title action keeps its right corner.
+        if (options.drop_index) |drop_index| {
+            try self.drawDropIndicator(layout_cols, hits.items, drop_index, drop_style, options.cell_borders);
+        }
+
+        if (use_toolbar) {
+            var slot: usize = 0;
+            for (primary_actions) |action| {
+                if (!title_control.EditorTitleControl.actionVisible(action)) continue;
+                if (slot == visible_primary) break;
+                const start = layout_cols + slot * 3;
+                const hovered = if (options.toolbar_hovered) |id| std.mem.eql(u8, id, action.id()) else false;
+                var paint = if (action.checked() == true) title_action_active_style else if (hovered) title_action_hover_style else title_action_style;
+                if (!action.enabled()) paint.fg = inactive_style.fg;
+                try self.fill(start, 3, paint);
+                try self.glyph(start + 1, title_control.EditorTitleControl.glyph(action), paint);
+                if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = self.x + start, .end = self.x + start + 3, .id = action.id(), .enabled = action.enabled() });
+                slot += 1;
+            }
+            if (show_overflow) {
+                const start = layout_cols + slot * 3;
+                const hovered = if (options.toolbar_hovered) |id| std.mem.eql(u8, id, title_control.overflow_id) else false;
+                const paint = if (hovered) title_action_hover_style else title_action_style;
+                try self.fill(start, 3, paint);
+                try self.glyph(start + 1, 0x2026, paint);
+                if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = self.x + start, .end = self.x + start + 3, .id = title_control.overflow_id, .enabled = true, .include_navigation = visible_primary < primary_count });
+            }
+            return null;
+        }
+        if (legacy_action) {
+            const action = options.title_action.?;
+            const start = cols - 2;
+            const paint = if (action.active)
+                title_action_active_style
+            else if (action.hovered)
+                title_action_hover_style
+            else
+                title_action_style;
+            try self.fill(start - 1, 3, paint);
+            var offset: usize = 0;
+            var cell = start;
+            while (offset < action.glyphs.len and cell < cols) {
+                const decoded = ui.dom.decodeAt(action.glyphs, offset);
+                if (decoded.len == 0) break;
+                try self.glyph(cell, decoded.cp, paint);
+                cell += 1;
+                offset += decoded.len;
+            }
+            return .{ .start = self.x + start, .end = self.x + cell };
+        }
+        return null;
+    }
+};
+
+fn textPaint(paint: PaintStyle) ui.Style {
+    return .{
+        .color = if (paint.fg == 0) null else ui.cell.unpackColor(paint.fg),
+        .bold = paint.attrs & ui.cell.Attr.bold != 0,
+        .italic = paint.attrs & ui.cell.Attr.italic != 0,
+        .underline = paint.attrs & ui.cell.Attr.underline != 0,
+        .strikethrough = paint.attrs & ui.cell.Attr.strikethrough != 0,
+        .dim = paint.attrs & ui.cell.Attr.dim != 0,
+        .reverse = paint.attrs & ui.cell.Attr.inverse != 0,
+    };
+}
+
+/// Drops the strip's retained subtree and hit caches, for a group whose title
+/// row is hidden or has no editors.
+pub fn clearDom(pane: *GroupView, doc: *ui.Document) void {
+    pane.title_action_hit = null;
+    pane.toolbar_hits.clearRetainingCapacity();
+    pane.hits.clearRetainingCapacity();
+    if (pane.tab_dom_root) |root| {
+        doc.destroy(root);
+        pane.tab_dom_root = null;
+    }
+}
+
+pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void {
     if (pane.titleHeight() == 0) {
+        clearDom(pane, doc);
+        return;
+    }
+    const x = ui.cell.snap(pane.rect.x);
+    const y = ui.cell.snap(pane.rect.y);
+    const width = ui.cell.snap(pane.rect.w);
+    if (y >= doc.rows or x >= doc.cols or width == 0) {
         pane.title_action_hit = null;
         pane.toolbar_hits.clearRetainingCapacity();
         pane.hits.clearRetainingCapacity();
@@ -276,13 +747,46 @@ pub fn redraw(pane: *GroupView, grid: *CellGrid, options: RedrawOptions) !void {
         };
     } else null;
 
-    pane.title_action_hit = try draw(
-        grid,
+    // The group's title node owns the tab row; the retained strip root sits at
+    // its top-left corner. `pane.dom` is created by the group's layout pass.
+    const group_dom = pane.dom orelse {
+        pane.title_action_hit = null;
+        pane.toolbar_hits.clearRetainingCapacity();
+        pane.hits.clearRetainingCapacity();
+        return;
+    };
+    const title = group_dom.title;
+    if (pane.tab_dom_root == null or pane.tab_dom_root.?.parent != title or pane.tab_dom_root.?.document != doc) {
+        if (pane.tab_dom_root) |old| old.document.destroy(old);
+        pane.tab_dom_root = try doc.createElement(.div);
+        _ = try title.appendChild(pane.tab_dom_root.?);
+    }
+    const root = pane.tab_dom_root.?;
+    doc.destroyChildren(root);
+
+    var tab_dom = TabDom.init(doc, root, x, y, width, 1);
+    if (tab_dom.width == 0) {
+        pane.title_action_hit = null;
+        pane.toolbar_hits.clearRetainingCapacity();
+        pane.hits.clearRetainingCapacity();
+        return;
+    }
+    const background = stripBackground(options.palette);
+    const root_style = ui.Style{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = @floatFromInt(tab_dom.width) },
+        .height = .{ .cells = 1 },
+        .overflow = .hidden,
+        .background = if (background.bg == 0) null else ui.cell.unpackColor(background.bg),
+        .color = if (background.fg == 0) null else ui.cell.unpackColor(background.fg),
+    };
+    if (!std.meta.eql(root.asElement().style, root_style)) root.setStyle(root_style);
+
+    pane.title_action_hit = try tab_dom.drawDom(
         infos,
         pane.activeIndex(ordered.items),
-        ui.cell.snap(pane.rect.x),
-        ui.cell.snap(pane.rect.y),
-        ui.cell.snap(pane.rect.w),
         &pane.hits,
         .{
             .group_active = options.group_active,
@@ -385,310 +889,6 @@ fn shortenTabLabels(scratch: std.mem.Allocator, tabs: []const *Tab, infos: []Tab
     for (indices) |index| infos[index].description = shortened[descriptions.getIndex(infos[index].description).?] orelse "";
 }
 
-/// Paints the tab strip in `row` and fills `hits` with the visible tab
-/// rectangles. `active` is an index into `tabs`; when it does not fit, the
-/// strip scrolls so the active tab is visible on the right.
-pub fn draw(
-    grid: *CellGrid,
-    tabs: []const TabInfo,
-    active: usize,
-    x: usize,
-    row: usize,
-    width: usize,
-    hits: *std.array_list.Managed(Hit),
-    options: DrawOptions,
-    palette: ?*const theme_colors_mod.ThemeColors,
-) !?TitleActionHit {
-    hits.clearRetainingCapacity();
-    if (options.toolbar_hits) |toolbar_hits| toolbar_hits.clearRetainingCapacity();
-    if (row >= grid.rows) return null;
-    if (x >= grid.cols) return null;
-
-    const cols = @min(width, grid.cols - x);
-    if (cols == 0) return null;
-    var strip_background = base_strip_background;
-    var active_style = base_active_style;
-    var inactive_group_active_style = base_inactive_group_active_style;
-    var inactive_style = base_inactive_style;
-    var hover_style = base_hover_style;
-    var unfocused_hover_style = base_unfocused_hover_style;
-    var separator_style = base_separator_style;
-    var last_pinned_style = base_last_pinned_style;
-    var active_top_color: ?ui.Color = null;
-    var dirty_style = base_dirty_style;
-    var title_action_style = base_title_action_style;
-    var title_action_hover_style = base_title_action_hover_style;
-    var title_action_active_style = base_title_action_active_style;
-    var drop_style = base_drop_style;
-    var description_color: ui.Color = .{ .r = 150, .g = 150, .b = 150 };
-    if (palette) |colors| {
-        strip_background = .{
-            .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 190, 190, 190 })),
-            .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
-        };
-        active_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 245, 245, 245 })),
-            .bg = ui.cell.packColor(colors.color("tab.activeBackground", .{ 30, 30, 30 })),
-            .attrs = ui.cell.Attr.bold,
-        };
-        inactive_group_active_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.unfocusedActiveForeground", .{ 205, 205, 205 })),
-            .bg = ui.cell.packColor(colors.color("tab.unfocusedActiveBackground", .{ 45, 45, 45 })),
-        };
-        inactive_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 150, 150, 150 })),
-            .bg = ui.cell.packColor(colors.color("tab.inactiveBackground", .{ 37, 37, 38 })),
-        };
-        hover_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.hoverForeground", .{ 235, 235, 235 })),
-            .bg = ui.cell.packColor(colors.color("tab.hoverBackground", .{ 31, 31, 31 })),
-        };
-        unfocused_hover_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.unfocusedHoverForeground", .{ 205, 205, 205 })),
-            .bg = ui.cell.packColor(colors.color("tab.unfocusedHoverBackground", .{ 45, 45, 45 })),
-        };
-        separator_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.border", .{ 37, 37, 38 })),
-            .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
-        };
-        last_pinned_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.lastPinnedBorder", .{ 204, 195, 195 })),
-            .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
-        };
-        const top_id = if (options.group_active) "tab.activeBorderTop" else "tab.unfocusedActiveBorderTop";
-        if (colors.rawColor(top_id)) |raw| {
-            if (raw.a > 0.001) active_top_color = colors.compositeColor(raw);
-        }
-        dirty_style = .{
-            .fg = ui.cell.packColor(colors.color("gitDecoration.modifiedResourceForeground", .{ 230, 170, 70 })),
-            .attrs = ui.cell.Attr.bold,
-        };
-        title_action_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 150, 150, 150 })),
-            .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
-        };
-        title_action_hover_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 235, 235, 235 })),
-            .bg = ui.cell.packColor(colors.color("toolbar.hoverBackground", .{ 55, 55, 58 })),
-        };
-        title_action_active_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 255, 255, 255 })),
-            .bg = ui.cell.packColor(colors.color("toolbar.activeBackground", .{ 75, 75, 78 })),
-        };
-        drop_style = .{
-            .fg = ui.cell.packColor(colors.color("tab.dragAndDropBorder", .{ 245, 245, 245 })),
-        };
-        description_color = colors.color("descriptionForeground", .{ 150, 150, 150 });
-    }
-    grid.fillRect(@floatFromInt(x), @floatFromInt(row), @floatFromInt(cols), 1, strip_background);
-    if (tabs.len == 0) return null;
-
-    const toolbar = options.title_toolbar;
-    const primary_actions = if (toolbar) |control| control.primaryActions() else &.{};
-    var primary_count: usize = 0;
-    for (primary_actions) |action| if (title_control.EditorTitleControl.actionVisible(action)) {
-        primary_count += 1;
-    };
-    const has_secondary = if (toolbar) |control| control.hasSecondaryActions() else false;
-    // Keep the active label intact whenever the title row has room, then
-    // move excess primary actions into the overflow rather than clipping it.
-    const active_width = if (active < tabs.len) tabWidth(tabs[active], cols, if (options.tab_sizing == .fixed) .fixed else .shrink, 1) else 5;
-    const reserved_tab_width = @max(@min(active_width, cols -| 3), 5);
-    const max_slots = (cols -| reserved_tab_width) / 3;
-    const use_toolbar = (primary_count > 0 or has_secondary) and max_slots > 0;
-    const show_overflow = use_toolbar and (has_secondary or primary_count > max_slots);
-    const visible_primary = if (use_toolbar) @min(primary_count, max_slots -| @intFromBool(show_overflow)) else 0;
-    const legacy_action = !use_toolbar and options.title_action != null and cols >= 16;
-    const action_width = if (use_toolbar) 3 * (visible_primary + @intFromBool(show_overflow)) else if (legacy_action) @as(usize, 3) else 0;
-    const layout_cols = cols -| action_width;
-    const widths = try grid.allocator.alloc(usize, tabs.len);
-    defer grid.allocator.free(widths);
-    for (tabs, 0..) |tab, index| {
-        const sizing = if (use_toolbar and index == active and options.tab_sizing != .fixed) .shrink else options.tab_sizing;
-        widths[index] = tabWidth(tab, layout_cols, sizing, tabs.len);
-    }
-
-    // Find the first tab to paint. Start at zero unless the active tab would
-    // be clipped, in which case walk backwards until it fits.
-    var first: usize = 0;
-    if (active < tabs.len) {
-        first = revealFirst(tabs.len, widths, active, layout_cols);
-    }
-    if (first > 0) {
-        // Reserve the leading ellipsis and re-walk with the reduced width.
-        const reduced = layout_cols -| 2;
-        if (active < tabs.len) first = revealFirst(tabs.len, widths, active, reduced);
-        grid.putCodepoint(x, row, 0x2026, 1, separator_style);
-    }
-
-    var col: usize = if (first > 0) 2 else 0;
-    var index = first;
-    while (index < tabs.len and col < layout_cols) : (index += 1) {
-        if (index > first) {
-            if (col >= layout_cols) break;
-            const separator = if (index > 0 and tabs[index - 1].pinned and !tabs[index].pinned)
-                last_pinned_style
-            else
-                separator_style;
-            grid.putCodepoint(x + col, row, ' ', 1, separator);
-            col += 1;
-            if (col >= layout_cols) break;
-        }
-
-        const tab = tabs[index];
-        const tab_width = @min(widths[index], layout_cols - col);
-        if (tab_width < 2) break;
-
-        const is_active = index == active;
-        const hovered = options.hovered == index;
-        const paint = if (is_active)
-            (if (options.group_active) active_style else inactive_group_active_style)
-        else if (hovered)
-            (if (options.group_active) hover_style else unfocused_hover_style)
-        else if (tab.selected)
-            (if (palette) |colors| PaintStyle{
-                .fg = ui.cell.packColor(colors.color("tab.selectedForeground", .{ 245, 245, 245 })),
-                .bg = ui.cell.packColor(colors.color("tab.selectedBackground", .{ 55, 55, 61 })),
-            } else PaintStyle{
-                .fg = ui.cell.packColor(.{ .r = 245, .g = 245, .b = 245 }),
-                .bg = ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 }),
-            })
-        else
-            inactive_style;
-        const screen_col = x + col;
-        grid.fillRect(@floatFromInt(screen_col), @floatFromInt(row), @floatFromInt(tab_width), 1, paint);
-        if (is_active and options.cell_borders) {
-            if (active_top_color) |border_color| {
-                var border_cell = screen_col;
-                while (border_cell < screen_col + tab_width) : (border_cell += 1) {
-                    grid.addBorder(border_cell, row, ui.cell_border.Segment.top, .{
-                        .width = 96,
-                        .color = .{ .rgb = border_color },
-                        .placement = .centered,
-                        .layer = .above_text,
-                        .priority = 2,
-                    });
-                }
-            }
-        }
-
-        var cursor = screen_col + 1 + (if (options.close_button_left) closeWidth(tab) else 0);
-
-        // Explorer file icon, then a gap.
-        if (iconFor(tab)) |icon| {
-            if (cursor + 2 <= screen_col + tab_width -| (if (options.close_button_left) 0 else closeWidth(tab))) {
-                const icon_paint = PaintStyle{
-                    .fg = ui.cell.packColor(icon.color),
-                    .bg = paint.bg,
-                };
-                grid.putCodepoint(cursor, row, icon.glyph, 1, icon_paint);
-                cursor += 1;
-                grid.putCodepoint(cursor, row, ' ', 1, paint);
-                cursor += 1;
-            }
-        }
-
-        const reserved_close = closeWidth(tab);
-        const label_end = if (options.close_button_left)
-            screen_col + tab_width -| 1
-        else
-            screen_col + tab_width -| reserved_close -| 1;
-        const label_cells = label_end -| cursor;
-        var label_paint = paint;
-        if (!tab.pinned) label_paint.attrs |= ui.cell.Attr.italic;
-        const drawn = drawLabel(grid, tab.label, cursor, row, label_cells, label_paint);
-        if (drawn < textWidth(tab.label) and cursor + drawn < label_end) {
-            grid.putCodepoint(cursor + drawn, row, 0x2026, 1, label_paint);
-        } else if (tab.description.len > 0 and cursor + drawn + 1 < label_end) {
-            const desc_start = cursor + drawn + 1;
-            const desc_cells = label_end - desc_start;
-            const desc_paint = PaintStyle{ .fg = ui.cell.packColor(description_color), .bg = paint.bg };
-            const desc_drawn = drawLabel(grid, tab.description, desc_start, row, desc_cells, desc_paint);
-            if (desc_drawn < textWidth(tab.description) and desc_start + desc_drawn < label_end) {
-                grid.putCodepoint(desc_start + desc_drawn, row, 0x2026, 1, desc_paint);
-            }
-        }
-
-        if (reserved_close == 2 and tab_width >= 4) {
-            const close_cell = if (options.close_button_left) screen_col else screen_col + tab_width - 2;
-            const show_close = tab.closeable and (is_active or hovered or tab.dirty);
-            if (show_close) {
-                const glyph: u21 = if (tab.dirty and !hovered) 0x25CF else 0x00D7;
-                const close_paint = if (tab.dirty and !hovered)
-                    PaintStyle{ .fg = dirty_style.fg, .bg = paint.bg, .attrs = dirty_style.attrs }
-                else
-                    PaintStyle{ .fg = paint.fg, .bg = paint.bg };
-                grid.putCodepoint(close_cell, row, glyph, 1, close_paint);
-                try hits.append(.{
-                    .start = screen_col,
-                    .end = screen_col + tab_width,
-                    .index = index,
-                    .close_start = close_cell,
-                    .close_end = close_cell + 1,
-                });
-                col += tab_width;
-                continue;
-            }
-        }
-
-        try hits.append(.{ .start = screen_col, .end = screen_col + tab_width, .index = index });
-        col += tab_width;
-    }
-
-    // Upstream `updateDropFeedback`: preview the insertion boundary of a live
-    // tab drag. The title action keeps its right corner.
-    if (options.drop_index) |drop_index| {
-        drawDropIndicator(grid, row, x, layout_cols, hits.items, drop_index, drop_style, options.cell_borders);
-    }
-
-    if (use_toolbar) {
-        var slot: usize = 0;
-        for (primary_actions) |action| {
-            if (!title_control.EditorTitleControl.actionVisible(action)) continue;
-            if (slot == visible_primary) break;
-            const start = x + layout_cols + slot * 3;
-            const hovered = if (options.toolbar_hovered) |id| std.mem.eql(u8, id, action.id()) else false;
-            var paint = if (action.checked() == true) title_action_active_style else if (hovered) title_action_hover_style else title_action_style;
-            if (!action.enabled()) paint.fg = inactive_style.fg;
-            for (start..start + 3) |cell| grid.putCodepoint(cell, row, ' ', 1, paint);
-            grid.putCodepoint(start + 1, row, title_control.EditorTitleControl.glyph(action), 1, paint);
-            if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = start, .end = start + 3, .id = action.id(), .enabled = action.enabled() });
-            slot += 1;
-        }
-        if (show_overflow) {
-            const start = x + layout_cols + slot * 3;
-            const hovered = if (options.toolbar_hovered) |id| std.mem.eql(u8, id, title_control.overflow_id) else false;
-            const paint = if (hovered) title_action_hover_style else title_action_style;
-            for (start..start + 3) |cell| grid.putCodepoint(cell, row, ' ', 1, paint);
-            grid.putCodepoint(start + 1, row, '…', 1, paint);
-            if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = start, .end = start + 3, .id = title_control.overflow_id, .enabled = true, .include_navigation = visible_primary < primary_count });
-        }
-        return null;
-    }
-    if (legacy_action) {
-        const action = options.title_action.?;
-        const start = x + cols - 2;
-        const paint = if (action.active)
-            title_action_active_style
-        else if (action.hovered)
-            title_action_hover_style
-        else
-            title_action_style;
-        grid.putCodepoint(start - 1, row, ' ', 1, paint);
-        var offset: usize = 0;
-        var cell = start;
-        while (offset < action.glyphs.len and cell < x + cols) {
-            const decoded = ui.dom.decodeAt(action.glyphs, offset);
-            if (decoded.len == 0) break;
-            grid.putCodepoint(cell, row, decoded.cp, 1, paint);
-            cell += 1;
-            offset += decoded.len;
-        }
-        return .{ .start = start, .end = cell };
-    }
-    return null;
-}
-
 fn revealFirst(count: usize, widths: []const usize, active: usize, cols: usize) usize {
     // Keep the active tab visible even when it is wider than the available
     // cells; otherwise the leading tabs would win and the active one would be
@@ -776,44 +976,6 @@ fn dropBoundary(hits: []const Hit, drop_index: usize) ?DropBoundary {
         .segment = ui.cell_border.Segment.right,
         .free_cell = last.end,
     };
-}
-
-fn drawDropIndicator(
-    grid: *CellGrid,
-    row: usize,
-    strip_x: usize,
-    layout_cols: usize,
-    hits: []const Hit,
-    drop_index: usize,
-    style: PaintStyle,
-    cell_borders: bool,
-) void {
-    if (hits.len == 0 or layout_cols == 0) return;
-    const strip_end = strip_x + layout_cols;
-    const boundary = dropBoundary(hits, drop_index) orelse return;
-    if (boundary.cell < strip_x or boundary.cell >= strip_end) return;
-
-    if (cell_borders) {
-        grid.addBorder(boundary.cell, row, boundary.segment, .{
-            .width = 96,
-            .color = .{ .rgb = ui.cell.unpackColor(style.fg) },
-            .placement = .centered,
-            .layer = .above_text,
-            .priority = 3,
-        });
-        return;
-    }
-
-    // Without the cell-border protocol a one-eighth block stands in for the
-    // browser's 2px line. Between tabs it replaces the tab's leading padding;
-    // at the end it uses the free cell after the last tab when there is one.
-    var cell = boundary.cell;
-    if (boundary.segment == ui.cell_border.Segment.right and boundary.free_cell < strip_end) {
-        cell = boundary.free_cell;
-    }
-    if (cell < strip_x or cell >= strip_end) return;
-    const index = grid.index(cell, row);
-    grid.putCodepoint(cell, row, 0x258F, 1, .{ .fg = style.fg, .bg = grid.bg[index] });
 }
 
 pub fn tabCloseButtonVisible(setting: []const u8) bool {

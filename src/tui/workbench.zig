@@ -461,7 +461,10 @@ fn paintOverlaysAndStatus(self: *Workbench) !void {
         self.quick_access.widget.open_to_bottom = self.preferredSideBySideDirection() == .DOWN;
         try self.quick_access.render(&self.frame.next);
     }
-    if (self.breadcrumbs.picker) |popup| try popup.render(&self.frame.next, self.part.cell_border_capabilities);
+    if (self.breadcrumbs.picker) |popup| {
+        popup.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
+            std.log.scoped(.workbench).err("breadcrumb picker render failed: {s}", .{@errorName(err)});
+    }
     if (self.context_menu_service.current) |menu| {
         menu.popup.?.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
             std.log.scoped(.workbench).err("context menu render failed: {s}", .{@errorName(err)});
@@ -549,15 +552,16 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     const width = ui.cell.snap(pane.rect.w);
     const height = ui.cell.snap(pane.rect.h);
     if (width == 0 or height == 0) return;
+    // The tab strip draws its active/drop borders through the cell-border
+    // protocol; the surface must paint borders the same way the frame grid did.
+    self.editor_surface.setCellBorders(self.part.cell_borders);
     if (pane.isEmpty()) {
-        pane.hits.clearRetainingCapacity();
-        pane.title_action_hit = null;
-        pane.toolbar_hits.clearRetainingCapacity();
+        tab_bar.clearDom(pane, self.editor_surface.document());
         return;
     }
 
     const active_group = pane.group == self.service.activeGroup();
-    try tab_bar.redraw(pane, &self.frame.next, .{
+    try tab_bar.redraw(pane, self.editor_surface.document(), .{
         .configuration = self.configuration,
         .workspace = self.workspace.getWorkspace(),
         .theme_service = self.theme_service,
@@ -572,7 +576,7 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     const chrome = pane.chromeHeight();
     if (chrome > height) return;
     if (chrome > pane.titleHeight()) {
-        try self.breadcrumbs.draw(&self.frame.next, pane, .{ .x = @floatFromInt(x), .y = @floatFromInt(y + pane.titleHeight()), .w = @floatFromInt(width), .h = 1 }, active_group);
+        try self.breadcrumbs.drawDom(self.editor_surface.document(), pane, .{ .x = @floatFromInt(x), .y = @floatFromInt(y + pane.titleHeight()), .w = @floatFromInt(width), .h = 1 }, active_group);
     }
     if (pane.activeTab()) |active| {
         try active.paint(&self.frame, x, y + chrome, width, height -| chrome);
@@ -1152,7 +1156,7 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
                 // Populate the hit rectangles before handling the click;
                 // the inactive pane's row was painted by a short-lived
                 // control whose hits are gone.
-                control.draw(&self.frame.next, .{
+                self.breadcrumbs.drawDom(self.editor_surface.document(), pane, .{
                     .x = pane.rect.x,
                     .y = @floatFromInt(breadcrumb_y),
                     .w = pane.rect.w,
