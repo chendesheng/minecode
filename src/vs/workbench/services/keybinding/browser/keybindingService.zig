@@ -7,7 +7,9 @@
 //! key service, a no-op notification service (no status bar for chord hints
 //! here), `Ctrl` as the command modifier on every host (terminals never
 //! deliver Cmd, so `CtrlCmd` rules resolve as Ctrl even on macOS), `Alt` as the
-//! only meta-like modifier, and no timers/IME.
+//! only meta-like modifier, and no timers. Keys arrive as browser-shaped
+//! `KeyboardEvent`s and go through the ported `StandardKeyboardEvent`; paste
+//! text bypasses keybinding dispatch.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const input = @import("ui").input;
@@ -173,6 +175,8 @@ pub const KeybindingService = struct {
     /// Dispatches a decoded terminal key. Returns whether the key was consumed.
     pub fn dispatch(self: *KeybindingService, event: input.KeyEvent) bool {
         self.last_command = null;
+        // Paste content is text input, never a key press.
+        if (event.from_paste) return false;
         const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
         const prevented = self.service.dispatchEvent(keyboard.interface());
         return prevented or self.last_command != null or self.service.inChordMode();
@@ -181,6 +185,7 @@ pub const KeybindingService = struct {
     /// Resolve the same key without consuming a chord or executing a command.
     pub fn softDispatch(self: *KeybindingService, event: input.KeyEvent) @import("../../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult {
         const resolver = @import("../../../../platform/keybinding/common/keybindingResolver.zig");
+        if (event.from_paste) return resolver.no_matching_kb;
         const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
         return self.service.softDispatch(self.allocator, keyboard.interface()) catch resolver.no_matching_kb;
     }

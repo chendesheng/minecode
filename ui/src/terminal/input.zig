@@ -1,11 +1,13 @@
 //! Terminal byte stream -> keyboard and mouse events.
 //!
-//! The decoder turns the ANSI escape sequences a terminal sends into the
-//! semantic `Key` values in `event.zig`: printable runs, control bytes, cursor
-//! and editing keys, and bracketed paste boundaries. SGR mouse reports
-//! (`CSI < b ; x ; y M/m`, mode 1006) become `MouseEvent`s with zero-based cell
-//! coordinates and wheel deltas in lines. Text runs borrow from the input
-//! buffer, so dispatch an event before reusing that buffer.
+//! The decoder turns the ANSI escape sequences a terminal sends into key
+//! events: one event per printable codepoint, control bytes, cursor and
+//! editing keys, and bracketed paste boundaries. Each key event carries a
+//! browser-shaped `KeyboardEvent` for the keybinding/editor pipeline. Paste
+//! content stays one text run (flagged `from_paste`) so it cannot run
+//! keybindings. SGR mouse reports (`CSI < b ; x ; y M/m`) become `MouseEvent`s
+//! with zero-based cell coordinates and wheel deltas in lines. Text runs borrow
+//! from the input buffer, so dispatch an event before reusing that buffer.
 //!
 //! Terminals report key presses, not releases or repeats, so every key event
 //! here is a `key_down`. Extended keyboard reports (CSI u / kitty) are not
@@ -52,7 +54,8 @@ pub fn decodeWithRemainder(allocator: std.mem.Allocator, input: []const u8) !Dec
 
     for (tokenized.tokens.items) |token| {
         switch (token) {
-            .string => |text| try decodeString(allocator, &result, text),
+            .string => |text| try decodeString(allocator, &result, text, false),
+            .paste => |text| try decodeString(allocator, &result, text, true),
             .key => |key| try result.append(allocator, .{ .key = key }),
             .csi => |csi| try decodeCsi(allocator, &result, csi),
         }
@@ -81,7 +84,18 @@ fn decodeString(
     allocator: std.mem.Allocator,
     result: *std.ArrayList(Item),
     text: []const u8,
+    from_paste: bool,
 ) !void {
+    // Bracketed paste is text input, not a sequence of key presses. Keep the
+    // whole run in one event so a pasted "j" cannot navigate a focused list.
+    if (from_paste) {
+        if (text.len > 0) try result.append(allocator, .{ .key = .{
+            .key = .{ .text = text },
+            .from_paste = true,
+        } });
+        return;
+    }
+
     var run_start: usize = 0;
     var i: usize = 0;
     while (i < text.len) {
@@ -92,7 +106,7 @@ fn decodeString(
         }
 
         if (run_start < i) {
-            try result.append(allocator, .{ .key = .{ .key = .{ .text = text[run_start..i] } } });
+            try appendPrintableRun(allocator, result, text[run_start..i]);
         }
         run_start = i + 1;
 
@@ -122,12 +136,31 @@ fn decodeString(
         i += 1;
     }
     if (run_start < text.len) {
-        try result.append(allocator, .{ .key = .{ .key = .{ .text = text[run_start..] } } });
+        try appendPrintableRun(allocator, result, text[run_start..]);
+    }
+}
+
+/// Ordinary typing is one key press per character, as in a browser's keydown
+/// stream. A terminal reports a byte run, so split it at UTF-8 boundaries (an
+/// invalid byte is its own event).
+fn appendPrintableRun(
+    allocator: std.mem.Allocator,
+    result: *std.ArrayList(Item),
+    text: []const u8,
+) !void {
+    var start: usize = 0;
+    while (start < text.len) {
+        const len: usize = std.unicode.utf8ByteSequenceLength(text[start]) catch 1;
+        const end = @min(start + len, text.len);
+        try result.append(allocator, .{ .key = .{ .key = .{ .text = text[start..end] } } });
+        start = end;
     }
 }
 
 const Token = union(enum) {
     string: []const u8,
+    /// Bracketed-paste content: a text run, not key presses.
+    paste: []const u8,
     csi: Csi,
     key: KeyEvent,
 
@@ -293,7 +326,7 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
             .bracketed_paste => {
                 if (pos + 6 <= input.len and std.mem.eql(u8, input[pos .. pos + 6], "\x1b[201~")) {
                     if (last_pos < pos) {
-                        try result.append(allocator, .{ .string = input[last_pos..pos] });
+                        try result.append(allocator, .{ .paste = input[last_pos..pos] });
                     }
                     try result.append(allocator, .{
                         .csi = .{ .parameters = "201", .intermediate = "", .final = '~' },

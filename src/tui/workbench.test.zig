@@ -2606,6 +2606,11 @@ test "Workbench: Explorer click keeps list focus and j/k navigation" {
     try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &text_k));
     try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
 
+    // A pasted "j" is text input, not a list key press.
+    var pasted_j = ui.KeyEvent{ .key = .{ .text = "j" }, .from_paste = true };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &pasted_j));
+    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+
     // Clicking the already-open preview again takes the existing-input path,
     // which focuses the editor unless the preview open preserves focus.
     try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &click));

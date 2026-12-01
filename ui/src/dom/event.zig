@@ -283,8 +283,8 @@ pub fn keyboardEventFor(key: Key, mods: Modifiers) KeyboardEvent {
             if (text.len == 1) {
                 setCharacter(&out, text, text[0], mods);
             } else if (text.len > 1) {
-                // A printable run is not one DOM key. Keep the text on the
-                // event until the input layer emits one key at a time.
+                // A paste/IME text run is not one DOM key. The host delivers
+                // it to the text surface without running keybindings.
                 out.key = text;
                 out.shift_key = mods.shift;
             }
@@ -299,6 +299,10 @@ pub const Phase = enum { capture, target, bubble };
 pub const KeyEvent = struct {
     key: Key,
     mods: Modifiers = .{},
+    /// Bracketed-paste content is text input, not a key press: the host must
+    /// deliver it to the focused text surface without running keybindings or
+    /// treating its first character as a shortcut.
+    from_paste: bool = false,
     /// The node the event was dispatched to; the focused element or the root.
     target: ?*dom.Node = null,
     /// The node whose listeners are running.

@@ -110,7 +110,24 @@ test "input: bracketed paste" {
     try std.testing.expectEqual(@as(usize, 3), events.items.len);
     try std.testing.expect(events.items[0].key == .paste_start);
     try std.testing.expectEqualStrings("hello", events.items[1].key.text);
+    try std.testing.expect(events.items[1].from_paste);
     try std.testing.expect(events.items[2].key == .paste_end);
+}
+
+test "input: ordinary typing is one key event per character" {
+    const allocator = std.testing.allocator;
+    var events = try decodeKeys(allocator, "ab");
+    defer events.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), events.items.len);
+    try std.testing.expectEqualStrings("a", events.items[0].key.text);
+    try std.testing.expectEqualStrings("b", events.items[1].key.text);
+
+    // A single-character paste is still text, not a key press.
+    var pasted = try decodeKeys(allocator, "\x1b[200~j\x1b[201~");
+    defer pasted.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 3), pasted.items.len);
+    try std.testing.expectEqualStrings("j", pasted.items[1].key.text);
+    try std.testing.expect(pasted.items[1].from_paste);
 }
 
 test "input: terminal DCS and OSC replies are ignored" {
@@ -162,9 +179,12 @@ test "input: utf-8 text runs and lone escape" {
     const allocator = std.testing.allocator;
     var events = try decodeKeys(allocator, "héllo\x1b");
     defer events.deinit(allocator);
-    try std.testing.expectEqual(@as(usize, 2), events.items.len);
-    try std.testing.expectEqualStrings("héllo", events.items[0].key.text);
-    try std.testing.expect(events.items[1].key == .escape);
+    try std.testing.expectEqual(@as(usize, 6), events.items.len);
+    const expected = [_][]const u8{ "h", "é", "l", "l", "o" };
+    for (expected, 0..) |character, index| {
+        try std.testing.expectEqualStrings(character, events.items[index].key.text);
+    }
+    try std.testing.expect(events.items[5].key == .escape);
 }
 
 test "input: shifted tab and control bytes" {
