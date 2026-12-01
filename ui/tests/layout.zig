@@ -2429,3 +2429,41 @@ test "layout: flex item translation preserves nested text fragments and percent-
     try std.testing.expectEqual(@as(f64, 10), item2.asElement().rect.h);
     try std.testing.expectEqual(@as(f64, 5), pct.asElement().rect.h);
 }
+
+test "layout: absolute inline boxes keep multiple styled text runs on one line" {
+    const testing = std.testing;
+    var surface = try ui.Surface.init(testing.allocator, .{ .cols = 20, .rows = 1 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 20 },
+        .height = .{ .cells = 1 },
+    });
+    doc.setRoot(root);
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 20 },
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+    });
+    const matched = try doc.createText("Aud");
+    matched.setStyle(.{ .bold = true });
+    _ = try span.appendChild(matched);
+    _ = try span.appendChild(try doc.createText("ioDiagnostics.cs"));
+    _ = try root.appendChild(span);
+
+    try surface.paintFrame();
+    const row = try surface.grid().rowText(testing.allocator, 0);
+    defer testing.allocator.free(row);
+    try testing.expectEqualStrings("AudioDiagnostics.cs", std.mem.trimEnd(u8, row, " "));
+    // Out-of-flow boxes are blockified, as CSS Display requires.
+    try testing.expectEqual(ui.Display.block, surface.box_tree.find(span).?.style.display);
+}

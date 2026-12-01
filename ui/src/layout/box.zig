@@ -543,13 +543,25 @@ fn elementStyle(
     node: *dom.Node,
     element: *dom.Element,
 ) style_mod.ComputedStyle {
-    return css.resolveElementStylePtr(
+    var computed = css.resolveElementStylePtr(
         inherited,
         &node.document.class_styles,
         element.classes.items,
         &element.style,
         dom.defaultDisplay(element.tag),
     );
+    // CSS Display blockifies out-of-flow boxes: an absolutely positioned span
+    // establishes a block formatting context for its inline content, so its
+    // text children form one inline run instead of one block per text node.
+    if (computed.position == .absolute or computed.position == .fixed) {
+        computed.display = switch (computed.display) {
+            .inline_ => .block,
+            .inline_block => .block,
+            .inline_flex => .flex,
+            else => computed.display,
+        };
+    }
+    return computed;
 }
 
 fn removeBoxMappings(tree: *BoxTree, box: *LayoutBox) void {
