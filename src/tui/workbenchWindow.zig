@@ -595,6 +595,7 @@ pub const TerminalWorkbench = struct {
         self.terminal_tabbed_view = .{ .on_list_focus = .{ .context = self, .changed = onTerminalListFocus } };
         self.terminal_focus_subscription = null;
         self.focus_subscriptions = .{ null, null, null, null, null };
+        self.activity_bar_subscription = null;
         self.suppress_global_command = false;
         self.git_model = git_model_mod.Model.init(allocator);
         self.scm = SCMContribution.init(allocator);

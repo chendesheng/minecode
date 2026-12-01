@@ -9894,7 +9894,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(std.mem.indexOf(u8, content.text, "fixture assertion failed") != null);
             var grid = try ui.CellGrid.init(a, 90, 12);
             defer grid.deinit();
-            content.render(&grid, .{ .x = 0, .y = 0, .w = 90, .h = 12 });
+            try content.render(&grid, .{ .x = 0, .y = 0, .w = 90, .h = 12 });
             const row = try grid.rowText(a, 1);
             defer a.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "fixture assertion failed") != null);
