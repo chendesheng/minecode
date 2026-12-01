@@ -15219,3 +15219,41 @@ test "overlay surface paints popups above the UI surface and cell content" {
     defer allocator.free(after);
     try std.testing.expect(std.mem.indexOf(u8, after, "OVERLAY") == null);
 }
+
+test "golden frame: empty workbench chrome at 80x24" {
+    const wb_window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
+    defer wb_window.deinit();
+    try @import("test/goldenFrame.zig").expectFrame(std.testing.allocator, wb_window.workbench, "chrome-empty-80x24");
+}
+
+test "golden frame: workspace chrome at 80x24" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "alpha.txt", .data = "hello golden\nsecond line\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "beta.txt", .data = "beta\n" });
+    try tmp.dir.createDir(io, "src", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/main.zig", .data = "const x = 1;\n" });
+
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const file = try std.fmt.allocPrint(allocator, "{s}/alpha.txt", .{root});
+    defer allocator.free(file);
+
+    const wb_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    defer wb_window.deinit();
+    const wb = wb_window.workbench;
+    try wb.setWorkspaceFolders(&.{root});
+    try wb.initSidebarFromWorkspace();
+    pumpSidebarForTests(wb);
+    try wb.openPath(file);
+    pumpOpenForTests(wb);
+
+    const golden = @import("test/goldenFrame.zig");
+    const replacements = [_]golden.Replacement{
+        .{ .from = root, .to = "<ws>" },
+        .{ .from = &tmp.sub_path, .to = "<tmp>" },
+    };
+    try golden.expectFrameNormalized(allocator, wb, "chrome-workspace-80x24", &replacements);
+}
