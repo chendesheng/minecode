@@ -1,5 +1,6 @@
 // Port of `src/vs/workbench/contrib/bulkEdit/test/browser/bulkEditPreview.test.ts`.
 const std = @import("std");
+const ui = @import("ui");
 const a = std.testing.allocator;
 const BulkFileOperations = @import("../../browser/preview/bulkEditPreview.zig").BulkFileOperations;
 const ResourceEdit = @import("../../../../../editor/common/languages.zig").WorkspaceResourceEdit;
@@ -370,4 +371,92 @@ test "BulkEditPreview: shared tree enforces file/category check state and token-
     try std.testing.expectEqual(@as(usize, 2), tree.tree.count());
     tree.toggleChecked();
     try std.testing.expectEqual(@as(usize, 0), operations.checked.checked_count);
+}
+
+test "BulkEditPreview: DOM tree paints checked rows, token context, focus and hover" {
+    const Resolver = @import("../../../../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+    const Queue = @import("../../../../../base/common/windowDispatch.zig").Queue;
+    const BulkTree = @import("../../browser/preview/bulkEditTree.zig").BulkEditTree;
+    var files = FileService.init(a);
+    defer files.deinit();
+    var queue: Queue = .{ .io = std.testing.io };
+    defer queue.deinitWindowEvents();
+    var model_resolver = Resolver.init(a, std.testing.io, &queue);
+    defer model_resolver.deinit();
+    const target = uri("inmemory:/preview.txt");
+    var reference = try model_resolver.createResolvedModelReference(target, "preview.txt", "alpha beta gamma", false);
+    defer reference.dispose();
+    const edits = [_]ResourceEdit{
+        .{ .file = .{ .new_resource = target, .metadata = .{ .label = "Create", .needs_confirmation = true } } },
+        .{ .text = .{ .resource = target, .range = Range.init(1, 7, 1, 11), .text = "new", .metadata = .{ .label = "Change" } } },
+    };
+    const operations = try BulkFileOperations.create(a, files.interface(), model_resolver.modelService(), &edits);
+    defer operations.dispose();
+    const tree = try BulkTree.create(a, operations, model_resolver.modelService(), true);
+    defer tree.dispose();
+    try std.testing.expectEqual(@as(usize, 2), tree.tree.count());
+    for (tree.tree.view.rendered.items) |node| if (node.element) |element| {
+        if (element.* == .file) {
+            element.setChecked(operations, true);
+            break;
+        }
+    };
+    tree.setFocus(true);
+    var frame = try ui.Frame.init(a, 80, 12);
+    defer frame.deinit();
+    try tree.render(&frame.next, .{ .x = 0, .y = 0, .w = 80, .h = 10 }, true, null);
+
+    const file_row = try frame.next.rowText(a, 0);
+    defer a.free(file_row);
+    try std.testing.expect(std.mem.indexOf(u8, file_row, "▾") != null);
+    try std.testing.expect(std.mem.indexOf(u8, file_row, "☑") != null);
+    try std.testing.expect(std.mem.indexOf(u8, file_row, "preview.txt") != null);
+    // The first row is selected and the tree is focused, so it paints the
+    // active-selection background.
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 }), frame.next.bg[frame.next.index(0, 0)]);
+
+    const text_row = try frame.next.rowText(a, 1);
+    defer a.free(text_row);
+    try std.testing.expect(std.mem.indexOf(u8, text_row, "alpha ") != null);
+    const beta_index = std.mem.indexOf(u8, text_row, "beta") orelse return error.MissingSelectingText;
+    try std.testing.expect(std.mem.indexOf(u8, text_row, "new") != null);
+    // `rowText` covers the full row width, so the glyph index is the cell
+    // column of the selecting span.
+    try std.testing.expect(frame.next.attrs[frame.next.index(beta_index, 1)] & ui.cell.Attr.strikethrough != 0);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 245, .g = 120, .b = 120 }), frame.next.fg[frame.next.index(beta_index, 1)]);
+
+    // Hover stays in the list model and repaints the token row background.
+    try std.testing.expect(tree.handleMouse(&.{ .kind = .move, .x = 5, .y = 1 }));
+    frame.begin();
+    try tree.render(&frame.next, .{ .x = 0, .y = 0, .w = 80, .h = 10 }, true, null);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), frame.next.bg[frame.next.index(0, 1)]);
+}
+
+test "BulkEditPreview: pane renders its empty message as DOM" {
+    const Pane = @import("../../browser/preview/bulkEditPane.zig").BulkEditPane;
+    const Noop = struct {
+        fn changed(_: *anyopaque) void {}
+        fn finished(_: *anyopaque) void {}
+    };
+    // Rendering the empty state only touches the pane's own DOM state; the
+    // service interfaces are never resolved on this path.
+    var pane = Pane.init(a, .{
+        .files = undefined,
+        .models = undefined,
+        .text = undefined,
+        .editors = undefined,
+        .window = undefined,
+        .dialogs = undefined,
+        .menus = undefined,
+        .context_menu = undefined,
+    }, .{ .context = undefined, .changed = Noop.changed, .finished = Noop.finished });
+    defer pane.deinit();
+    var frame = try ui.Frame.init(a, 48, 6);
+    defer frame.deinit();
+    pane.render(&frame.next, .{ .x = 0, .y = 0, .w = 48, .h = 6 }, false, null);
+    const row = try frame.next.rowText(a, 0);
+    defer a.free(row);
+    try std.testing.expectEqualStrings("Invoke a refactoring to preview changes.", std.mem.trim(u8, row, " "));
+    try std.testing.expect(std.mem.indexOf(u8, row, "Apply") == null);
+    try std.testing.expect(std.mem.indexOf(u8, row, "Discard") == null);
 }

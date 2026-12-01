@@ -204,9 +204,33 @@ pub fn Tests(comptime View: type) type {
             var frame = try ui.Frame.init(testing.allocator, 80, 20);
             defer frame.deinit();
             try f.draw(&frame);
+            {
+                const list_x = f.composite.listX();
+                const status_column = list_x + (f.composite.current_list_width -| 2);
+                const letters = [_]u32{ 'A', 'A', 'D', 'M', 'R' };
+                for (letters, 0..) |letter, row| {
+                    try testing.expectEqual(letter, frame.next.cluster[frame.next.index(status_column, row)]);
+                }
+                const first_row = try frame.next.rowText(testing.allocator, 0);
+                defer testing.allocator.free(first_row);
+                // The default file-list column is narrow enough that the long
+                // names are clipped to their visible prefix.
+                try testing.expect(std.mem.indexOf(u8, first_row, "$(zap).p") != null);
+                const deleted_row = try frame.next.rowText(testing.allocator, 2);
+                defer testing.allocator.free(deleted_row);
+                try testing.expect(std.mem.indexOf(u8, deleted_row, "deleted.") != null);
+            }
+            // Hovering a row repaints its background from the tree's hover
+            // state; the pointer itself stays owned by the file list.
+            var hover: ui.MouseEvent = .{ .kind = .move, .x = f.composite.listX() + 4, .y = 2 };
+            try testing.expect(try f.composite.dispatchMouse(&hover));
+            try f.draw(&frame);
+            try testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), frame.next.bg[frame.next.index(f.composite.listX(), 2)]);
             try f.click(4);
             try testing.expectEqual(f.vm.items[2], f.vm.activeDiffItem.?);
             try testing.expect(f.composite.isFileListFocused());
+            try f.draw(&frame);
+            try testing.expectEqual(ui.cell.packColor(.{ .r = 4, .g = 57, .b = 94 }), frame.next.bg[frame.next.index(f.composite.listX(), 4)]);
             try f.vm.items[1].setCollapsed(true);
             try f.draw(&frame);
             try f.click(2);

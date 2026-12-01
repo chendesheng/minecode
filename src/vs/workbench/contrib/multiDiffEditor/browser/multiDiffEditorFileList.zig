@@ -1,7 +1,10 @@
 // Port of `src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorFileList.ts`.
-// The terminal uses the existing CompressibleObjectTree/List delegate and
-// row renderer instead of DOM templates. Model and viewport events drive
-// contents and selection; no render-time model scan is needed.
+// The terminal keeps the existing CompressibleObjectTree/List for model,
+// selection, focus, hit testing and scrolling state. Its body is a `ui` DOM
+// subtree: one-cell absolute rows under a `ScrollView`, rendered only for the
+// visible window, with file/folder icons, clipped labels/descriptions and the
+// trailing status letter. Model and viewport events drive contents and
+// selection; no render-time model scan is needed.
 const std = @import("std");
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
@@ -13,6 +16,7 @@ const std_uri = @import("../../../../base/common/stdUri.zig");
 const ResourceTree = @import("../../../../base/common/resourceTree.zig").ResourceTree;
 const object_tree = @import("../../../../base/browser/ui/tree/compressibleObjectTree.zig");
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
+const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 const event = @import("../../../../base/common/event.zig");
 const Workspace = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
@@ -118,11 +122,13 @@ pub fn MultiDiffEditorFileList(comptime View: type) type {
         last_error: ?anyerror = null,
         last_clicked_item: ?*model.DocumentDiffItemViewModel = null,
         last_click_time: i64 = 0,
+        dom_body: ?domViewSurface.BodySurface = null,
+        dom_scroll: ui.ScrollView = undefined,
 
         pub fn create(allocator: Allocator, widget: *Widget, workspace: ?*Workspace, lists: ?*list_service.ListService, host: Host, mode: common.MultiDiffEditorFileListViewMode) !*Self {
             const self = try allocator.create(Self);
             errdefer allocator.destroy(self);
-            const tree = try Tree.init(allocator, "MultiDiffEditorFileList", true, .{ .context = self, .render = renderRow }, .{});
+            const tree = try Tree.init(allocator, "MultiDiffEditorFileList", true, .{ .context = self, .render = renderCellRow }, .{});
             errdefer tree.deinit();
             self.* = .{
                 .allocator = allocator,
@@ -158,6 +164,7 @@ pub fn MultiDiffEditorFileList(comptime View: type) type {
             self.detachListeners();
             self.list_focus.deinit();
             self.tree.deinit();
+            if (self.dom_body) |*body| body.deinit();
             self.arena.deinit();
             self.allocator.destroy(self);
         }
@@ -314,11 +321,139 @@ pub fn MultiDiffEditorFileList(comptime View: type) type {
         pub fn isFocused(self: *const Self) bool {
             return self.list_focus.focused;
         }
-        pub fn render(self: *Self, grid: *ui.CellGrid, rect: ui.Rect) void {
+        /// Builds the visible file/folder rows as DOM elements under a
+        /// `ScrollView`, paints that surface and blits it into the host grid.
+        /// The tree keeps selection, focus, hover, hit testing and scrolling.
+        pub fn render(self: *Self, grid: *ui.CellGrid, rect: ui.Rect) !void {
             const background = self.color(css.background, .{ .r = 30, .g = 30, .b = 30 });
             grid.fillRect(rect.x, rect.y, rect.w, rect.h, .{ .bg = ui.cell.packColor(background) });
-            self.tree.render(grid, rect);
+            try self.renderDomBody(grid, rect, background);
         }
+
+        fn bodySurface(self: *Self) *domViewSurface.BodySurface {
+            if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
+            return &self.dom_body.?;
+        }
+
+        fn renderDomBody(self: *Self, grid: *ui.CellGrid, rect: ui.Rect, background: ui.Color) !void {
+            const x = ui.cell.snap(rect.x);
+            const y = ui.cell.snap(rect.y);
+            const width = ui.cell.snap(rect.w);
+            const height = ui.cell.snap(rect.h);
+            if (width == 0 or height == 0) return;
+            self.tree.view.prepareRender(.{
+                .x = @floatFromInt(x),
+                .y = @floatFromInt(y),
+                .w = @floatFromInt(width),
+                .h = @floatFromInt(height),
+            });
+            const doc = (try self.bodySurface().begin(width, height, background)) orelse return;
+            const view = &self.tree.view.widget.view;
+            const total = self.tree.count();
+            const scroll_top = ui.cell.snap(view.scroll_top);
+            try self.dom_scroll.init(doc, doc.root.?, .{
+                .width = width,
+                .height = height,
+                .content_height = total,
+                .initial_scroll = @min(scroll_top, total),
+                .scrollbar = true,
+                .background = background,
+                .track_color = null,
+                .thumb_color = if (self.theme) |palette|
+                    palette.color("scrollbarSlider.background", .{ 105, 108, 122 })
+                else
+                    .{ .r = 105, .g = 108, .b = 122 },
+            });
+            const content_width = self.dom_scroll.viewportWidth();
+            const start = @min(scroll_top, total);
+            const end = @min(start + height, total);
+            var index = start;
+            while (index < end) : (index += 1) {
+                const node = self.tree.renderedNode(index) orelse continue;
+                try self.renderDomRow(doc, self.dom_scroll.contentNode(), index, node, content_width);
+            }
+            try self.bodySurface().finish(grid, x, y, width, height);
+        }
+
+        fn renderDomRow(self: *Self, doc: *ui.Document, parent: *ui.Node, index: usize, node: *const Tree.Node, width: usize) !void {
+            const actual = node.element orelse return;
+            if (actual.elements.len == 0) return;
+            const element = actual.elements[actual.elements.len - 1];
+            const view = &self.tree.view.widget.view;
+            var bg = self.color(css.background, .{ .r = 30, .g = 30, .b = 30 });
+            var fg = self.color("editor.foreground", .{ .r = 204, .g = 204, .b = 204 });
+            const focused = view.focused;
+            if (view.selection() != null and view.selection().? == index) {
+                bg = self.color(if (focused) "list.activeSelectionBackground" else "list.inactiveSelectionBackground", if (focused) .{ .r = 4, .g = 57, .b = 94 } else .{ .r = 55, .g = 55, .b = 61 });
+                if (focused) fg = self.color("list.activeSelectionForeground", .{ .r = 255, .g = 255, .b = 255 });
+            } else if (view.hovered != null and view.hovered.? == index) {
+                bg = self.color("list.hoverBackground", .{ .r = 42, .g = 45, .b = 46 });
+                fg = self.color("list.hoverForeground", .{ .r = 255, .g = 255, .b = 255 });
+            }
+            const row = try doc.createElement(.div);
+            row.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(index) },
+                .width = .{ .cells = @floatFromInt(width) },
+                .height = .{ .cells = 1 },
+                .overflow = .hidden,
+                .background = bg,
+            });
+            _ = try parent.appendChild(row);
+
+            const right = width -| css.padding;
+            var x = css.padding + (node.depth -| 1) * 2;
+            if (x >= right) return;
+            if (node.collapsible) try appendGlyph(doc, row, if (node.collapsed) '▸' else '▾', x, fg, false);
+            x += 2;
+            if (x >= right) return;
+            switch (element.*) {
+                .file => |file| {
+                    const icon = file_icon.file(file.name);
+                    try appendGlyph(doc, row, icon.glyph, x, icon.color, false);
+                    x += 2;
+                    const status_x = right -| 1;
+                    if (x < status_x -| css.status_gap) {
+                        const available = status_x - css.status_gap - x;
+                        const label = try clipText(doc.arena.allocator(), file.name, available, true);
+                        try appendTextSpan(doc, row, x, available, label.text, .{ .color = fg, .strikethrough = file.status == .deleted });
+                        x += label.width;
+                        if (self.mode == .list and file.description.len != 0 and x + 1 < status_x) {
+                            x += 1;
+                            const description_available = status_x -| x;
+                            const description = try clipText(doc.arena.allocator(), file.description, description_available, true);
+                            try appendTextSpan(doc, row, x, description_available, description.text, .{ .color = self.color("descriptionForeground", .{ .r = 145, .g = 145, .b = 145 }) });
+                        }
+                    }
+                    const status_color = switch (file.status) {
+                        .added => self.color(css.added_foreground, .{ .r = 129, .g = 184, .b = 139 }),
+                        .deleted => self.color(css.deleted_foreground, .{ .r = 241, .g = 76, .b = 76 }),
+                        .modified, .renamed => self.color(css.modified_foreground, .{ .r = 226, .g = 192, .b = 141 }),
+                    };
+                    if (status_x < width) try appendGlyph(doc, row, file.status.letter(), status_x, status_color, true);
+                },
+                .folder => {
+                    const icon = file_icon.folder(!node.collapsed);
+                    try appendGlyph(doc, row, icon.glyph, x, icon.color, false);
+                    x += 2;
+                    for (actual.elements, 0..) |part, part_index| {
+                        if (x >= right) break;
+                        if (part_index != 0) {
+                            try appendGlyph(doc, row, '/', x, fg, false);
+                            x += 1;
+                        }
+                        if (part.* == .folder) {
+                            const available = right -| x;
+                            const clipped = try clipText(doc.arena.allocator(), part.folder.name, available, true);
+                            try appendTextSpan(doc, row, x, available, clipped.text, .{ .color = fg });
+                            x += clipped.width;
+                        }
+                    }
+                },
+            }
+        }
+
         pub fn handleKey(self: *Self, input: *const ui.KeyEvent) bool {
             return self.tree.handleKey(input);
         }
@@ -380,82 +515,68 @@ pub fn MultiDiffEditorFileList(comptime View: type) type {
         fn color(self: *Self, name: []const u8, fallback: ui.Color) ui.Color {
             return if (self.theme) |palette| palette.color(name, .{ fallback.r, fallback.g, fallback.b }) else fallback;
         }
-        fn renderRow(context: *anyopaque, row: *const list_mod.Row, node: *const Tree.Node) void {
-            const self: *Self = @ptrCast(@alignCast(context));
-            const actual = node.element orelse return;
-            if (actual.elements.len == 0) return;
-            const element = actual.elements[actual.elements.len - 1];
-            var bg = self.color(css.background, .{ .r = 30, .g = 30, .b = 30 });
-            var fg = self.color("editor.foreground", .{ .r = 204, .g = 204, .b = 204 });
-            if (row.selected) {
-                bg = self.color(if (row.focused_selection) "list.activeSelectionBackground" else "list.inactiveSelectionBackground", if (row.focused_selection) .{ .r = 4, .g = 57, .b = 94 } else .{ .r = 55, .g = 55, .b = 61 });
-                if (row.focused_selection) fg = self.color("list.activeSelectionForeground", .{ .r = 255, .g = 255, .b = 255 });
-            } else if (row.hovered) {
-                bg = self.color("list.hoverBackground", .{ .r = 42, .g = 45, .b = 46 });
-                fg = self.color("list.hoverForeground", .{ .r = 255, .g = 255, .b = 255 });
-            }
-            const paint: ui.cell.PaintStyle = .{ .bg = ui.cell.packColor(bg), .fg = ui.cell.packColor(fg) };
-            row.grid.fillRect(@floatFromInt(row.x), @floatFromInt(row.y), @floatFromInt(row.width), 1, paint);
-            const right = row.x + row.width -| css.padding;
-            var x = row.x + css.padding + (node.depth -| 1) * 2;
-            if (x >= right) return;
-            if (node.collapsible) row.grid.putCodepoint(x, row.y, if (node.collapsed) '▸' else '▾', 1, paint);
-            x += 2;
-            if (x >= right) return;
-            switch (element.*) {
-                .file => |file| {
-                    const icon = file_icon.file(file.name);
-                    row.grid.putCodepoint(x, row.y, icon.glyph, 1, .{ .fg = ui.cell.packColor(icon.color), .bg = paint.bg });
-                    x += 2;
-                    const status_x = right -| 1;
-                    if (x < status_x -| css.status_gap) {
-                        var label_paint = paint;
-                        if (file.status == .deleted) label_paint.attrs |= ui.cell.Attr.strikethrough;
-                        x += drawText(row.grid, x, row.y, status_x - css.status_gap - x, file.name, label_paint);
-                        if (self.mode == .list and file.description.len != 0 and x + 1 < status_x) {
-                            x += 1;
-                            _ = drawText(row.grid, x, row.y, status_x - x, file.description, .{ .fg = ui.cell.packColor(self.color("descriptionForeground", .{ .r = 145, .g = 145, .b = 145 })), .bg = paint.bg });
-                        }
-                    }
-                    const status_color = switch (file.status) {
-                        .added => self.color(css.added_foreground, .{ .r = 129, .g = 184, .b = 139 }),
-                        .deleted => self.color(css.deleted_foreground, .{ .r = 241, .g = 76, .b = 76 }),
-                        .modified, .renamed => self.color(css.modified_foreground, .{ .r = 226, .g = 192, .b = 141 }),
-                    };
-                    if (status_x >= row.x) row.grid.putCodepoint(status_x, row.y, file.status.letter(), 1, .{ .fg = ui.cell.packColor(status_color), .bg = paint.bg, .attrs = ui.cell.Attr.bold });
-                },
-                .folder => {
-                    const icon = file_icon.folder(!node.collapsed);
-                    row.grid.putCodepoint(x, row.y, icon.glyph, 1, .{ .fg = ui.cell.packColor(icon.color), .bg = paint.bg });
-                    x += 2;
-                    for (actual.elements, 0..) |part, index| {
-                        if (x >= right) break;
-                        if (index != 0) {
-                            row.grid.putCodepoint(x, row.y, '/', 1, paint);
-                            x += 1;
-                        }
-                        if (part.* == .folder) x += drawText(row.grid, x, row.y, right -| x, part.folder.name, paint);
-                    }
-                },
-            }
-        }
+        /// The tree still requires a cell renderer contract; the DOM body
+        /// renders every visible row itself, so this adapter paints nothing.
+        fn renderCellRow(_: *anyopaque, _: *const list_mod.Row, _: *const Tree.Node) void {}
     };
 }
 
-fn drawText(grid: *ui.CellGrid, x: usize, y: usize, width: usize, text: []const u8, style: ui.cell.PaintStyle) usize {
+const TextOptions = struct {
+    color: ui.Color,
+    bold: bool = false,
+    strikethrough: bool = false,
+};
+
+fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, width: usize, text: []const u8, options: TextOptions) !void {
+    if (width == 0 or text.len == 0) return;
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .white_space = .nowrap,
+        .overflow = .hidden,
+    });
+    const value = try span.appendText(text);
+    value.setStyle(.{
+        .color = options.color,
+        .bold = options.bold,
+        .strikethrough = options.strikethrough,
+    });
+    _ = try parent.appendChild(span);
+}
+
+fn appendGlyph(doc: *ui.Document, parent: *ui.Node, glyph: u21, left: usize, color: ui.Color, bold: bool) !void {
+    var buffer: [4]u8 = undefined;
+    const len = std.unicode.utf8Encode(glyph, &buffer) catch return;
+    try appendTextSpan(doc, parent, left, 1, buffer[0..len], .{ .color = color, .bold = bold });
+}
+
+const ClippedText = struct { text: []const u8, width: usize };
+
+/// Fits `text` into `max_width` cells and reports the painted width, like the
+/// removed cell `drawText` helper, including its trailing ellipsis.
+fn clipText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: bool) !ClippedText {
+    if (max_width == 0 or text.len == 0) return .{ .text = text, .width = 0 };
+    const full_width = ui.text.width(text);
+    if (full_width <= max_width) return .{ .text = text, .width = full_width };
+    var out: std.ArrayList(u8) = .empty;
+    var width: usize = 0;
     var offset: usize = 0;
-    var column: usize = 0;
-    while (offset < text.len and column < width) {
+    while (offset < text.len) {
         const decoded = ui.dom.decodeAt(text, offset);
+        if (decoded.len == 0) break;
         const size = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (column + size > width) break;
-        grid.putCodepoint(x + column, y, decoded.cp, size, style);
-        column += size;
+        if (width + size > max_width) break;
+        try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
+        width += size;
         offset += decoded.len;
     }
-    if (offset < text.len and column < width) {
-        grid.putCodepoint(x + column, y, '…', 1, style);
-        column += 1;
+    if (ellipsis and offset < text.len and width < max_width) {
+        try out.appendSlice(allocator, "…");
+        width += 1;
     }
-    return column;
+    return .{ .text = try out.toOwnedSlice(allocator), .width = width };
 }

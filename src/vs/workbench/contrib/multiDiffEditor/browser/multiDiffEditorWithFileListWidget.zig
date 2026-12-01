@@ -154,7 +154,7 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
             self.origin_y = y;
             try self.widget.paint(frame, x + self.diffX(), y, self.diffWidth(), height);
             if (self.isFileListVisible) if (self.file_list) |list| {
-                list.render(&frame.next, .{ .x = @floatFromInt(x + self.listX()), .y = @floatFromInt(y), .w = @floatFromInt(self.current_list_width), .h = @floatFromInt(height) });
+                try list.render(&frame.next, .{ .x = @floatFromInt(x + self.listX()), .y = @floatFromInt(y), .w = @floatFromInt(self.current_list_width), .h = @floatFromInt(height) });
                 const border = if (self.theme) |palette| palette.color("multiDiffEditor.border", .{ 69, 69, 69 }) else ui.Color{ .r = 69, .g = 69, .b = 69 };
                 for (0..height) |row| frame.next.putCodepoint(x + self.sashX(), y + row, '│', 1, .{ .fg = ui.cell.packColor(border) });
             };

@@ -1,10 +1,12 @@
 // Port of `src/vs/workbench/contrib/bulkEdit/browser/preview/bulkEditPane.ts`.
-// The shared ObjectTree/List paints the native panel; model selection and
-// checked-state changes remain owned by the preview session.
+// The pane chrome (empty message, status line and Apply/Discard row) is a
+// `ui` DOM subtree; the converted tree paints the body above the footer. Model
+// selection and checked-state changes remain owned by the preview session.
 const std = @import("std");
 const ui = @import("ui");
 const preview = @import("bulkEditPreview.zig");
 const tree = @import("bulkEditTree.zig");
+const domViewSurface = @import("../../../../../base/browser/ui/domViewSurface.zig");
 const bulk = @import("../../../../../editor/browser/services/bulkEditService.zig");
 const models = @import("../../../../../editor/common/services/modelService.zig");
 const resolver = @import("../../../../../editor/common/services/resolverService.zig");
@@ -54,6 +56,10 @@ pub const BulkEditPane = struct {
     context_checked: ?contextkey.IContextKey = null,
     context_grouping: ?contextkey.IContextKey = null,
     last_rect: ui.Rect = .{},
+    /// The pane chrome (background, status/message and action row) is a DOM
+    /// subtree. The tree body renders and blits its own surface first; this
+    /// chrome is painted afterwards into the remaining rows.
+    dom_body: ?domViewSurface.BodySurface = null,
 
     const Session = struct {
         owner: *BulkEditPane,
@@ -98,6 +104,7 @@ pub const BulkEditPane = struct {
     }
     pub fn deinit(self: *BulkEditPane) void {
         self.finish(false, true);
+        if (self.dom_body) |*body| body.deinit();
         for ([_]?contextkey.IContextKey{ self.context_enabled, self.context_categories, self.context_checked, self.context_grouping }) |key| if (key) |value| value.dispose();
     }
     pub fn bindContextKeys(self: *BulkEditPane, service: contextkey.IContextKeyService) !void {
@@ -238,6 +245,9 @@ pub const BulkEditPane = struct {
         defer self.allocator.free(resources);
         try self.services.editors.openMultiDiffResources(.{ .multiDiffSource = .{ .scheme = Schema, .path = .{ .raw = "" } }, .label = "Refactor Preview", .resources = resources, .isTransient = true, .options = .{ .viewState = .{ .revealData = .{ .resource = .{ .original = resource.original, .modified = resource.modified }, .range = element.range() } } } });
     }
+    /// Builds the pane chrome as DOM (`content` root plus the message/status
+    /// span and the buttons row), paints it, then lets the converted tree
+    /// paint its own body into the rows above the footer.
     pub fn render(self: *BulkEditPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, palette: ?*const ThemeColors) void {
         self.last_rect = rect;
         const height = ui.cell.snap(rect.h);
@@ -247,18 +257,47 @@ pub const BulkEditPane = struct {
         if (height == 0 or width == 0) return;
         const bg: ui.Color = if (palette) |colors| colors.color("editor.background", .{ 30, 30, 33 }) else .{ .r = 30, .g = 30, .b = 33 };
         const fg: ui.Color = if (palette) |colors| colors.color("editor.foreground", .{ 204, 204, 204 }) else .{ .r = 204, .g = 204, .b = 204 };
-        const style: ui.cell.PaintStyle = .{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg) };
-        grid.fillRect(rect.x, rect.y, rect.w, rect.h, style);
-        const session = self.session orelse {
-            drawText(grid, x + 1, y, width -| 1, "Invoke a refactoring to preview changes.", style);
-            return;
+        self.renderDomChrome(grid, x, y, width, height, fg, bg, palette) catch |err| {
+            std.log.scoped(.bulk_edit).err("bulk edit pane render failed: {s}", .{@errorName(err)});
         };
-        if (session.tree_view) |view| view.render(grid, .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = @max(0, rect.h - 1) }, focused, palette) else drawText(grid, x + 1, y, width -| 1, self.status, style);
-        const enabled = session.operations.checked.checked_count > 0 and session.provider.failure == null;
-        const button_style: ui.cell.PaintStyle = .{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(if (palette) |colors| colors.color("button.background", .{ 0, 122, 204 }) else .{ .r = 0, .g = 122, .b = 204 }), .attrs = if (enabled) 0 else ui.cell.Attr.dim };
-        drawText(grid, x + 1, y + height - 1, width -| 1, " Apply ", button_style);
-        drawText(grid, x + 10, y + height - 1, width -| 10, " Discard ", style);
+        const session = self.session orelse return;
+        if (session.tree_view) |view| {
+            view.render(grid, .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = @max(0, rect.h - 1) }, focused, palette) catch |err| {
+                std.log.scoped(.bulk_edit).err("bulk edit tree render failed: {s}", .{@errorName(err)});
+            };
+        }
     }
+
+    fn bodySurface(self: *BulkEditPane) *domViewSurface.BodySurface {
+        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
+        return &self.dom_body.?;
+    }
+
+    fn renderDomChrome(
+        self: *BulkEditPane,
+        grid: *ui.CellGrid,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        fg: ui.Color,
+        bg: ui.Color,
+        palette: ?*const ThemeColors,
+    ) !void {
+        const doc = (try self.bodySurface().begin(width, height, bg)) orelse return;
+        const root = doc.root.?;
+        if (self.session) |session| {
+            if (session.tree_view == null) try appendTextSpan(doc, root, 0, 1, width -| 1, self.status, .{ .color = fg });
+            const enabled = session.operations.checked.checked_count > 0 and session.provider.failure == null;
+            const button_bg: ui.Color = if (palette) |colors| colors.color("button.background", .{ 0, 122, 204 }) else .{ .r = 0, .g = 122, .b = 204 };
+            try appendTextSpan(doc, root, height - 1, 1, @min(7, width -| 1), " Apply ", .{ .color = fg, .background = button_bg, .dim = !enabled });
+            try appendTextSpan(doc, root, height - 1, 10, @min(9, width -| 10), " Discard ", .{ .color = fg });
+        } else {
+            try appendTextSpan(doc, root, 0, 1, width -| 1, "Invoke a refactoring to preview changes.", .{ .color = fg });
+        }
+        try self.bodySurface().finish(grid, x, y, width, height);
+    }
+
     fn showContextMenu(self: *BulkEditPane, anchor: context_menus.Anchor) !void {
         const Context = struct {
             fn run(_: *@This(), _: []const u8) !void {}
@@ -299,6 +338,37 @@ pub const BulkEditPane = struct {
     }
 };
 
-fn drawText(grid: *ui.CellGrid, x: usize, y: usize, width: usize, text: []const u8, style: ui.cell.PaintStyle) void {
-    for (text[0..@min(text.len, width)], 0..) |character, index| grid.putCodepoint(x + index, y, character, 1, style);
+const TextOptions = struct {
+    color: ui.Color,
+    background: ?ui.Color = null,
+    dim: bool = false,
+};
+
+fn appendTextSpan(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    top: usize,
+    left: usize,
+    width: usize,
+    text: []const u8,
+    options: TextOptions,
+) !void {
+    if (width == 0 or text.len == 0) return;
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .white_space = .nowrap,
+        .overflow = .hidden,
+    });
+    const value = try span.appendText(text);
+    value.setStyle(.{
+        .color = options.color,
+        .background = options.background,
+        .dim = options.dim,
+    });
+    _ = try parent.appendChild(span);
 }
