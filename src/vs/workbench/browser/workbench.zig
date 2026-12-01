@@ -13,6 +13,7 @@ const workbench_layout = @import("layout.zig");
 const Layout = workbench_layout.Layout;
 const layout_service = @import("../services/layout/browser/layoutService.zig");
 const editor_css = @import("../../editor/browser/editorCss.zig");
+const workbench_css = @import("workbenchCss.zig");
 const ServiceCollection = @import("../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
 const InstantiationService = @import("../../platform/instantiation/common/instantiationService.zig").InstantiationService;
 const ServicesAccessor = @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
@@ -159,7 +160,8 @@ pub const Workbench = struct {
 
     fn renderWorkbench(self: *Workbench, parent: *ui.Node, options: IWorkbenchOptions) !void {
         const doc = parent.document;
-        try editor_css.registerWorkbench(doc);
+        try editor_css.register(doc);
+        try workbench_css.register(doc);
         const main = try doc.createElement(.div);
         self.layout.main_container = main;
         try main.addClass(editor_css.workbench.Class.monaco_workbench);

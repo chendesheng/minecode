@@ -13,14 +13,15 @@ const view_lines_css = @import("viewParts/viewLines/viewLines_css.zig");
 const overlay_widgets_css = @import("viewParts/overlayWidgets/overlayWidgets_css.zig");
 const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
 const folding_css = @import("../contrib/folding/browser/folding_css.zig");
-pub const workbench = @import("../../workbench/browser/media/style_css.zig");
-pub const part = @import("../../workbench/browser/media/part_css.zig");
-pub const gridview = @import("../../base/browser/ui/grid/gridview_css.zig");
-pub const splitview = @import("../../base/browser/ui/splitview/splitview_css.zig");
-pub const editor_group = @import("../../workbench/browser/parts/editor/media/editorgroupview_css.zig");
-pub const search_view = @import("../../workbench/contrib/search/browser/media/searchview_css.zig");
-pub const search_editor = @import("../../workbench/contrib/searchEditor/browser/media/searchEditor_css.zig");
-pub const scm = @import("../../workbench/contrib/scm/browser/media/scm_css.zig");
+const workbench_css = @import("../../workbench/browser/workbenchCss.zig");
+pub const workbench = workbench_css.workbench;
+pub const part = workbench_css.part;
+pub const gridview = workbench_css.gridview;
+pub const splitview = workbench_css.splitview;
+pub const editor_group = workbench_css.editor_group;
+pub const search_view = workbench_css.search_view;
+pub const search_editor = workbench_css.search_editor;
+pub const scm = workbench_css.scm;
 pub const codelens = @import("../contrib/codelens/browser/codelensWidget_css.zig");
 pub const zone_widget = @import("../contrib/zoneWidget/browser/zoneWidget_css.zig");
 pub const peek_view = @import("../contrib/peekView/browser/media/peekViewWidget_css.zig");
@@ -66,18 +67,11 @@ pub fn register(doc: *ui.Document) !void {
 
 pub fn registerWorkbench(doc: *ui.Document) !void {
     try register(doc);
-    _ = try doc.registerSheet(workbench.sheet);
-    _ = try doc.registerSheet(part.sheet);
-    _ = try doc.registerSheet(gridview.sheet);
-    _ = try doc.registerSheet(splitview.sheet);
-    _ = try doc.registerSheet(editor_group.sheet);
-    try registerSearchView(doc);
-    _ = try doc.registerSheet(scm.sheet);
+    try workbench_css.register(doc);
 }
 
 pub fn registerSearchView(doc: *ui.Document) !void {
-    _ = try doc.registerSheet(search_view.sheet);
-    _ = try doc.registerSheet(search_editor.sheet);
+    try workbench_css.registerSearchView(doc);
 }
 
 test "editor css: sheets register into disjoint class ranges" {
