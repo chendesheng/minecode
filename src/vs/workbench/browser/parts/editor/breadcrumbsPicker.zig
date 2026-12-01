@@ -562,22 +562,33 @@ pub const Picker = struct {
         if (self.outline) |picker| if (picker.isVisible()) return picker.render(grid, caps);
     }
 
+    /// VSCodeVim's list j/k bindings require IListService focus; the anchored
+    /// breadcrumb picker is outside that registry, so translate the two
+    /// navigation keys into its tree keys here. The picker has no text input,
+    /// so this cannot steal typing.
+    fn listNavigationKey(event: *const ui.KeyEvent) ?ui.Key {
+        if (event.mods.ctrl or event.mods.alt or event.mods.shift) return null;
+        const codepoint: u21 = switch (event.key) {
+            .char => |value| value,
+            // The terminal decoder emits ordinary printable input as a text
+            // run, not a char key event.
+            .text => |text| if (text.len == 1) text[0] else return null,
+            else => return null,
+        };
+        return switch (codepoint) {
+            'j' => .down,
+            'k' => .up,
+            else => null,
+        };
+    }
+
     pub fn handleKey(self: *Picker, event: *const ui.KeyEvent) bool {
-        // VSCodeVim's list j/k bindings require IListService focus; the
-        // anchored breadcrumb picker is outside that registry, so translate the
-        // two navigation keys into its tree keys here. The picker has no text
-        // input, so this cannot steal typing.
-        if (!event.mods.ctrl and !event.mods.alt and !event.mods.shift) {
-            switch (event.key) {
-                .char => |codepoint| if (codepoint == 'j' or codepoint == 'k') {
-                    var translated = event.*;
-                    translated.key = if (codepoint == 'j') .down else .up;
-                    if (self.file) |picker| if (picker.isVisible()) return picker.handleKey(&translated);
-                    if (self.outline) |picker| if (picker.isVisible()) return picker.handleKey(&translated);
-                    return false;
-                },
-                else => {},
-            }
+        if (listNavigationKey(event)) |key| {
+            var translated = event.*;
+            translated.key = key;
+            if (self.file) |picker| if (picker.isVisible()) return picker.handleKey(&translated);
+            if (self.outline) |picker| if (picker.isVisible()) return picker.handleKey(&translated);
+            return false;
         }
         if (self.file) |picker| if (picker.isVisible()) return picker.handleKey(event);
         if (self.outline) |picker| if (picker.isVisible()) return picker.handleKey(event);

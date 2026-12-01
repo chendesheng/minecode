@@ -269,7 +269,12 @@ pub fn keyCodeFor(event: input.KeyEvent) ?key_codes.KeyCode {
         .f11 => .F11,
         .f12 => .F12,
         .char => |codepoint| charKeyCode(codepoint),
-        .text, .paste_start, .paste_end => null,
+        // The terminal decoder emits ordinary printable input as a text run,
+        // not a char key event. A one-character run is one key press for
+        // shortcut resolution; longer runs keep their text behavior and are
+        // delivered to text surfaces unchanged.
+        .text => |text| if (text.len == 1) charKeyCode(text[0]) else null,
+        .paste_start, .paste_end => null,
     };
 }
 
@@ -333,6 +338,7 @@ fn toKeyboardEvent(event: input.KeyEvent) ?keybinding_mod.IKeyboardEvent {
     const key_code = keyCodeFor(event) orelse return null;
     const uppercase = switch (event.key) {
         .char => |codepoint| codepoint >= 'A' and codepoint <= 'Z',
+        .text => |text| text.len == 1 and text[0] >= 'A' and text[0] <= 'Z',
         else => false,
     };
     return .{

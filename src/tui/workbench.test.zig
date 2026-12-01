@@ -2596,6 +2596,22 @@ test "Workbench: Explorer click keeps list focus and j/k navigation" {
     var k = ui.KeyEvent{ .key = .{ .char = 'k' } };
     try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &k));
     try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+
+    // The terminal decoder emits ordinary printable input as a text run, so
+    // the list bindings must see a one-character run as a key press.
+    var text_j = ui.KeyEvent{ .key = .{ .text = "j" } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &text_j));
+    try std.testing.expectEqualStrings("b.txt", wb.sidebar.?.selectedNode().?.name);
+    var text_k = ui.KeyEvent{ .key = .{ .text = "k" } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &text_k));
+    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+
+    // Clicking the already-open preview again takes the existing-input path,
+    // which focuses the editor unless the preview open preserves focus.
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &click));
+    pumpOpenForTests(wb);
+    try std.testing.expectEqualStrings("a.txt", wb.activeTab().?.input.getName());
+    try std.testing.expectEqual(Focus.sidebar, wb.focus);
 }
 
 test "Workbench: Ctrl-P opens a file and Alt-P runs a command" {
@@ -4716,13 +4732,14 @@ test "Workbench: breadcrumb picker j/k navigate the list" {
     const before = try allocator.dupe(u8, picker.selectedPath().?);
     defer allocator.free(before);
 
-    var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
+    // The terminal decoder emits printable input as a one-character text run.
+    var j = ui.KeyEvent{ .key = .{ .text = "j" } };
     try std.testing.expect(terminal_workbench.handleBreadcrumbPopupKey(wb, &j));
     const after = try allocator.dupe(u8, picker.selectedPath().?);
     defer allocator.free(after);
     try std.testing.expect(!std.mem.eql(u8, before, after));
 
-    var k = ui.KeyEvent{ .key = .{ .char = 'k' } };
+    var k = ui.KeyEvent{ .key = .{ .text = "k" } };
     try std.testing.expect(terminal_workbench.handleBreadcrumbPopupKey(wb, &k));
     try std.testing.expectEqualStrings(before, picker.selectedPath().?);
 }

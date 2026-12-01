@@ -2139,8 +2139,10 @@ fn handleExplorerBodyMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
             // A single Explorer click opens a preview through the async
             // text-open job. Upstream keeps the tree's keyboard focus on a
             // single click (only an explicit open focuses the editor), so the
-            // side bar stays focused for list navigation.
-            self.requestOpenPathWithOptions(path, .{ .pinned = false });
+            // side bar stays focused for list navigation. The same option also
+            // covers clicking an already-open input and image previews, whose
+            // open paths focus the editor unless `preserve_focus` is set.
+            self.requestOpenPathWithOptions(path, .{ .pinned = false, .preserve_focus = true });
         }
     }
     return true;
