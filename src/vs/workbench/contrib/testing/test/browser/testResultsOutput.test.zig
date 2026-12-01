@@ -1,13 +1,17 @@
 // Portable display assertions adapted from
 // src/vs/workbench/contrib/testing/test/browser/testResultsOutput.test.ts.
-// Native cell rendering has no xterm DOM/marker selection or detached
-// asynchronous terminal creation; those integration assertions are deferred.
+// The output subject renders a DOM body now; the tests read the blitted grid
+// and assert the produced node structure. Native xterm DOM/marker selection or
+// detached asynchronous terminal creation stay deferred.
 const std = @import("std");
 const ui = @import("ui");
 const subject = @import("../../browser/testResultsView/testResultsSubject.zig");
 const output = @import("../../browser/testResultsView/testResultsOutput.zig");
+const domViewSurface = @import("../../../../../base/browser/ui/domViewSurface.zig");
 const Result = @import("../../common/testResult.zig").LiveTestResult;
 const a = std.testing.allocator;
+
+const background = ui.Color{ .r = 30, .g = 30, .b = 33 };
 
 test "Testing output subjects preserve task, test, and message byte ranges" {
     var result = try Result.init(a, "result", .null, false);
@@ -34,11 +38,65 @@ test "Testing output does not paint terminal marker sequences as text" {
     var grid = try ui.CellGrid.init(a, 50, 8);
     defer grid.deinit();
     var scroll: usize = 0;
-    output.render(&grid, .{ .x = 0, .y = 0, .w = 50, .h = 8 }, "task", "\x1b]633;SetMark;Id=s1\x07hello ✓\x1b]633;SetMark;Id=e1\x1b\\\r\nstreamed\r\n", &scroll, false);
+    var body = domViewSurface.BodySurface.init(a);
+    defer body.deinit();
+    const doc = (try body.begin(48, 8, background)).?;
+    try output.renderDom(doc, .{ .x = 0, .y = 0, .w = 48, .h = 8 }, "task", "\x1b]633;SetMark;Id=s1\x07hello ✓\x1b]633;SetMark;Id=e1\x1b\\\r\nstreamed\r\n", &scroll, false);
+    try body.finish(&grid, 0, 0, 48, 8);
     const first = try grid.rowText(a, 1);
     defer a.free(first);
     const second = try grid.rowText(a, 2);
     defer a.free(second);
     try std.testing.expectEqualStrings("hello ✓", std.mem.trimEnd(u8, first, " "));
     try std.testing.expectEqualStrings("streamed", std.mem.trimEnd(u8, second, " "));
+}
+
+test "Testing output builds absolute title and line spans and focuses the title" {
+    var body = domViewSurface.BodySurface.init(a);
+    defer body.deinit();
+    const doc = (try body.begin(20, 4, background)).?;
+    var scroll: usize = 0;
+    try output.renderDom(doc, .{ .x = 0, .y = 0, .w = 20, .h = 4 }, "task", "one\ntwo\nthree\nfour\n", &scroll, true);
+    const root = doc.root.?;
+
+    var count: usize = 0;
+    var title_span: ?*ui.Node = null;
+    var third_span: ?*ui.Node = null;
+    var child = root.firstChild();
+    while (child) |node| : (child = node.nextSibling()) {
+        const span = node.asElement();
+        const span_style = span.style;
+        try std.testing.expectEqual(ui.Position.absolute, span_style.position.?);
+        // `pre` keeps indentation and still never wraps; the cell painter
+        // wrote every space, so a collapsing white-space mode would shift text.
+        try std.testing.expectEqual(ui.WhiteSpace.pre, span_style.white_space.?);
+        try std.testing.expectEqual(ui.Overflow.hidden, span_style.overflow.?);
+        try std.testing.expectEqual(@as(f64, 1), span_style.height.?.cells);
+        try std.testing.expectEqual(@as(f64, 20), span_style.width.?.cells);
+        try std.testing.expectEqual(@as(f64, @floatFromInt(count)), span_style.top.?.cells);
+        // The first page holds the title and the first three lines; the fourth
+        // line scrolls below the three-row page.
+        try std.testing.expect(count < 4);
+        switch (count) {
+            0 => title_span = node,
+            2 => third_span = node,
+            else => {},
+        }
+        count += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 4), count);
+    try std.testing.expect(third_span != null);
+
+    // Focus paints the title bold; the body lines stay regular.
+    const title_text = title_span.?.firstChild().?;
+    const title_paint = title_text.paintStyle().?;
+    try std.testing.expect(title_paint.bold orelse false);
+    const line_text = third_span.?.firstChild().?;
+    const line_paint = line_text.paintStyle().?;
+    try std.testing.expect(!(line_paint.bold orelse false));
+    try std.testing.expectEqual(ui.Color{ .r = 210, .g = 210, .b = 210 }, line_paint.color.?);
+
+    // The body surface hit-tests the span rather than the background root.
+    const hit = (try body.surface.?.elementFromPoint(0, 0)) orelse return error.MissingHit;
+    try std.testing.expectEqual(title_span.?, hit);
 }

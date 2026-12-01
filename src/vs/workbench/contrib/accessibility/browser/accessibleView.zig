@@ -1,8 +1,13 @@
 // Port of the AccessibleView/AccessibleViewService used by
 // `src/vs/workbench/contrib/accessibility/browser/accessibleView.ts`.
-// Terminal adaptation: the read-only editor is a retained cell view in a
-// workbench overlay. The host composites it and routes modal input; there is
-// no browser accessibility tree or native screen-reader mode detection.
+// Terminal adaptation: the caption row, close button and action buttons are a
+// DOM body built on the shared `domViewSurface.BodySurface` helper. The
+// read-only editor below the caption remains the ported terminal editor view:
+// its wrapped rows, caret and selection are owned by the editor view and are
+// composited as cell content (the documented editor-text exception), not
+// rebuilt as separate DOM rows by this overlay. The host composites it and
+// routes modal input; there is no browser accessibility tree or native
+// screen-reader mode detection.
 const std = @import("std");
 const ui = @import("ui");
 const api = @import("../../../../platform/accessibility/browser/accessibleView.zig");
@@ -18,6 +23,7 @@ const views = @import("../../../../editor/browser/widget/codeEditor/terminalEdit
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 const Clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService;
 const theme_mod = @import("../../../browser/themeColors.zig");
+const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const resolver = @import("accessibleViewKeybindingResolver.zig");
 
 pub const AccessibleView = struct {
@@ -29,6 +35,7 @@ pub const AccessibleView = struct {
     is_pasting: bool = false,
     focused_action: ?usize = null,
     showing_custom_help: bool = false,
+    dom_body: ?domViewSurface.BodySurface = null,
 
     fn create(allocator: std.mem.Allocator, io: std.Io, factory: views.EditorViewFactory, provider: api.AccessibleContentProvider, content: []const u8, theme: ?*const theme_mod.ThemeColors) !AccessibleView {
         const path = try std.fmt.allocPrint(allocator, "accessible-view-{s}", .{api.providerIdString(provider.id)});
@@ -60,6 +67,8 @@ pub const AccessibleView = struct {
     }
 
     fn deinit(self: *AccessibleView) void {
+        if (self.dom_body) |*body| body.deinit();
+        self.dom_body = null;
         self.view.deinit();
         self.editor.deinit();
         self.allocator.destroy(self.editor);
@@ -107,6 +116,11 @@ pub const AccessibleView = struct {
         self.focused_action = null;
     }
 
+    fn bodySurface(self: *AccessibleView) *domViewSurface.BodySurface {
+        if (self.dom_body == null) self.dom_body = domViewSurface.BodySurface.init(self.allocator);
+        return &self.dom_body.?;
+    }
+
     fn render(self: *AccessibleView, grid: *ui.CellGrid, theme: ?*const theme_mod.ThemeColors) !void {
         if (grid.cols < 3 or grid.rows < 4) return;
         const width = @min(@as(usize, 80), grid.cols - 2);
@@ -118,23 +132,36 @@ pub const AccessibleView = struct {
         try self.view.paint();
         const fg = if (theme) |colors| colors.color("editorWidget.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
         const bg = if (theme) |colors| colors.color("editorWidget.background", .{ 37, 37, 38 }) else ui.Color{ .r = 37, .g = 37, .b = 38 };
-        const style: ui.cell.PaintStyle = .{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg), .attrs = ui.cell.Attr.bold };
-        grid.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), 1, style);
+        const body = self.bodySurface();
+        const doc = (try body.begin(width, height, bg)) orelse return;
+        try self.buildCaptionDom(doc, width, fg);
+        try body.finish(grid, x, y, width, height);
+        // The wrapped read-only editor content is the terminal editor view's
+        // DOM painted into its own surface; composite it below the caption row.
+        try ui.CellGrid.blit(grid, self.view.grid(), x, y + 1, width, height - 1);
+    }
+
+    /// Builds the upstream caption row: the title, the close button and the
+    /// provider actions. Positions come from the owner's existing action
+    /// columns; the row is presentation only.
+    fn buildCaptionDom(self: *AccessibleView, doc: *ui.Document, width: usize, fg: ui.Color) !void {
+        const root = doc.root orelse return;
         const caption = self.title();
-        for (caption[0..@min(caption.len, width - 2)], 0..) |ch, index| grid.putCodepoint(x + 1 + index, y, ch, 1, style);
-        grid.putCodepoint(x + width - 1, y, '×', 1, style);
+        const caption_width = width -| 2;
+        try appendTextSpan(doc, root, 1, 0, caption_width, caption[0..@min(caption.len, caption_width)], fg, .{ .bold = true });
+        try appendTextSpan(doc, root, width -| 1, 0, 1, "×", fg, .{ .bold = true, .pointer = .pointer });
         for (0..self.actionCount()) |index| {
             const action = self.actionAt(index) orelse continue;
             const column = self.actionColumn(index);
             if (column <= caption.len or column + 2 >= width - 1) continue;
-            var action_style = style;
-            if (!action.enabled) action_style.attrs |= ui.cell.Attr.dim;
-            if (self.focused_action == index) action_style.attrs |= ui.cell.Attr.inverse;
-            grid.putCodepoint(x + column, y, '[', 1, action_style);
-            grid.putCodepoint(x + column + 1, y, action.icon, 1, action_style);
-            grid.putCodepoint(x + column + 2, y, ']', 1, action_style);
+            const glyphs = [_]u8{ '[', action.icon, ']' };
+            try appendTextSpan(doc, root, column, 0, 3, &glyphs, fg, .{
+                .bold = true,
+                .dim = !action.enabled,
+                .reverse = self.focused_action == index,
+                .pointer = if (action.enabled) .pointer else .default,
+            });
         }
-        try ui.CellGrid.blit(grid, self.view.grid(), x, y + 1, width, height - 1);
     }
 
     fn cursorCell(self: *AccessibleView) ?views.Cell {
@@ -143,6 +170,35 @@ pub const AccessibleView = struct {
         return .{ .row = ui.cell.snap(self.bounds.y) + 1 + cursor.row, .col = ui.cell.snap(self.bounds.x) + cursor.col };
     }
 };
+
+const SpanStyle = struct {
+    bold: bool = false,
+    dim: bool = false,
+    reverse: bool = false,
+    pointer: ui.Pointer = .default,
+};
+
+/// Appends one absolutely positioned caption/action span. Text nodes cannot be
+/// positioned themselves, so the span carries the absolute row cell and the
+/// text child carries the paint style.
+fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, fg: ui.Color, options: SpanStyle) !void {
+    if (width == 0) return;
+    const span = try doc.createElement(.span);
+    span.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = @floatFromInt(left) },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .white_space = .nowrap,
+        .overflow = .hidden,
+        .pointer = options.pointer,
+    });
+    const text = try doc.createText(value);
+    text.setStyle(.{ .color = fg, .bold = options.bold, .dim = options.dim, .reverse = options.reverse });
+    _ = try span.appendChild(text);
+    _ = try parent.appendChild(span);
+}
 
 pub const AccessibleViewService = struct {
     allocator: std.mem.Allocator,
