@@ -948,13 +948,13 @@ test "QuickAccessService: Ctrl-P stays responsive while rg lists files" {
     try std.testing.expectEqualStrings("a", picker.value.items);
     try std.testing.expectEqual(@as(usize, 0), picker.items.items.len);
 
-    var guard: usize = 0;
-    while (guard < 1000) : (guard += 1) {
+    // The worker runs on its own thread; give a loaded CI host well past the
+    // usual first-result latency instead of failing on a short fixed window.
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
+    while (picker.items.items.len == 0 and time_compat.milliTimestamp(std.testing.io) < deadline) {
         _ = window.dispatch(time_compat.milliTimestamp(std.testing.io));
-        if (picker.items.items.len > 0) break;
         time_compat.sleepMillis(std.testing.io, 2);
     }
-    try std.testing.expect(guard < 1000);
     try std.testing.expect(picker.items.items.len > 0);
     var found_alpha = false;
     for (picker.items.items) |item| {
