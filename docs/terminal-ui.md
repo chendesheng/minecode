@@ -2507,6 +2507,10 @@ The file-by-file mapping of `src/tui/` to these upstream modules, including
 the current UI/view code map (§7.1), the P1-P5 sequencing and upstream test
 map, is tracked in the [TUI porting inventory](porting-inventory.md).
 
+The inventory of the remaining cell-painted widgets and the phased plan for
+replacing them with `ui` DOM nodes is in the
+[DOM widget migration plan](dom-widget-migration-plan.md).
+
 ## 11. Testing strategy
 
 - Library: unit tests with `std.testing.allocator`, run by `ui/build.zig`; also
