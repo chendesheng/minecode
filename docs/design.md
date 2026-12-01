@@ -1173,6 +1173,7 @@ in [terminal-ui.md](terminal-ui.md).
   Outline today). Prefix matching mirrors upstream's invisible type-ahead, and
   `listSupportsKeyboardNavigation` is unnecessary because the command only
   starts for lists that provide the callbacks.
+
 - Storage follows the ported `base/parts/storage` layer
   (`src/vs/base/parts/storage/common/storage.zig` and
   `src/vs/base/parts/storage/node/storage.zig`): a `Storage` cache over an
@@ -1781,7 +1782,10 @@ in [terminal-ui.md](terminal-ui.md).
 
 - Quick open is wired through `src/vs/workbench/browser/quickaccess.zig`: `Ctrl-P` opens
   "Go to File" with recent editors first and workspace files as the query is
-  typed, and typing `>` switches to the command selector. The command selector
+  typed, and typing `>` switches to the command selector. Recent editors come
+  from `HistoryService`'s workspace-scoped `history.entries` storage (up to 200
+  entries, saved on will-save-state), so opening another folder never lists the
+  previous folder's files. The command selector
   opens with the upstream `F1` binding. The terminal also supports `Alt-P`
   because a plain terminal reports `Ctrl-Shift-P` as `Ctrl-P`.
   Ctrl-N/Ctrl-P select the next/previous item (the terminal form of the macOS

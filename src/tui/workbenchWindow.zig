@@ -1426,6 +1426,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../vs/platform/accessibility/browser/accessibleView.zig").accessible_view_service_id, &self.accessible_view_api);
         self.host_api = self.host_service.interface();
         self.storage_api = self.notification_storage.interface();
+        self.history.setStorageService(self.storage_api);
         _ = try self.services.set(@import("../vs/workbench/services/host/browser/host.zig").host_service_id, &self.host_api);
         _ = try self.services.set(storage_mod.storage_service_id, &self.storage_api);
         _ = try self.services.set(@import("../vs/platform/label/common/label.zig").label_service_id, &self.label_api);

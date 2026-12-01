@@ -152,8 +152,9 @@ Vim-owned jump stack:
 - `EditorNavigationStack` stores group, path, pane selection and viewport.
 - Separate `NONE`, `EDITS` and `NAVIGATION` filtered stacks.
 - Default, per-editor-group and per-editor scoped stacks.
-- The stack is persisted under the user-data directory in `history.json` and
-  reloaded on startup; stale paths are ignored.
+- The stack lives in memory for the session, like upstream `HistoryService`;
+  only the recently opened editor list (`history.entries`) is persisted, in
+  workspace-scoped storage.
 - Recently closed editors (up to 20) are recorded and can be reopened through
   `workbench.action.reopenClosedEditor`. Closing a group in one operation keeps
   a shared batch id.

@@ -84,3 +84,53 @@ test "loadHistory keeps opened editors first and appends stored files in saved M
     try service.add(service.getHistory()[2]);
     try std.testing.expectEqualStrings("/a", service.getHistory()[0]);
 }
+
+test "historyService: history.entries is workspace-scoped storage" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const storage_mod = @import("../../../../../platform/storage/common/storage.zig");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const length = try tmp.dir.realPath(io, &buffer);
+    const root = buffer[0..length];
+    const first_db = try std.fs.path.join(allocator, &.{ root, "first.vscdb" });
+    defer allocator.free(first_db);
+    const second_db = try std.fs.path.join(allocator, &.{ root, "second.vscdb" });
+    defer allocator.free(second_db);
+
+    {
+        const storage = try storage_mod.StorageService.init(allocator);
+        defer storage.deinit();
+        try storage.attachWorkspaceStorage(io, first_db);
+        var service = history.HistoryService.init(allocator);
+        defer service.deinit();
+        service.setStorageService(storage.interface());
+        try service.add("/first/a.zig");
+        try service.add("/first/b.zig");
+        try storage.flush(.shutdown);
+    }
+    {
+        // Another folder's database must not see the first folder's history.
+        const storage = try storage_mod.StorageService.init(allocator);
+        defer storage.deinit();
+        try storage.attachWorkspaceStorage(io, second_db);
+        var service = history.HistoryService.init(allocator);
+        defer service.deinit();
+        service.setStorageService(storage.interface());
+        try std.testing.expectEqual(@as(usize, 0), service.getHistory().len);
+    }
+    {
+        // Reopening the first folder restores its own MRU list.
+        const storage = try storage_mod.StorageService.init(allocator);
+        defer storage.deinit();
+        try storage.attachWorkspaceStorage(io, first_db);
+        var service = history.HistoryService.init(allocator);
+        defer service.deinit();
+        service.setStorageService(storage.interface());
+        const entries = service.getHistory();
+        try std.testing.expectEqual(@as(usize, 2), entries.len);
+        try std.testing.expectEqualStrings("/first/b.zig", entries[0]);
+        try std.testing.expectEqualStrings("/first/a.zig", entries[1]);
+    }
+}

@@ -4,6 +4,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const editor_common = @import("../../../common/editor.zig");
+const storage_mod = @import("../../../../platform/storage/common/storage.zig");
+const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
 const GoFilter = @import("../common/history.zig").GoFilter;
 const GoScope = @import("../common/history.zig").GoScope;
@@ -122,9 +124,17 @@ const Selection = @import("../../../../editor/common/core/selection.zig").Select
 const text_files = @import("../../textfile/common/textFileService.zig");
 
 pub const HistoryService = struct {
+    /// Upstream `HISTORY_STORAGE_KEY`: the recently opened editors, stored in
+    /// workspace-scoped storage.
+    pub const history_storage_key = "history.entries";
+    /// Upstream `MAX_HISTORY_ITEMS`.
+    pub const max_history_items: usize = 200;
+
     allocator: Allocator,
     paths: std.array_list.Managed([]u8),
-    max: usize = 50,
+    max: usize = max_history_items,
+    storage: ?storage_mod.IStorageService = null,
+    history_loaded: bool = false,
     /// All navigation entries are owned by this pool and shared by the
     /// default, group and editor scoped stacks.
     entries: std.array_list.Managed(*EditorNavigationStackEntry),
@@ -377,6 +387,9 @@ pub const HistoryService = struct {
 
     pub fn deinit(self: *HistoryService) void {
         self.disposeEditorListeners();
+        // The storage service owns the save-state emitter and the workbench
+        // disposes it before this service, so the listener dies with it.
+        self.storage = null;
         for (self.paths.items) |path| self.allocator.free(path);
         self.paths.deinit();
         self.default_stacks.deinit();
@@ -400,8 +413,86 @@ pub const HistoryService = struct {
         self.entries.deinit();
     }
 
+    /// Upstream `HistoryService` receives `IStorageService` through the
+    /// constructor; the terminal workbench resolves the concrete service after
+    /// it is registered, so it is attached here instead.
+    pub fn setStorageService(self: *HistoryService, storage: storage_mod.IStorageService) void {
+        self.storage = storage;
+        _ = storage.on_will_save_state.listen(self, onWillSaveState) catch {};
+    }
+
+    fn onWillSaveState(_: storage_mod.IWillSaveStateEvent, self: *HistoryService) anyerror!void {
+        self.saveState();
+    }
+
+    /// Upstream `ensureHistoryLoaded`: on first use the stored recently-opened
+    /// editors are loaded, then currently opened editors are appended.
+    fn ensureHistoryLoaded(self: *HistoryService) void {
+        if (self.history_loaded) return;
+        self.history_loaded = true;
+        self.loadHistoryFromStorage() catch {};
+        self.seedOpenedEditors();
+    }
+
+    fn loadHistoryFromStorage(self: *HistoryService) !void {
+        const storage = self.storage orelse return;
+        const raw = storage.get(history_storage_key, .workspace, null) orelse return;
+        const Entry = struct {
+            editor: ?struct {
+                resource: ?[]const u8 = null,
+            } = null,
+        };
+        const parsed = std.json.parseFromSlice([]const Entry, self.allocator, raw, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return;
+        defer parsed.deinit();
+        for (parsed.value) |entry| {
+            const editor = entry.editor orelse continue;
+            const resource = editor.resource orelse continue;
+            if (resource.len == 0) continue;
+            try self.appendHistory(resource);
+        }
+    }
+
+    fn seedOpenedEditors(self: *HistoryService) void {
+        const host = self.editor_host orelse return;
+        for (host.part.group_views.items) |pane| {
+            for (pane.tabs.items) |tab| {
+                if (tab.terminal_input != null) continue;
+                self.appendHistory(tab.editor.path) catch continue;
+            }
+        }
+    }
+
+    fn appendHistory(self: *HistoryService, path: []const u8) !void {
+        for (self.paths.items) |existing| {
+            if (std.mem.eql(u8, existing, path)) return;
+        }
+        if (self.paths.items.len >= self.max) return;
+        const copy = try self.allocator.dupe(u8, path);
+        errdefer self.allocator.free(copy);
+        try self.paths.append(copy);
+    }
+
+    fn saveState(self: *HistoryService) void {
+        if (!self.history_loaded) return; // nothing to save because history was not used
+        const storage = self.storage orelse return;
+        const Entry = struct {
+            editor: struct {
+                resource: []const u8,
+            },
+        };
+        var entries = std.array_list.Managed(Entry).init(self.allocator);
+        defer entries.deinit();
+        for (self.paths.items) |path| {
+            entries.append(.{ .editor = .{ .resource = path } }) catch return;
+        }
+        const json = std.json.Stringify.valueAlloc(self.allocator, entries.items, .{}) catch return;
+        defer self.allocator.free(json);
+        storage.store(history_storage_key, .{ .string = json }, .workspace, .machine) catch {};
+    }
+
     /// Moves `path` to the front, deduplicating by exact path.
     pub fn add(self: *HistoryService, path: []const u8) !void {
+        self.ensureHistoryLoaded();
         for (self.paths.items, 0..) |existing, index| {
             if (std.mem.eql(u8, existing, path)) {
                 const owned = self.paths.orderedRemove(index);
@@ -444,7 +535,8 @@ pub const HistoryService = struct {
         }
     }
 
-    pub fn getHistory(self: *const HistoryService) []const []u8 {
+    pub fn getHistory(self: *HistoryService) []const []u8 {
+        self.ensureHistoryLoaded();
         return self.paths.items;
     }
 

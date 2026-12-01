@@ -72,8 +72,8 @@ the focused-marker range highlighting rule.
 The portable Workbench now owns its shutdown emitters, subscribes to the
 host focus and dialog visibility events, and creates notifications before
 attaching the workbench container. Git and notifications subscribe to the
-same host focus event; storage flush saves layout, history and session on
-focus loss. Search toolbar state updates on query and tree/result events,
+same host focus event; storage flush saves profile/workspace state (including
+`HistoryService`'s `history.entries`) on focus loss and shutdown. Search toolbar state updates on query and tree/result events,
 not on frame painting. During extraction, the portable Workbench grew by 12
 lines to restore missing upstream composition behavior and the native window
 shrank by 14 lines.

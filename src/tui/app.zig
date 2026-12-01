@@ -728,18 +728,6 @@ pub fn main(init: std.process.Init) !u8 {
     try workbench.setKeybindingsPaths(profile.keybindings_paths);
     if (profile.user_data_dir) |dir| workbench.setTerminalProfileStorage(dir) catch {};
 
-    const HistoryStorage = @import("historyStorage.zig").HistoryStorage;
-    var history_storage: HistoryStorage = undefined;
-    const history_path = if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "history.json" }) else null;
-    defer if (history_path) |path| allocator.free(path);
-    if (profile.user_data_dir) |dir| workbench.setTerminalProfileStorage(dir) catch {};
-    if (history_path) |path| {
-        history_storage = .{ .history = &workbench.history, .allocator = allocator, .io = io, .path = path };
-        try history_storage.load();
-        _ = try workbench.core.on_will_shutdown.listen(&history_storage, HistoryStorage.save);
-        _ = try workbench.storage_api.on_will_save_state.listen(&history_storage, HistoryStorage.onWillSaveState);
-    }
-
     try workbench.initSidebarFromWorkspace();
     const diff_request: ?struct { original: []const u8, modified: []const u8 } =
         if (files.items.len == 2 and folders.items.len == 0) .{ .original = files.items[0], .modified = files.items[1] } else null;
