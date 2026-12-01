@@ -388,3 +388,14 @@ Remaining phase 6 cleanup and documented exceptions:
   list still cell-painted, so it was converted in phase 4 and now keeps a
   retained widget surface. Only its progress-underline fallback and native
   cell-border pen remain cell attributes.
+- DOM focus-driven context keys (`editorFocus`, `listFocus`, `inputFocus`,
+  viewlet keys) were not moved off the workbench focus model in this pass.
+  Converted widgets declare focus/hover/pointer state and the overlay stack has
+  a focus scope, but the VSCodeVim list bindings and `/` search still consume
+  the existing owner focus state. A follow-up should route focus/blur through
+  the DOM documents and derive the context keys from them.
+- The performance budget in section 5.6 was not measured against the removed
+  cell implementations; the existing `benchmark:` diagnostics (workbench
+  scroll, Explorer sidebar scroll, diff scroll) cover the DOM paths and stay
+  available behind the `bench` build option. The Linux/macOS/Windows CI matrix
+  must be run for the final commit before release.
