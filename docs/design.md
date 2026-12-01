@@ -1183,7 +1183,9 @@ in [terminal-ui.md](terminal-ui.md).
   `PRAGMA user_version = 1`, write-behind flush and a `state.vscdb.backup`
   fallback). The workspace id hashes the ordered folder resources, or the
   `--session` path for an empty window, matching the layout and view storage.
-  PROFILE and APPLICATION scopes keep the terminal's atomic JSON state files.
+  PROFILE (`User/globalStorage/state.vscdb`) and APPLICATION
+  (`User/globalStorage/application.state.vscdb`) scopes use SQLite as well;
+  their former JSON state files are imported once and renamed `.migrated`.
   Storage flushes on window focus loss and during shutdown
   (`WillSaveStateReason.SHUTDOWN`), when services such as `HistoryService`
   persist their state.

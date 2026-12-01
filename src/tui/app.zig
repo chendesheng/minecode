@@ -629,9 +629,9 @@ pub fn main(init: std.process.Init) !u8 {
         try registry.?.registerEditorSerializerFactory(multi_diff.ID, factory_registry.SerializerFactory.bound(multi_diff.MultiDiffEditorSerializer, &multi_diff_serializer));
     }
 
-    const profile_storage_path = if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "storage.state.json" }) else null;
+    const profile_storage_path = if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "state.vscdb" }) else null;
     defer if (profile_storage_path) |path| allocator.free(path);
-    const application_storage_path = if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "application.state.json" }) else null;
+    const application_storage_path = if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "application.state.vscdb" }) else null;
     defer if (application_storage_path) |path| allocator.free(path);
     const workspace_storage_path = if (profile.user_data_dir) |dir| try workspaceStoragePath(allocator, io, dir, folders.items, args.session) else null;
     defer if (workspace_storage_path) |path| allocator.free(path);

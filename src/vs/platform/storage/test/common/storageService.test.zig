@@ -355,3 +355,37 @@ test "Storage persists profile values and targets across instances" {
         try std.testing.expectEqual(false, storage.getBoolean("other", .profile, null).?);
     }
 }
+
+test "Storage imports legacy JSON state into SQLite once" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = buffer[0..(try tmp.dir.realPath(io, &buffer))];
+    const db_path = try std.fs.path.join(a, &.{ root, "state.vscdb" });
+    defer a.free(db_path);
+    const legacy_path = try std.fs.path.join(a, &.{ root, "storage.state.json" });
+    defer a.free(legacy_path);
+    try std.Io.Dir.cwd().writeFile(io, .{
+        .sub_path = legacy_path,
+        .data = "[{\"key\":\"foo\",\"value\":\"bar\",\"target\":1},{\"key\":\"baz\",\"value\":\"qux\",\"target\":0}]",
+    });
+
+    const storage = try StorageService.init(a);
+    defer storage.deinit();
+    try storage.attachProfileStorage(io, db_path);
+    try std.testing.expectEqualStrings("bar", storage.get("foo", .profile, null).?);
+    try std.testing.expectEqualStrings("qux", storage.get("baz", .profile, null).?);
+
+    const machine = try storage.keys(a, .profile, .machine);
+    defer a.free(machine);
+    try std.testing.expectEqual(@as(usize, 1), machine.len);
+    try std.testing.expectEqualStrings("foo", machine[0]);
+    const user = try storage.keys(a, .profile, .user);
+    defer a.free(user);
+    try std.testing.expectEqual(@as(usize, 1), user.len);
+
+    // The legacy file is renamed after the one-time import.
+    try std.testing.expect(std.Io.Dir.cwd().access(io, legacy_path, .{}) == error.FileNotFound);
+}

@@ -1,9 +1,11 @@
 // Port of `src/vs/platform/storage/common/storage.ts`.
 //
 // Terminal adaptations: each scope keeps a `base/parts/storage` `Storage`
-// cache over an `IStorageDatabase`; WORKSPACE uses SQLite (`state.vscdb`),
-// PROFILE/APPLICATION keep the terminal JSON state files, and
-// APPLICATION_SHARED is in-memory (the terminal has no shared-storage DB).
+// cache over an `IStorageDatabase`. WORKSPACE uses its per-folder
+// `state.vscdb`; PROFILE and APPLICATION use `state.vscdb` and
+// `application.state.vscdb` in the profile's global storage and import the
+// terminal's former JSON files once. APPLICATION_SHARED is in-memory (the
+// terminal has no shared-storage DB).
 // Profile/workspace switching, cross-window propagation and the periodic
 // flush-when-idle scheduler are not ported: the terminal flushes on window
 // focus loss and during shutdown.
@@ -12,7 +14,6 @@ const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
 const base_storage = @import("../../../base/parts/storage/common/storage.zig");
 const sqlite_storage = @import("../../../base/parts/storage/node/storage.zig");
-const json_storage = @import("./jsonStorageDatabase.zig");
 
 /// The native profile uses the ordered folder resources to identify a workspace.
 pub fn workspaceFolderStatePath(allocator: Allocator, root: []const u8, folders: []const @import("../../workspace/common/workspace.zig").WorkspaceFolder, filename: []const u8) ![]u8 {
@@ -169,7 +170,6 @@ pub const StorageService = struct {
         const Database = union(enum) {
             in_memory: *base_storage.InMemoryStorageDatabase,
             sqlite: *sqlite_storage.SQLiteStorageDatabase,
-            json: *json_storage.JsonStorageDatabase,
         };
 
         fn deinit(self: *ScopeStorage, allocator: Allocator) void {
@@ -182,10 +182,6 @@ pub const StorageService = struct {
                     allocator.destroy(database);
                 },
                 .sqlite => |database| {
-                    database.deinit();
-                    allocator.destroy(database);
-                },
-                .json => |database| {
                     database.deinit();
                     allocator.destroy(database);
                 },
@@ -290,7 +286,6 @@ pub const StorageService = struct {
         return switch (database) {
             .in_memory => |value| value.interface(),
             .sqlite => |value| value.interface(),
-            .json => |value| value.interface(),
         };
     }
 
@@ -337,17 +332,24 @@ pub const StorageService = struct {
         }
     }
 
+    fn openScopeDatabase(self: *Self, io: std.Io, path: []const u8) !*sqlite_storage.SQLiteStorageDatabase {
+        if (std.fs.path.dirname(path)) |directory| try std.Io.Dir.cwd().createDirPath(io, directory);
+        const database = try self.allocator.create(sqlite_storage.SQLiteStorageDatabase);
+        errdefer self.allocator.destroy(database);
+        database.* = try sqlite_storage.SQLiteStorageDatabase.open(self.allocator, io, path, .{});
+        return database;
+    }
+
     /// Install machine-local persistence before contributions start.
     pub fn attachProfileStorage(self: *Self, io: std.Io, path: []const u8) !void {
         const index = scopeIndex(.profile);
         if (self.attached[index]) return error.ProfileStorageAlreadyAttached;
-        const database = try self.allocator.create(json_storage.JsonStorageDatabase);
-        errdefer self.allocator.destroy(database);
-        database.* = try json_storage.JsonStorageDatabase.open(self.allocator, io, path);
+        const database = try self.openScopeDatabase(io, path);
         errdefer database.deinit();
-        try self.replaceScope(.profile, .{ .json = database });
+        try self.replaceScope(.profile, .{ .sqlite = database });
         self.attached[index] = true;
-        try self.migrateLegacyTargets(.profile, database);
+        // One-time import of the terminal's former JSON state file.
+        self.importLegacyStorageJson(io, .profile, path, "storage.state.json") catch {};
     }
 
     /// APPLICATION values have independent machine-local storage, shared by
@@ -355,13 +357,11 @@ pub const StorageService = struct {
     pub fn attachApplicationStorage(self: *Self, io: std.Io, path: []const u8) !void {
         const index = scopeIndex(.application);
         if (self.attached[index]) return error.ApplicationStorageAlreadyAttached;
-        const database = try self.allocator.create(json_storage.JsonStorageDatabase);
-        errdefer self.allocator.destroy(database);
-        database.* = try json_storage.JsonStorageDatabase.open(self.allocator, io, path);
+        const database = try self.openScopeDatabase(io, path);
         errdefer database.deinit();
-        try self.replaceScope(.application, .{ .json = database });
+        try self.replaceScope(.application, .{ .sqlite = database });
         self.attached[index] = true;
-        try self.migrateLegacyTargets(.application, database);
+        self.importLegacyStorageJson(io, .application, path, "application.state.json") catch {};
     }
 
     /// Workspace values are persisted in the per-workspace SQLite database
@@ -381,29 +381,45 @@ pub const StorageService = struct {
         self.attached[index] = true;
     }
 
-    fn migrateLegacyTargets(self: *Self, scope: StorageScope, database: *json_storage.JsonStorageDatabase) !void {
-        var legacy = database.takeLegacyTargets();
-        defer {
-            var iterator = legacy.iterator();
-            while (iterator.next()) |entry| self.allocator.free(entry.key_ptr.*);
-            legacy.deinit();
-        }
-        if (legacy.count() == 0) return;
-        if (self.storageFor(scope).get(target_key) != null) return;
+    /// Terminal adaptation for upstream `MigratingStorage`: the former JSON
+    /// state files are imported once into the scope's SQLite database. The
+    /// legacy file is renamed afterwards so deleted keys cannot resurrect.
+    fn importLegacyStorageJson(self: *Self, io: std.Io, scope: StorageScope, sqlite_path: []const u8, legacy_name: []const u8) !void {
+        const directory = std.fs.path.dirname(sqlite_path) orelse return;
+        const legacy_path = try std.fs.path.join(self.allocator, &.{ directory, legacy_name });
+        defer self.allocator.free(legacy_path);
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, legacy_path, self.allocator, .limited(64 * 1024 * 1024)) catch return;
+        defer self.allocator.free(bytes);
 
-        var out: std.Io.Writer.Allocating = .init(self.allocator);
-        defer out.deinit();
-        try out.writer.writeByte('{');
-        var first = true;
-        var iterator = legacy.iterator();
-        while (iterator.next()) |entry| {
-            if (!first) try out.writer.writeByte(',');
-            first = false;
-            try std.json.Stringify.value(entry.key_ptr.*, .{}, &out.writer);
-            try out.writer.print(":{d}", .{entry.value_ptr.*});
+        const Entry = struct { key: []const u8, value: []const u8, target: ?u32 = null };
+        const parsed = std.json.parseFromSlice([]Entry, self.allocator, bytes, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return;
+        defer parsed.deinit();
+
+        var targets: std.Io.Writer.Allocating = .init(self.allocator);
+        defer targets.deinit();
+        var has_targets = false;
+        for (parsed.value) |entry| {
+            try self.storageFor(scope).set(entry.key, .{ .string = entry.value }, false);
+            if (entry.target) |target| {
+                try targets.writer.writeByte(if (has_targets) ',' else '{');
+                has_targets = true;
+                try std.json.Stringify.value(entry.key, .{}, &targets.writer);
+                try targets.writer.print(":{d}", .{target});
+            }
         }
-        try out.writer.writeByte('}');
-        try self.storageFor(scope).set(target_key, .{ .string = out.written() }, false);
+        if (has_targets) {
+            try targets.writer.writeByte('}');
+            if (self.storageFor(scope).get(target_key) == null) {
+                try self.storageFor(scope).set(target_key, .{ .string = targets.written() }, false);
+            }
+            // The cached target map was loaded before the import; reload it now
+            // that the TARGET_KEY row exists.
+            self.invalidateTargets(scope);
+        }
+
+        const migrated_path = try std.fmt.allocPrint(self.allocator, "{s}.migrated", .{legacy_path});
+        defer self.allocator.free(migrated_path);
+        std.Io.Dir.cwd().rename(legacy_path, std.Io.Dir.cwd(), migrated_path, io) catch {};
     }
 
     /// Upstream `initialize`: the terminal attaches its concrete databases

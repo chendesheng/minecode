@@ -958,7 +958,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const storage_tests = b.addTest(.{
         .name = "storage_tests",
         .root_module = tests.root_module,
-        .filters = &.{ "Storage Library:", "storage get/store", "storage emits", "storage keys", "application storage is independent", "Get Data", "Keys (", "Remove Data", "Exceptions (", "Persistence (" },
+        .filters = &.{ "Storage Library:", "storage get/store", "storage emits", "storage keys", "application storage is independent", "Get Data", "Keys (", "Remove Data", "Exceptions (", "Persistence (", "imports legacy" },
     });
     const run_storage_tests = b.addRunArtifact(storage_tests);
     const storage_test_step = b.step("test-storage", "Run the base storage library tests");
