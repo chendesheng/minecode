@@ -1,0 +1,37 @@
+{
+  "case": "helix_buffer_close",
+  "engine": "helix",
+  "height": 24,
+  "keys": [
+    ":",
+    "b",
+    "c",
+    "<Enter>"
+  ],
+  "kind": "workbench",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 1,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "name": "a.txt",
+        "text": "alpha"
+      },
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "name": "b.txt",
+        "text": "beta"
+      }
+    ]
+  },
+  "width": 80
+}

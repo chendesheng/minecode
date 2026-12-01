@@ -33,7 +33,7 @@ diff --git a/helix-term/tests/test/record.rs b/helix-term/tests/test/record.rs
 new file mode 100644
 --- /dev/null
 +++ b/helix-term/tests/test/record.rs
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,447 @@
 +// CI-only cassette recorder for the minecode Helix oracle.
 +//
 +// This file is added by scripts/oracle/helix/record.patch and is never part of
@@ -207,7 +207,7 @@ new file mode 100644
 +    Ok(())
 +}
 +
-+fn window_state_of(app: &Application, case: &Value) -> Value {
++fn window_state_of(app: &Application) -> Value {
 +    let (view, doc) = current_ref!(app.editor);
 +    let text = doc.text();
 +    let selection = doc.selection(view.id);
@@ -274,18 +274,24 @@ new file mode 100644
 +            .collect();
 +        (split, groups)
 +    } else {
-+        let seed_names: Vec<String> = case["seed"]["buffers"]
-+            .as_array()
-+            .context("window cassette is missing seed.buffers")
-+            .unwrap()
-+            .iter()
-+            .filter_map(|buffer| buffer["name"].as_str().map(str::to_owned))
++        // Tabs follow the documents that are still open, not the seed list:
++        // closing a buffer must drop its tab from the recorded layout.
++        let mut open_names: Vec<String> = app
++            .editor
++            .documents()
++            .filter_map(|document| {
++                document
++                    .path()
++                    .and_then(|path| path.file_name())
++                    .map(|name| name.to_string_lossy().into_owned())
++            })
 +            .collect();
-+        let active_tab = seed_names
++        open_names.sort();
++        let active_tab = open_names
 +            .iter()
 +            .position(|name| name == &active_file)
 +            .unwrap_or(0);
-+        let groups = vec![json!({ "tabs": seed_names, "active_tab": active_tab })];
++        let groups = vec![json!({ "tabs": open_names, "active_tab": active_tab })];
 +        ("none", groups)
 +    };
 +
@@ -304,7 +310,7 @@ new file mode 100644
 +    let mut recorded = case.clone();
 +    recorded["reference_version"] = json!("helix 25.07.1");
 +    recorded["height"] = case["height"].clone();
-+    recorded["states"] = json!([window_state_of(app, case)]);
++    recorded["states"] = json!([window_state_of(app)]);
 +    let bytes = serde_json::to_string_pretty(&recorded).expect("serialize window cassette");
 +    fs::write(out_path, bytes + "\n").expect("write window cassette");
 +}

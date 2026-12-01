@@ -145,6 +145,11 @@ const EditOutcome = enum { cursor_start, cursor_end, inserted_range };
 pub const HelixEngine = struct {
     allocator: Allocator,
     editor: ITextEditor,
+    /// The key's command closed the active editor. Upstream Helix owns an
+    /// editor that outlives the command; here the terminal host owns the tab
+    /// and frees its editor synchronously, so the post-key reconciliation must
+    /// not touch it. Reset before the next key.
+    editor_closed: bool = false,
     window: IWindowService,
     commands: ICommandService,
     history: ?extension_api.IHistoryService = null,
@@ -378,7 +383,16 @@ pub const HelixEngine = struct {
                 try self.recordMacroKey(event);
             }
         }
+        errdefer self.editor_closed = false;
         const consumed = try self.dispatchKey(event);
+        if (self.editor_closed) {
+            // `:q`, `:q!`, `:wq`, `:x`, `:bd` and the window close commands
+            // can destroy the editor while the key is being handled. The tab
+            // owns the editor, so the reconciliation below would dereference
+            // freed state; the editor has nothing left to reconcile anyway.
+            self.editor_closed = false;
+            return consumed;
+        }
         // Commands that finish with an editor cursor (deletions, undo,
         // indentation) leave the projection one step behind; reconcile before
         // the next key.
@@ -2725,10 +2739,14 @@ pub const HelixEngine = struct {
         self.replaying = true;
         defer self.replaying = false;
         var remaining = @max(count, 1);
-        while (remaining > 0) : (remaining -= 1) {
+        replay: while (remaining > 0) : (remaining -= 1) {
             for (list.items) |recorded| {
                 var event = KeyInputEvent{ .key = recorded.key, .mods = recorded.mods };
                 _ = try self.dispatchKey(&event);
+                // A recorded close command destroys the editor mid-macro; the
+                // outer handleKey owns the post-key reconciliation, so no
+                // later recorded key may run against the freed editor.
+                if (self.editor_closed) break :replay;
             }
         }
         self.last_macro = index;
@@ -3248,18 +3266,34 @@ pub const HelixEngine = struct {
         }
     }
 
+    /// Closes the active editor and records that this engine's editor is gone.
+    /// The workbench runs the close synchronously and frees the tab's editor
+    /// before returning, so `editor` must not be used again for this key.
+    fn closeActiveEditor(self: *HelixEngine) !void {
+        if (try self.commands.execute("workbench.action.closeActiveEditor")) {
+            self.editor_closed = true;
+        }
+    }
+
+    /// The `:q!` force-close path. It has no command result, so the editor is
+    /// marked closed once the synchronous close returns.
+    fn forceCloseActiveEditor(self: *HelixEngine) !void {
+        try self.window.forceCloseActive();
+        self.editor_closed = true;
+    }
+
     fn executeCommandLine(self: *HelixEngine) !void {
         const command = std.mem.trim(u8, self.command_buffer.items, " \t");
         if (command.len == 0) return;
         if (std.mem.eql(u8, command, "w")) {
             _ = try self.commands.execute("workbench.action.files.save");
         } else if (std.mem.eql(u8, command, "q")) {
-            _ = try self.commands.execute("workbench.action.closeActiveEditor");
+            try self.closeActiveEditor();
         } else if (std.mem.eql(u8, command, "q!")) {
-            try self.window.forceCloseActive();
+            try self.forceCloseActiveEditor();
         } else if (std.mem.eql(u8, command, "wq") or std.mem.eql(u8, command, "x")) {
             _ = try self.commands.execute("workbench.action.files.save");
-            _ = try self.commands.execute("workbench.action.closeActiveEditor");
+            try self.closeActiveEditor();
         } else if (std.mem.eql(u8, command, "reload")) {
             _ = try self.commands.execute("workbench.action.files.revert");
         } else if (std.mem.eql(u8, command, "format")) {
@@ -3268,8 +3302,8 @@ pub const HelixEngine = struct {
             try self.window.switchTab(1);
         } else if (std.mem.eql(u8, command, "bp")) {
             try self.window.switchTab(-1);
-        } else if (std.mem.eql(u8, command, "bd")) {
-            _ = try self.commands.execute("workbench.action.closeActiveEditor");
+        } else if (std.mem.eql(u8, command, "bd") or std.mem.eql(u8, command, "bc") or std.mem.eql(u8, command, "bclose")) {
+            try self.closeActiveEditor();
         } else if (std.mem.eql(u8, command, "sp")) {
             _ = try self.commands.execute("workbench.action.splitEditorDown");
         } else if (std.mem.eql(u8, command, "vsp")) {
@@ -3750,7 +3784,7 @@ pub const HelixEngine = struct {
                     'l' => _ = try self.commands.execute("workbench.action.navigateRight"),
                     'j' => _ = try self.commands.execute("workbench.action.navigateDown"),
                     'k' => _ = try self.commands.execute("workbench.action.navigateUp"),
-                    'q', 'c' => _ = try self.commands.execute("workbench.action.closeActiveEditor"),
+                    'q', 'c' => try self.closeActiveEditor(),
                     'o' => _ = try self.commands.execute("workbench.action.closeOtherEditors"),
                     '=' => _ = try self.commands.execute("workbench.action.evenEditorWidths"),
                     else => {},

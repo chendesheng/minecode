@@ -1,0 +1,30 @@
+{
+  "case": "helix_quit_split",
+  "engine": "helix",
+  "height": 24,
+  "keys": [
+    "<C-w>",
+    "v",
+    ":",
+    "q",
+    "<Enter>"
+  ],
+  "kind": "workbench",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "name": "a.txt",
+        "text": "alpha"
+      }
+    ]
+  },
+  "width": 80
+}
