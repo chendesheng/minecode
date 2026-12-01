@@ -742,7 +742,11 @@ the Explorer's Nerd Font file glyph and color (one cell plus a gap), preview
 tabs are italic, the active tab uses the active background and bold text, and
 every tab reserves action space. The active-tab top border and the drag drop
 boundary use the cell-border protocol when the surface supports it and a
-`0x258F` glyph otherwise; the tab drag image itself is still a cell grid. The active or hovered tab paints `×`; a modified tab paints `●` in the
+`0x258F` glyph otherwise. The tab drag ghost and the drop-zone preview are
+retained overlay DOM nodes (`EditorDropTarget.renderDom`): the ghost keeps the
+tab icon/label/close or dirty dot and the drop fill/outline tracks the animated
+drop overlay. The generic `ui.drag_drop` image remains cell-based for
+non-editor consumers. The active or hovered tab paints `×`; a modified tab paints `●` in the
 same cell (hovering it paints `×`). Clicking that cell or middle-clicking the
 tab closes it; a dirty
 tab first opens the modal save confirmation and `Ctrl-W` takes the same close

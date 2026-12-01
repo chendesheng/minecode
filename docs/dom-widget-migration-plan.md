@@ -349,9 +349,9 @@ Implemented:
   host (`ui/src/widgets/list_view_dom.zig`, used by `ListView`), and the
   space-preserving golden-frame harness (`src/tui/test/goldenFrame.zig`) are in
   place. Frame paint order is documented and tested.
-- **Phase 1.** Context menu, dialog and the breadcrumb picker render as overlay
-  DOM nodes. The dialog backdrop uses the terminal-only `dim_backdrop` paint
-  declaration. Drag/drop ghosts remain cell content (see remaining below).
+- **Phase 1.** Context menu, dialog, the breadcrumb picker, the editor tab drag
+  ghost and the editor drop-zone preview render as overlay DOM nodes. The
+  dialog backdrop uses the terminal-only `dim_backdrop` paint declaration.
 - **Phase 2.** Activity bar, editor tab strip, breadcrumbs, breadcrumb picker,
   terminal/panel tabs, notifications and the status-bar tooltip are DOM. The
   editor tab strip keeps a retained root under the group title node; the
@@ -371,15 +371,18 @@ Implemented:
 
 Remaining phase 6 cleanup and documented exceptions:
 
-- The tab drag image is still a `ui.CellGrid`; drop targets paint their cell
-  rectangles. Only the insertion-boundary indicator is DOM.
+- The editor tab drag ghost and its drop-zone preview are DOM. The generic
+  `ui.drag_drop` session still stores a cell image for non-editor consumers,
+  and the side-bar view-pane drop tint (`ViewPaneContainer.paintDropOverlay`)
+  remains a cell fill. The drop fill is opaque once faded in (no alpha) and the
+  high-contrast outline uses a solid protocol stroke; both are stated in
+  `editorDropTarget.zig`'s header.
 - The integrated terminal emulator/PTY grids, kitty images and the cell-border
   frame protocol remain cell content. The accessible view's embedded editor
   grid and editor line grids are blitted as cell content.
 - `src/tui/workbench.zig` still paints the `/` list-search input and the
   empty-view placeholder text as cells; these are TUI-specific host overlays.
-- Sashes, the panel/title frames and the tab drag image keep their cell
-  geometry. Scrolling and hit testing for all converted views remain in their
+- Sashes and the panel/title frames keep their cell geometry. Scrolling and hit testing for all converted views remain in their
   ported owners; the DOM is the surface only.
 - The quick pick was listed as "already DOM" in section 2; the audit found its
   list still cell-painted, so it was converted in phase 4 and now keeps a
