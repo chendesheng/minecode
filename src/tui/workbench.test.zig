@@ -15179,3 +15179,43 @@ test "Workbench: workbench.editor.navigationScope selects the history stack" {
     try wb.configuration.?.reload();
     try std.testing.expectEqual(GoScope.DEFAULT, wb.history.navigation_scope);
 }
+
+test "overlay surface paints popups above the UI surface and cell content" {
+    const allocator = std.testing.allocator;
+    const wb_window = try TestWindow.init(allocator, std.testing.io, &.{}, 40, 10);
+    defer wb_window.deinit();
+    const wb = wb_window.workbench;
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const before = try wb.frame.prev.rowText(allocator, 0);
+    defer allocator.free(before);
+    try std.testing.expect(std.mem.indexOf(u8, before, "OVERLAY") == null);
+
+    const doc = wb.overlayDocument();
+    const popup = try doc.createElement(.div);
+    popup.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 10 },
+        .height = .{ .cells = 1 },
+    });
+    _ = try popup.appendChild(try doc.createText("OVERLAY"));
+    try wb.overlayLayer().open(popup, false);
+
+    try renderFrame(wb, &out.writer);
+    const painted = try wb.frame.prev.rowText(allocator, 0);
+    defer allocator.free(painted);
+    try std.testing.expect(std.mem.indexOf(u8, painted, "OVERLAY") != null);
+
+    // Closing the last popup restores the pre-popup frame.
+    const closed = wb.overlayLayer().close().?;
+    try std.testing.expect(closed == popup);
+    doc.destroy(popup);
+    try renderFrame(wb, &out.writer);
+    const after = try wb.frame.prev.rowText(allocator, 0);
+    defer allocator.free(after);
+    try std.testing.expect(std.mem.indexOf(u8, after, "OVERLAY") == null);
+}

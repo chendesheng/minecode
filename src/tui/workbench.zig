@@ -253,6 +253,9 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
         };
     }
     try paintOverlaysAndStatus(workbench);
+    // Popups live on the dedicated overlay surface and paint after the UI
+    // surface and the cell-content rects (terminal, images, border frames).
+    try workbench.overlay_surface.paintInto(&workbench.frame.next);
     // Image uploads/placements must reach the terminal before the frame
     // body, in the same synchronized update, so a frame never shows
     // placeholder cells without their image data.

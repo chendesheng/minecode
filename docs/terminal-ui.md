@@ -1700,7 +1700,13 @@ Library constraints:
   editor's path/dirty/save state, and `Tab` keeps one persistent
   view/contribution set per file. The terminal grid gives each split leaf an
   absolute cell rectangle in the shared document. `Surface.paintInto` then
-  paints the editor tree into the workbench frame. Text and diff views hit-test
+  paints the editor tree into the workbench frame. The window also owns a
+  dedicated overlay `ui.Surface`, painted last in
+  `src/tui/workbench.zig:renderFrame` after the UI surface and the
+  terminal/image/border cell rects; popups are nodes in that document and are
+  stacked by `ui.OverlayStack`, which records the modal flag and the DOM focus
+  to restore when the last popup closes. This is the documented frame order
+  (background, UI surface, cell content, overlay surface, diff). Text and diff views hit-test
   against that same tree, and wheel listeners run through DOM propagation.
   Each tab keeps its scroll position and decorations while detached. The
   standalone preview uses its own document. Workbench title chrome, shell

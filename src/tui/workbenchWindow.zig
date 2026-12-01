@@ -349,6 +349,10 @@ pub const TerminalWorkbench = struct {
     part: *editor_part.EditorPart(GroupPane),
     frame: ui.Frame,
     editor_surface: *ui.Surface,
+    /// Dedicated document painted after the UI surface and cell content.
+    /// Popups live here so their nodes are above terminal/image/border cells.
+    overlay_surface: ui.Surface,
+    overlay: ui.OverlayStack,
 
     editor_drop_target: editor_drop_target.EditorDropTarget,
     sidebar: ?*Sidebar = null,
@@ -558,6 +562,21 @@ pub const TerminalWorkbench = struct {
         self.text_file_service = .init(allocator, &self.disk_files);
         errdefer self.text_file_service.deinit();
         self.editor_surface = surface;
+        self.overlay_surface = try ui.Surface.init(allocator, .{
+            .cols = surface.document().cols,
+            .rows = surface.document().rows,
+        });
+        errdefer self.overlay_surface.deinit();
+        const overlay_root = try self.overlay_surface.document().createElement(.div);
+        self.overlay = ui.OverlayStack.init(allocator, self.overlay_surface.document(), overlay_root);
+        overlay_root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+        });
+        self.overlay_surface.document().setRoot(overlay_root);
         self.cols = surface.document().cols;
         self.tab_service = null;
         self.global_service = null;
@@ -2081,6 +2100,8 @@ pub const TerminalWorkbench = struct {
         self.resource_file_service.deinit();
         self.window_events.deinitWindowEvents();
         if (self.layout.main_container) |main| main.document.destroy(main);
+        self.overlay.deinit();
+        self.overlay_surface.deinit();
         self.terminal_tabbed_view.deinit(self.allocator);
         if (self.terminal_service) |service| {
             service.deinit();
@@ -4979,6 +5000,7 @@ pub const TerminalWorkbench = struct {
 
         self.cols = new_cols;
         self.rows = new_rows;
+        try self.overlay_surface.resize(new_cols, new_rows);
 
         const replacement = try ui.Frame.init(self.allocator, new_cols, new_rows);
         var previous = self.frame;
@@ -4991,6 +5013,7 @@ pub const TerminalWorkbench = struct {
     /// Hosts call this after the terminal capability probe. Cell borders keep
     /// the split gutters from consuming a column/row; the fallback keeps them.
     pub fn setCellBorders(self: *TerminalWorkbench, enabled: bool) void {
+        self.overlay_surface.setCellBorders(enabled);
         if (self.outline_view) |view| view.setBorderRendering(enabled);
         if (self.part.cell_borders == enabled) return;
         self.part.setCellBorders(enabled);
@@ -5007,6 +5030,18 @@ pub const TerminalWorkbench = struct {
     /// without support ignore the sequence and nothing in the frame changes.
     pub fn setPointerShapes(self: *TerminalWorkbench, enabled: bool) void {
         self.pointer_shapes = enabled;
+    }
+
+    /// The window-level overlay document. Popups are appended to this
+    /// document's root by `ui.OverlayStack` so they paint above the UI surface
+    /// and above terminal/image/border cells.
+    pub fn overlayDocument(self: *TerminalWorkbench) *ui.Document {
+        return self.overlay_surface.document();
+    }
+
+    /// The popup stack, modal flag and focus-restore target.
+    pub fn overlayLayer(self: *TerminalWorkbench) *ui.OverlayStack {
+        return &self.overlay;
     }
 
     /// The shape the next frame requests; the renderer diffs it against the
