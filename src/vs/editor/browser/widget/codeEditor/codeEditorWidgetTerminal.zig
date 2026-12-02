@@ -1016,6 +1016,11 @@ pub const Editor = struct {
         return if (available >= 3) 2 else 0;
     }
 
+    /// Creates an empty document at `path`. The editor package performs no
+    /// file I/O: file-backed callers resolve and decode the file in the
+    /// workbench first and use a `*FromLoadedText` or `createFromText`
+    /// constructor. This overload remains for generated and in-memory
+    /// documents whose initial contents are populated by their producer.
     pub fn create(allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize) !*Editor {
         return createInternal(allocator, io, path, width, height, null, null, .{}, null);
     }
