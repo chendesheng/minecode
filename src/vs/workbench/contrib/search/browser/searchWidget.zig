@@ -321,7 +321,7 @@ pub const SearchWidget = struct {
         const input_width = row_width -| (option_count * option_stride);
         try self.appendInput(doc, row, .search, input_width);
         for (options[0..option_count], 0..) |option, index| {
-            try self.appendOption(doc, row, input_width + index * option_stride, 2, option.control, option.icon, option.checked);
+            try self.appendOption(doc, row, input_width + index * option_stride, 2, option.control, option.icon, option.checked, true);
         }
     }
 
@@ -366,7 +366,7 @@ pub const SearchWidget = struct {
         const box = try appendElement(doc, row, .replace_input, self.inputStyle(.replace, 0, box_width));
         const option_width: usize = if (box_width >= 4) 2 else 0;
         try self.appendInput(doc, box, .replace, box_width - option_width);
-        if (option_width != 0) try self.appendOption(doc, box, box_width - option_width, option_width, .preserve_case, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.preserveCase, "AB")), self.preserve_case);
+        if (option_width != 0) try self.appendOption(doc, box, box_width - option_width, option_width, .preserve_case, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.preserveCase, "AB")), self.preserve_case, true);
         if (action_width == 0) return;
         const action = try appendElement(doc, row, .replace_action_bar, .{
             .top = cells(0),
@@ -389,7 +389,7 @@ pub const SearchWidget = struct {
             const row = try appendElement(doc, details, .file_types, self.inputStyle(field, y + 1, row_width));
             const option_width: usize = if (field == .excludes and row_width > css.icon_button_width) css.icon_button_width else 0;
             try self.appendInput(doc, row, field, row_width - option_width);
-            if (option_width != 0) try self.appendOption(doc, row, row_width - option_width, option_width, .use_excludes, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.gear, "⚙")), self.use_excludes);
+            if (option_width != 0) try self.appendOption(doc, row, row_width - option_width, option_width, .use_excludes, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.gear, "⚙")), self.use_excludes, false);
         }
     }
 
@@ -423,12 +423,17 @@ pub const SearchWidget = struct {
         self.nodes[@backingInt(field)] = node;
     }
 
-    fn appendOption(self: *SearchWidget, doc: *ui.Document, parent: *ui.Node, x: usize, width: usize, control: Control, icon: []const u8, checked: bool) !void {
+    fn appendOption(self: *SearchWidget, doc: *ui.Document, parent: *ui.Node, x: usize, width: usize, control: Control, icon: []const u8, checked: bool, shrink_to_artwork: bool) !void {
+        // A resolved codicon is one cell while the plain fallback is two. When
+        // the option is left-positioned, size the toggle to the artwork so the
+        // hover background covers the glyph instead of leaving it in a wider
+        // slot; right-aligned controls keep their slot.
+        const artwork_width = @max(ui.text.width(icon), 1);
         const button = try appendElement(doc, parent, null, .{
             .position = .absolute,
             .left = cells(x),
             .top = cells(0),
-            .width = cells(width),
+            .width = cells(if (shrink_to_artwork) @min(artwork_width, width) else width),
             .height = cells(1),
             .underline = control == .whole_word,
         });
