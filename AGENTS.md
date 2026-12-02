@@ -447,6 +447,19 @@ by hand instead of copying the styling decisions into the widget:
 - Delete only build caches. Never delete source files, `zig-pkg/`, docs, or
   anything under `vscode/`, and verify the resolved path before removing a
   directory.
+- Keep the Zig global cache out of the checkout root. Use the default location
+  (outside the repository) or the ignored `$PWD/.zig-cache/global`, as in
+  `docs/diff-view-audit.md`. Pointing `ZIG_GLOBAL_CACHE_DIR` at the repository
+  root creates the global-cache buckets `b/`, `h/`, `o/` and `z/` beside the
+  sources; a single build can write hundreds of megabytes there.
+- `b/`, `h/`, `o/` and `z/` at the root are Zig cache buckets, never source.
+  Delete them if a build creates them. The root `.gitignore` ignores them as a
+  safety net, not as permission to build with the cache there.
+- Commit only the files that belong to the change. Do not stage with
+  `git add -A`, `git add .` or `git commit -a`: a blanket add is how 3,216
+  build-cache files (about 188 MB) once entered an unrelated UI commit and had
+  to be purged from history. Add paths explicitly, review `git status`, and
+  check `git diff --cached --stat` before committing.
 
 ## Interfaces
 
@@ -591,5 +604,8 @@ Also verify:
 - [ ] Build caches were checked and cleaned as needed; the filesystem still has
       free space.
 - [ ] The working tree contains only intentional changes.
+- [ ] No build cache is staged or committed: `git diff --cached --name-only`
+      lists only intended files, and the repository root has no `b/`, `h/`,
+      `o/` or `z/` directory.
 - [ ] For a CI fix, the fix is committed, pushed, and the CI run for that
       commit has passed (or any remaining failure is reported explicitly).
