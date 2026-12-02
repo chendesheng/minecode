@@ -12,7 +12,7 @@ const ui = @import("ui");
 const Range = @import("../../../../../../editor/common/core/range.zig").Range;
 const EOL = @import("../../../../../../editor/common/core/misc/eolCounter.zig").EOL;
 const tm_main = @import("vscode_textmate").main;
-const textMateTokenizer = @import("../../../../../../editor/common/model/tokens/textMateTokenizer.zig");
+const textMateTokenizer = @import("../../textMateTokenizationFeature.zig");
 
 pub const Change = struct {
     range: Range,

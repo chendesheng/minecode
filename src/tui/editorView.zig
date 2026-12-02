@@ -3918,6 +3918,7 @@ test "View: disabling bracket colorization leaves token colors" {
 }
 
 test "View: strings are not bracket-colorized after eager tokenization" {
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(std.testing.io, "zig");
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     const editor = try Editor.createFromText(allocator, io, "\"{\"\n{\n}\nplain", "test.zig", 30, 6);

@@ -100,7 +100,6 @@ const CancellationToken = @import("../../../../base/common/cancellation.zig").Ca
 const CancellationTokenSource = @import("../../../../base/common/cancellation.zig").CancellationTokenSource;
 const extensions_registry = @import("../../../../workbench/services/extensions/common/extensionsRegistry.zig");
 const language_config_point = @import("../../../../workbench/services/language/common/languageConfigurationExtensionPoint.zig");
-const text_mate_tokenizer = @import("../../../common/model/tokens/textMateTokenizer.zig");
 const AttachedView = @import("../../../common/model/tokens/abstractSyntaxTokenBackend.zig").AttachedView;
 const json_language = @import("../../../../workbench/services/language/common/jsonLanguageClient.zig");
 const JsonContentChange = json_language.ContentChange;
@@ -293,6 +292,7 @@ pub const ChangeListener = struct {
 };
 
 const text_files = @import("../../../../workbench/services/textfile/common/textFileService.zig");
+const text_mate_tokenizer = @import("../../../../workbench/services/textMate/browser/textMateTokenizationFeature.zig");
 const LoadedText = text_files.ResolvedTextFile;
 
 /// The shared document behind one or more editor views.
@@ -5354,14 +5354,7 @@ pub const Editor = struct {
             const FormatOnType = @import("../../../contrib/format/browser/formatActions.zig").FormatOnType;
             if (self.getInstantiatedContribution(FormatOnType)) |contribution| try contribution.setEnabled(enabled);
         }
-        const value = terminal_editor_config.readInt(reader, "editor.maxTokenizationLineLength", language_id, resource) orelse @as(i64, @import("../../../../workbench/services/textMate/browser/tokenizationSupport/tokenizationSupportWithLineLimit.zig").default_limit);
-        const limit: usize = @intCast(@max(value, 0));
-        const changed = self.model.max_tokenization_line_length != limit;
-        if (changed) {
-            self.model.max_tokenization_line_length = limit;
-            self.model.tokenization().resetTokenization();
-        }
-        if (!terminal_editor_config.applyModelSettings(self.model, reader, language_id, resource)) return changed or formatting_changed;
+        if (!terminal_editor_config.applyModelSettings(self.model, reader, language_id, resource)) return formatting_changed;
         self.refreshCursorOptions();
         _ = try self.view_lines.setTabSize(self.model.getOptions().tabSize);
         try self.refreshLayout();
@@ -6389,6 +6382,9 @@ fn registerDeclarativeGrammar(io: Io, allocator: Allocator, root: []const u8, gr
     const data = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .unlimited) catch return;
     defer allocator.free(data);
     text_mate_tokenizer.registerGrammar(io, grammar.language, grammar.scope, data);
+    // The host owns tokenizer registration; installing the contributed
+    // grammar also installs its tokenizer in the editor registry.
+    text_mate_tokenizer.ensureTokenizer(io, grammar.language);
 }
 
 test "Editor: split copy shares the model and keeps view state independent" {

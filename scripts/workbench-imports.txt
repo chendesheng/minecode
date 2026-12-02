@@ -7,10 +7,6 @@ src/tui/workbenchWindow.zig -> src/vs/workbench/browser/workbench.zig
 src/vs/workbench/test/browser/workbenchTestServices.zig -> src/vs/workbench/browser/workbench.zig
 
 # editor -> workbench: tokenization (migration order 1).
-src/vs/editor/common/model/textModel.zig -> src/vs/workbench/services/textMate/browser/tokenizationSupport/tokenizationSupportWithLineLimit.zig
-src/vs/editor/common/model/tokens/textMateTokenizer.zig -> src/vs/workbench/services/textMate/common/TMScopeRegistry.zig
-src/vs/editor/common/model/tokens/tokenizerSyntaxTokenBackend.zig -> src/vs/workbench/services/textMate/browser/tokenizationSupport/tokenizationSupportWithLineLimit.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/textMate/browser/tokenizationSupport/tokenizationSupportWithLineLimit.zig
 
 # editor -> workbench: editor styling and theme loading (migration order 2).
 src/vs/editor/browser/editorCss.zig -> src/vs/workbench/browser/workbenchCss.zig
@@ -20,10 +16,12 @@ src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/workbench
 src/vs/editor/browser/widget/multiDiffEditor/diffEditorItemTemplate.zig -> src/vs/workbench/browser/themeColors.zig
 src/vs/editor/browser/widget/multiDiffEditor/multiDiffEditorWidgetImpl.zig -> src/vs/workbench/browser/themeColors.zig
 src/vs/editor/contrib/codeAction/browser/lightBulbWidget.zig -> src/vs/workbench/browser/themeColors.zig
+src/vs/editor/standalone/browser/standaloneThemeService.zig -> src/vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig
 src/vs/editor/standalone/browser/standaloneThemeService.zig -> src/vs/workbench/services/themes/browser/workbenchThemeService.zig
 src/vs/editor/standalone/browser/standaloneThemeService.zig -> src/vs/workbench/services/themes/common/colorThemeData.zig
 
 # editor -> workbench: editor and language integration (migration order 3).
+src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/browser/parts/editor/editorStatus.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/extensions/common/extensionsRegistry.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/keybinding/browser/keybindingService.zig

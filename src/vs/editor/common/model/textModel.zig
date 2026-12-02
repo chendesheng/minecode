@@ -171,7 +171,6 @@ pub const TextModel = struct {
 
     io: Io,
     window_io: ?Io = null,
-    max_tokenization_line_length: usize = @import("../../../workbench/services/textMate/browser/tokenizationSupport/tokenizationSupportWithLineLimit.zig").default_limit,
     id: []const u8,
     isForSimpleWidget: bool,
     _associatedResource: Uri,
@@ -453,7 +452,6 @@ pub const TextModel = struct {
         }
 
         languageService.requestRichLanguageFeatures(languageId);
-        @import("./tokens/textMateTokenizer.zig").ensureTokenizer(io, languageId);
         const attachedViews = AttachedViews.init(allocator);
 
         const model = try allocator.create(TextModel);
@@ -2391,9 +2389,6 @@ pub const TextModel = struct {
     }
 
     fn _setLanguage(self: *TextModel, languageId: []const u8) void {
-        // A contributed filename association can first resolve after the
-        // model opens. Install its tokenizer before resetting the token store.
-        @import("./tokens/textMateTokenizer.zig").ensureTokenizer(self.clockIo(), languageId);
         self._tokenizationTextModelPart.setLanguageId(languageId, "TextModel.setLanguage");
         self._bracketPairs.handleDidChangeLanguage();
         self._languageService.requestRichLanguageFeatures(languageId);

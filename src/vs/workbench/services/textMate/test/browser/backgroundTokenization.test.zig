@@ -6,7 +6,7 @@ const time_compat = @import("../../../../../base/common/timeCompat.zig");
 const TestModel = @import("../../../../../editor/test/common/port/testSupport.zig").TestModel;
 const Range = @import("../../../../../editor/common/core/range.zig").Range;
 const TokenizationRegistry = @import("../../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry;
-const textMateTokenizer = @import("../../../../../editor/common/model/tokens/textMateTokenizer.zig");
+const textMateTokenizer = @import("../../browser/textMateTokenizationFeature.zig");
 const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
 const Factory = @import("../../browser/backgroundTokenization/threadedBackgroundTokenizerFactory.zig").Factory;
 

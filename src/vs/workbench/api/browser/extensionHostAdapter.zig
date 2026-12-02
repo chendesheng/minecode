@@ -3446,7 +3446,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             if (!build_options.e2e) return error.SkipZigTest;
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const tokenizer = @import("../../../editor/common/model/tokens/textMateTokenizer.zig");
+            const tokenizer = @import("../../services/textMate/browser/textMateTokenizationFeature.zig");
             const registry = @import("../../services/textMate/common/TMScopeRegistry.zig");
             var tmp = std.testing.tmpDir(.{});
             defer tmp.cleanup();
@@ -3564,7 +3564,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer declarative_inventory.deinit(allocator);
             var catalog = try declarative_registry.scanDescriptions(allocator, io, declarative_inventory.all);
             defer catalog.deinit();
-            const tokenizer = @import("../../../editor/common/model/tokens/textMateTokenizer.zig");
+            const tokenizer = @import("../../services/textMate/browser/textMateTokenizationFeature.zig");
             tokenizer.setGrammarCatalog(catalog.grammars);
             defer tokenizer.setGrammarCatalog(&.{});
             try tmp.dir.writeFile(io, .{ .sub_path = "workspace/example.js", .data = "const  obj={a:1,b:'é'}\n" });
@@ -3693,7 +3693,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer declarative_inventory.deinit(allocator);
             var catalog = try declarative_registry.scanDescriptions(allocator, io, declarative_inventory.all);
             defer catalog.deinit();
-            const tokenizer = @import("../../../editor/common/model/tokens/textMateTokenizer.zig");
+            const tokenizer = @import("../../services/textMate/browser/textMateTokenizationFeature.zig");
             tokenizer.setGrammarCatalog(catalog.grammars);
             defer tokenizer.setGrammarCatalog(&.{});
             const window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 30, .{ .initial_user_settings_paths = &.{settings_path} }, null);

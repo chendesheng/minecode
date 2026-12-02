@@ -20,7 +20,7 @@ const TokenizationStateStore = @import("../../../../../editor/common/model/textM
 const linesLengthEditFromModelContentChange = @import("../../../../../editor/common/model/textModelStringEdit.zig").linesLengthEditFromModelContentChange;
 const String = @import("../../../../../base/common/strings.zig").String;
 const LengthEdit = @import("../../../../../editor/common/core/edits/lengthEdit.zig").LengthEdit;
-const textMateTokenizer = @import("../../../../../editor/common/model/tokens/textMateTokenizer.zig");
+const textMateTokenizer = @import("../textMateTokenizationFeature.zig");
 const tm_main = @import("vscode_textmate").main;
 const protocol = @import("./worker/workerProtocol.zig");
 const ui = @import("ui");
@@ -74,6 +74,7 @@ pub const Controller = struct {
     pending_changes: ArrayList(PendingChange),
     state_arena: std.heap.ArenaAllocator,
     initial_state: IState,
+    max_tokenization_line_length: *const usize,
     disposed: bool = false,
 
     pub fn init(
@@ -82,6 +83,7 @@ pub const Controller = struct {
         id: u64,
         model: *TextModel,
         store: IBackgroundTokenizationStore,
+        max_tokenization_line_length: *const usize,
     ) !*Controller {
         const self = try allocator.create(Controller);
         errdefer allocator.destroy(self);
@@ -98,6 +100,7 @@ pub const Controller = struct {
             .pending_changes = ArrayList(PendingChange).init(allocator),
             .state_arena = arena,
             .initial_state = initial,
+            .max_tokenization_line_length = max_tokenization_line_length,
         };
         errdefer self.states.deinit();
         errdefer self.pending_changes.deinit();
@@ -120,7 +123,7 @@ pub const Controller = struct {
             .eol = model.getEOL(),
             .language_id = language_id,
             .encoded_language_id = @intCast(try model.tokenization().tokens.super._languageIdCodec.encodeLanguageId(language_id)),
-            .max_tokenization_line_length = model.max_tokenization_line_length,
+            .max_tokenization_line_length = self.max_tokenization_line_length.*,
         } });
         return self;
     }
@@ -132,6 +135,12 @@ pub const Controller = struct {
         self.states.deinit();
         self.state_arena.deinit();
         self.allocator.destroy(self);
+    }
+
+    /// Port of the feature's observable listener: forward a configuration
+    /// change to the worker for this model's language.
+    pub fn setMaxTokenizationLineLength(self: *Controller, value: usize) void {
+        self.host.enqueue(self.host.context, .{ .accept_max_tokenization_line_length = .{ .controller_id = self.id, .value = value } });
     }
 
     pub fn backgroundTokenizer(self: *Controller) IBackgroundTokenizer {

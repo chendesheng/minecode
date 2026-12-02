@@ -1,6 +1,8 @@
-// Port of the editor side of `src/vs/editor/common/model/tokens/textMateTokenizer.ts`
-// and `textMateTokenizationSupport.ts`, backed by the standalone
-// `vscode_textmate` package.
+// Port of `src/vs/workbench/services/textMate/browser/textMateTokenizationFeatureImpl.ts`
+// together with `tokenizationSupport/textMateTokenizationSupport.ts`, backed
+// by the standalone `vscode_textmate` package. The feature owns grammar
+// registration, theming, the line-length policy and the background tokenizer;
+// the editor only looks tokenization supports up by language.
 //
 // Like upstream `TextMateTokenizationSupport.tokenizeEncoded`, a themed
 // registry tokenizes with `grammar.tokenizeLine2` and returns the encoded
@@ -29,14 +31,14 @@ const tm = @import("vscode_textmate");
 const tm_main = tm.main;
 const tm_raw = tm.rawGrammar;
 const tm_theme = tm.theme;
-const languages = @import("../../languages.zig");
+const languages = @import("../../../../editor/common/languages.zig");
 const IState = languages.IState;
 const ITokenizationSupport = languages.ITokenizationSupport;
 const EncodedTokenizationResult = languages.EncodedTokenizationResult;
-const TokenPacked = @import("../../tokens/lineTokens.zig").TokenPacked;
-const TokenMetadata = @import("../../encodedTokenAttributes.zig").TokenMetadata;
-const StandardTokenType = @import("../../encodedTokenAttributes.zig").StandardTokenType;
-const tokenization = @import("../../languages/supports/tokenization.zig");
+const TokenPacked = @import("../../../../editor/common/tokens/lineTokens.zig").TokenPacked;
+const TokenMetadata = @import("../../../../editor/common/encodedTokenAttributes.zig").TokenMetadata;
+const StandardTokenType = @import("../../../../editor/common/encodedTokenAttributes.zig").StandardTokenType;
+const tokenization = @import("../../../../editor/common/languages/supports/tokenization.zig");
 const toStandardTokenType = tokenization.toStandardTokenType;
 const vscode_syntax = @import("vscode-syntax");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
@@ -50,7 +52,9 @@ var initialized = false;
 var onig_lib: tm_main.OnigLib = undefined;
 var registry: ?*tm_main.Registry = null;
 var fence_grammar: ?*tm_raw.RawGrammar = null;
-const scopes = @import("../../../../workbench/services/textMate/common/TMScopeRegistry.zig");
+const scopes = @import("../common/TMScopeRegistry.zig");
+const line_limit = @import("./tokenizationSupport/tokenizationSupportWithLineLimit.zig");
+pub const default_limit = line_limit.default_limit;
 const LoaderContext = struct {
     allocator: Allocator,
     grammars: []const scopes.Grammar = &.{},
@@ -76,7 +80,7 @@ pub fn setGrammarCatalog(grammars: []const scopes.Grammar) void {
     // The editor's process-wide language registry also caches the
     // TextMateSupport wrappers. They borrow the grammar and must be
     // unregistered before the old registry releases its compiled objects.
-    @import("../../tokenizationRegistry.zig").TokenizationRegistry.instance.unregisterMatching(isTextMate);
+    @import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance.unregisterMatching(isTextMate);
     if (registry) |active| active.dispose();
     registry = null;
     initialized = false;
@@ -535,7 +539,7 @@ fn defaultMetadata() TokenMetadata {
 }
 
 pub fn isTextMate(support: ITokenizationSupport) bool {
-    return support.vtable == &TextMateSupport.vtable;
+    return support.vtable == &TextMateSupport.vtable or line_limit.isLimited(support);
 }
 
 pub fn create(allocator: Allocator, io: std.Io, languageId: []const u8) !?ITokenizationSupport {
@@ -681,15 +685,83 @@ pub fn hasGrammar(io: std.Io, languageId: []const u8) bool {
     return grammarScope(io, languageId) != null;
 }
 
+/// Per-language `editor.maxTokenizationLineLength`, owned by the workbench
+/// feature. Registered wrappers hold a stable pointer, so a configuration
+/// change does not have to replace the registered tokenization support.
+var line_limits: std.StringHashMapUnmanaged(*usize) = .empty;
+
+pub fn lineLimitForLanguage(languageId: []const u8) *const usize {
+    const gop = line_limits.getOrPut(registry_allocator, languageId) catch return &fallback_line_limit;
+    if (!gop.found_existing) {
+        gop.key_ptr.* = registry_allocator.dupe(u8, languageId) catch {
+            _ = line_limits.remove(languageId);
+            return &fallback_line_limit;
+        };
+        gop.value_ptr.* = registry_allocator.create(usize) catch {
+            registry_allocator.free(gop.key_ptr.*);
+            _ = line_limits.remove(languageId);
+            return &fallback_line_limit;
+        };
+        gop.value_ptr.*.* = default_limit;
+    }
+    return gop.value_ptr.*;
+}
+
+var fallback_line_limit: usize = default_limit;
+
+pub const LineLimitListener = struct {
+    context: *anyopaque,
+    changed: *const fn (context: *anyopaque, languageId: []const u8, limit: usize) void,
+};
+
+var line_limit_listeners: std.ArrayList(LineLimitListener) = .empty;
+
+pub fn addLineLimitListener(listener: LineLimitListener) !void {
+    try line_limit_listeners.append(registry_allocator, listener);
+}
+
+pub fn removeLineLimitListener(context: *anyopaque) void {
+    var index: usize = 0;
+    while (index < line_limit_listeners.items.len) {
+        if (line_limit_listeners.items[index].context == context) {
+            _ = line_limit_listeners.orderedRemove(index);
+        } else index += 1;
+    }
+}
+
+/// Applies the language-specific configuration value. Wrappers read the
+/// shared value directly; the background workers are notified separately.
+pub fn setLanguageLineLimit(languageId: []const u8, limit: usize) bool {
+    const pointer = lineLimitForLanguage(languageId);
+    if (pointer.* == limit) return false;
+    @constCast(pointer).* = limit;
+    for (line_limit_listeners.items) |listener| listener.changed(listener.context, languageId, limit);
+    return true;
+}
+
+/// Registers the bundled or contributed TextMate tokenizer for a language the
+/// host is about to tokenize. Replaces the old model-construction hook.
 pub fn ensureTokenizer(io: std.Io, languageId: []const u8) void {
-    const registry_instance = &@import("../../tokenizationRegistry.zig").TokenizationRegistry.instance;
+    const registry_instance = &@import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance;
     if (registry_instance.get(languageId) != null) return;
-    const support = create(std.heap.page_allocator, io, languageId) catch return orelse return;
-    registry_instance.register(languageId, support) catch support.dispose();
+    const limit = lineLimitForLanguage(languageId);
+    const support = create(registry_allocator, io, languageId) catch return orelse return;
+    const limited = registry_allocator.create(line_limit.TokenizationSupportWithLineLimit) catch {
+        support.dispose();
+        return;
+    };
+    limited.* = .{
+        .allocator = registry_allocator,
+        .actual = support,
+        .encoded_language_id = .Null,
+        .limit = limit,
+    };
+    registry_instance.register(languageId, limited.interface()) catch limited.interface().dispose();
 }
 
 test "textmate tokenizer: integrated through TextModel" {
-    const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
+    ensureTokenizer(std.testing.io, "zig");
+    const TestModel = @import("../../../../editor/test/common/port/testSupport.zig").TestModel;
     var ctx = try TestModel.init(std.testing.allocator, "const x = 1; // hi", "zig");
     defer ctx.deinit();
     ctx.model.forceTokenization(1);
@@ -801,7 +873,8 @@ fn metadataForScope(metadata_: TokenMetadata, scope: []const u8) TokenMetadata {
 
 test "textmate tokenizer: state survives lines" {
     if (vscode_syntax.dataForScope("source.c") == null) return error.SkipZigTest;
-    const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
+    ensureTokenizer(std.testing.io, "c");
+    const TestModel = @import("../../../../editor/test/common/port/testSupport.zig").TestModel;
     var ctx = try TestModel.init(std.testing.allocator, "/* comment\nstill */ int x = 1;", "c");
     defer ctx.deinit();
     ctx.model.forceTokenization(2);
@@ -817,7 +890,8 @@ test "textmate tokenizer: state survives lines" {
 }
 
 test "textmate tokenizer: token text and foreground stay aligned" {
-    const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
+    ensureTokenizer(std.testing.io, "zig");
+    const TestModel = @import("../../../../editor/test/common/port/testSupport.zig").TestModel;
     var ctx = try TestModel.init(std.testing.allocator, "const std = @import(\"std\");", "zig");
     defer ctx.deinit();
     ctx.model.forceTokenization(1);
@@ -850,7 +924,8 @@ test "textmate tokenizer: token text and foreground stay aligned" {
 }
 
 test "textmate tokenizer: multi-byte UTF-8 token offsets stay aligned without UTF-16 conversion" {
-    const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
+    ensureTokenizer(std.testing.io, "zig");
+    const TestModel = @import("../../../../editor/test/common/port/testSupport.zig").TestModel;
     var ctx = try TestModel.init(std.testing.allocator, "const s = \"😀é\"; // hi", "zig");
     defer ctx.deinit();
     ctx.model.forceTokenization(1);
@@ -895,7 +970,10 @@ test "textmate tokenizer: markdown inline raw scopes use the string color" {
 }
 
 test "textmate tokenizer: markdown does not break later tokenization" {
-    const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
+    ensureTokenizer(std.testing.io, "html");
+    ensureTokenizer(std.testing.io, "markdown");
+    ensureTokenizer(std.testing.io, "zig");
+    const TestModel = @import("../../../../editor/test/common/port/testSupport.zig").TestModel;
 
     var html = try TestModel.init(std.testing.allocator, "<div>hi</div>", "html");
     defer html.deinit();
@@ -927,8 +1005,9 @@ test "textmate tokenizer: markdown does not break later tokenization" {
 }
 
 test "textmate tokenizer: token cache shifts after inserting a line above" {
-    const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
-    const Range = @import("../../core/range.zig").Range;
+    ensureTokenizer(std.testing.io, "zig");
+    const TestModel = @import("../../../../editor/test/common/port/testSupport.zig").TestModel;
+    const Range = @import("../../../../editor/common/core/range.zig").Range;
 
     var ctx = try TestModel.init(std.testing.allocator, "const a = 1;\n/// comment\npub fn f() void {}\n", "zig");
     defer ctx.deinit();
@@ -960,6 +1039,7 @@ test "textmate tokenizer: a new installed catalog replaces cached scope definiti
     for ([_][]const u8{ first, second }, [_][]const u8{ "comment.line.catalog-first", "string.quoted.catalog-second" }) |path, expected| {
         const catalog = [_]scopes.Grammar{.{ .root = "", .language = "catalog-fixture", .scope = "source.catalog-fixture", .path = path, .location = path, .inject_to = &.{} }};
         setGrammarCatalog(&catalog);
+        ensureTokenizer(io, "catalog-fixture");
         const support = (try create(a, io, "catalog-fixture")) orelse return error.NoSupport;
         defer support.dispose();
         const textmate: *TextMateSupport = @ptrCast(@alignCast(support.context));
@@ -970,7 +1050,7 @@ test "textmate tokenizer: a new installed catalog replaces cached scope definiti
         };
         try std.testing.expect(found);
         {
-            const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
+            const TestModel = @import("../../../../editor/test/common/port/testSupport.zig").TestModel;
             var model = try TestModel.init(a, "probe", "catalog-fixture");
             defer model.deinit();
             model.model.forceTokenization(1);
@@ -988,4 +1068,50 @@ test "textmate tokenizer: a new installed catalog replaces cached scope definiti
         };
         try std.testing.expect(found);
     }
+}
+
+test "textmate feature: configured line limit skips long lines and changing it resets tokens" {
+    ensureTokenizer(std.testing.io, "zig");
+    defer _ = setLanguageLineLimit("zig", default_limit);
+    const TestModel = @import("../../../../editor/test/common/port/testSupport.zig").TestModel;
+    var ctx = try TestModel.init(std.testing.allocator, "const x = 1; // hi", "zig");
+    defer ctx.deinit();
+
+    // 18 ASCII columns: at the cutoff the line is skipped, one column above
+    // it tokenizes normally.
+    try std.testing.expect(setLanguageLineLimit("zig", 18));
+    try std.testing.expect(!setLanguageLineLimit("zig", 18));
+    ctx.model.tokenization().resetTokenization();
+    ctx.model.forceTokenization(1);
+    var skipped = try ctx.model.tokenization().getLineTokens(1);
+    defer skipped.deinit();
+    try std.testing.expectEqual(@as(usize, 1), skipped.getCount());
+    try std.testing.expectEqual(@as(u32, 0), @backingInt(skipped.getStandardTokenType(0)));
+
+    try std.testing.expect(setLanguageLineLimit("zig", 19));
+    ctx.model.tokenization().resetTokenization();
+    ctx.model.forceTokenization(1);
+    var tokens = try ctx.model.tokenization().getLineTokens(1);
+    defer tokens.deinit();
+    var found_comment = false;
+    for (0..tokens.getCount()) |index| {
+        if (tokens.getStandardTokenType(index) == .Comment) found_comment = true;
+    }
+    try std.testing.expect(found_comment);
+
+    // Switching away and back uses the registry rather than model wiring.
+    ctx.model.setLanguage("plaintext");
+    ctx.model.forceTokenization(1);
+    var plain = try ctx.model.tokenization().getLineTokens(1);
+    defer plain.deinit();
+    for (0..plain.getCount()) |index| try std.testing.expectEqual(.Other, plain.getStandardTokenType(index));
+    ctx.model.setLanguage("zig");
+    ctx.model.forceTokenization(1);
+    var restored = try ctx.model.tokenization().getLineTokens(1);
+    defer restored.deinit();
+    found_comment = false;
+    for (0..restored.getCount()) |index| {
+        if (restored.getStandardTokenType(index) == .Comment) found_comment = true;
+    }
+    try std.testing.expect(found_comment);
 }

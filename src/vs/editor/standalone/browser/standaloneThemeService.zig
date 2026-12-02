@@ -16,7 +16,7 @@ const Allocator = std.mem.Allocator;
 const assets = @import("vscode-syntax");
 const tm_theme = @import("vscode_textmate").theme;
 const tokenization = @import("../../common/languages/supports/tokenization.zig");
-const textMateTokenizer = @import("../../common/model/tokens/textMateTokenizer.zig");
+const textMateTokenizer = @import("../../../workbench/services/textMate/browser/textMateTokenizationFeature.zig");
 const TokenTheme = tokenization.TokenTheme;
 const ITokenThemeRule = tokenization.ITokenThemeRule;
 const stripJsonc = @import("../../../platform/configuration/common/configurationModels.zig").stripJsonc;
@@ -474,6 +474,7 @@ test "syntax theme: tokenization uses the dark+ rules" {
     var theme: SyntaxTheme = undefined;
     try theme.init(std.testing.allocator, std.testing.io);
     defer theme.deinit();
+    textMateTokenizer.ensureTokenizer(std.testing.io, "zig");
 
     const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
     var ctx = try TestModel.init(std.testing.allocator, "const x = 1; // hi", "zig");
@@ -507,6 +508,7 @@ test "syntax theme: markdown inline code and bold use dark+ styles" {
     var theme: SyntaxTheme = undefined;
     try theme.init(std.testing.allocator, std.testing.io);
     defer theme.deinit();
+    textMateTokenizer.ensureTokenizer(std.testing.io, "markdown");
 
     const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
     var inline_code = try TestModel.init(std.testing.allocator, "a `code` span", "markdown");
@@ -568,6 +570,7 @@ test "syntax theme: every supported language highlights inside a fence" {
     var theme: SyntaxTheme = undefined;
     try theme.init(std.testing.allocator, std.testing.io);
     defer theme.deinit();
+    textMateTokenizer.ensureTokenizer(std.testing.io, "markdown");
 
     const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
     const default_foreground = theme.theme._match("").getForeground();
@@ -615,6 +618,7 @@ test "syntax theme: markdown list continuation keeps inline code" {
     var theme: SyntaxTheme = undefined;
     try theme.init(std.testing.allocator, std.testing.io);
     defer theme.deinit();
+    textMateTokenizer.ensureTokenizer(std.testing.io, "markdown");
 
     const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
     const text =
@@ -679,6 +683,8 @@ test "syntax theme: tokenizeLine2 resolves parent-scope selectors" {
     var theme: SyntaxTheme = undefined;
     try theme.initFromThemeService(std.testing.allocator, std.testing.io);
     defer theme.deinit();
+    textMateTokenizer.ensureTokenizer(std.testing.io, "cpp");
+    textMateTokenizer.ensureTokenizer(std.testing.io, "javascript");
 
     // Dark+ defines `source.cpp keyword.operator.new` -> #C586C0 (purple),
     // while `keyword.operator.new` without `source.cpp` is #569CD6 (blue).

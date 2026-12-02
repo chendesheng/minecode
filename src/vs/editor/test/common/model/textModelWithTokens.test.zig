@@ -271,3 +271,55 @@ test "tweaks - empty line" {
         .{ .guides = 0, .start = 2, .end = 4, .indent = 1, .text = "A" },
     }, 2);
 }
+
+const TokenizationRegistry = @import("../../../common/tokenizationRegistry.zig").TokenizationRegistry;
+const languages = @import("../../../common/languages.zig");
+const TokenPacked = @import("../../../common/tokens/lineTokens.zig").TokenPacked;
+const TokenMetadata = @import("../../../common/encodedTokenAttributes.zig").TokenMetadata;
+const StandardTokenType = @import("../../../common/encodedTokenAttributes.zig").StandardTokenType;
+const NullState = @import("../../../common/languages/nullTokenize.zig").NullState;
+
+test "text model: an empty tokenization registry leaves lines unhighlighted" {
+    const language_id = "textModelEmptyRegistry";
+    TokenizationRegistry.instance.unregister(language_id);
+    var ctx = try TestModel.init(std.testing.allocator, "const x = 1; // hi", language_id);
+    defer ctx.deinit();
+    ctx.model.forceTokenization(1);
+    var tokens = try ctx.model.tokenization().getLineTokens(1);
+    defer tokens.deinit();
+    for (0..tokens.getCount()) |index| {
+        try std.testing.expectEqual(StandardTokenType.Other, tokens.getStandardTokenType(index));
+    }
+}
+
+test "text model: a supplied tokenizer provider supplies line tokens" {
+    const Support = struct {
+        fn getInitialState(_: *anyopaque, _: Allocator) anyerror!languages.IState {
+            return NullState;
+        }
+        fn tokenizeEncoded(_: *anyopaque, _: std.Io, allocator: Allocator, line: []const u8, _: bool, state: languages.IState) anyerror!languages.EncodedTokenizationResult {
+            const tokens = try allocator.alloc(TokenPacked, 1);
+            var metadata = TokenMetadata.default;
+            metadata.tokenType = .Comment;
+            tokens[0] = .{ .endOffset = @intCast(line.len), .metadata = metadata };
+            return .{ .tokens = tokens, .endState = state };
+        }
+        fn dispose(_: *anyopaque) void {}
+    };
+    const language_id = "textModelFakeProvider";
+    try TokenizationRegistry.instance.register(language_id, .{ .context = undefined, .vtable = &.{
+        .getInitialState = Support.getInitialState,
+        .tokenizeEncoded = Support.tokenizeEncoded,
+        .dispose = Support.dispose,
+    } });
+    defer TokenizationRegistry.instance.unregister(language_id);
+
+    var ctx = try TestModel.init(std.testing.allocator, "const x = 1; // hi", language_id);
+    defer ctx.deinit();
+    ctx.model.forceTokenization(1);
+    var tokens = try ctx.model.tokenization().getLineTokens(1);
+    defer tokens.deinit();
+    try std.testing.expectEqual(@as(usize, 1), tokens.getCount());
+    try std.testing.expectEqual(StandardTokenType.Comment, tokens.getStandardTokenType(0));
+    try std.testing.expectEqual(@as(usize, 18), tokens.getEndOffset(0));
+}

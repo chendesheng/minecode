@@ -748,7 +748,7 @@ pub const TerminalWorkbench = struct {
         self.configured_languages = .{ .allocator = allocator, .part = self.part, .configuration = &self.configuration_binding };
         try self.configured_languages.attach();
         errdefer self.configured_languages.deinit();
-        self.editor_configuration = .{ .part = self.part, .configuration = &self.configuration_binding, .theme = &self.theme_palette, .tab_focus = &self.tab_focus };
+        self.editor_configuration = .{ .part = self.part, .io = self.io, .configuration = &self.configuration_binding, .theme = &self.theme_palette, .tab_focus = &self.tab_focus };
         try self.editor_configuration.attach();
         errdefer self.editor_configuration.deinit();
         self.markdown_previews = .{

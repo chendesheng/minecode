@@ -10,7 +10,7 @@
 //! hover markdown is kept: paragraphs, headings, nested and task lists, block
 //! quotes, fenced and indented code blocks, tables, thematic breaks, emphasis,
 //! strikethrough, inline code and links. Fenced code blocks are tokenized with
-//! the editor's TextMate grammars when the fence language is known.
+//! the tokenizers registered by the host when the fence language is known.
 //!
 //! Terminal substitutions, documented in `README.md` and
 //! `docs/terminal-ui.md`:
@@ -39,9 +39,10 @@ const ui = @import("ui");
 const markdown = @import("markdown");
 const CursorColumns = @import("../core/cursorColumns.zig").CursorColumns;
 const IState = @import("../languages.zig").IState;
+const languages = @import("../languages.zig");
+const NullState = @import("../languages/nullTokenize.zig").NullState;
 const TokenPacked = @import("../tokens/lineTokens.zig").TokenPacked;
 const TokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata;
-const textMateTokenizer = @import("../model/tokens/textMateTokenizer.zig");
 const TokenizationRegistry = @import("../tokenizationRegistry.zig").TokenizationRegistry;
 const slugify = @import("slugify.zig");
 
@@ -566,11 +567,9 @@ fn renderCode(
             }
         }
     }
-    const support_opt = textMateTokenizer.create(allocator, ctx.io, language) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => null,
-    };
-    defer if (support_opt) |support| support.dispose();
+    // The workbench feature owns tokenizer registration; editor code only
+    // consumes the registry. Unregistered languages render as plain code.
+    const support_opt = TokenizationRegistry.instance.get(language);
 
     var state: ?IState = null;
     if (support_opt) |support| {
@@ -623,9 +622,8 @@ fn appendHighlightedCodeLine(
     try spans.append(.{ .text = "  ", .style = codeBlockStyle(ctx), .is_code = true });
 
     var start: usize = 0;
-    for (tokens, 0..) |token, index| {
-        const next = if (index + 1 < tokens.len) tokens[index + 1].endOffset else expanded.len;
-        const end = @min(@max(start, next), expanded.len);
+    for (tokens) |token| {
+        const end = @min(@max(start, token.endOffset), expanded.len);
         if (end > start) {
             try spans.append(.{
                 .text = expanded[start..end],
@@ -1585,7 +1583,54 @@ test "markdown: invalid UTF-8 falls back to text" {
     try testing.expect(content.lines.len > 0);
 }
 
+const FakeZigTokenizer = struct {
+    fn getInitialState(_: *anyopaque, _: Allocator) anyerror!IState {
+        return NullState;
+    }
+
+    fn tokenizeEncoded(_: *anyopaque, _: std.Io, allocator: Allocator, line: []const u8, _: bool, state: IState) anyerror!languages.EncodedTokenizationResult {
+        var tokens = std.array_list.Managed(TokenPacked).init(allocator);
+        var keyword = TokenMetadata.default;
+        keyword.foreground = 8;
+        if (std.mem.indexOf(u8, line, "//")) |comment_start| {
+            try tokens.append(.{ .endOffset = @intCast(comment_start), .metadata = keyword });
+            var comment = TokenMetadata.default;
+            comment.foreground = 5;
+            try tokens.append(.{ .endOffset = @intCast(line.len), .metadata = comment });
+        } else {
+            try tokens.append(.{ .endOffset = @intCast(line.len), .metadata = keyword });
+        }
+        return .{ .tokens = try tokens.toOwnedSlice(), .endState = state };
+    }
+};
+
+const Color = @import("../../../base/common/color.zig").Color;
+const fake_token_colors = [_]Color{
+    .{ .r = 0, .g = 0, .b = 0, .a = 1 },
+    .{ .r = 0, .g = 0, .b = 0, .a = 1 },
+    .{ .r = 0, .g = 0, .b = 0, .a = 1 },
+    .{ .r = 0, .g = 0, .b = 0, .a = 1 },
+    .{ .r = 0, .g = 0, .b = 0, .a = 1 },
+    .{ .r = 106, .g = 153, .b = 85, .a = 1 },
+    .{ .r = 0, .g = 0, .b = 0, .a = 1 },
+    .{ .r = 0, .g = 0, .b = 0, .a = 1 },
+    .{ .r = 197, .g = 134, .b = 192, .a = 1 },
+};
+
+fn registerFakeZigTokenizer() !void {
+    TokenizationRegistry.instance.setColorMap(&fake_token_colors);
+    try TokenizationRegistry.instance.register("zig", .{ .context = undefined, .vtable = &.{
+        .getInitialState = FakeZigTokenizer.getInitialState,
+        .tokenizeEncoded = FakeZigTokenizer.tokenizeEncoded,
+    } });
+}
+
 test "markdown: fenced code uses TextMate token colors" {
+    try registerFakeZigTokenizer();
+    defer {
+        TokenizationRegistry.instance.unregister("zig");
+        TokenizationRegistry.instance.clearColorMap();
+    }
     const testing = std.testing;
     var content = try parse(testing.allocator, std.testing.io,
         \\```zig
@@ -1626,6 +1671,11 @@ test "markdown: unknown fenced language stays plain" {
 }
 
 test "markdown: fenced code fallback language highlights" {
+    try registerFakeZigTokenizer();
+    defer {
+        TokenizationRegistry.instance.unregister("zig");
+        TokenizationRegistry.instance.clearColorMap();
+    }
     const testing = std.testing;
     var content = try parseWithOptions(testing.allocator, std.testing.io,
         \\```

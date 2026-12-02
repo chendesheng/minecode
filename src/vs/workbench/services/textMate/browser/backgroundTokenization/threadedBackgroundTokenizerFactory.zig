@@ -14,7 +14,7 @@ const IBackgroundTokenizer = @import("../../../../../editor/common/languages.zig
 const IBackgroundTokenizerFactory = @import("../../../../../editor/common/languages.zig").IBackgroundTokenizerFactory;
 const IBackgroundTokenizationStore = @import("../../../../../editor/common/languages.zig").IBackgroundTokenizationStore;
 const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
-const textMateTokenizer = @import("../../../../../editor/common/model/tokens/textMateTokenizer.zig");
+const textMateTokenizer = @import("../textMateTokenizationFeature.zig");
 const dispatch = @import("../../../../../base/common/windowDispatch.zig");
 const protocol = @import("./worker/workerProtocol.zig");
 const Controller = @import("./textMateWorkerTokenizerController.zig").Controller;
@@ -46,12 +46,21 @@ pub const Factory = struct {
         self.next_id = 1;
         self.disabled = false;
         try textMateTokenizer.addThemeListener(.{ .context = self, .accept_theme = onThemeChanged });
+        try textMateTokenizer.addLineLimitListener(.{ .context = self, .changed = onLineLimitChanged });
         return self;
     }
 
     fn onThemeChanged(context: *anyopaque, snapshot: ?textMateTokenizer.SharedThemeSnapshot) void {
         const self: *Factory = @ptrCast(@alignCast(context));
         self.acceptTheme(snapshot);
+    }
+
+    fn onLineLimitChanged(context: *anyopaque, language_id: []const u8, limit: usize) void {
+        const self: *Factory = @ptrCast(@alignCast(context));
+        var iterator = self.controllers.valueIterator();
+        while (iterator.next()) |controller| {
+            if (std.mem.eql(u8, controller.*.model.getLanguageId(), language_id)) controller.*.setMaxTokenizationLineLength(limit);
+        }
     }
 
     /// Port of `ThreadedBackgroundTokenizerFactory.acceptTheme`: remembers the
@@ -114,6 +123,7 @@ pub const Factory = struct {
 
     pub fn deinit(self: *Factory) void {
         textMateTokenizer.removeThemeListener(self);
+        textMateTokenizer.removeLineLimitListener(self);
         self.shutdown();
         if (self.current_theme) |*snapshot| snapshot.release();
         self.current_theme = null;
@@ -152,7 +162,7 @@ pub const Factory = struct {
             .remove = remove,
             .pump = pump,
             .isPending = isPending,
-        }, id, model, store) catch return null;
+        }, id, model, store, textMateTokenizer.lineLimitForLanguage(model.getLanguageId())) catch return null;
 
         self.controllers.put(id, controller) catch {
             controller.deinit();

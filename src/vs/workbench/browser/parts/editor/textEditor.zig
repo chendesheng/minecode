@@ -98,6 +98,7 @@ const terminal_config = @import("../../../../editor/browser/config/terminalEdito
 const RenderLineNumbersType = @import("../../../../editor/common/config/editorOptions.zig").RenderLineNumbersType;
 const ThemeColors = @import("../../themeColors.zig").ThemeColors;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const text_mate = @import("../../../services/textMate/browser/textMateTokenizationFeature.zig");
 
 /// TextEditor configuration listener. The terminal keeps a mounted control
 /// for every tab, so the collection applies the resource/language-aware
@@ -106,6 +107,7 @@ const SignalSubscription = @import("../../../../base/common/event.zig").SignalSu
 /// written back to IConfigurationService.
 pub const TextEditorConfiguration = struct {
     part: *EditorPart,
+    io: std.Io,
     configuration: *ConfigurationServiceBinding,
     theme: *const ?*ThemeColors,
     tab_focus: ?*@import("../../../../editor/browser/config/tabFocus.zig").TabFocus = null,
@@ -138,12 +140,23 @@ pub const TextEditorConfiguration = struct {
         return .{ .context = self, .get_value = readSetting };
     }
 
+    /// The workbench owns `editor.maxTokenizationLineLength` and the TextMate
+    /// tokenizer registration; the editor only consumes the registry.
+    fn applyTokenization(self: *TextEditorConfiguration, language_id: ?[]const u8, resource: ?[]const u8) bool {
+        const language = language_id orelse return false;
+        const settings = self.reader();
+        const value = terminal_config.readInt(settings, "editor.maxTokenizationLineLength", language, resource) orelse @as(i64, text_mate.default_limit);
+        text_mate.ensureTokenizer(self.io, language);
+        return text_mate.setLanguageLineLimit(language, @intCast(@max(value, 0)));
+    }
+
     pub fn applyToDiffWidget(self: *TextEditorConfiguration, widget: *@import("editorPane.zig").DiffWidget) void {
         const settings = self.reader();
         for ([_]*@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor{ widget.original_editor, widget.modified_editor }, [_]@TypeOf(widget.original_view){ widget.original_view, widget.modified_view }) |control, view| {
             if (self.tab_focus) |mode| view.bindTabFocus(mode) catch {};
             _ = control.applyEditorSettings(settings, control.languageId(), control.path) catch false;
             _ = view.applyEditorSettings(settings, control.languageId(), control.path) catch false;
+            if (self.applyTokenization(control.languageId(), control.path)) control.model.tokenization().resetTokenization();
             control.setLineDecorationsWidth(if (widget.options.render_indicators) 1 else 0);
             if (self.zen_hide_line_numbers) view.applyLineNumbersOverride(.Off) catch {};
         }
@@ -182,6 +195,7 @@ pub const TextEditorConfiguration = struct {
                 if (self.tab_focus) |mode| view.bindTabFocus(mode) catch {};
                 _ = control.applyEditorSettings(settings, control.languageId(), control.path) catch false;
                 _ = view.applyEditorSettings(settings, control.languageId(), control.path) catch false;
+                if (self.applyTokenization(control.languageId(), control.path)) control.model.tokenization().resetTokenization();
                 control.setLineDecorationsWidth(if (diff.widget.options.render_indicators) 1 else 0);
             }
             if (self.zen_hide_line_numbers) applyLineNumbers(tab, .Off);
@@ -194,6 +208,7 @@ pub const TextEditorConfiguration = struct {
         if (self.tab_focus) |mode| tab.view.bindTabFocus(mode) catch {};
         _ = tab.editor.applyEditorSettings(settings, language_id, resource) catch false;
         _ = tab.view.applyEditorSettings(settings, language_id, resource) catch false;
+        if (self.applyTokenization(language_id, resource)) tab.editor.model.tokenization().resetTokenization();
         if (tab.search_editor_input) |input| {
             if (self.configuration.service) |service| input.search_editor.configure(service);
             tab.view.applyLineNumbersOverride(.Off) catch {};

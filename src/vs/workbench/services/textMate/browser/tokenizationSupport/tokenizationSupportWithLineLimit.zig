@@ -16,13 +16,31 @@ pub fn atLimit(line: []const u8, limit: usize) bool {
     return position.utf16OffsetForColumn(line, line.len + 1) - 1 >= limit;
 }
 
+/// The feature recognizes its wrappers when a grammar catalog is replaced,
+/// so the wrapped TextMate support is disposed before the registry dies.
+pub fn isLimited(support: languages.ITokenizationSupport) bool {
+    return support.vtable == &TokenizationSupportWithLineLimit.vtable;
+}
+
 pub const TokenizationSupportWithLineLimit = struct {
+    allocator: std.mem.Allocator,
     actual: languages.ITokenizationSupport,
     encoded_language_id: encoded.LanguageId,
-    limit: usize,
+    /// Shared with the workbench feature, so a configuration change applies
+    /// without re-registering the tokenizer.
+    limit: *const usize,
+
+    pub const vtable: languages.ITokenizationSupport.VTable = .{ .getInitialState = getInitialState, .tokenizeEncoded = tokenizeEncoded, .tokenizeEncodedWithStateAllocator = tokenizeEncodedWithStateAllocator, .tokenizeEncodedIncremental = tokenizeEncodedIncremental, .dispose = dispose };
 
     pub fn interface(self: *TokenizationSupportWithLineLimit) languages.ITokenizationSupport {
-        return .{ .context = self, .vtable = &.{ .getInitialState = getInitialState, .tokenizeEncoded = tokenizeEncoded, .tokenizeEncodedWithStateAllocator = tokenizeEncodedWithStateAllocator, .tokenizeEncodedIncremental = tokenizeEncodedIncremental } };
+        return .{ .context = self, .vtable = &vtable };
+    }
+
+    fn dispose(context: *anyopaque) void {
+        const self: *TokenizationSupportWithLineLimit = @ptrCast(@alignCast(context));
+        const allocator = self.allocator;
+        self.actual.dispose();
+        allocator.destroy(self);
     }
 
     fn getInitialState(context: *anyopaque, allocator: std.mem.Allocator) !languages.IState {
@@ -32,19 +50,19 @@ pub const TokenizationSupportWithLineLimit = struct {
 
     fn tokenizeEncoded(context: *anyopaque, io: std.Io, allocator: std.mem.Allocator, line: []const u8, has_eol: bool, state: languages.IState) !languages.EncodedTokenizationResult {
         const self: *TokenizationSupportWithLineLimit = @ptrCast(@alignCast(context));
-        if (atLimit(line, self.limit)) return nullTokenizeEncoded(allocator, self.encoded_language_id, state);
+        if (atLimit(line, self.limit.*)) return nullTokenizeEncoded(allocator, self.encoded_language_id, state);
         return self.actual.tokenizeEncoded(io, allocator, line, has_eol, state);
     }
 
     fn tokenizeEncodedWithStateAllocator(context: *anyopaque, io: std.Io, scratch: std.mem.Allocator, state_allocator: std.mem.Allocator, line: []const u8, has_eol: bool, state: languages.IState) !languages.EncodedTokenizationResult {
         const self: *TokenizationSupportWithLineLimit = @ptrCast(@alignCast(context));
-        if (atLimit(line, self.limit)) return nullTokenizeEncoded(scratch, self.encoded_language_id, state);
+        if (atLimit(line, self.limit.*)) return nullTokenizeEncoded(scratch, self.encoded_language_id, state);
         return self.actual.tokenizeEncodedWithStateAllocator(io, scratch, state_allocator, line, has_eol, state);
     }
 
     fn tokenizeEncodedIncremental(context: *anyopaque, io: std.Io, scratch: std.mem.Allocator, state_allocator: std.mem.Allocator, line: []const u8, has_eol: bool, state: languages.IState, prev_end_state: ?languages.IState) !languages.EncodedTokenizationResult {
         const self: *TokenizationSupportWithLineLimit = @ptrCast(@alignCast(context));
-        if (atLimit(line, self.limit)) return nullTokenizeEncoded(scratch, self.encoded_language_id, state);
+        if (atLimit(line, self.limit.*)) return nullTokenizeEncoded(scratch, self.encoded_language_id, state);
         return self.actual.tokenizeEncodedIncremental(io, scratch, state_allocator, line, has_eol, state, prev_end_state);
     }
 };

@@ -34,10 +34,7 @@ const TokenizationSupportChangedEvent = @import("../../languages.zig").Tokenizat
 const clamp = @import("../../../../base/common/utils.zig").clamp;
 const LineRangeSet = @import("../../core/ranges/lineRange.zig").LineRangeSet;
 
-const line_limit = @import("../../../../workbench/services/textMate/browser/tokenizationSupport/tokenizationSupportWithLineLimit.zig");
-
 pub const TokenizerSyntaxTokenBackend = struct {
-    limited_support: line_limit.TokenizationSupportWithLineLimit = undefined,
     super: AbstractSyntaxTokenBackend,
 
     _tokenizer: ?*TokenizerWithStateStoreAndTextModel = null,
@@ -164,15 +161,7 @@ pub const TokenizerSyntaxTokenBackend = struct {
         if (tokenizationSupport) |support| {
             const tokenizer = self._allocator.create(TokenizerWithStateStoreAndTextModel) catch null;
             if (tokenizer) |t| {
-                const foreground = if (@import("textMateTokenizer.zig").isTextMate(support)) blk: {
-                    self.limited_support = .{
-                        .actual = support,
-                        .encoded_language_id = @fromBackingInt(@intCast(self.super._languageIdCodec.encodeLanguageId(self._languageId) catch 0)),
-                        .limit = self.textModel().max_tokenization_line_length,
-                    };
-                    break :blk self.limited_support.interface();
-                } else support;
-                t.* = TokenizerWithStateStoreAndTextModel.init(self.textModel().getLineCount(), foreground, self.textModel(), self.super._languageIdCodec) catch {
+                t.* = TokenizerWithStateStoreAndTextModel.init(self.textModel().getLineCount(), support, self.textModel(), self.super._languageIdCodec) catch {
                     self._allocator.destroy(t);
                     return;
                 };

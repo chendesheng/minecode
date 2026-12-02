@@ -547,7 +547,7 @@ pub fn main(init: std.process.Init) !u8 {
             break :blk null;
         };
     defer if (declarative) |*registry| registry.deinit();
-    const tokenizer = @import("../vs/editor/common/model/tokens/textMateTokenizer.zig");
+    const tokenizer = @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig");
     if (declarative) |*registry| tokenizer.setGrammarCatalog(registry.grammars);
     defer tokenizer.setGrammarCatalog(&.{});
     infoLog(log_service, "startup: declarative-scan={d}ms", .{
