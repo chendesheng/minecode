@@ -30,6 +30,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const theme_colors_mod = @import("../../../workbench/browser/themeColors.zig");
+const codicons = @import("../../../base/common/codicons.zig");
+const icon_presentation = @import("../../theme/common/iconPresentation.zig");
 const QuickPick = @import("./quickInput.zig").QuickPick;
 
 const model = @import("../common/quickInput.zig");
@@ -393,9 +395,30 @@ pub const QuickPickWidget = struct {
             if (self.focused_button) |focus| {
                 if (focus.item == item and focus.index == index) button_paint.reverse = true;
             }
-            if (try appendGlyph(doc, parent, x + index * 3 + 1, y, buttonGlyph(button), button_paint)) |node|
+            var raw: [4]u8 = undefined;
+            if (try appendGlyph(doc, parent, x + index * 3 + 1, y, self.buttonText(button, &raw), button_paint)) |node|
                 try node.setAttribute("data-part", "button");
         }
+    }
+
+    fn iconText(self: *const QuickPickWidget, value: icon_presentation.Icon) []const u8 {
+        return if (self.theme) |palette| palette.icon(value) else value.fallback;
+    }
+
+    fn buttonText(self: *const QuickPickWidget, button: model.Button, raw: *[4]u8) []const u8 {
+        if (button.checked) |checked| {
+            return self.iconText(checkboxIcon(checked));
+        }
+        const value: ?icon_presentation.Icon = switch (button.glyph) {
+            '\u{2190}' => icon_presentation.codicon(codicons.Codicon.arrowLeft, "←"),
+            '\u{22EF}' => icon_presentation.codicon(codicons.Codicon.ellipsis, "⋯"),
+            '\u{2699}' => icon_presentation.codicon(codicons.Codicon.gear, "⚙"),
+            '\u{00D7}' => icon_presentation.codicon(codicons.Codicon.remove, "×"),
+            else => null,
+        };
+        if (value) |icon| return self.iconText(icon);
+        const length = std.unicode.utf8Encode(button.glyph, raw) catch 0;
+        return raw[0..length];
     }
 
     fn buildFlexButtons(
@@ -410,7 +433,8 @@ pub const QuickPickWidget = struct {
             if (self.focused_button) |focus| {
                 if (focus.item == item and focus.index == index) button_paint.reverse = true;
             }
-            if (try appendFlexGlyph(doc, parent, buttonGlyph(button), button_paint, css.Class.action)) |node| {
+            var raw: [4]u8 = undefined;
+            if (try appendFlexGlyph(doc, parent, self.buttonText(button, &raw), button_paint, css.Class.action)) |node| {
                 try node.setAttribute("data-part", "button");
                 try node.setAttribute("data-button-index", try std.fmt.allocPrint(doc.arena.allocator(), "{d}", .{index}));
             }
@@ -501,10 +525,12 @@ pub const QuickPickWidget = struct {
 
         if (picker.can_select_many) {
             const checked = picker.isChecked(entry.id);
+            var check_buf: [32]u8 = undefined;
+            const check_text = std.fmt.bufPrint(&check_buf, "{s} ", .{self.iconText(checkboxIcon(checked))}) catch " ";
             const checkbox = try appendFlexText(
                 doc,
                 label_node,
-                if (checked) "[x] " else "[ ] ",
+                check_text,
                 .{ .fg = row_fg },
                 &.{},
                 css.Class.checkbox,
@@ -597,12 +623,15 @@ pub const QuickPickWidget = struct {
             _ = try entry_node.appendChild(bar);
             try self.buildFlexButtons(doc, bar, entry.buttons[0..buttons], index);
             for (entry.actions[0..actions], 0..) |action, action_index| {
-                const glyph: u21 = switch (action) {
-                    .open_side => if (self.open_to_bottom) '⊟' else '◫',
-                    .configure_keybinding => '⚙',
-                    .remove_history => '×',
+                const action_icon: icon_presentation.Icon = switch (action) {
+                    .open_side => if (self.open_to_bottom)
+                        icon_presentation.codicon(codicons.Codicon.splitVertical, "⊟")
+                    else
+                        icon_presentation.codicon(codicons.Codicon.splitHorizontal, "◫"),
+                    .configure_keybinding => icon_presentation.codicon(codicons.Codicon.gear, "⚙"),
+                    .remove_history => icon_presentation.codicon(codicons.Codicon.remove, "×"),
                 };
-                if (try appendFlexGlyph(doc, bar, glyph, .{
+                if (try appendFlexGlyph(doc, bar, self.iconText(action_icon), .{
                     .fg = row_fg,
                     .reverse = is_active and self.focused_action == action_index,
                 }, css.Class.action)) |node| {
@@ -1275,13 +1304,11 @@ fn appendFlexText(
 fn appendFlexGlyph(
     doc: *ui.Document,
     parent: *ui.Node,
-    glyph: u21,
+    glyph: []const u8,
     paint: SpanPaint,
     class: css.Class,
 ) !?*ui.Node {
-    var buffer: [4]u8 = undefined;
-    const length = std.unicode.utf8Encode(glyph, &buffer) catch return null;
-    return appendFlexText(doc, parent, buffer[0..length], paint, &.{}, class);
+    return appendFlexText(doc, parent, glyph, paint, &.{}, class);
 }
 
 /// Icon column: one glyph cell plus the upstream padding gap.
@@ -1362,19 +1389,22 @@ fn appendRun(doc: *ui.Document, span: *ui.Node, text: []const u8, paint: SpanPai
     _ = try span.appendChild(node);
 }
 
-fn appendGlyph(doc: *ui.Document, parent: *ui.Node, x: usize, y: usize, glyph: u21, paint: SpanPaint) !?*ui.Node {
-    var buffer: [4]u8 = undefined;
-    const length = std.unicode.utf8Encode(glyph, &buffer) catch return null;
-    return addTextSpan(doc, parent, x, y, 1, buffer[0..length], paint, &.{});
+fn appendGlyph(doc: *ui.Document, parent: *ui.Node, x: usize, y: usize, glyph: []const u8, paint: SpanPaint) !?*ui.Node {
+    return addTextSpan(doc, parent, x, y, 1, glyph, paint, &.{});
+}
+
+/// Checkbox artwork has no upstream Codicon; the inventory's Material Design
+/// glyphs are terminal artwork choices, with the text form as the fallback.
+fn checkboxIcon(checked: bool) icon_presentation.Icon {
+    return .{
+        .theme_icon = .{ .id = if (checked) "checkbox-checked" else "checkbox-unchecked" },
+        .fallback = if (checked) "☑" else "☐",
+        .nerd = if (checked) "\u{f0135}" else "\u{f0131}",
+    };
 }
 
 fn buttonCount(buttons: []const model.Button, width: usize) usize {
     return @min(buttons.len, (width -| 3) / 3);
-}
-
-fn buttonGlyph(button: model.Button) u21 {
-    if (button.checked) |checked| return if (checked) '☑' else '☐';
-    return button.glyph;
 }
 
 fn glyphLine(allocator: Allocator, left: []const u8, middle: []const u8, right: []const u8, count: usize) ![]u8 {
@@ -1721,7 +1751,8 @@ test "QuickPickWidget: multi-select and extension buttons are reachable by keybo
     _ = try widget.render(&picker, &frame.next);
     const row = try frame.next.rowText(a, layout.inputContent().y + 1);
     defer a.free(row);
-    try std.testing.expect(std.mem.indexOf(u8, row, "[x] Alpha") != null);
+    try std.testing.expect(std.mem.indexOf(u8, row, "☑") != null);
+    try std.testing.expect(std.mem.indexOf(u8, row, "Alpha") != null);
     var tab = ui.KeyEvent{ .key = .tab };
     var enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(widget.handleKey(&picker, &tab));
@@ -1788,7 +1819,7 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     const checkbox = findPart(root, "checkbox").?;
     const checkbox_text = try checkbox.textContentAlloc(allocator);
     defer allocator.free(checkbox_text);
-    try std.testing.expectEqualStrings("[x] ", checkbox_text);
+    try std.testing.expectEqualStrings("☑ ", checkbox_text);
 
     const label = findPart(root, "label").?;
     const label_text = try label.textContentAlloc(allocator);
@@ -1836,7 +1867,7 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     _ = try widget.renderAt(&picker, &frame.next, now);
     const unchecked = try findPart(root, "checkbox").?.textContentAlloc(allocator);
     defer allocator.free(unchecked);
-    try std.testing.expectEqualStrings("[ ] ", unchecked);
+    try std.testing.expectEqualStrings("☐ ", unchecked);
 }
 
 test "QuickPickWidget: file rows use the workbench icon theme and full labels" {
