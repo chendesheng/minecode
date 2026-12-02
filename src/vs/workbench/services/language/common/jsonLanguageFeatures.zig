@@ -457,7 +457,6 @@ const Document = struct {
 
 const CompletionRequest = struct {
     allocator: Allocator,
-    doc: *Document,
     client: *json_language.Client,
     id: u32 = undefined,
     callback: ?completion.CompletionRequest.Callback = null,
@@ -488,21 +487,36 @@ const CompletionRequest = struct {
 
 const SymbolRequest = struct {
     allocator: Allocator,
-    doc: *Document,
+    /// The shared document is retained until the reply is delivered or the
+    /// request is cancelled, so closing the editor cannot free the model or
+    /// the URI while the client still references them.
+    document: *EditorDocument,
+    uri: []const u8,
     client: *json_language.Client,
     version: u32,
     id: u32 = undefined,
+    active: bool = true,
     callback: languages.DocumentSymbolCallback,
 
     fn cancel(context: *anyopaque) void {
         const self: *SymbolRequest = @ptrCast(@alignCast(context));
         self.client.cancel(self.id);
+        if (self.active) {
+            self.active = false;
+            self.document.release();
+        }
     }
 
     fn ready(context: *anyopaque, symbols_opt: ?[]const json_language.DocumentSymbol) void {
         const self: *SymbolRequest = @ptrCast(@alignCast(context));
-        const doc = self.doc;
-        const symbols = if (symbols_opt != null and doc.uri != null and doc.version == self.version)
+        const doc = self.document;
+        defer if (self.active) {
+            self.active = false;
+            doc.release();
+        };
+        const symbols = if (symbols_opt != null and
+            doc.model.getVersionId() == self.version and
+            isJsonLanguage(doc.model.getLanguageId()))
             symbols_opt.?
         else
             &.{};
@@ -753,7 +767,7 @@ pub const JsonLanguageFeatures = struct {
             if (found.doc.uri == null) return null;
         }
         const request = try allocator.create(CompletionRequest);
-        request.* = .{ .allocator = allocator, .doc = found.doc, .client = found.client };
+        request.* = .{ .allocator = allocator, .client = found.client };
         request.id = try found.client.requestCompletion(
             found.doc.uri.?,
             @intCast(position.lineNumber - 1),
@@ -785,9 +799,18 @@ pub const JsonLanguageFeatures = struct {
             found.doc.syncFull();
             if (found.doc.uri == null) return null;
         }
+        const uri = try arena.dupe(u8, found.doc.uri.?);
         const request = try arena.create(SymbolRequest);
-        request.* = .{ .allocator = arena, .doc = found.doc, .client = found.client, .version = model.getVersionId(), .callback = callback };
-        request.id = try found.client.requestDocumentSymbols(found.doc.uri.?, .{ .context = request, .complete = SymbolRequest.ready });
+        request.* = .{
+            .allocator = arena,
+            .document = found.doc.shared,
+            .uri = uri,
+            .client = found.client,
+            .version = model.getVersionId(),
+            .callback = callback,
+        };
+        request.id = try found.client.requestDocumentSymbols(uri, .{ .context = request, .complete = SymbolRequest.ready });
+        found.doc.shared.retain();
         return .{ .context = request, .disposeFn = SymbolRequest.cancel };
     }
 

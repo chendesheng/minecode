@@ -270,3 +270,40 @@ test "jsonLanguageFeatures: incremental edits keep UTF-8 ranges and cancelled ou
     try testing.expect(sink.correct);
     try testing.expectEqual(@as(usize, 1), sink.calls);
 }
+
+test "jsonLanguageFeatures: a pending outline request keeps its shared document alive" {
+    const allocator = testing.allocator;
+    var harness = try Harness.init(allocator);
+    defer harness.deinit();
+
+    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, testing.io, "{\"name\":\"demo\"}", "pending.json", 80, 24, harness.catalog.interface());
+    harness.json.attachDocument(editor.document);
+    const document = editor.document;
+
+    const Sink = struct {
+        done: bool = false,
+        count: usize = 0,
+        fn ready(context: *anyopaque, symbols: []const @import("../../../../editor/common/languages.zig").DocumentSymbol) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.done = true;
+            self.count = symbols.len;
+        }
+    };
+    var scratch = std.heap.ArenaAllocator.init(allocator);
+    defer scratch.deinit();
+    var sink = Sink{};
+    const providers = try harness.features.document_symbol_provider.ordered(allocator, document.model, false);
+    defer allocator.free(providers);
+    const provider = providers[0];
+    const callback = @import("../../../../editor/common/languages.zig").DocumentSymbolCallback{ .context = &sink, .complete = Sink.ready };
+    const handle = (try provider.request_document_symbols.?(provider.context, scratch.allocator(), document.model, callback)).?;
+
+    // Closing the editor while the request is in flight must not free the
+    // model the client still refers to; the request keeps its document alive.
+    editor.deinit();
+    allocator.destroy(editor);
+    try testing.expectEqual(@as(usize, 0), sink.count);
+    while (!sink.done) try testing.expect(harness.client.dispatchResponses(true));
+    try testing.expect(sink.count > 0);
+    handle.dispose();
+}
