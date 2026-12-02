@@ -32,6 +32,7 @@ pub const Session = struct {
     host_context: *anyopaque,
     has_editor_focus: *const fn (*anyopaque) bool,
     request_frame: *const fn (*anyopaque) void,
+    status_hint: ?*const fn (*anyopaque, []const u8) void = null,
     actor: ?*features.MainThreadLanguageFeatures = null,
     active_listener: ?usize = null,
     visible_listener: ?usize = null,
@@ -337,6 +338,7 @@ pub const Session = struct {
             if (is_edit) {
                 self.jump_position = if (item.object.get("jumpToPosition")) |raw| positionFromJson(editor.model, raw) else range.startPosition();
                 tab.view.ghost_text.jump_position = self.jump_position;
+                if (self.status_hint) |hint| hint(self.host_context, "Next edit suggestion: Tab to jump/accept, Esc to reject");
             } else {
                 self.jump_position = null;
             }

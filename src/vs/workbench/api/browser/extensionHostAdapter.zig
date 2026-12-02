@@ -701,6 +701,7 @@ pub const Extensions = struct {
             .host_context = self,
             .has_editor_focus = hasEditorFocus,
             .request_frame = requestTerminalFrame,
+            .status_hint = services.common.status_hint,
             .host = self.host,
             .arena = .init(allocator),
         };
