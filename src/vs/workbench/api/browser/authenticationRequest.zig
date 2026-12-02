@@ -84,7 +84,7 @@ pub const Request = struct {
             const id = Accounts.field(session, "id").?;
             const account = session.object.get("account") orelse continue;
             const label = Accounts.field(account, "label") orelse continue;
-            if (accounts.access.isAccessAllowed(self.provider, label, self.extension) orelse false) return rpc.HandlerReply{ .json = session };
+            if (accounts.service.access.isAccessAllowed(self.provider, label, self.extension) orelse false) return rpc.HandlerReply{ .json = session };
             try items.append(owned, .{ .item = .{ .id = try std.mem.concat(owned, u8, &.{ "session:", id }), .label = try std.fmt.allocPrint(owned, "Allow with {s}", .{label}) } });
         };
         if (!create or flag(opts, "silent")) return rpc.HandlerReply.empty;
@@ -205,10 +205,10 @@ pub const Request = struct {
     }
 
     fn recordGrant(self: *Request, session: V) !void {
-        if (self.invalidated or !self.accounts.registered.contains(self.provider)) return error.AuthenticationProviderChanged;
+        if (self.invalidated or !self.accounts.service.isRegistered(self.provider)) return error.AuthenticationProviderChanged;
         const account = session.object.get("account") orelse return error.AuthenticationProviderChanged;
         const label = Accounts.field(account, "label") orelse return error.AuthenticationProviderChanged;
-        self.accounts.access.updateAllowedExtensions(self.provider, label, &.{
+        self.accounts.service.access.updateAllowedExtensions(self.provider, label, &.{
             .{ .id = self.extension, .name = self.extension, .allowed = true },
         });
     }

@@ -2949,9 +2949,11 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
 
 - GitHub and Microsoft accounts use the pinned authentication providers built
   from `vscode/extensions/`. Provider registration, consent (extension,
-  provider, account and exact scope set), session queries, sign-out and the
-  Accounts menu live in `src/vs/workbench/api/browser/mainThreadAuthentication.zig`
-  and `authenticationRequest.zig`. Consent is enforced per extension and scope;
+  provider, account and exact scope set), sign-out and the Accounts menu live in
+  `src/vs/workbench/api/browser/mainThreadAuthentication.zig`,
+  `authenticationRequest.zig` and the workbench
+  `AuthenticationService` (registered providers, activation, account
+  enumeration and session removal). Consent is enforced per extension and scope;
   account access is persisted through
   `src/vs/workbench/services/authentication/browser/authenticationAccessService.zig`
   in application storage, so a granted extension stays granted across restarts

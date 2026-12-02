@@ -64,6 +64,10 @@ Implemented in the terminal tree:
 - `authenticationAccessService.zig` stores account-level extension grants in
   application storage; consent no longer expires with the editor process.
   `mainThreadAuthentication.zig` and `authenticationRequest.zig` use it.
+- The workbench `AuthenticationService` owns the registered-provider table,
+  activation, account enumeration and sign-out. The RPC bridge supplies the
+  extension-host transport; the interactive consent and account-menu sign-in
+  callbacks remain at the boundary.
 - Inline completions and next edits: `ghostText.zig` now supports
   range-anchored inline edits and Tab jump/accept; `inlineCompletionSession.zig`
   requests next edits after cursor moves (separate from the 200 ms completion
@@ -85,9 +89,8 @@ Not implemented (deliberate remaining scope from the sections below):
   multi-item cycling, partial word/line accept, collapsed/side-by-side views,
   long-distance hints, provider option/model UI, full end-of-life telemetry).
   The existing terminal session/widget path is retained and extended instead.
-- Moving all provider/session policy out of `mainThreadAuthentication.zig` into
-  a workbench `AuthenticationService`; the access service and persistence are
-  ported, but the bridge still owns the remaining account/session queries.
+- Moving the remaining interactive consent/account-menu sign-in callbacks out
+  of the RPC boundary into a typed workbench UI service.
 - Live GitHub sign-in/restart verification and the `authIssuers`, dynamic
   provider, challenge and MCP authorization RPC surface.
 - Native Copilot extension port (still out of scope) and live signed-in
