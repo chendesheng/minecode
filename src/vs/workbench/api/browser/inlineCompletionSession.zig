@@ -338,7 +338,14 @@ pub const Session = struct {
             if (is_edit) {
                 self.jump_position = if (item.object.get("jumpToPosition")) |raw| positionFromJson(editor.model, raw) else range.startPosition();
                 tab.view.ghost_text.jump_position = self.jump_position;
-                if (self.status_hint) |hint| hint(self.host_context, "Next edit suggestion: Tab to jump/accept, Esc to reject");
+                if (self.status_hint) |hint| {
+                    var buffer: [160]u8 = undefined;
+                    const message = if (range.startLineNumber != tab.editor.modelCursorPosition().lineNumber)
+                        std.fmt.bufPrint(&buffer, "Next edit suggestion on line {d}: Tab to jump/accept, Esc to reject", .{range.startLineNumber}) catch "Next edit suggestion: Tab to jump/accept, Esc to reject"
+                    else
+                        "Next edit suggestion: Tab to accept, Esc to reject";
+                    hint(self.host_context, message);
+                }
             } else {
                 self.jump_position = null;
             }

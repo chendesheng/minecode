@@ -87,7 +87,9 @@ Implemented in the terminal tree:
 - The command-palette actions `editor.action.inlineSuggest.trigger`, `.hide`,
   `.commit` and `.jump` are registered with upstream IDs, labels and
   categories; they drive the terminal session directly. A visible next edit
-  also publishes a status hint describing the Tab/Escape actions.
+  publishes a line-aware status hint describing the Tab/Escape actions, and
+  the portable `InlineCompletionViewData` metrics (including long-distance
+  fields) are ported with the view enums.
 - Inline completions and next edits: `ghostText.zig` now supports
   range-anchored inline edits and Tab jump/accept; `inlineCompletionSession.zig`
   requests next edits after cursor moves (separate from the 200 ms completion
