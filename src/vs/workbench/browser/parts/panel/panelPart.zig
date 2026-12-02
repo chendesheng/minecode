@@ -543,7 +543,7 @@ pub fn renderTitle(
             .display = .flex,
             .align_items = .center,
             .justify_content = .center,
-            .width = .{ .cells = 2 },
+            .width = .{ .cells = 1 },
             .height = .{ .cells = 1 },
             .flex_shrink = 0,
             .overflow = .hidden,
@@ -596,7 +596,7 @@ pub fn titleContentEnd(part: *const PanelPart, rect: ui.Rect) usize {
 pub fn titleActionsStart(part: *const PanelPart, rect: ui.Rect) usize {
     const groups = part.titleActionGroups();
     const count = groups[0].len + groups[1].len;
-    const reserve = if (count == 0) 0 else count * 2 + 1;
+    const reserve = if (count == 0) 0 else count + 1;
     return ui.cell.snap(rect.x) + (ui.cell.snap(rect.w) -| reserve);
 }
 
