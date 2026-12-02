@@ -8,6 +8,8 @@ const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const views = @import("../../../common/views.zig");
 const theme_colors_mod = @import("../../themeColors.zig");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 
 const css = @import("./media/paneviewlet_css.zig");
 
@@ -167,7 +169,11 @@ pub const Header = struct {
 
             const twistie = try doc.createElement(.span);
             try twistie.addClass(css.Class.twisty);
-            _ = try twistie.appendText(if (self.collapsed) "›" else "⌄");
+            const twistie_icon = if (self.collapsed)
+                icon_presentation.codicon(codicons.Codicon.chevronRight, "›")
+            else
+                icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄");
+            _ = try twistie.appendText(if (palette) |icon_colors| icon_colors.icon(twistie_icon) else twistie_icon.fallback);
             _ = try root.appendChild(twistie);
             try self.nodes.append(.{ .id = "", .node = twistie, .toggle = true });
 
