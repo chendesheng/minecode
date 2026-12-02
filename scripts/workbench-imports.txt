@@ -28,17 +28,5 @@ src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/w
 src/vs/editor/browser/widget/diffEditor/diffProviderFactoryService.zig -> src/vs/workbench/services/textfile/common/encoding.zig
 
 # editor -> workbench: modal editing and tests (migration order 5).
-src/vs/editor/contrib/helix/browser/helixEngine.zig -> src/vs/workbench/api/common/extensionApi.zig
-src/vs/editor/contrib/helix/test/browser/helixEngine.test.zig -> src/vs/workbench/api/browser/builtinExtensionHost.zig
-src/vs/editor/contrib/helix/test/browser/helixEngine.test.zig -> src/vs/workbench/api/common/extensionApi.zig
-src/vs/editor/contrib/helix/test/browser/helixTestHarness.zig -> src/vs/workbench/api/browser/builtinExtensionHost.zig
-src/vs/editor/contrib/helix/test/browser/helixTestHarness.zig -> src/vs/workbench/api/common/extensionApi.zig
-src/vs/editor/contrib/vim/browser/vimEngine.zig -> src/vs/workbench/api/common/extensionApi.zig
-src/vs/editor/contrib/vim/test/browser/vimEngine.test.zig -> src/vs/workbench/api/browser/builtinExtensionHost.zig
-src/vs/editor/contrib/vim/test/browser/vimEngine.test.zig -> src/vs/workbench/api/common/extensionApi.zig
-src/vs/editor/contrib/vim/test/browser/vimTestHarness.zig -> src/vs/workbench/api/browser/builtinExtensionHost.zig
-src/vs/editor/contrib/vim/test/browser/vimTestHarness.zig -> src/vs/workbench/api/common/extensionApi.zig
-src/vs/editor/contrib/snippet/test/browser/snippetVariables.test.zig -> src/vs/workbench/services/label/common/labelService.zig
-src/vs/editor/contrib/snippet/test/browser/snippetVariables.test.zig -> src/vs/workbench/services/workspaces/common/workspaceContextService.zig
 
 

@@ -3,8 +3,7 @@
 const std = @import("std");
 const ui = @import("ui");
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const extension_api = @import("../../../../../workbench/api/common/extensionApi.zig");
-const builtin_host = @import("../../../../../workbench/api/browser/builtinExtensionHost.zig");
+const modal_host = @import("../../../modal/common/modalHost.zig");
 const HelixEngine = @import("../../browser/helixEngine.zig").HelixEngine;
 const helixSelection = @import("../../browser/helixSelection.zig");
 const Mode = @import("../../browser/helixEngine.zig").Mode;
@@ -53,7 +52,7 @@ pub const Harness = struct {
         editor.setSearchHighlightSink(.{ .context = &self.highlights, .set = HighlightRecorder.set });
         self.engine = try HelixEngine.init(
             allocator,
-            builtin_host.editorInterface(editor),
+            modal_host.editorInterface(editor),
             self.window.interface(),
             self.commands.interface(),
             null,
@@ -203,11 +202,8 @@ pub const HighlightRecorder = struct {
 pub const CommandState = struct {
     last: ?[]const u8 = null,
 
-    pub fn interface(self: *CommandState) extension_api.ICommandService {
-        return .{ .context = self, .register_fn = register, .execute_fn = execute };
-    }
-    pub fn register(_: *anyopaque, _: []const u8, _: []const u8, _: extension_api.CommandHandler) anyerror!extension_api.IDisposable {
-        return extension_api.IDisposable.none;
+    pub fn interface(self: *CommandState) modal_host.ICommandService {
+        return .{ .context = self, .execute_fn = execute };
     }
     pub fn execute(context: *anyopaque, id: []const u8) anyerror!bool {
         const self: *CommandState = @ptrCast(@alignCast(context));
@@ -221,7 +217,7 @@ pub const HistoryState = struct {
     forward: usize = 0,
     records: usize = 0,
 
-    pub fn interface(self: *HistoryState) extension_api.IHistoryService {
+    pub fn interface(self: *HistoryState) modal_host.IHistoryService {
         return .{
             .context = self,
             .go_back_fn = goBack,
@@ -252,27 +248,18 @@ pub const WindowState = struct {
     opened_path: ?[]const u8 = null,
     tab_delta: isize = 0,
 
-    pub fn interface(self: *WindowState) extension_api.IWindowService {
+    pub fn interface(self: *WindowState) modal_host.IWindowService {
         return .{
             .context = self,
-            .create_status_entry_fn = createStatus,
             .set_message_fn = setMessage,
-            .force_close_active_fn = forceClose,
             .force_close_active_group_fn = forceCloseGroup,
             .open_path_fn = openPath,
             .switch_tab_fn = switchTab,
         };
     }
-    pub fn createStatus(_: *anyopaque, _: []const u8, _: []const u8) anyerror!extension_api.IStatusEntry {
-        return error.Unsupported;
-    }
     pub fn setMessage(context: *anyopaque, text: []const u8) void {
         const self: *WindowState = @ptrCast(@alignCast(context));
         self.message = text;
-    }
-    pub fn forceClose(context: *anyopaque) anyerror!void {
-        const self: *WindowState = @ptrCast(@alignCast(context));
-        self.forced_close = true;
     }
     pub fn forceCloseGroup(context: *anyopaque) anyerror!void {
         const self: *WindowState = @ptrCast(@alignCast(context));

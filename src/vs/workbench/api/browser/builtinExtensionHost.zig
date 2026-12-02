@@ -1,3 +1,26 @@
+pub const editorInterface = @import("../../../editor/contrib/modal/common/modalHost.zig").editorInterface;
+
+fn editorFrom(context: *anyopaque) *Editor {
+    return @ptrCast(@alignCast(context));
+}
+
+fn tabDispatchEditorKey(context: *anyopaque, event: *const KeyInputEvent, fallback: ?KeyInputEvent) void {
+    const tab: *Tab = @ptrCast(@alignCast(context));
+    var key = event.*;
+    var is_pasting = false;
+    _ = tab.handleEditorKey(&key, &is_pasting, time_compat.milliTimestamp(tab.editor.clockIo()), fallback) catch |err| {
+        tab.editor.setMessage("edit failed: {s}", .{@errorName(err)});
+    };
+}
+
+fn tabCancelEditorSuggestions(context: *anyopaque) void {
+    const tab: *Tab = @ptrCast(@alignCast(context));
+    const controllers = tab.controllers orelse return;
+    const suggest = controllers.suggest orelse return;
+    suggest.cancelSnippetSession();
+    suggest.cancel();
+}
+
 // Host implementation for compiled-in extensions.
 //
 // The host owns the generic key-input registry and the built-in extension
@@ -28,6 +51,7 @@ const commands = @import("../../../platform/commands/common/commands.zig");
 const statusbar = @import("../../services/statusbar/browser/statusbar.zig");
 const statusbar_part = @import("../../browser/parts/statusbar/statusbarPart.zig");
 const key_input = @import("../common/keyInput.zig");
+const KeyInputEvent = key_input.KeyInputEvent;
 const tunnel = @import("../../../platform/tunnel/common/tunnel.zig");
 const TunnelProvider = @import("../../../../extensions/tunnel-forwarding/portForwarding.zig").TunnelProvider;
 const TunnelView = @import("../../contrib/remote/browser/tunnelView.zig").TunnelView;
@@ -192,218 +216,6 @@ pub const BuiltinExtensionHost = struct {
         return editor;
     }
 };
-
-pub fn editorInterface(editor: *Editor) ITextEditor {
-    return .{
-        .context = editor,
-        .model = editor.model,
-        .path = editor.path,
-        .language_id = editor.languageId(),
-        .keyboard_input = .{ .context = editor, .dispatch = editorDispatchKey },
-        .get_selection_fn = editorGetSelection,
-        .get_selections_fn = editorGetSelections,
-        .set_selections_fn = editorSetSelections,
-        .cursor_position_fn = editorCursorPosition,
-        .cursor_view_line_fn = editorCursorViewLine,
-        .set_cursor_fn = editorSetCursor,
-        .move_logical_line_fn = editorMoveLogicalLine,
-        .move_wrapped_line_fn = editorMoveWrappedLine,
-        .clamp_normal_fn = editorClampNormal,
-        .apply_edits_fn = editorApplyEdits,
-        .insert_text_fn = editorInsertText,
-        .newline_fn = editorNewline,
-        .insert_tab_fn = editorInsertTab,
-        .outdent_fn = editorOutdent,
-        .indent_lines_fn = editorIndentLines,
-        .outdent_lines_fn = editorOutdentLines,
-        .delete_left_fn = editorDeleteLeft,
-        .delete_right_fn = editorDeleteRight,
-        .begin_undo_group_fn = editorBeginUndoGroup,
-        .end_undo_group_fn = editorEndUndoGroup,
-        .commit_undo_group_fn = editorCommitUndoGroup,
-        .undo_fn = editorUndo,
-        .redo_fn = editorRedo,
-        .reveal_range_fn = editorRevealRange,
-        .ensure_cursor_visible_fn = editorEnsureCursorVisible,
-        .top_view_line_fn = editorTopViewLine,
-        .set_top_view_line_fn = editorSetTopViewLine,
-        .scroll_view_lines_fn = editorScrollViewLines,
-        .text_height_fn = editorTextHeight,
-        .view_line_count_fn = editorViewLineCount,
-        .model_line_number_fn = editorModelLineNumber,
-        .set_message_fn = editorSetMessage,
-        .set_search_highlights_fn = editorSetSearchHighlights,
-    };
-}
-
-fn editorFrom(context: *anyopaque) *Editor {
-    return @ptrCast(@alignCast(context));
-}
-
-fn editorDispatchKey(context: *anyopaque, event: *const key_input.KeyInputEvent, fallback: ?key_input.KeyInputEvent) void {
-    var is_pasting = false;
-    _ = editor_input_dispatch.dispatch(editorFrom(context), fallback orelse event.*, &is_pasting);
-}
-
-fn tabDispatchEditorKey(context: *anyopaque, event: *const key_input.KeyInputEvent, fallback: ?key_input.KeyInputEvent) void {
-    const tab: *Tab = @ptrCast(@alignCast(context));
-    var key = event.*;
-    var is_pasting = false;
-    _ = tab.handleEditorKey(&key, &is_pasting, time_compat.milliTimestamp(tab.editor.clockIo()), fallback) catch |err| {
-        tab.editor.setMessage("edit failed: {s}", .{@errorName(err)});
-    };
-}
-
-fn tabCancelEditorSuggestions(context: *anyopaque) void {
-    const tab: *Tab = @ptrCast(@alignCast(context));
-    const controllers = tab.controllers orelse return;
-    const suggest = controllers.suggest orelse return;
-    suggest.cancelSnippetSession();
-    suggest.cancel();
-}
-
-fn editorGetSelection(context: *anyopaque) Selection {
-    return editorFrom(context).getSelection();
-}
-
-fn editorGetSelections(context: *anyopaque, allocator: Allocator) anyerror![]Selection {
-    return editorFrom(context).getSelectionsWithAllocator(allocator);
-}
-
-fn editorSetSelections(context: *anyopaque, selections: []const Selection) anyerror!void {
-    return editorFrom(context).setSelections(selections);
-}
-
-fn editorCursorPosition(context: *anyopaque) Position {
-    return editorFrom(context).modelCursorPosition();
-}
-
-fn editorCursorViewLine(context: *anyopaque) usize {
-    const editor = editorFrom(context);
-    return editor.viewPositionOfModelPosition(editor.modelCursorPosition()).lineNumber;
-}
-
-fn editorSetCursor(context: *anyopaque, position: Position) anyerror!void {
-    return editorFrom(context).setCursorPosition(position);
-}
-
-fn editorMoveLogicalLine(context: *anyopaque, down: bool, select: bool, count: usize) anyerror!void {
-    return editorFrom(context).moveLogicalLine(down, select, count);
-}
-
-fn editorMoveWrappedLine(context: *anyopaque, down: bool, select: bool, count: usize) anyerror!void {
-    const editor = editorFrom(context);
-    var remaining = @max(count, 1);
-    while (remaining > 0) : (remaining -= 1) {
-        if (down) try editor.moveDown(select) else try editor.moveUp(select);
-    }
-}
-
-fn editorClampNormal(context: *anyopaque) anyerror!void {
-    return editorFrom(context).clampCursorToLastChar();
-}
-
-fn editorApplyEdits(context: *anyopaque, edits: []const extension_api.ITextEdit, cursors: []const Position) anyerror!void {
-    const editor = editorFrom(context);
-    var translated = ArrayList(EditorTextEdit).init(editor.allocator);
-    defer translated.deinit();
-    for (edits) |edit| {
-        try translated.append(.{ .range = edit.range, .text = edit.text });
-    }
-    try editor.applyTextEdits(translated.items, cursors);
-}
-
-fn editorInsertText(context: *anyopaque, text: []const u8) anyerror!void {
-    return editorFrom(context).insertText(text);
-}
-
-fn editorNewline(context: *anyopaque) anyerror!void {
-    return editorFrom(context).newline();
-}
-
-fn editorInsertTab(context: *anyopaque) anyerror!void {
-    return editorFrom(context).insertTab();
-}
-
-fn editorOutdent(context: *anyopaque) anyerror!void {
-    return editorFrom(context).outdent();
-}
-
-fn editorIndentLines(context: *anyopaque) anyerror!void {
-    return editorFrom(context).indentLines();
-}
-
-fn editorOutdentLines(context: *anyopaque) anyerror!void {
-    return editorFrom(context).outdentLines();
-}
-
-fn editorDeleteLeft(context: *anyopaque) anyerror!void {
-    return editorFrom(context).deleteLeft();
-}
-
-fn editorDeleteRight(context: *anyopaque) anyerror!void {
-    return editorFrom(context).deleteRight();
-}
-
-fn editorBeginUndoGroup(context: *anyopaque) void {
-    editorFrom(context).beginUndoGroup();
-}
-
-fn editorEndUndoGroup(context: *anyopaque) void {
-    editorFrom(context).endUndoGroup();
-}
-
-fn editorCommitUndoGroup(context: *anyopaque) void {
-    editorFrom(context).commitUndoGroup();
-}
-
-fn editorUndo(context: *anyopaque) anyerror!void {
-    return editorFrom(context).undo();
-}
-
-fn editorRedo(context: *anyopaque) anyerror!void {
-    return editorFrom(context).redo();
-}
-
-fn editorRevealRange(context: *anyopaque, range: Range) void {
-    _ = editorFrom(context).revealRange(range, .Center);
-}
-
-fn editorEnsureCursorVisible(context: *anyopaque) void {
-    editorFrom(context).ensureCursorVisible();
-}
-
-fn editorTopViewLine(context: *anyopaque) usize {
-    return editorFrom(context).topViewLine();
-}
-
-fn editorSetTopViewLine(context: *anyopaque, line: usize) bool {
-    return editorFrom(context).setTopViewLine(line);
-}
-
-fn editorScrollViewLines(context: *anyopaque, delta: isize) bool {
-    return editorFrom(context).scrollViewLines(delta);
-}
-
-fn editorTextHeight(context: *anyopaque) usize {
-    return editorFrom(context).textHeight();
-}
-
-fn editorViewLineCount(context: *anyopaque) usize {
-    return editorFrom(context).viewLineCount();
-}
-
-fn editorModelLineNumber(context: *anyopaque, view_line: usize) usize {
-    return editorFrom(context).modelLineNumber(view_line);
-}
-
-fn editorSetMessage(context: *anyopaque, text: []const u8) void {
-    editorFrom(context).setMessage("{s}", .{text});
-}
-
-fn editorSetSearchHighlights(context: *anyopaque, matches: []const Range, current: ?Range) void {
-    editorFrom(context).setSearchHighlights(matches, current);
-}
 
 fn activeTextEditor(context: *anyopaque) ?ITextEditor {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));

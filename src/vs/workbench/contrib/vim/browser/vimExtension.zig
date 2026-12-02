@@ -6,6 +6,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const extension_api = @import("../../../api/common/extensionApi.zig");
+const modal_adapter = @import("../../../api/browser/modalHostAdapter.zig");
 const vim_engine = @import("../../../../editor/contrib/vim/browser/vimEngine.zig");
 const VimEngine = vim_engine.VimEngine;
 const Registers = vim_engine.Registers;
@@ -46,9 +47,9 @@ const VimExtensionState = struct {
             engine.editor = editor;
             return engine;
         }
-        const engine = try VimEngine.init(self.allocator, editor, self.context.window, self.context.commands, &self.registers);
+        const engine = try VimEngine.init(self.allocator, editor, modal_adapter.window(self.context.window), modal_adapter.commands(self.context.commands), &self.registers);
         errdefer engine.deinit();
-        engine.setHistoryService(self.context.history);
+        engine.setHistoryService(modal_adapter.history(self.context.history));
         try self.engines.put(key, engine);
         return engine;
     }

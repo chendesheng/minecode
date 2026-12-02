@@ -3,25 +3,49 @@
 const std = @import("std");
 const variables = @import("../../browser/snippetVariables.zig");
 const parser = @import("../../browser/snippetParser.zig");
-const labels = @import("../../../../../workbench/services/label/common/labelService.zig");
-const workspace_mod = @import("../../../../../workbench/services/workspaces/common/workspaceContextService.zig");
+const label = @import("../../../../../platform/label/common/label.zig");
+
+/// The editor test supplies the label contract directly: a workspace root
+/// and the platform `ILabelService` behavior for a resource inside or outside
+/// it.
+const TestWorkspace = struct {
+    root: ?[]const u8 = null,
+
+    fn getUriLabel(context: *anyopaque, allocator: std.mem.Allocator, resource: std.Uri, options: label.LabelOptions) anyerror![]u8 {
+        const self: *TestWorkspace = @ptrCast(@alignCast(context));
+        const path = switch (resource.path) {
+            .raw => |value| value,
+            .percent_encoded => |value| value,
+        };
+        const root = self.root orelse return allocator.dupe(u8, path);
+        if (options.noPrefix) {
+            const inside = path.len > root.len and std.mem.startsWith(u8, path, root) and
+                (path[root.len] == '/' or path[root.len] == '\\');
+            if (!inside) return allocator.dupe(u8, path);
+            return std.fs.path.relativeAlloc(allocator, ".", null, root, path);
+        }
+        return std.fs.path.join(allocator, &.{ root, path });
+    }
+
+    fn interface(self: *TestWorkspace) label.ILabelService {
+        return .{ .context = self, .get_uri_label = getUriLabel };
+    }
+};
 
 test "snippet variables: RELATIVE_FILEPATH is a workspace label, not a cwd lookup" {
     const a = std.testing.allocator;
-    const workspace = try workspace_mod.WorkspaceContextService.initEmpty(a, "test");
-    defer workspace.deinit();
-    var service = labels.LabelService{ .workspace = workspace };
+    var workspace: TestWorkspace = .{};
     const root = if (@import("builtin").os.tag == .windows) "C:\\foo" else "/foo";
     const path = try std.fs.path.join(a, &.{ root, "files", "text.txt" });
     defer a.free(path);
     const snippet = try parser.TextmateSnippet.init(a);
     defer snippet.deinit();
     const variable = try snippet.newVariable("RELATIVE_FILEPATH");
-    var resolver = variables.ModelBasedVariableResolver{ .model_path = path, .label_service = service.interface() };
+    var resolver = variables.ModelBasedVariableResolver{ .model_path = path, .label_service = workspace.interface() };
     const absolute = (try resolver.resolve(a, variable)).?;
     defer a.free(absolute);
     try std.testing.expectEqualStrings(path, absolute);
-    try workspace.addFolder(root);
+    workspace.root = root;
     const result = (try resolver.resolve(a, variable)).?;
     defer a.free(result);
     const expected = try std.fs.path.join(a, &.{ "files", "text.txt" });

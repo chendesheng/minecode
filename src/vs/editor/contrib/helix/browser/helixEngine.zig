@@ -16,13 +16,13 @@ const helixSelection = @import("./helixSelection.zig");
 const TextReader = @import("../../modal/common/textReader.zig").TextReader;
 const bracket_text_objects = @import("../../../common/model/bracketPairsTextModelPart/bracketTextObjects.zig");
 const InternalModelContentChangeEvent = @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent;
-const extension_api = @import("../../../../workbench/api/common/extensionApi.zig");
+const modal_host = @import("../../modal/common/modalHost.zig");
 const ui = @import("ui");
 
-const ITextEditor = extension_api.ITextEditor;
-const IWindowService = extension_api.IWindowService;
-const ICommandService = extension_api.ICommandService;
-const KeyInputEvent = extension_api.KeyInputEvent;
+const ITextEditor = modal_host.ITextEditor;
+const IWindowService = modal_host.IWindowService;
+const ICommandService = modal_host.ICommandService;
+const KeyInputEvent = modal_host.KeyInputEvent;
 
 /// Matches highlighted while a search is active or previewed. Mirrors the find
 /// contribution's result cap so a pathological pattern cannot build an
@@ -152,7 +152,7 @@ pub const HelixEngine = struct {
     editor_closed: bool = false,
     window: IWindowService,
     commands: ICommandService,
-    history: ?extension_api.IHistoryService = null,
+    history: ?modal_host.IHistoryService = null,
     mode: Mode = .normal,
     /// The mode a minor mode returns to; set when a minor mode is entered.
     minor_select: bool = false,
@@ -284,7 +284,7 @@ pub const HelixEngine = struct {
         self.allocator.destroy(self);
     }
 
-    pub fn setHistoryService(self: *HelixEngine, history: extension_api.IHistoryService) void {
+    pub fn setHistoryService(self: *HelixEngine, history: modal_host.IHistoryService) void {
         self.history = history;
     }
 
@@ -1101,7 +1101,7 @@ pub const HelixEngine = struct {
             ends[index] = finalPosition(output.items, final_ends[index]);
         }
 
-        const translated = try self.allocator.alloc(extension_api.ITextEdit, edits.len);
+        const translated = try self.allocator.alloc(modal_host.ITextEdit, edits.len);
         defer self.allocator.free(translated);
         for (edits, 0..) |edit, index| {
             translated[index] = .{ .range = edit.range, .text = edit.text };

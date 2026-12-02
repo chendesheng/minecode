@@ -13,13 +13,13 @@ const Selection = @import("../../../common/core/selection.zig").Selection;
 const bracket_text_objects = @import("../../../common/model/bracketPairsTextModelPart/bracketTextObjects.zig");
 const TextReader = @import("../../modal/common/textReader.zig").TextReader;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
-const extension_api = @import("../../../../workbench/api/common/extensionApi.zig");
+const modal_host = @import("../../modal/common/modalHost.zig");
 const ui = @import("ui");
 
-const ITextEditor = extension_api.ITextEditor;
-const IWindowService = extension_api.IWindowService;
-const ICommandService = extension_api.ICommandService;
-const KeyInputEvent = extension_api.KeyInputEvent;
+const ITextEditor = modal_host.ITextEditor;
+const IWindowService = modal_host.IWindowService;
+const ICommandService = modal_host.ICommandService;
+const KeyInputEvent = modal_host.KeyInputEvent;
 
 /// Matches highlighted while a search is active or previewed. Mirrors the find
 /// contribution's result cap so a pathological pattern cannot build an
@@ -165,7 +165,7 @@ pub const VimEngine = struct {
     owns_registers: bool = false,
     status_buf: [192]u8 = undefined,
     ignore_case: bool = false,
-    history: ?extension_api.IHistoryService = null,
+    history: ?modal_host.IHistoryService = null,
     macros: [26]?ArrayList(RecordedKey) = std.mem.zeroes([26]?ArrayList(RecordedKey)),
     macro_register: ?usize = null,
     pending_macro_record: bool = false,
@@ -263,7 +263,7 @@ pub const VimEngine = struct {
         return "";
     }
 
-    pub fn setHistoryService(self: *VimEngine, history: extension_api.IHistoryService) void {
+    pub fn setHistoryService(self: *VimEngine, history: modal_host.IHistoryService) void {
         self.history = history;
     }
 
@@ -1101,7 +1101,7 @@ pub const VimEngine = struct {
         defer self.editor.endUndoGroup();
         try self.editor.setCursor(Position.init(line, 1));
         try self.editor.applyEdits(
-            &[_]extension_api.ITextEdit{.{ .range = Range.init(line, 1, line, self.lineMaxColumn(line)), .text = undo.text }},
+            &[_]modal_host.ITextEdit{.{ .range = Range.init(line, 1, line, self.lineMaxColumn(line)), .text = undo.text }},
             &[_]Position{Position.init(line, 1)},
         );
         self.allocator.free(undo.text);
@@ -1206,7 +1206,7 @@ pub const VimEngine = struct {
         self.editor.beginUndoGroup();
         defer self.editor.endUndoGroup();
         const range = Range.init(cursor.lineNumber, start + 1, cursor.lineNumber, end + 1);
-        try self.editor.applyEdits(&[_]extension_api.ITextEdit{.{ .range = range, .text = replacement }}, &[_]Position{Position.init(cursor.lineNumber, start + replacement.len)});
+        try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = range, .text = replacement }}, &[_]Position{Position.init(cursor.lineNumber, start + replacement.len)});
     }
 
     fn paragraphTarget(self: *VimEngine, forward: bool, count: usize) !usize {
@@ -1317,7 +1317,7 @@ pub const VimEngine = struct {
         defer self.allocator.free(text);
         try self.registers.set(self.selectedRegister(), text, linewise);
         try self.editor.setCursor(range.startPosition());
-        try self.editor.applyEdits(&[_]extension_api.ITextEdit{.{ .range = range, .text = "" }}, &[_]Position{range.startPosition()});
+        try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = range, .text = "" }}, &[_]Position{range.startPosition()});
         if (operator == .change) {
             keep_group = true;
             try self.enterInsert(true);
@@ -1338,7 +1338,7 @@ pub const VimEngine = struct {
         try prefix.appendNTimes('\t', target / VIM_TAB_STOP);
         try prefix.appendNTimes(' ', target % VIM_TAB_STOP);
         try self.editor.applyEdits(
-            &[_]extension_api.ITextEdit{.{ .range = Range.init(line_number, 1, line_number, 1 + info.prefix_len), .text = prefix.items }},
+            &[_]modal_host.ITextEdit{.{ .range = Range.init(line_number, 1, line_number, 1 + info.prefix_len), .text = prefix.items }},
             &[_]Position{Position.init(line_number, 1)},
         );
     }
@@ -1378,7 +1378,7 @@ pub const VimEngine = struct {
         defer self.allocator.free(text);
         try self.registers.set(self.selectedRegister(), text, false);
         try self.editor.setCursor(range.startPosition());
-        try self.editor.applyEdits(&[_]extension_api.ITextEdit{.{ .range = range, .text = "" }}, &[_]Position{range.startPosition()});
+        try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = range, .text = "" }}, &[_]Position{range.startPosition()});
         self.insert_group = true;
         self.mode = .insert;
         self.resetPending();
@@ -1472,7 +1472,7 @@ pub const VimEngine = struct {
                 .text = try self.allocator.dupe(u8, original.items),
             });
             try self.editor.applyEdits(
-                &[_]extension_api.ITextEdit{.{ .range = range, .text = buffer[0..len] }},
+                &[_]modal_host.ITextEdit{.{ .range = range, .text = buffer[0..len] }},
                 &[_]Position{Position.init(cursor.lineNumber, cursor.column + len)},
             );
         } else {
@@ -1497,7 +1497,7 @@ pub const VimEngine = struct {
                 try self.nextColumn(entry.position.lineNumber, entry.position.column),
             );
             try self.editor.applyEdits(
-                &[_]extension_api.ITextEdit{.{ .range = range, .text = entry.text }},
+                &[_]modal_host.ITextEdit{.{ .range = range, .text = entry.text }},
                 &[_]Position{entry.position},
             );
             try self.editor.setCursor(entry.position);
@@ -2225,7 +2225,7 @@ pub const VimEngine = struct {
             return true;
         }
 
-        var edits = ArrayList(extension_api.ITextEdit).init(self.allocator);
+        var edits = ArrayList(modal_host.ITextEdit).init(self.allocator);
         defer edits.deinit();
         var line = bounds.start_line;
         while (line <= bounds.end_line) : (line += 1) {
@@ -2370,7 +2370,7 @@ pub const VimEngine = struct {
             try self.editor.setCursor(position);
             self.editor.beginUndoGroup();
             defer self.editor.endUndoGroup();
-            try self.editor.applyEdits(&[_]extension_api.ITextEdit{.{ .range = Range.fromPositions(position, position), .text = text.items }}, &[_]Position{Position.init(line, 1)});
+            try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = Range.fromPositions(position, position), .text = text.items }}, &[_]Position{Position.init(line, 1)});
             // Vim leaves the cursor on the first non-blank of the first
             // pasted line.
             try self.editor.setCursor(self.firstNonBlank(@min(line, self.editor.model.getLineCount())));
@@ -2379,7 +2379,7 @@ pub const VimEngine = struct {
             try self.editor.setCursor(position);
             self.editor.beginUndoGroup();
             defer self.editor.endUndoGroup();
-            try self.editor.applyEdits(&[_]extension_api.ITextEdit{.{ .range = Range.fromPositions(position, position), .text = text.items }}, &[_]Position{position});
+            try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = Range.fromPositions(position, position), .text = text.items }}, &[_]Position{position});
             // Vim leaves the cursor on the last character of the pasted text.
             if (text.items.len > 0) {
                 const end_offset = self.editor.model.getOffsetAt(position) + text.items.len - 1;
@@ -2400,7 +2400,7 @@ pub const VimEngine = struct {
         const end = Position.init(cursor.lineNumber + lines, 1);
         self.editor.beginUndoGroup();
         defer self.editor.endUndoGroup();
-        try self.editor.applyEdits(&[_]extension_api.ITextEdit{.{ .range = Range.fromPositions(start, end), .text = separator }}, &[_]Position{start});
+        try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = Range.fromPositions(start, end), .text = separator }}, &[_]Position{start});
         // The join point is the end of the first line; when the second line is
         // empty that is the last character, not the position after it.
         try self.clampNormal();
@@ -2418,7 +2418,7 @@ pub const VimEngine = struct {
         toggleAsciiCase(text);
         self.editor.beginUndoGroup();
         defer self.editor.endUndoGroup();
-        try self.editor.applyEdits(&[_]extension_api.ITextEdit{.{ .range = range, .text = text }}, &[_]Position{cursor});
+        try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = range, .text = text }}, &[_]Position{cursor});
         // Vim advances over the toggled characters and stops on the last
         // character when the count reaches the end of the line.
         var next = end;
@@ -2446,7 +2446,7 @@ pub const VimEngine = struct {
         self.editor.beginUndoGroup();
         defer self.editor.endUndoGroup();
         try self.editor.applyEdits(
-            &[_]extension_api.ITextEdit{.{ .range = range, .text = text }},
+            &[_]modal_host.ITextEdit{.{ .range = range, .text = text }},
             &[_]Position{range.startPosition()},
         );
         try self.editor.setCursor(range.startPosition());
@@ -2468,7 +2468,7 @@ pub const VimEngine = struct {
         self.editor.beginUndoGroup();
         defer self.editor.endUndoGroup();
         try self.editor.applyEdits(
-            &[_]extension_api.ITextEdit{.{ .range = Range.fromPositions(cursor, end), .text = replacement.items }},
+            &[_]modal_host.ITextEdit{.{ .range = Range.fromPositions(cursor, end), .text = replacement.items }},
             &[_]Position{cursor},
         );
     }
