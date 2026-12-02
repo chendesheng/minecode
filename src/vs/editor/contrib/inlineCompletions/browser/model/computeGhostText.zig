@@ -1,16 +1,16 @@
-// Port of the prefix-mode subset of
+// Port of
 // `src/vs/editor/contrib/inlineCompletions/browser/model/computeGhostText.ts`.
 //
-// The terminal currently renders one ghost-text part per line and does not
-// implement the upstream subword LCS/smart-bracket diff. Prefix mode (the
-// default `editor.inlineSuggest.mode` fallback) is ported literally: after
-// removing the common prefix, only trailing insertions are visible.
+// Prefix and subword modes use the shared LCS diff and produce the same
+// insertion-only parts as upstream. Smart mode currently uses the subword
+// diff; the smart-bracket preprocessing of `smartDiff` is still deferred.
 const std = @import("std");
 const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const TextReplacement = @import("../../../../common/core/edits/textEdit.zig").TextReplacement;
 const Position = @import("../../../../common/core/position.zig").Position;
 const Range = @import("../../../../common/core/range.zig").Range;
 const helpers = @import("singleTextEditHelpers.zig");
+const diff = @import("../../../../../base/common/diff/diff.zig");
 
 pub const Mode = enum { prefix, subword, subword_smart };
 
@@ -67,7 +67,6 @@ pub fn computeGhostText(allocator: std.mem.Allocator, edit: TextReplacement, mod
     var e = try helpers.singleTextRemoveCommonPrefix(allocator, edit, model, null);
     defer allocator.free(e.text);
     if (e.range.endLineNumber != e.range.startLineNumber) return null;
-    if (mode != .prefix) return null;
 
     const source = try model.getLineContent(e.range.startLineNumber);
     defer source.deinit();
@@ -90,21 +89,35 @@ pub fn computeGhostText(allocator: std.mem.Allocator, edit: TextReplacement, mod
 
     const value = try model.getValueInRange(e.range, .LF);
     defer value.deinit();
+    if (value.items.len > 5000 or e.text.len > 5000) return null;
     if (preview_suffix_length > 0) {
         // The non-preview split is only consumed by the subword modes.
         return null;
     }
-    if (!std.mem.startsWith(u8, e.text, value.items)) return null;
-    const remainder = e.text[value.items.len..];
+    const changes = try diff.stringDiff(allocator, value.items, e.text, false);
+    defer allocator.free(changes);
+    if (mode == .prefix) {
+        if (changes.len > 1) return null;
+        if (changes.len == 1 and changes[0].originalStart != @as(isize, @intCast(value.items.len))) return null;
+    }
     var parts: std.ArrayList(Part) = .empty;
     errdefer {
         for (parts.items) |part| allocator.free(part.text);
         parts.deinit(allocator);
     }
-    if (remainder.len != 0) {
-        try parts.append(allocator, .{ .column = e.range.startColumn + value.items.len, .text = try allocator.dupe(u8, remainder) });
+    for (changes) |change| {
+        if (change.originalLength > 0) return null;
+        if (change.modifiedLength == 0) continue;
+        const insert_column = e.range.startColumn + @as(usize, @intCast(change.originalStart + change.originalLength));
+        if (mode == .subword_smart) {
+            if (cursor_position) |cursor| {
+                if (cursor.lineNumber == e.range.startLineNumber and insert_column < cursor.column) return null;
+            }
+        }
+        const start: usize = @intCast(change.modifiedStart);
+        const end: usize = @intCast(change.modifiedStart + change.modifiedLength);
+        try parts.append(allocator, .{ .column = insert_column, .text = try allocator.dupe(u8, e.text[start..end]) });
     }
-    _ = cursor_position;
     return .{ .allocator = allocator, .line_number = e.range.startLineNumber, .parts = try parts.toOwnedSlice(allocator) };
 }
 
@@ -145,4 +158,24 @@ test "computeGhostText accepts an empty insertion" {
     var ghost = (try computeGhostText(std.testing.allocator, edit, ctx.model, .prefix, null, 0)).?;
     defer ghost.deinit();
     try std.testing.expect(ghost.isEmpty());
+}
+
+test "computeGhostText subword inserts around a matched suffix" {
+    const test_support = @import("../../../../test/common/port/testSupport.zig");
+    var ctx = try test_support.TestModel.init(std.testing.allocator, "foo()baz", "nullLanguage");
+    defer ctx.deinit();
+    const edit = TextReplacement.init(Range.init(1, 4, 1, 6), "(x);");
+    var ghost = (try computeGhostText(std.testing.allocator, edit, ctx.model, .subword, null, 0)).?;
+    defer ghost.deinit();
+    const rendered = try ghost.render(std.testing.allocator, "foo()baz");
+    defer std.testing.allocator.free(rendered);
+    try std.testing.expectEqualStrings("foo(x);baz", rendered);
+}
+
+test "computeGhostText smart mode hides insertions before the cursor" {
+    const test_support = @import("../../../../test/common/port/testSupport.zig");
+    var ctx = try test_support.TestModel.init(std.testing.allocator, "foo()", "nullLanguage");
+    defer ctx.deinit();
+    const edit = TextReplacement.init(Range.init(1, 4, 1, 6), "(x);");
+    try std.testing.expect((try computeGhostText(std.testing.allocator, edit, ctx.model, .subword_smart, Position.init(1, 6), 0)) == null);
 }
