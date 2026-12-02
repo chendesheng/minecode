@@ -1,4 +1,6 @@
 const std = @import("std");
+const codicons = @import("../../base/common/codicons.zig");
+const icon_presentation = @import("../../platform/theme/common/iconPresentation.zig");
 const Io = std.Io;
 const ArrayList = std.array_list.Managed;
 const Allocator = std.mem.Allocator;
@@ -742,16 +744,42 @@ pub const ReferenceProvider = struct {
 };
 
 /// Terminal counterpart of SymbolKinds.toIcon, shared by outline and diff
-/// breadcrumbs. Document symbols use the extension API's numeric kinds.
+/// breadcrumbs. Document symbols use the extension API's numeric kinds; the
+/// inventory's fallbacks are the glyphs the terminal used before the icon port.
 pub const SymbolKinds = struct {
-    pub fn terminalGlyph(kind: u32) []const u8 {
+    pub fn terminalIcon(kind: u32) icon_presentation.Icon {
         return switch (kind) {
-            1, 2, 3 => "N",
-            4, 9, 10, 22 => "◇",
-            5, 8, 11 => "ƒ",
-            6, 7, 12, 13, 21 => "·",
-            else => "◇",
+            1, 2, 3 => icon_presentation.codicon(codicons.Codicon.symbolNamespace, "N"),
+            4 => icon_presentation.codicon(codicons.Codicon.symbolClass, "◇"),
+            5, 8, 11 => icon_presentation.codicon(codicons.Codicon.symbolMethod, "ƒ"),
+            6 => icon_presentation.codicon(codicons.Codicon.symbolProperty, "·"),
+            7 => icon_presentation.codicon(codicons.Codicon.symbolField, "·"),
+            9 => icon_presentation.codicon(codicons.Codicon.symbolEnum, "◇"),
+            10 => icon_presentation.codicon(codicons.Codicon.symbolInterface, "◇"),
+            12 => icon_presentation.codicon(codicons.Codicon.symbolVariable, "·"),
+            13 => icon_presentation.codicon(codicons.Codicon.symbolConstant, "·"),
+            14 => icon_presentation.codicon(codicons.Codicon.symbolString, "◇"),
+            15 => icon_presentation.codicon(codicons.Codicon.symbolNumeric, "◇"),
+            16, 20 => icon_presentation.codicon(codicons.Codicon.symbolBoolean, "◇"),
+            17 => icon_presentation.codicon(codicons.Codicon.symbolArray, "◇"),
+            18 => icon_presentation.codicon(codicons.Codicon.symbolNamespace, "◇"),
+            19 => icon_presentation.codicon(codicons.Codicon.symbolKey, "◇"),
+            21 => icon_presentation.codicon(codicons.Codicon.symbolEnumMember, "·"),
+            22 => icon_presentation.codicon(codicons.Codicon.symbolStructure, "◇"),
+            23 => icon_presentation.codicon(codicons.Codicon.symbolEvent, "◇"),
+            24 => icon_presentation.codicon(codicons.Codicon.symbolOperator, "◇"),
+            25 => icon_presentation.codicon(codicons.Codicon.symbolParameter, "◇"),
+            else => icon_presentation.codicon(codicons.Codicon.symbolMisc, "◇"),
         };
+    }
+
+    pub fn terminalGlyph(kind: u32) []const u8 {
+        return terminalIcon(kind).fallback;
+    }
+
+    pub fn terminalGlyphWith(kind: u32, icons: ?icon_presentation.IIconPresenter) []const u8 {
+        const value = terminalIcon(kind);
+        return if (icons) |presenter| presenter.resolveIcon(value) else value.fallback;
     }
 };
 

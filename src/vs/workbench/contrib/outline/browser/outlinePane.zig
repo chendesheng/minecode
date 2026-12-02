@@ -25,6 +25,9 @@
 // source.
 
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
+const languages = @import("../../../../editor/common/languages.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const views = @import("../../../common/views.zig");
@@ -161,8 +164,8 @@ pub const OutlinePane = struct {
 
     pub const more_actions_id = "outline.moreActions";
     pub const empty_title_actions: []const views.TitleAction = &.{
-        .{ .id = "outline.collapse", .label = "Collapse All", .glyph = 0xeac5 },
-        .{ .id = more_actions_id, .label = "More Actions", .glyph = 0xea7c },
+        .{ .id = "outline.collapse", .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟") },
+        .{ .id = more_actions_id, .label = "More Actions", .icon = icon_presentation.codicon(codicons.Codicon.ellipsis, "…") },
     };
 
     pub fn titleActions(self: *OutlinePane) []const views.TitleAction {
@@ -173,9 +176,12 @@ pub const OutlinePane = struct {
             .{
                 .id = if (all_collapsed) "outline.expand" else "outline.collapse",
                 .label = if (all_collapsed) "Expand All" else "Collapse All",
-                .glyph = if (all_collapsed) 0xeb95 else 0xeac5,
+                .icon = if (all_collapsed)
+                    icon_presentation.codicon(codicons.Codicon.expandAll, "⊞")
+                else
+                    icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟"),
             },
-            .{ .id = more_actions_id, .label = "More Actions", .glyph = 0xea7c },
+            .{ .id = more_actions_id, .label = "More Actions", .icon = icon_presentation.codicon(codicons.Codicon.ellipsis, "…") },
         };
         return &self.action_buf;
     }
@@ -682,7 +688,7 @@ pub const OutlinePane = struct {
             if (col < width) col += 1;
         }
         if (col < width) {
-            const glyph = goto_symbol.glyph(item.symbol_kind orelse 0);
+            const glyph = languages.SymbolKinds.terminalGlyphWith(item.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null);
             const fitted = try fitText(self.allocator, glyph, width - col, true);
             defer self.allocator.free(fitted);
             const drawn = ui.text.width(fitted);

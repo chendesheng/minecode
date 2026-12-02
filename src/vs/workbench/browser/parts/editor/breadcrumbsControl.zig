@@ -246,7 +246,7 @@ pub const BreadcrumbsControl = struct {
                         .label = outline.label,
                         .kind = .symbol,
                         .icon = if (self.settings.icons)
-                            .{ .text = self.host.symbol_icon(self.host.context, outline.symbol_kind) }
+                            .{ .text = @import("../../../../editor/common/languages.zig").SymbolKinds.terminalGlyphWith(outline.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null) }
                         else
                             .none,
                     });

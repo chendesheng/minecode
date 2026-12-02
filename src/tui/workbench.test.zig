@@ -8804,7 +8804,9 @@ test "Workbench: outline side panel shows provider symbols" {
     const actions = view.titleActions();
     try std.testing.expectEqual(@as(usize, 2), actions.len);
     try std.testing.expectEqualStrings("outline.collapse", actions[0].id);
-    try std.testing.expectEqual(@as(u21, 0xeac5), actions[0].glyph);
+    try std.testing.expectEqualStrings("collapse-all", actions[0].icon.?.theme_icon.id);
+    try std.testing.expectEqualStrings("⊟", actions[0].icon.?.fallback);
+    try std.testing.expectEqualStrings("…", actions[1].icon.?.fallback);
     try std.testing.expectEqualStrings(OutlinePane.more_actions_id, actions[1].id);
     try workbench.commands.execute(OutlinePane.more_actions_id);
     try std.testing.expect(!workbench.isQuickAccessOpen());
