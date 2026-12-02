@@ -16396,7 +16396,11 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     const hook_path = try std.fs.path.join(allocator, &.{ root, ".git", "hooks", "pre-commit" });
     defer allocator.free(hook_path);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = hook_path, .data = "#!/bin/sh\ntouch .git/cancel-started\nsleep 30\n" });
-    try std.Io.Dir.cwd().setFilePermissions(io, hook_path, std.Io.File.Permissions.executable_file, .{});
+    // Git for Windows runs the shebang hook directly; the POSIX bit has no
+    // representation there and `dirSetFilePermissions` is not implemented.
+    if (builtin.os.tag != .windows) {
+        try std.Io.Dir.cwd().setFilePermissions(io, hook_path, std.Io.File.Permissions.executable_file, .{});
+    }
 
     const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
     defer allocator.free(path);
