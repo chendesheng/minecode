@@ -1,9 +1,9 @@
 // Port of
 // `src/vs/editor/contrib/inlineCompletions/browser/model/computeGhostText.ts`.
 //
-// Prefix and subword modes use the shared LCS diff and produce the same
-// insertion-only parts as upstream. Smart mode currently uses the subword
-// diff; the smart-bracket preprocessing of `smartDiff` is still deferred.
+// Prefix, subword and smart modes use the shared LCS diff and produce the
+// same insertion-only parts as upstream; smart mode encodes parentheses by
+// nesting level/group. The preview-suffix split remains deferred.
 const std = @import("std");
 const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const TextReplacement = @import("../../../../common/core/edits/textEdit.zig").TextReplacement;
@@ -94,7 +94,10 @@ pub fn computeGhostText(allocator: std.mem.Allocator, edit: TextReplacement, mod
         // The non-preview split is only consumed by the subword modes.
         return null;
     }
-    const changes = try diff.stringDiff(allocator, value.items, e.text, false);
+    const changes = if (mode == .subword_smart)
+        (try smartStringDiff(allocator, value.items, e.text)) orelse return null
+    else
+        try diff.stringDiff(allocator, value.items, e.text, false);
     defer allocator.free(changes);
     if (mode == .prefix) {
         if (changes.len > 1) return null;
@@ -178,4 +181,86 @@ test "computeGhostText smart mode hides insertions before the cursor" {
     defer ctx.deinit();
     const edit = TextReplacement.init(Range.init(1, 4, 1, 6), "(x);");
     try std.testing.expect((try computeGhostText(std.testing.allocator, edit, ctx.model, .subword_smart, Position.init(1, 6), 0)) == null);
+}
+
+const BracketSequence = struct {
+    elements: []i32,
+
+    fn init(allocator: std.mem.Allocator, text: []const u8, max_char: i32, smart: bool) !BracketSequence {
+        const elements = try allocator.alloc(i32, text.len);
+        var level: i32 = 0;
+        var group: i32 = 0;
+        for (text, 0..) |byte, index| {
+            if (smart and byte == '(') {
+                const id = group * 100 + level;
+                elements[index] = max_char + 2 * id + 1;
+                level += 1;
+            } else if (smart and byte == ')') {
+                level = @max(level - 1, 0);
+                const id = group * 100 + level;
+                elements[index] = max_char + 2 * id + 2;
+                if (level == 0) group += 1;
+            } else {
+                elements[index] = @as(i32, byte);
+            }
+        }
+        return .{ .elements = elements };
+    }
+
+    fn deinit(self: *BracketSequence, allocator: std.mem.Allocator) void {
+        allocator.free(self.elements);
+    }
+
+    fn sequence(self: *BracketSequence) diff.ISequence {
+        return .{ .context = self, .getElementsFn = struct {
+            fn get(context: *anyopaque) diff.Elements {
+                const self_: *BracketSequence = @ptrCast(@alignCast(context));
+                return .{ .ints = self_.elements };
+            }
+        }.get };
+    }
+};
+
+/// Upstream `smartDiff`: encodes parentheses by nesting level and group so an
+/// opening bracket only matches the corresponding closing bracket, then runs
+/// the same LCS. Bracket preprocessing is ASCII-only (`(`/`)`), matching the
+/// upstream TODO for other bracket kinds.
+fn smartStringDiff(allocator: std.mem.Allocator, original: []const u8, modified: []const u8) !?[]diff.DiffChange {
+    if (original.len > 5000 or modified.len > 5000) return null;
+    var max_char: i32 = 0;
+    for (original) |byte| max_char = @max(max_char, @as(i32, byte));
+    for (modified) |byte| max_char = @max(max_char, @as(i32, byte));
+    var left = try BracketSequence.init(allocator, original, max_char, true);
+    defer left.deinit(allocator);
+    var right = try BracketSequence.init(allocator, modified, max_char, true);
+    defer right.deinit(allocator);
+    var lcs = try diff.LcsDiff.init(allocator, left.sequence(), right.sequence(), null);
+    defer lcs.deinit();
+    var result = try lcs.computeDiff(false);
+    defer result.deinit(allocator);
+    return try allocator.dupe(diff.DiffChange, result.changes);
+}
+
+test "computeGhostText smart mode matches parentheses by nesting" {
+    const test_support = @import("../../../../test/common/port/testSupport.zig");
+    var ctx = try test_support.TestModel.init(std.testing.allocator, "console.log()", "nullLanguage");
+    defer ctx.deinit();
+    const edit = TextReplacement.init(Range.init(1, 1, 1, 14), "console.log({ label: \"(\" })");
+    var ghost = (try computeGhostText(std.testing.allocator, edit, ctx.model, .subword_smart, Position.init(1, 12), 0)).?;
+    defer ghost.deinit();
+    const rendered = try ghost.render(std.testing.allocator, "console.log()");
+    defer std.testing.allocator.free(rendered);
+    try std.testing.expectEqualStrings("console.log({ label: \"(\" })", rendered);
+}
+
+test "computeGhostText smart mode keeps a closing parenthesis match" {
+    const test_support = @import("../../../../test/common/port/testSupport.zig");
+    var ctx = try test_support.TestModel.init(std.testing.allocator, ")", "nullLanguage");
+    defer ctx.deinit();
+    const edit = TextReplacement.init(Range.init(1, 1, 1, 2), "())");
+    var ghost = (try computeGhostText(std.testing.allocator, edit, ctx.model, .subword_smart, Position.init(1, 1), 0)).?;
+    defer ghost.deinit();
+    const rendered = try ghost.render(std.testing.allocator, ")");
+    defer std.testing.allocator.free(rendered);
+    try std.testing.expectEqualStrings("())", rendered);
 }
