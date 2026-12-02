@@ -6836,7 +6836,11 @@ test "Editor: Alt+F dispatches formatDocument" {
     // narrow contract and assert that the resolved action runs on this editor.
     const Dispatch = struct {
         fn dispatch(_: *anyopaque, target: *anyopaque, key: input.KeyEvent) !bool {
-            if (key.key != .{ .char = 'F' } or !key.mods.alt) return false;
+            if (!key.mods.alt) return false;
+            switch (key.key) {
+                .char => |ch| if (ch != 'F') return false,
+                else => return false,
+            }
             const target_editor: *Editor = @ptrCast(@alignCast(target));
             return target_editor.executeShortcutCommand("editor.action.formatDocument");
         }
