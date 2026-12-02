@@ -2980,17 +2980,19 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   actions), search options/replace/result toolbars, SCM commit/refresh/history
   actions and ref badges, terminal tab/split/kill/picker controls, extension
   list and editor metrics, completion kinds, document-symbol kinds (outline,
-  breadcrumbs) and test-explorer actions/twisties/states. File/folder theme
-  icons remain the existing Nerd Font file-icon presentation (outside the
-  inventory).
+  breadcrumbs), quick-pick checkboxes/buttons/actions, context-menu marks,
+  Explorer twisties, editor/diff title toolbars, the code-action lightbulb,
+  parameter-hint overload controls, the SCM commit/sync button and the
+  line-number margin's fold/quick-diff markers. File/folder theme icons remain
+  the existing Nerd Font file-icon presentation (outside the inventory).
 - Remaining inventory rows still use their previous terminal glyphs and are
   the next migration steps: the editor find widget (its theme is not wired in
-  the TUI yet), diff-editor chrome and quick diff, test-results rows, quick
-  pick buttons/checkboxes, tree twisties and checked marks, context menus,
-  accessible view/peek view controls, sticky-scroll fold controls, gutter/
-  glyph-margin/decorations, editor title and debug toolbars, and the git
-  status-bar branch/ahead/behind text. They should carry upstream `ThemeIcon`
-  IDs and inventory fallbacks rather than new literal glyphs.
+  the TUI yet), diff-editor gutter features, test-results rows, generic-tree
+  twisties/checked marks, accessible view/peek view controls, sticky-scroll
+  fold controls, glyph-margin diagnostics/breakpoints, other debug/editor
+  toolbars, and the git status-bar branch/ahead/behind text. They should carry
+  upstream `ThemeIcon` IDs and inventory fallbacks rather than new literal
+  glyphs.
 
 ## Notifications
 
