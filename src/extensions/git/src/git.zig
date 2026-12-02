@@ -687,9 +687,12 @@ pub const Git = struct {
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
         if (!result.term.success()) {
-            // Upstream `Git.checkout` maps "Please commit your changes or
-            // stash them" to GitErrorCodes.DirtyWorkTree.
-            if (std.mem.indexOf(u8, result.stderr, "Please commit your changes or stash them") != null or
+            // Upstream `Git.checkout` maps the dirty-worktree advice to
+            // GitErrorCodes.DirtyWorkTree. Newer Git can omit the advice tail
+            // (`advice.commitBeforeMerge`), so match the stable error line as
+            // well as the older phrasings.
+            if (std.mem.indexOf(u8, result.stderr, "Your local changes to the following files would be overwritten by checkout") != null or
+                std.mem.indexOf(u8, result.stderr, "Please commit your changes or stash them") != null or
                 std.mem.indexOf(u8, result.stderr, "Please, commit your changes or stash them") != null)
             {
                 return error.DirtyWorkTree;
