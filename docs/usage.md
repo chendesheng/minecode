@@ -576,8 +576,10 @@ respectively, on PATH. [Dev Tunnels CLI](https://learn.microsoft.com/azure/devel
 Open **Accounts: Manage Accounts** and choose GitHub or Microsoft to list
 accounts, start sign-in or sign out of a selected account. When an extension
 requests a session, the editor shows its ID, provider and requested scopes for
-approval. The native secret store and grants last for the current editor
-session. GitHub device-code sign-in can be selected with
+approval. The secret store and consent grants persist in the profile: extension
+secrets live in a `0600` `secrets.json` under the profile's global storage
+directory, and account access is stored in application state. GitHub device-code
+sign-in can be selected with
 `"github-authentication.preferDeviceCodeFlow": true`. Terminals that support
 OSC 52 can copy the displayed code. Copilot uses its own sign-in command below.
 
@@ -618,6 +620,11 @@ text at the cursor or replace text that follows it. Strikethrough marks the
 characters a suggestion would remove. Tab accepts the suggestion,
 Escape dismisses it, and Undo restores the previous text. Multiline suggestions
 show their first line with a return marker and insert the full text on acceptance.
+When the server returns next edit suggestions, moving the cursor asks for one
+and it is rendered at its target range. Tab jumps to an edit outside the cursor
+(a second Tab accepts it), Escape rejects it, and Undo restores the previous
+text. `github.copilot.nextEditSuggestions.enabled` turns next edit suggestions
+off.
 Use **GitHub Copilot: Sign Out** to end the session. The adapter honors
 `github.copilot.enable` per language and `editor.inlineSuggest.enabled`.
 

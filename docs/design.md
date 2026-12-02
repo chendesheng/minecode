@@ -2384,6 +2384,26 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   options and the full upstream snippet-session test suite are not ported.
   The default provider suggests document words; language providers use the
   same `CompletionItemProvider` interface.
+- `src/vs/editor/contrib/inlineCompletions/browser/ghostText.zig` is the
+  terminal content widget for inline completions and inline edits. Ordinary
+  completions are anchored at the cursor and show the inserted text with
+  struck-through replaced text; inline edits are anchored at their target
+  range, compute the inserted/removed diff, and can sit away from the cursor.
+  `src/vs/workbench/api/browser/inlineCompletionSession.zig` debounces provider
+  requests (200 ms), walks providers in registry order, requests completions
+  after content changes and next edits after a cursor move, and forwards
+  shown/rejection feedback. Tab accepts a suggestion under the cursor, jumps
+  to an inline edit elsewhere (a second Tab accepts it), and Escape rejects
+  it; acceptance runs the provider command and the normal undo stack.
+  `host/copilot-inline/extension.cjs` requests
+  `textDocument/copilotInlineEdit` for next edits and forwards
+  `didShowInlineEdit` / rejection telemetry. Remaining gaps: the upstream
+  `inlineCompletions` controller/model/view tree is not ported, so multi-item
+  cycling, partial word/line accept, collapsed and side-by-side inline-edit
+  views, long-distance hints, provider option/model UI, settings metadata and
+  full end-of-life telemetry are absent; only the first item of the first
+  matching provider is displayed, and multi-line previews show their first
+  line with a return marker.
 - `src/vs/editor/contrib/hover` ports the content-hover contribution end to
   end: anchors and result filtering, the delayed hover operation
   (`hoverOperation.zig`, with dispatcher deadlines), the widget wrapper and
@@ -2924,6 +2944,28 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   configuration service applies
   language overrides, application/machine scope filtering, and untrusted
   workspace filtering for restricted/unregistered settings.
+
+### Accounts and secrets
+
+- GitHub and Microsoft accounts use the pinned authentication providers built
+  from `vscode/extensions/`. Provider registration, consent (extension,
+  provider, account and exact scope set), session queries, sign-out and the
+  Accounts menu live in `src/vs/workbench/api/browser/mainThreadAuthentication.zig`
+  and `authenticationRequest.zig`. Consent is enforced per extension and scope;
+  account access is persisted through
+  `src/vs/workbench/services/authentication/browser/authenticationAccessService.zig`
+  in application storage, so a granted extension stays granted across restarts
+  (product-trusted extensions are merged on read and never written back).
+- `src/vs/platform/secrets/common/secrets.zig` is the platform secret store.
+  The terminal backend (`src/tui/secretStorage.zig`) writes one `0600`
+  `secrets.json` under the profile's global storage directory with an atomic
+  replace; `mainThreadSecretState.zig` maps `context.secrets` to
+  `extension:<id>` scopes. Values are zeroed on removal. The file backend is a
+  documented substitution for the desktop OS keychain, not a terminal
+  limitation of the service contract.
+- The Copilot adapter authenticates through the official language server's own
+  device flow and does not consume `vscode.authentication`; GitHub sign-in via
+  the Accounts UI therefore remains an independent path.
 
 ## Notifications
 

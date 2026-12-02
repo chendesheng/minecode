@@ -1,7 +1,11 @@
 # Copilot, GitHub authentication and next edit suggestions plan
 
-**Status:** proposed, not started. Current-state findings are from the
-2026-12-02 tree at `04b7425a`; nothing in this document has been implemented.
+**Status:** partially implemented on the `copilot-nes-plan` worktree
+(2026-12-02). Phase 1 persistence/access, the terminal inline-completion and
+inline-edit subset, and the language-server NES path are implemented and
+tested; the upstream `inlineCompletions` controller/model/view port, live GitHub
+verification and the remaining RPC surface are still open. Section 1.1 records
+the exact implemented scope and deviations.
 **Date:** 2026-12-02
 **Upstream:** VS Code 1.147.0, `vscode/` pinned at
 `e31c2e52f563620846caab877103f630ea361b9c`.
@@ -49,6 +53,45 @@ integration. The language-server NES path does not wait on it.
 > defers. Copilot support stays with the optional official language-server
 > adapter. Section 9 records what a native port would require if that decision
 > is revisited.
+
+### 1.1 Implementation status
+
+Implemented in the terminal tree:
+
+- `src/vs/platform/secrets/common/secrets.zig` plus the `0600` file backend
+  `src/tui/secretStorage.zig`. `context.secrets` now survives restarts and
+  values are zeroed on removal. Covered by unit and file-permission tests.
+- `authenticationAccessService.zig` stores account-level extension grants in
+  application storage; consent no longer expires with the editor process.
+  `mainThreadAuthentication.zig` and `authenticationRequest.zig` use it.
+- Inline completions and next edits: `ghostText.zig` now supports
+  range-anchored inline edits and Tab jump/accept; `inlineCompletionSession.zig`
+  requests next edits after cursor moves (separate from the 200 ms completion
+  debounce), filters completion/edit items, forwards rejection/EOL feedback and
+  supports `jumpToPosition`.
+- `host/copilot-inline/extension.cjs` requests `textDocument/copilotInlineEdit`
+  for explicit (next-edit) triggers, sends `didShowInlineEdit`, maps edits to
+  `InlineCompletionItem.isInlineEdit`, and forwards the rejection command.
+  `host/test-fixtures/copilot-server.cjs` and `host/test-copilot-inline.py`
+  cover accept, jump, reject, telemetry commands and undo without a live
+  subscription.
+- `docs/usage.md`, `docs/design.md`, `docs/terminal-ui.md`,
+  `docs/extensions.md`, `docs/vscode-builtin-extension-status.md` and
+  `README.md` describe the new behavior and the remaining limits.
+
+Not implemented (deliberate remaining scope from the sections below):
+
+- The upstream `inlineCompletions` contribution (controller/model/view tree,
+  multi-item cycling, partial word/line accept, collapsed/side-by-side views,
+  long-distance hints, provider option/model UI, full end-of-life telemetry).
+  The existing terminal session/widget path is retained and extended instead.
+- Moving all provider/session policy out of `mainThreadAuthentication.zig` into
+  a workbench `AuthenticationService`; the access service and persistence are
+  ported, but the bridge still owns the remaining account/session queries.
+- Live GitHub sign-in/restart verification and the `authIssuers`, dynamic
+  provider, challenge and MCP authorization RPC surface.
+- Native Copilot extension port (still out of scope) and live signed-in
+  Copilot subscription verification.
 
 ## 2. Goals and success criteria
 

@@ -1423,6 +1423,15 @@ Library constraints:
   `GUTTER_LINE_NUMBERS`, `GUTTER_LINE_DECORATIONS`, `STATUS`,
   `CONTENT_WIDGET` and `OVERLAY_WIDGET` through `View.mouseTargetAt`, which the
   hover controller consumes instead of the browser's `onMouseMove` target.
+- Inline completions and inline edits are content widgets in
+  `src/vs/editor/contrib/inlineCompletions/browser/ghostText.zig`. The widget is
+  one cell row high: ordinary completions paint at the cursor, and inline edits
+  paint at their target range with struck-through removed text followed by the
+  inserted text. Multi-line proposals show their first line plus a return
+  marker; acceptance always applies the full proposal through the normal edit
+  stack. The browser's multi-row diff/side-by-side inline-edit views, long
+  distance hint widgets and gutter menus are not ported; the terminal keeps the
+  target-range preview and the jump/accept behavior instead.
 - Block decorations are ported from
   `src/vs/editor/browser/viewParts/blockDecorations/blockDecorations.zig`.
   The view part computes the upstream `blockClassName` ranges and the
