@@ -553,7 +553,7 @@ delta when the version advances by one, full replacement on flush/EOL/version
 gap, close on language change or document disposal), converts the protocol
 results, publishes diagnostics to the marker service and registers completion,
 document symbols, document/range formatting and hover with the shared
-`LanguageFeaturesService`. The JSON hover selector is exclusive so the real
+`LanguageFeaturesService`. JSON hovers compose with other matching language providers; the real
 server result replaces the TUI word-under-cursor fallback for JSON documents;
 a removed or added provider takes effect through the normal registry change
 events. Pending diagnostic and hover requests are cancelled when the document

@@ -7,8 +7,8 @@
 //! documented as TUI-specific in `README.md`.
 //!
 //! The fallback is registered for every language. Real language providers (the
-//! workbench JSON client today) register with an exclusive selector, which takes
-//! the hover query over from this provider for those documents.
+//! workbench JSON client today) register for their documents alongside it, so
+//! the hover controller composes their results with this fallback.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 

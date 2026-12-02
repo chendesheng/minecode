@@ -510,10 +510,11 @@ const SymbolRequest = struct {
     fn ready(context: *anyopaque, symbols_opt: ?[]const json_language.DocumentSymbol) void {
         const self: *SymbolRequest = @ptrCast(@alignCast(context));
         const doc = self.document;
-        defer if (self.active) {
-            self.active = false;
-            doc.release();
-        };
+        // The consumer may dispose the outline arena that owns this request
+        // from inside the completion callback, so clear the active flag before
+        // invoking it and only keep stack-local state afterwards.
+        const release = self.active;
+        self.active = false;
         const symbols = if (symbols_opt != null and
             doc.model.getVersionId() == self.version and
             isJsonLanguage(doc.model.getLanguageId()))
@@ -522,6 +523,7 @@ const SymbolRequest = struct {
             &.{};
         const converted = convertDocumentSymbols(self.allocator, symbols) catch &.{};
         self.callback.complete(self.callback.context, converted);
+        if (release) doc.release();
     }
 };
 
@@ -645,9 +647,9 @@ pub const JsonLanguageFeatures = struct {
         const interactive = self.client != null and self.client.?.hasWindow();
         if (self.client != null) {
             self.hover_registration = features.hover_provider.register(.{ .list = &.{
-                .{ .filter = .{ .language = "json", .exclusive = true } },
-                .{ .filter = .{ .language = "jsonc", .exclusive = true } },
-                .{ .filter = .{ .language = "snippets", .exclusive = true } },
+                .{ .filter = .{ .language = "json" } },
+                .{ .filter = .{ .language = "jsonc" } },
+                .{ .filter = .{ .language = "snippets" } },
             } }, .{
                 .context = self,
                 .provide_hover = provideHover,

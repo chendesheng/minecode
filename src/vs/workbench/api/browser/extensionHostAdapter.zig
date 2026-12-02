@@ -6838,13 +6838,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(enabled == .bool and enabled.bool);
             const save_editor = workbench.activeTab().?.editor;
             try workbench.commands.execute("workbench.action.files.save");
-            try std.testing.expect(save_editor.document.pending_save != null);
+            try std.testing.expect(save_editor.document.hasPendingSave());
             const save_deadline = time_compat.milliTimestamp(std.testing.io) + 5_000;
-            while (save_editor.document.pending_save != null and time_compat.milliTimestamp(std.testing.io) < save_deadline) {
+            while (save_editor.document.hasPendingSave() and time_compat.milliTimestamp(std.testing.io) < save_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 1);
             }
-            try std.testing.expect(save_editor.document.pending_save == null);
+            try std.testing.expect(!save_editor.document.hasPendingSave());
             try expectLine(model, 1, " {");
             try std.testing.expect(!save_editor.isDirty());
             const saved_bytes = try tmp.dir.readFileAlloc(io, "fixture.json", allocator, .limited(1024));
