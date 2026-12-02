@@ -1,18 +1,20 @@
 // Port of `src/vs/workbench/contrib/mergeEditor/browser/model/textModelDiffs.ts`.
 //
-// Observable adaptation: the upstream `observableValue`/`autorun` pair and the
-// asynchronous worker-based diff computation are replaced by eager synchronous
-// recomputation plus an explicit listener. `state`/`diffs` are plain getters,
-// `ReentrancyBarrier` keeps its upstream behavior (content changes caused by
-// our own result edits are skipped), and manual `_diffs` updates report
-// `TextModelDiffChangeReason.other`, which observers ignore exactly like
-// upstream's `autorunHandleChanges` change tracker.
-//
-// `UndoRedoGroup`/`ITransaction` parameters are dropped: grouping is provided by
-// the caller's undo/redo host in `mergeEditorModel.zig`.
+// The upstream recompute signal, state/diff observables and autorun are ported
+// directly. Diff computation is synchronous in this port, so the autorun
+// performs the whole update instead of resuming in a promise callback; the
+// observable transitions (`initializing`/`updating`/`upToDate`/`error`) and
+// `textChange`/`other` change reasons are unchanged.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
+const base = @import("../../../../../base/common/observableInternal/base.zig");
+const observableValueModule = @import("../../../../../base/common/observableInternal/observables/observableValue.zig");
+const observableSignalModule = @import("../../../../../base/common/observableInternal/observables/observableSignal.zig");
+const autorunModule = @import("../../../../../base/common/observableInternal/reactions/autorun.zig");
+const transactionModule = @import("../../../../../base/common/observableInternal/transaction.zig");
+const deps = @import("../../../../../base/common/observableInternal/commonFacade/deps.zig");
+const DebugNameData = @import("../../../../../base/common/observableInternal/debugName.zig").DebugNameData;
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
 const InternalModelContentChangeEvent = @import("../../../../../editor/common/textModelEvents.zig").InternalModelContentChangeEvent;
 const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
@@ -24,6 +26,12 @@ const LineRangeEdit = @import("./editing.zig").LineRangeEdit;
 const freeEditOperationsSlice = @import("./editing.zig").freeEditOperationsSlice;
 const MergeEditorLineRange = @import("./lineRange.zig").MergeEditorLineRange;
 const IMergeDiffComputer = @import("./diffComputer.zig").IMergeDiffComputer;
+
+const Observable = base.Observable;
+const IReader = base.IReader;
+const ITransaction = base.ITransaction;
+const ObservableValue = observableValueModule.ObservableValue;
+const ObservableSignal = observableSignalModule.ObservableSignal;
 
 pub const TextModelDiffChangeReason = enum(u8) {
     other = 0,
@@ -42,15 +50,6 @@ pub const ITextModelDiffsState = struct {
     diffs: []const DetailedLineRangeMapping,
 };
 
-pub const TextModelDiffsListener = struct {
-    context: *anyopaque,
-    on_did_change: *const fn (
-        context: *anyopaque,
-        diffs: *TextModelDiffs,
-        reason: TextModelDiffChangeReason,
-    ) anyerror!void,
-};
-
 pub const TextModelDiffs = struct {
     allocator: Allocator,
     base_text_model: *TextModel,
@@ -58,15 +57,16 @@ pub const TextModelDiffs = struct {
     diff_computer: IMergeDiffComputer,
 
     recompute_count: usize = 0,
-    state_: TextModelDiffState = .initializing,
-    diffs_: []DetailedLineRangeMapping = &.{},
+    state_observable: *ObservableValue(TextModelDiffState, TextModelDiffChangeReason),
+    diffs_observable: *ObservableValue([]const DetailedLineRangeMapping, TextModelDiffChangeReason),
+    recompute_signal: *ObservableSignal(void),
+    recompute_autorun: *autorunModule.AutorunObserver(void),
     is_initializing: bool = true,
     applying_change: bool = false,
     disposed: bool = false,
 
     base_listener_id: ?Emitter(InternalModelContentChangeEvent).ListenerId = null,
     text_listener_id: ?Emitter(InternalModelContentChangeEvent).ListenerId = null,
-    listener: ?TextModelDiffsListener = null,
 
     const Self = @This();
 
@@ -76,6 +76,31 @@ pub const TextModelDiffs = struct {
         text_model: *TextModel,
         diff_computer: IMergeDiffComputer,
     ) !*Self {
+        const empty_diffs = try allocator.alloc(DetailedLineRangeMapping, 0);
+        errdefer allocator.free(empty_diffs);
+
+        const state_observable = try ObservableValue(TextModelDiffState, TextModelDiffChangeReason).init(
+            allocator,
+            DebugNameData.init(null, "diffState", null),
+            .initializing,
+            deps.strictEquals(TextModelDiffState),
+            null,
+        );
+        errdefer state_observable.destroy();
+
+        const diffs_observable = try ObservableValue([]const DetailedLineRangeMapping, TextModelDiffChangeReason).init(
+            allocator,
+            DebugNameData.init(null, "diffs", null),
+            empty_diffs,
+            deps.strictEquals([]const DetailedLineRangeMapping),
+            null,
+        );
+        errdefer diffs_observable.destroy();
+        diffs_observable.dispose_value = disposeDiffsValue;
+
+        const recompute_signal = try observableSignalModule.observableSignal(void, allocator, "recompute", null);
+        errdefer recompute_signal.destroy();
+
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
         self.* = .{
@@ -83,19 +108,31 @@ pub const TextModelDiffs = struct {
             .base_text_model = base_text_model,
             .text_model = text_model,
             .diff_computer = diff_computer,
+            .state_observable = state_observable,
+            .diffs_observable = diffs_observable,
+            .recompute_signal = recompute_signal,
+            .recompute_autorun = undefined,
         };
+
+        const Runner = struct {
+            fn run(run_self: *Self, reader: *autorunModule.AutorunReader) anyerror!void {
+                _ = reader.read(void, run_self.recompute_signal.observable());
+                try run_self.recompute();
+            }
+        };
+        self.recompute_autorun = try autorunModule.autorun(allocator, self, Runner.run, null);
 
         self.base_listener_id = try base_text_model.onDidChangeContentWithContextId(self, onContentChanged);
         errdefer base_text_model.removeDidChangeContentListener(self.base_listener_id.?);
         self.text_listener_id = try text_model.onDidChangeContentWithContextId(self, onContentChanged);
         errdefer text_model.removeDidChangeContentListener(self.text_listener_id.?);
 
-        try self.recompute();
         return self;
     }
 
     pub fn deinit(self: *Self) void {
         self.disposed = true;
+        self.recompute_autorun.destroy();
         if (self.base_listener_id) |id| {
             self.base_text_model.removeDidChangeContentListener(id);
             self.base_listener_id = null;
@@ -104,55 +141,70 @@ pub const TextModelDiffs = struct {
             self.text_model.removeDidChangeContentListener(id);
             self.text_listener_id = null;
         }
-        deinitDetailedDiffs(self.allocator, self.diffs_);
-        self.diffs_ = &.{};
+        self.recompute_signal.destroy();
+        self.state_observable.destroy();
+        self.diffs_observable.destroy();
         self.allocator.destroy(self);
     }
 
-    pub fn setListener(self: *Self, listener: ?TextModelDiffsListener) void {
-        self.listener = listener;
-    }
-
-    pub fn state(self: *const Self) TextModelDiffState {
-        return self.state_;
-    }
-
     /// Diffs from base to input.
-    pub fn diffs(self: *const Self) []const DetailedLineRangeMapping {
-        return self.diffs_;
+    pub fn diffs(self: *Self) Observable([]const DetailedLineRangeMapping) {
+        return self.diffs_observable.observable();
+    }
+
+    pub fn state(self: *Self) Observable(TextModelDiffState) {
+        return self.state_observable.observable();
+    }
+
+    pub fn diffsValue(self: *Self) []const DetailedLineRangeMapping {
+        return self.diffs_observable.value;
+    }
+
+    pub fn stateValue(self: *Self) TextModelDiffState {
+        return self.state_observable.value;
     }
 
     pub fn isApplyingChange(self: *const Self) bool {
         return self.applying_change;
     }
 
-    pub fn isUpToDate(self: *const Self) bool {
-        return self.state_ == .upToDate;
+    pub fn isUpToDate(self: *Self) bool {
+        return self.state_observable.value == .upToDate;
     }
 
     fn onContentChanged(_: InternalModelContentChangeEvent, self: *Self) anyerror!void {
         // `ReentrancyBarrier.makeExclusiveOrSkip`.
-        if (self.applying_change) return;
-        self.applying_change = true;
-        defer self.applying_change = false;
-        try self.recompute();
+        if (self.applying_change or self.disposed) return;
+        self.recompute_signal.trigger(null, null);
     }
 
     fn recompute(self: *Self) !void {
         self.recompute_count += 1;
         const current_recompute_idx = self.recompute_count;
 
-        if (self.state_ == .initializing) {
+        if (self.state_observable.value == .initializing) {
             self.is_initializing = true;
         }
-        self.state_ = if (self.is_initializing) .initializing else .updating;
+
+        const Starting = struct {
+            self: *Self,
+            fn run(ctx: *@This(), tx: ITransaction) anyerror!void {
+                ctx.self.state_observable.set(
+                    if (ctx.self.is_initializing) .initializing else .updating,
+                    tx,
+                    .other,
+                );
+            }
+        };
+        var starting = Starting{ .self = self };
+        try transactionModule.transaction(self.allocator, &starting, "Starting Diff Computation", Starting.run);
 
         const result = self.diff_computer.computeDiff(
             self.allocator,
             self.base_text_model,
             self.text_model,
         ) catch |err| {
-            self.state_ = .@"error";
+            self.setError();
             return err;
         };
 
@@ -165,44 +217,43 @@ pub const TextModelDiffs = struct {
             return;
         }
 
-        if (result.diffs) |computed| {
-            deinitDetailedDiffs(self.allocator, self.diffs_);
-            self.diffs_ = computed;
-            self.state_ = .upToDate;
-        } else {
-            self.state_ = .@"error";
-        }
-        self.is_initializing = false;
-
-        if (self.listener) |listener| {
-            listener.on_did_change(listener.context, self, .textChange) catch |err| {
-                self.state_ = .@"error";
-                return err;
-            };
-        }
+        const Completing = struct {
+            self: *Self,
+            diffs: ?[]DetailedLineRangeMapping,
+            fn run(ctx: *@This(), tx: ITransaction) anyerror!void {
+                if (ctx.diffs) |computed| {
+                    ctx.self.state_observable.set(.upToDate, tx, .textChange);
+                    ctx.self.diffs_observable.set(computed, tx, .textChange);
+                } else {
+                    ctx.self.state_observable.set(.@"error", tx, .textChange);
+                }
+                ctx.self.is_initializing = false;
+            }
+        };
+        var completing = Completing{ .self = self, .diffs = result.diffs };
+        try transactionModule.transaction(self.allocator, &completing, "Completed Diff Computation", Completing.run);
     }
 
-    fn replaceDiffsWithManualUpdate(self: *Self, new_diffs: []DetailedLineRangeMapping) !void {
-        deinitDetailedDiffs(self.allocator, self.diffs_);
-        self.diffs_ = new_diffs;
-        // Upstream sets these observables with `TextModelDiffChangeReason.other`
-        // and the merge model's autorun ignores that reason, but the mappings
-        // derived from the diff observable still recompute when read. Notify so
-        // the eager port can refresh those mappings without touching accepted
-        // states.
-        if (self.listener) |listener| {
-            try listener.on_did_change(listener.context, self, .other);
-        }
+    fn setError(self: *Self) void {
+        const Completing = struct {
+            self: *Self,
+            fn run(ctx: *@This(), tx: ITransaction) anyerror!void {
+                ctx.self.state_observable.set(.@"error", tx, .textChange);
+                ctx.self.is_initializing = false;
+            }
+        };
+        var completing = Completing{ .self = self };
+        transactionModule.transaction(self.allocator, &completing, "Diff Computation Failed", Completing.run) catch {};
     }
 
     fn ensureUpToDate(self: *Self) !void {
-        if (self.state_ != .upToDate) {
+        if (self.state_observable.value != .upToDate) {
             return error.BugIndicatingError;
         }
     }
 
     /// Removes the diffs at `diff_indices` (indices into `diffs()`), bottom-up.
-    pub fn removeDiffs(self: *Self, diff_indices: []const usize) !void {
+    pub fn removeDiffs(self: *Self, diff_indices: []const usize, tx: ?ITransaction) !void {
         try self.ensureUpToDate();
 
         const indices = try self.allocator.dupe(usize, diff_indices);
@@ -213,13 +264,13 @@ pub const TextModelDiffs = struct {
             if (indices[i] == indices[i - 1]) return error.BugIndicatingError;
         }
         for (indices) |index| {
-            if (index >= self.diffs_.len) return error.BugIndicatingError;
+            if (index >= self.diffs_observable.value.len) return error.BugIndicatingError;
         }
 
         var reverse_index = indices.len;
         while (reverse_index > 0) {
             reverse_index -= 1;
-            const diff = self.diffs_[indices[reverse_index]];
+            const diff = self.diffs_observable.value[indices[reverse_index]];
             const edit = try diff.getReverseLineEdit(self.allocator);
             defer edit.deinit(self.allocator);
             const edits = try edit.toEdits(self.allocator, self.text_model.getLineCount());
@@ -238,7 +289,7 @@ pub const TextModelDiffs = struct {
 
         var cumulative_delta: isize = 0;
         var removed_cursor: usize = 0;
-        for (self.diffs_, 0..) |diff, index| {
+        for (self.diffs_observable.value, 0..) |diff, index| {
             if (removed_cursor < indices.len and indices[removed_cursor] == index) {
                 cumulative_delta += @as(isize, @intCast(diff.input_range.length())) -
                     @as(isize, @intCast(diff.output_range.length()));
@@ -251,11 +302,11 @@ pub const TextModelDiffs = struct {
         }
 
         const owned = try new_diffs.toOwnedSlice();
-        try self.replaceDiffsWithManualUpdate(owned);
+        try self.replaceDiffsWithManualUpdate(owned, tx);
     }
 
     /// Edit must be conflict free.
-    pub fn applyEditRelativeToOriginal(self: *Self, edit: LineRangeEdit) !void {
+    pub fn applyEditRelativeToOriginal(self: *Self, edit: LineRangeEdit, tx: ?ITransaction) !void {
         try self.ensureUpToDate();
 
         const edit_mapping = DetailedLineRangeMapping.init(
@@ -272,7 +323,7 @@ pub const TextModelDiffs = struct {
         defer new_diffs.deinit();
         errdefer deinitDiffContents(self.allocator, new_diffs.items);
 
-        for (self.diffs_) |diff| {
+        for (self.diffs_observable.value) |diff| {
             if (diff.input_range.intersectsOrTouches(edit.range)) {
                 return error.BugIndicatingError;
             } else if (diff.input_range.isAfter(edit.range)) {
@@ -308,7 +359,7 @@ pub const TextModelDiffs = struct {
         freeEditOperationsSlice(edits, self.allocator);
 
         const owned = try new_diffs.toOwnedSlice();
-        try self.replaceDiffsWithManualUpdate(owned);
+        try self.replaceDiffsWithManualUpdate(owned, tx);
     }
 
     fn runExclusively(self: *Self, edits: []IdentifiedSingleEditOperation) !void {
@@ -319,10 +370,14 @@ pub const TextModelDiffs = struct {
         _ = try self.text_model.pushEditOperations(null, edits, null, null);
     }
 
+    fn replaceDiffsWithManualUpdate(self: *Self, new_diffs: []DetailedLineRangeMapping, tx: ?ITransaction) !void {
+        self.diffs_observable.set(new_diffs, tx, .other);
+    }
+
     pub fn findTouchingDiffs(self: *Self, base_range: MergeEditorLineRange) ![]usize {
         var result = ArrayList(usize).init(self.allocator);
         errdefer result.deinit();
-        for (self.diffs_, 0..) |diff, index| {
+        for (self.diffs_observable.value, 0..) |diff, index| {
             if (diff.input_range.intersectsOrTouches(base_range)) {
                 try result.append(index);
             }
@@ -335,9 +390,10 @@ pub const TextModelDiffs = struct {
         diff_index: usize,
     };
 
-    fn getResultLine(self: *Self, line_number: usize) ResultLine {
+    fn getResultLine(self: *Self, line_number: usize, reader: ?*const IReader) ResultLine {
         var offset: isize = 0;
-        for (self.diffs_, 0..) |diff, index| {
+        const current_diffs = if (reader) |r| self.diffs_observable.observable().read(r) else self.diffs_observable.value;
+        for (current_diffs, 0..) |diff, index| {
             if (diff.input_range.contains(line_number) or
                 diff.input_range.endLineNumberExclusive == line_number)
             {
@@ -351,24 +407,29 @@ pub const TextModelDiffs = struct {
         return .{ .line = @intCast(@as(isize, @intCast(line_number)) + offset) };
     }
 
-    pub fn getResultLineRange(self: *Self, base_range: MergeEditorLineRange) MergeEditorLineRange {
-        const start_line = switch (self.getResultLine(base_range.startLineNumber)) {
+    pub fn getResultLineRange(self: *Self, base_range: MergeEditorLineRange, reader: ?*const IReader) MergeEditorLineRange {
+        const start_line = switch (self.getResultLine(base_range.startLineNumber, reader)) {
             .line => |line| line,
-            .diff_index => |index| self.diffs_[index].output_range.startLineNumber,
+            .diff_index => |index| self.diffs_observable.value[index].output_range.startLineNumber,
         };
-        const end_line = switch (self.getResultLine(base_range.endLineNumberExclusive)) {
+        const end_line = switch (self.getResultLine(base_range.endLineNumberExclusive, reader)) {
             .line => |line| line,
-            .diff_index => |index| self.diffs_[index].output_range.endLineNumberExclusive,
+            .diff_index => |index| self.diffs_observable.value[index].output_range.endLineNumberExclusive,
         };
         return MergeEditorLineRange.fromLineNumbers(start_line, end_line);
     }
 };
 
+fn disposeDiffsValue(_: ?*anyopaque, allocator: Allocator, diffs: []const DetailedLineRangeMapping) void {
+    deinitDiffContents(allocator, diffs);
+    allocator.free(@constCast(diffs));
+}
+
 fn usizeLessThan(_: void, a: usize, b: usize) bool {
     return a < b;
 }
 
-fn deinitDiffContents(allocator: Allocator, diffs: []DetailedLineRangeMapping) void {
+fn deinitDiffContents(allocator: Allocator, diffs: []const DetailedLineRangeMapping) void {
     for (diffs) |diff| freeRangeMappings(allocator, diff.range_mappings);
 }
 

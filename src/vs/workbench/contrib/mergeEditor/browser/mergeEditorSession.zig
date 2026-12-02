@@ -118,7 +118,7 @@ pub const MergeEditorSession = struct {
     }
 
     fn mutableRanges(self: *MergeEditorSession) []ModifiedBaseRange {
-        return @constCast(self.model.modifiedBaseRanges());
+        return self.model.modifiedBaseRangesMutable();
     }
 
     pub const Conflict = struct {
@@ -196,7 +196,7 @@ pub const MergeEditorSession = struct {
             .input1 => .input1,
             .input2 => .input2,
         } };
-        try self.model.setState(conflict.range, target, true, false);
+        try self.model.setState(conflict.range, target, true, false, null);
     }
 
     pub fn acceptConflict(self: *MergeEditorSession, index: usize, input: InputNumber) !void {
@@ -204,7 +204,7 @@ pub const MergeEditorSession = struct {
         try self.model.setState(conflict.range, .{ .kind = switch (input) {
             .input1 => .input1,
             .input2 => .input2,
-        } }, true, false);
+        } }, true, false, null);
     }
 
     /// Upstream `merge.acceptAllInput1`/`acceptAllInput2`.
@@ -214,7 +214,7 @@ pub const MergeEditorSession = struct {
             try self.model.setState(range, .{ .kind = switch (input) {
                 .input1 => .input1,
                 .input2 => .input2,
-            } }, true, false);
+            } }, true, false, null);
         }
     }
 

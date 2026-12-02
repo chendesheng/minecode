@@ -344,7 +344,7 @@ const ModelInterface = struct {
     }
 
     fn getProjections(self: *ModelInterface) !Projections {
-        const base_ranges = self.merge_model.modified_base_ranges;
+        const base_ranges = self.merge_model.modifiedBaseRangesMutable();
 
         var base_labels = ArrayList([]u8).init(self.allocator);
         defer {
@@ -431,12 +431,12 @@ const ModelInterface = struct {
     }
 
     fn toggleConflict(self: *ModelInterface, conflict_index: usize, input_number: InputNumber) !void {
-        if (conflict_index >= self.merge_model.modified_base_ranges.len) {
+        if (conflict_index >= self.merge_model.modifiedBaseRanges().len) {
             return error.BugIndicatingError;
         }
-        const base_range = &self.merge_model.modified_base_ranges[conflict_index];
+        const base_range = &self.merge_model.modifiedBaseRangesMutable()[conflict_index];
         const state = try self.merge_model.getState(base_range);
-        try self.merge_model.setState(base_range, state.toggle(input_number), true, false);
+        try self.merge_model.setState(base_range, state.toggle(input_number), true, false, null);
     }
 
     fn getResult(self: *ModelInterface) !String {
@@ -873,10 +873,10 @@ test "merge editor model auxiliary API" {
     try std.testing.expect(std.mem.indexOf(u8, markers.items, "<<<<<<<") != null);
     try std.testing.expect(std.mem.indexOf(u8, markers.items, ">>>>>>>") != null);
 
-    const base_range = &model.merge_model.modified_base_ranges[0];
-    try model.merge_model.setInputHandled(base_range, .input1, true);
+    const base_range = &model.merge_model.modifiedBaseRangesMutable()[0];
+    try model.merge_model.setInputHandled(base_range, .input1, true, null);
     try std.testing.expect(try model.merge_model.isInputHandled(base_range, .input1));
-    try model.merge_model.setHandled(base_range, true);
+    try model.merge_model.setHandled(base_range, true, null);
     try std.testing.expect(try model.merge_model.isHandled(base_range));
     try std.testing.expectEqual(@as(usize, 0), model.merge_model.unhandledConflictsCount());
 

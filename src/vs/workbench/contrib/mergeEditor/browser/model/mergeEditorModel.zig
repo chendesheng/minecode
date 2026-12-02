@@ -1,36 +1,26 @@
 // Port of `src/vs/workbench/contrib/mergeEditor/browser/model/mergeEditorModel.ts`.
 //
-// Observable adaptation: the upstream model is built from `derived`,
-// `autorunHandleChanges`, `transaction` and `waitForState`. That framework is
-// not ported (see `docs/vscode-cli-port-plan.md` and AGENTS.md). This port keeps
-// the same state transitions and recomputation order, but performs them eagerly
-// when a diff list changes:
-//   1. input 1/2 diff change  -> rebuild `modifiedBaseRanges` and the per-range
-//      state map, then recompute accepted states from the result diff and the
-//      handled flags from the accepted states (the upstream autorun's
-//      `shouldRecomputeHandledFromAccepted` path).
-//   2. result diff change    -> recompute accepted states from the result diff
-//      only (upstream ignores handled recomputation for that change).
-//   3. manual diff replacement (`removeDiffs`, `applyEditRelativeToOriginal`)
-//      reports `other`, which upstream's change tracker ignores; this port
-//      therefore does not notify the model for those updates.
-// Since diff computation is synchronous, `onInitialized` collapses to the
-// `isInitialized()` predicate; construction has completed all initial work.
+// The model is now built on the ported observable library:
+//  * `TextModelDiffs` publishes its state and diff observables.
+//  * `modifiedBaseRanges`, the per-range state map, the document mappings,
+//    the diff-computing state and the conflict counters are derived
+//    observables.
+//  * `autorunHandleChanges` restores accepted states from the result diff and
+//    handled flags from the accepted states, preserving the upstream change
+//    reasons.
 //
-// Service adaptations:
-// - `ILanguageService` becomes an optional `*LanguageService`. The model asks it
-//   for the language selection (as upstream `createById` does) and sets the
-//   language id on the four text models.
-// - `IUndoRedoService.pushElement` for the merge-specific resource undo elements
-//   is not supported by the ported text-edit undo service. A narrow
-//   `IMergeEditorUndoRedoService` host is accepted instead and may be absent in
-//   headless tests (no-op).
-// - `EditorModel` itself has no Zig port yet (gap recorded by the lead); a
-//   minimal upstream-shaped base with the same `resolve`/`isResolved`/
-//   `isDisposed`/`onWillDispose` contract lives at the top of this file.
-// - `MergeEditorTelemetry` (`../telemetry.ts`) is outside the model layer. The
-//   model only stores it, so this file declares an empty placeholder with the
-//   upstream name until telemetry.ts is ported.
+// Ownership adaptation: JavaScript observables are garbage collected. The port
+// keeps old modified-range arrays and state maps for one generation and frees
+// them when the next state map is computed (or when the model is destroyed),
+// which is after every transaction reaction has detached from the previous
+// generation. All observables, reactions and derived values are destroyed in
+// dependency order by `deinit`.
+//
+// Service adaptations are unchanged from the model-first port:
+// - `ILanguageService` becomes an optional `*LanguageService`.
+// - `IUndoRedoService.pushElement` uses `IMergeEditorUndoRedoService`.
+// - `EditorModel` is a minimal upstream-shaped base in this file.
+// - `MergeEditorTelemetry` is an empty placeholder until telemetry.ts is ported.
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -43,6 +33,15 @@ const IdentifiedSingleEditOperation = @import("../../../../../editor/common/mode
 const String = @import("../../../../../base/common/strings.zig").String;
 const LanguageService = @import("../../../../../editor/common/services/languageService.zig").LanguageService;
 const EOL = @import("../../../../../editor/common/core/misc/eolCounter.zig").EOL;
+const base = @import("../../../../../base/common/observableInternal/base.zig");
+const observableValueModule = @import("../../../../../base/common/observableInternal/observables/observableValue.zig");
+const derivedModule = @import("../../../../../base/common/observableInternal/observables/derived.zig");
+const autorunModule = @import("../../../../../base/common/observableInternal/reactions/autorun.zig");
+const changeTracker = @import("../../../../../base/common/observableInternal/changeTracker.zig");
+const transactionModule = @import("../../../../../base/common/observableInternal/transaction.zig");
+const utils = @import("../../../../../base/common/observableInternal/utils/utils.zig");
+const deps = @import("../../../../../base/common/observableInternal/commonFacade/deps.zig");
+const DebugNameData = @import("../../../../../base/common/observableInternal/debugName.zig").DebugNameData;
 const IMergeDiffComputer = @import("./diffComputer.zig").IMergeDiffComputer;
 const MergeEditorLineRange = @import("./lineRange.zig").MergeEditorLineRange;
 const MAX_SAFE_INTEGER = @import("./lineRange.zig").MAX_SAFE_INTEGER;
@@ -55,13 +54,21 @@ const LineRangeMapping = mapping.LineRangeMapping;
 const RangeMapping = mapping.RangeMapping;
 const TextModelDiffChangeReason = @import("./textModelDiffs.zig").TextModelDiffChangeReason;
 const TextModelDiffs = @import("./textModelDiffs.zig").TextModelDiffs;
-const TextModelDiffsListener = @import("./textModelDiffs.zig").TextModelDiffsListener;
 const TextModelDiffState = @import("./textModelDiffs.zig").TextModelDiffState;
 const modified_base_range = @import("./modifiedBaseRange.zig");
 const InputNumber = modified_base_range.InputNumber;
 const ModifiedBaseRange = modified_base_range.ModifiedBaseRange;
 const ModifiedBaseRangeState = modified_base_range.ModifiedBaseRangeState;
 const ModifiedBaseRangeStateKind = modified_base_range.ModifiedBaseRangeStateKind;
+
+const Observable = base.Observable;
+const IObserver = base.IObserver;
+const IReader = base.IReader;
+const ITransaction = base.ITransaction;
+const ObservableValue = observableValueModule.ObservableValue;
+const Derived = derivedModule.Derived;
+const AutorunObserver = autorunModule.AutorunObserver;
+const KeepAliveObserver = utils.KeepAliveObserver;
 
 /// Placeholder for upstream `MergeEditorTelemetry` (`../telemetry.ts`).
 pub const MergeEditorTelemetry = struct {};
@@ -158,17 +165,101 @@ pub const IMergeEditorUndoRedoService = struct {
     }
 };
 
+fn makeDerived(
+    comptime T: type,
+    allocator: Allocator,
+    options: derivedModule.DerivedOptions(T),
+    context: anytype,
+    comptime compute_fn: fn (@TypeOf(context), *derivedModule.DerivedReader(void)) anyerror!T,
+) !*Derived(T, void, void) {
+    const Adapter = struct {
+        fn run(
+            run_context: @TypeOf(context),
+            reader: *derivedModule.DerivedReader(void),
+            summary: *void,
+        ) anyerror!T {
+            _ = summary;
+            return compute_fn(run_context, reader);
+        }
+    };
+    return Derived(T, void, void).init(allocator, options, context, Adapter.run, null, null);
+}
+
+const StateMap = std.AutoHashMap(*ModifiedBaseRange, *ModifiedBaseRangeData);
+
 const ModifiedBaseRangeData = struct {
-    base_range: *ModifiedBaseRange,
-    accepted: ModifiedBaseRangeState = ModifiedBaseRangeState.base,
-    handled_input1: bool = false,
-    handled_input2: bool = false,
+    const Self = @This();
+
+    allocator: Allocator,
+    accepted: *ObservableValue(ModifiedBaseRangeState, void),
+    handled_input1: *ObservableValue(bool, void),
+    handled_input2: *ObservableValue(bool, void),
+    handled: *Derived(bool, void, void),
     computed_from_diffing: bool = false,
     previous_non_diffing_state: ?ModifiedBaseRangeState = null,
     id: u64,
 
-    fn handled(self: *const ModifiedBaseRangeData) bool {
-        return self.handled_input1 and self.handled_input2;
+    fn init(allocator: Allocator, id: u64) !*Self {
+        const self = try allocator.create(Self);
+        errdefer allocator.destroy(self);
+        const accepted = try ObservableValue(ModifiedBaseRangeState, void).init(
+            allocator,
+            DebugNameData.init(null, "BaseRangeState", null),
+            ModifiedBaseRangeState.base,
+            stateEquals,
+            null,
+        );
+        errdefer accepted.destroy();
+        const handled_input1 = try ObservableValue(bool, void).init(
+            allocator,
+            DebugNameData.init(null, "BaseRangeHandledState.Input1", null),
+            false,
+            deps.strictEquals(bool),
+            null,
+        );
+        errdefer handled_input1.destroy();
+        const handled_input2 = try ObservableValue(bool, void).init(
+            allocator,
+            DebugNameData.init(null, "BaseRangeHandledState.Input2", null),
+            false,
+            deps.strictEquals(bool),
+            null,
+        );
+        errdefer handled_input2.destroy();
+
+        self.* = .{
+            .allocator = allocator,
+            .accepted = accepted,
+            .handled_input1 = handled_input1,
+            .handled_input2 = handled_input2,
+            .handled = undefined,
+            .id = id,
+        };
+
+        const Compute = struct {
+            fn compute(data: *Self, reader: *derivedModule.DerivedReader(void)) !bool {
+                return reader.read(bool, data.handled_input1.observable()) and
+                    reader.read(bool, data.handled_input2.observable());
+            }
+        };
+        self.handled = try makeDerived(bool, allocator, .{}, self, Compute.compute);
+        return self;
+    }
+
+    fn deinit(self: *Self) void {
+        self.handled.destroy();
+        self.handled_input1.destroy();
+        self.handled_input2.destroy();
+        self.accepted.destroy();
+        self.allocator.destroy(self);
+    }
+
+    fn handledValue(self: *Self) bool {
+        return self.handled.get();
+    }
+
+    fn stateEquals(a: ModifiedBaseRangeState, b: ModifiedBaseRangeState) bool {
+        return a.equals(b);
     }
 };
 
@@ -189,30 +280,51 @@ pub const MergeEditorModel = struct {
     input2_text_model_diffs: *TextModelDiffs,
     result_text_model_diffs: *TextModelDiffs,
 
-    modified_base_ranges: []ModifiedBaseRange,
-    modified_base_range_result_states: std.AutoHashMap(*ModifiedBaseRange, *ModifiedBaseRangeData),
+    modified_base_ranges: *Derived([]ModifiedBaseRange, void, void),
+    modified_base_range_result_states: *Derived(*StateMap, void, void),
+    input1_result_mapping: *Derived(DocumentLineRangeMap, void, void),
+    result_input1_mapping: *Derived(DocumentLineRangeMap, void, void),
+    input2_result_mapping: *Derived(DocumentLineRangeMap, void, void),
+    result_input2_mapping: *Derived(DocumentLineRangeMap, void, void),
+    base_result_mapping: *Derived(DocumentLineRangeMap, void, void),
+    result_base_mapping: *Derived(DocumentLineRangeMap, void, void),
+    diff_computing_state: *Derived(MergeEditorModelState, void, void),
+    input_diff_computing_state: *Derived(MergeEditorModelState, void, void),
+    is_up_to_date: *Derived(bool, void, void),
+    unhandled_conflicts_count: *Derived(usize, void, void),
+    has_unhandled_conflicts: *Derived(bool, void, void),
 
-    /// Snapshot of the result text captured before initialization/reset.
-    /// Upstream uses `ITextSnapshot`; the Zig text model's snapshot type is not
-    /// exported yet, so the initial value is copied eagerly (same observable
-    /// contract: `getInitialResultValue` returns the pre-reset text).
-    initial_result_value: String,
-    input1_result_mapping: DocumentLineRangeMap,
-    result_input1_mapping: DocumentLineRangeMap,
-    input2_result_mapping: DocumentLineRangeMap,
-    result_input2_mapping: DocumentLineRangeMap,
-    base_result_mapping: DocumentLineRangeMap,
-    result_base_mapping: DocumentLineRangeMap,
+    keep_states: *KeepAliveObserver(*StateMap),
+    keep_input1_mapping: *KeepAliveObserver(DocumentLineRangeMap),
+    keep_input2_mapping: *KeepAliveObserver(DocumentLineRangeMap),
+    merge_state_autorun: *AutorunObserver(void),
 
-    initialized: bool = false,
     first_run: bool = true,
+    should_recompute_handled_from_accepted: bool = true,
     next_data_id: u64 = 1,
 
+    /// Old derived values are released once the reactions of the replacing
+    /// transaction have detached from them (see the file header).
+    pending_ranges: ArrayList([]ModifiedBaseRange),
+    pending_state_maps: ArrayList(*StateMap),
+
+    initial_result_value: String,
+    initialized: bool = false,
+    derived_graph_built: bool = false,
+    autorun_installed: bool = false,
+    tracker_context: ?*TrackerContext = null,
+
     const Self = @This();
+    const TrackerContext = struct { model: *Self };
+    const MergeStateTracker = changeTracker.IChangeTracker(void);
+    const state_tracker_vtable = MergeStateTracker.VTable{
+        .create_change_summary = createChangeSummary,
+        .handle_change = trackChange,
+    };
 
     pub fn init(
         allocator: Allocator,
-        base: *TextModel,
+        base_text_model: *TextModel,
         input1: InputData,
         input2: InputData,
         result_text_model: *TextModel,
@@ -227,7 +339,7 @@ pub const MergeEditorModel = struct {
         self.* = .{
             .allocator = allocator,
             .editor_model = EditorModel.init(allocator),
-            .base = base,
+            .base = base_text_model,
             .input1 = input1,
             .input2 = input2,
             .result_text_model = result_text_model,
@@ -239,15 +351,26 @@ pub const MergeEditorModel = struct {
             .input1_text_model_diffs = undefined,
             .input2_text_model_diffs = undefined,
             .result_text_model_diffs = undefined,
-            .modified_base_ranges = &.{},
-            .modified_base_range_result_states = std.AutoHashMap(*ModifiedBaseRange, *ModifiedBaseRangeData).init(allocator),
+            .modified_base_ranges = undefined,
+            .modified_base_range_result_states = undefined,
+            .input1_result_mapping = undefined,
+            .result_input1_mapping = undefined,
+            .input2_result_mapping = undefined,
+            .result_input2_mapping = undefined,
+            .base_result_mapping = undefined,
+            .result_base_mapping = undefined,
+            .diff_computing_state = undefined,
+            .input_diff_computing_state = undefined,
+            .is_up_to_date = undefined,
+            .unhandled_conflicts_count = undefined,
+            .has_unhandled_conflicts = undefined,
+            .keep_states = undefined,
+            .keep_input1_mapping = undefined,
+            .keep_input2_mapping = undefined,
+            .merge_state_autorun = undefined,
+            .pending_ranges = ArrayList([]ModifiedBaseRange).init(allocator),
+            .pending_state_maps = ArrayList(*StateMap).init(allocator),
             .initial_result_value = String.Empty,
-            .input1_result_mapping = DocumentLineRangeMap.init(&.{}, 0),
-            .result_input1_mapping = DocumentLineRangeMap.init(&.{}, 0),
-            .input2_result_mapping = DocumentLineRangeMap.init(&.{}, 0),
-            .result_input2_mapping = DocumentLineRangeMap.init(&.{}, 0),
-            .base_result_mapping = DocumentLineRangeMap.init(&.{}, 0),
-            .result_base_mapping = DocumentLineRangeMap.init(&.{}, 0),
         };
         var init_stage: u8 = 0;
         errdefer self.deinitPartial(init_stage);
@@ -259,46 +382,41 @@ pub const MergeEditorModel = struct {
         self.result_text_model_diffs = try TextModelDiffs.init(allocator, self.base, self.result_text_model, diff_computer);
         init_stage = 3;
 
-        try self.rebuildModifiedBaseRanges();
+        try self.buildDerivedGraph();
         init_stage = 4;
+
         self.initial_result_value = try self.result_text_model.getValue(null, false);
         init_stage = 5;
 
-        try self.recomputeAllMappings();
-
+        // Upstream awaits `initialize()` (reset) before installing the state
+        // autorun. Diff computation is synchronous here, so the derived graph
+        // is already up to date.
         if (self.options.reset_result) {
             try self.reset();
         }
+        init_stage = 6;
 
-        try self.recomputeStateFromResult(true);
-
-        const listener = TextModelDiffsListener{
-            .context = self,
-            .on_did_change = onTextModelDiffsChanged,
-        };
-        self.input1_text_model_diffs.setListener(listener);
-        self.input2_text_model_diffs.setListener(listener);
-        self.result_text_model_diffs.setListener(listener);
+        try self.installStateAutorun();
+        init_stage = 7;
 
         self.initialized = true;
         return self;
     }
 
-    /// Releases children after a partial constructor failure. The public
-    /// `deinit` also reports the model to the undo/redo host.
     fn deinitPartial(self: *Self, init_stage: u8) void {
+        if (self.derived_graph_built) {
+            self.destroyDerivedGraph();
+        } else {
+            self.collectGarbage();
+        }
         if (init_stage >= 3) self.result_text_model_diffs.deinit();
         if (init_stage >= 2) self.input2_text_model_diffs.deinit();
         if (init_stage >= 1) self.input1_text_model_diffs.deinit();
-        self.freeModifiedBaseRanges();
-        self.input1_result_mapping.deinit(self.allocator);
-        self.result_input1_mapping.deinit(self.allocator);
-        self.input2_result_mapping.deinit(self.allocator);
-        self.result_input2_mapping.deinit(self.allocator);
-        self.base_result_mapping.deinit(self.allocator);
-        self.result_base_mapping.deinit(self.allocator);
         if (init_stage >= 5) self.initial_result_value.deinit();
+        self.pending_ranges.deinit();
+        self.pending_state_maps.deinit();
         self.editor_model.deinit();
+        self.allocator.destroy(self);
     }
 
     /// Upstream `EditorModel.dispose` hook. Full ownership teardown is `deinit`
@@ -310,19 +428,150 @@ pub const MergeEditorModel = struct {
     pub fn deinit(self: *Self) void {
         if (self.undo_redo_service) |service| service.removeModelElements(self);
         self.editor_model.dispose();
+        self.destroyDerivedGraph();
         self.input1_text_model_diffs.deinit();
         self.input2_text_model_diffs.deinit();
         self.result_text_model_diffs.deinit();
-        self.freeModifiedBaseRanges();
-        self.input1_result_mapping.deinit(self.allocator);
-        self.result_input1_mapping.deinit(self.allocator);
-        self.input2_result_mapping.deinit(self.allocator);
-        self.result_input2_mapping.deinit(self.allocator);
-        self.base_result_mapping.deinit(self.allocator);
-        self.result_base_mapping.deinit(self.allocator);
+        self.pending_ranges.deinit();
+        self.pending_state_maps.deinit();
         self.initial_result_value.deinit();
         self.editor_model.deinit();
         self.allocator.destroy(self);
+    }
+
+    fn isUpToDateState(_: *Self, state: MergeEditorModelState) bool {
+        return state == .upToDate;
+    }
+
+    fn buildDerivedGraph(self: *Self) !void {
+        self.modified_base_ranges = try makeDerived([]ModifiedBaseRange, self.allocator, .{
+            .dispose_value = disposeModifiedBaseRanges,
+            .dispose_value_context = self,
+        }, self, computeModifiedBaseRanges);
+        errdefer self.modified_base_ranges.destroy();
+
+        self.modified_base_range_result_states = try makeDerived(*StateMap, self.allocator, .{
+            .dispose_value = disposeStateMap,
+            .dispose_value_context = self,
+        }, self, computeStateMap);
+        errdefer self.modified_base_range_result_states.destroy();
+
+        self.input1_result_mapping = try makeDerived(DocumentLineRangeMap, self.allocator, .{ .dispose_value = disposeMapping }, self, computeInput1ResultMapping);
+        errdefer self.input1_result_mapping.destroy();
+        self.result_input1_mapping = try makeDerived(DocumentLineRangeMap, self.allocator, .{ .dispose_value = disposeMapping }, self, computeResultInput1Mapping);
+        errdefer self.result_input1_mapping.destroy();
+        self.input2_result_mapping = try makeDerived(DocumentLineRangeMap, self.allocator, .{ .dispose_value = disposeMapping }, self, computeInput2ResultMapping);
+        errdefer self.input2_result_mapping.destroy();
+        self.result_input2_mapping = try makeDerived(DocumentLineRangeMap, self.allocator, .{ .dispose_value = disposeMapping }, self, computeResultInput2Mapping);
+        errdefer self.result_input2_mapping.destroy();
+        self.base_result_mapping = try makeDerived(DocumentLineRangeMap, self.allocator, .{ .dispose_value = disposeMapping }, self, computeBaseResultMapping);
+        errdefer self.base_result_mapping.destroy();
+        self.result_base_mapping = try makeDerived(DocumentLineRangeMap, self.allocator, .{ .dispose_value = disposeMapping }, self, computeResultBaseMapping);
+        errdefer self.result_base_mapping.destroy();
+
+        self.diff_computing_state = try makeDerived(MergeEditorModelState, self.allocator, .{}, self, computeDiffComputingState);
+        errdefer self.diff_computing_state.destroy();
+        self.input_diff_computing_state = try makeDerived(MergeEditorModelState, self.allocator, .{}, self, computeInputDiffComputingState);
+        errdefer self.input_diff_computing_state.destroy();
+        self.is_up_to_date = try makeDerived(bool, self.allocator, .{}, self, computeIsUpToDate);
+        errdefer self.is_up_to_date.destroy();
+        self.unhandled_conflicts_count = try makeDerived(usize, self.allocator, .{}, self, computeUnhandledConflictsCount);
+        errdefer self.unhandled_conflicts_count.destroy();
+        self.has_unhandled_conflicts = try makeDerived(bool, self.allocator, .{}, self, computeHasUnhandledConflicts);
+        errdefer self.has_unhandled_conflicts.destroy();
+
+        self.keep_states = try utils.keepObserved(*StateMap, self.allocator, self.modified_base_range_result_states.observable());
+        errdefer self.keep_states.destroy();
+        self.keep_input1_mapping = try utils.keepObserved(DocumentLineRangeMap, self.allocator, self.input1_result_mapping.observable());
+        errdefer self.keep_input1_mapping.destroy();
+        self.keep_input2_mapping = try utils.keepObserved(DocumentLineRangeMap, self.allocator, self.input2_result_mapping.observable());
+        errdefer self.keep_input2_mapping.destroy();
+        self.derived_graph_built = true;
+    }
+
+    fn destroyTrackerContext(self: *Self) void {
+        if (self.tracker_context) |context| {
+            self.allocator.destroy(context);
+            self.tracker_context = null;
+        }
+    }
+
+    fn destroyDerivedGraph(self: *Self) void {
+        self.keep_input2_mapping.destroy();
+        self.keep_input1_mapping.destroy();
+        self.keep_states.destroy();
+        if (self.autorun_installed) {
+            self.merge_state_autorun.destroy();
+            self.destroyTrackerContext();
+        }
+        self.has_unhandled_conflicts.destroy();
+        self.unhandled_conflicts_count.destroy();
+        self.is_up_to_date.destroy();
+        self.input_diff_computing_state.destroy();
+        self.diff_computing_state.destroy();
+        self.result_base_mapping.destroy();
+        self.base_result_mapping.destroy();
+        self.result_input2_mapping.destroy();
+        self.input2_result_mapping.destroy();
+        self.result_input1_mapping.destroy();
+        self.input1_result_mapping.destroy();
+        self.modified_base_range_result_states.destroy();
+        self.modified_base_ranges.destroy();
+        self.collectGarbage();
+    }
+
+    fn collectGarbage(self: *Self) void {
+        for (self.pending_state_maps.items) |state_map| self.freeStateMap(state_map);
+        self.pending_state_maps.clearRetainingCapacity();
+        for (self.pending_ranges.items) |ranges| ModifiedBaseRange.freeRanges(self.allocator, ranges);
+        self.pending_ranges.clearRetainingCapacity();
+    }
+
+    fn freeStateMap(self: *Self, state_map: *StateMap) void {
+        var iterator = state_map.valueIterator();
+        while (iterator.next()) |data| data.*.deinit();
+        state_map.deinit();
+        self.allocator.destroy(state_map);
+    }
+
+    fn installStateAutorun(self: *Self) !void {
+        const tracker_context = try self.allocator.create(TrackerContext);
+        errdefer self.allocator.destroy(tracker_context);
+        tracker_context.* = .{ .model = self };
+
+        const tracker = MergeStateTracker{ .context = tracker_context, .vtable = &state_tracker_vtable };
+
+        const Runner = struct {
+            fn run(model: *Self, reader: *autorunModule.AutorunReader, summary: *void) anyerror!void {
+                _ = summary;
+                try model.recomputeStateFromResult(reader);
+            }
+        };
+        self.merge_state_autorun = try autorunModule.autorunHandleChanges(
+            void,
+            self.allocator,
+            .{},
+            tracker,
+            self,
+            Runner.run,
+        );
+        self.tracker_context = tracker_context;
+        self.autorun_installed = true;
+    }
+
+    fn createChangeSummary(_: *anyopaque, _: ?*const void) void {}
+
+    fn trackChange(context: *anyopaque, change_context: changeTracker.IChangeContext, _: *void) anyerror!bool {
+        const tracker_context: *TrackerContext = @ptrCast(@alignCast(context));
+        const model = tracker_context.model;
+        if (change_context.didChange(model.modified_base_range_result_states.observable().erased)) {
+            model.should_recompute_handled_from_accepted = true;
+        }
+        if (change_context.didChange(model.result_text_model_diffs.diffs().erased)) {
+            const reason = change_context.changeAs(TextModelDiffChangeReason);
+            return if (reason) |r| r.* == .textChange else false;
+        }
+        return true;
     }
 
     pub fn resolve(self: *Self) void {
@@ -345,95 +594,132 @@ pub const MergeEditorModel = struct {
         return self.initialized;
     }
 
-    fn freeModifiedBaseRanges(self: *Self) void {
-        var iterator = self.modified_base_range_result_states.valueIterator();
-        while (iterator.next()) |data| self.allocator.destroy(data.*);
-        self.modified_base_range_result_states.deinit();
-        self.modified_base_range_result_states = std.AutoHashMap(*ModifiedBaseRange, *ModifiedBaseRangeData).init(self.allocator);
-        ModifiedBaseRange.freeRanges(self.allocator, self.modified_base_ranges);
-        self.modified_base_ranges = &.{};
-    }
+    // Derived computations.
 
-    fn rebuildModifiedBaseRanges(self: *Self) !void {
-        var iterator = self.modified_base_range_result_states.valueIterator();
-        while (iterator.next()) |data| self.allocator.destroy(data.*);
-        self.modified_base_range_result_states.clearRetainingCapacity();
-        ModifiedBaseRange.freeRanges(self.allocator, self.modified_base_ranges);
-        self.modified_base_ranges = &.{};
-
-        const ranges = try ModifiedBaseRange.fromDiffs(
+    fn computeModifiedBaseRanges(self: *Self, reader: *derivedModule.DerivedReader(void)) ![]ModifiedBaseRange {
+        const input1_diffs = self.input1_text_model_diffs.diffs().read(reader);
+        const input2_diffs = self.input2_text_model_diffs.diffs().read(reader);
+        return ModifiedBaseRange.fromDiffs(
             self.allocator,
-            self.input1_text_model_diffs.diffs(),
-            self.input2_text_model_diffs.diffs(),
+            input1_diffs,
+            input2_diffs,
             self.base,
             self.input1.text_model,
             self.input2.text_model,
         );
-        self.modified_base_ranges = ranges;
-        errdefer self.freeModifiedBaseRanges();
+    }
 
-        try self.modified_base_range_result_states.ensureTotalCapacity(@intCast(ranges.len));
-        for (ranges) |*range| {
-            const data = try self.allocator.create(ModifiedBaseRangeData);
-            data.* = .{
-                .base_range = range,
-                .id = self.next_data_id,
-            };
-            self.next_data_id += 1;
-            self.modified_base_range_result_states.putAssumeCapacity(range, data);
+    fn disposeModifiedBaseRanges(context: ?*anyopaque, allocator: Allocator, ranges: []ModifiedBaseRange) void {
+        const self: *Self = @ptrCast(@alignCast(context.?));
+        self.pending_ranges.append(ranges) catch {
+            ModifiedBaseRange.freeRanges(allocator, ranges);
+        };
+    }
+
+    fn computeStateMap(self: *Self, reader: *derivedModule.DerivedReader(void)) !*StateMap {
+        // The previous generation is no longer observed by reactions.
+        self.collectGarbage();
+        const ranges = self.modified_base_ranges.observable().read(reader);
+        const state_map = try self.allocator.create(StateMap);
+        errdefer self.allocator.destroy(state_map);
+        state_map.* = StateMap.init(self.allocator);
+        errdefer state_map.deinit();
+        try state_map.ensureTotalCapacity(@intCast(ranges.len));
+        errdefer {
+            var cleanup_iterator = state_map.valueIterator();
+            while (cleanup_iterator.next()) |data| data.*.deinit();
         }
+        for (ranges) |*range| {
+            const data = try ModifiedBaseRangeData.init(self.allocator, self.next_data_id);
+            self.next_data_id += 1;
+            state_map.putAssumeCapacity(range, data);
+        }
+        return state_map;
     }
 
-    fn baseInputDiffs(self: *Self, input_number: InputNumber) []const DetailedLineRangeMapping {
-        return if (input_number == .input1)
-            self.input1_text_model_diffs.diffs()
-        else
-            self.input2_text_model_diffs.diffs();
+    fn disposeStateMap(context: ?*anyopaque, _: Allocator, state_map: *StateMap) void {
+        const self: *Self = @ptrCast(@alignCast(context.?));
+        self.pending_state_maps.append(state_map) catch {
+            var iterator = state_map.valueIterator();
+            while (iterator.next()) |data| data.*.deinit();
+            state_map.deinit();
+            self.allocator.destroy(state_map);
+        };
     }
 
-    pub fn baseInput1Diffs(self: *Self) []const DetailedLineRangeMapping {
-        return self.input1_text_model_diffs.diffs();
+    fn computeInput1ResultMapping(self: *Self, reader: *derivedModule.DerivedReader(void)) !DocumentLineRangeMap {
+        const input_diffs = self.input1_text_model_diffs.diffs().read(reader);
+        const result_diffs = self.result_text_model_diffs.diffs().read(reader);
+        return self.getInputResultMapping(input_diffs, result_diffs, self.input1.text_model.getLineCount());
     }
 
-    pub fn baseInput2Diffs(self: *Self) []const DetailedLineRangeMapping {
-        return self.input2_text_model_diffs.diffs();
+    fn computeInput2ResultMapping(self: *Self, reader: *derivedModule.DerivedReader(void)) !DocumentLineRangeMap {
+        const input_diffs = self.input2_text_model_diffs.diffs().read(reader);
+        const result_diffs = self.result_text_model_diffs.diffs().read(reader);
+        return self.getInputResultMapping(input_diffs, result_diffs, self.input2.text_model.getLineCount());
     }
 
-    pub fn baseResultDiffs(self: *Self) []const DetailedLineRangeMapping {
-        return self.result_text_model_diffs.diffs();
+    fn computeResultInput1Mapping(self: *Self, reader: *derivedModule.DerivedReader(void)) !DocumentLineRangeMap {
+        const forward = self.input1_result_mapping.observable().read(reader);
+        var copy = forward;
+        return copy.reverse(self.allocator);
     }
 
-    pub fn modifiedBaseRanges(self: *const Self) []const ModifiedBaseRange {
-        return self.modified_base_ranges;
+    fn computeResultInput2Mapping(self: *Self, reader: *derivedModule.DerivedReader(void)) !DocumentLineRangeMap {
+        const forward = self.input2_result_mapping.observable().read(reader);
+        var copy = forward;
+        return copy.reverse(self.allocator);
     }
 
-    pub fn isApplyingEditInResult(self: *Self) bool {
-        return self.result_text_model_diffs.isApplyingChange();
+    fn computeBaseResultMapping(self: *Self, reader: *derivedModule.DerivedReader(void)) !DocumentLineRangeMap {
+        const result_diffs = self.result_text_model_diffs.diffs().read(reader);
+        return self.getBaseResultMapping(result_diffs);
     }
 
-    pub fn getLineRangeInResult(self: *Self, base_range: MergeEditorLineRange) MergeEditorLineRange {
-        return self.result_text_model_diffs.getResultLineRange(base_range);
+    fn computeResultBaseMapping(self: *Self, reader: *derivedModule.DerivedReader(void)) !DocumentLineRangeMap {
+        const forward = self.base_result_mapping.observable().read(reader);
+        var copy = forward;
+        return copy.reverse(self.allocator);
     }
 
-    pub fn diffComputingState(self: *Self) MergeEditorModelState {
+    fn disposeMapping(_: ?*anyopaque, allocator: Allocator, value: DocumentLineRangeMap) void {
+        var copy = value;
+        copy.deinit(allocator);
+    }
+
+    fn computeDiffComputingState(self: *Self, reader: *derivedModule.DerivedReader(void)) !MergeEditorModelState {
         const states = [_]TextModelDiffState{
-            self.input1_text_model_diffs.state(),
-            self.input2_text_model_diffs.state(),
-            self.result_text_model_diffs.state(),
+            self.result_text_model_diffs.state().read(reader),
+            self.input1_text_model_diffs.state().read(reader),
+            self.input2_text_model_diffs.state().read(reader),
         };
         return combineDiffComputingState(&states);
     }
 
-    pub fn inputDiffComputingState(self: *Self) MergeEditorModelState {
+    fn computeInputDiffComputingState(self: *Self, reader: *derivedModule.DerivedReader(void)) !MergeEditorModelState {
         const states = [_]TextModelDiffState{
-            self.input1_text_model_diffs.state(),
-            self.input2_text_model_diffs.state(),
+            self.input1_text_model_diffs.state().read(reader),
+            self.input2_text_model_diffs.state().read(reader),
         };
         return combineDiffComputingState(&states);
     }
 
-    pub fn isUpToDate(self: *Self) bool {
-        return self.diffComputingState() == .upToDate;
+    fn computeIsUpToDate(self: *Self, reader: *derivedModule.DerivedReader(void)) !bool {
+        return self.diff_computing_state.observable().read(reader) == .upToDate;
+    }
+
+    fn computeUnhandledConflictsCount(self: *Self, reader: *derivedModule.DerivedReader(void)) !usize {
+        const states = self.modified_base_range_result_states.observable().read(reader);
+        var unhandled: usize = 0;
+        var iterator = states.valueIterator();
+        while (iterator.next()) |data| {
+            if (!data.*.handled.observable().read(reader)) unhandled += 1;
+        }
+        return unhandled;
+    }
+
+    fn computeHasUnhandledConflicts(self: *Self, reader: *derivedModule.DerivedReader(void)) !bool {
+        return (self.unhandled_conflicts_count.observable().read(reader)) > 0;
     }
 
     fn combineDiffComputingState(states: []const TextModelDiffState) MergeEditorModelState {
@@ -446,72 +732,136 @@ pub const MergeEditorModel = struct {
         return .upToDate;
     }
 
-    fn onTextModelDiffsChanged(
-        context: *anyopaque,
-        changed_diffs: *TextModelDiffs,
-        reason: TextModelDiffChangeReason,
-    ) anyerror!void {
-        const self: *Self = @ptrCast(@alignCast(context));
-        if (!self.initialized) return;
-        if (reason == .other) {
-            // Manual `_diffs` replacement (upstream observables with reason
-            // `other`): derived mappings recompute on read; accepted state and
-            // handled flags are intentionally left untouched.
-            try self.recomputeAllMappings();
-            return;
+    fn recomputeStateFromResult(self: *Self, reader: anytype) !void {
+        // Upstream's autorun reads these dependencies before the transaction.
+        const states = self.modified_base_range_result_states.observable().read(reader);
+        if (!self.is_up_to_date.observable().read(reader)) return;
+        const result_diffs = self.result_text_model_diffs.diffs().read(reader);
+
+        const Tx = struct {
+            model: *Self,
+            states: *StateMap,
+            result_diffs: []const DetailedLineRangeMapping,
+            fn run(ctx: *@This(), tx: ITransaction) anyerror!void {
+                try ctx.model.updateBaseRangeAcceptedState(ctx.result_diffs, ctx.states, tx);
+                if (ctx.model.should_recompute_handled_from_accepted) {
+                    ctx.model.should_recompute_handled_from_accepted = false;
+                    var iterator = ctx.states.valueIterator();
+                    while (iterator.next()) |data| {
+                        const state = data.*.accepted.get();
+                        const handled = !(state.kind == .base or state.kind == .unrecognized);
+                        data.*.handled_input1.set(handled, tx, null);
+                        data.*.handled_input2.set(handled, tx, null);
+                    }
+                }
+            }
+        };
+        var tx_ctx = Tx{ .model = self, .states = states, .result_diffs = result_diffs };
+        try transactionModule.transaction(self.allocator, &tx_ctx, "Merge Editor Model: Recompute State", Tx.run);
+    }
+
+    fn updateBaseRangeAcceptedState(
+        self: *Self,
+        result_diffs: []const DetailedLineRangeMapping,
+        states: *StateMap,
+        tx: ITransaction,
+    ) !void {
+        var right_index: usize = 0;
+        for (self.modifiedBaseRangesMutable()) |*base_range| {
+            const data = states.get(base_range) orelse continue;
+            while (right_index < result_diffs.len and
+                compareBaseRangeAndDiff(base_range, result_diffs[right_index]) > 0)
+            {
+                right_index += 1;
+            }
+            const equal_start = right_index;
+            while (right_index < result_diffs.len and
+                compareBaseRangeAndDiff(base_range, result_diffs[right_index]) == 0)
+            {
+                right_index += 1;
+            }
+            const touching = result_diffs[equal_start..right_index];
+
+            const new_state = try self.computeState(base_range, touching);
+            const old_state = data.accepted.get();
+            if (!old_state.equals(new_state)) {
+                if (!self.first_run and !data.computed_from_diffing) {
+                    // Don't set this on the first run - the first run might be
+                    // used to restore state.
+                    data.computed_from_diffing = true;
+                    data.previous_non_diffing_state = old_state;
+                }
+                data.accepted.set(new_state, tx, null);
+            }
+        }
+        if (self.first_run) {
+            self.first_run = false;
+        }
+    }
+
+    fn computeState(
+        self: *Self,
+        base_range: *ModifiedBaseRange,
+        conflicting_diffs: []const DetailedLineRangeMapping,
+    ) !ModifiedBaseRangeState {
+        if (conflicting_diffs.len == 0) {
+            return ModifiedBaseRangeState.base;
         }
 
-        if (changed_diffs == self.input1_text_model_diffs or
-            changed_diffs == self.input2_text_model_diffs)
-        {
-            // Upstream `modifiedBaseRanges` is derived from both input diff
-            // observables, so an input change rebuilds the range list and its
-            // fresh state map, then the autorun restores accepted/handled state
-            // from the result diffs.
-            try self.rebuildModifiedBaseRanges();
-            try self.recomputeAllMappings();
-            try self.recomputeStateFromResult(true);
-        } else {
-            // Result-only changes keep the state map (and handled flags) and
-            // only recompute accepted states from the new result diff.
-            try self.recomputeMappingsForResult();
-            try self.recomputeStateFromResult(false);
+        const conflicting_edits = try self.allocator.alloc(LineRangeEdit, conflicting_diffs.len);
+        var initialized: usize = 0;
+        defer {
+            for (conflicting_edits[0..initialized]) |*edit| edit.deinit(self.allocator);
+            self.allocator.free(conflicting_edits);
         }
+        for (conflicting_diffs, 0..) |diff, i| {
+            conflicting_edits[i] = try diff.getLineEdit(self.allocator);
+            initialized += 1;
+        }
+
+        if (try self.editsAgreeWithDiffs(conflicting_edits, base_range.input1_diffs)) {
+            return ModifiedBaseRangeState.base.withInputValue(.input1, true, false);
+        }
+        if (try self.editsAgreeWithDiffs(conflicting_edits, base_range.input2_diffs)) {
+            return ModifiedBaseRangeState.base.withInputValue(.input2, true, false);
+        }
+
+        const states = [_]ModifiedBaseRangeState{
+            ModifiedBaseRangeState.base.withInputValue(.input1, true, false).withInputValue(.input2, true, true),
+            ModifiedBaseRangeState.base.withInputValue(.input2, true, false).withInputValue(.input1, true, true),
+            ModifiedBaseRangeState.base.withInputValue(.input1, true, false).withInputValue(.input2, true, false),
+            ModifiedBaseRangeState.base.withInputValue(.input2, true, false).withInputValue(.input1, true, false),
+        };
+
+        for (states) |state| {
+            const edit_result = try base_range.getEditForBase(state);
+            if (edit_result.edit) |edit| {
+                defer edit.deinit(self.allocator);
+                const result_range = self.result_text_model_diffs.getResultLineRange(base_range.base_range, null);
+                const existing_lines = try result_range.getLines(self.allocator, self.result_text_model);
+                defer MergeEditorLineRange.freeLines(self.allocator, existing_lines);
+
+                if (lineArraysEqual(edit.new_lines, existing_lines)) {
+                    return state;
+                }
+            }
+        }
+
+        return ModifiedBaseRangeState.unrecognized;
     }
 
-    fn recomputeAllMappings(self: *Self) !void {
-        try self.recomputeMappingsForInput(.input1);
-        try self.recomputeMappingsForInput(.input2);
-        try self.recomputeMappingsForResult();
-    }
-
-    fn recomputeMappingsForInput(self: *Self, input_number: InputNumber) !void {
-        const input_diffs = self.baseInputDiffs(input_number);
-        const input_line_count = if (input_number == .input1)
-            self.input1.text_model.getLineCount()
-        else
-            self.input2.text_model.getLineCount();
-        var map = try self.getInputResultMapping(input_diffs, self.result_text_model_diffs.diffs(), input_line_count);
-        errdefer map.deinit(self.allocator);
-        var reverse = try map.reverse(self.allocator);
-        errdefer reverse.deinit(self.allocator);
-
-        const target = if (input_number == .input1) &self.input1_result_mapping else &self.input2_result_mapping;
-        const target_reverse = if (input_number == .input1) &self.result_input1_mapping else &self.result_input2_mapping;
-        target.deinit(self.allocator);
-        target.* = map;
-        target_reverse.deinit(self.allocator);
-        target_reverse.* = reverse;
-    }
-
-    fn recomputeMappingsForResult(self: *Self) !void {
-        var map = try self.getBaseResultMapping(self.result_text_model_diffs.diffs());
-        errdefer map.deinit(self.allocator);
-        const reverse = try map.reverse(self.allocator);
-        self.base_result_mapping.deinit(self.allocator);
-        self.base_result_mapping = map;
-        self.result_base_mapping.deinit(self.allocator);
-        self.result_base_mapping = reverse;
+    fn editsAgreeWithDiffs(
+        self: *Self,
+        edits: []const LineRangeEdit,
+        diffs: []const DetailedLineRangeMapping,
+    ) !bool {
+        if (edits.len != diffs.len) return false;
+        for (edits, diffs) |edit, diff| {
+            const diff_edit = try diff.getLineEdit(self.allocator);
+            defer diff_edit.deinit(self.allocator);
+            if (!edit.equals(diff_edit)) return false;
+        }
+        return true;
     }
 
     fn getInputResultMapping(
@@ -573,118 +923,73 @@ pub const MergeEditorModel = struct {
         return DocumentLineRangeMap.initOwned(mapped, map.input_line_count);
     }
 
-    fn updateBaseRangeAcceptedState(self: *Self, result_diffs: []const DetailedLineRangeMapping) !void {
-        var right_index: usize = 0;
-        for (self.modified_base_ranges) |*base_range| {
-            while (right_index < result_diffs.len and
-                compareBaseRangeAndDiff(base_range, result_diffs[right_index]) > 0)
-            {
-                right_index += 1;
-            }
-            const equal_start = right_index;
-            while (right_index < result_diffs.len and
-                compareBaseRangeAndDiff(base_range, result_diffs[right_index]) == 0)
-            {
-                right_index += 1;
-            }
-            const touching = result_diffs[equal_start..right_index];
+    // Public observable accessors (upstream field names).
 
-            const data = self.modified_base_range_result_states.get(base_range) orelse continue;
-            const new_state = try self.computeState(base_range, touching);
-            const old_state = data.accepted;
-            if (!old_state.equals(new_state)) {
-                if (!self.first_run and !data.computed_from_diffing) {
-                    // Don't set this on the first run - the first run might be
-                    // used to restore state.
-                    data.computed_from_diffing = true;
-                    data.previous_non_diffing_state = old_state;
-                }
-                data.accepted = new_state;
-            }
-        }
-        self.first_run = false;
+    pub fn modifiedBaseRangesObservable(self: *Self) Observable([]ModifiedBaseRange) {
+        return self.modified_base_ranges.observable();
     }
 
-    fn computeState(
-        self: *Self,
-        base_range: *ModifiedBaseRange,
-        conflicting_diffs: []const DetailedLineRangeMapping,
-    ) !ModifiedBaseRangeState {
-        if (conflicting_diffs.len == 0) {
-            return ModifiedBaseRangeState.base;
-        }
-
-        const conflicting_edits = try self.allocator.alloc(LineRangeEdit, conflicting_diffs.len);
-        var initialized: usize = 0;
-        defer {
-            for (conflicting_edits[0..initialized]) |*edit| edit.deinit(self.allocator);
-            self.allocator.free(conflicting_edits);
-        }
-        for (conflicting_diffs, 0..) |diff, i| {
-            conflicting_edits[i] = try diff.getLineEdit(self.allocator);
-            initialized += 1;
-        }
-
-        if (try self.editsAgreeWithDiffs(conflicting_edits, base_range.input1_diffs)) {
-            return ModifiedBaseRangeState.base.withInputValue(.input1, true, false);
-        }
-        if (try self.editsAgreeWithDiffs(conflicting_edits, base_range.input2_diffs)) {
-            return ModifiedBaseRangeState.base.withInputValue(.input2, true, false);
-        }
-
-        const states = [_]ModifiedBaseRangeState{
-            ModifiedBaseRangeState.base.withInputValue(.input1, true, false).withInputValue(.input2, true, true),
-            ModifiedBaseRangeState.base.withInputValue(.input2, true, false).withInputValue(.input1, true, true),
-            ModifiedBaseRangeState.base.withInputValue(.input1, true, false).withInputValue(.input2, true, false),
-            ModifiedBaseRangeState.base.withInputValue(.input2, true, false).withInputValue(.input1, true, false),
-        };
-
-        for (states) |state| {
-            const edit_result = try base_range.getEditForBase(state);
-            if (edit_result.edit) |edit| {
-                defer edit.deinit(self.allocator);
-                const result_range = self.result_text_model_diffs.getResultLineRange(base_range.base_range);
-                const existing_lines = try result_range.getLines(self.allocator, self.result_text_model);
-                defer MergeEditorLineRange.freeLines(self.allocator, existing_lines);
-
-                if (lineArraysEqual(edit.new_lines, existing_lines)) {
-                    return state;
-                }
-            }
-        }
-
-        return ModifiedBaseRangeState.unrecognized;
+    pub fn modifiedBaseRanges(self: *Self) []const ModifiedBaseRange {
+        return self.modified_base_ranges.observable().get();
     }
 
-    fn editsAgreeWithDiffs(
-        self: *Self,
-        edits: []const LineRangeEdit,
-        diffs: []const DetailedLineRangeMapping,
-    ) !bool {
-        if (edits.len != diffs.len) return false;
-        for (edits, diffs) |edit, diff| {
-            const diff_edit = try diff.getLineEdit(self.allocator);
-            defer diff_edit.deinit(self.allocator);
-            if (!edit.equals(diff_edit)) return false;
-        }
-        return true;
+    pub fn modifiedBaseRangesMutable(self: *Self) []ModifiedBaseRange {
+        return self.modified_base_ranges.observable().get();
     }
 
-    fn recomputeStateFromResult(self: *Self, should_recompute_handled_from_accepted: bool) !void {
-        if (!self.isUpToDate()) return;
-        try self.updateBaseRangeAcceptedState(self.result_text_model_diffs.diffs());
-        if (should_recompute_handled_from_accepted) {
-            for (self.modified_base_ranges) |*range| {
-                const data = self.modified_base_range_result_states.get(range) orelse continue;
-                const state = data.accepted;
-                const handled = !(state.kind == .base or state.kind == .unrecognized);
-                data.handled_input1 = handled;
-                data.handled_input2 = handled;
-            }
-        }
+    fn statesMap(self: *Self) *StateMap {
+        return self.modified_base_range_result_states.observable().get();
     }
 
-    fn computeAutoMergedResult(self: *Self) !String {
+    pub fn input1ResultMapping(self: *Self) *Derived(DocumentLineRangeMap, void, void) {
+        return self.input1_result_mapping;
+    }
+
+    pub fn input2ResultMapping(self: *Self) *Derived(DocumentLineRangeMap, void, void) {
+        return self.input2_result_mapping;
+    }
+
+    pub fn baseResultMapping(self: *Self) *Derived(DocumentLineRangeMap, void, void) {
+        return self.base_result_mapping;
+    }
+
+    pub fn diffComputingState(self: *Self) MergeEditorModelState {
+        return self.diff_computing_state.observable().get();
+    }
+
+    pub fn inputDiffComputingState(self: *Self) MergeEditorModelState {
+        return self.input_diff_computing_state.observable().get();
+    }
+
+    pub fn isUpToDate(self: *Self) bool {
+        return self.is_up_to_date.observable().get();
+    }
+
+    pub fn baseInput1Diffs(self: *Self) []const DetailedLineRangeMapping {
+        return self.input1_text_model_diffs.diffsValue();
+    }
+
+    pub fn baseInput2Diffs(self: *Self) []const DetailedLineRangeMapping {
+        return self.input2_text_model_diffs.diffsValue();
+    }
+
+    pub fn baseResultDiffs(self: *Self) []const DetailedLineRangeMapping {
+        return self.result_text_model_diffs.diffsValue();
+    }
+
+    pub fn isApplyingEditInResult(self: *Self) bool {
+        return self.result_text_model_diffs.isApplyingChange();
+    }
+
+    pub fn getLineRangeInResult(self: *Self, base_range: MergeEditorLineRange) MergeEditorLineRange {
+        return self.result_text_model_diffs.getResultLineRange(base_range, null);
+    }
+
+    fn baseInputDiffs(self: *Self, input_number: InputNumber) []const DetailedLineRangeMapping {
+        return if (input_number == .input1) self.baseInput1Diffs() else self.baseInput2Diffs();
+    }
+
+    pub fn computeAutoMergedResult(self: *Self) !String {
         var base_lines = try self.base.getLinesContent();
         defer {
             for (base_lines.items) |*line| line.deinit();
@@ -705,7 +1010,7 @@ pub const MergeEditorModel = struct {
         defer result_lines.deinit();
 
         var base_start_line_number: usize = 1;
-        for (self.modified_base_ranges) |base_range| {
+        for (self.modifiedBaseRanges()) |*base_range| {
             try appendLinesToResult(&result_lines, base_lines.items, MergeEditorLineRange.fromLineNumbers(
                 base_start_line_number,
                 base_range.base_range.startLineNumber,
@@ -735,7 +1040,21 @@ pub const MergeEditorModel = struct {
             return error.DiffComputing;
         }
 
-        for (self.modified_base_ranges) |*range| {
+        const Tx = struct {
+            model: *Self,
+            fn run(ctx: *@This(), tx: ITransaction) anyerror!void {
+                try ctx.model.resetImpl(tx);
+            }
+        };
+        var tx_ctx = Tx{ .model = self };
+        try transactionModule.transaction(self.allocator, &tx_ctx, "Set initial state", Tx.run);
+    }
+
+    fn resetImpl(self: *Self, tx: ITransaction) !void {
+        const states = self.statesMap();
+        for (self.modifiedBaseRangesMutable()) |*range| {
+            const data = states.get(range) orelse continue;
+
             var new_state: ModifiedBaseRangeState = undefined;
             var handled = false;
             if (range.input1_diffs.len == 0) {
@@ -752,16 +1071,14 @@ pub const MergeEditorModel = struct {
                 handled = false;
             }
 
-            const data = self.modified_base_range_result_states.get(range) orelse continue;
-            data.accepted = new_state;
+            data.accepted.set(new_state, tx, null);
             data.computed_from_diffing = false;
             data.previous_non_diffing_state = null;
-            data.handled_input1 = handled;
-            data.handled_input2 = handled;
+            data.handled_input1.set(handled, tx, null);
+            data.handled_input2.set(handled, tx, null);
         }
 
         const auto_merged = try self.computeAutoMergedResult();
-        // `pushEditOperations` takes ownership of the replacement text.
         var operations = [_]IdentifiedSingleEditOperation{.init(
             Range.init(1, 1, MAX_SAFE_INTEGER, 1),
             auto_merged,
@@ -770,12 +1087,17 @@ pub const MergeEditorModel = struct {
     }
 
     pub fn hasBaseRange(self: *Self, base_range: *ModifiedBaseRange) bool {
-        return self.modified_base_range_result_states.contains(base_range);
+        return self.statesMap().contains(base_range);
     }
 
     pub fn getState(self: *Self, base_range: *ModifiedBaseRange) !ModifiedBaseRangeState {
-        const data = self.modified_base_range_result_states.get(base_range) orelse return error.BugIndicatingError;
-        return data.accepted;
+        const data = self.statesMap().get(base_range) orelse return error.BugIndicatingError;
+        return data.accepted.get();
+    }
+
+    pub fn getStateObservable(self: *Self, base_range: *ModifiedBaseRange) !Observable(ModifiedBaseRangeState) {
+        const data = self.statesMap().get(base_range) orelse return error.BugIndicatingError;
+        return data.accepted.observable();
     }
 
     pub fn setState(
@@ -784,58 +1106,76 @@ pub const MergeEditorModel = struct {
         state: ModifiedBaseRangeState,
         mark_input_as_handled: bool,
         push_stack_element: bool,
+        tx: ?ITransaction,
     ) !void {
         _ = mark_input_as_handled;
         _ = push_stack_element;
         if (!self.isUpToDate()) return error.BugIndicatingError;
 
-        const data = self.modified_base_range_result_states.get(base_range) orelse return error.BugIndicatingError;
+        const data = self.statesMap().get(base_range) orelse return error.BugIndicatingError;
 
         const conflicting_diffs = try self.result_text_model_diffs.findTouchingDiffs(base_range.base_range);
         defer self.allocator.free(conflicting_diffs);
-        try self.result_text_model_diffs.removeDiffs(conflicting_diffs);
+        try self.result_text_model_diffs.removeDiffs(conflicting_diffs, tx);
 
         const edit_result = try base_range.getEditForBase(state);
         defer if (edit_result.edit) |edit| edit.deinit(self.allocator);
 
-        data.accepted = edit_result.effective_state;
+        data.accepted.set(edit_result.effective_state, tx, null);
         data.previous_non_diffing_state = null;
         data.computed_from_diffing = false;
 
-        const input1_handled = data.handled_input1;
-        const input2_handled = data.handled_input2;
+        const input1_handled = data.handled_input1.get();
+        const input2_handled = data.handled_input2.get();
         if (!input1_handled or !input2_handled) {
             self.pushMarkAsHandledUndoElement(data, input1_handled, input2_handled);
         }
 
         if (edit_result.edit) |edit| {
             self.result_text_model.pushStackElement();
-            try self.result_text_model_diffs.applyEditRelativeToOriginal(edit);
+            try self.result_text_model_diffs.applyEditRelativeToOriginal(edit, tx);
             self.result_text_model.pushStackElement();
         }
 
-        data.handled_input1 = true;
-        data.handled_input2 = true;
+        data.handled_input1.set(true, tx, null);
+        data.handled_input2.set(true, tx, null);
     }
 
     pub fn resetDirtyConflictsToBase(self: *Self) !void {
-        self.result_text_model.pushStackElement();
-        for (self.modified_base_ranges) |*range| {
-            if ((try self.getState(range)).kind == .unrecognized) {
-                try self.setState(range, ModifiedBaseRangeState.base, false, false);
+        const Tx = struct {
+            model: *Self,
+            fn run(ctx: *@This(), tx: ITransaction) anyerror!void {
+                ctx.model.result_text_model.pushStackElement();
+                for (ctx.model.modifiedBaseRangesMutable()) |*range| {
+                    if ((try ctx.model.getState(range)).kind == .unrecognized) {
+                        try ctx.model.setState(range, ModifiedBaseRangeState.base, false, false, tx);
+                    }
+                }
+                ctx.model.result_text_model.pushStackElement();
             }
-        }
-        self.result_text_model.pushStackElement();
+        };
+        var tx_ctx = Tx{ .model = self };
+        try transactionModule.transaction(self.allocator, &tx_ctx, "Reset Unknown Base Range States", Tx.run);
     }
 
     pub fn isHandled(self: *Self, base_range: *ModifiedBaseRange) !bool {
-        const data = self.modified_base_range_result_states.get(base_range) orelse return error.BugIndicatingError;
-        return data.handled();
+        const data = self.statesMap().get(base_range) orelse return error.BugIndicatingError;
+        return data.handledValue();
+    }
+
+    pub fn handledObservable(self: *Self, base_range: *ModifiedBaseRange) !Observable(bool) {
+        const data = self.statesMap().get(base_range) orelse return error.BugIndicatingError;
+        return data.handled.observable();
     }
 
     pub fn isInputHandled(self: *Self, base_range: *ModifiedBaseRange, input_number: InputNumber) !bool {
-        const data = self.modified_base_range_result_states.get(base_range) orelse return error.BugIndicatingError;
-        return if (input_number == .input1) data.handled_input1 else data.handled_input2;
+        const data = self.statesMap().get(base_range) orelse return error.BugIndicatingError;
+        return if (input_number == .input1) data.handled_input1.get() else data.handled_input2.get();
+    }
+
+    pub fn inputHandledObservable(self: *Self, base_range: *ModifiedBaseRange, input_number: InputNumber) !Observable(bool) {
+        const data = self.statesMap().get(base_range) orelse return error.BugIndicatingError;
+        return if (input_number == .input1) data.handled_input1.observable() else data.handled_input2.observable();
     }
 
     pub fn setInputHandled(
@@ -843,29 +1183,306 @@ pub const MergeEditorModel = struct {
         base_range: *ModifiedBaseRange,
         input_number: InputNumber,
         handled: bool,
+        tx: ?ITransaction,
     ) !void {
-        const data = self.modified_base_range_result_states.get(base_range) orelse return error.BugIndicatingError;
-        const current = if (input_number == .input1) data.handled_input1 else data.handled_input2;
+        const data = self.statesMap().get(base_range) orelse return error.BugIndicatingError;
+        const current = if (input_number == .input1) data.handled_input1.get() else data.handled_input2.get();
         if (current == handled) return;
 
         self.pushSetInputHandledUndoElement(data, input_number, handled);
 
         if (input_number == .input1) {
-            data.handled_input1 = handled;
+            data.handled_input1.set(handled, tx, null);
         } else {
-            data.handled_input2 = handled;
+            data.handled_input2.set(handled, tx, null);
         }
     }
 
-    pub fn setHandled(self: *Self, base_range: *ModifiedBaseRange, handled: bool) !void {
-        const data = self.modified_base_range_result_states.get(base_range) orelse return error.BugIndicatingError;
-        if (data.handled() == handled) return;
-        data.handled_input1 = handled;
-        data.handled_input2 = handled;
+    pub fn setHandled(
+        self: *Self,
+        base_range: *ModifiedBaseRange,
+        handled: bool,
+        tx: ?ITransaction,
+    ) !void {
+        const data = self.statesMap().get(base_range) orelse return error.BugIndicatingError;
+        if (data.handledValue() == handled) return;
+        data.handled_input1.set(handled, tx, null);
+        data.handled_input2.set(handled, tx, null);
+    }
+
+    pub fn unhandledConflictsCount(self: *Self) usize {
+        return self.unhandled_conflicts_count.observable().get();
+    }
+
+    pub fn hasUnhandledConflicts(self: *Self) bool {
+        return self.has_unhandled_conflicts.observable().get();
+    }
+
+    pub fn conflictCount(self: *Self) usize {
+        var count: usize = 0;
+        for (self.modifiedBaseRanges()) |*range| {
+            if (range.isConflicting()) count += 1;
+        }
+        return count;
+    }
+
+    pub fn combinableConflictCount(self: *Self) !usize {
+        var count: usize = 0;
+        for (self.modifiedBaseRangesMutable()) |*range| {
+            if (range.isConflicting() and try range.canBeCombined()) count += 1;
+        }
+        return count;
+    }
+
+    pub fn conflictsResolvedWithBase(self: *Self) usize {
+        return self.countResolved(.base);
+    }
+
+    pub fn conflictsResolvedWithInput1(self: *Self) usize {
+        return self.countResolved(.input1);
+    }
+
+    pub fn conflictsResolvedWithInput2(self: *Self) usize {
+        return self.countResolved(.input2);
+    }
+
+    pub fn conflictsResolvedWithSmartCombination(self: *Self) usize {
+        var count: usize = 0;
+        for (self.modifiedBaseRanges()) |*range| {
+            const data = self.statesMap().get(range) orelse continue;
+            const state = data.accepted.get();
+            if (range.isConflicting() and state.kind == .both and state.smart_combination) count += 1;
+        }
+        return count;
+    }
+
+    fn countResolved(self: *Self, kind: ModifiedBaseRangeStateKind) usize {
+        var count: usize = 0;
+        for (self.modifiedBaseRanges()) |*range| {
+            const data = self.statesMap().get(range) orelse continue;
+            if (range.isConflicting() and data.accepted.get().kind == kind) count += 1;
+        }
+        return count;
+    }
+
+    pub fn manuallySolvedConflictCountThatEqualNone(self: *Self) usize {
+        return self.countManuallySolved(.unrecognized, false);
+    }
+
+    pub fn manuallySolvedConflictCountThatEqualSmartCombine(self: *Self) usize {
+        var count: usize = 0;
+        for (self.modifiedBaseRanges()) |*range| {
+            const data = self.statesMap().get(range) orelse continue;
+            const accepted = data.accepted.get();
+            if (range.isConflicting() and data.computed_from_diffing and
+                accepted.kind == .both and accepted.smart_combination)
+            {
+                count += 1;
+            }
+        }
+        return count;
+    }
+
+    fn countManuallySolved(self: *Self, kind: ModifiedBaseRangeStateKind, check_computed: bool) usize {
+        var count: usize = 0;
+        for (self.modifiedBaseRanges()) |*range| {
+            const data = self.statesMap().get(range) orelse continue;
+            if (range.isConflicting() and data.accepted.get().kind == kind and (!check_computed or data.computed_from_diffing)) {
+                count += 1;
+            }
+        }
+        return count;
+    }
+
+    pub fn manuallySolvedConflictCountThatEqualInput1(self: *Self) usize {
+        var count: usize = 0;
+        for (self.modifiedBaseRanges()) |*range| {
+            const data = self.statesMap().get(range) orelse continue;
+            if (range.isConflicting() and data.computed_from_diffing and data.accepted.get().kind == .input1) count += 1;
+        }
+        return count;
+    }
+
+    pub fn manuallySolvedConflictCountThatEqualInput2(self: *Self) usize {
+        var count: usize = 0;
+        for (self.modifiedBaseRanges()) |*range| {
+            const data = self.statesMap().get(range) orelse continue;
+            if (range.isConflicting() and data.computed_from_diffing and data.accepted.get().kind == .input2) count += 1;
+        }
+        return count;
+    }
+
+    pub fn manuallySolvedConflictCountThatEqualNoneAndStartedWithBase(self: *Self) usize {
+        return self.countNoneStartedWith(.base, false);
+    }
+
+    pub fn manuallySolvedConflictCountThatEqualNoneAndStartedWithInput1(self: *Self) usize {
+        return self.countNoneStartedWith(.input1, false);
+    }
+
+    pub fn manuallySolvedConflictCountThatEqualNoneAndStartedWithInput2(self: *Self) usize {
+        return self.countNoneStartedWith(.input2, false);
+    }
+
+    pub fn manuallySolvedConflictCountThatEqualNoneAndStartedWithBothNonSmart(self: *Self) usize {
+        return self.countNoneStartedWith(.both, false);
+    }
+
+    pub fn manuallySolvedConflictCountThatEqualNoneAndStartedWithBothSmart(self: *Self) usize {
+        return self.countNoneStartedWith(.both, true);
+    }
+
+    fn countNoneStartedWith(self: *Self, kind: ModifiedBaseRangeStateKind, smart: bool) usize {
+        var count: usize = 0;
+        for (self.modifiedBaseRanges()) |*range| {
+            const data = self.statesMap().get(range) orelse continue;
+            if (!range.isConflicting() or data.accepted.get().kind != .unrecognized) continue;
+            const previous = data.previous_non_diffing_state orelse continue;
+            if (previous.kind != kind) continue;
+            if (kind == .both and previous.smart_combination != smart) continue;
+            count += 1;
+        }
+        return count;
+    }
+
+    pub fn getInitialResultValue(self: *Self) !String {
+        return String.dupe(self.allocator, self.initial_result_value.items);
+    }
+
+    pub fn getResultValueWithConflictMarkers(self: *Self) !String {
+        if (self.diffComputingState() != .upToDate) {
+            return error.DiffComputing;
+        }
+        if (self.unhandledConflictsCount() == 0) {
+            return self.result_text_model.getValue(null, false);
+        }
+
+        var result_lines = try self.result_text_model.getLinesContent();
+        defer {
+            for (result_lines.items) |*line| line.deinit();
+            result_lines.deinit();
+        }
+        var input1_lines = try self.input1.text_model.getLinesContent();
+        defer {
+            for (input1_lines.items) |*line| line.deinit();
+            input1_lines.deinit();
+        }
+        var input2_lines = try self.input2.text_model.getLinesContent();
+        defer {
+            for (input2_lines.items) |*line| line.deinit();
+            input2_lines.deinit();
+        }
+
+        var output_lines = ArrayList([]const u8).init(self.allocator);
+        defer output_lines.deinit();
+
+        var result_start_line_number: usize = 1;
+        for (self.modifiedBaseRangesMutable()) |*range| {
+            const data = self.statesMap().get(range) orelse continue;
+            if (data.handledValue()) continue;
+            const result_range = self.result_text_model_diffs.getResultLineRange(range.base_range, null);
+
+            try appendLinesToResult(&output_lines, result_lines.items, MergeEditorLineRange.fromLineNumbers(
+                result_start_line_number,
+                @max(result_start_line_number, result_range.startLineNumber),
+            ));
+            result_start_line_number = result_range.endLineNumberExclusive;
+
+            try output_lines.append("<<<<<<<");
+            if (data.accepted.get().kind == .unrecognized) {
+                // to prevent loss of data, use modified result as "ours"
+                try appendLinesToResult(&output_lines, result_lines.items, result_range);
+            } else {
+                try appendLinesToResult(&output_lines, input1_lines.items, range.input1_range);
+            }
+            try output_lines.append("=======");
+            try appendLinesToResult(&output_lines, input2_lines.items, range.input2_range);
+            try output_lines.append(">>>>>>>");
+        }
+        try appendLinesToResult(&output_lines, result_lines.items, MergeEditorLineRange.fromLineNumbers(
+            result_start_line_number,
+            result_lines.items.len + 1,
+        ));
+
+        var text = ArrayList(u8).init(self.allocator);
+        errdefer text.deinit();
+        for (output_lines.items, 0..) |line, i| {
+            if (i > 0) try text.append('\n');
+            try text.appendSlice(line);
+        }
+        return String.initOwned(text);
+    }
+
+    pub fn findModifiedBaseRangesInRange(
+        self: *Self,
+        allocator: Allocator,
+        range_in_base: MergeEditorLineRange,
+    ) ![]*ModifiedBaseRange {
+        var result = ArrayList(*ModifiedBaseRange).init(allocator);
+        errdefer result.deinit();
+        for (self.modifiedBaseRangesMutable()) |*range| {
+            if (range.base_range.intersectsOrTouches(range_in_base)) {
+                try result.append(range);
+            }
+        }
+        return result.toOwnedSlice();
+    }
+
+    pub fn translateInputRangeToBase(self: *Self, input: InputNumber, range_value: Range) !Range {
+        const diffs = self.baseInputDiffs(input);
+        var map = try self.rangeMapFromDiffs(diffs);
+        defer map.deinit(self.allocator);
+        var reversed = try map.reverse(self.allocator);
+        defer reversed.deinit(self.allocator);
+        return reversed.projectRange(range_value).output_range;
+    }
+
+    pub fn translateBaseRangeToInput(self: *Self, input: InputNumber, range_value: Range) !Range {
+        const diffs = self.baseInputDiffs(input);
+        var map = try self.rangeMapFromDiffs(diffs);
+        defer map.deinit(self.allocator);
+        return map.projectRange(range_value).output_range;
+    }
+
+    pub fn translateResultRangeToBase(self: *Self, range_value: Range) !Range {
+        var map = try self.rangeMapFromDiffs(self.baseResultDiffs());
+        defer map.deinit(self.allocator);
+        var reversed = try map.reverse(self.allocator);
+        defer reversed.deinit(self.allocator);
+        return reversed.projectRange(range_value).output_range;
+    }
+
+    pub fn translateBaseRangeToResult(self: *Self, range_value: Range) !Range {
+        var map = try self.rangeMapFromDiffs(self.baseResultDiffs());
+        defer map.deinit(self.allocator);
+        return map.projectRange(range_value).output_range;
+    }
+
+    fn rangeMapFromDiffs(self: *Self, diffs: []const DetailedLineRangeMapping) !DocumentRangeMap {
+        var flattened = ArrayList(RangeMapping).init(self.allocator);
+        errdefer flattened.deinit();
+        for (diffs) |diff| {
+            var buffer: [1]RangeMapping = undefined;
+            const range_mappings = diff.getRangeMappings(&buffer);
+            try flattened.appendSlice(range_mappings);
+        }
+        return DocumentRangeMap.initOwned(try flattened.toOwnedSlice(), 0);
+    }
+
+    pub fn setLanguageId(self: *Self, language_id: []const u8, source: ?[]const u8) !void {
+        _ = source;
+        if (self.language_service) |language_service| {
+            const selection = try language_service.createById(language_id);
+            selection.deinit();
+        }
+        self.base.setLanguage(language_id);
+        self.input1.text_model.setLanguage(language_id);
+        self.input2.text_model.setLanguage(language_id);
+        self.result_text_model.setLanguage(language_id);
     }
 
     fn findDataById(self: *Self, id: u64) ?*ModifiedBaseRangeData {
-        var iterator = self.modified_base_range_result_states.valueIterator();
+        var iterator = self.statesMap().valueIterator();
         while (iterator.next()) |data| {
             if (data.*.id == id) return data.*;
         }
@@ -875,17 +1492,17 @@ pub const MergeEditorModel = struct {
     fn applyHandledFlagsFromUndo(self: *Self, data_id: u64, input1: bool, input2: bool) void {
         if (self.isDisposed()) return;
         const data = self.findDataById(data_id) orelse return;
-        data.handled_input1 = input1;
-        data.handled_input2 = input2;
+        data.handled_input1.set(input1, null, null);
+        data.handled_input2.set(input2, null, null);
     }
 
     fn applyInputHandledFromUndo(self: *Self, data_id: u64, input_number: InputNumber, handled: bool) void {
         if (self.isDisposed()) return;
         const data = self.findDataById(data_id) orelse return;
         if (input_number == .input1) {
-            data.handled_input1 = handled;
+            data.handled_input1.set(handled, null, null);
         } else {
-            data.handled_input2 = handled;
+            data.handled_input2.set(handled, null, null);
         }
     }
 
@@ -977,281 +1594,6 @@ pub const MergeEditorModel = struct {
             .redo_fn = SetInputHandledUndoElement.redo,
             .dispose_fn = SetInputHandledUndoElement.dispose,
         });
-    }
-
-    pub fn setLanguageId(self: *Self, language_id: []const u8, source: ?[]const u8) !void {
-        _ = source;
-        if (self.language_service) |language_service| {
-            const selection = try language_service.createById(language_id);
-            selection.deinit();
-        }
-        self.base.setLanguage(language_id);
-        self.input1.text_model.setLanguage(language_id);
-        self.input2.text_model.setLanguage(language_id);
-        self.result_text_model.setLanguage(language_id);
-    }
-
-    pub fn getInitialResultValue(self: *Self) !String {
-        return String.dupe(self.allocator, self.initial_result_value.items);
-    }
-
-    pub fn getResultValueWithConflictMarkers(self: *Self) !String {
-        if (self.diffComputingState() != .upToDate) {
-            return error.DiffComputing;
-        }
-        if (self.unhandledConflictsCount() == 0) {
-            return self.result_text_model.getValue(null, false);
-        }
-
-        var result_lines = try self.result_text_model.getLinesContent();
-        defer {
-            for (result_lines.items) |*line| line.deinit();
-            result_lines.deinit();
-        }
-        var input1_lines = try self.input1.text_model.getLinesContent();
-        defer {
-            for (input1_lines.items) |*line| line.deinit();
-            input1_lines.deinit();
-        }
-        var input2_lines = try self.input2.text_model.getLinesContent();
-        defer {
-            for (input2_lines.items) |*line| line.deinit();
-            input2_lines.deinit();
-        }
-
-        var output_lines = ArrayList([]const u8).init(self.allocator);
-        defer output_lines.deinit();
-
-        var result_start_line_number: usize = 1;
-        for (self.modified_base_ranges) |*range| {
-            const data = self.modified_base_range_result_states.get(range) orelse continue;
-            if (data.handled()) continue;
-            const result_range = self.result_text_model_diffs.getResultLineRange(range.base_range);
-
-            try appendLinesToResult(&output_lines, result_lines.items, MergeEditorLineRange.fromLineNumbers(
-                result_start_line_number,
-                @max(result_start_line_number, result_range.startLineNumber),
-            ));
-            result_start_line_number = result_range.endLineNumberExclusive;
-
-            try output_lines.append("<<<<<<<");
-            if (data.accepted.kind == .unrecognized) {
-                // to prevent loss of data, use modified result as "ours"
-                try appendLinesToResult(&output_lines, result_lines.items, result_range);
-            } else {
-                try appendLinesToResult(&output_lines, input1_lines.items, range.input1_range);
-            }
-            try output_lines.append("=======");
-            try appendLinesToResult(&output_lines, input2_lines.items, range.input2_range);
-            try output_lines.append(">>>>>>>");
-        }
-        try appendLinesToResult(&output_lines, result_lines.items, MergeEditorLineRange.fromLineNumbers(
-            result_start_line_number,
-            result_lines.items.len + 1,
-        ));
-
-        var text = ArrayList(u8).init(self.allocator);
-        errdefer text.deinit();
-        for (output_lines.items, 0..) |line, i| {
-            if (i > 0) try text.append('\n');
-            try text.appendSlice(line);
-        }
-        return String.initOwned(text);
-    }
-
-    pub fn conflictCount(self: *Self) usize {
-        var count: usize = 0;
-        for (self.modified_base_ranges) |*range| {
-            if (range.isConflicting()) count += 1;
-        }
-        return count;
-    }
-
-    pub fn combinableConflictCount(self: *Self) !usize {
-        var count: usize = 0;
-        for (self.modified_base_ranges) |*range| {
-            if (range.isConflicting() and try range.canBeCombined()) count += 1;
-        }
-        return count;
-    }
-
-    pub fn conflictsResolvedWithBase(self: *Self) usize {
-        return self.countResolved(.base);
-    }
-
-    pub fn conflictsResolvedWithInput1(self: *Self) usize {
-        return self.countResolved(.input1);
-    }
-
-    pub fn conflictsResolvedWithInput2(self: *Self) usize {
-        return self.countResolved(.input2);
-    }
-
-    pub fn conflictsResolvedWithSmartCombination(self: *Self) usize {
-        var count: usize = 0;
-        for (self.modified_base_ranges) |*range| {
-            const data = self.modified_base_range_result_states.get(range) orelse continue;
-            const state = data.accepted;
-            if (range.isConflicting() and state.kind == .both and state.smart_combination) count += 1;
-        }
-        return count;
-    }
-
-    fn countResolved(self: *Self, kind: ModifiedBaseRangeStateKind) usize {
-        var count: usize = 0;
-        for (self.modified_base_ranges) |*range| {
-            const data = self.modified_base_range_result_states.get(range) orelse continue;
-            if (range.isConflicting() and data.accepted.kind == kind) count += 1;
-        }
-        return count;
-    }
-
-    pub fn manuallySolvedConflictCountThatEqualNone(self: *Self) usize {
-        return self.countManuallySolved(.unrecognized, false);
-    }
-
-    pub fn manuallySolvedConflictCountThatEqualSmartCombine(self: *Self) usize {
-        var count: usize = 0;
-        for (self.modified_base_ranges) |*range| {
-            const data = self.modified_base_range_result_states.get(range) orelse continue;
-            if (range.isConflicting() and data.computed_from_diffing and
-                data.accepted.kind == .both and data.accepted.smart_combination)
-            {
-                count += 1;
-            }
-        }
-        return count;
-    }
-
-    fn countManuallySolved(self: *Self, kind: ModifiedBaseRangeStateKind, check_computed: bool) usize {
-        var count: usize = 0;
-        for (self.modified_base_ranges) |*range| {
-            const data = self.modified_base_range_result_states.get(range) orelse continue;
-            if (range.isConflicting() and data.accepted.kind == kind and (!check_computed or data.computed_from_diffing)) {
-                count += 1;
-            }
-        }
-        return count;
-    }
-
-    pub fn manuallySolvedConflictCountThatEqualInput1(self: *Self) usize {
-        var count: usize = 0;
-        for (self.modified_base_ranges) |*range| {
-            const data = self.modified_base_range_result_states.get(range) orelse continue;
-            if (range.isConflicting() and data.computed_from_diffing and data.accepted.kind == .input1) count += 1;
-        }
-        return count;
-    }
-
-    pub fn manuallySolvedConflictCountThatEqualInput2(self: *Self) usize {
-        var count: usize = 0;
-        for (self.modified_base_ranges) |*range| {
-            const data = self.modified_base_range_result_states.get(range) orelse continue;
-            if (range.isConflicting() and data.computed_from_diffing and data.accepted.kind == .input2) count += 1;
-        }
-        return count;
-    }
-
-    pub fn manuallySolvedConflictCountThatEqualNoneAndStartedWithBase(self: *Self) usize {
-        return self.countNoneStartedWith(.base, false);
-    }
-
-    pub fn manuallySolvedConflictCountThatEqualNoneAndStartedWithInput1(self: *Self) usize {
-        return self.countNoneStartedWith(.input1, false);
-    }
-
-    pub fn manuallySolvedConflictCountThatEqualNoneAndStartedWithInput2(self: *Self) usize {
-        return self.countNoneStartedWith(.input2, false);
-    }
-
-    pub fn manuallySolvedConflictCountThatEqualNoneAndStartedWithBothNonSmart(self: *Self) usize {
-        return self.countNoneStartedWith(.both, false);
-    }
-
-    pub fn manuallySolvedConflictCountThatEqualNoneAndStartedWithBothSmart(self: *Self) usize {
-        return self.countNoneStartedWith(.both, true);
-    }
-
-    fn countNoneStartedWith(self: *Self, kind: ModifiedBaseRangeStateKind, smart: bool) usize {
-        var count: usize = 0;
-        for (self.modified_base_ranges) |*range| {
-            const data = self.modified_base_range_result_states.get(range) orelse continue;
-            if (!range.isConflicting() or data.accepted.kind != .unrecognized) continue;
-            const previous = data.previous_non_diffing_state orelse continue;
-            if (previous.kind != kind) continue;
-            if (kind == .both and previous.smart_combination != smart) continue;
-            count += 1;
-        }
-        return count;
-    }
-
-    pub fn unhandledConflictsCount(self: *Self) usize {
-        var count: usize = 0;
-        for (self.modified_base_ranges) |*range| {
-            const data = self.modified_base_range_result_states.get(range) orelse continue;
-            if (!data.handled()) count += 1;
-        }
-        return count;
-    }
-
-    pub fn hasUnhandledConflicts(self: *Self) bool {
-        return self.unhandledConflictsCount() > 0;
-    }
-
-    pub fn findModifiedBaseRangesInRange(
-        self: *Self,
-        allocator: Allocator,
-        range_in_base: MergeEditorLineRange,
-    ) ![]*ModifiedBaseRange {
-        var result = ArrayList(*ModifiedBaseRange).init(allocator);
-        errdefer result.deinit();
-        for (self.modified_base_ranges) |*range| {
-            if (range.base_range.intersectsOrTouches(range_in_base)) {
-                try result.append(range);
-            }
-        }
-        return result.toOwnedSlice();
-    }
-
-    pub fn translateInputRangeToBase(self: *Self, input: InputNumber, range_value: Range) !Range {
-        const diffs = self.baseInputDiffs(input);
-        var map = try self.rangeMapFromDiffs(diffs);
-        defer map.deinit(self.allocator);
-        var reversed = try map.reverse(self.allocator);
-        defer reversed.deinit(self.allocator);
-        return reversed.projectRange(range_value).output_range;
-    }
-
-    pub fn translateBaseRangeToInput(self: *Self, input: InputNumber, range_value: Range) !Range {
-        const diffs = self.baseInputDiffs(input);
-        var map = try self.rangeMapFromDiffs(diffs);
-        defer map.deinit(self.allocator);
-        return map.projectRange(range_value).output_range;
-    }
-
-    pub fn translateResultRangeToBase(self: *Self, range_value: Range) !Range {
-        var map = try self.rangeMapFromDiffs(self.result_text_model_diffs.diffs());
-        defer map.deinit(self.allocator);
-        var reversed = try map.reverse(self.allocator);
-        defer reversed.deinit(self.allocator);
-        return reversed.projectRange(range_value).output_range;
-    }
-
-    pub fn translateBaseRangeToResult(self: *Self, range_value: Range) !Range {
-        var map = try self.rangeMapFromDiffs(self.result_text_model_diffs.diffs());
-        defer map.deinit(self.allocator);
-        return map.projectRange(range_value).output_range;
-    }
-
-    fn rangeMapFromDiffs(self: *Self, diffs: []const DetailedLineRangeMapping) !DocumentRangeMap {
-        var flattened = ArrayList(RangeMapping).init(self.allocator);
-        errdefer flattened.deinit();
-        for (diffs) |diff| {
-            var buffer: [1]RangeMapping = undefined;
-            const range_mappings = diff.getRangeMappings(&buffer);
-            try flattened.appendSlice(range_mappings);
-        }
-        return DocumentRangeMap.initOwned(try flattened.toOwnedSlice(), 0);
     }
 };
 
