@@ -12,7 +12,6 @@ src/vs/workbench/test/browser/workbenchTestServices.zig -> src/vs/workbench/brow
 
 # editor -> workbench: editor and language integration (migration order 3).
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/browser/parts/editor/editorStatus.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/extensions/common/extensionsRegistry.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/keybinding/browser/keybindingService.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/language/common/bundledLanguages.zig

@@ -20,6 +20,15 @@ const QuickPick = @import("../../../../platform/quickinput/browser/quickInput.zi
 const encoding_mod = @import("../../../services/textfile/common/encoding.zig");
 const EOL = @import("../../../../editor/common/core/misc/eolCounter.zig").EOL;
 pub const LanguageNameIdPair = @import("../../../../editor/common/services/languageService.zig").LanguageNameIdPair;
+const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
+const Editor = editor_mod.Editor;
+const Position = @import("../../../../editor/common/core/position.zig").Position;
+const Range = @import("../../../../editor/common/core/range.zig").Range;
+const CursorColumns = @import("../../../../editor/common/core/cursorColumns.zig").CursorColumns;
+const ICursorPositionChangedEvent = @import("../../../../editor/common/cursorEvents.zig").ICursorPositionChangedEvent;
+const InternalModelContentChangeEvent = @import("../../../../editor/common/textModelEvents.zig").InternalModelContentChangeEvent;
+const ModelOptionsChangedEvent = @import("../../../../editor/common/textModelEvents.zig").ModelOptionsChangedEvent;
+const ModelLanguageChangedEvent = @import("../../../../editor/common/textModelEvents.zig").ModelLanguageChangedEvent;
 
 pub const goto_line_command = "workbench.action.gotoLine";
 pub const change_indentation_command = "workbench.action.editor.changeIndentation";
@@ -255,7 +264,7 @@ pub const EditorStatus = struct {
             }
         }
         const editor = if (pane) |active| active.codeEditorControl() else null;
-        try self.update(if (editor) |active| active.statusTarget() else null);
+        try self.update(if (editor) |active| createTarget(active) else null);
     }
 
     /// A virtualized editor control can be disposed while its composite pane
@@ -667,4 +676,253 @@ fn encodingLabel(encoding_name: []const u8) []const u8 {
         .utf16le_with_bom => "UTF-16 LE with BOM",
         .utf16be_with_bom => "UTF-16 BE with BOM",
     };
+}
+
+// ---------------------------------------------------------------------------
+// Active-editor status projection
+//
+// Upstream `EditorStatus` reads the active code editor and the text-file
+// service directly. The terminal controller implements that projection here,
+// over the editor's public model/view API, so the editor widget does not
+// import the status contribution. Encoding detection and the resolved
+// encoding identity belong to the workbench text file model; the document
+// exposes the current identity.
+// ---------------------------------------------------------------------------
+
+pub fn createTarget(editor: *Editor) IEditorStatusTarget {
+    return .{
+        .context = editor,
+        .selection = statusSelection,
+        .indentation = statusIndentation,
+        .eol = statusEOL,
+        .encoding = statusEncoding,
+        .language_id = statusLanguageId,
+        .language_name = statusLanguageName,
+        .languages = statusLanguages,
+        .goto_line = statusGotoLine,
+        .change_indentation = statusChangeIndentation,
+        .detect_indentation = statusDetectIndentation,
+        .indentation_to_spaces = statusIndentationToSpaces,
+        .indentation_to_tabs = statusIndentationToTabs,
+        .set_eol = statusSetEOL,
+        .set_encoding = statusSetEncoding,
+        .set_language = statusSetLanguage,
+        .subscribe = statusSubscribe,
+    };
+}
+
+const StatusSubscription = struct {
+    allocator: Allocator,
+    editor: *Editor,
+    listener: StatusListener,
+    cursor_id: usize = undefined,
+    content_id: usize = undefined,
+    options_id: usize = undefined,
+    language_id: usize = undefined,
+    encoding_id: usize = undefined,
+
+    fn dispose(self: *StatusSubscription) void {
+        self.editor.on_did_change_cursor_position.unlisten(self.cursor_id);
+        self.editor.model.removeDidChangeContentListener(self.content_id);
+        self.editor.model.removeDidChangeOptionsListener(self.options_id);
+        self.editor.model.removeDidChangeLanguageListener(self.language_id);
+        self.editor.document.on_did_change_encoding.unlisten(self.encoding_id);
+        self.allocator.destroy(self);
+    }
+
+    fn notify(self: *StatusSubscription, change: StatusChange) void {
+        self.listener.on_change(self.listener.context, change);
+    }
+
+    fn onCursor(_: ICursorPositionChangedEvent, self: *StatusSubscription) !void {
+        self.notify(.selection);
+    }
+    fn onContent(event: InternalModelContentChangeEvent, self: *StatusSubscription) !void {
+        self.notify(.eol);
+        const selections = try self.editor.getSelections();
+        defer self.editor.allocator.free(selections);
+        for (event.contentChangedEvent.changes.items) |change| {
+            for (selections) |selection| {
+                const range = Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn);
+                if (@import("../../../../editor/common/core/range.zig").areIntersecting(&range, &change.range)) {
+                    self.notify(.selection);
+                    return;
+                }
+            }
+        }
+    }
+    fn onOptions(_: ModelOptionsChangedEvent, self: *StatusSubscription) !void {
+        self.notify(.indentation);
+    }
+    fn onLanguage(_: ModelLanguageChangedEvent, self: *StatusSubscription) !void {
+        self.notify(.language);
+    }
+    fn onEncoding(_: void, self: *StatusSubscription) !void {
+        self.notify(.encoding);
+    }
+};
+
+fn statusSubscribe(context: *anyopaque, allocator: Allocator, listener: StatusListener) !IDisposable {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    const subscription = try allocator.create(StatusSubscription);
+    errdefer allocator.destroy(subscription);
+    subscription.* = .{ .allocator = allocator, .editor = editor, .listener = listener };
+    subscription.cursor_id = try editor.on_did_change_cursor_position.listen(subscription, StatusSubscription.onCursor);
+    errdefer editor.on_did_change_cursor_position.unlisten(subscription.cursor_id);
+    subscription.content_id = try editor.model.onDidChangeContentWithContextId(subscription, StatusSubscription.onContent);
+    errdefer editor.model.removeDidChangeContentListener(subscription.content_id);
+    subscription.options_id = try editor.model.listenDidChangeOptions(subscription, StatusSubscription.onOptions);
+    errdefer editor.model.removeDidChangeOptionsListener(subscription.options_id);
+    subscription.language_id = try editor.model.listenDidChangeLanguage(subscription, StatusSubscription.onLanguage);
+    errdefer editor.model.removeDidChangeLanguageListener(subscription.language_id);
+    subscription.encoding_id = try editor.document.on_did_change_encoding.listen(subscription, StatusSubscription.onEncoding);
+    return IDisposable.from(StatusSubscription, subscription, StatusSubscription.dispose);
+}
+
+fn statusSelection(context: *anyopaque) SelectionStatus {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    const selections = editor.getSelections() catch return .{};
+    defer editor.allocator.free(selections);
+    if (selections.len == 0) return .{};
+
+    var characters: usize = 0;
+    for (selections) |selection| {
+        characters += editor.model.getCharacterCountInRange(
+            Range.init(
+                selection.startLineNumber,
+                selection.startColumn,
+                selection.endLineNumber,
+                selection.endColumn,
+            ),
+            null,
+        );
+    }
+
+    if (selections.len != 1) {
+        return .{ .selections = selections.len, .characters = characters };
+    }
+
+    const selection = selections[0];
+    const position = Position.init(selection.positionLineNumber, selection.positionColumn);
+    const line = editor.model.getLineContent(position.lineNumber) catch null;
+    defer if (line) |value| value.deinit();
+    const column = if (line) |value|
+        CursorColumns.toStatusbarColumn(value.items, position.column, editor.tabSize())
+    else
+        position.column;
+    // Diff snapshot editors report the display line (the gutter number), not
+    // the model line; filler rows have no line of their own.
+    var display_line = position.lineNumber;
+    const view_position = editor.viewPositionOfModelPosition(position);
+    if (editor.displayLineNumber(view_position.lineNumber)) |value| {
+        display_line = value;
+    }
+    return .{
+        .line = display_line,
+        .column = column,
+        .selections = 1,
+        .characters = characters,
+    };
+}
+
+fn statusIndentation(context: *anyopaque) IndentationStatus {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    const options = editor.model.getOptions();
+    return .{
+        .tab_size = options.tabSize,
+        .indent_size = options.indentSize,
+        .insert_spaces = options.insertSpaces,
+    };
+}
+
+fn statusEOL(context: *anyopaque) EOL {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    return editor.model.getEOL();
+}
+
+fn statusEncoding(context: *anyopaque) []const u8 {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    return editor.document.encodingName();
+}
+
+fn statusLanguageId(context: *anyopaque) []const u8 {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    return editor.languageId();
+}
+
+fn statusLanguageName(context: *anyopaque) []const u8 {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    return editor.language_service.getLanguageName(editor.languageId()) orelse editor.languageId();
+}
+
+fn statusLanguages(context: *anyopaque, allocator: Allocator) ![]const LanguageNameIdPair {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    return editor.language_service.getSortedRegisteredLanguageNames(allocator);
+}
+
+fn statusGotoLine(context: *anyopaque, line: usize, column: usize) !void {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    const line_number = @min(@max(line, 1), editor.model.getLineCount());
+    const column_number = @min(
+        @max(column, 1),
+        editor.model.getLineMaxColumn(line_number),
+    );
+    try editor.setCursorPosition(Position.init(line_number, column_number));
+    editor.ensureCursorVisible();
+}
+
+fn statusChangeIndentation(context: *anyopaque, tab_size: usize, insert_spaces: bool, display_only: bool) void {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    if (editor.read_only) return;
+    editor.changeIndentation(tab_size, insert_spaces, display_only);
+}
+
+fn statusDetectIndentation(context: *anyopaque) void {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    if (editor.read_only) return;
+    editor.detectIndentation();
+}
+
+fn statusIndentationToSpaces(context: *anyopaque) !void {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    try editor.indentationToSpaces();
+}
+
+fn statusIndentationToTabs(context: *anyopaque) !void {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    try editor.indentationToTabs();
+}
+
+fn statusSetEOL(context: *anyopaque, eol: EOL) !void {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    if (editor.read_only) return error.ReadOnly;
+    if (editor.model.getEOL() == eol) return;
+    editor.pushUndoStop();
+    try editor.model.pushEOL(eol);
+    editor.pushUndoStop();
+}
+
+fn statusSetEncoding(context: *anyopaque, encoding_name: []const u8) void {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    editor.setEncoding(encoding_name);
+}
+
+fn statusSetLanguage(context: *anyopaque, language_id: []const u8) !void {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    try editor.setLanguage(language_id);
+}
+
+test "EditorStatus: active target reports the snapshot display line" {
+    const editor = try Editor.createFromText(std.testing.allocator, std.testing.io, "one\ntwo", "snapshot.txt", 40, 6);
+    defer {
+        editor.deinit();
+        std.testing.allocator.destroy(editor);
+    }
+    const map = [_]?usize{ 10, null };
+    editor.setLineNumberMap(&map);
+    try editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
+    const target = createTarget(editor);
+    try std.testing.expectEqual(@as(usize, 10), target.selection(target.context).line);
+    editor.clearLineNumberMap();
+    try std.testing.expectEqual(@as(usize, 1), target.selection(target.context).line);
 }
