@@ -9810,8 +9810,11 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     _ = try history_view.handleKey(&.{ .key = .right });
     try std.testing.expect(history_view.rows.items.len > rows_before_expand);
 
-    // The branch/status entry and activity badge follow the repository.
-    try std.testing.expect(workbench.scm.activity.?.status_entry != null);
+    // The branch/status entry and activity badge follow the repository. The
+    // repository has no remotes, so only the checkout entry is published.
+    const status_entry = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
+    try std.testing.expect(std.mem.indexOf(u8, status_entry.item.text(), "main") != null);
+    try std.testing.expectEqual(@as(usize, 1), workbench.scm.activity.?.status_entries.items.len);
     try std.testing.expectEqual(@as(usize, provider.count()), workbench.scm.activity.?.count);
     // Count mode follows configuration events, and a selected repository is
     // still active while the Source Control view is not shown.
