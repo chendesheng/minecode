@@ -2,12 +2,14 @@
 // src/vs/workbench/contrib/files/browser/explorerViewlet.ts.
 // The terminal's existing activity ID is the native alias for VIEWLET_ID.
 const views = @import("../../../common/views.zig");
+const codicons = @import("../../../../base/common/codicons.zig");
+const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 
 pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     _ = try registry.register(.{
         .id = "explorer",
         .title = "Explorer",
-        .glyph = '\u{f07b}',
+        .icon = .{ .theme_icon = codicons.Codicon.files, .fallback = "E", .nerd = "\u{f07b}" },
         .order = 0,
     }, .sidebar, .{ .is_default = true });
 }

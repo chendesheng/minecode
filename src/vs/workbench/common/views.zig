@@ -6,13 +6,15 @@
 // extension-generated containers and view welcome-content registration are
 // still unported.
 //
-// Terminal adaptation: container icons are single-cell glyphs instead of
-// theme icons, and open commands are registered by the workbench command
-// registry rather than by the view-container registry.
+// Terminal adaptation: container icons carry an upstream `ThemeIcon` plus the
+// terminal fallback/artwork used by the presentation layer, and open commands
+// are registered by the workbench command registry rather than by the
+// view-container registry.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../base/common/event.zig").Emitter;
+const terminal_icon = @import("../../platform/theme/common/iconPresentation.zig");
 
 /// Upstream `ViewContainerLocation`. The numeric values match so persisted
 /// layout state keeps the same meaning.
@@ -35,8 +37,9 @@ pub fn viewContainerLocationToString(location: ViewContainerLocation) []const u8
 pub const ViewContainer = struct {
     id: []const u8,
     title: []const u8,
-    /// Single-cell glyph used by the terminal composite bars.
-    glyph: u21 = '?',
+    /// Upstream `icon?: ThemeIcon | URI`; the terminal projection carries the
+    /// ThemeIcon plus the plain-mode fallback.
+    icon: ?terminal_icon.Icon = null,
     hide_if_empty: bool = false,
     /// Explicit factory mounting replaces the upstream constructor descriptor.
     lazy_mount: bool = false,
@@ -51,7 +54,7 @@ pub const ViewContainer = struct {
 pub const ViewContainerDescriptor = struct {
     id: []const u8,
     title: []const u8,
-    glyph: u21 = '?',
+    icon: ?terminal_icon.Icon = null,
     hide_if_empty: bool = false,
     /// Explicit factory mounting replaces the upstream constructor descriptor.
     lazy_mount: bool = false,
@@ -199,7 +202,7 @@ pub const ViewContainersRegistry = struct {
         container.* = .{
             .id = descriptor.id,
             .title = descriptor.title,
-            .glyph = descriptor.glyph,
+            .icon = descriptor.icon,
             .hide_if_empty = descriptor.hide_if_empty,
             .lazy_mount = descriptor.lazy_mount,
             .order = descriptor.order,
@@ -296,7 +299,7 @@ test "views: registration, location and duplicate handling" {
     const terminal = try registry.register(.{
         .id = "terminal",
         .title = "Terminal",
-        .glyph = '>',
+        .icon = terminal_icon.codicon(.{ .id = "terminal" }, ">"),
         .hide_if_empty = true,
         .order = 3,
     }, .panel, .{ .is_default = true });
@@ -312,7 +315,7 @@ test "views: registration, location and duplicate handling" {
     const problems = try registry.register(.{
         .id = "workbench.panel.markers",
         .title = "Problems",
-        .glyph = '!',
+        .icon = .{ .theme_icon = .{ .id = "warning" }, .fallback = "!" },
         .hide_if_empty = true,
         .order = 0,
     }, .panel, .{});

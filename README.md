@@ -33,7 +33,7 @@ libghostty-vt. Upstream files are never modified; ported code mirrors
 | **Extensions** | Open VSX gallery search, VSIX install/update/enablement, and the pinned Node extension host (TypeScript/JS, JSON, Zig/ZLS, Go/gopls, C#/Roslyn, Git, Emmet, tasks, auth, tree views, Test Explorer, Simple Browser, Copilot). See [usage](docs/usage.md#extensions-side-panel) and [Open VSX status](docs/open-vsx-compatibility.md). |
 | **Modal editing** | Built-in Vim and Helix engines sharing editor state, plus VSCodeVim-style `h`/`j`/`k`/`l` list navigation and `/` search (no Vimscript/plugins; see [vim.md](docs/vim.md), [helix.md](docs/helix.md)). |
 | **Terminal** | POSIX PTY / Windows ConPTY + libghostty-vt in the panel or editor area: tabs, splits, profiles, shell integration (OSC 133/7), mouse and bracketed paste. |
-| **Terminal UI** | Standalone [`ui`](ui/README.md) package: DOM-like tree, style cascade, box layout, cell renderer with ANSI frame diff, kitty images and themed widgets. |
+| **Terminal UI** | Standalone [`ui`](ui/README.md) package: DOM-like tree, style cascade, box layout, cell renderer with ANSI frame diff, kitty images and themed widgets. Workbench icons use the ported Codicon catalog with Nerd Fonts, or `workbench.iconMode: "plain"` fallbacks. |
 
 ## Quick start
 

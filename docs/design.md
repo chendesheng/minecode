@@ -2925,6 +2925,63 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   language overrides, application/machine scope filtering, and untrusted
   workspace filtering for restricted/unregistered settings.
 
+## Icons
+
+- The icon layer follows upstream's separation between value, catalog,
+  registry and presentation. `src/vs/base/common/themables.zig` ports
+  `ThemeIcon` (ID grammar with `~modifier`, optional theme color and value
+  equality). `codiconsLibrary.zig` and `codicons.zig` are generated from the
+  pinned checkout by `scripts/gen-codicons.py`: 764 library registrations, 32
+  derived registrations, 789 unique font-character IDs (derived registrations
+  replace same-ID library characters, as upstream's map does) and 793 named
+  `Codicon` values (same-name derived values replace library values, as
+  object spread does). The generated table keeps each upstream ID, spelling
+  and character, including aliases such as `lightbulb`/`light-bulb`; `error`
+  and other Zig keywords are exposed as `Codicon.@"error"`.
+- `src/vs/platform/theme/common/iconRegistry.zig` ports the owned
+  `IIconRegistry` subset: catalog seeding, duplicate registration returning
+  the original contribution and defaults, description fill plus change event,
+  ordered enumeration, deregistration, icon fonts and `getDefinition`'s
+  `ThemeIcon` default chain. The workbench owns the registry and passes it
+  into contribution registration (`registerViewContainers`).
+- `src/vs/workbench/services/themes/browser/productIconThemeData.zig` ports
+  `_resolveIconDefinition`: direct theme override, then each inherited default
+  in turn, then the contribution's built-in definition; a missing referenced ID
+  yields no definition. Theme definitions decode CSS-escaped characters to
+  UTF-8 cell text and keep a custom font marker.
+- Terminal presentation lives in
+  `src/vs/workbench/services/themes/browser/iconPresentation.zig` and reaches
+  renderers through the `ThemeColors` palette (`ThemeColors.icon`). Plain mode
+  renders the inventory fallback; Nerd Font mode prefers a product theme
+  definition, then the use's artwork override, then the built-in codicon
+  character. Definitions that require an icon font the terminal cannot load
+  fall back rather than drawing an unknown private-use codepoint. Controls
+  carry `Icon` values (ThemeIcon + fallback + optional artwork) so the same
+  codicon can present differently per use.
+- `workbench.iconMode` selects the mode (`nerd` default, `plain` for fonts
+  without the glyphs). The setting is terminal-only and registered with the
+  theme defaults. The palette shares the presentation object with the
+  terminal workbench, so changing the mode or installing a product icon theme
+  affects the next resolve without rebuilding views.
+- Refactor Preview is the first end-to-end port: the bulk-edit contribution
+  registers `refactor-preview-view-icon` with `Codicon.lightbulb`, the view
+  container and panel descriptor carry that ID, and the panel renderer resolves
+  it through the normal product-icon path (`U+EA61` in Nerd Font mode, `≋` in
+  plain mode). A direct product theme override on the feature ID, or an
+  inherited override on `lightbulb`, changes this panel independently from the
+  editor's code-action lightbulb.
+- Migrated surfaces: view containers (Search, Source Control, Extensions,
+  Testing, Test Results, Problems, Output, Terminal, Refactor Preview and the
+  generic extension container), activity bar entries and multi-digit badges,
+  panel/side bar titles, status-bar beak/progress glyphs, the notifications
+  bell states and the git container artwork. File/folder theme icons remain
+  the existing Nerd Font file-icon presentation (outside the inventory).
+- Remaining inventory rows are being migrated to the same path: tab icons and
+  title actions, find/search controls, SCM/history/diff actions, terminal tabs,
+  extension/testing lists, completion kinds and document-symbol kinds still
+  use their previous terminal glyphs. They should carry upstream `ThemeIcon`
+  IDs and inventory fallbacks rather than new literal glyphs.
+
 ## Notifications
 
 - Notifications use the ported `NotificationsModel` and `NotificationService`;

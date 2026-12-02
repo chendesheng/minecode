@@ -14,11 +14,15 @@ const std = @import("std");
 const ui = @import("ui");
 const color_theme = @import("../services/themes/common/colorThemeData.zig");
 const base_color = @import("../../base/common/color.zig");
+const icon_presentation = @import("../../platform/theme/common/iconPresentation.zig");
 
 pub const ThemeColors = struct {
     theme: *color_theme.ColorThemeData,
     background: ui.Color,
     foreground: ui.Color,
+    /// Terminal icon resolver. Null means plain presentation, which renders
+    /// each control's fallback text (and keeps standalone tests unchanged).
+    icons: ?icon_presentation.IIconPresenter = null,
 
     pub fn init(theme: *color_theme.ColorThemeData) ThemeColors {
         const background: ui.Color = if (resolve(theme, "editor.background")) |c|
@@ -30,6 +34,20 @@ pub const ThemeColors = struct {
         else
             .{ .r = 204, .g = 204, .b = 204 };
         return .{ .theme = theme, .background = background, .foreground = foreground };
+    }
+
+    /// Returns a copy of this palette that resolves icons through `presenter`.
+    pub fn withIcons(self: ThemeColors, presenter: icon_presentation.IIconPresenter) ThemeColors {
+        var copy = self;
+        copy.icons = presenter;
+        return copy;
+    }
+
+    /// Resolves a contribution's icon for the cell renderer. A palette without
+    /// a presenter is plain presentation.
+    pub fn icon(self: ThemeColors, value: icon_presentation.Icon) []const u8 {
+        const presenter = self.icons orelse return value.fallback;
+        return presenter.resolveIcon(value);
     }
 
     /// Resolves `id`, falling back to the surface's current literal.

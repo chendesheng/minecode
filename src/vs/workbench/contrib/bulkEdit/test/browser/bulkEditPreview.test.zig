@@ -460,3 +460,46 @@ test "BulkEditPreview: pane renders its empty message as DOM" {
     try std.testing.expect(std.mem.indexOf(u8, row, "Apply") == null);
     try std.testing.expect(std.mem.indexOf(u8, row, "Discard") == null);
 }
+
+test "Refactor Preview icon resolves through the registry in both font modes" {
+    const views = @import("../../../../common/views.zig");
+    const bulk_edit_contribution = @import("../../browser/preview/bulkEdit.contribution.zig");
+    const BulkEditPane = @import("../../browser/preview/bulkEditPane.zig").BulkEditPane;
+    const icon_registry = @import("../../../../../platform/theme/common/iconRegistry.zig");
+    const product = @import("../../../../../workbench/services/themes/browser/productIconThemeData.zig");
+    const presentation_mod = @import("../../../../../workbench/services/themes/browser/iconPresentation.zig");
+    const codicons = @import("../../../../../base/common/codicons.zig");
+
+    var icon_registry_data = icon_registry.IconRegistry.init(a);
+    defer icon_registry_data.deinit();
+    try icon_registry_data.seedCatalog();
+    var containers = views.ViewContainersRegistry.init(a);
+    defer containers.deinit();
+    try bulk_edit_contribution.registerViewContainer(&containers, &icon_registry_data);
+
+    const container = containers.get(BulkEditPane.ID).?;
+    const refactor_preview = container.icon.?;
+    // The contribution carries the registered feature ID, not the raw codicon.
+    try std.testing.expectEqualStrings("refactor-preview-view-icon", refactor_preview.theme_icon.id);
+
+    var product_theme = product.ProductIconThemeData.init(a);
+    defer product_theme.deinit();
+    var presentation = presentation_mod.IconPresentation{ .registry = &icon_registry_data, .product_theme = &product_theme };
+
+    try std.testing.expectEqualStrings("\u{ea61}", presentation.resolve(refactor_preview));
+    presentation.font_mode = .plain;
+    try std.testing.expectEqualStrings("≋", presentation.resolve(refactor_preview));
+    presentation.font_mode = .nerd;
+
+    // A direct product theme override for the feature ID only affects the
+    // Refactor Preview panel, not another lightbulb use.
+    try product_theme.setIconDefinition("refactor-preview-view-icon", .{ .font_character = "\\eb13" });
+    try std.testing.expectEqualStrings("\u{eb13}", presentation.resolve(refactor_preview));
+
+    const code_action_lightbulb = try icon_registry_data.registerIcon(
+        "test.code-action-lightbulb",
+        .{ .theme_icon = codicons.Codicon.lightbulb },
+        null,
+    );
+    try std.testing.expectEqualStrings("\u{ea61}", presentation.resolve(presentation_mod.Icon.init(code_action_lightbulb, "◉")));
+}

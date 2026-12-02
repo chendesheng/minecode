@@ -9,6 +9,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const scm = @import("../common/scm.zig");
+const codicons = @import("../../../../base/common/codicons.zig");
+const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 const SCMService = @import("../common/scmService.zig").SCMService;
 const SCMViewService = @import("scmViewService.zig").SCMViewService;
 const quick_diff = @import("../common/quickDiffService.zig");
@@ -414,7 +416,7 @@ pub fn registerViewContainer(registry: *@import("../../../common/views.zig").Vie
     _ = try registry.register(.{
         .id = "scm",
         .title = "Source Control",
-        .glyph = '\u{e702}',
+        .icon = terminal_icon.codicon(codicons.Codicon.sourceControl, "G"),
         .order = 2,
     }, .sidebar, .{});
 }

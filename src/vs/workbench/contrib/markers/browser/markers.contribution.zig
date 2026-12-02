@@ -4,6 +4,8 @@
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const views = @import("../../../common/views.zig");
+const codicons = @import("../../../../base/common/codicons.zig");
+const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 const views_service = @import("../../../services/views/common/viewsService.zig");
 const markers = @import("../common/markers.zig");
 const MarkersView = @import("markersView.zig").MarkersView;
@@ -16,7 +18,7 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     _ = try registry.register(.{
         .id = markers.Markers.MARKERS_CONTAINER_ID,
         .title = markers.PROBLEMS_TITLE,
-        .glyph = '!',
+        .icon = terminal_icon.codicon(codicons.Codicon.warning, "!"),
         .hide_if_empty = true,
         .order = 0,
     }, .panel, .{});

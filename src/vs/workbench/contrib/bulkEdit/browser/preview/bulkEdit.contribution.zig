@@ -3,6 +3,9 @@
 // panel state, and closes its transient multi-diff editors through IEditorService.
 const std = @import("std");
 const bulk = @import("../../../../../editor/browser/services/bulkEditService.zig");
+const codicons = @import("../../../../../base/common/codicons.zig");
+const icon_registry = @import("../../../../../platform/theme/common/iconRegistry.zig");
+const terminal_icon = @import("../../../../../platform/theme/common/iconPresentation.zig");
 const views = @import("../../../../common/views.zig");
 const views_service = @import("../../../../services/views/common/viewsService.zig");
 const panes = @import("../../../../services/panecomposite/browser/panecomposite.zig");
@@ -17,8 +20,23 @@ const weights = @import("../../../../../platform/keybinding/common/keybindingsRe
 const view_action = @import("../../../../browser/parts/views/viewPane.zig").viewAction;
 const BulkEditPane = @import("bulkEditPane.zig").BulkEditPane;
 
-pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
-    _ = try registry.register(.{ .id = BulkEditPane.ID, .title = "Refactor Preview", .glyph = '≋', .hide_if_empty = true, .order = 100 }, .panel, .{});
+pub fn registerViewContainer(registry: *views.ViewContainersRegistry, icons: *icon_registry.IconRegistry) !void {
+    // Upstream registers a feature-specific ID whose default is the lightbulb
+    // codicon. Keeping the ID (instead of the raw codicon) is what lets a
+    // product icon theme override Refactor Preview independently from the
+    // editor's code-action lightbulb.
+    const refactor_preview_view_icon = try icons.registerIcon(
+        "refactor-preview-view-icon",
+        .{ .theme_icon = codicons.Codicon.lightbulb },
+        "View icon of the refactor preview view.",
+    );
+    _ = try registry.register(.{
+        .id = BulkEditPane.ID,
+        .title = "Refactor Preview",
+        .icon = terminal_icon.codicon(refactor_preview_view_icon, "≋"),
+        .hide_if_empty = true,
+        .order = 100,
+    }, .panel, .{});
 }
 
 pub const BulkEditPreviewContribution = struct {

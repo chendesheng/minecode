@@ -949,3 +949,9 @@ comptime {
     _ = @import("./vs/editor/test/common/model/textModelBenchmark.test.zig");
     _ = @import("./json_tests.zig");
 }
+comptime {
+    _ = @import("./vs/base/test/common/codicons.test.zig");
+    _ = @import("./vs/platform/theme/test/common/iconRegistry.test.zig");
+    _ = @import("./vs/workbench/services/themes/test/browser/productIconThemeData.test.zig");
+    _ = @import("./vs/workbench/services/themes/test/browser/iconPresentation.test.zig");
+}

@@ -46,6 +46,7 @@ pub const defaults_json =
     \\{
     \\  "workbench": {
     \\    "colorTheme": "Dark 2026",
+    \\    "iconMode": "nerd",
     \\    "preferredDarkColorTheme": "Dark 2026",
     \\    "preferredLightColorTheme": "Light 2026",
     \\    "preferredHighContrastColorTheme": "Default High Contrast",
@@ -68,6 +69,11 @@ pub fn registerThemeConfigurationSchemas(registry: *ConfigurationRegistry) !void
             .key = ThemeSettings.COLOR_THEME,
             .value_type = "string",
             .default = .{ .string = defaultColorTheme() },
+        },
+        .{
+            .key = ThemeSettings.ICON_MODE,
+            .value_type = "string",
+            .default = .{ .string = "nerd" },
         },
         .{
             .key = ThemeSettings.PREFERRED_DARK_THEME,

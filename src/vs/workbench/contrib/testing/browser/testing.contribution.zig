@@ -3,6 +3,8 @@
 // testExplorerActions.ts. The window supplies only native navigation/rendering.
 const std = @import("std");
 const views = @import("../../../common/views.zig");
+const codicons = @import("../../../../base/common/codicons.zig");
+const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ViewsService = @import("../../../services/views/browser/viewsService.zig").ViewsService;
 const views_api = @import("../../../services/views/common/viewsService.zig");
 const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
@@ -16,8 +18,8 @@ const TestResultsView = @import("testingOutputPeek.zig").TestResultsView;
 pub const container_id = "workbench.view.extension.test";
 
 pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
-    _ = try registry.register(.{ .id = container_id, .title = "Testing", .glyph = 0xeb8e, .order = 6, .hide_if_empty = true }, .sidebar, .{});
-    _ = try registry.register(.{ .id = TestResultsView.container_id, .title = "Test Results", .glyph = 0xeaaf, .order = 3, .hide_if_empty = true, .lazy_mount = true }, .panel, .{ .do_not_register_open_command = true });
+    _ = try registry.register(.{ .id = container_id, .title = "Testing", .icon = terminal_icon.codicon(codicons.Codicon.beaker, "T"), .order = 6, .hide_if_empty = true }, .sidebar, .{});
+    _ = try registry.register(.{ .id = TestResultsView.container_id, .title = "Test Results", .icon = terminal_icon.codicon(codicons.Codicon.checklist, "R"), .order = 3, .hide_if_empty = true, .lazy_mount = true }, .panel, .{ .do_not_register_open_command = true });
 }
 pub fn registerViews(registry: *views.ViewsRegistry) !void {
     try registry.registerViews(&.{.{ .id = explorer.TestingExplorerView.ID, .name = "Test Explorer", .available = false, .can_toggle_visibility = false }}, container_id);

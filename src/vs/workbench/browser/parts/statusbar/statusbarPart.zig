@@ -776,6 +776,7 @@ fn resolvePriority(id: []const u8, input: PriorityInput) StatusbarEntryPriority 
 fn statusbarTheme(palette: ?*const theme_colors_mod.ThemeColors) item_mod.Theme {
     const colors = palette orelse return item_mod.Theme.dark();
     return .{
+        .icons = colors.icons,
         .standard_hover_background = colors.color("statusBarItem.hoverBackground", .{ 55, 55, 55 }),
         .compact_hover_background = colors.color("statusBarItem.compactHoverBackground", .{ 75, 75, 75 }),
         .prominent = .{

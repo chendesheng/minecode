@@ -13,13 +13,16 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const codicons = @import("../../../../base/common/codicons.zig");
+const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 
 /// Upstream activity entries are view containers with an icon and an action.
-/// The terminal model keeps the icon as a single-cell glyph for the view.
+/// The terminal keeps the ThemeIcon plus the plain-mode fallback; the renderer
+/// resolves the Nerd Font glyph before measuring the rail slot.
 pub const Activity = struct {
     id: []const u8,
     name: []const u8,
-    glyph: u21 = '?',
+    icon: ?terminal_icon.Icon = null,
     order: usize = 0,
     visible: bool = true,
 };
@@ -281,10 +284,12 @@ const PaintStyle = ui.cell.PaintStyle;
 // opens the Settings editor as an editor tab. The port therefore registers only
 // the view containers it actually hosts.
 pub const default_activities = [_]Activity{
-    .{ .id = "explorer", .name = "Explorer", .glyph = '\u{f07b}', .order = 1 },
-    .{ .id = "search", .name = "Search", .glyph = '\u{f002}', .order = 2 },
-    .{ .id = "scm", .name = "Source Control", .glyph = '\u{e702}', .order = 3 },
-    .{ .id = "extensions", .name = "Extensions", .glyph = '\u{eae6}', .order = 4 },
+    // Explorer's file/folder artwork is outside the icon inventory; keep the
+    // current Nerd Font folder for `nerd` and use the plain initial for `plain`.
+    .{ .id = "explorer", .name = "Explorer", .icon = .{ .theme_icon = codicons.Codicon.files, .fallback = "E", .nerd = "\u{f07b}" }, .order = 1 },
+    .{ .id = "search", .name = "Search", .icon = terminal_icon.codicon(codicons.Codicon.search, "F"), .order = 2 },
+    .{ .id = "scm", .name = "Source Control", .icon = terminal_icon.codicon(codicons.Codicon.sourceControl, "G"), .order = 3 },
+    .{ .id = "extensions", .name = "Extensions", .icon = terminal_icon.codicon(codicons.Codicon.extensions, "X"), .order = 4 },
 };
 
 /// The visible activity at a terminal row. Rows start under the top padding
@@ -375,7 +380,7 @@ pub fn renderDom(
             .display = .block,
         });
         doc.destroyChildren(root);
-        try buildActivityRows(part, service, doc, root, rect, active, focused, colors, overflow);
+        try buildActivityRows(part, service, doc, root, rect, active, focused, colors, palette, overflow);
         part.dom_dirty = false;
         part.dom_active = active;
         part.dom_focused = focused;
@@ -426,6 +431,7 @@ fn buildActivityRows(
     active: usize,
     focused: bool,
     colors: ActivityColors,
+    palette: ?*const theme_colors_mod.ThemeColors,
     overflow: bool,
 ) !void {
     const width = ui.cell.snap(rect.w);
@@ -454,12 +460,16 @@ fn buildActivityRows(
         }
         const foreground = if (is_active) colors.active_foreground else colors.foreground;
         const background = if (is_active) colors.active_background else colors.background;
+        const glyph = if (activity.icon) |icon|
+            (if (palette) |colors_palette| colors_palette.icon(icon) else icon.fallback)
+        else
+            "?";
         try appendGlyph(
             doc,
             root,
-            (width -| ui.dom.defaultMeasureWidth(activity.glyph)) / 2,
+            (width -| doc.measureText(glyph)) / 2,
             row,
-            activity.glyph,
+            glyph,
             foreground,
             background,
             false,
@@ -472,7 +482,7 @@ fn buildActivityRows(
                         root,
                         width - 1,
                         row,
-                        badgeGlyph(description),
+                        badgeText(description, palette),
                         colors.badge_foreground,
                         background,
                         true,
@@ -485,12 +495,14 @@ fn buildActivityRows(
 
     if (overflow and capacity > 0) {
         const row = height - 1;
+        const overflow_icon = terminal_icon.codicon(codicons.Codicon.ellipsis, "…");
+        const overflow_text = if (palette) |colors_palette| colors_palette.icon(overflow_icon) else overflow_icon.fallback;
         try appendGlyph(
             doc,
             root,
-            (width -| 1) / 2,
+            (width -| doc.measureText(overflow_text)) / 2,
             row,
-            0x2026,
+            overflow_text,
             colors.foreground,
             colors.background,
             false,
@@ -498,7 +510,7 @@ fn buildActivityRows(
     }
     if (focused and visible_index > 0 and active < visible_index) {
         if (active_row) |row| {
-            try appendGlyph(doc, root, 0, row, 0x258E, colors.active_foreground, colors.active_background, false);
+            try appendGlyph(doc, root, 0, row, "\u{258E}", colors.active_foreground, colors.active_background, false);
         }
     }
 }
@@ -508,38 +520,40 @@ fn appendGlyph(
     parent: *ui.Node,
     left: usize,
     top: usize,
-    codepoint: u21,
+    glyph: []const u8,
     foreground: ui.Color,
     background: ui.Color,
     bold: bool,
 ) !void {
-    var buffer: [4]u8 = undefined;
-    const length = std.unicode.utf8Encode(codepoint, &buffer) catch return;
+    if (glyph.len == 0) return;
+    const measured = doc.measureText(glyph);
     const span = try doc.createElement(.span);
     span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
         .height = .{ .cells = 1 },
-        .width = .{ .cells = 1 },
+        .width = .{ .cells = @floatFromInt(measured) },
         .white_space = .nowrap,
         .background = background,
         .pointer = .pointer,
     });
-    const text = try doc.createText(buffer[0..length]);
+    const text = try doc.createText(glyph);
     text.setStyle(.{ .color = foreground, .bold = bold });
     _ = try span.appendChild(text);
     _ = try parent.appendChild(span);
 }
 
-/// Single terminal cell standing in for the activity badge, shared with the
-/// side bar composite bar.
-pub fn badgeGlyph(description: []const u8) u21 {
-    if (description.len <= 1) return description[0];
+/// Badge text shared with the side bar composite bar. A badge shows the count itself for one digit, the first character for a
+/// non-numeric description, and the multi-digit marker otherwise. The marker is
+/// the codicon in Nerd Font mode and `•` in plain mode.
+pub fn badgeText(description: []const u8, palette: ?*const theme_colors_mod.ThemeColors) []const u8 {
+    if (description.len <= 1) return description;
     for (description) |character| {
-        if (!std.ascii.isDigit(character)) return description[0];
+        if (!std.ascii.isDigit(character)) return description[0..1];
     }
-    return '•';
+    const marker = terminal_icon.codicon(codicons.Codicon.circleSmallFilled, "•");
+    return if (palette) |colors| colors.icon(marker) else marker.fallback;
 }
 
 test "activityBar: hit testing and cycling use the ported model" {
@@ -580,7 +594,7 @@ test "activityBar: draws the active entry from the model" {
 
     try renderDom(&part, null, doc, .{ .x = 0, .y = 0, .w = 3, .h = 4 }, 1, true, null);
     try surface.paintFrame();
-    try std.testing.expectEqual(@as(u32, default_activities[1].glyph), surface.grid().cluster[surface.grid().index(1, 2)]);
+    try std.testing.expectEqual(@as(u32, 'F'), surface.grid().cluster[surface.grid().index(1, 2)]);
     try std.testing.expectEqual(@as(u32, '▎'), surface.grid().cluster[surface.grid().index(0, 2)]);
 
     var service = ActivityService.init(allocator);
@@ -600,7 +614,7 @@ test "activityBar: overflow row lists hidden entries" {
     var index: usize = 0;
     const ids = [_][]const u8{ "a", "b", "c", "d", "e", "f" };
     while (index < 6) : (index += 1) {
-        try part.addActivity(.{ .id = ids[index], .name = "Activity", .glyph = 'A', .order = index });
+        try part.addActivity(.{ .id = ids[index], .name = "Activity", .icon = .{ .theme_icon = .{ .id = "test" }, .fallback = "A" }, .order = index });
     }
     try part.setVisible(true);
     const rect = ui.Rect{ .x = 0, .y = 0, .w = 3, .h = 4 };
