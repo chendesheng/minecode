@@ -232,8 +232,8 @@ zig fmt --check src/extensions/git/src/statusbar.zig \
 git diff --check
 ```
 
-`zig build test --summary all` passes 94/94 build steps with 4425 tests
-(4317 passed, 108 skipped). The palette snapshot test
+`zig build test --summary all` passes 94/94 build steps with 4432 tests
+(4324 passed, 108 skipped). The palette snapshot test
 (`src/tui/fixtures/workbench-palette.jsonl`) must list the new `git.checkout`
 and `git.sync` entries in registration order. CI must still pass on Linux,
 macOS and Windows.
