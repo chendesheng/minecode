@@ -1,9 +1,12 @@
 # Windows CI full-test-suite hang
 
-**Status:** deferred (2026-12-02). The Windows native job is temporarily
-skipped in `.github/workflows/ci.yml` because the full suite hangs
-intermittently with no test output. Re-enable it when the hang is understood.
-The same tree passed Windows CI twice before this rebase; one run hung for 63
+**Status:** fix implemented (2026-12-02), Windows validation pending. The
+Windows native job is temporarily skipped in `.github/workflows/ci.yml`
+because the full suite hangs intermittently with no test output. A Git child
+handle-inheritance leak was reproduced locally and fixed in
+`src/vs/base/node/processes.zig`; the Windows matrix entry and a bounded Test
+step timeout should be restored together and confirmed by a green run. The
+same tree passed Windows CI twice before this rebase; one run hung for 63
 minutes and a rerun hung for 30 minutes, both without test output.
 
 ## Affected revision
@@ -146,6 +149,27 @@ Git tests are involved, bisect with these exact names:
 
 If the filtered run passes, bisect the full suite in chunks and collect a dump
 from a full-suite hang.
+
+## Resolution
+
+`CreateProcessW` with `bInheritHandles = TRUE` copies every inheritable handle
+in the parent, not only the handles installed as the child's stdio. On Windows
+a Git child (or a hook it spawned) therefore inherited the build runner's
+`--listen` stdout pipe. If that child outlived `tests.exe`, the build runner
+never saw EOF on the pipe and kept the `Test` step running after the suite had
+finished. This was reproduced with a minimal test that spawns a long-lived
+child with `stdin = .ignore`, `stdout = .file`, and `stderr = .file`: the test
+finished in 144 ms but `zig build test` waited for the child to exit.
+
+`src/vs/base/node/processes.zig` now clears the inheritance flag on every
+existing inheritable handle around the spawn, then restores the flags. New
+stdio handles created for the child are still inheritable and are delivered
+normally. `Git` routes every command, including status reads that previously
+used `std.process.run`, through the guarded spawn path.
+
+If a future hang still shows a live `tests.exe` (rather than only orphaned
+children), the teardown-wait hypotheses below remain open; the capture steps
+are unchanged.
 
 ## Hypotheses
 
