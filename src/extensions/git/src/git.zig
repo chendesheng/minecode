@@ -38,6 +38,7 @@ const Allocator = std.mem.Allocator;
 
 const git_common = @import("../../../vs/workbench/contrib/git/common/gitService.zig");
 const git_browser = @import("../../../vs/workbench/contrib/git/browser/gitService.zig");
+const processes = @import("../../../vs/base/node/processes.zig");
 
 pub const GitRepositoryState = git_common.GitRepositoryState;
 pub const GitSubmodule = git_common.GitSubmodule;
@@ -430,16 +431,8 @@ pub const Git = struct {
         if (self.disabled) return error.NoGit;
         if (self.cancellation) |cancellation| {
             if (cancellation.isCanceled()) return error.GitFailed;
-            return self.runCancelable(cancellation, argv, cwd, stdout_limit) catch |err| self.mapRunFailure(err);
         }
-        return std.process.run(self.allocator, self.io, .{
-            .argv = argv,
-            .cwd = .{ .path = cwd },
-            .stdout_limit = .limited(stdout_limit),
-            .stderr_limit = .limited(stderr_limit),
-            .timeout = self.timeout,
-            .reserve_amount = 4096,
-        }) catch |err| self.mapRunFailure(err);
+        return self.runCancelable(self.cancellation, argv, cwd, stdout_limit) catch |err| self.mapRunFailure(err);
     }
 
     fn mapRunFailure(self: *Git, err: anyerror) RunFailure {
@@ -459,16 +452,17 @@ pub const Git = struct {
         };
     }
 
-    /// Same contract as `std.process.run`, with the child registered so a
-    /// window-thread cancellation can terminate it directly.
+    /// Same contract as `std.process.run`, with an optional cooperative
+    /// cancellation that can terminate the child directly. The spawn also
+    /// suspends this process's unrelated handle inheritance on Windows.
     fn runCancelable(
         self: *Git,
-        cancellation: *ProcessCancellation,
+        cancellation: ?*ProcessCancellation,
         argv: []const []const u8,
         cwd: []const u8,
         stdout_limit: usize,
     ) !std.process.RunResult {
-        var child = try std.process.spawn(self.io, .{
+        var child = try processes.spawn(self.io, .{
             .argv = argv,
             .cwd = .{ .path = cwd },
             .progress_node = std.Progress.Node.none,
@@ -478,8 +472,10 @@ pub const Git = struct {
             .stderr = .pipe,
         });
         defer child.kill(self.io);
-        if (!cancellation.register(&child)) return error.Canceled;
-        defer cancellation.unregister();
+        if (cancellation) |state| {
+            if (!state.register(&child)) return error.Canceled;
+        }
+        defer if (cancellation) |state| state.unregister();
         var multi_reader_buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
         var multi_reader: std.Io.File.MultiReader = undefined;
         multi_reader.init(self.allocator, self.io, multi_reader_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
@@ -496,10 +492,12 @@ pub const Git = struct {
         }
         // The process closed both pipes; stop allowing a kill before wait
         // clears the child id and reuses its memory.
-        cancellation.unregister();
+        if (cancellation) |state| state.unregister();
         try multi_reader.checkAnyError();
         const term = try child.wait(self.io);
-        if (cancellation.isCanceled()) return error.GitFailed;
+        if (cancellation) |state| {
+            if (state.isCanceled()) return error.GitFailed;
+        }
         const stdout_slice = try multi_reader.toOwnedSlice(0);
         errdefer self.allocator.free(stdout_slice);
         const stderr_slice = try multi_reader.toOwnedSlice(1);
@@ -1588,7 +1586,7 @@ pub const Git = struct {
     /// a full pipe. Only argv arrays are passed to the child.
     fn runWithInput(self: *Git, argv: []const []const u8, cwd: []const u8, data: []const u8) !std.process.RunResult {
         if (self.disabled) return error.NoGit;
-        var child = try std.process.spawn(self.io, .{ .argv = argv, .cwd = .{ .path = cwd }, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
+        var child = try processes.spawn(self.io, .{ .argv = argv, .cwd = .{ .path = cwd }, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
         defer child.kill(self.io);
         var writer = try self.io.concurrent(writeChildInput, .{ self.io, child.stdin.?, data });
         child.stdin = null; // writer owns and closes its end
