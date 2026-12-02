@@ -15893,6 +15893,8 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     const root_len = try tmp.dir.realPath(io, &root_buffer);
     const root = root_buffer[0..root_len];
     if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+    // Do not depend on the host's `init.defaultBranch`.
+    _ = try runGitTest(allocator, root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
     _ = try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" });
     _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
     _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
@@ -15962,6 +15964,9 @@ test "Workbench: git status bar sync pulls the upstream and clears behind count"
     const other_root = try std.fs.path.join(allocator, &.{ root, "other" });
     defer allocator.free(other_root);
     if (!try runGitTest(allocator, root, &.{ "init", "--bare", remote_root })) return error.SkipZigTest;
+    // Point the bare remote at the branch the test pushes, so `git clone`
+    // does not depend on the host's `init.defaultBranch`.
+    _ = try runGitTest(allocator, remote_root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
     if (!try runGitTest(allocator, root, &.{ "init", local_root })) return error.SkipZigTest;
     _ = try runGitTest(allocator, local_root, &.{ "config", "core.autocrlf", "false" });
     _ = try runGitTest(allocator, local_root, &.{ "config", "user.name", "Test User" });
