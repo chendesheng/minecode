@@ -27,6 +27,18 @@ the upstream submodules it needs. The Helix pin is tied to
 `scripts/oracle/helix/record.patch` and the committed cassettes; bump all three
 together.
 
+## Git & Commit Conventions
+
+When asked to commit changes or prepare a commit message, follow these rules strictly:
+
+1. **Atomic Commits**: Group related changes into a single logical commit. Do not bundle unrelated refactors, formatting changes, or multiple features together.
+3. **Format (Conventional Commits)**:
+   - Structure: `<type>(<optional-scope>): <imperative description>`
+   - Allowed types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `style`, `perf`, `ci`
+   - Subject line: Use imperative mood ("add" not "added"), lowercase, no trailing period, max 50 characters.
+   - Body (optional): Leave a blank line after the subject. Wrap at 72 characters. Explain *what* changed and *why*, not *how*.
+   - Breaking changes: Append `!` before the colon (e.g., `feat(api)!: drop v1 endpoints`) and add a `BREAKING CHANGE:` footer.
+
 ## Source layout
 
 - Mirror the upstream file and folder structure exactly throughout `src/vs/`
