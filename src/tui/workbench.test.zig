@@ -16395,12 +16395,13 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     // test cancels it.
     const hook_path = try std.fs.path.join(allocator, &.{ root, ".git", "hooks", "pre-commit" });
     defer allocator.free(hook_path);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = hook_path, .data = "#!/bin/sh\ntouch .git/cancel-started\nsleep 30\n" });
-    // Git for Windows runs the shebang hook directly; the POSIX bit has no
-    // representation there and `dirSetFilePermissions` is not implemented.
-    if (builtin.os.tag != .windows) {
-        try std.Io.Dir.cwd().setFilePermissions(io, hook_path, std.Io.File.Permissions.executable_file, .{});
-    }
+    var hook_file = try std.Io.Dir.createFileAbsolute(io, hook_path, .{ .truncate = true });
+    defer hook_file.close(io);
+    try hook_file.writeStreamingAll(io, "#!/bin/sh\ntouch .git/cancel-started\nexec >/dev/null 2>&1\nsleep 30\n");
+    // `Dir.setFilePermissions` has no Windows implementation in Zig 0.17,
+    // while the file-handle variant is portable. Windows has no executable
+    // bit (Git runs shebang hooks directly); POSIX gets the 0o755 bit here.
+    try hook_file.setPermissions(io, std.Io.File.Permissions.executable_file);
 
     const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
     defer allocator.free(path);
