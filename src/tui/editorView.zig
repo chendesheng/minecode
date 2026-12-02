@@ -2626,6 +2626,7 @@ fn paintStyleThunk(
 
 fn marginTheme(palette: ?*const theme_colors_mod.ThemeColors) margin_mod.Theme {
     return .{
+        .icons = if (palette) |colors| colors.icons else null,
         .line_number = themedColor(palette, "editorLineNumber.foreground", .{ 110, 110, 110 }),
         .line_number_active = themedColor(palette, "editorLineNumber.activeForeground", .{ 204, 204, 204 }),
         .continuation = themedColor(palette, "editorLineNumber.foreground", .{ 90, 90, 90 }),
