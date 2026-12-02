@@ -81,9 +81,9 @@ Implemented in the terminal tree:
   visibility rule before showing a completion. The inline-edit view kinds and the
   jump/accept tab decision are ported in
   `browser/view/inlineEdits/inlineEditsViewInterface.zig`.
-- The command-palette actions `editor.action.inlineSuggest.trigger` and
-  `.hide` are registered with upstream IDs, labels and categories; they drive
-  the terminal session directly.
+- The command-palette actions `editor.action.inlineSuggest.trigger`, `.hide`,
+  `.commit` and `.jump` are registered with upstream IDs, labels and
+  categories; they drive the terminal session directly.
 - Inline completions and next edits: `ghostText.zig` now supports
   range-anchored inline edits and Tab jump/accept; `inlineCompletionSession.zig`
   requests next edits after cursor moves (separate from the 200 ms completion

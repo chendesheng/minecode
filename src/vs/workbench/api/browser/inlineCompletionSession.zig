@@ -202,6 +202,21 @@ pub const Session = struct {
         self.dismiss();
     }
 
+    /// Moves the cursor to a visible inline edit without accepting it.
+    pub fn jump(self: *Session) !bool {
+        const tab = self.tab orelse return false;
+        if (!tab.view.ghost_text.isVisible() or tab.view.ghost_text.mode != .edit) return false;
+        const range = tab.view.ghost_text.range orelse return false;
+        if (inline_view.tabAction(range, tab.editor.modelCursorPosition()) != .jump) return false;
+        self.jumping = true;
+        defer self.jumping = false;
+        if (!try tab.view.ghost_text.jump()) return false;
+        if (tab.view.ghost_text.jump_position) |target| self.position = target;
+        self.version = tab.editor.model.getVersionId();
+        self.request_frame(self.host_context);
+        return true;
+    }
+
     pub fn dismiss(self: *Session) void {
         self.edit_task.schedule(null);
         self.request_task.schedule(null);
