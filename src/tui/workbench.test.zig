@@ -16028,9 +16028,10 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     defer if (dirty_status) |value| allocator.free(value);
     try std.testing.expect(dirty_status != null);
     try std.testing.expect(std.mem.indexOf(u8, dirty_status.?, "a.txt") != null);
-    // The same checkout must be refused by the CLI before the UI command runs;
-    // a non-zero exit leaves HEAD on the feature branch.
+    // The same checkout must be refused by the CLI and by the Git delegate
+    // before the UI command runs; both leave HEAD on the feature branch.
     try std.testing.expect((try captureGitTest(allocator, root, &.{ "checkout", "-q", "main" })) == null);
+    try std.testing.expectError(error.DirtyWorkTree, if (provider.git) |git| git.checkout(provider.root, "main", .{}) else error.NoGit);
     try renderFrame(workbench, &frame.writer);
     try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
     try std.testing.expect(picker.visible);
@@ -16043,6 +16044,10 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     }
     picker.setActiveIndex(main_index orelse return error.TestExpectedCheckoutItem);
     picker.accept();
+    if (!workbench.isDialogOpen()) {
+        const hint = workbench.statusbar.main_part.model.findEntry("workbench.hint");
+        std.debug.print("checkout recovery hint: [{s}]\n", .{if (hint) |entry| entry.item.text() else "<none>"});
+    }
     try std.testing.expect(workbench.isDialogOpen());
     const recovery_dialog = workbench.dialog_handler.current orelse return error.TestExpectedDialog;
     try std.testing.expectEqualStrings("Your local changes would be overwritten by checkout.", recovery_dialog.message);

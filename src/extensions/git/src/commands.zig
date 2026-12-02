@@ -1206,7 +1206,10 @@ pub const CommandContribution = struct {
     }
 
     fn promptDirtyWorktree(self: *CommandContribution, repository: *repository_mod.Repository, variant: CheckoutVariant, treeish: []const u8) void {
-        if (self.dialogs.hasDialog()) return;
+        if (self.dialogs.hasDialog()) {
+            self.status("Checkout recovery: another dialog is open", .{});
+            return;
+        }
         const state = self.allocator.create(DirtyWorktreeRecovery) catch return;
         const root = self.allocator.dupe(u8, repository.root) catch {
             self.allocator.destroy(state);
