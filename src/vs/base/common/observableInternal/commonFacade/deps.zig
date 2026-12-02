@@ -108,3 +108,36 @@ test "strictEqualsValue uses identity for slices" {
     try std.testing.expect(strictEqualsValue([]const u8, a, b));
     try std.testing.expect(!strictEqualsValue([]const u8, a, "world"));
 }
+
+/// Hash map type for observable keys: byte slices use string hashing, every
+/// other key type uses the standard auto hash context.
+pub fn KeyMap(comptime K: type, comptime V: type) type {
+    if (isByteSlice(K)) return std.StringHashMapUnmanaged(V);
+    return std.AutoHashMapUnmanaged(K, V);
+}
+
+pub fn KeySet(comptime K: type) type {
+    return KeyMap(K, void);
+}
+
+pub fn isByteSlice(comptime K: type) bool {
+    const info = @typeInfo(K);
+    return info == .pointer and info.pointer.size == .slice and info.pointer.child == u8;
+}
+
+test "KeyMap hashes byte-slice keys by contents" {
+    var map: KeyMap([]const u8, i32) = .{};
+    defer map.deinit(std.testing.allocator);
+    try map.put(std.testing.allocator, "key", 1);
+    try std.testing.expectEqual(@as(?i32, 1), map.get("key"));
+}
+
+/// Erases a typed one-argument callback for lifecycle options that pass
+/// `*anyopaque` contexts.
+pub fn callback(comptime T: type, comptime function: fn (*T) void) *const fn (*anyopaque) void {
+    return struct {
+        fn call(context: *anyopaque) void {
+            function(@ptrCast(@alignCast(context)));
+        }
+    }.call;
+}

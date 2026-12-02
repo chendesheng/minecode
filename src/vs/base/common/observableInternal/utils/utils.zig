@@ -10,11 +10,12 @@
 //  * Promise helpers are host adapters; see `utils/promise.zig`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const ArrayList = std.array_list.Managed;
 const base = @import("../base.zig");
 const baseObservable = @import("../observables/baseObservable.zig");
 const derived = @import("../observables/derived.zig");
 const observableValueModule = @import("../observables/observableValue.zig");
-const observableSignal = @import("../observables/observableSignal.zig");
+const observableSignalModule = @import("../observables/observableSignal.zig");
 const deps = @import("../commonFacade/deps.zig");
 const DebugNameData = @import("../debugName.zig").DebugNameData;
 const DebugOwner = @import("../debugName.zig").DebugOwner;
@@ -62,7 +63,7 @@ pub fn signalFromObservable(
         .{
             .owner = owner,
             .equality = deps.alwaysFalse(void),
-            .on_destroy = Destroy.destroy,
+            .on_destroy = deps.callback(Context, Destroy.destroy),
             .on_destroy_context = context,
         },
         context,
@@ -105,7 +106,7 @@ pub fn derivedObservableWithCache(
         allocator,
         .{
             .owner = owner,
-            .on_destroy = Destroy.destroy,
+            .on_destroy = deps.callback(State, Destroy.destroy),
             .on_destroy_context = state,
         },
         state,
@@ -734,4 +735,365 @@ pub fn throttledObservable(
     location: ?DebugLocation,
 ) !*ThrottledObservable(T) {
     return ThrottledObservable(T).init(allocator, io, source, throttle_ms, clock, location);
+}
+
+/// Caches mapped array items by key so referentially equal inputs are not
+/// mapped again. The cache and per-item disposable stores are released when the
+/// last observer is removed or the derived is destroyed.
+pub fn mapObservableArrayCached(
+    comptime TIn: type,
+    comptime TOut: type,
+    comptime TKey: type,
+    allocator: Allocator,
+    owner: ?*const DebugOwner,
+    items: Observable([]const TIn),
+    map_context: anytype,
+    comptime map_fn: fn (@TypeOf(map_context), TIn, *DisposableStore) anyerror!TOut,
+    key_context: anytype,
+    comptime key_fn: fn (@TypeOf(key_context), TIn) TKey,
+    location: ?DebugLocation,
+) !*derived.Derived([]TOut, void, void) {
+    const State = struct {
+        allocator: Allocator,
+        items: Observable([]const TIn),
+        map_context: @TypeOf(map_context),
+        key_context: @TypeOf(key_context),
+        cache: std.AutoHashMapUnmanaged(TKey, Entry) = .{},
+        destroyed: bool = false,
+
+        const Entry = struct {
+            out: TOut,
+            store: DisposableStore,
+        };
+
+        fn deinit(run_state: *@This()) void {
+            var iterator = run_state.cache.valueIterator();
+            while (iterator.next()) |entry| entry.store.deinit();
+            run_state.cache.deinit(run_state.allocator);
+        }
+    };
+    const state = try allocator.create(State);
+    errdefer allocator.destroy(state);
+    state.* = .{
+        .allocator = allocator,
+        .items = items,
+        .map_context = map_context,
+        .key_context = key_context,
+    };
+
+    const Compute = struct {
+        fn compute(run_state: *State, reader: *derived.DerivedReader(void)) ![]TOut {
+            const source_items = run_state.items.read(reader);
+            var seen = std.AutoHashMapUnmanaged(TKey, void){};
+            defer seen.deinit(run_state.allocator);
+            var output = ArrayList(TOut).init(run_state.allocator);
+            errdefer output.deinit();
+
+            for (source_items) |item| {
+                const key = key_fn(run_state.key_context, item);
+                try seen.put(run_state.allocator, key, {});
+                if (run_state.cache.get(key)) |entry| {
+                    try output.append(entry.out);
+                } else {
+                    var store = DisposableStore.init(run_state.allocator);
+                    const out = map_fn(run_state.map_context, item, &store) catch |err| {
+                        store.deinit();
+                        return err;
+                    };
+                    run_state.cache.put(run_state.allocator, key, .{ .out = out, .store = store }) catch |err| {
+                        store.deinit();
+                        return err;
+                    };
+                    output.append(out) catch |err| {
+                        if (run_state.cache.fetchRemove(key)) |removed| {
+                            var removed_store = removed.value.store;
+                            removed_store.deinit();
+                        }
+                        return err;
+                    };
+                }
+            }
+
+            var keys_to_remove = ArrayList(TKey).init(run_state.allocator);
+            defer keys_to_remove.deinit();
+            var iterator = run_state.cache.iterator();
+            while (iterator.next()) |entry| {
+                if (!seen.contains(entry.key_ptr.*)) try keys_to_remove.append(entry.key_ptr.*);
+            }
+            for (keys_to_remove.items) |key| {
+                if (run_state.cache.fetchRemove(key)) |removed| {
+                    var store = removed.value.store;
+                    store.deinit();
+                }
+            }
+
+            return output.toOwnedSlice();
+        }
+    };
+    const DisposeOutput = struct {
+        fn dispose(_: ?*anyopaque, allocator_of_output: Allocator, output: []TOut) void {
+            allocator_of_output.free(output);
+        }
+    };
+    const LastObserverRemoved = struct {
+        fn removed(run_state: *State) void {
+            if (run_state.destroyed) return;
+            var iterator = run_state.cache.valueIterator();
+            while (iterator.next()) |entry| entry.store.deinit();
+            run_state.cache.clearRetainingCapacity();
+        }
+    };
+    const Destroy = struct {
+        fn destroy(run_state: *State) void {
+            run_state.destroyed = true;
+            State.deinit(run_state);
+            run_state.allocator.destroy(run_state);
+        }
+    };
+    return derived.derivedOpts(
+        []TOut,
+        allocator,
+        .{
+            .owner = owner,
+            .dispose_value = DisposeOutput.dispose,
+            .on_last_observer_removed = deps.callback(State, LastObserverRemoved.removed),
+            .on_last_observer_context = state,
+            .on_destroy = deps.callback(State, Destroy.destroy),
+            .on_destroy_context = state,
+        },
+        state,
+        Compute.compute,
+        location,
+    );
+}
+
+/// Port of `wasEventTriggeredRecently`: true after the event fires and false
+/// again once the timeout deadline elapses.
+pub fn WasEventTriggeredRecently(comptime TArgs: type) type {
+    return struct {
+        const Self = @This();
+        allocator: Allocator,
+        io: std.Io,
+        emitter: *event.Emitter(TArgs),
+        timeout_ms: u64,
+        clock: Clock,
+        value: *observableValueModule.ObservableValue(bool, void),
+        timer: deadlineTimer.DeadlineTimer = .{},
+        subscription: ?event.SignalSubscription = null,
+        destroyed: bool = false,
+
+        pub fn init(
+            allocator: Allocator,
+            io: std.Io,
+            emitter: *event.Emitter(TArgs),
+            timeout_ms: u64,
+            clock: Clock,
+        ) !*Self {
+            const value = try observableValueModule.observableValue(bool, void, allocator, "triggeredRecently", false, null);
+            errdefer value.destroy();
+            const self = try allocator.create(Self);
+            errdefer allocator.destroy(self);
+            self.* = .{
+                .allocator = allocator,
+                .io = io,
+                .emitter = emitter,
+                .timeout_ms = timeout_ms,
+                .clock = clock,
+                .value = value,
+            };
+            self.subscription = try emitter.listenDisposable(self, onEvent);
+            return self;
+        }
+
+        fn onEvent(_: TArgs, self: *Self) anyerror!void {
+            self.value.set(true, null, null);
+            self.timer.scheduleAt(
+                self.clock.now(self.io) + @as(i64, @intCast(self.timeout_ms)),
+                onTimeout,
+                self,
+            );
+        }
+
+        fn onTimeout(context: *anyopaque) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            self.value.set(false, null, null);
+        }
+
+        pub fn observable(self: *Self) Observable(bool) {
+            return self.value.observable();
+        }
+
+        pub fn attachWindow(self: *Self, queue: *@import("../../windowDispatch.zig").Queue) void {
+            self.timer.attachWindow(queue);
+        }
+
+        pub fn tick(self: *Self, now_ms: i64) bool {
+            return self.timer.tick(now_ms);
+        }
+
+        pub fn destroy(self: *Self) void {
+            if (self.destroyed) return;
+            self.destroyed = true;
+            if (self.subscription) |subscription| subscription.dispose();
+            self.subscription = null;
+            self.timer.cancel();
+            self.value.destroy();
+            self.allocator.destroy(self);
+        }
+    };
+}
+
+pub fn wasEventTriggeredRecently(
+    comptime TArgs: type,
+    allocator: Allocator,
+    io: std.Io,
+    emitter: *event.Emitter(TArgs),
+    timeout_ms: u64,
+    clock: Clock,
+) !*WasEventTriggeredRecently(TArgs) {
+    return WasEventTriggeredRecently(TArgs).init(allocator, io, emitter, timeout_ms, clock);
+}
+
+/// Port of upstream `derivedObservableWithWritableCache`.
+pub fn WritableCachedDerived(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        const State = struct {
+            allocator: Allocator,
+            context: *anyopaque,
+            signal: *observableSignalModule.ObservableSignal(void),
+            compute_fn: *const fn (
+                context: *anyopaque,
+                reader: *derived.DerivedReader(void),
+                last_value: ?T,
+            ) anyerror!T,
+            last_value: ?T = null,
+
+            fn destroy(raw_state: *anyopaque) void {
+                const self: *@This() = @ptrCast(@alignCast(raw_state));
+                self.allocator.destroy(self);
+            }
+        };
+
+        allocator: Allocator,
+        state: *State,
+        signal: *observableSignalModule.ObservableSignal(void),
+        derived_observable: *derived.Derived(T, void, void),
+        destroyed: bool = false,
+
+        pub fn init(
+            allocator: Allocator,
+            owner: ?*const DebugOwner,
+            context: anytype,
+            comptime compute_fn: fn (@TypeOf(context), *derived.DerivedReader(void), ?T) anyerror!T,
+            location: ?DebugLocation,
+        ) !*Self {
+            const state = try allocator.create(State);
+            errdefer allocator.destroy(state);
+            const signal = try observableSignalModule.observableSignal(void, allocator, "derivedObservableWithWritableCache", location);
+            errdefer signal.destroy();
+            state.* = .{
+                .allocator = allocator,
+                .context = @ptrCast(@alignCast(context)),
+                .signal = signal,
+                .compute_fn = struct {
+                    fn call(
+                        raw_context: *anyopaque,
+                        reader: *derived.DerivedReader(void),
+                        last_value: ?T,
+                    ) anyerror!T {
+                        const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
+                        return compute_fn(typed, reader, last_value);
+                    }
+                }.call,
+            };
+            const Compute = struct {
+                fn compute(run_state: *State, reader: *derived.DerivedReader(void)) !T {
+                    _ = reader.read(void, run_state.signal.observable());
+                    const value = try run_state.compute_fn(run_state.context, reader, run_state.last_value);
+                    run_state.last_value = value;
+                    return value;
+                }
+            };
+            const derived_observable = try derived.derivedOpts(
+                T,
+                allocator,
+                .{
+                    .owner = owner,
+                    .on_destroy = State.destroy,
+                    .on_destroy_context = state,
+                },
+                state,
+                Compute.compute,
+                location,
+            );
+            errdefer derived_observable.destroy();
+            const self = try allocator.create(Self);
+            self.* = .{
+                .allocator = allocator,
+                .state = state,
+                .signal = signal,
+                .derived_observable = derived_observable,
+            };
+            return self;
+        }
+
+        pub fn observable(self: *Self) Observable(T) {
+            return self.derived_observable.observable();
+        }
+
+        pub fn clearCache(self: *Self, tx: ?base.ITransaction) void {
+            self.state.last_value = null;
+            self.signal.trigger(tx, null);
+        }
+
+        pub fn setCache(self: *Self, value: ?T, tx: ?base.ITransaction) void {
+            self.state.last_value = value;
+            self.signal.trigger(tx, null);
+        }
+
+        pub fn destroy(self: *Self) void {
+            if (self.destroyed) return;
+            self.destroyed = true;
+            self.derived_observable.destroy();
+            self.signal.destroy();
+            self.allocator.destroy(self);
+        }
+    };
+}
+
+pub fn derivedObservableWithWritableCache(
+    comptime T: type,
+    allocator: Allocator,
+    owner: ?*const DebugOwner,
+    context: anytype,
+    comptime compute_fn: fn (@TypeOf(context), *derived.DerivedReader(void), ?T) anyerror!T,
+    location: ?DebugLocation,
+) !*WritableCachedDerived(T) {
+    return WritableCachedDerived(T).init(allocator, owner, context, compute_fn, location);
+}
+
+/// Returns whether `value` is an `Observable(T)` handle.
+pub fn isObservable(comptime T: type, value: anytype) bool {
+    return @TypeOf(value) == Observable(T);
+}
+
+/// Upstream `RemoveUndefined<T>` is a type-level filter. Zig callers already
+/// choose a concrete change type, so the alias is the identity here.
+pub fn RemoveUndefined(comptime T: type) type {
+    return T;
+}
+
+/// Upstream name for the debounced signal variant.
+pub fn debouncedObservable2(
+    comptime T: type,
+    allocator: Allocator,
+    io: std.Io,
+    source: Observable(T),
+    delay_ms: u64,
+    clock: Clock,
+    location: ?DebugLocation,
+) !*DebouncedObservable(T) {
+    return DebouncedObservable(T).init(allocator, io, source, delay_ms, null, null, clock, location);
 }

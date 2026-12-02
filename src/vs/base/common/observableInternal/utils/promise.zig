@@ -222,6 +222,65 @@ pub fn observableFromPromise(
     return ObservableFromPromise(T).init(allocator, queue, promise_instance);
 }
 
+/// Port of upstream `ObservableLazy`: caches the first computed value, and
+/// inspecting the cache does not compute it.
+pub fn ObservableLazy(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        allocator: Allocator,
+        compute_ctx: *anyopaque,
+        compute_fn: *const fn (context: *anyopaque) T,
+        cached: *ObservableValue(?T, void),
+        destroyed: bool = false,
+
+        pub fn init(
+            allocator: Allocator,
+            compute_ctx: anytype,
+            comptime compute_fn: fn (@TypeOf(compute_ctx)) T,
+        ) !*Self {
+            const cached = try ObservableValue(?T, void).init(
+                allocator,
+                .init(null, "lazyValue", null),
+                null,
+                deps.strictEquals(?T),
+                null,
+            );
+            errdefer cached.destroy();
+            const self = try allocator.create(Self);
+            self.* = .{
+                .allocator = allocator,
+                .compute_ctx = @ptrCast(@alignCast(compute_ctx)),
+                .compute_fn = struct {
+                    fn call(context: *anyopaque) T {
+                        const typed: @TypeOf(compute_ctx) = @ptrCast(@alignCast(context));
+                        return compute_fn(typed);
+                    }
+                }.call,
+                .cached = cached,
+            };
+            return self;
+        }
+
+        pub fn cachedValue(self: *Self) Observable(?T) {
+            return self.cached.observable();
+        }
+
+        pub fn getValue(self: *Self) T {
+            if (self.cached.value) |value| return value;
+            const value = self.compute_fn(self.compute_ctx);
+            self.cached.set(value, null, null);
+            return value;
+        }
+
+        pub fn destroy(self: *Self) void {
+            if (self.destroyed) return;
+            self.destroyed = true;
+            self.cached.destroy();
+            self.allocator.destroy(self);
+        }
+    };
+}
+
 /// Lazy promise: inspecting the cached result never starts the computation.
 pub fn ObservableLazyPromise(comptime T: type) type {
     return struct {
@@ -418,4 +477,61 @@ pub fn ObservableResolvedPromise(comptime T: type) type {
 test "PromiseValue is empty before settlement" {
     const value = PromiseValue.of(i32){};
     try std.testing.expect(value.value == null);
+}
+
+test "ObservablePromise publishes fulfilment on the owner queue" {
+    const a = std.testing.allocator;
+    var queue: dispatch.Queue = .{ .io = std.testing.io };
+    const shared = try Promise(i32).init(a, std.testing.io, .{});
+    const observable_promise = try ObservablePromise(i32).init(a, std.testing.io, &queue, shared);
+    defer observable_promise.destroy();
+
+    var seen: ?i32 = null;
+    const Ctx = struct {
+        seen: *?i32,
+        result: Observable(?PromiseResult(i32)),
+        fn run(self: *@This(), reader: *autorunModule.AutorunReader) !void {
+            const result = reader.read(?PromiseResult(i32), self.result);
+            if (result) |settled| {
+                switch (settled) {
+                    .fulfilled => |value| self.seen.* = value,
+                    else => {},
+                }
+            }
+        }
+    };
+    var ctx = Ctx{ .seen = &seen, .result = observable_promise.getResult() };
+    const watcher = try autorunModule.autorun(a, &ctx, Ctx.run, null);
+    defer watcher.destroy();
+
+    _ = shared.resolve(5);
+    _ = queue.dispatch(0);
+    try std.testing.expectEqual(@as(?i32, 5), seen);
+}
+
+test "ObservablePromise publishes rejection" {
+    const a = std.testing.allocator;
+    var queue: dispatch.Queue = .{ .io = std.testing.io };
+    const shared = try Promise(i32).init(a, std.testing.io, .{});
+    const observable_promise = try ObservablePromise(i32).init(a, std.testing.io, &queue, shared);
+    defer observable_promise.destroy();
+
+    var rejected = false;
+    const Ctx = struct {
+        rejected: *bool,
+        result: Observable(?PromiseResult(i32)),
+        fn run(self: *@This(), reader: *autorunModule.AutorunReader) !void {
+            const result = reader.read(?PromiseResult(i32), self.result);
+            if (result) |settled| {
+                if (settled == .rejected) self.rejected.* = true;
+            }
+        }
+    };
+    var ctx = Ctx{ .rejected = &rejected, .result = observable_promise.getResult() };
+    const watcher = try autorunModule.autorun(a, &ctx, Ctx.run, null);
+    defer watcher.destroy();
+
+    _ = shared.reject(error.Boom);
+    _ = queue.dispatch(0);
+    try std.testing.expect(rejected);
 }

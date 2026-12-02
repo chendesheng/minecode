@@ -450,3 +450,65 @@ test "Promise rejects once and supports void payloads" {
     const state = p.peekState();
     try std.testing.expect(state == .fulfilled);
 }
+
+test "Promise delivers multiple subscribers in registration order" {
+    const a = std.testing.allocator;
+    var queue: dispatch.Queue = .{ .io = std.testing.io };
+    const p = try Promise(i32).init(a, std.testing.io, .{});
+    defer p.deinit();
+
+    var order: [2]i32 = .{ 0, 0 };
+    var count: usize = 0;
+    const Ctx = struct {
+        order: *[2]i32,
+        count: *usize,
+        id: i32,
+        fn callback(self: *@This(), _: *Promise(i32), state: PromiseResult(i32)) !void {
+            self.order[self.count.*] = state.fulfilled;
+            self.count.* += 1;
+        }
+    };
+    var first = Ctx{ .order = &order, .count = &count, .id = 1 };
+    var second = Ctx{ .order = &order, .count = &count, .id = 2 };
+    var first_sub = try p.then(&queue, &first, Ctx.callback);
+    defer first_sub.dispose();
+    var second_sub = try p.then(&queue, &second, Ctx.callback);
+    defer second_sub.dispose();
+
+    _ = p.resolve(11);
+    _ = queue.dispatch(0);
+    _ = queue.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 2), count);
+    try std.testing.expectEqual(@as(i32, 11), order[0]);
+    try std.testing.expectEqual(@as(i32, 11), order[1]);
+}
+
+test "Promise rejection reaches the catch subscriber" {
+    const a = std.testing.allocator;
+    var queue: dispatch.Queue = .{ .io = std.testing.io };
+    const p = try Promise(i32).init(a, std.testing.io, .{});
+    defer p.deinit();
+
+    var reason: ?anyerror = null;
+    const Ctx = struct {
+        reason: *?anyerror,
+        fn callback(self: *@This(), _: *Promise(i32), state: PromiseResult(i32)) !void {
+            self.reason.* = state.rejected;
+        }
+    };
+    var ctx = Ctx{ .reason = &reason };
+    var subscription = try p.catch_(&queue, &ctx, Ctx.callback);
+    defer subscription.dispose();
+    _ = p.reject(error.Boom);
+    _ = queue.dispatch(0);
+    try std.testing.expectEqual(error.Boom, reason.?);
+}
+
+test "Promise take transfers payload ownership" {
+    const a = std.testing.allocator;
+    const p = try Promise(i32).init(a, std.testing.io, .{});
+    defer p.deinit();
+    try std.testing.expect(p.resolve(7));
+    try std.testing.expectEqual(@as(?i32, 7), p.take());
+    try std.testing.expectEqual(@as(?i32, null), p.take());
+}

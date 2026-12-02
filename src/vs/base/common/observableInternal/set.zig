@@ -16,7 +16,7 @@ const ObservableValue = observableValueModule.ObservableValue;
 pub fn ObservableSet(comptime T: type) type {
     return struct {
         const Self = @This();
-        const Set = std.AutoHashMapUnmanaged(T, void);
+        const Set = deps.KeySet(T);
 
         allocator: Allocator,
         data: Set = .{},

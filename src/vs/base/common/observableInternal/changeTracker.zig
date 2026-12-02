@@ -8,6 +8,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const base = @import("base.zig");
+const deps = @import("commonFacade/deps.zig");
 const ErasedObservable = base.ErasedObservable;
 const IReader = base.IReader;
 
@@ -84,4 +85,364 @@ test "IChangeContext changeAs casts non-void changes" {
     };
     const change = context.changeAs(u32).?;
     try std.testing.expectEqual(@as(u32, 42), change.*);
+}
+
+/// Summary produced by `recordChanges`.
+///
+/// Values are stored as type-erased pointers keyed by the entry name. Callers
+/// cast them back to the observable's value type; this mirrors the dynamic
+/// property access of the upstream summary without building types at runtime.
+pub fn RecordChangesSummary(comptime Entries: type, comptime TChange: type) type {
+    _ = Entries;
+    return struct {
+        pub const Change = struct {
+            key: []const u8,
+            change: TChange,
+        };
+        allocator: Allocator,
+        arena: std.heap.ArenaAllocator,
+        values: std.StringArrayHashMapUnmanaged(*anyopaque) = .{},
+        changes: std.array_list.Managed(Change),
+
+        pub fn value(self: *const @This(), comptime T: type, key: []const u8) ?T {
+            const pointer = self.values.get(key) orelse return null;
+            const typed: *const T = @ptrCast(@alignCast(pointer));
+            return typed.*;
+        }
+    };
+}
+
+pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type {
+    return struct {
+        const Self = @This();
+        pub const Summary = RecordChangesSummary(Entries, TChange);
+        const Tracker = IChangeTracker(*Summary);
+
+        allocator: Allocator,
+        entries: Entries,
+        tracker: Tracker = undefined,
+        destroyed: bool = false,
+
+        pub fn init(allocator: Allocator, entries: Entries) !*Self {
+            const self = try allocator.create(Self);
+            self.* = .{
+                .allocator = allocator,
+                .entries = entries,
+            };
+            self.tracker = .{ .context = self, .vtable = &vtable };
+            return self;
+        }
+
+        /// Consumes the tracker for reactions/derived values. The tracker
+        /// object must outlive them.
+        pub fn handle(self: *Self) Tracker {
+            return self.tracker;
+        }
+
+        pub fn destroy(self: *Self) void {
+            if (self.destroyed) return;
+            self.destroyed = true;
+            self.allocator.destroy(self);
+        }
+
+        const vtable = Tracker.VTable{
+            .create_change_summary = createSummary,
+            .handle_change = handleChange,
+            .before_update = beforeUpdate,
+            .destroy_change_summary = destroySummary,
+        };
+
+        fn createSummary(context: *anyopaque, previous: ?*const *Summary) *Summary {
+            _ = previous;
+            const self: *Self = @ptrCast(@alignCast(context));
+            const summary = self.allocator.create(Summary) catch |err| {
+                deps.onUnexpectedError(err, "recordChanges summary");
+                @panic("recordChanges could not allocate a summary");
+            };
+            summary.* = .{
+                .allocator = self.allocator,
+                .arena = std.heap.ArenaAllocator.init(self.allocator),
+                .changes = std.array_list.Managed(Summary.Change).init(self.allocator),
+            };
+            return summary;
+        }
+
+        fn handleChange(context: *anyopaque, change_context: IChangeContext, summary_ptr: **Summary) anyerror!bool {
+            const self: *Self = @ptrCast(@alignCast(context));
+            const summary = summary_ptr.*;
+            const info = @typeInfo(Entries).@"struct";
+            inline for (info.field_names) |name| {
+                const entry = @field(self.entries, name);
+                if (change_context.didChange(entry.erased)) {
+                    if (comptime TChange == void) {
+                        try summary.changes.append(.{ .key = name, .change = {} });
+                    } else if (change_context.changeAs(TChange)) |change| {
+                        try summary.changes.append(.{ .key = name, .change = change.* });
+                    }
+                }
+            }
+            return true;
+        }
+
+        fn beforeUpdate(context: *anyopaque, reader: *const IReader, summary_ptr: **Summary) anyerror!void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            const summary = summary_ptr.*;
+            // Release values from the previous run.
+            _ = summary.arena.reset(.free_all);
+            summary.values.clearRetainingCapacity();
+            const info = @typeInfo(Entries).@"struct";
+            inline for (info.field_names, info.field_types) |name, FieldType| {
+                const entry = @field(self.entries, name);
+                const ValueType = @field(FieldType, "ValueType");
+                const pointer = try summary.arena.allocator().create(ValueType);
+                pointer.* = entry.read(reader);
+                try summary.values.put(self.allocator, name, @ptrCast(pointer));
+            }
+        }
+
+        fn destroySummary(context: *anyopaque, summary_ptr: **Summary) void {
+            _ = context;
+            const summary = summary_ptr.*;
+            summary.arena.deinit();
+            summary.values.deinit(summary.allocator);
+            summary.changes.deinit();
+            summary.allocator.destroy(summary);
+        }
+    };
+}
+
+/// Subscribes to and records changes and the last value of the given
+/// observables. All entries must share `TChange`.
+pub fn recordChanges(
+    comptime Entries: type,
+    comptime TChange: type,
+    allocator: Allocator,
+    entries: Entries,
+) !*RecordChangesTracker(Entries, TChange) {
+    return RecordChangesTracker(Entries, TChange).init(allocator, entries);
+}
+
+test "recordChanges records values and keyed changes" {
+    const observableValueModule = @import("observables/observableValue.zig");
+    const autorun = @import("reactions/autorun.zig");
+    const a = std.testing.allocator;
+    const first = try observableValueModule.observableValue(i32, i32, a, "first", 1, null);
+    defer first.destroy();
+    const second = try observableValueModule.observableValue(i32, i32, a, "second", 2, null);
+    defer second.destroy();
+
+    const Entries = struct {
+        first: base.Observable(i32),
+        second: base.Observable(i32),
+    };
+    const tracker = try recordChanges(Entries, i32, a, .{
+        .first = first.observable(),
+        .second = second.observable(),
+    });
+    defer tracker.destroy();
+
+    const Ctx = struct {
+        tracker: *RecordChangesTracker(Entries, i32),
+        total: i32 = 0,
+        changes: usize = 0,
+        fn run(
+            self: *@This(),
+            reader: *autorun.AutorunReader,
+            summary_ptr: **RecordChangesSummary(Entries, i32),
+        ) anyerror!void {
+            _ = reader;
+            const summary = summary_ptr.*;
+            self.total = summary.value(i32, "first").? + summary.value(i32, "second").?;
+            self.changes = summary.changes.items.len;
+        }
+    };
+    var ctx = Ctx{ .tracker = tracker };
+    const observer = try autorun.autorunHandleChanges(
+        *RecordChangesSummary(Entries, i32),
+        a,
+        .{},
+        tracker.handle(),
+        &ctx,
+        Ctx.run,
+    );
+    defer observer.destroy();
+
+    var tx_ctx = struct {
+        first: *observableValueModule.ObservableValue(i32, i32),
+        second: *observableValueModule.ObservableValue(i32, i32),
+        fn run(self: *@This(), tx: base.ITransaction) !void {
+            self.first.set(5, tx, 5);
+            self.second.set(7, tx, 7);
+        }
+    }{ .first = first, .second = second };
+    try @import("transaction.zig").transaction(a, &tx_ctx, null, @TypeOf(tx_ctx).run);
+    try std.testing.expectEqual(@as(i32, 12), ctx.total);
+    try std.testing.expectEqual(@as(usize, 2), ctx.changes);
+}
+
+/// Port of `recordChangesLazy`: the entries are obtained on first use instead
+/// of at construction.
+pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) type {
+    return struct {
+        const Self = @This();
+        pub const Summary = RecordChangesSummary(Entries, TChange);
+        const Tracker = IChangeTracker(*Summary);
+
+        allocator: Allocator,
+        get_context: *anyopaque,
+        get_entries: *const fn (context: *anyopaque) Entries,
+        entries: ?Entries = null,
+        tracker: Tracker = undefined,
+        destroyed: bool = false,
+
+        pub fn init(
+            allocator: Allocator,
+            get_context: anytype,
+            comptime get_entries: fn (@TypeOf(get_context)) Entries,
+        ) !*Self {
+            const self = try allocator.create(Self);
+            self.* = .{
+                .allocator = allocator,
+                .get_context = @ptrCast(@alignCast(get_context)),
+                .get_entries = struct {
+                    fn call(raw_context: *anyopaque) Entries {
+                        const typed: @TypeOf(get_context) = @ptrCast(@alignCast(raw_context));
+                        return get_entries(typed);
+                    }
+                }.call,
+            };
+            self.tracker = .{ .context = self, .vtable = &vtable };
+            return self;
+        }
+
+        pub fn handle(self: *Self) Tracker {
+            return self.tracker;
+        }
+
+        pub fn destroy(self: *Self) void {
+            if (self.destroyed) return;
+            self.destroyed = true;
+            self.allocator.destroy(self);
+        }
+
+        fn ensureEntries(self: *Self) *Entries {
+            if (self.entries == null) self.entries = self.get_entries(self.get_context);
+            return &self.entries.?;
+        }
+
+        const vtable = Tracker.VTable{
+            .create_change_summary = createSummary,
+            .handle_change = handleChange,
+            .before_update = beforeUpdate,
+            .destroy_change_summary = destroySummary,
+        };
+
+        fn createSummary(context: *anyopaque, previous: ?*const *Summary) *Summary {
+            _ = previous;
+            const self: *Self = @ptrCast(@alignCast(context));
+            const summary = self.allocator.create(Summary) catch |err| {
+                deps.onUnexpectedError(err, "recordChangesLazy summary");
+                @panic("recordChangesLazy could not allocate a summary");
+            };
+            summary.* = .{
+                .allocator = self.allocator,
+                .arena = std.heap.ArenaAllocator.init(self.allocator),
+                .changes = std.array_list.Managed(Summary.Change).init(self.allocator),
+            };
+            return summary;
+        }
+
+        fn handleChange(context: *anyopaque, change_context: IChangeContext, summary_ptr: **Summary) anyerror!bool {
+            const self: *Self = @ptrCast(@alignCast(context));
+            const entries = self.ensureEntries();
+            const summary = summary_ptr.*;
+            const info = @typeInfo(Entries).@"struct";
+            inline for (info.field_names) |name| {
+                const entry = @field(entries.*, name);
+                if (change_context.didChange(entry.erased)) {
+                    if (comptime TChange == void) {
+                        try summary.changes.append(.{ .key = name, .change = {} });
+                    } else if (change_context.changeAs(TChange)) |change| {
+                        try summary.changes.append(.{ .key = name, .change = change.* });
+                    }
+                }
+            }
+            return true;
+        }
+
+        fn beforeUpdate(context: *anyopaque, reader: *const IReader, summary_ptr: **Summary) anyerror!void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            const entries = self.ensureEntries();
+            const summary = summary_ptr.*;
+            _ = summary.arena.reset(.free_all);
+            summary.values.clearRetainingCapacity();
+            const info = @typeInfo(Entries).@"struct";
+            inline for (info.field_names, info.field_types) |name, FieldType| {
+                const entry = @field(entries.*, name);
+                const ValueType = @field(FieldType, "ValueType");
+                const pointer = try summary.arena.allocator().create(ValueType);
+                pointer.* = entry.read(reader);
+                try summary.values.put(self.allocator, name, @ptrCast(pointer));
+            }
+        }
+
+        fn destroySummary(context: *anyopaque, summary_ptr: **Summary) void {
+            _ = context;
+            const summary = summary_ptr.*;
+            summary.arena.deinit();
+            summary.values.deinit(summary.allocator);
+            summary.changes.deinit();
+            summary.allocator.destroy(summary);
+        }
+    };
+}
+
+pub fn recordChangesLazy(
+    comptime Entries: type,
+    comptime TChange: type,
+    allocator: Allocator,
+    get_context: anytype,
+    comptime get_entries: fn (@TypeOf(get_context)) Entries,
+) !*RecordChangesLazyTracker(Entries, TChange) {
+    return RecordChangesLazyTracker(Entries, TChange).init(allocator, get_context, get_entries);
+}
+
+test "recordChangesLazy reads entries on demand" {
+    const observableValueModule = @import("observables/observableValue.zig");
+    const autorun = @import("reactions/autorun.zig");
+    const a = std.testing.allocator;
+    const source = try observableValueModule.observableValue(i32, i32, a, "lazy", 0, null);
+    defer source.destroy();
+
+    const Entries = struct { lazy: base.Observable(i32) };
+    const Getter = struct {
+        source: *observableValueModule.ObservableValue(i32, i32),
+        fn get(self: *@This()) Entries {
+            return .{ .lazy = self.source.observable() };
+        }
+    };
+    var getter = Getter{ .source = source };
+    const tracker = try recordChangesLazy(Entries, i32, a, &getter, Getter.get);
+    defer tracker.destroy();
+
+    var total: i32 = 0;
+    const Ctx = struct {
+        total: *i32,
+        fn run(self: *@This(), _: *autorun.AutorunReader, summary_ptr: **RecordChangesSummary(Entries, i32)) !void {
+            self.total.* = summary_ptr.*.value(i32, "lazy").?;
+        }
+    };
+    var ctx = Ctx{ .total = &total };
+    const watcher = try autorun.autorunHandleChanges(
+        *RecordChangesSummary(Entries, i32),
+        a,
+        .{},
+        tracker.handle(),
+        &ctx,
+        Ctx.run,
+    );
+    defer watcher.destroy();
+    try std.testing.expectEqual(@as(i32, 0), total);
+    source.set(3, null, 7);
+    try std.testing.expectEqual(@as(i32, 3), total);
 }

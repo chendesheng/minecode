@@ -156,6 +156,9 @@ comptime {
     _ = @import("./vs/editor/test/common/services/modelService.test.zig");
     _ = @import("./vs/base/common/promise.zig");
     _ = @import("./vs/base/common/observable.zig");
+    _ = @import("./vs/base/common/observableInternal/logging/consoleObservableLogger.zig");
+    _ = @import("./vs/base/common/observableInternal/logging/debugger/rpc.zig");
+    _ = @import("./vs/base/common/observableInternal/logging/debugger/debuggerRpc.zig");
     _ = @import("./vs/base/common/observableInternal/base.zig");
     _ = @import("./vs/base/common/observableInternal/debugName.zig");
     _ = @import("./vs/base/common/observableInternal/debugLocation.zig");
@@ -180,6 +183,9 @@ comptime {
     _ = @import("./vs/base/common/observableInternal/utils/runOnChange.zig");
     _ = @import("./vs/base/common/observableInternal/utils/promise.zig");
     _ = @import("./vs/base/common/observableInternal/experimental/reducer.zig");
+    _ = @import("./vs/base/common/observableInternal/experimental/utils.zig");
+    _ = @import("./vs/base/common/observableInternal/experimental/time.zig");
+    _ = @import("./vs/base/common/observableInternal/utils/valueWithChangeEvent.zig");
     _ = @import("./vs/base/common/observableInternal/map.zig");
     _ = @import("./vs/base/common/observableInternal/set.zig");
     _ = @import("./vs/editor/common/model/fixedArray.zig");

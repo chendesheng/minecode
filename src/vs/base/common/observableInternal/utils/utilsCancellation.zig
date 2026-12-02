@@ -55,6 +55,7 @@ pub fn WaitForState(comptime T: type) type {
             observable: Observable(T),
             predicate_ctx: anytype,
             comptime predicate_fn: fn (@TypeOf(predicate_ctx), T) bool,
+            has_error: bool,
             is_error_ctx: anytype,
             is_error_fn: anytype,
             token: ?CancellationToken,
@@ -80,8 +81,12 @@ pub fn WaitForState(comptime T: type) type {
                         return predicate_fn(typed, state);
                     }
                 }.call,
-                .is_error_ctx = if (@TypeOf(is_error_ctx) == void) null else @ptrCast(@alignCast(is_error_ctx)),
-                .is_error_fn = if (@TypeOf(is_error_ctx) == void) null else struct {
+                .is_error_ctx = if (@TypeOf(is_error_ctx) == void) @ptrFromInt(@alignOf(usize)) else @ptrCast(@alignCast(is_error_ctx)),
+                .is_error_fn = if (!has_error) null else if (@TypeOf(is_error_ctx) == void) struct {
+                    fn call(_: *anyopaque, state: T) bool {
+                        return is_error_fn({}, state);
+                    }
+                }.call else struct {
                     fn call(context: *anyopaque, state: T) bool {
                         const typed: @TypeOf(is_error_ctx) = @ptrCast(@alignCast(context));
                         return is_error_fn(typed, state);
@@ -121,8 +126,7 @@ pub fn WaitForState(comptime T: type) type {
             if (!self.settled) {
                 if (token) |cancellation_token| {
                     const Listener = struct {
-                        fn onCancel(context: *anyopaque) void {
-                            const run_self: *Self = @ptrCast(@alignCast(context));
+                        fn onCancel(run_self: *Self) void {
                             run_self.cancel();
                         }
                     };
@@ -222,7 +226,7 @@ pub fn waitForState(
     predicate_ctx: anytype,
     comptime predicate_fn: fn (@TypeOf(predicate_ctx), T) bool,
 ) !*WaitForState(T) {
-    return WaitForState(T).init(allocator, io, observable, predicate_ctx, predicate_fn, {}, noError, null);
+    return WaitForState(T).init(allocator, io, observable, predicate_ctx, predicate_fn, false, {}, noError, null);
 }
 
 pub fn waitForStateWithError(
@@ -235,7 +239,7 @@ pub fn waitForStateWithError(
     is_error_ctx: anytype,
     comptime is_error_fn: fn (@TypeOf(is_error_ctx), T) bool,
 ) !*WaitForState(T) {
-    return WaitForState(T).init(allocator, io, observable, predicate_ctx, predicate_fn, is_error_ctx, is_error_fn, null);
+    return WaitForState(T).init(allocator, io, observable, predicate_ctx, predicate_fn, true, is_error_ctx, is_error_fn, null);
 }
 
 pub fn waitForStateCancelable(
@@ -249,7 +253,7 @@ pub fn waitForStateCancelable(
     comptime is_error_fn: fn (@TypeOf(is_error_ctx), T) bool,
     token: CancellationToken,
 ) !*WaitForState(T) {
-    return WaitForState(T).init(allocator, io, observable, predicate_ctx, predicate_fn, is_error_ctx, is_error_fn, token);
+    return WaitForState(T).init(allocator, io, observable, predicate_ctx, predicate_fn, true, is_error_ctx, is_error_fn, token);
 }
 
 fn noError(_: void, _: anytype) bool {
@@ -312,9 +316,9 @@ pub fn derivedWithCancellationToken(
         T,
         allocator,
         .{
-            .on_last_observer_removed = LastObserverRemoved.disposeSource,
+            .on_last_observer_removed = deps.callback(State, LastObserverRemoved.disposeSource),
             .on_last_observer_context = state,
-            .on_destroy = Destroy.destroy,
+            .on_destroy = deps.callback(State, Destroy.destroy),
             .on_destroy_context = state,
         },
         state,

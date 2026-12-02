@@ -269,13 +269,17 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                     if (self.tracker) |tracker| tracker.destroyChangeSummary(&summary);
                 };
                 var reader = self.makeDerivedReader();
-                return self.compute_fn(self.compute_ctx, &reader, &summary) catch |err| {
+                const result = self.compute_fn(self.compute_ctx, &reader, &summary) catch |err| {
                     deps.onBugIndicatingError(err, "derived compute");
                     if (!self.has_value) {
                         @panic("Derived compute function failed before producing a value");
                     }
                     return self.value;
                 };
+                // The value is not cached without observers. Owners that need
+                // to dispose the uncached result (for example
+                // `derivedDisposable`) do so from `onLastObserverRemoved`.
+                return result;
             }
 
             while (true) {
@@ -351,6 +355,11 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                 }
             }
 
+            // Upstream sets `_isReaderValid` before `beforeUpdate`, because
+            // change trackers read their observables through this reader.
+            self.is_reader_valid = true;
+            defer self.is_reader_valid = false;
+
             var summary_ptr: *TChangeSummary = &self.change_summary;
             var discard_summary = false;
             if (self.tracker) |tracker| {
@@ -369,8 +378,6 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             had_value = self.has_value;
             old_value = self.value;
             self.state = .up_to_date;
-            self.is_reader_valid = true;
-            defer self.is_reader_valid = false;
 
             const delayed_store_was_initialized = self.delayed_store_initialized;
             var delayed_store_value: DisposableStore = undefined;

@@ -18,11 +18,10 @@ const ITransaction = base.ITransaction;
 const Derived = derivedModule.Derived;
 const DerivedReader = derivedModule.DerivedReader;
 
-pub fn ReducerOptions(comptime Ctx: type, comptime T: type) type {
+pub fn ReducerOptions(comptime T: type) type {
     return struct {
+        owner: ?*const DebugOwner = null,
         initial_value: ?T = null,
-        initial_fn: ?*const fn (context: Ctx) T = null,
-        dispose_final: ?*const fn (context: Ctx, value: T) void = null,
         equality: deps.EqualityComparer(T) = deps.strictEquals(T),
     };
 }
@@ -55,47 +54,58 @@ pub fn ObservableReducer(comptime T: type, comptime TChangeSummary: type, compti
         pub fn init(
             allocator: Allocator,
             context: anytype,
-            options: ReducerOptions(@TypeOf(context), T),
+            options: ReducerOptions(T),
+            comptime initial_fn: ?*const fn (@TypeOf(context)) T,
+            comptime update_fn: *const fn (
+                @TypeOf(context),
+                *DerivedReader(TChange),
+                T,
+                *TChangeSummary,
+            ) anyerror!T,
+            comptime dispose_fn: ?*const fn (@TypeOf(context), T) void,
             tracker: ?changeTracker.IChangeTracker(TChangeSummary),
             location: ?DebugLocation,
         ) !*Self {
             const StateType = State;
             const state = try allocator.create(StateType);
             errdefer allocator.destroy(state);
+            const UpdateThunk = struct {
+                fn call(
+                    raw_context: *anyopaque,
+                    reader: *DerivedReader(TChange),
+                    previous_value: T,
+                    change_summary: *TChangeSummary,
+                ) anyerror!T {
+                    const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
+                    return update_fn(typed, reader, previous_value, change_summary);
+                }
+            };
+            const InitialThunk = if (initial_fn == null) null else struct {
+                fn call(raw_context: *anyopaque) T {
+                    const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
+                    return initial_fn.?(typed);
+                }
+            };
+            const DisposeThunk = if (dispose_fn == null) null else struct {
+                fn call(raw_context: *anyopaque, value: T) void {
+                    const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
+                    dispose_fn.?(typed, value);
+                }
+            };
             state.* = .{
                 .allocator = allocator,
                 .context = @ptrCast(@alignCast(context)),
-                .update_fn = struct {
-                    fn call(
-                        raw_context: *anyopaque,
-                        reader: *DerivedReader(TChange),
-                        previous_value: T,
-                        change_summary: *TChangeSummary,
-                    ) anyerror!T {
-                        const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
-                        return options.update(typed, reader, previous_value, change_summary);
-                    }
-                }.call,
+                .update_fn = UpdateThunk.call,
                 .initial_value = options.initial_value,
-                .initial_fn = if (options.initial_fn) |initial_fn| struct {
-                    fn call(raw_context: *anyopaque) T {
-                        const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
-                        return initial_fn(typed);
-                    }
-                }.call else null,
-                .dispose_final = if (options.dispose_final) |dispose| struct {
-                    fn call(raw_context: *anyopaque, value: T) void {
-                        const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
-                        dispose(typed, value);
-                    }
-                }.call else null,
+                .initial_fn = if (InitialThunk == null) null else InitialThunk.call,
+                .dispose_final = if (DisposeThunk == null) null else DisposeThunk.call,
             };
 
             const Compute = struct {
                 fn compute(run_state: *State, reader: *DerivedReader(TChange), change_summary: *TChangeSummary) !T {
                     if (!run_state.has_value) {
-                        run_state.previous_value = if (run_state.initial_fn) |initial_fn|
-                            initial_fn(run_state.context)
+                        run_state.previous_value = if (run_state.initial_fn) |initial_fn_ptr|
+                            initial_fn_ptr(run_state.context)
                         else
                             run_state.initial_value.?;
                         run_state.has_value = true;
@@ -130,9 +140,9 @@ pub fn ObservableReducer(comptime T: type, comptime TChangeSummary: type, compti
                 .{
                     .owner = options.owner,
                     .equality = options.equality,
-                    .on_last_observer_removed = LastObserverRemoved.removed,
+                    .on_last_observer_removed = deps.callback(State, LastObserverRemoved.removed),
                     .on_last_observer_context = state,
-                    .on_destroy = Destroy.destroy,
+                    .on_destroy = deps.callback(State, Destroy.destroy),
                     .on_destroy_context = state,
                 },
                 state,
@@ -191,10 +201,26 @@ pub fn observableReducer(
     comptime TChange: type,
     allocator: Allocator,
     context: anytype,
-    options: anytype,
+    options: ReducerOptions(T),
+    comptime initial_fn: ?*const fn (@TypeOf(context)) T,
+    comptime update_fn: *const fn (
+        @TypeOf(context),
+        *DerivedReader(TChange),
+        T,
+        *TChangeSummary,
+    ) anyerror!T,
+    comptime dispose_fn: ?*const fn (@TypeOf(context), T) void,
     tracker: ?changeTracker.IChangeTracker(TChangeSummary),
     location: ?DebugLocation,
 ) !*ObservableReducer(T, TChangeSummary, TChange) {
-    _ = .{ T, TChangeSummary, TChange };
-    return ObservableReducer(T, TChangeSummary, TChange).init(allocator, context, options, tracker, location);
+    return ObservableReducer(T, TChangeSummary, TChange).init(
+        allocator,
+        context,
+        options,
+        initial_fn,
+        update_fn,
+        dispose_fn,
+        tracker,
+        location,
+    );
 }

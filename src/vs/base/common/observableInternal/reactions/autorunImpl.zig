@@ -43,6 +43,8 @@ pub const AutorunReader = struct {
     context: *anyopaque,
     store_fn: *const fn (context: *anyopaque) *DisposableStore,
     delayed_store_fn: *const fn (context: *anyopaque) *DisposableStore,
+    dispose_fn: ?*const fn (context: *anyopaque) void = null,
+    dispose_context: ?*anyopaque = null,
 
     pub fn read(self: *const @This(), comptime T: type, observable: Observable(T)) T {
         return self.reader.read(T, observable);
@@ -54,6 +56,10 @@ pub const AutorunReader = struct {
 
     pub fn delayedStore(self: *const @This()) *DisposableStore {
         return self.delayed_store_fn(self.context);
+    }
+
+    pub fn dispose(self: *const @This()) void {
+        if (self.dispose_fn) |dispose_fn| dispose_fn(self.dispose_context.?);
     }
 
     pub fn withStore(self: *const @This()) IReaderWithStore {
@@ -72,6 +78,10 @@ pub fn AutorunOptions(comptime TChangeSummary: type) type {
         owner: ?*const @import("../debugName.zig").DebugOwner = null,
         debug_name: ?[]const u8 = null,
         location: ?DebugLocation = null,
+        reader_dispose_fn: ?*const fn (context: *anyopaque) void = null,
+        reader_dispose_context: ?*anyopaque = null,
+        on_destroy: ?*const fn (context: *anyopaque) void = null,
+        on_destroy_context: ?*anyopaque = null,
     };
 }
 
@@ -111,6 +121,10 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
 
         observer: IObserver = undefined,
         reader: IReader = undefined,
+        reader_dispose_fn: ?*const fn (context: *anyopaque) void = null,
+        reader_dispose_context: ?*anyopaque = null,
+        on_destroy: ?*const fn (context: *anyopaque) void = null,
+        on_destroy_context: ?*anyopaque = null,
 
         pub fn init(
             allocator: Allocator,
@@ -145,6 +159,10 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                 .dependencies = ArrayList(ErasedObservable).init(allocator),
                 .dependencies_to_be_removed = ArrayList(ErasedObservable).init(allocator),
                 .change_summary = undefined,
+                .reader_dispose_fn = options.reader_dispose_fn,
+                .reader_dispose_context = options.reader_dispose_context,
+                .on_destroy = options.on_destroy,
+                .on_destroy_context = options.on_destroy_context,
             };
             if (tracker) |t| {
                 self.change_summary = t.createChangeSummary(null);
@@ -175,6 +193,7 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
             if (self.tracker) |tracker| {
                 if (self.has_change_summary) tracker.destroyChangeSummary(&self.change_summary);
             }
+            if (self.on_destroy) |callback| callback(self.on_destroy_context orelse @ptrCast(self));
             self.dependencies.deinit();
             self.dependencies_to_be_removed.deinit();
             self.allocator.destroy(self);
@@ -240,6 +259,8 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                 .context = self,
                 .store_fn = storeThunk,
                 .delayed_store_fn = delayedStoreThunk,
+                .dispose_fn = self.reader_dispose_fn,
+                .dispose_context = self.reader_dispose_context,
             };
         }
 

@@ -18,7 +18,7 @@ const ObservableValue = observableValueModule.ObservableValue;
 pub fn ObservableMap(comptime K: type, comptime V: type) type {
     return struct {
         const Self = @This();
-        const Map = std.AutoHashMapUnmanaged(K, V);
+        const Map = deps.KeyMap(K, V);
 
         allocator: Allocator,
         data: Map = .{},
