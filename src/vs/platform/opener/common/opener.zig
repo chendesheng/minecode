@@ -6,15 +6,15 @@ const std = @import("std");
 const builtin = @import("builtin");
 const components = @import("../../../base/common/stdUri.zig").Components;
 const dispatch = @import("../../../base/common/windowDispatch.zig");
-const Position = @import("../../../editor/common/core/position.zig").Position;
+const ITextEditorSelection = @import("../../editor/common/editor.zig").ITextEditorSelection;
 
 /// URI and editor options subset of the upstream IOpenerService. The host
 /// owns URI resolution, dispatch and the external-browser boundary. Selection
 /// coordinates are those of the target URI (one-based UTF-16).
 pub const IOpenerService = struct {
     context: *anyopaque,
-    open_resource: *const fn (*anyopaque, components, ?Position) void,
-    pub fn open(self: IOpenerService, resource: components, selection: ?Position) void {
+    open_resource: *const fn (*anyopaque, components, ?ITextEditorSelection) void,
+    pub fn open(self: IOpenerService, resource: components, selection: ?ITextEditorSelection) void {
         self.open_resource(self.context, resource, selection);
     }
 };

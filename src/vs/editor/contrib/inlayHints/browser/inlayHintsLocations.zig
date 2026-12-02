@@ -11,7 +11,7 @@ pub fn openPart(a: std.mem.Allocator, part: languages.InlayHintLabelPart, opener
         defer arena.deinit();
         const scratch = arena.allocator();
         const uri = try std.Uri.parse(location.uri);
-        opener.open(.{ .scheme = uri.scheme, .authority = try std_uri.authority(uri, scratch), .path = try std_uri.path(uri, scratch), .query = try std_uri.query(uri, scratch), .fragment = try std_uri.fragment(uri, scratch) }, location.range.getStartPosition());
+        opener.open(.{ .scheme = uri.scheme, .authority = try std_uri.authority(uri, scratch), .path = try std_uri.path(uri, scratch), .query = try std_uri.query(uri, scratch), .fragment = try std_uri.fragment(uri, scratch) }, .{ .start_line_number = location.range.startLineNumber, .start_column = location.range.startColumn, .end_line_number = location.range.endLineNumber, .end_column = location.range.endColumn });
     } else if (part.command) |command| try commands.execute(commands.context, command);
 }
 pub fn applyTextEdits(editor: *EditorMod.Editor, edits: []const languages.TextEdit) !void {

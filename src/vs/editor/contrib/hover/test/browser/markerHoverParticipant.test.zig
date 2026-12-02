@@ -155,16 +155,15 @@ test "marker hover: multiline message, source and code render as rows" {
 
 test "marker hover: preserves a single diagnostic with multiline text, code and related information" {
     const a = std.testing.allocator;
-    const Position = @import("../../../../common/core/position.zig").Position;
     const Probe = struct {
         opened: usize = 0,
         code: bool = false,
         related: bool = false,
-        fn open(context: *anyopaque, resource: @import("../../../../../base/common/stdUri.zig").Components, position: ?Position) void {
+        fn open(context: *anyopaque, resource: @import("../../../../../base/common/stdUri.zig").Components, selection: ?@import("../../../../../platform/editor/common/editor.zig").ITextEditorSelection) void {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.opened += 1;
-            if (position) |p| {
-                self.related = std.mem.eql(u8, resource.path, "/related.ts") and p.lineNumber == 2 and p.column == 3;
+            if (selection) |s| {
+                self.related = std.mem.eql(u8, resource.path, "/related.ts") and s.start_line_number == 2 and s.start_column == 3 and s.end_line_number == null and s.end_column == null;
             } else self.code = std.mem.eql(u8, resource.scheme, "https") and std.mem.eql(u8, resource.authority, "example.com") and std.mem.eql(u8, resource.path, "/diagnostic");
         }
     };

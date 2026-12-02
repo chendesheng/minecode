@@ -637,7 +637,7 @@ const OpenLink = struct {
     }
 
     fn open(self: *const OpenLink) void {
-        self.opener.open(.{ .scheme = self.resource.scheme, .authority = self.resource.authority, .path = self.resource.path, .query = self.resource.query, .fragment = self.resource.fragment }, self.position);
+        self.opener.open(.{ .scheme = self.resource.scheme, .authority = self.resource.authority, .path = self.resource.path, .query = self.resource.query, .fragment = self.resource.fragment }, if (self.position) |position| .point(position.lineNumber, position.column) else null);
     }
 };
 

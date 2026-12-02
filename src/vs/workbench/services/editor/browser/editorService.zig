@@ -617,7 +617,7 @@ pub const EditorOpening = struct {
     } = null,
     pending_link_open: ?struct {
         encoded_uri: []u8,
-        selection_utf16: ?@import("../../../../editor/common/core/position.zig").Position,
+        selection: ?@import("../../../../platform/editor/common/editor.zig").ITextEditorSelection,
     } = null,
     link_open_task: WindowTask = .{},
     diff_worker: ?*DiffWorker = null,
@@ -1652,13 +1652,13 @@ pub const EditorOpening = struct {
         pub fn interface(self: OpenerAdapter) @import("../../../../platform/opener/common/opener.zig").IOpenerService {
             return .{ .context = self.opening, .open_resource = open };
         }
-        fn open(context: *anyopaque, resource: resource_uri.Components, selection: ?@import("../../../../editor/common/core/position.zig").Position) void {
+        fn open(context: *anyopaque, resource: resource_uri.Components, selection: ?@import("../../../../platform/editor/common/editor.zig").ITextEditorSelection) void {
             const self: *EditorOpening = @ptrCast(@alignCast(context));
             var uri = @import("../../../../base/common/uri.zig").URI.from(self.allocator, .{ .scheme = resource.scheme, .authority = resource.authority, .path = resource.path, .query = resource.query, .fragment = resource.fragment }, false) catch return;
             defer uri.deinit();
             const encoded = uri.toStringEncoded(self.allocator) catch return;
             if (self.pending_link_open) |pending| self.allocator.free(pending.encoded_uri);
-            self.pending_link_open = .{ .encoded_uri = encoded, .selection_utf16 = selection };
+            self.pending_link_open = .{ .encoded_uri = encoded, .selection = selection };
             if (self.link_open_task.queue == null) self.link_open_task = .{ .queue = self.window_events, .context = self, .run = run, .progress = true };
             self.link_open_task.post();
         }
@@ -1676,7 +1676,7 @@ pub const EditorOpening = struct {
                 var scratch = std.heap.ArenaAllocator.init(self.allocator);
                 defer scratch.deinit();
                 const path = resource_uri.path(resource, scratch.allocator()) catch return false;
-                self.requestOpenResourceUriAt(resource, std.fs.path.basename(path), pending.selection_utf16) catch |err| self.setStatusHint("Open failed: {s}", .{@errorName(err)});
+                self.requestOpenResourceUriAt(resource, std.fs.path.basename(path), pending.selection) catch |err| self.setStatusHint("Open failed: {s}", .{@errorName(err)});
             }
             self.host.request_frame(self.host.context);
             return true;
@@ -1686,8 +1686,10 @@ pub const EditorOpening = struct {
     /// Shared opener path: files use their normal editable input, while
     /// virtual resources resolve through ITextModelService in the same way
     /// as opening the original side of a diff.
-    pub fn requestOpenResourceUriAt(self: *EditorOpening, resource: std.Uri, label: []const u8, selection: ?@import("../../../../editor/common/core/position.zig").Position) !void {
-        try self.requestOpenResourceUriWithOptions(resource, label, .{ .force_text = selection != null, .selection_utf16 = selection });
+    pub fn requestOpenResourceUriAt(self: *EditorOpening, resource: std.Uri, label: []const u8, selection: ?@import("../../../../platform/editor/common/editor.zig").ITextEditorSelection) !void {
+        var options = OpenOptions{ .force_text = selection != null };
+        if (selection) |text_selection| @import("../common/editorService.zig").applyTextEditorSelection(&options, text_selection);
+        try self.requestOpenResourceUriWithOptions(resource, label, options);
     }
 
     pub fn requestOpenCodeEditor(context: *anyopaque, request: @import("../../../../editor/browser/services/codeEditorService.zig").OpenCodeEditorOptions) !void {

@@ -14,6 +14,22 @@ pub const editor_service_id = instantiation.ServiceIdentifier(IEditorService, "e
 // terminal adapter reports auxiliary windows as unavailable.
 pub const EditorTarget = enum { active, side, auxiliary_window };
 
+pub const ITextEditorSelection = @import("../../../../platform/editor/common/editor.zig").ITextEditorSelection;
+const Position = @import("../../../../editor/common/core/position.zig").Position;
+const Range = @import("../../../../editor/common/core/range.zig").Range;
+
+/// Upstream `applyTextEditorOptions` restores the selection as a range,
+/// defaulting the end to the start for a point selection. Columns are only
+/// converted from UTF-16 after the target model resolves.
+pub fn applyTextEditorSelection(options: *OpenOptions, selection: ITextEditorSelection) void {
+    options.selection_range_utf16 = Range.init(
+        selection.start_line_number,
+        selection.start_column,
+        selection.end_line_number orelse selection.start_line_number,
+        selection.end_column orelse selection.start_column,
+    );
+}
+
 pub const OpenOptions = struct {
     /// Preview editors are replaced by the next preview in the group.
     pinned: bool = true,
@@ -22,9 +38,9 @@ pub const OpenOptions = struct {
     force_text: bool = false,
     /// Location DTOs use one-based UTF-16 columns. Convert after the file's
     /// actual model resolves, not at the caller or against a different model.
-    selection_utf16: ?@import("../../../../editor/common/core/position.zig").Position = null,
-    selection_model: ?@import("../../../../editor/common/core/range.zig").Range = null,
-    selection_range_utf16: ?@import("../../../../editor/common/core/range.zig").Range = null,
+    selection_utf16: ?Position = null,
+    selection_model: ?Range = null,
+    selection_range_utf16: ?Range = null,
     on_text_editor_opened: ?*const fn (*@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor) void = null,
 };
 
@@ -123,3 +139,19 @@ pub const IEditorService = struct {
         return self.active_editor_fn(self.context);
     }
 };
+
+test "editor service: text editor selections keep points and ranges" {
+    var point_options = OpenOptions{};
+    applyTextEditorSelection(&point_options, .{ .start_line_number = 2, .start_column = 3 });
+    const point = point_options.selection_range_utf16.?;
+    try std.testing.expectEqual(@as(usize, 2), point.startLineNumber);
+    try std.testing.expectEqual(@as(usize, 3), point.startColumn);
+    try std.testing.expectEqual(@as(usize, 2), point.endLineNumber);
+    try std.testing.expectEqual(@as(usize, 3), point.endColumn);
+
+    var range_options = OpenOptions{};
+    applyTextEditorSelection(&range_options, .{ .start_line_number = 2, .start_column = 3, .end_line_number = 4, .end_column = 5 });
+    const range = range_options.selection_range_utf16.?;
+    try std.testing.expectEqual(@as(usize, 4), range.endLineNumber);
+    try std.testing.expectEqual(@as(usize, 5), range.endColumn);
+}

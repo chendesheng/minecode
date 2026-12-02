@@ -59,7 +59,6 @@ src/vs/platform/quickinput/browser/quickInputList.zig -> src/vs/workbench/browse
 src/vs/platform/quickinput/browser/quickInputList.zig -> src/vs/workbench/services/themes/browser/fileIconThemeData.zig
 
 # platform -> editor: opener and undo/redo.
-src/vs/platform/opener/common/opener.zig -> src/vs/editor/common/core/position.zig
 src/vs/platform/undoRedo/common/undoRedo.zig -> src/vs/editor/common/model/editStack.zig
 src/vs/platform/undoRedo/common/undoRedoService.zig -> src/vs/editor/common/core/selection.zig
 src/vs/platform/undoRedo/common/undoRedoService.zig -> src/vs/editor/common/model/editStack.zig

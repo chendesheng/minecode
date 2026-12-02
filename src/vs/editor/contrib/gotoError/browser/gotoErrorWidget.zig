@@ -293,7 +293,7 @@ pub const MessageWidget = struct {
         selection: ?Position,
         fn activate(self: *Link) void {
             const r = self.resource;
-            self.owner.host.opener.open(.{ .scheme = r.scheme, .authority = r.authority, .path = r.path, .query = r.query, .fragment = r.fragment }, self.selection);
+            self.owner.host.opener.open(.{ .scheme = r.scheme, .authority = r.authority, .path = r.path, .query = r.query, .fragment = r.fragment }, if (self.selection) |selection| .point(selection.lineNumber, selection.column) else null);
             if (self.selection != null) self.owner.host.action(self.owner.host.context, .close);
         }
         fn click(context: ?*anyopaque, event: *ui.MouseEvent) void {
