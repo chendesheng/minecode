@@ -6,11 +6,10 @@
 //! exercises the ported hover contribution; it is not upstream behavior and is
 //! documented as TUI-specific in `README.md`.
 //!
-//! JSON hover uses the real async language server response continuation. The
-//! built-in textual/token-kind fallback is the established terminal-only
-//! behavior; the caller copies the result before releasing its request arena.
+//! The fallback is registered for every language. Real language providers (the
+//! workbench JSON client today) register with an exclusive selector, which takes
+//! the hover query over from this provider for those documents.
 const std = @import("std");
-const std_uri = @import("../../../../base/common/stdUri.zig");
 const Allocator = std.mem.Allocator;
 
 const Position = @import("../../../common/core/position.zig").Position;
@@ -21,21 +20,16 @@ const Hover = languages.Hover;
 const HoverProvider = languages.HoverProvider;
 const IMarkdownString = languages.IMarkdownString;
 const token_utils = @import("../../../common/tokens/lineTokens.zig");
-const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
-const json_language = @import("../../../../workbench/services/language/common/jsonLanguageClient.zig");
-const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 
 pub const TuiHoverProvider = struct {
     allocator: Allocator,
+    /// Results are consumed by the hover participant right after the call;
+    /// the retained scratch arena keeps direct-provider tests leak-free.
     scratch: std.heap.ArenaAllocator,
-    json_document: ?*const json_language.Document = null,
     model: ?*TextModel = null,
 
     pub fn init(allocator: Allocator) TuiHoverProvider {
-        return .{
-            .allocator = allocator,
-            .scratch = std.heap.ArenaAllocator.init(allocator),
-        };
+        return .{ .allocator = allocator, .scratch = std.heap.ArenaAllocator.init(allocator) };
     }
 
     pub fn deinit(self: *TuiHoverProvider) void {
@@ -43,7 +37,7 @@ pub const TuiHoverProvider = struct {
     }
 
     pub fn interface(self: *TuiHoverProvider) HoverProvider {
-        return .{ .context = self, .provide_hover = provideHover, .request_hover = requestHover };
+        return .{ .context = self, .provide_hover = provideHover };
     }
 
     pub fn setModel(self: *TuiHoverProvider, model: *TextModel) void {
@@ -54,88 +48,11 @@ pub const TuiHoverProvider = struct {
         return self.model == null or self.model.? == model;
     }
 
-    fn jsonResult(allocator: Allocator, model: *TextModel, position: Position, result: *const json_language.Hover) !?Hover {
-        if (result.contents.len == 0) return null;
-        var text_buf = std.array_list.Managed(u8).init(allocator);
-        errdefer text_buf.deinit();
-        for (result.contents) |c| {
-            if (c.value.len == 0) continue;
-            if (text_buf.items.len > 0) try text_buf.appendSlice("\n\n");
-            try text_buf.appendSlice(c.value);
-        }
-        if (text_buf.items.len == 0) {
-            text_buf.deinit();
-            return null;
-        }
-        const range = if (result.range) |r|
-            Range.init(@as(usize, r.start.line) + 1, @as(usize, r.start.character) + 1, @as(usize, r.end.line) + 1, @as(usize, r.end.character) + 1)
-        else if (model.getWordAtPosition(position)) |word_value| blk: {
-            var word = word_value;
-            defer word.deinit();
-            break :blk Range.init(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
-        } else null;
-        const contents = try allocator.alloc(IMarkdownString, 1);
-        contents[0] = .{ .value = try text_buf.toOwnedSlice() };
-        return .{ .contents = contents, .range = range };
-    }
-
-    pub fn provideHover(context: *anyopaque, model: *TextModel, position: Position, _: CancellationToken, _: ?*const languages.HoverContext) anyerror!?Hover {
+    pub fn provideHover(context: *anyopaque, model: *TextModel, position: Position, _: @import("../../../../base/common/cancellation.zig").CancellationToken, _: ?*const languages.HoverContext) anyerror!?Hover {
         const self: *TuiHoverProvider = @ptrCast(@alignCast(context));
         if (!self.ownsModel(model)) return null;
         _ = self.scratch.reset(.retain_capacity);
-        const allocator = self.scratch.allocator();
-        if (self.json_document) |document| if (document.uri) |uri| if (document.client) |client| {
-            if (client.hover(uri, @intCast(position.lineNumber - 1), @intCast(position.column -| 1)) catch null) |result| {
-                var owned = result;
-                defer owned.deinit(client.allocator);
-                if (try jsonResult(allocator, model, position, &owned)) |hover| return hover;
-            }
-        };
-        return fallback(allocator, model, position);
-    }
-
-    const JsonHoverRequest = struct {
-        allocator: Allocator,
-        model: *TextModel,
-        position: Position,
-        client: *json_language.Client,
-        id: u32 = 0,
-        callback: languages.HoverCallback,
-
-        fn ready(context: *anyopaque, result: ?*const json_language.Hover) void {
-            const self: *JsonHoverRequest = @ptrCast(@alignCast(context));
-            if (result) |h| {
-                if (jsonResult(self.allocator, self.model, self.position, h) catch null) |hover| {
-                    self.callback.complete(self.callback.context, hover);
-                    return;
-                }
-            }
-            self.callback.complete(self.callback.context, fallback(self.allocator, self.model, self.position));
-        }
-
-        fn cancel(self: *JsonHoverRequest) void {
-            self.client.cancel(self.id);
-        }
-    };
-
-    fn requestHover(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, token: CancellationToken, _: ?*const languages.HoverContext, callback: languages.HoverCallback) !?Disposable {
-        const self: *TuiHoverProvider = @ptrCast(@alignCast(context));
-        try token.throwIfCancellationRequested();
-        if (!self.ownsModel(model)) {
-            callback.complete(callback.context, null);
-            return null;
-        }
-        if (self.json_document) |document| if (document.uri) |uri| if (document.client) |client| {
-            const pending = try allocator.create(JsonHoverRequest);
-            pending.* = .{ .allocator = allocator, .model = model, .position = position, .client = client, .callback = callback };
-            pending.id = client.requestHover(uri, @intCast(position.lineNumber - 1), @intCast(position.column -| 1), .{ .context = pending, .complete = JsonHoverRequest.ready }) catch {
-                callback.complete(callback.context, fallback(allocator, model, position));
-                return null;
-            };
-            return Disposable.from(JsonHoverRequest, pending, JsonHoverRequest.cancel);
-        };
-        callback.complete(callback.context, fallback(allocator, model, position));
-        return null;
+        return fallback(self.scratch.allocator(), model, position);
     }
 
     fn fallback(allocator: Allocator, model: *TextModel, position: Position) !?Hover {
@@ -179,68 +96,4 @@ test "tui hover provider: reports the word under the cursor" {
     // `getWordAtPosition` also matches at a word's end column, as upstream does.
     const at_word_end = try TuiHoverProvider.provideHover(&provider, ctx.model, Position.init(1, 6), .None, null);
     try testing.expect(at_word_end != null);
-}
-
-test "tui hover provider: forwards JSON hover from a local schema" {
-    const testing = std.testing;
-    const allocator = testing.allocator;
-    const client = try json_language.Client.start(allocator, std.testing.io);
-    defer client.deinit();
-
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "schema.json", .data =
-        \\{
-        \\  "type": "object",
-        \\  "properties": {
-        \\    "name": { "type": "string", "description": "The name field" }
-        \\  }
-        \\}
-    });
-    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path_length = try tmp.dir.realPathFile(std.testing.io, "schema.json", &path_buffer);
-    const schema_uri = try std_uri.encodedResource(allocator, .{ .scheme = "file", .path = .{ .raw = path_buffer[0..path_length] } });
-    defer allocator.free(schema_uri);
-    const text = try std.fmt.allocPrint(allocator, "{{\n  \"$schema\": \"{s}\",\n  \"name\": \"demo\"\n}}\n", .{schema_uri});
-    defer allocator.free(text);
-
-    const uri = "file:///tmp/json-hover-provider.json";
-    try client.didOpen(uri, "json", text);
-
-    const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
-    var ctx = try TestModel.init(allocator, text, "json");
-    defer ctx.deinit();
-
-    var provider = TuiHoverProvider.init(allocator);
-    defer provider.deinit();
-    const document = json_language.Document{ .client = client, .uri = uri };
-    provider.json_document = &document;
-
-    const hover = try TuiHoverProvider.provideHover(&provider, ctx.model, Position.init(3, 4), .None, null);
-    try testing.expect(hover != null);
-    try testing.expect(std.mem.indexOf(u8, hover.?.contents[0].value, "The name field") != null);
-
-    const Receiver = struct {
-        result: ?Hover = null,
-        completed: bool = false,
-        fn ready(context: *anyopaque, result: anyerror!?Hover) void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.result = result catch null;
-            self.completed = true;
-        }
-    };
-    var receiver: Receiver = .{};
-    var request_arena = std.heap.ArenaAllocator.init(allocator);
-    defer request_arena.deinit();
-    const api = provider.interface();
-    const pending = try api.request_hover.?(api.context, request_arena.allocator(), ctx.model, Position.init(3, 4), .None, null, .{ .context = &receiver, .complete = Receiver.ready });
-    try testing.expect(pending != null and !receiver.completed);
-    _ = client.dispatchResponses(true);
-    try testing.expect(receiver.completed and receiver.result != null);
-    try testing.expect(std.mem.indexOf(u8, receiver.result.?.contents[0].value, "The name field") != null);
-    receiver = .{};
-    const abandoned = (try api.request_hover.?(api.context, request_arena.allocator(), ctx.model, Position.init(3, 4), .None, null, .{ .context = &receiver, .complete = Receiver.ready })).?;
-    abandoned.dispose();
-    _ = client.dispatchResponses(false);
-    try testing.expect(!receiver.completed);
 }

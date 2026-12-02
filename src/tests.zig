@@ -854,6 +854,7 @@ comptime {
     _ = @import("./vs/workbench/services/extensionManagement/test/browser/extensionEnablementService.test.zig");
     _ = @import("./tui/extensionStateStorage.zig");
     _ = @import("./vs/workbench/services/language/common/jsonLanguageClient.zig");
+    _ = @import("./vs/workbench/services/language/common/jsonLanguageFeatures.test.zig");
     _ = @import("./vs/base/common/stdUri.zig");
     _ = @import("./vs/editor/common/languageSelector.zig");
     _ = @import("./vs/editor/common/languageFeatureRegistry.zig");

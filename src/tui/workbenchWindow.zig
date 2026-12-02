@@ -507,6 +507,7 @@ pub const TerminalWorkbench = struct {
     language_catalog: ?*@import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog = null,
     language_catalog_api: ?*const @import("../vs/editor/common/services/languageCatalog.zig").LanguageCatalog = null,
     json_client: ?*json_language.Client = null,
+    json_features: ?*@import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures = null,
     json_activation: ?*JsonClientActivation = null,
     language_features: ?*LanguageFeaturesService = null,
     document_semantic_tokens: ?*@import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
@@ -706,6 +707,7 @@ pub const TerminalWorkbench = struct {
         if (self.declarative) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
         self.language_catalog_api = self.language_catalog.?.interface();
         self.json_client = null;
+        self.json_features = null;
         self.json_activation = null;
         self.language_features = null;
         self.document_semantic_tokens = null;
@@ -1027,7 +1029,6 @@ pub const TerminalWorkbench = struct {
             .text_model_resolver = &self.text_model_resolver,
             .history = &self.history,
             .language_catalog = &self.language_catalog_api,
-            .json_client = &self.json_client,
             .language_features = &self.language_features,
             .reload_jobs = .init(allocator),
             .multi_diff_source_services = .{
@@ -1062,6 +1063,7 @@ pub const TerminalWorkbench = struct {
                     fn configure(context: *anyopaque, tab: *Tab) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         host.editor_configuration.applyToTab(tab);
+                        if (host.json_features) |json| json.attachDocument(tab.editor.document);
                         if (host.language_features) |features| tab.attachLanguageRegistry(features);
                         host.attachLanguageContributionServices(tab);
                         host.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
@@ -2002,12 +2004,7 @@ pub const TerminalWorkbench = struct {
             tracker.deinit();
             self.shutdown_tracker = null;
         }
-        if (self.json_client) |client| {
-            client.attachWindow(null);
-            for (self.part.group_views.items) |pane| {
-                for (pane.tabs.items) |tab| tab.editor.setJsonLanguageClient(null);
-            }
-        }
+        if (self.json_features) |features| features.setClient(null);
         if (self.configuration) |configuration| configuration.cancelUpdates();
         self.text_model_resolver.cancelPendingSaves();
         self.deinitBulkEditPreview();
@@ -2126,6 +2123,8 @@ pub const TerminalWorkbench = struct {
         if (self.configuration) |configuration| configuration.deinit();
         freeOwnedPaths(self.allocator, self.user_settings_paths);
         self.workspace.deinit();
+        if (self.json_features) |features| features.deinit();
+        self.json_features = null;
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
         if (self.language_catalog) |catalog| catalog.deinit();
@@ -2498,9 +2497,7 @@ pub const TerminalWorkbench = struct {
             }
             if (uris.items.len > 0) {
                 client.notifySchemaContentChanged(uris.items) catch {};
-                for (self.part.group_views.items) |pane| {
-                    for (pane.tabs.items) |tab| tab.editor.refreshJsonDiagnostics();
-                }
+                if (self.json_features) |features| features.refreshDiagnostics();
             }
         }
     }
@@ -3212,12 +3209,16 @@ pub const TerminalWorkbench = struct {
         errdefer self.outline_creator = null;
         try self.outline_creator.?.register(&self.outline_service);
         self.outline_creator.?.models.attachWindow(&self.window_events);
+        const json_features = try @import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures.create(self.allocator, features, marker_service);
+        errdefer json_features.deinit();
+        if (self.json_client) |client| json_features.setClient(client);
         self.code_lens_cache = try self.instantiation.invokeFunction(@import("../vs/editor/contrib/codelens/browser/codeLensCache.zig").getCodeLensCache, .{});
         const DocumentSemanticTokensFeature = @import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature;
         self.document_semantic_tokens = try DocumentSemanticTokensFeature.create(self.allocator, self.model_service_api, &features.document_semantic_tokens_provider, &self.window_events, self.textResourceConfiguration(), self.configuration_api.on_did_change_configuration, if (self.theme_service) |service| service.getActiveTheme().interface() else null);
         self.language_features = features;
         self.marker_service = marker_service;
         self.marker_decorations = marker_decorations;
+        self.json_features = json_features;
         self.marker_navigation = .{ .allocator = self.allocator, .markers = marker_service, .configuration = self.configuration_api };
         self.marker_navigation_api = self.marker_navigation.?.interface();
         _ = try self.services.set(@import("../vs/editor/contrib/gotoError/browser/markerNavigationService.zig").marker_navigation_service_id, &self.marker_navigation_api.?);
@@ -3243,6 +3244,7 @@ pub const TerminalWorkbench = struct {
                     continue;
                 }
                 tab.editor.attachLanguageServices(features, marker_service, marker_decorations);
+                json_features.attachDocument(tab.editor.document);
                 if (tab.diff) |diff| {
                     diff.widget.original_editor.attachLanguageServices(features, marker_service, marker_decorations);
                     tab.attachDiffBreadcrumbs(features, self.outline_creator.?.models);
@@ -3406,9 +3408,7 @@ pub const TerminalWorkbench = struct {
         const trusted = (WorkspaceTrust{ .io = self.io, .workspace = self.workspace }).isWorkspaceTrusted();
         const mapped = json_settings.mapFromConfiguration(alloc, self.configuration_api, folder_uris.items, trusted) catch return;
         client.configure(mapped.options, mapped.schemas, mapped.policy) catch return;
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| tab.editor.refreshJsonDiagnostics();
-        }
+        if (self.json_features) |features| features.refreshDiagnostics();
     }
 
     /// Raw `json.schemas` setting used by the JSON language service.
@@ -3491,19 +3491,12 @@ pub const TerminalWorkbench = struct {
         if (self.json_client != client) {
             if (self.json_client) |previous| {
                 previous.attachWindow(null);
-                for (self.part.group_views.items) |pane| {
-                    for (pane.tabs.items) |tab| tab.editor.setJsonLanguageClient(null);
-                }
                 previous.deinit();
             }
             if (client) |value| value.attachWindow(&self.window_events);
         }
         self.json_client = client;
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                tab.editor.setJsonLanguageClient(client);
-            }
-        }
+        if (self.json_features) |features| features.setClient(client);
     }
 
     // --- begin git / source control

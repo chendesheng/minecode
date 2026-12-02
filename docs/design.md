@@ -543,8 +543,22 @@ pane share a cancellable outline request for a document version. Sticky Scroll
 requests ordered provider groups asynchronously. The terminal dispatches
 completed JSON diagnostics and outlines on its event loop. `Go to Symbol in Editor`
 opens the picker while awaiting the same shared outline. Indentation comes from
-the separate built-in `extensions/json` `language-configuration.json` embedded
-at build time.
+the built-in `extensions/json` `language-configuration.json`, loaded by the
+workbench language catalog.
+
+The workbench owns the JSON language feature wiring in
+`services/language/common/jsonLanguageFeatures.zig`: it tracks open editor
+documents from model events (open on JSON-like language, incremental UTF-8
+delta when the version advances by one, full replacement on flush/EOL/version
+gap, close on language change or document disposal), converts the protocol
+results, publishes diagnostics to the marker service and registers completion,
+document symbols, document/range formatting and hover with the shared
+`LanguageFeaturesService`. The JSON hover selector is exclusive so the real
+server result replaces the TUI word-under-cursor fallback for JSON documents;
+a removed or added provider takes effect through the normal registry change
+events. Pending diagnostic and hover requests are cancelled when the document
+closes or the client is replaced. The editor keeps only the text model and the
+edit application path.
 
 TypeScript and JavaScript editors use VS Code's real
 `typescript-language-features` extension when the runtime has been

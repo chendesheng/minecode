@@ -602,6 +602,13 @@ pub fn main(init: std.process.Init) !u8 {
             };
         }
         defer if (json_client) |client| client.deinit();
+        var json_features: ?*@import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures = null;
+        if (json_client) |client| {
+            const features = try @import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures.create(allocator, null, null);
+            features.setClient(client);
+            json_features = features;
+        }
+        defer if (json_features) |features| features.deinit();
         const editor_files = @import("../vs/workbench/services/textfile/common/textFileService.zig");
         var disk = @import("../vs/platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
         defer disk.deinit();
@@ -618,12 +625,12 @@ pub fn main(init: std.process.Init) !u8 {
         defer preview_catalog.deinit();
         if (declarative) |*registry| try preview_catalog.setDeclarative(registry);
         var editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, paths.items[0], size.width, size.height, preview_catalog.interface(), .{});
-        editor.setJsonLanguageClient(json_client);
+        if (json_features) |features| features.attachDocument(editor.document);
         defer {
             editor.deinit();
             allocator.destroy(editor);
         }
-        try runPreview(allocator, io, out, editor, size, json_client);
+        try runPreview(allocator, io, out, editor, size, json_features);
         return 0;
     }
 
@@ -1403,7 +1410,7 @@ fn isJsonPath(path: []const u8) bool {
         std.ascii.endsWithIgnoreCase(path, ".code-snippets");
 }
 
-fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Editor, initial_size: tui.Size, json_client: ?*json_language.Client) !void {
+fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Editor, initial_size: tui.Size, json_features: ?*@import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures) !void {
     var size = initial_size;
     try tui.hideCursor(out);
     defer tui.showCursor(out) catch {};
@@ -1424,8 +1431,8 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
 
     while (true) {
         const ready = try tui.pollInput(250);
-        if (json_client) |client| {
-            if (client.dispatchResponses(false)) {
+        if (json_features) |features| {
+            if (features.dispatchResponses(false)) {
                 try setPreviewStatus(editor, view);
                 try view.renderAnsi(out);
                 try out.flush();

@@ -14923,7 +14923,14 @@ test "Workbench: JSON lazy activation, completion, and formatting use the window
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var probe: Probe = .{ .owner = std.Thread.getCurrentId() };
-    const request = (try Editor.jsonProvideCompletionDeferred(editor, arena.allocator(), editor.model, Position.init(2, 4), .{}, .None)).?;
+    const providers = try wb.language_features.?.completion_provider.ordered(a, editor.model, false);
+    defer a.free(providers);
+    var json_provider: ?Completion.CompletionItemProvider = null;
+    for (providers) |provider| {
+        if (provider.provide_completion_items_deferred != null) json_provider = provider;
+    }
+    const active_provider = json_provider orelse return error.MissingDeferredCompletionProvider;
+    const request = (try active_provider.provide_completion_items_deferred.?(active_provider.context, arena.allocator(), editor.model, Position.init(2, 4), .{}, .None)).?;
     defer request.cancel(request.context);
     request.on_complete(request.context, &probe, Probe.ready);
     try std.testing.expect(!probe.done);
@@ -14952,32 +14959,33 @@ test "Workbench: JSON settings refresh diagnostics on open tabs without polling"
     try wb.enableLanguageFeatures();
 
     const editor = wb.activeTab().?.editor;
+    const json_features = wb.json_features orelse return error.MissingJsonFeatures;
     // Wait for lazy activation + initial diagnostics pull
     const deadline1 = time_compat.milliTimestamp(io) + 5000;
-    while ((wb.json_client == null or editor.document.json_error_count == 0) and time_compat.milliTimestamp(io) < deadline1) {
+    while ((wb.json_client == null or json_features.errorCount(editor.document) == 0) and time_compat.milliTimestamp(io) < deadline1) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
         time_compat.sleepMillis(io, 1);
     }
     try std.testing.expect(wb.json_client != null);
-    try std.testing.expect(editor.document.json_error_count > 0);
+    try std.testing.expect(json_features.errorCount(editor.document) > 0);
 
     // Disable validation via configuration update -> triggers onWorkbenchConfigurationChange -> clears diagnostics
     try wb.configuration_api.updateValue("json.validate.enable", .{ .bool = false }, .USER);
     const deadline2 = time_compat.milliTimestamp(io) + 5000;
-    while (editor.document.json_error_count > 0 and time_compat.milliTimestamp(io) < deadline2) {
+    while (json_features.errorCount(editor.document) > 0 and time_compat.milliTimestamp(io) < deadline2) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
         time_compat.sleepMillis(io, 1);
     }
-    try std.testing.expectEqual(@as(usize, 0), editor.document.json_error_count);
+    try std.testing.expectEqual(@as(usize, 0), json_features.errorCount(editor.document));
 
     // Re-enable validation -> diagnostics return
     try wb.configuration_api.updateValue("json.validate.enable", .{ .bool = true }, .USER);
     const deadline3 = time_compat.milliTimestamp(io) + 5000;
-    while (editor.document.json_error_count == 0 and time_compat.milliTimestamp(io) < deadline3) {
+    while (json_features.errorCount(editor.document) == 0 and time_compat.milliTimestamp(io) < deadline3) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
         time_compat.sleepMillis(io, 1);
     }
-    try std.testing.expect(editor.document.json_error_count > 0);
+    try std.testing.expect(json_features.errorCount(editor.document) > 0);
 }
 
 test "Workbench: semantic token foreground and font style reach terminal cells" {

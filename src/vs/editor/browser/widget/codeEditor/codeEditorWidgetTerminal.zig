@@ -97,12 +97,9 @@ const folding = @import("../../../contrib/folding/browser/folding.zig");
 const FoldingRules = @import("../../../common/languages/languageConfiguration.zig").FoldingRules;
 const language_configuration_registry = @import("../../../common/languages/languageConfigurationRegistry.zig");
 const LanguageConfigurationService = language_configuration_registry.LanguageConfigurationService;
-const completion = @import("../../../common/languages/completion.zig");
 const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
 const CancellationTokenSource = @import("../../../../base/common/cancellation.zig").CancellationTokenSource;
 const AttachedView = @import("../../../common/model/tokens/abstractSyntaxTokenBackend.zig").AttachedView;
-const json_language = @import("../../../../workbench/services/language/common/jsonLanguageClient.zig");
-const JsonContentChange = json_language.ContentChange;
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
 const languagesAssociations = @import("../../../common/services/languagesAssociations.zig");
@@ -130,68 +127,7 @@ const ModelDeltaDecoration = model_module.ModelDeltaDecoration;
 const LanguageFeaturesService = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
 const MarkerDecorationsService = @import("../../../common/services/markerDecorationsService.zig").MarkerDecorationsService;
-const markers = @import("../../../../platform/markers/common/markers.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
-const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
-
-fn isJsonLanguageId(language_id: []const u8) bool {
-    return std.mem.eql(u8, language_id, "json") or
-        std.mem.eql(u8, language_id, "jsonc") or
-        std.mem.eql(u8, language_id, "snippets");
-}
-
-fn jsonRangeToEditorRange(r: json_language.Range) Range {
-    return Range.init(
-        @as(usize, r.start.line) + 1,
-        @as(usize, r.start.character) + 1,
-        @as(usize, r.end.line) + 1,
-        @as(usize, r.end.character) + 1,
-    );
-}
-
-fn convertJsonDocumentSymbol(allocator: Allocator, symbol: json_language.DocumentSymbol) !languages.DocumentSymbol {
-    const name = try allocator.dupe(u8, symbol.name);
-    errdefer allocator.free(name);
-    const detail = try allocator.dupe(u8, symbol.detail orelse "");
-    errdefer allocator.free(detail);
-    const tags = try allocator.alloc(u32, 0);
-    errdefer allocator.free(tags);
-
-    const children = try allocator.alloc(languages.DocumentSymbol, symbol.children.len);
-    var converted: usize = 0;
-    errdefer {
-        for (children[0..converted]) |child| freeJsonDocumentSymbolContents(allocator, child);
-        allocator.free(children);
-    }
-    for (symbol.children, 0..) |child, index| {
-        children[index] = try convertJsonDocumentSymbol(allocator, child);
-        converted += 1;
-    }
-
-    return .{
-        .name = name,
-        .detail = detail,
-        .kind = @backingInt(symbol.kind),
-        .tags = tags,
-        .container_name = null,
-        .range = jsonRangeToEditorRange(symbol.range),
-        .selection_range = jsonRangeToEditorRange(symbol.selection_range),
-        .children = children,
-    };
-}
-
-fn freeJsonDocumentSymbols(allocator: Allocator, symbols: []const languages.DocumentSymbol) void {
-    for (symbols) |symbol| freeJsonDocumentSymbolContents(allocator, symbol);
-    allocator.free(symbols);
-}
-
-fn freeJsonDocumentSymbolContents(allocator: Allocator, symbol: languages.DocumentSymbol) void {
-    allocator.free(symbol.name);
-    allocator.free(symbol.detail);
-    allocator.free(symbol.tags);
-    if (symbol.container_name) |name| allocator.free(name);
-    freeJsonDocumentSymbols(allocator, symbol.children);
-}
 
 const MAX_STATUS: usize = 512;
 
@@ -382,12 +318,6 @@ pub const EditorDocument = struct {
     saved_version: u32,
     /// True when the file changed on disk while it had unsaved edits.
     conflict: bool = false,
-    json: json_language.Document = .{},
-    json_version: u32 = 0,
-    diagnostic_request: ?u32 = null,
-    json_document_symbol_registration: ?IDisposable = null,
-    json_error_count: usize = 0,
-    json_warning_count: usize = 0,
     refs: usize,
     editors: std.array_list.Managed(*Editor),
 
@@ -491,17 +421,11 @@ pub const EditorDocument = struct {
 
     fn languageChanged(_: @import("../../../common/textModelEvents.zig").ModelLanguageChangedEvent, self: *EditorDocument) anyerror!void {
         for (self.editors.items) |editor| editor.updateCodeActionProviderContext();
-        if (self.json.client == null or self.editors.items.len == 0) return;
-        self.editors.items[0].detachJsonLanguage();
-        self.editors.items[0].attachJsonLanguage() catch |err| self.editors.items[0].setMessage("JSON attach failed: {s}", .{@errorName(err)});
-        for (self.editors.items) |editor| editor.updateJsonProviders();
     }
 
-    fn contentChanged(event: InternalModelContentChangeEvent, self: *EditorDocument) anyerror!void {
+    fn contentChanged(_: InternalModelContentChangeEvent, self: *EditorDocument) anyerror!void {
         self.publishDirtyState();
         for (self.content_listeners.items) |listener| listener.callback(listener.context);
-        if (self.json.uri == null or self.editors.items.len == 0) return;
-        self.editors.items[0].changeJsonDocument(&event.contentChangedEvent) catch |err| self.editors.items[0].setMessage("JSON sync failed: {s}", .{@errorName(err)});
     }
 
     /// Resolve a virtual text resource independently of any mounted editor.
@@ -990,7 +914,6 @@ pub const Editor = struct {
     /// One marker-decoration registration per editor view; repeated language
     /// feature attachment must not inflate the shared-model refcount.
     marker_model_registered: bool = false,
-    json_completion_registration: ?IDisposable = null,
 
     /// Terminal host options. `reserve_scrollbar` makes the first wrapping
     /// pass use the final text width, avoiding a second full-file wrap when
@@ -1327,7 +1250,6 @@ pub const Editor = struct {
         }
         self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
         self.attachLanguageServices(self.language_features, self.marker_service, self.marker_decorations);
-        self.attachJsonLanguage() catch {};
         // Establish the initial selection for the new view-model.
         self.emitCursorStateChangedForce(.NotSet);
     }
@@ -1486,364 +1408,6 @@ pub const Editor = struct {
         return true;
     }
 
-    /// Attaches a shared JSON language server to this editor and opens its
-    /// document. Only JSON/JSONC editors are attached.
-    pub fn setJsonLanguageClient(self: *Editor, client: ?*json_language.Client) void {
-        if (self.document.json.client == client) return;
-        self.detachJsonLanguage();
-        self.document.json.client = client;
-        self.attachJsonLanguage() catch |err| self.setMessage("JSON attach failed: {s}", .{@errorName(err)});
-        for (self.document.editors.items) |editor| editor.updateJsonProviders();
-    }
-
-    fn updateJsonProviders(self: *Editor) void {
-        if (self.json_completion_registration) |registration| registration.dispose();
-        self.json_completion_registration = null;
-        self.registerJsonCompletion();
-        self.registerJsonDocumentSymbols();
-    }
-
-    fn detachJsonLanguage(self: *Editor) void {
-        const uri = self.document.json.uri orelse return;
-        self.document.json.client.?.didClose(uri) catch |err| std.log.warn("JSON close failed: {s}", .{@errorName(err)});
-        if (self.document.diagnostic_request) |id| self.document.json.client.?.cancel(id);
-        self.document.diagnostic_request = null;
-        self.publishJsonDiagnostics(&.{});
-        self.document.json.uri = null;
-        if (self.document.json_document_symbol_registration) |registration| registration.dispose();
-        self.document.json_document_symbol_registration = null;
-        self.allocator.free(uri);
-        self.document.json_error_count = 0;
-        self.document.json_warning_count = 0;
-        for (self.document.editors.items) |editor| {
-            if (std.mem.startsWith(u8, editor.message(), "JSON ")) editor.clearMessage();
-        }
-    }
-
-    fn attachJsonLanguage(self: *Editor) !void {
-        const client = self.document.json.client orelse return;
-        const language_id = self.languageId();
-        if (!isJsonLanguageId(language_id)) return;
-        if (self.document.json.uri != null) return;
-        const uri = try std_uri.resourceKey(self.allocator, self.model.uri());
-        errdefer self.allocator.free(uri);
-        var text = try self.model.getValue(.TextDefined, false);
-        errdefer text.deinit();
-        const owned_buf = try json_language.OwnedTextBuffer.fromString(client.allocator, &text);
-        text.deinit();
-        try client.openDocumentOwned(uri, language_id, self.model.getVersionId(), owned_buf);
-        self.document.json.uri = uri;
-        self.document.json_version = self.model.getVersionId();
-        self.pullJsonDiagnostics() catch |err| self.setMessage("JSON diagnostics failed: {s}", .{@errorName(err)});
-    }
-
-    fn changeJsonDocument(self: *Editor, event: *const @import("../../../common/textModelEvents.zig").ModelContentChangedEvent) !void {
-        const doc = self.document;
-        if (event.isEolChange or event.isFlush or @as(i64, doc.json_version) + 1 != event.versionId) return self.syncJsonDocument();
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        var edits = try arena.allocator().alloc(JsonContentChange, event.changes.items.len);
-        for (event.changes.items, 0..) |change, i| {
-            const r = change.range;
-            edits[i] = .{
-                .range = json_language.Range.createCoords(
-                    @intCast(r.startLineNumber - 1),
-                    @intCast(r.startColumn - 1),
-                    @intCast(r.endLineNumber - 1),
-                    @intCast(r.endColumn - 1),
-                ),
-                .range_offset = change.rangeOffset,
-                .range_length = change.rangeLength,
-                .text = change.text.items,
-            };
-        }
-        try doc.json.client.?.didChangeContent(doc.json.uri.?, self.model.getVersionId(), edits);
-        doc.json_version = self.model.getVersionId();
-        try self.pullJsonDiagnostics();
-    }
-
-    fn syncJsonDocument(self: *Editor) !void {
-        const client = self.document.json.client orelse return;
-        const uri = self.document.json.uri orelse return;
-        var text = try self.model.getValue(.TextDefined, false);
-        errdefer text.deinit();
-        const version = self.model.getVersionId();
-        const owned_buf = try json_language.OwnedTextBuffer.fromString(client.allocator, &text);
-        text.deinit();
-        try client.replaceDocumentOwned(uri, version, owned_buf);
-        self.document.json_version = version;
-        self.pullJsonDiagnostics() catch |err| self.setMessage("JSON diagnostics failed: {s}", .{@errorName(err)});
-    }
-
-    pub fn refreshJsonDiagnostics(self: *Editor) void {
-        if (self.document.json.client == null or self.document.json.uri == null) return;
-        self.pullJsonDiagnostics() catch {};
-    }
-
-    fn pullJsonDiagnostics(self: *Editor) !void {
-        const client = self.document.json.client orelse return;
-        const uri = self.document.json.uri orelse return;
-        if (self.document.diagnostic_request) |id| client.cancel(id);
-        self.document.diagnostic_request = null;
-        self.document.diagnostic_request = try client.requestDiagnostics(uri, .{
-            .context = self.document,
-            .complete = diagnosticsReady,
-        });
-    }
-
-    fn diagnosticsReady(context: *anyopaque, diagnostics_opt: ?[]const json_language.Diagnostic) void {
-        const doc: *EditorDocument = @ptrCast(@alignCast(context));
-        doc.diagnostic_request = null;
-        const diagnostics = diagnostics_opt orelse return;
-        if (doc.editors.items.len == 0 or doc.json_version != doc.model.getVersionId()) return;
-        const self = doc.editors.items[0];
-        self.document.json_error_count = 0;
-        self.document.json_warning_count = 0;
-        var first_message: ?[]const u8 = null;
-        for (diagnostics) |diagnostic| {
-            if (diagnostic.severity == .Error) {
-                self.document.json_error_count += 1;
-                if (first_message == null) first_message = diagnostic.message;
-            } else if (diagnostic.severity == .Warning) {
-                self.document.json_warning_count += 1;
-                if (first_message == null) first_message = diagnostic.message;
-            }
-        }
-        self.publishJsonDiagnostics(diagnostics);
-        for (self.document.editors.items) |editor| {
-            if (first_message) |message_text| {
-                editor.setMessage("JSON {d} error(s), {d} warning(s): {s}", .{
-                    self.document.json_error_count, self.document.json_warning_count, message_text,
-                });
-            } else if (std.mem.startsWith(u8, editor.message(), "JSON ")) {
-                editor.clearMessage();
-            }
-        }
-    }
-
-    /// Publishes the JSON service's native UTF-8 diagnostics to the shared marker
-    /// service so the Problems panel and the status count see them.
-    fn publishJsonDiagnostics(self: *Editor, diagnostics: []const json_language.Diagnostic) void {
-        const service = self.marker_service orelse return;
-        const uri_text = self.document.json.uri orelse return;
-        const uri = std.Uri.parse(uri_text) catch return;
-        var resource = markers.Resource.fromUri(self.allocator, uri) catch return;
-        defer resource.deinit(self.allocator);
-
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        var data = std.array_list.Managed(markers.MarkerData).init(arena.allocator());
-        for (diagnostics) |diagnostic| {
-            const severity = switch (diagnostic.severity) {
-                .Error => markers.MarkerSeverity.Error,
-                .Warning => markers.MarkerSeverity.Warning,
-                .Information => markers.MarkerSeverity.Info,
-                .Hint => markers.MarkerSeverity.Hint,
-            };
-            data.append(.{
-                .severity = severity,
-                .message = diagnostic.message,
-                .source = "json",
-                .start_line_number = @intCast(diagnostic.range.start.line + 1),
-                .start_column = @intCast(diagnostic.range.start.character + 1),
-                .end_line_number = @intCast(diagnostic.range.end.line + 1),
-                .end_column = @intCast(diagnostic.range.end.character + 1),
-                .model_version_id = self.model.getVersionId(),
-                .origin = "json",
-            }) catch continue;
-        }
-        service.changeOne("json", resource, data.items, null) catch {};
-    }
-
-    pub fn formatJson(self: *Editor) !void {
-        return self.formatJsonWithToken(.None);
-    }
-
-    fn formatJsonWithToken(self: *Editor, token: CancellationToken) !void {
-        if (self.read_only) return error.ReadOnly;
-        const client = self.document.json.client orelse {
-            self.setMessage("No JSON language server", .{});
-            return;
-        };
-        if (self.document.json.uri == null) {
-            self.setMessage("Not a JSON document", .{});
-            return;
-        }
-        if (self.model.getVersionId() != self.document.json_version) self.syncJsonDocument() catch {};
-        const version = self.model.getVersionId();
-        const edits = try client.formattingWithToken(
-            self.document.json.uri.?,
-            @intCast(self.cursor_config.tabSize),
-            self.cursor_config.insertSpaces,
-            token,
-        );
-        defer {
-            for (edits) |*e| e.deinit(client.allocator);
-            client.allocator.free(edits);
-        }
-        try token.throwIfCancellationRequested();
-        if (self.model.getVersionId() != version) return error.CancellationError;
-        if (edits.len == 0) {
-            self.setMessage("JSON already formatted", .{});
-            return;
-        }
-        const text_edits = try self.allocator.alloc(TextEdit, edits.len);
-        defer self.allocator.free(text_edits);
-        for (edits, 0..) |edit, index| {
-            text_edits[index] = .{
-                .range = jsonRangeToEditorRange(edit.range),
-                .text = edit.new_text,
-            };
-        }
-        try self.applyFormatEdits(text_edits);
-        self.setMessage("Formatted JSON", .{});
-    }
-
-    pub fn jsonProvideCompletion(
-        context: *anyopaque,
-        allocator: Allocator,
-        model: *TextModel,
-        position: Position,
-        trigger: completion.CompletionContext,
-        token: CancellationToken,
-    ) anyerror!completion.CompletionList {
-        _ = model;
-        _ = trigger;
-        _ = token;
-        const self: *Editor = @ptrCast(@alignCast(context));
-        return self.jsonCompletion(allocator, position);
-    }
-
-    pub fn jsonCompletion(
-        self: *Editor,
-        allocator: Allocator,
-        position: Position,
-    ) !completion.CompletionList {
-        const client = self.document.json.client orelse return .{};
-        const uri = self.document.json.uri orelse return .{};
-        if (self.model.getVersionId() != self.document.json_version) {
-            self.syncJsonDocument() catch {};
-        }
-        var list = try client.completion(
-            uri,
-            if (position.lineNumber > 0) @intCast(position.lineNumber - 1) else 0,
-            if (position.column > 0) @intCast(position.column - 1) else 0,
-        );
-        defer list.deinit(client.allocator);
-        return convertJsonCompletion(allocator, &list);
-    }
-
-    fn mapJsonCompletionKind(kind: ?json_language.CompletionItemKind) completion.CompletionItemKind {
-        const k = kind orelse return .Text;
-        return switch (k) {
-            .Method => .Method,
-            .Function => .Function,
-            .Constructor => .Constructor,
-            .Field => .Field,
-            .Variable => .Variable,
-            .Class => .Class,
-            .Interface => .Interface,
-            .Module => .Module,
-            .Property => .Property,
-            .Unit => .Unit,
-            .Value => .Value,
-            .Enum => .Enum,
-            .Keyword => .Keyword,
-            .Snippet => .Snippet,
-            .Color => .Color,
-            .File => .File,
-            .Reference => .Reference,
-            .Folder => .Folder,
-            .EnumMember => .EnumMember,
-            .Constant => .Constant,
-            .Struct => .Struct,
-            .Event => .Event,
-            .Operator => .Operator,
-            .TypeParameter => .TypeParameter,
-            .Text => .Text,
-        };
-    }
-
-    fn convertJsonCompletion(allocator: Allocator, list: *const json_language.CompletionList) !completion.CompletionList {
-        if (list.items.len == 0) return .{ .is_incomplete = list.is_incomplete };
-        const result = try allocator.alloc(completion.CompletionItem, list.items.len);
-        for (list.items, 0..) |item, index| {
-            const label = try allocator.dupe(u8, item.label);
-            const edit_text = if (item.text_edit) |te| te.new_text else (item.insert_text orelse item.label);
-            const insert_text = try allocator.dupe(u8, edit_text);
-            const range = if (item.text_edit) |te| jsonRangeToEditorRange(te.range) else null;
-            const detail = if (item.detail) |d| try allocator.dupe(u8, d) else null;
-            const documentation = if (item.documentation) |doc| try allocator.dupe(u8, doc.value) else null;
-            const sort_text = if (item.sort_text) |s| try allocator.dupe(u8, s) else null;
-            const filter_text = if (item.filter_text) |f| try allocator.dupe(u8, f) else null;
-            const label_detail = if (item.label_details) |ld| if (ld.detail) |d| try allocator.dupe(u8, d) else null else null;
-            const label_desc = if (item.label_details) |ld| if (ld.description) |d| try allocator.dupe(u8, d) else null else null;
-            const rules: u32 = if (item.insert_text_format == .Snippet) @backingInt(completion.CompletionItemInsertTextRule.InsertAsSnippet) else 0;
-            result[index] = .{
-                .label = label,
-                .label_detail = label_detail,
-                .label_description = label_desc,
-                .insert_text = insert_text,
-                .insert_text_rules = rules,
-                .range = range,
-                .kind = mapJsonCompletionKind(item.kind),
-                .detail = detail,
-                .documentation = documentation,
-                .sort_text = sort_text,
-                .filter_text = filter_text,
-            };
-        }
-        return .{ .items = result, .is_incomplete = list.is_incomplete };
-    }
-
-    const JsonCompletionRequest = struct {
-        allocator: Allocator,
-        client: *json_language.Client,
-        id: u32 = undefined,
-        callback: ?completion.CompletionRequest.Callback = null,
-        callback_context: *anyopaque = undefined,
-        result: ?anyerror!completion.CompletionList = null,
-
-        fn ready(context: *anyopaque, list_opt: ?*const json_language.CompletionList) void {
-            const self: *JsonCompletionRequest = @ptrCast(@alignCast(context));
-            self.result = if (list_opt) |list|
-                convertJsonCompletion(self.allocator, list)
-            else
-                completion.CompletionList{};
-            if (self.callback) |callback| callback(self.callback_context, self, self.result.?);
-        }
-
-        fn subscribe(context: *anyopaque, callback_context: *anyopaque, callback: completion.CompletionRequest.Callback) void {
-            const self: *JsonCompletionRequest = @ptrCast(@alignCast(context));
-            self.callback = callback;
-            self.callback_context = callback_context;
-            if (self.result) |result| callback(callback_context, self, result);
-        }
-
-        fn cancel(context: *anyopaque) void {
-            const self: *JsonCompletionRequest = @ptrCast(@alignCast(context));
-            self.client.cancel(self.id);
-        }
-    };
-
-    pub fn jsonProvideCompletionDeferred(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, _: completion.CompletionContext, token: CancellationToken) anyerror!?completion.CompletionRequest {
-        const self: *Editor = @ptrCast(@alignCast(context));
-        if (self.model != model) return null;
-        const client = self.document.json.client orelse return null;
-        const uri = self.document.json.uri orelse return null;
-        try token.throwIfCancellationRequested();
-        if (model.getVersionId() != self.document.json_version) try self.syncJsonDocument();
-        const request = try allocator.create(JsonCompletionRequest);
-        request.* = .{ .allocator = allocator, .client = client };
-        request.id = try client.requestCompletion(
-            uri,
-            @intCast(position.lineNumber - 1),
-            @intCast(position.column -| 1),
-            .{ .context = request, .complete = JsonCompletionRequest.ready },
-        );
-        return .{ .context = request, .on_complete = JsonCompletionRequest.subscribe, .cancel = JsonCompletionRequest.cancel };
-    }
-
     /// Attaches the workbench's shared language services. Idempotent so both
     /// pre-existing and newly opened tabs can be wired.
     pub fn attachCodeEditorService(self: *Editor, service: @import("../../services/codeEditorService.zig").ICodeEditorService, session: ?*@import("../../../contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterSession) !void {
@@ -1864,7 +1428,6 @@ pub const Editor = struct {
         marker_service: ?*MarkerService,
         marker_decorations: ?*MarkerDecorationsService,
     ) void {
-        const had_marker_service = self.marker_service != null;
         if (self.language_features != features) self.detachCodeActionRegistry();
         self.language_features = features;
         const FormatOnType = @import("../../../contrib/format/browser/formatActions.zig").FormatOnType;
@@ -1888,125 +1451,6 @@ pub const Editor = struct {
                 self.marker_model_registered = true;
             }
         }
-        // Tabs created before `enableLanguageFeatures` have already pulled
-        // their JSON diagnostics; republish them now that the marker service
-        // exists.
-        if (!had_marker_service and marker_service != null and self.document.json.uri != null) {
-            self.pullJsonDiagnostics() catch {};
-        }
-        self.registerJsonCompletion();
-        self.registerJsonDocumentSymbols();
-    }
-
-    fn registerJsonCompletion(self: *Editor) void {
-        if (self.json_completion_registration != null) return;
-        const features = self.language_features orelse return;
-        if (self.document.json.client == null) return;
-        self.json_completion_registration = features.completion_provider.register(.{ .list = &.{
-            .{ .filter = .{ .language = "json" } },
-            .{ .filter = .{ .language = "jsonc" } },
-            .{ .filter = .{ .language = "snippets" } },
-        } }, .{
-            .context = self,
-            .provide_completion_items = jsonProvideCompletion,
-            .provide_completion_items_deferred = if (self.document.json.client.?.hasWindow()) jsonProvideCompletionDeferred else null,
-            .trigger_characters = &.{ "\"", ":" },
-        }) catch null;
-    }
-
-    fn registerJsonDocumentSymbols(self: *Editor) void {
-        if (self.document.json_document_symbol_registration != null) return;
-        const features = self.language_features orelse return;
-        if (self.document.json.client == null or self.document.json.uri == null) return;
-        const language_id = self.languageId();
-        if (!isJsonLanguageId(language_id)) return;
-        self.document.json_document_symbol_registration = features.document_symbol_provider.register(.{ .list = &.{
-            .{ .filter = .{ .language = "json" } },
-            .{ .filter = .{ .language = "jsonc" } },
-            .{ .filter = .{ .language = "snippets" } },
-        } }, .{
-            .context = self.document,
-            .display_name = "JSON",
-            .provide_document_symbols = jsonProvideDocumentSymbols,
-            .request_document_symbols = requestJsonSymbols,
-        }) catch null;
-    }
-
-    const JsonSymbolRequest = struct {
-        allocator: Allocator,
-        document: *EditorDocument,
-        client: *json_language.Client,
-        version: u32,
-        id: u32,
-        callback: languages.DocumentSymbolCallback,
-
-        fn cancel(context: *anyopaque) void {
-            const self: *JsonSymbolRequest = @ptrCast(@alignCast(context));
-            self.client.cancel(self.id);
-            self.document.release();
-        }
-
-        fn ready(context: *anyopaque, symbols_opt: ?[]const json_language.DocumentSymbol) void {
-            const self: *JsonSymbolRequest = @ptrCast(@alignCast(context));
-            const doc = self.document;
-            defer doc.release();
-            const symbols = if (symbols_opt != null and doc.json.client == self.client and doc.model.getVersionId() == self.version)
-                symbols_opt.?
-            else
-                &.{};
-            const converted = convertJsonSymbols(self.allocator, symbols) catch &.{};
-            self.callback.complete(self.callback.context, converted);
-        }
-    };
-
-    fn requestJsonSymbols(context: *anyopaque, arena: Allocator, model: *TextModel, callback: languages.DocumentSymbolCallback) !?IDisposable {
-        const doc: *EditorDocument = @ptrCast(@alignCast(context));
-        if (doc.model != model or doc.editors.items.len == 0) return null;
-        const editor = doc.editors.items[0];
-        const client = doc.json.client orelse return null;
-        const uri = doc.json.uri orelse return null;
-        if (doc.json_version != model.getVersionId()) try editor.syncJsonDocument();
-        const request = try arena.create(JsonSymbolRequest);
-        request.* = .{ .allocator = arena, .document = doc, .client = client, .id = undefined, .version = model.getVersionId(), .callback = callback };
-        request.id = try client.requestDocumentSymbols(uri, .{ .context = request, .complete = JsonSymbolRequest.ready });
-        doc.retain();
-        return .{ .context = request, .disposeFn = JsonSymbolRequest.cancel };
-    }
-
-    pub fn jsonProvideDocumentSymbols(
-        context: *anyopaque,
-        allocator: Allocator,
-        model: *TextModel,
-        token: CancellationToken,
-    ) anyerror![]languages.DocumentSymbol {
-        _ = token;
-        const doc: *EditorDocument = @ptrCast(@alignCast(context));
-        if (doc.model != model or doc.editors.items.len == 0) return &.{};
-        const self = doc.editors.items[0];
-        const client = self.document.json.client orelse return &.{};
-        const uri = self.document.json.uri orelse return &.{};
-        if (self.model.getVersionId() != self.document.json_version) self.syncJsonDocument() catch {};
-
-        const symbols = client.documentSymbols(uri) catch return &.{};
-        defer {
-            for (symbols) |*s| s.deinit(client.allocator);
-            client.allocator.free(symbols);
-        }
-        return convertJsonSymbols(allocator, symbols);
-    }
-
-    fn convertJsonSymbols(allocator: Allocator, symbols: []const json_language.DocumentSymbol) ![]languages.DocumentSymbol {
-        const result = try allocator.alloc(languages.DocumentSymbol, symbols.len);
-        var converted: usize = 0;
-        errdefer {
-            for (result[0..converted]) |symbol| freeJsonDocumentSymbolContents(allocator, symbol);
-            allocator.free(result);
-        }
-        for (symbols, 0..) |symbol, index| {
-            result[index] = try convertJsonDocumentSymbol(allocator, symbol);
-            converted += 1;
-        }
-        return result;
     }
 
     const FormatKind = enum { document, selection };
@@ -2100,8 +1544,7 @@ pub const Editor = struct {
         const features = self.language_features orelse return false;
         const defer_document = kind == .document and try asyncFormatter(&features.document_formatting_edit_provider, self.allocator, self.model);
         const defer_range = try asyncFormatter(&features.document_range_formatting_edit_provider, self.allocator, self.model);
-        const defer_json = kind == .document and self.document.json.uri != null and self.document.json.client.?.hasWindow();
-        if (!defer_document and !defer_range and !defer_json) return false;
+        if (!defer_document and !defer_range) return false;
         const request = try self.allocator.create(FormatRequest);
         errdefer self.allocator.destroy(request);
         var source = try CancellationTokenSource.init(self.allocator);
@@ -2215,7 +1658,7 @@ pub const Editor = struct {
             }
         }
         try token.throwIfCancellationRequested();
-        return self.formatJsonWithToken(token);
+        self.setMessage("No formatter for {s} files", .{self.languageId()});
     }
 
     /// Port of `FormatSelectionAction`: run the range formatter for each
@@ -2336,34 +1779,15 @@ pub const Editor = struct {
         if (!self.hasModel()) return;
         self.folding_task.schedule(null);
         self.in_place_replace_task.schedule(null);
-        if (self.document.editors.items.len == 1) {
-            // Resolver-owned file lifecycles keep explicit saves alive across
-            // tab closure; editor-only documents have no pending file job.
-            self.detachJsonLanguage();
-        }
         // Unregister the shared-model listeners first: the model may outlive
         // this view while a split copy stays open.
         self.model.removeDidChangeContentListener(self.content_listener_id);
         self.model.removeDidChangeDecorationsListener(self.decorations_listener_id);
         self.model.removeDidChangeInjectedTextListener(self.injected_text_listener_id);
-        if (self.json_completion_registration) |registration| registration.dispose();
-        self.json_completion_registration = null;
         if (self.marker_decorations) |service| {
             if (self.marker_model_registered) {
                 service.unregisterModel(self.model);
                 self.marker_model_registered = false;
-            }
-        }
-        if (self.marker_service) |service| {
-            // Only the last view of a document clears its diagnostics; a split
-            // copy must keep showing the same markers.
-            if (self.document.editors.items.len <= 1) {
-                const resource = markers.Resource.fromUri(self.allocator, self.model.uri()) catch null;
-                if (resource) |value| {
-                    var owned = value;
-                    defer owned.deinit(self.allocator);
-                    service.changeOne("json", owned, &.{}, null) catch {};
-                }
             }
         }
         self.stopTrackingCursorSelections();
@@ -7400,63 +6824,6 @@ test "editor applies configured files.associations" {
     try std.testing.expectEqualStrings("plaintext", editor.languageId());
 }
 
-test "Editor: JSON language features populate diagnostics and completion" {
-    const allocator = std.testing.allocator;
-    const client = try json_language.Client.start(allocator, std.testing.io);
-    defer client.deinit();
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "broken.json", .data = "{\n  \"a\": 1\n" });
-    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const length = try tmp.dir.realPathFile(std.testing.io, "broken.json", &buffer);
-
-    var marker_service = MarkerService.init(allocator);
-    defer marker_service.deinit();
-    const data = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, buffer[0..length], allocator, .unlimited);
-    defer allocator.free(data);
-    const loaded: LoadedText = .{ .text = data, .encoding_name = "utf8", .absolute_path = buffer[0..length] };
-    const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, std.testing.io, &loaded, buffer[0..length], 40, 8, &test_language_catalog, .{});
-    editor.setJsonLanguageClient(client);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    editor.attachLanguageServices(null, &marker_service, null);
-    try std.testing.expectEqualStrings("json", editor.languageId());
-    try std.testing.expect(client.dispatchResponses(true));
-    try std.testing.expect(editor.document.json_error_count > 0);
-    try std.testing.expect(std.mem.startsWith(u8, editor.message(), "JSON "));
-    try std.testing.expect(marker_service.getStatistics().errors > 0);
-}
-
-test "Editor: formats JSON through the language server" {
-    const allocator = std.testing.allocator;
-    const client = try json_language.Client.start(allocator, std.testing.io);
-    defer client.deinit();
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "format.json", .data = "{\"a\":1}" });
-    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const length = try tmp.dir.realPathFile(std.testing.io, "format.json", &buffer);
-
-    const data = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, buffer[0..length], allocator, .unlimited);
-    defer allocator.free(data);
-    const loaded: LoadedText = .{ .text = data, .encoding_name = "utf8", .absolute_path = buffer[0..length] };
-    const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, std.testing.io, &loaded, buffer[0..length], 40, 8, &test_language_catalog, .{});
-    editor.setJsonLanguageClient(client);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try editor.formatJson();
-    var value = try editor.model.getValue(.TextDefined, false);
-    defer value.deinit();
-    try std.testing.expect(std.mem.indexOf(u8, value.items, "\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, value.items, ": 1") != null);
-}
-
 test "Editor: Alt+F dispatches formatDocument" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -7482,7 +6849,7 @@ test "Editor: Alt+F dispatches formatDocument" {
     editor.attachKeybindingDispatch(.{ .context = &dispatch_context, .dispatch = Dispatch.dispatch, .lookup = Dispatch.lookup });
     const event = input.KeyEvent{ .key = .{ .char = 'F' }, .mods = .{ .alt = true } };
     try std.testing.expect(try editor.dispatchShortcut(event));
-    try std.testing.expectEqualStrings("No JSON language server", editor.message());
+    try std.testing.expectEqualStrings("No formatter for json files", editor.message());
 }
 
 test "Editor: incremental edits do not rebuild the whole wrapping model" {
@@ -7950,84 +7317,6 @@ test "Editor: logical-line selection carries the desired column" {
     const selection = editor.modelSelection();
     try std.testing.expectEqual(Position.init(1, 6), selection.getStartPosition());
     try std.testing.expectEqual(Position.init(2, 3), selection.getEndPosition());
-}
-
-test "JSON synchronizes once per shared document and follows its language" {
-    const allocator = std.testing.allocator;
-    const client = try json_language.Client.start(allocator, std.testing.io);
-    defer client.deinit();
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, std.testing.io, "{}", "events.zig", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    editor.setJsonLanguageClient(client);
-    try std.testing.expect(editor.document.json.uri == null);
-    try editor.insertText(" ");
-    try std.testing.expectEqual(@as(u32, 0), editor.document.json_version);
-
-    try editor.setLanguage("json");
-    const uri = editor.document.json.uri.?;
-    try std.testing.expectEqual(editor.model.getVersionId(), editor.document.json_version);
-    {
-        const split = try Editor.createViewFromEditor(editor, 40, 8);
-        defer {
-            split.deinit();
-            allocator.destroy(split);
-        }
-        split.setJsonLanguageClient(client);
-        try std.testing.expect(uri.ptr == split.document.json.uri.?.ptr);
-        try split.insertText(" ");
-        try std.testing.expectEqual(split.model.getVersionId(), editor.document.json_version);
-    }
-    try std.testing.expect(editor.document.json.uri.?.ptr == uri.ptr);
-    try editor.setLanguage("jsonc");
-    try std.testing.expect(editor.document.json.uri != null);
-    try editor.setLanguage("snippets");
-    try std.testing.expect(editor.document.json.uri != null);
-    try editor.setLanguage("zig");
-    try std.testing.expect(editor.document.json.uri == null);
-    const last_json_version = editor.document.json_version;
-    try editor.insertText(" ");
-    try std.testing.expectEqual(last_json_version, editor.document.json_version);
-}
-
-test "JSON incremental edits use pre-edit UTF-8 ranges and discard cancelled outline replies" {
-    const a = std.testing.allocator;
-    const client = try json_language.Client.start(a, std.testing.io);
-    defer client.deinit();
-    const editor = try Editor.createFromTextWithLanguageCatalog(a, std.testing.io, "{\"😀key\":1,\"é\":2}", "ranges.json", 80, 12, &test_language_catalog);
-    defer {
-        editor.deinit();
-        a.destroy(editor);
-    }
-    editor.setJsonLanguageClient(client);
-    const Sink = struct {
-        calls: usize = 0,
-        correct: bool = false,
-        fn ready(ctx: *anyopaque, symbols: []const languages.DocumentSymbol) void {
-            const sink: *@This() = @ptrCast(@alignCast(ctx));
-            sink.calls += 1;
-            sink.correct = symbols.len == 2 and std.mem.eql(u8, symbols[0].name, "A") and std.mem.eql(u8, symbols[1].name, "猫");
-        }
-    };
-    var scratch = std.heap.ArenaAllocator.init(a);
-    defer scratch.deinit();
-    var sink = Sink{};
-    const callback = languages.DocumentSymbolCallback{ .context = &sink, .complete = Sink.ready };
-    const stale = (try Editor.requestJsonSymbols(editor.document, scratch.allocator(), editor.model, callback)).?;
-    stale.dispose();
-    const edits = [_]TextEdit{
-        .{ .range = Range.init(1, 3, 1, 10), .text = "A" },
-        .{ .range = Range.init(1, 15, 1, 17), .text = "猫" },
-    };
-    try editor.applyTextEdits(&edits, &.{});
-    const handle = try Editor.requestJsonSymbols(editor.document, scratch.allocator(), editor.model, callback);
-    try std.testing.expect(handle != null);
-    try std.testing.expectEqual(0, sink.calls);
-    while (sink.calls == 0) try std.testing.expect(client.dispatchResponses(true));
-    try std.testing.expect(sink.correct);
-    try std.testing.expectEqual(1, sink.calls);
 }
 
 test "wrapped view lines retain immutable text through edits and undo" {
