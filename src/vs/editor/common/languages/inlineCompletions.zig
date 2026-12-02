@@ -20,6 +20,8 @@ pub const Provider = struct {
     /// Optional provider label from the registration metadata. Borrowed from
     /// the bridge registration for the provider's lifetime.
     display_name: ?[]const u8 = null,
+    /// Provider-specific request delay from the registration metadata.
+    debounce_delay_ms: ?u32 = null,
 };
 
 test "inline completion trigger kinds match the upstream automatic/explicit values" {

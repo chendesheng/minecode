@@ -828,6 +828,9 @@ pub const MainThreadLanguageFeatures = struct {
             var provider = InlineProvider{ .handle = handle, .supports_events = boolArg(args, 2) };
             const display_name = stringArg(args, 7);
             if (display_name.len != 0) provider.display_name = try registration.arena.allocator().dupe(u8, display_name);
+            if (jsonArg(args, 8)) |delay| {
+                if (delay == .integer and delay.integer >= 0) provider.debounce_delay_ms = @intCast(@min(delay.integer, std.math.maxInt(u32)));
+            }
             registration.disposable = try self.features.inline_completions_provider.register(selector, provider);
             return .empty;
         }

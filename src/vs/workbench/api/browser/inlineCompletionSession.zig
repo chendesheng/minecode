@@ -54,6 +54,7 @@ pub const Session = struct {
     handle: u32 = 0,
     supports_events: bool = false,
     provider_name: ?[]const u8 = null,
+    delay_handle: ?u32 = null,
     stale: bool = false,
     list_id: ?i64 = null,
     command: ?std.json.Value = null,
@@ -244,6 +245,7 @@ pub const Session = struct {
         self.is_edit = false;
         self.item_index = null;
         self.jump_position = null;
+        self.delay_handle = null;
         _ = self.arena.reset(.retain_capacity);
     }
 
@@ -276,6 +278,14 @@ pub const Session = struct {
         self.stale = false;
         if (self.remaining.len == 0) return;
         const provider = self.remaining[0];
+        if (provider.debounce_delay_ms) |delay| {
+            if (delay > 0 and self.delay_handle != provider.handle) {
+                self.delay_handle = provider.handle;
+                self.request_task.schedule(now + @as(i64, @intCast(delay)));
+                return;
+            }
+        }
+        self.delay_handle = null;
         self.remaining = self.remaining[1..];
         self.handle = provider.handle;
         self.supports_events = provider.supports_events;

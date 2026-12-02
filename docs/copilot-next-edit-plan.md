@@ -89,7 +89,8 @@ Implemented in the terminal tree:
   `.commit` and `.jump` are registered with upstream IDs, labels and
   categories; they drive the terminal session directly. A visible next edit
   publishes a line-aware status hint (including the provider display name from
-  registration metadata) describing the Tab/Escape actions, and
+  registration metadata) describing the Tab/Escape actions, and the session
+  honors a provider's registration debounce delay, and
   the portable `InlineCompletionViewData` metrics (including long-distance
   fields) are ported with the view enums.
 - Inline completions and next edits: `ghostText.zig` now supports
