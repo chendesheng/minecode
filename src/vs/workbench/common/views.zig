@@ -274,7 +274,12 @@ pub fn sortByOrder(containers: []*const ViewContainer) void {
 pub const TitleAction = struct {
     id: []const u8,
     label: []const u8,
-    glyph: u21,
+    /// Transitional single-cell fallback for actions that still register a
+    /// literal glyph instead of a `ThemeIcon`.
+    glyph: u21 = 0,
+    /// Upstream action icon plus the terminal plain fallback. Renderers prefer
+    /// this over `glyph`.
+    icon: ?terminal_icon.Icon = null,
     enabled: bool = true,
     /// Render the label after the glyph (the Graph reference picker does).
     show_label: bool = false,

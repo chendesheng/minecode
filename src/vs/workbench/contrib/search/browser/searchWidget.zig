@@ -29,8 +29,15 @@ pub const Colors = struct {
     option_active: ui.Color = .{ .r = 62, .g = 72, .b = 94 },
     option_foreground: ui.Color = .{ .r = 245, .g = 245, .b = 245 },
     disabled: ui.Color = .{ .r = 140, .g = 140, .b = 148 },
+    icons: ?icon_presentation.IIconPresenter = null,
 };
 
+fn iconText(colors: Colors, value: icon_presentation.Icon) []const u8 {
+    return if (colors.icons) |icons| icons.resolveIcon(value) else value.fallback;
+}
+
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const search_editor_css = editor_css.search_editor;
 
 pub const Callbacks = struct {
@@ -276,7 +283,11 @@ pub const SearchWidget = struct {
         if (!self.editor_mode) {
             try self.renderReplaceInput(doc, widget, width);
             const toggle = try appendElement(doc, widget, .toggle_replace_button, .{});
-            try self.renderButton(doc, toggle, .toggle_replace, if (self.replace_visible) "⌄" else "›", false, true);
+            const toggle_icon = if (self.replace_visible)
+                codicons.Codicon.chevronDown
+            else
+                codicons.Codicon.chevronRight;
+            try self.renderButton(doc, toggle, .toggle_replace, iconText(self.colors, icon_presentation.codicon(toggle_icon, if (self.replace_visible) "⌄" else "›")), false, true);
         }
 
         const details = try appendElement(doc, root, .query_details, .{
@@ -286,7 +297,7 @@ pub const SearchWidget = struct {
             .top = cells(0),
             .left = cells(width -| (css.widgets_right + css.icon_button_width)),
         });
-        try self.renderButton(doc, more, .more, "…", false, true);
+        try self.renderButton(doc, more, .more, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.ellipsis, "…")), false, true);
         if (self.details_visible) try self.renderQueryDetails(doc, details, width);
 
         doc.setRoot(root);
@@ -301,9 +312,9 @@ pub const SearchWidget = struct {
         const row_width = width -| (css.input_indent + css.widgets_right);
         const row = try appendElement(doc, widget, .search_container, self.inputStyle(.search, 0, row_width));
         const options = [_]struct { control: Control, icon: []const u8, checked: bool }{
-            .{ .control = .match_case, .icon = "Aa", .checked = self.match_case },
-            .{ .control = .whole_word, .icon = "ab", .checked = self.whole_word },
-            .{ .control = .regex, .icon = ".*", .checked = self.regex },
+            .{ .control = .match_case, .icon = iconText(self.colors, icon_presentation.codicon(codicons.Codicon.caseSensitive, "Aa")), .checked = self.match_case },
+            .{ .control = .whole_word, .icon = iconText(self.colors, icon_presentation.codicon(codicons.Codicon.wholeWord, "ab")), .checked = self.whole_word },
+            .{ .control = .regex, .icon = iconText(self.colors, icon_presentation.codicon(codicons.Codicon.regex, ".*")), .checked = self.regex },
         };
         const option_stride: usize = if (row_width >= 16) 3 else 2;
         const option_count: usize = @min(options.len, (row_width -| 2) / option_stride);
@@ -335,7 +346,7 @@ pub const SearchWidget = struct {
 
         const toggle = try appendElement(doc, widget, null, .{ .left = cells(toggle_x), .top = cells(0) });
         try toggle.addClass(search_editor_css.Class.context_lines_toggle);
-        try self.renderButton(doc, toggle, .toggle_context, "\u{eb85}", self.context_enabled, true);
+        try self.renderButton(doc, toggle, .toggle_context, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.listSelection, "C")), self.context_enabled, true);
     }
 
     pub fn contextLines(self: *SearchWidget) usize {
@@ -355,7 +366,7 @@ pub const SearchWidget = struct {
         const box = try appendElement(doc, row, .replace_input, self.inputStyle(.replace, 0, box_width));
         const option_width: usize = if (box_width >= 4) 2 else 0;
         try self.appendInput(doc, box, .replace, box_width - option_width);
-        if (option_width != 0) try self.appendOption(doc, box, box_width - option_width, option_width, .preserve_case, "AB", self.preserve_case);
+        if (option_width != 0) try self.appendOption(doc, box, box_width - option_width, option_width, .preserve_case, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.preserveCase, "AB")), self.preserve_case);
         if (action_width == 0) return;
         const action = try appendElement(doc, row, .replace_action_bar, .{
             .top = cells(0),
@@ -363,7 +374,7 @@ pub const SearchWidget = struct {
             .right = cells(0),
             .width = cells(action_width),
         });
-        try self.renderButton(doc, action, .replace_all, "⇄", false, self.replace_all_enabled);
+        try self.renderButton(doc, action, .replace_all, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.replaceAll, "⇄")), false, self.replace_all_enabled);
     }
 
     fn renderQueryDetails(self: *SearchWidget, doc: *ui.Document, details: *ui.Node, width: usize) !void {
@@ -378,7 +389,7 @@ pub const SearchWidget = struct {
             const row = try appendElement(doc, details, .file_types, self.inputStyle(field, y + 1, row_width));
             const option_width: usize = if (field == .excludes and row_width > css.icon_button_width) css.icon_button_width else 0;
             try self.appendInput(doc, row, field, row_width - option_width);
-            if (option_width != 0) try self.appendOption(doc, row, row_width - option_width, option_width, .use_excludes, "⚙", self.use_excludes);
+            if (option_width != 0) try self.appendOption(doc, row, row_width - option_width, option_width, .use_excludes, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.gear, "⚙")), self.use_excludes);
         }
     }
 

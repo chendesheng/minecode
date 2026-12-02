@@ -576,7 +576,12 @@ pub fn renderTitle(
     for ([_][]const pane.TitleAction{ part.pane.primary_actions.items, part.pane.secondary_actions.items }) |actions| {
         for (actions) |action| {
             hashText(&hasher, action.id);
-            hasher.update(std.mem.asBytes(&action.glyph));
+            if (action.icon) |icon| {
+                hasher.update(if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback);
+                hasher.update(&[_]u8{0});
+            } else {
+                hasher.update(std.mem.asBytes(&action.glyph));
+            }
             hasher.update(&[_]u8{@intFromBool(action.enabled)});
         }
     }
@@ -641,9 +646,13 @@ pub fn renderTitle(
                 .color = if (action.enabled) colors.title_foreground else null,
                 .dim = !action.enabled,
             });
-            var glyph_buf: [4]u8 = undefined;
-            const glyph_len = std.unicode.utf8Encode(action.glyph, &glyph_buf) catch 0;
-            _ = try button.appendText(glyph_buf[0..glyph_len]);
+            if (action.icon) |icon| {
+                _ = try button.appendText(if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback);
+            } else {
+                var glyph_buf: [4]u8 = undefined;
+                const glyph_len = std.unicode.utf8Encode(action.glyph, &glyph_buf) catch 0;
+                _ = try button.appendText(glyph_buf[0..glyph_len]);
+            }
             _ = try root.appendChild(button);
             try part.title_nodes.append(.{ .id = action.id, .node = button });
         }
@@ -686,7 +695,7 @@ pub fn renderCompositeBar(
         hasher.update(&[_]u8{@intFromBool(item.visible)});
         if (part.pane.getPaneComposite(item.id)) |descriptor| {
             if (descriptor.icon) |icon| {
-                hasher.update(if (palette) |colors| colors.icon(icon) else icon.fallback);
+                hasher.update(if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback);
                 hasher.update(&[_]u8{0});
             }
         }
