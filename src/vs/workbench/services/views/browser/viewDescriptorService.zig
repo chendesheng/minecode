@@ -270,21 +270,21 @@ test "viewDescriptorService: default and custom locations" {
     const terminal = try registry.register(.{
         .id = "terminal",
         .title = "Terminal",
-        .glyph = '>',
+        .icon = .{ .theme_icon = .{ .id = "terminal" }, .fallback = ">" },
         .hide_if_empty = true,
         .order = 3,
     }, .panel, .{ .is_default = true });
     const problems = try registry.register(.{
         .id = "workbench.panel.markers",
         .title = "Problems",
-        .glyph = '!',
+        .icon = .{ .theme_icon = .{ .id = "warning" }, .fallback = "!" },
         .hide_if_empty = true,
         .order = 0,
     }, .panel, .{});
     const explorer = try registry.register(.{
         .id = "workbench.view.explorer",
         .title = "Explorer",
-        .glyph = '\u{f07b}',
+        .icon = .{ .theme_icon = .{ .id = "files" }, .fallback = "E", .nerd = "\u{f07b}" },
         .order = 0,
     }, .sidebar, .{ .is_default = true });
 

@@ -7968,8 +7968,8 @@ test "Workbench: activity bar top moves the composite bar into the side bar" {
     try renderFrame(workbench, &out.writer);
     // Row 0 is the composite bar, row 1 the title label, row 2 the content.
     const grid = workbench.frame.present();
-    try std.testing.expectEqual(@as(u32, '\u{f07b}'), grid.cluster[grid.index(1, 0)]);
-    try std.testing.expectEqual(@as(u32, '\u{f002}'), grid.cluster[grid.index(4, 0)]);
+    try std.testing.expectEqual(@as(u32, 'E'), grid.cluster[grid.index(1, 0)]);
+    try std.testing.expectEqual(@as(u32, 'F'), grid.cluster[grid.index(4, 0)]);
     const title_row = try grid.rowText(allocator, 1);
     defer allocator.free(title_row);
     try std.testing.expect(std.mem.indexOf(u8, title_row, "EXPLORER") != null);
@@ -8166,7 +8166,7 @@ test "Workbench: closing the side bar keeps the activity bar" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     const grid = workbench.frame.present();
-    try std.testing.expectEqual(@as(u32, '\u{f07b}'), grid.cluster[grid.index(1, 1)]);
+    try std.testing.expectEqual(@as(u32, 'E'), grid.cluster[grid.index(1, 1)]);
 
     _ = try workbench.commands.execute("workbench.action.closeSidebar");
     try std.testing.expect(!workbench.sidebar_part.isVisible());
@@ -8179,7 +8179,7 @@ test "Workbench: closing the side bar keeps the activity bar" {
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
     const closed_grid = workbench.frame.present();
-    try std.testing.expectEqual(@as(u32, '\u{f07b}'), closed_grid.cluster[closed_grid.index(1, 1)]);
+    try std.testing.expectEqual(@as(u32, 'E'), closed_grid.cluster[closed_grid.index(1, 1)]);
     const rail_click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 1 };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &rail_click));
     try std.testing.expect(workbench.sidebar_part.isVisible());
@@ -9225,7 +9225,9 @@ test "Workbench: outline side panel shows provider symbols" {
     const actions = view.titleActions();
     try std.testing.expectEqual(@as(usize, 2), actions.len);
     try std.testing.expectEqualStrings("outline.collapse", actions[0].id);
-    try std.testing.expectEqual(@as(u21, 0xeac5), actions[0].glyph);
+    try std.testing.expectEqualStrings("collapse-all", actions[0].icon.?.theme_icon.id);
+    try std.testing.expectEqualStrings("⊟", actions[0].icon.?.fallback);
+    try std.testing.expectEqualStrings("…", actions[1].icon.?.fallback);
     try std.testing.expectEqualStrings(OutlinePane.more_actions_id, actions[1].id);
     try workbench.commands.execute(OutlinePane.more_actions_id);
     try std.testing.expect(!workbench.isQuickAccessOpen());
@@ -15814,4 +15816,58 @@ test "golden frame: dirty close dialog over the workspace chrome" {
         .{ .from = &tmp.sub_path, .to = "<tmp>" },
     };
     try golden.expectFrameNormalized(allocator, wb, "chrome-dialog-80x24", &replacements);
+}
+
+test "Workbench: Refactor Preview panel uses the registered icon in both font modes" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try seedFile(allocator, io, &tmp, "icon_panel.txt", "icon");
+    defer allocator.free(path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 16);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+
+    const BulkEditPane = @import("../vs/workbench/contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
+    try std.testing.expect(try workbench.openPanelContainer(BulkEditPane.ID));
+
+    // Install a palette so the panel takes the production presentation path;
+    // the test host does not load a color theme on its own.
+    const theme_data = @import("../vs/workbench/services/themes/common/colorThemeData.zig");
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme = try theme_data.ColorThemeData.createUnloadedTheme(allocator, &registry, "vs-dark", &.{});
+    defer theme.deinit();
+    workbench.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
+    workbench.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme);
+    workbench.theme_palette.?.icons = workbench.icon_presentation.interface();
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+
+    const nerd_title = try findPanelTitleRow(allocator, workbench);
+    defer allocator.free(nerd_title);
+    try std.testing.expect(std.mem.indexOf(u8, nerd_title, "\u{ea61}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, nerd_title, "REFACTOR PREVIEW") != null);
+
+    // The presentation is shared with the palette, so switching the mode is
+    // visible to the next resolve without rebuilding the panel.
+    workbench.icon_presentation.font_mode = .plain;
+    try renderFrame(workbench, &out.writer);
+    const plain_title = try findPanelTitleRow(allocator, workbench);
+    defer allocator.free(plain_title);
+    try std.testing.expect(std.mem.indexOf(u8, plain_title, "≋") != null);
+    try std.testing.expect(std.mem.indexOf(u8, plain_title, "\u{ea61}") == null);
+}
+
+fn findPanelTitleRow(allocator: std.mem.Allocator, workbench: *@import("workbenchWindow.zig").TerminalWorkbench) ![]u8 {
+    for (0..workbench.rows) |row| {
+        const text = try workbench.frame.prev.rowText(allocator, row);
+        if (std.mem.indexOf(u8, text, "REFACTOR PREVIEW") != null) return text;
+        allocator.free(text);
+    }
+    return error.MissingPanelTitle;
 }

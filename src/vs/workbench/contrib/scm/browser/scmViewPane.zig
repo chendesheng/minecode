@@ -25,6 +25,8 @@
 // - Multiline messages, input validation/history, multi-selection, tree
 //   filtering and automatic reveal are unported.
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const Allocator = std.mem.Allocator;
 const menus = @import("../../../../platform/actions/common/actions.zig");
@@ -356,19 +358,19 @@ pub const SCMViewPane = struct {
         self.actions[0] = .{
             .id = COMMIT_ACTION_ID,
             .label = "Commit",
-            .glyph = '✓',
+            .icon = icon_presentation.codicon(codicons.Codicon.check, "✓"),
             .enabled = self.canCommit(),
         };
         self.actions[1] = .{
             .id = REFRESH_ACTION_ID,
             .label = "Refresh",
-            .glyph = '↻',
+            .icon = icon_presentation.codicon(codicons.Codicon.refresh, "↻"),
             .enabled = has_repository,
         };
         self.actions[2] = .{
             .id = CHANGES_MENU_ACTION_ID,
             .label = "More Actions",
-            .glyph = '…',
+            .icon = icon_presentation.codicon(codicons.Codicon.ellipsis, "…"),
             .enabled = has_repository,
         };
         return &self.actions;
@@ -1353,6 +1355,10 @@ pub const SCMViewPane = struct {
         self.hovered_input_action = null;
     }
 
+    fn iconText(self: *const SCMViewPane, value: icon_presentation.Icon) []const u8 {
+        return if (self.theme) |palette| palette.icon(value) else value.fallback;
+    }
+
     pub fn setThemeColors(self: *SCMViewPane, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
     }
@@ -1659,9 +1665,15 @@ pub const SCMViewPane = struct {
             const background = if (enabled) palette.button_background else palette.button_secondary;
             var label_buffer: [96]u8 = undefined;
             const label = if (branch_action) |action| switch (action) {
-                .publish => "⇧ Publish Branch",
-                .sync => |counts| std.fmt.bufPrint(&label_buffer, "↻ Sync Changes {d}↓ {d}↑", .{ counts.behind, counts.ahead }) catch "↻ Sync Changes",
-            } else "✓ Commit";
+                .publish => std.fmt.bufPrint(&label_buffer, "{s} Publish Branch", .{self.iconText(icon_presentation.codicon(codicons.Codicon.cloudUpload, "⇧"))}) catch "Publish Branch",
+                .sync => |counts| std.fmt.bufPrint(&label_buffer, "{s} Sync Changes {d}{s} {d}{s}", .{
+                    self.iconText(icon_presentation.codicon(codicons.Codicon.sync, "↻")),
+                    counts.behind,
+                    self.iconText(icon_presentation.codicon(codicons.Codicon.arrowDown, "↓")),
+                    counts.ahead,
+                    self.iconText(icon_presentation.codicon(codicons.Codicon.arrowUp, "↑")),
+                }) catch "Sync Changes",
+            } else std.fmt.bufPrint(&label_buffer, "{s} Commit", .{self.iconText(icon_presentation.codicon(codicons.Codicon.check, "✓"))}) catch "Commit";
             const split = try doc.createElement(.div);
             try split.addClass(css.Class.button_container);
             split.setStyle(.{
@@ -1695,7 +1707,7 @@ pub const SCMViewPane = struct {
                 divider.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .color = palette.button_separator });
                 _ = try divider.appendText("│");
                 _ = try dropdown.appendChild(divider);
-                _ = try dropdown.appendText("⌄");
+                _ = try dropdown.appendText(self.iconText(icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄")));
                 _ = try split.appendChild(dropdown);
             }
         }
@@ -2054,10 +2066,11 @@ pub const SCMViewPane = struct {
 
         const show_twistie = row.kind == .repository or row.kind == .group or row.kind == .folder;
         if (show_twistie) {
-            var buffer: [4]u8 = undefined;
-            const glyph: u21 = if (row.collapsed) '›' else '⌄';
-            const len = std.unicode.utf8Encode(glyph, &buffer) catch 0;
-            if (len > 0) try template.twistie.setTextContent(buffer[0..len]);
+            const twistie = if (row.collapsed)
+                icon_presentation.codicon(codicons.Codicon.chevronRight, "›")
+            else
+                icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄");
+            try template.twistie.setTextContent(self.iconText(twistie));
             template.twistie.setStyle(scmRowTextStyle(1 + row.depth * 2, 1, palette.dim));
         }
 
@@ -2093,9 +2106,7 @@ pub const SCMViewPane = struct {
                 }
                 if (action) |start| {
                     const hovered = self.hovered_row == index and if (self.hovered_col) |col| col >= start and col < start + css.inline_action_width else false;
-                    var buffer: [4]u8 = undefined;
-                    const len = std.unicode.utf8Encode(open_group_changes_glyph, &buffer) catch 0;
-                    if (len > 0) try template.actions[0].setTextContent(buffer[0..len]);
+                    try template.actions[0].setTextContent(self.iconText(icon_presentation.codicon(codicons.Codicon.gitCompare, "▤")));
                     template.actions[0].setStyle(scmRowTextStyle(start + css.inline_action_width / 2, 1, palette.icon_foreground));
                     if (hovered) template.actions[0].setStyle(.{
                         .position = .absolute,

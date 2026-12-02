@@ -81,6 +81,11 @@ pub const Theme = struct {
     accelerator: style.Color = .{ .r = 150, .g = 150, .b = 150 },
     selection_background: style.Color = .{ .r = 0, .g = 95, .b = 184 },
     selection_foreground: style.Color = .{ .r = 255, .g = 255, .b = 255 },
+    /// Terminal presentation glyphs. The standalone widget keeps its plain
+    /// defaults; the host installs codicon text when Nerd Fonts are selected.
+    check_text: []const u8 = "✓",
+    radio_text: []const u8 = "●",
+    submenu_text: []const u8 = "›",
 };
 
 /// `IPopupOptions` plus terminal sizing/theming.
@@ -105,10 +110,18 @@ const check_width: usize = 1;
 const check_gap: usize = 1;
 const label_offset: usize = left_padding + check_width + check_gap;
 const right_padding: usize = 1;
-const check_glyph: u21 = 0x2713; // ✓
-const radio_glyph: u21 = 0x25CF; // ●
-const submenu_glyph: u21 = 0x203A; // ›
 const ellipsis: u21 = 0x2026;
+
+fn putText(grid: *CellGrid, x: usize, y: usize, text: []const u8, paint: cell.PaintStyle) void {
+    var offset: usize = 0;
+    var column = x;
+    while (offset < text.len) {
+        const decoded = dom.decodeAt(text, offset);
+        grid.putCodepoint(column, y, decoded.cp, 1, paint);
+        column += 1;
+        offset += decoded.len;
+    }
+}
 
 const LayoutRect = struct {
     x: usize = 0,
@@ -484,8 +497,7 @@ pub const ContextMenu = struct {
         };
 
         if (item.checked) {
-            const glyph: u21 = if (item.type == .radio) radio_glyph else check_glyph;
-            grid.putCodepoint(inner_x + left_padding, y, glyph, 1, text_paint);
+            putText(grid, inner_x + left_padding, y, if (item.type == .radio) theme.radio_text else theme.check_text, text_paint);
         }
 
         const submenu = item.submenu.len > 0;
@@ -500,7 +512,7 @@ pub const ContextMenu = struct {
                 .bg = cell.packColor(bg),
                 .attrs = text_paint.attrs | cell.Attr.dim,
             };
-            grid.putCodepoint(arrow_x, y, submenu_glyph, 1, arrow_paint);
+            putText(grid, arrow_x, y, theme.submenu_text, arrow_paint);
         }
         if (accelerator_width > 0) {
             const width = accelerator_width;

@@ -13,6 +13,8 @@
 // terminal.
 const std = @import("std");
 const ui = @import("ui");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const domText = @import("../../../../base/browser/ui/domText.zig");
 const Item = @import("../../../common/notifications.zig").NotificationViewItem;
 const Model = @import("../../../common/notifications.zig").NotificationsModel;
@@ -83,6 +85,10 @@ pub const NotificationsList = struct {
         if (index >= self.hits.items.len or self.hits.items[index].item != item) return null;
         return self.hits.items[index];
     }
+    fn iconText(theme: ?*const ThemeColors, value: icon_presentation.Icon) []const u8 {
+        return if (theme) |colors| colors.icon(value) else value.fallback;
+    }
+
     fn color(theme: ?*const ThemeColors, id: []const u8, fallback: [3]u8) ui.Color {
         return if (theme) |palette| palette.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
     }
@@ -190,7 +196,12 @@ pub const NotificationsList = struct {
         const doc = self.surface.?.document();
         _ = try domText.append(doc, row, 1, 0, width -| 1, if (model.notifications.items.len == 0) "No new notifications" else "Notifications", .{ .color = fg, .bold = true });
         if (width < 12) return;
-        _ = try domText.append(doc, row, width -| 15, 0, 15, "[Clear] [D] [v]", .{ .color = fg, .bold = true });
+        const clear_icon = iconText(theme, icon_presentation.codicon(codicons.Codicon.clearAll, "[Clear]"));
+        const filter_icon = iconText(theme, icon_presentation.codicon(codicons.Codicon.bellSlash, "[D]"));
+        const hide_icon = iconText(theme, icon_presentation.codicon(codicons.Codicon.chevronDown, "[v]"));
+        var header_buf: [160]u8 = undefined;
+        const header = std.fmt.bufPrint(&header_buf, "{s} {s} {s}", .{ clear_icon, filter_icon, hide_icon }) catch "[Clear] [D] [v]";
+        _ = try domText.append(doc, row, width -| 15, 0, 15, header, .{ .color = fg, .bold = true });
         const x = ui.cell.snap(bounds.x);
         const y = ui.cell.snap(bounds.y);
         try self.add(null, .clear_all, rect(x + width -| 15, y, 7, 1));
@@ -218,11 +229,12 @@ pub const NotificationsList = struct {
             .Warning => color(theme, "notificationsWarningIcon.foreground", .{ 204, 167, 0 }),
             else => color(theme, "notificationsInfoIcon.foreground", .{ 55, 148, 223 }),
         };
-        _ = try domText.append(doc, row, 1, 0, 1, switch (item.severity) {
-            .Error => "!",
-            .Warning => "!",
-            else => "i",
-        }, .{ .color = severity_color, .bold = true });
+        const severity_icon = switch (item.severity) {
+            .Error => iconText(theme, icon_presentation.codicon(codicons.Codicon.@"error", "!")),
+            .Warning => iconText(theme, icon_presentation.codicon(codicons.Codicon.warning, "!")),
+            else => iconText(theme, icon_presentation.codicon(codicons.Codicon.info, "i")),
+        };
+        _ = try domText.append(doc, row, 1, 0, 1, severity_icon, .{ .color = severity_color, .bold = true });
 
         const message_x: usize = 3;
         const available = width - 6;
@@ -266,11 +278,15 @@ pub const NotificationsList = struct {
         }
 
         if (item.canCollapse()) {
-            _ = try domText.append(doc, row, width - 3, 0, 1, if (item.expanded) "v" else "^", .{ .color = fg });
+            const toggle = if (item.expanded)
+                iconText(theme, icon_presentation.codicon(codicons.Codicon.chevronDown, "v"))
+            else
+                iconText(theme, icon_presentation.codicon(codicons.Codicon.chevronUp, "^"));
+            _ = try domText.append(doc, row, width - 3, 0, 1, toggle, .{ .color = fg });
             try self.add(item, .toggle, rect(x + width - 3, y, 1, 1));
         }
         if (!item.hasActiveProgress()) {
-            _ = try domText.append(doc, row, width - 1, 0, 1, "x", .{ .color = fg });
+            _ = try domText.append(doc, row, width - 1, 0, 1, iconText(theme, icon_presentation.codicon(codicons.Codicon.close, "x")), .{ .color = fg });
             try self.add(item, .close, rect(x + width - 1, y, 1, 1));
         }
 

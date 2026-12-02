@@ -35,7 +35,7 @@ pub const PaneCompositePartService = struct {
                 .id = container.id,
                 .name = container.title,
                 .order = container.order,
-                .glyph = container.glyph,
+                .icon = container.icon,
             });
             // Only the native panel has hideIfEmpty containers.
             if (part.location == .panel and container.hide_if_empty)

@@ -7,6 +7,8 @@
 // Pages are fetched on scrolling. Search completions and some specialized
 // query types remain unported.
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
@@ -48,7 +50,7 @@ pub const Host = struct {
 pub const refresh_action_id = "workbench.extensions.action.refreshExtension";
 pub const clear_search_action_id = "workbench.extensions.action.clearExtensionsSearchResults";
 
-const refresh_action = views.TitleAction{ .id = refresh_action_id, .label = "Refresh", .glyph = '\u{21BB}' };
+const refresh_action = views.TitleAction{ .id = refresh_action_id, .label = "Refresh", .icon = icon_presentation.codicon(codicons.Codicon.refresh, "↻") };
 const title_actions = [_]views.TitleAction{refresh_action};
 
 const GalleryJob = struct {
@@ -1331,14 +1333,10 @@ pub const ExtensionsListView = struct {
         const content_width = width -| 2;
         template.item.setStyle(extensionItemStyle(background, foreground));
 
-        var glyph_buf: [4]u8 = undefined;
-        const glyph_len = std.unicode.utf8Encode(list_renderer.extension_glyph, &glyph_buf) catch 0;
-        if (glyph_len > 0) template.icon_text.setTextContent(glyph_buf[0..glyph_len]) catch {};
+        template.icon_text.setTextContent(self.iconText(icon_presentation.codicon(codicons.Codicon.extensions, "X"))) catch {};
         template.icon_text.setStyle(extensionIconTextStyle(icon_color));
         if (widgets.PreReleaseBookmarkWidget.shouldShow(display)) {
-            var bookmark_buf: [4]u8 = undefined;
-            const bookmark_len = std.unicode.utf8Encode(widgets.PreReleaseBookmarkWidget.glyph, &bookmark_buf) catch 0;
-            if (bookmark_len > 0) try template.bookmark.setTextContent(bookmark_buf[0..bookmark_len]);
+            try template.bookmark.setTextContent(self.iconText(icon_presentation.codicon(codicons.Codicon.versions, "P")));
             template.bookmark.setStyle(extensionBookmarkStyle(true, palette.pre_release_foreground));
         } else {
             template.bookmark.setStyle(extensionBookmarkStyle(false, palette.pre_release_foreground));
@@ -1352,10 +1350,10 @@ pub const ExtensionsListView = struct {
         var metrics_buffer: [96]u8 = undefined;
         const show_metrics = display.state == .Uninstalled;
         const count = if (show_metrics) widgets.InstallCountWidget.getInstallLabel(display, true, &install_buffer) else null;
-        const rating = if (show_metrics) widgets.RatingsWidget.getRatingLabel(display, true, &rating_buffer) else null;
+        const rating = if (show_metrics) widgets.RatingsWidget.getRatingLabelWith(display, true, &rating_buffer, self.iconPresenter()) else null;
         const metrics = std.fmt.bufPrint(&metrics_buffer, "{s}{s}{s}{s}{s}", .{
-            if (actions.restart_required) "↻ " else "",
-            if (count != null) "↓" else "",
+            if (actions.restart_required) self.iconText(icon_presentation.codicon(codicons.Codicon.refresh, "↻")) else "",
+            if (count != null) self.iconText(icon_presentation.codicon(codicons.Codicon.cloudDownload, "↓")) else "",
             count orelse "",
             if (count != null and rating != null) " " else "",
             rating orelse "",
@@ -1391,7 +1389,7 @@ pub const ExtensionsListView = struct {
         };
         var footer_buffer: [256]u8 = undefined;
         const publisher_text = std.fmt.bufPrint(&footer_buffer, "{s}{s}{s}", .{
-            if (display.publisher_verified) "✓ " else "",
+            if (display.publisher_verified) self.iconText(icon_presentation.codicon(codicons.Codicon.verifiedFilled, "✓")) else "",
             display.publisher,
             status,
         }) catch display.publisher;
@@ -1417,11 +1415,19 @@ pub const ExtensionsListView = struct {
             template.button.setStyle(extensionActionStyle(0, 0, false, palette.selection_foreground, palette.active_selection));
         }
         if (manage_visible and content_width >= manage_width) {
-            try template.manage.setTextContent("⚙");
+            try template.manage.setTextContent(self.iconText(icon_presentation.codicon(codicons.Codicon.gear, "⚙")));
             template.manage.setStyle(extensionActionStyle(content_width -| manage_width, manage_width, true, palette.selection_foreground, palette.active_selection));
         } else {
             template.manage.setStyle(extensionActionStyle(0, 0, false, palette.selection_foreground, palette.active_selection));
         }
+    }
+
+    fn iconPresenter(self: *const ExtensionsListView) ?icon_presentation.IIconPresenter {
+        return if (self.theme()) |palette| palette.icons else null;
+    }
+
+    fn iconText(self: *const ExtensionsListView, value: icon_presentation.Icon) []const u8 {
+        return if (self.theme()) |palette| palette.icon(value) else value.fallback;
     }
 
     fn renderInput(self: *ExtensionsListView, grid: *ui.CellGrid, x: usize, y: usize, width: usize, palette: list_renderer.Colors) !void {
@@ -1471,7 +1477,10 @@ pub const ExtensionsListView = struct {
                 .white_space = .pre,
                 .overflow = .hidden,
             });
-            const text = try doc.createText(" ≡ ");
+            const suggestion_icon = icon_presentation.codicon(codicons.Codicon.listFilter, "≡");
+            var suggestion_buf: [8]u8 = undefined;
+            const suggestion_text = std.fmt.bufPrint(&suggestion_buf, " {s} ", .{self.iconText(suggestion_icon)}) catch " ≡ ";
+            const text = try doc.createText(suggestion_text);
             text.setStyle(.{ .color = palette.input_foreground, .background = palette.input_background });
             _ = try button.appendChild(text);
             _ = try root.appendChild(button);

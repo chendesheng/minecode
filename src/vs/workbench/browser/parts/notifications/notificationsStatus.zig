@@ -3,6 +3,8 @@
 // terminal has no title-bar status region, so top-right keeps the bell at the
 // right edge of its status bar rather than making notifications unreachable.
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const model_mod = @import("../../../common/notifications.zig");
 const service_mod = @import("../../../services/notification/common/notificationService.zig");
 const statusbar_mod = @import("../statusbar/statusbarPart.zig");
@@ -28,6 +30,7 @@ pub const NotificationsStatus = struct {
     show_task: queue_mod.Task,
     hide_task: queue_mod.Task,
     tooltip: [160]u8 = undefined,
+    icons: ?icon_presentation.IIconPresenter = null,
     request_frame: *const fn (*anyopaque) void,
     frame_context: *anyopaque,
 
@@ -73,6 +76,11 @@ pub const NotificationsStatus = struct {
     fn filterChanged(_: void, self: *NotificationsStatus) !void {
         try self.updateNotificationsCenterStatusItem();
     }
+    pub fn setIconPresenter(self: *NotificationsStatus, icons: ?icon_presentation.IIconPresenter) void {
+        self.icons = icons;
+        self.updateNotificationsCenterStatusItem() catch {};
+    }
+
     pub fn update(self: *NotificationsStatus, center_visible: bool, toasts_visible: bool) void {
         if (self.center_visible == center_visible and self.toasts_visible == toasts_visible) return;
         if (self.center_visible != center_visible) self.new_count = 0;
@@ -92,7 +100,18 @@ pub const NotificationsStatus = struct {
         };
         const unread = self.new_count != 0 or in_progress != 0;
         const blocked = self.service.getFilter(null) == .ERROR;
-        const icon = if (blocked) (if (unread) "🔕•" else "🔕") else (if (unread) "🔔•" else "🔔");
+        const icon = blk: {
+            const value: icon_presentation.Icon = if (blocked)
+                (if (unread)
+                    icon_presentation.codicon(codicons.Codicon.bellSlashDot, "🔕•")
+                else
+                    icon_presentation.codicon(codicons.Codicon.bellSlash, "🔕"))
+            else if (unread)
+                icon_presentation.codicon(codicons.Codicon.bellDot, "🔔•")
+            else
+                icon_presentation.codicon(codicons.Codicon.bell, "🔔");
+            break :blk if (self.icons) |icons| icons.resolveIcon(value) else value.fallback;
+        };
         const tooltip = if (blocked) "Do Not Disturb Mode is Enabled" else try self.getTooltip(in_progress);
         const entry: statusbar.StatusbarEntry = .{ .name = "Notifications", .text = icon, .aria_label = if (blocked) "Do Not Disturb" else "Notifications", .command = .{ .id = if (self.center_visible) "notifications.hideList" else "notifications.showList" }, .tooltip = tooltip, .show_beak = self.center_visible };
         const desired: statusbar.StatusbarAlignment = if (self.position == .bottom_left) .left else .right;

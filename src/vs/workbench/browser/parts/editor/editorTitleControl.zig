@@ -4,6 +4,8 @@
 // The retained menu observes registry/context events; the group binds the
 // active diff widget's context rather than deriving it during paint.
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const action_mod = @import("../../../../base/common/actions.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const actions = @import("../../../../platform/actions/common/actions.zig");
@@ -160,19 +162,28 @@ pub const EditorTitleControl = struct {
         return if (menus.MenuItemAction.from(action)) |item| !item.hidden else true;
     }
 
-    pub fn glyph(action: action_mod.IAction) u21 {
+    pub fn glyphIcon(action: action_mod.IAction) icon_presentation.Icon {
         const icon = if (menus.MenuItemAction.from(action)) |item| item.item.icon orelse "" else "";
-        if (std.mem.eql(u8, icon, "diff-editor-previous-change")) return '↑';
-        if (std.mem.eql(u8, icon, "diff-editor-next-change")) return '↓';
-        if (std.mem.eql(u8, icon, "arrow-swap")) return '↔';
-        if (std.mem.eql(u8, icon, "diff-editor-toggle-whitespace")) return '␣';
-        if (std.mem.eql(u8, icon, "map")) return '▤';
-        if (std.mem.eql(u8, icon, "arrow-up")) return '↑';
-        if (std.mem.eql(u8, icon, "arrow-down")) return '↓';
-        if (std.mem.eql(u8, icon, "collapse-all")) return '⊟';
-        if (std.mem.eql(u8, icon, "expand-all")) return '⊞';
-        if (std.mem.eql(u8, icon, "list-flat")) return '≡';
-        return '•';
+        if (std.mem.eql(u8, icon, "diff-editor-previous-change")) return icon_presentation.codicon(codicons.Codicon.arrowUp, "↑");
+        if (std.mem.eql(u8, icon, "diff-editor-next-change")) return icon_presentation.codicon(codicons.Codicon.arrowDown, "↓");
+        if (std.mem.eql(u8, icon, "arrow-swap")) return icon_presentation.codicon(codicons.Codicon.arrowSwap, "↔");
+        if (std.mem.eql(u8, icon, "diff-editor-toggle-whitespace")) return icon_presentation.codicon(codicons.Codicon.whitespace, "␣");
+        if (std.mem.eql(u8, icon, "map")) return icon_presentation.codicon(codicons.Codicon.map, "▤");
+        if (std.mem.eql(u8, icon, "arrow-up")) return icon_presentation.codicon(codicons.Codicon.arrowUp, "↑");
+        if (std.mem.eql(u8, icon, "arrow-down")) return icon_presentation.codicon(codicons.Codicon.arrowDown, "↓");
+        if (std.mem.eql(u8, icon, "collapse-all")) return icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟");
+        if (std.mem.eql(u8, icon, "expand-all")) return icon_presentation.codicon(codicons.Codicon.expandAll, "⊞");
+        if (std.mem.eql(u8, icon, "list-flat")) return icon_presentation.codicon(codicons.Codicon.listFlat, "≡");
+        return icon_presentation.codicon(codicons.Codicon.circleSmallFilled, "•");
+    }
+
+    pub fn glyph(action: action_mod.IAction) u21 {
+        const value = glyphIcon(action);
+        if (value.nerd) |artwork| if (artwork.len == 1) {
+            const decoded = @import("../../../../base/browser/ui/domText.zig").decodeAt(artwork, 0);
+            return decoded.cp;
+        };
+        return @import("../../../../base/browser/ui/domText.zig").decodeAt(value.fallback, 0).cp;
     }
 
     pub fn hitAt(hits: []const ToolbarHit, column: usize) ?ToolbarHit {

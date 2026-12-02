@@ -4,6 +4,8 @@ const base = @import("searchActionsBase.zig");
 const nav = @import("searchActionsNav.zig");
 const replace = @import("searchActionsRemoveReplace.zig");
 const toolbar = @import("searchActionsTopBar.zig");
+const codicons = @import("../../../../base/common/codicons.zig");
+const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 
 pub const search_actions = [_]@import("../../../../platform/actions/common/actions.zig").Action2{
     @import("searchActionsSymbol.zig").show_all_symbols,
@@ -37,7 +39,7 @@ pub fn registerViewContainer(registry: *@import("../../../common/views.zig").Vie
     _ = try registry.register(.{
         .id = "search",
         .title = "Search",
-        .glyph = '\u{f002}',
+        .icon = terminal_icon.codicon(codicons.Codicon.search, "F"),
         .order = 1,
     }, .sidebar, .{});
 }

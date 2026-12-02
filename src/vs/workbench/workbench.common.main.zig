@@ -78,7 +78,7 @@ pub fn attachDiffWidgetContributions(accessor: @import("../platform/instantiatio
     try widget.attachContributions(&diff_editor_contributions, accessor);
 }
 
-pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContainersRegistry) !void {
+pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContainersRegistry, icons: *@import("../platform/theme/common/iconRegistry.zig").IconRegistry) !void {
     try @import("contrib/files/browser/explorerViewlet.zig").registerViewContainer(registry);
     try @import("contrib/search/browser/search.contribution.zig").registerViewContainer(registry);
     try @import("contrib/scm/browser/scm.contribution.zig").registerViewContainer(registry);
@@ -86,7 +86,7 @@ pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContain
     try @import("contrib/output/browser/output.contribution.zig").registerViewContainer(registry);
     try @import("contrib/terminal/browser/terminal.contribution.zig").registerViewContainer(registry);
     try @import("contrib/extensions/browser/extensions.contribution.zig").registerViewContainer(registry);
-    try @import("contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").registerViewContainer(registry);
+    try @import("contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").registerViewContainer(registry, icons);
     try @import("contrib/testing/browser/testing.contribution.zig").registerViewContainer(registry);
 }
 

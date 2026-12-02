@@ -35,7 +35,7 @@ test "StatusbarItem: update, glyphs, command and tooltip" {
         .show_progress = .loading,
         .command = .{ .id = "test.command", .arguments = &.{"arg"} },
     });
-    try std.testing.expectEqualStrings("\u{27F3} ", item.leadingGlyph().?);
+    try std.testing.expectEqualStrings("\u{27F3}", item.leadingGlyph().?);
     try std.testing.expect(item.hasCommand());
     try std.testing.expectEqualStrings("test.command", item.command().?.id);
     try std.testing.expectEqualStrings("arg", item.command().?.arguments[0]);
@@ -60,5 +60,5 @@ test "StatusbarItem: kind colors and progress/beak substitution" {
     const nodes = try item.build(&doc, .{}, .{ .hovered = true, .focused = true });
     try std.testing.expect(nodes.container.style().background != null);
     try std.testing.expect(nodes.label.style().underline == true);
-    try std.testing.expectEqualStrings("\u{21BB} ", item.leadingGlyph().?);
+    try std.testing.expectEqualStrings("\u{21BB}", item.leadingGlyph().?);
 }

@@ -210,8 +210,6 @@ fn renderSingleRow(view: *views.ExtensionsListView, grid: *ui.CellGrid, entry: *
 }
 
 test "Extension list pre-release bookmark does not replace the extension icon" {
-    const list_renderer = @import("../../browser/extensionsList.zig");
-    const widgets = @import("../../browser/extensionsWidgets.zig");
     const allocator = testing.allocator;
     const view = try initTestView(allocator);
     defer view.deinit();
@@ -222,23 +220,23 @@ test "Extension list pre-release bookmark does not replace the extension icon" {
     // An installed stable version with a pre-release available still uses
     // the ordinary icon and has no bookmark.
     try renderSingleRow(view, &grid, &entry, 24, 3);
-    try testing.expectEqual(@as(u32, list_renderer.extension_glyph), grid.cluster[0]);
-    try testing.expect(grid.cluster[grid.cols] != widgets.PreReleaseBookmarkWidget.glyph);
+    try testing.expectEqual(@as(u32, 'X'), grid.cluster[0]);
+    try testing.expect(grid.cluster[grid.cols] != 'P');
 
     // The bookmark is separate for an installed pre-release version.
     grid.clear();
     entry.is_pre_release = true;
     try renderSingleRow(view, &grid, &entry, 24, 3);
-    try testing.expectEqual(@as(u32, list_renderer.extension_glyph), grid.cluster[0]);
-    try testing.expectEqual(@as(u32, widgets.PreReleaseBookmarkWidget.glyph), grid.cluster[grid.cols]);
+    try testing.expectEqual(@as(u32, 'X'), grid.cluster[0]);
+    try testing.expectEqual(@as(u32, 'P'), grid.cluster[grid.cols]);
 
     // Gallery extensions advertise available pre-release versions.
     grid.clear();
     entry.state = .Uninstalled;
     entry.is_pre_release = false;
     try renderSingleRow(view, &grid, &entry, 24, 3);
-    try testing.expectEqual(@as(u32, list_renderer.extension_glyph), grid.cluster[0]);
-    try testing.expectEqual(@as(u32, widgets.PreReleaseBookmarkWidget.glyph), grid.cluster[grid.cols]);
+    try testing.expectEqual(@as(u32, 'X'), grid.cluster[0]);
+    try testing.expectEqual(@as(u32, 'P'), grid.cluster[grid.cols]);
 }
 
 test "Extension list row measures CJK text in terminal cells" {

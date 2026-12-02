@@ -8,6 +8,8 @@ const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const views = @import("../../../common/views.zig");
 const theme_colors_mod = @import("../../themeColors.zig");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 
 const css = @import("./media/paneviewlet_css.zig");
 
@@ -133,7 +135,12 @@ pub const Header = struct {
         for (self.actions) |action| {
             hashText(&hasher, action.id);
             hashText(&hasher, action.label);
-            hasher.update(std.mem.asBytes(&action.glyph));
+            if (action.icon) |icon| {
+                hasher.update(if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback);
+                hasher.update(&[_]u8{0});
+            } else {
+                hasher.update(std.mem.asBytes(&action.glyph));
+            }
             hasher.update(&[_]u8{ @intFromBool(action.enabled), @intFromBool(action.show_label) });
         }
         const signature = hasher.final();
@@ -162,7 +169,11 @@ pub const Header = struct {
 
             const twistie = try doc.createElement(.span);
             try twistie.addClass(css.Class.twisty);
-            _ = try twistie.appendText(if (self.collapsed) "›" else "⌄");
+            const twistie_icon = if (self.collapsed)
+                icon_presentation.codicon(codicons.Codicon.chevronRight, "›")
+            else
+                icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄");
+            _ = try twistie.appendText(if (palette) |icon_colors| icon_colors.icon(twistie_icon) else twistie_icon.fallback);
             _ = try root.appendChild(twistie);
             try self.nodes.append(.{ .id = "", .node = twistie, .toggle = true });
 
@@ -210,11 +221,14 @@ pub const Header = struct {
                 // the ui surface tracks the pointer and paints the declaration.
                 button.setHoverStyle(.{ .background = colors.hover_background });
                 var glyph_buf: [4]u8 = undefined;
-                const glyph_len = std.unicode.utf8Encode(action.glyph, &glyph_buf) catch 0;
-                const text = if (show_labels and action.show_label and action.label.len > 0)
-                    try std.fmt.allocPrint(doc.arena.allocator(), "{s} {s}", .{ glyph_buf[0..glyph_len], action.label })
+                const glyph: []const u8 = if (action.icon) |icon|
+                    (if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback)
                 else
-                    glyph_buf[0..glyph_len];
+                    glyph_buf[0..(std.unicode.utf8Encode(action.glyph, &glyph_buf) catch 0)];
+                const text = if (show_labels and action.show_label and action.label.len > 0)
+                    try std.fmt.allocPrint(doc.arena.allocator(), "{s} {s}", .{ glyph, action.label })
+                else
+                    glyph;
                 _ = try button.appendText(text);
                 _ = try toolbar.appendChild(button);
                 try self.nodes.append(.{ .id = action.id, .node = button });

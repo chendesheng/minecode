@@ -8,6 +8,8 @@
 
 const std = @import("std");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
 const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
@@ -77,6 +79,12 @@ pub const MarkersView = struct {
     list_scroll_view: ui.ScrollView = undefined,
     on_did_change: Emitter(void),
     listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
+    /// Terminal icon resolver supplied by the workbench theme palette.
+    icons: ?icon_presentation.IIconPresenter = null,
+
+    pub fn setIconPresenter(self: *MarkersView, icons: ?icon_presentation.IIconPresenter) void {
+        self.icons = icons;
+    }
 
     pub fn init(allocator: Allocator) MarkersView {
         return .{
@@ -580,7 +588,7 @@ pub const MarkersView = struct {
                     .marker => {
                         const marker = entry.marker.?;
                         const indent = 3;
-                        try appendCellText(doc, row, indent -| 1, 0, 2, severityGlyph(marker.severity), severityColor(marker.severity), false, false, row_bg);
+                        try appendCellText(doc, row, indent -| 1, 0, 2, severityGlyph(marker.severity, self.icons), severityColor(marker.severity), false, false, row_bg);
 
                         var line_buf: [32]u8 = undefined;
                         const position = std.fmt.bufPrint(&line_buf, "{d}:{d}", .{
@@ -613,13 +621,14 @@ pub const MarkersView = struct {
     }
 };
 
-fn severityGlyph(severity: u32) []const u8 {
-    return switch (severity) {
-        markers.MarkerSeverity.Error => "\u{2716}",
-        markers.MarkerSeverity.Warning => "\u{26A0}",
-        markers.MarkerSeverity.Info => "\u{2139}",
-        else => "\u{00B7}",
+fn severityGlyph(severity: u32, icons: ?icon_presentation.IIconPresenter) []const u8 {
+    const value: icon_presentation.Icon = switch (severity) {
+        markers.MarkerSeverity.Error => icon_presentation.codicon(codicons.Codicon.@"error", "✖"),
+        markers.MarkerSeverity.Warning => icon_presentation.codicon(codicons.Codicon.warning, "⚠"),
+        markers.MarkerSeverity.Info => icon_presentation.codicon(codicons.Codicon.info, "ℹ"),
+        else => icon_presentation.codicon(codicons.Codicon.lightbulb, "·"),
     };
+    return if (icons) |presenter| presenter.resolveIcon(value) else value.fallback;
 }
 
 fn severityColor(severity: u32) ui.Color {

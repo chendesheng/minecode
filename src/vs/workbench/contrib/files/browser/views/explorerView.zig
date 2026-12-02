@@ -14,6 +14,8 @@
 //! they keep twisties, Nerd Font icons, compressed labels and indentation.
 
 const std = @import("std");
+const codicons = @import("../../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ui = @import("ui");
@@ -1038,8 +1040,12 @@ pub const Sidebar = struct {
         try template.indent.setTextContent(indent_text.items);
         template.indent.setStyle(.{ .color = if (details.render_indent_guides) guide_color else fg });
 
+        const twistie_icon = if (row_data.collapsed)
+            icon_presentation.codicon(codicons.Codicon.chevronRight, "▸")
+        else
+            icon_presentation.codicon(codicons.Codicon.chevronDown, "▾");
         const glyph: []const u8 = if (item.is_directory)
-            (if (row_data.collapsed) "▸" else "▾")
+            (if (self.theme) |palette| palette.icon(twistie_icon) else twistie_icon.fallback)
         else
             " ";
         try template.twistie.setTextContent(glyph);

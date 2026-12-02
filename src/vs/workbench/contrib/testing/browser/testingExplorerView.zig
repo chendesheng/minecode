@@ -6,6 +6,8 @@
 // target. The cell renderer registered with the tree is unused.
 const std = @import("std");
 const ui = @import("ui");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const types = @import("../common/testTypes.zig");
 const test_id = @import("../common/testId.zig");
 const TestService = @import("../common/testServiceImpl.zig").TestService;
@@ -57,6 +59,15 @@ pub const TestingExplorerView = struct {
     /// Retained body surface for the virtualized tree body.
     dom_body: ?dom_view_surface.BodySurface = null,
     scroll_view: ui.ScrollView = undefined,
+    icons: ?icon_presentation.IIconPresenter = null,
+
+    pub fn setIconPresenter(self: *TestingExplorerView, icons: ?icon_presentation.IIconPresenter) void {
+        self.icons = icons;
+    }
+
+    fn iconText(self: *const TestingExplorerView, value: icon_presentation.Icon) []const u8 {
+        return if (self.icons) |icons| icons.resolveIcon(value) else value.fallback;
+    }
 
     pub fn create(a: Allocator, service: *TestService, window: *Window, host: Host) !*TestingExplorerView {
         const self = try a.create(TestingExplorerView);
@@ -176,28 +187,28 @@ pub const TestingExplorerView = struct {
     fn titleActions(context: *anyopaque) []const views.TitleAction {
         const self: *TestingExplorerView = @ptrCast(@alignCast(context));
         if (self.service.refreshing_count > 0) return &.{
-            .{ .id = "testing.runAll", .label = "Run All Tests", .glyph = '▶' },
-            .{ .id = "testing.cancelTestRefresh", .label = "Cancel Test Refresh", .glyph = '■' },
-            .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .glyph = '■' },
-            .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .glyph = 0xea85 },
-            .{ .id = "testing.collapseAll", .label = "Collapse All", .glyph = 0xeac5 },
+            .{ .id = "testing.runAll", .label = "Run All Tests", .icon = icon_presentation.codicon(codicons.Codicon.runAll, "▶") },
+            .{ .id = "testing.cancelTestRefresh", .label = "Cancel Test Refresh", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
+            .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
+            .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .icon = icon_presentation.codicon(codicons.Codicon.output, "O") },
+            .{ .id = "testing.collapseAll", .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟") },
         };
         for (self.service.profiles.profiles.items) |profile| {
             if (profile.group == .run and !profile.is_default) return &.{
-                .{ .id = "testing.runAll", .label = "Run All Tests", .glyph = '▶' },
-                .{ .id = "testing.runUsing", .label = "Execute Using Profile...", .glyph = 0xeae8 },
-                .{ .id = "testing.refreshTests", .label = "Refresh Tests", .glyph = '↻' },
-                .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .glyph = '■' },
-                .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .glyph = 0xea85 },
-                .{ .id = "testing.collapseAll", .label = "Collapse All", .glyph = 0xeac5 },
+                .{ .id = "testing.runAll", .label = "Run All Tests", .icon = icon_presentation.codicon(codicons.Codicon.runAll, "▶") },
+                .{ .id = "testing.runUsing", .label = "Execute Using Profile...", .icon = icon_presentation.codicon(codicons.Codicon.settingsGear, "P") },
+                .{ .id = "testing.refreshTests", .label = "Refresh Tests", .icon = icon_presentation.codicon(codicons.Codicon.refresh, "↻") },
+                .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
+                .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .icon = icon_presentation.codicon(codicons.Codicon.output, "O") },
+                .{ .id = "testing.collapseAll", .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟") },
             };
         }
         return &.{
-            .{ .id = "testing.runAll", .label = "Run All Tests", .glyph = '▶' },
-            .{ .id = "testing.refreshTests", .label = "Refresh Tests", .glyph = '↻' },
-            .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .glyph = '■' },
-            .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .glyph = 0xea85 },
-            .{ .id = "testing.collapseAll", .label = "Collapse All", .glyph = 0xeac5 },
+            .{ .id = "testing.runAll", .label = "Run All Tests", .icon = icon_presentation.codicon(codicons.Codicon.runAll, "▶") },
+            .{ .id = "testing.refreshTests", .label = "Refresh Tests", .icon = icon_presentation.codicon(codicons.Codicon.refresh, "↻") },
+            .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
+            .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .icon = icon_presentation.codicon(codicons.Codicon.output, "O") },
+            .{ .id = "testing.collapseAll", .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟") },
         };
     }
 
@@ -529,17 +540,25 @@ pub const TestingExplorerView = struct {
             .white_space = .pre,
             .overflow = .hidden,
         });
-        try twistie.setTextContent(if (node.collapsible) (if (node.collapsed) "▸" else "▾") else " ");
+        const twistie_text = if (node.collapsible)
+            (if (node.collapsed)
+                self.iconText(icon_presentation.codicon(codicons.Codicon.chevronRight, "▸"))
+            else
+                self.iconText(icon_presentation.codicon(codicons.Codicon.chevronDown, "▾")))
+        else
+            " ";
+        try twistie.setTextContent(twistie_text);
         _ = try row.appendChild(twistie);
 
         const state = self.service.results.stateById(element.id);
         const glyph: []const u8 = switch (state) {
-            .passed => "✓",
-            .failed, .errored => "×",
-            .running => "▶",
-            .queued => "◷",
-            .skipped => "−",
-            .unset => "○",
+            .passed => self.iconText(icon_presentation.codicon(codicons.Codicon.pass, "✓")),
+            .failed => self.iconText(icon_presentation.codicon(codicons.Codicon.@"error", "×")),
+            .errored => self.iconText(icon_presentation.codicon(codicons.Codicon.warning, "×")),
+            .running => self.iconText(icon_presentation.codicon(codicons.Codicon.play, "▶")),
+            .queued => self.iconText(icon_presentation.codicon(codicons.Codicon.clock, "◷")),
+            .skipped => self.iconText(icon_presentation.codicon(codicons.Codicon.debugStepOver, "−")),
+            .unset => self.iconText(icon_presentation.codicon(codicons.Codicon.circle, "○")),
         };
         const glyph_color: ui.Color = switch (state) {
             .passed => passed_foreground,

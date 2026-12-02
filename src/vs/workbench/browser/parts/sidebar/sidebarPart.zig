@@ -576,7 +576,12 @@ pub fn renderTitle(
     for ([_][]const pane.TitleAction{ part.pane.primary_actions.items, part.pane.secondary_actions.items }) |actions| {
         for (actions) |action| {
             hashText(&hasher, action.id);
-            hasher.update(std.mem.asBytes(&action.glyph));
+            if (action.icon) |icon| {
+                hasher.update(if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback);
+                hasher.update(&[_]u8{0});
+            } else {
+                hasher.update(std.mem.asBytes(&action.glyph));
+            }
             hasher.update(&[_]u8{@intFromBool(action.enabled)});
         }
     }
@@ -641,9 +646,13 @@ pub fn renderTitle(
                 .color = if (action.enabled) colors.title_foreground else null,
                 .dim = !action.enabled,
             });
-            var glyph_buf: [4]u8 = undefined;
-            const glyph_len = std.unicode.utf8Encode(action.glyph, &glyph_buf) catch 0;
-            _ = try button.appendText(glyph_buf[0..glyph_len]);
+            if (action.icon) |icon| {
+                _ = try button.appendText(if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback);
+            } else {
+                var glyph_buf: [4]u8 = undefined;
+                const glyph_len = std.unicode.utf8Encode(action.glyph, &glyph_buf) catch 0;
+                _ = try button.appendText(glyph_buf[0..glyph_len]);
+            }
             _ = try root.appendChild(button);
             try part.title_nodes.append(.{ .id = action.id, .node = button });
         }
@@ -685,7 +694,10 @@ pub fn renderCompositeBar(
         hashText(&hasher, item.id);
         hasher.update(&[_]u8{@intFromBool(item.visible)});
         if (part.pane.getPaneComposite(item.id)) |descriptor| {
-            hasher.update(std.mem.asBytes(&descriptor.glyph));
+            if (descriptor.icon) |icon| {
+                hasher.update(if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback);
+                hasher.update(&[_]u8{0});
+            }
         }
     }
     for (badges) |badge| {
@@ -739,15 +751,15 @@ pub fn renderCompositeBar(
             .bold = active,
             .underline = active,
         });
-        var glyph_buf: [4]u8 = undefined;
-        const glyph_len = std.unicode.utf8Encode(descriptor.glyph, &glyph_buf) catch 0;
-        _ = try button.appendText(glyph_buf[0..glyph_len]);
+        const glyph = if (descriptor.icon) |icon|
+            (if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback)
+        else
+            "?";
+        _ = try button.appendText(glyph);
         if (badgeText(badges, item.id)) |text| {
             const badge_node = try doc.createElement(.span);
             badge_node.setStyle(.{ .color = colors.badge_foreground });
-            var badge_buf: [4]u8 = undefined;
-            const badge_len = std.unicode.utf8Encode(activity_bar_mod.badgeGlyph(text), &badge_buf) catch 0;
-            _ = try badge_node.appendText(badge_buf[0..badge_len]);
+            _ = try badge_node.appendText(activity_bar_mod.badgeText(text, palette));
             _ = try button.appendChild(badge_node);
         }
         _ = try root.appendChild(button);
@@ -976,8 +988,8 @@ test "sidebarPart: composite bar header and footer layout" {
 
     var part = SidebarPart.init(allocator, std.testing.io);
     defer part.deinit();
-    try part.pane.addPaneComposite(.{ .id = "explorer", .name = "Explorer", .order = 0, .glyph = 'E' });
-    try part.pane.addPaneComposite(.{ .id = "search", .name = "Search", .order = 1, .glyph = 'F' });
+    try part.pane.addPaneComposite(.{ .id = "explorer", .name = "Explorer", .order = 0, .icon = .{ .theme_icon = .{ .id = "files" }, .fallback = "E" } });
+    try part.pane.addPaneComposite(.{ .id = "search", .name = "Search", .order = 1, .icon = .{ .theme_icon = .{ .id = "search" }, .fallback = "F" } });
     part.visible = true;
     _ = try part.pane.openPaneComposite("search", true);
     try part.setLayoutSettings(.{ .activity_bar_location = .top });

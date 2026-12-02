@@ -6,8 +6,8 @@
 // container, a flex label and its text. Hover/pinning/command listeners remain
 // in the part because the TUI has no managed hover service.
 //
-// Terminal adaptation: codicon syntax is not interpreted, progress/beak icons
-// become a leading glyph, CSS `text-overflow: ellipsis` becomes pre-truncation
+// Terminal adaptation: progress/beak icons resolve through the terminal icon
+// presentation into a leading glyph, CSS `text-overflow: ellipsis` becomes pre-truncation
 // with `…`, and the focus outline becomes an underline. The label's padding and
 // margins are cell approximations of the upstream pixel values. Item-kind and
 // hover colors come from the terminal `Theme` resolved by the part from the
@@ -17,6 +17,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const statusbar = @import("../../../services/statusbar/browser/statusbar.zig");
 const StatusbarEntry = statusbar.StatusbarEntry;
 const StatusbarEntryKind = statusbar.StatusbarEntryKind;
@@ -33,6 +35,9 @@ pub const KindColors = struct {
 /// `statusBarItem.*` ids and passes this bundle; the defaults keep the item
 /// usable in isolation and in tests.
 pub const Theme = struct {
+    /// Terminal icon resolver. Null keeps plain-mode fallbacks (used by tests
+    /// and before a theme palette exists).
+    icons: ?icon_presentation.IIconPresenter = null,
     standard_hover_background: ui.Color = .{ .r = 55, .g = 55, .b = 55 },
     compact_hover_background: ui.Color = .{ .r = 75, .g = 75, .b = 75 },
     prominent: KindColors = .{
@@ -156,13 +161,17 @@ pub const StatusbarItem = struct {
 
     /// Terminal replacement for the progress codicon / notification beak. The
     /// beak is a prefix because an absolutely positioned beak above the
-    /// one-row status surface would be clipped.
+    /// one-row status surface would be clipped. The builder appends the space.
     pub fn leadingGlyph(self: *const StatusbarItem) ?[]const u8 {
-        return switch (self.entry.show_progress) {
-            .off => if (self.entry.show_beak) "\u{25B4} " else null,
-            .loading => "\u{27F3} ",
-            .syncing => "\u{21BB} ",
+        const icon: icon_presentation.Icon = switch (self.entry.show_progress) {
+            .off => if (self.entry.show_beak)
+                icon_presentation.codicon(codicons.Codicon.triangleUp, "▴")
+            else
+                return null,
+            .loading => icon_presentation.codicon(codicons.Codicon.loading, "⟳"),
+            .syncing => icon_presentation.codicon(codicons.Codicon.sync, "↻"),
         };
+        return if (self.theme.icons) |icons| icons.resolveIcon(icon) else icon.fallback;
     }
 
     pub fn labelBackground(self: *const StatusbarItem, hovered: bool) ui.Color {
@@ -210,7 +219,7 @@ pub const StatusbarItem = struct {
 
         const padding = labelPadding(options);
         const prefix = self.leadingGlyph();
-        const prefix_width = if (prefix) |value| doc.measureText(value) else 0;
+        const prefix_width = if (prefix) |value| doc.measureText(value) + 1 else 0;
         const max_width = if (options.max_width_cells > 0)
             options.max_width_cells
         else
@@ -231,6 +240,8 @@ pub const StatusbarItem = struct {
         if (prefix) |value| {
             const prefix_node = try doc.createText(value);
             _ = try label.appendChild(prefix_node);
+            const gap_node = try doc.createText(" ");
+            _ = try label.appendChild(gap_node);
         }
 
         const text_node = try doc.createText(try prepareText(doc, self.entry.text, inner_budget));
@@ -310,7 +321,7 @@ test "StatusbarItem: builds a label, truncates and renders progress" {
         .kind = .prominent,
     });
     const nodes = try item.build(&doc, .{ .max_width_cells = 12 }, .{ .hovered = true });
-    try std.testing.expectEqualStrings("\u{27F3} ", item.leadingGlyph().?);
+    try std.testing.expectEqualStrings("\u{27F3}", item.leadingGlyph().?);
     try std.testing.expect(nodes.text.asText().data.len > 0);
     try std.testing.expect(std.mem.endsWith(u8, nodes.text.asText().data, "\u{2026}"));
     try std.testing.expect(nodes.label.style().display == .flex);

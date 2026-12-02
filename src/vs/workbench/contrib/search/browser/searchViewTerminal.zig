@@ -18,6 +18,8 @@
 //   tree row.
 
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const IndentGuides = @import("../../../../base/browser/ui/tree/abstractTree.zig").RenderIndentGuides;
@@ -694,17 +696,16 @@ pub const SearchView = struct {
         const expanded = self.hasExpandedResults();
         const has_results = self.matchCount() != 0;
         pane.setTitleActions(&.{
-            .{ .id = SearchCommandIds.refresh_search_results, .label = "Refresh", .glyph = '↻', .enabled = self.widget.value(.search).len != 0 },
-            .{ .id = SearchCommandIds.clear_search_results, .label = "Clear Search Results", .glyph = '×', .enabled = has_results },
-            // Codicon.listFlat/listTree fit one terminal cell.
+            .{ .id = SearchCommandIds.refresh_search_results, .label = "Refresh", .icon = icon_presentation.codicon(codicons.Codicon.refresh, "↻"), .enabled = self.widget.value(.search).len != 0 },
+            .{ .id = SearchCommandIds.clear_search_results, .label = "Clear Search Results", .icon = icon_presentation.codicon(codicons.Codicon.clearAll, "×"), .enabled = has_results },
             if (tree_mode)
-                .{ .id = SearchCommandIds.view_as_list, .label = "View as List", .glyph = 0xeb84 }
+                .{ .id = SearchCommandIds.view_as_list, .label = "View as List", .icon = icon_presentation.codicon(codicons.Codicon.listFlat, "L") }
             else
-                .{ .id = SearchCommandIds.view_as_tree, .label = "View as Tree", .glyph = 0xeb86 },
+                .{ .id = SearchCommandIds.view_as_tree, .label = "View as Tree", .icon = icon_presentation.codicon(codicons.Codicon.listTree, "T") },
             if (expanded or !has_results)
-                .{ .id = SearchCommandIds.collapse_search_results, .label = "Collapse All", .glyph = '⊟', .enabled = has_results }
+                .{ .id = SearchCommandIds.collapse_search_results, .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟"), .enabled = has_results }
             else
-                .{ .id = SearchCommandIds.expand_search_results, .label = "Expand All", .glyph = '⊞' },
+                .{ .id = SearchCommandIds.expand_search_results, .label = "Expand All", .icon = icon_presentation.codicon(codicons.Codicon.expandAll, "⊞") },
         }, &.{}) catch {};
     }
 
@@ -1196,6 +1197,10 @@ pub const SearchView = struct {
         return .default;
     }
 
+    fn iconText(self: *const SearchView, value: icon_presentation.Icon) []const u8 {
+        return if (self.theme) |palette| palette.icon(value) else value.fallback;
+    }
+
     pub fn setThemeColors(self: *SearchView, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
     }
@@ -1240,6 +1245,7 @@ pub const SearchView = struct {
         self.widget.focused = self.panel_focused and !self.results_focused;
         self.widget.cell_borders = options.cell_borders;
         self.widget.colors = resolveWidgetColors(self.theme, background, foreground);
+        self.widget.colors.icons = if (self.theme) |palette| palette.icons else null;
         try self.widget.render(width);
 
         const doc = try self.bodySurface().begin(width, height, background) orelse return;
@@ -1531,10 +1537,14 @@ pub const SearchView = struct {
         const end: usize = if (actions) blk: {
             const right = width -| css.action_bar_padding_right;
             const remove = right -| css.action_bar_item_spacing;
-            if (right > 0) _ = try appendCellText(doc, row_node, remove, 0, right - remove, "×", base);
+            if (right > 0) _ = try appendCellText(doc, row_node, remove, 0, right - remove, self.iconText(icon_presentation.codicon(codicons.Codicon.close, "×")), base);
             const replace = remove -| css.action_bar_item_spacing;
             if (self.model.isReplaceActive()) {
-                _ = try appendCellText(doc, row_node, replace, 0, remove - replace, if (row == .match) "→" else "⇄", base);
+                const replace_text = if (row == .match)
+                    self.iconText(icon_presentation.codicon(codicons.Codicon.replace, "→"))
+                else
+                    self.iconText(icon_presentation.codicon(codicons.Codicon.replaceAll, "⇄"));
+                _ = try appendCellText(doc, row_node, replace, 0, remove - replace, replace_text, base);
                 break :blk replace;
             }
             break :blk remove;

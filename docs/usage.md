@@ -334,7 +334,9 @@ Color themes are discovered from the enabled declarative extension catalog;
 `workbench.colorTheme` defaults to `Dark 2026`. Syntax colors, `workbench.colorCustomizations`,
 `editor.tokenColorCustomizations` and semantic token rules are applied live
 when the theme or settings change. Icon themes and the Color Theme picker are
-not ported.
+not ported. Workbench icons use the ported Codicon catalog and Nerd Font
+glyphs by default; set `workbench.iconMode` to `plain` to render each
+control's fallback text when your terminal font lacks the glyphs.
 
 User keybindings are read from the VS Code profile `keybindings.json` and then
 `<user-data-dir>/User/keybindings.json` (later entries win). The upstream

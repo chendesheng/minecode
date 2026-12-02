@@ -65,6 +65,8 @@ pub const Style = struct {
     focused_selected: PaintStyle,
     hovered: PaintStyle,
     separator: PaintStyle,
+    /// Separator artwork centered in the three-cell separator slot.
+    separator_text: []const u8 = " > ",
     icon: PaintStyle,
 };
 
@@ -279,7 +281,10 @@ pub const BreadcrumbsWidget = struct {
         while (index < self.items.items.len and col < cols) : (index += 1) {
             if (index > first) {
                 if (col + separator_width > cols) break;
-                _ = try textSpan(doc, root, col, " > ", style.separator, null);
+                const separator_text = style.separator_text;
+                const separator_text_width = textWidth(separator_text);
+                const separator_x = col + (separator_width -| separator_text_width) / 2;
+                _ = try textSpan(doc, root, separator_x, separator_text, style.separator, null);
                 col += separator_width;
             }
 

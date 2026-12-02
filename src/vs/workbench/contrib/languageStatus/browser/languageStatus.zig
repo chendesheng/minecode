@@ -4,6 +4,8 @@
 // rather than browser DOM and codicon animations. Dedicated pinning, clickable
 // links/commands inside the tooltip and persistence are not yet ported.
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const service_mod = @import("../../../services/languageStatus/common/languageStatusService.zig");
 const StatusbarService = @import("../../../browser/parts/statusbar/statusbarPart.zig").StatusbarService;
 const EntryAccessor = @import("../../../browser/parts/statusbar/statusbarPart.zig").EntryAccessor;
@@ -33,6 +35,7 @@ pub const LanguageStatusContribution = struct {
     language_listener: ?usize = null,
     accessor: ?EntryAccessor = null,
     tooltip: ?[]u8 = null,
+    icons: ?icon_presentation.IIconPresenter = null,
 
     pub fn create(allocator: Allocator, service: service_mod.ILanguageStatusService, status: *StatusbarService, editors: EditorService) !*LanguageStatusContribution {
         const self = try allocator.create(LanguageStatusContribution);
@@ -108,11 +111,21 @@ pub const LanguageStatusContribution = struct {
         try self.update();
     }
 
+    pub fn setIconPresenter(self: *LanguageStatusContribution, icons: ?icon_presentation.IIconPresenter) void {
+        self.icons = icons;
+        self.update() catch {};
+    }
+
     fn clearEntry(self: *LanguageStatusContribution) void {
         if (self.accessor) |entry| entry.dispose();
         self.accessor = null;
         if (self.tooltip) |tooltip| self.allocator.free(tooltip);
         self.tooltip = null;
+    }
+
+    fn iconText(self: *const LanguageStatusContribution, value: @import("../../../../base/common/themables.zig").ThemeIcon, fallback: []const u8) []const u8 {
+        const icon = icon_presentation.codicon(value, fallback);
+        return if (self.icons) |presenter| presenter.resolveIcon(icon) else icon.fallback;
     }
 
     fn update(self: *LanguageStatusContribution) !void {
@@ -143,9 +156,9 @@ pub const LanguageStatusContribution = struct {
         const props: StatusbarEntry = .{
             .name = "Editor Language Status",
             .text = switch (statuses[0].severity) {
-                .Error => "[!]",
-                .Warning => "[•]",
-                else => "[]",
+                .Error => self.iconText(codicons.Codicon.bracketError, "[!]"),
+                .Warning => self.iconText(codicons.Codicon.bracketDot, "[•]"),
+                else => self.iconText(codicons.Codicon.code, "[]"),
             },
             .aria_label = tooltip,
             .tooltip = tooltip,

@@ -4,6 +4,8 @@
 // upstream's decorated glyph lane). Pixel/font geometry is rounded to cells.
 const std = @import("std");
 const ui = @import("ui");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const browser = @import("../../../browser/editorBrowser.zig");
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const Position = @import("../../../common/core/position.zig").Position;
@@ -15,12 +17,20 @@ const codeAction = @import("codeAction.zig");
 const model = @import("codeActionModel.zig");
 const Anchor = @import("../../../../platform/contextview/browser/contextMenuService.zig").Anchor;
 
-pub const LightBulbInfo = struct { icon: u21, auto_run: bool, preferred: bool, ai: bool, all_ai: bool };
+pub const LightBulbInfo = struct { icon: icon_presentation.Icon, auto_run: bool, preferred: bool, ai: bool, all_ai: bool };
 pub fn computeLightBulbInfo(actions: *const codeAction.ManagedCodeActionSet) ?LightBulbInfo {
     if (actions.valid_actions.len == 0) return null;
     const ai = actions.hasAIFix();
     const all_ai = actions.allAIFixes();
-    return .{ .icon = if (all_ai) '✦' else if (actions.hasAutoFix()) (if (ai) '✧' else '◆') else if (ai) '✧' else '◉', .auto_run = all_ai and actions.valid_actions.len == 1, .preferred = actions.hasAutoFix(), .ai = ai, .all_ai = all_ai };
+    const icon = if (all_ai)
+        icon_presentation.codicon(codicons.Codicon.sparkle, "✦")
+    else if (actions.hasAutoFix())
+        (if (ai) icon_presentation.codicon(codicons.Codicon.sparkle, "✧") else icon_presentation.codicon(codicons.Codicon.lightbulbAutofix, "◆"))
+    else if (ai)
+        icon_presentation.codicon(codicons.Codicon.sparkle, "✧")
+    else
+        icon_presentation.codicon(codicons.Codicon.lightbulb, "◉");
+    return .{ .icon = icon, .auto_run = all_ai and actions.valid_actions.len == 1, .preferred = actions.hasAutoFix(), .ai = ai, .all_ai = all_ai };
 }
 
 pub const LightBulbWidget = struct {
@@ -155,15 +165,17 @@ pub const LightBulbWidget = struct {
         if (info.preferred) return editor_theme.resolveColorOr(theme, "editorLightBulbAutoFix.foreground", normal);
         return normal;
     }
+    fn iconText(self: *const LightBulbWidget, value: icon_presentation.Icon) []const u8 {
+        return if (self.view.themeColors()) |palette| palette.icon(value) else value.fallback;
+    }
+
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));
         const root = try doc.createElement(.div);
         try root.addClass(css.Class.light_bulb_widget);
         try root.addClass(if (self.info.?.all_ai) css.Class.codicon_sparkle_filled else if (self.info.?.preferred) css.Class.codicon_lightbulb_autofix else css.Class.codicon_light_bulb);
         try root.setAttribute("aria-label", "Show Code Actions");
-        var buffer: [4]u8 = undefined;
-        const len = try std.unicode.utf8Encode(self.info.?.icon, &buffer);
-        _ = try root.appendChild(try doc.createText(buffer[0..len]));
+        _ = try root.appendChild(try doc.createText(self.iconText(self.info.?.icon)));
         try root.addEventListener(.{ .context = self, .mouse_down = onDown, .click = onClick });
         return root;
     }
@@ -187,7 +199,8 @@ pub const LightBulbWidget = struct {
     }
     fn gutterPresentation(context: *anyopaque) browser.IGlyphMarginWidget.Presentation {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));
-        return .{ .codepoint = self.info.?.icon, .color = self.color(), .class_name = "codicon-gutter-lightbulb", .tooltip = "Show Code Actions" };
+        const text = self.iconText(self.info.?.icon);
+        return .{ .codepoint = std.unicode.utf8Decode(text) catch '◉', .color = self.color(), .class_name = "codicon-gutter-lightbulb", .tooltip = "Show Code Actions" };
     }
     fn gutterMouse(context: *anyopaque, event: *ui.MouseEvent) !bool {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));

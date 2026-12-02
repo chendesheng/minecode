@@ -1,8 +1,8 @@
    ╭───────────────────────────╮╭──────────────────────────────────────────────╮
-  │ EXPLORER                  ││  alpha.txt ×                                │
-  │ ⌄ Explorer                ││ alpha.txt                                   │
-  │  ▸  src                  ││   1hello golden                          ▝▀│
-  │     alpha.txt            ││   2second line                            │
+ E │ EXPLORER                  ││  alpha.txt ×                                │
+ F │ ⌄ Explorer                ││ alpha.txt                                   │
+ G │  ▸  src                  ││   1hello golden                          ▝▀│
+ X │     alpha.txt            ││   2second line                            │
    │     beta.txt             ││   3                                        │
    │                           ││   ~                                        │
    │                           ││   ~                                        │

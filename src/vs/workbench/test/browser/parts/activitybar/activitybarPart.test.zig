@@ -57,9 +57,9 @@ test "ActivityBarPart: activities order, visibility and activation" {
     var part = ActivityBarPart.init(std.testing.allocator);
     defer part.deinit();
 
-    try part.addActivity(.{ .id = "search", .name = "Search", .glyph = 'F', .order = 2 });
-    try part.addActivity(.{ .id = "explorer", .name = "Explorer", .glyph = 'E', .order = 1 });
-    try part.addActivity(.{ .id = "settings", .name = "Settings", .glyph = 'S', .order = 3, .visible = false });
+    try part.addActivity(.{ .id = "search", .name = "Search", .icon = .{ .theme_icon = .{ .id = "search" }, .fallback = "F" }, .order = 2 });
+    try part.addActivity(.{ .id = "explorer", .name = "Explorer", .icon = .{ .theme_icon = .{ .id = "files" }, .fallback = "E" }, .order = 1 });
+    try part.addActivity(.{ .id = "settings", .name = "Settings", .icon = .{ .theme_icon = .{ .id = "gear" }, .fallback = "S" }, .order = 3, .visible = false });
 
     const visible = try part.visibleActivities(std.testing.allocator);
     defer std.testing.allocator.free(visible);

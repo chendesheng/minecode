@@ -21,11 +21,17 @@ pub const InstallCountWidget = struct {
 
 pub const RatingsWidget = struct {
     pub fn getRatingLabel(extension: model.IExtension, small: bool, buffer: []u8) ?[]const u8 {
+        return getRatingLabelWith(extension, small, buffer, null);
+    }
+
+    pub fn getRatingLabelWith(extension: model.IExtension, small: bool, buffer: []u8, icons: ?@import("../../../../platform/theme/common/iconPresentation.zig").IIconPresenter) ?[]const u8 {
         const rating = extension.rating orelse return null;
         if (!std.math.isFinite(rating) or rating < 0 or rating > 5) return null;
         if (small and (extension.rating_count orelse 0) <= 0) return null;
         const rounded = @round(rating * 2) / 2;
-        return if (rounded == @floor(rounded)) std.fmt.bufPrint(buffer, "★ {d:.0}", .{rounded}) catch null else std.fmt.bufPrint(buffer, "★ {d:.1}", .{rounded}) catch null;
+        const star_icon = @import("../../../../platform/theme/common/iconPresentation.zig").codicon(@import("../../../../base/common/codicons.zig").Codicon.starFull, "★");
+        const star = if (icons) |presenter| presenter.resolveIcon(star_icon) else star_icon.fallback;
+        return if (rounded == @floor(rounded)) std.fmt.bufPrint(buffer, "{s} {d:.0}", .{ star, rounded }) catch null else std.fmt.bufPrint(buffer, "{s} {d:.1}", .{ star, rounded }) catch null;
     }
 };
 

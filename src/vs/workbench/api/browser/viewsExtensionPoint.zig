@@ -6,6 +6,8 @@
 const std = @import("std");
 const features = @import("../../services/extensionManagement/common/extensionFeatures.zig");
 const views = @import("../../common/views.zig");
+const codicons = @import("../../../base/common/codicons.zig");
+const terminal_icon = @import("../../../platform/theme/common/iconPresentation.zig");
 const keys = @import("../../../platform/contextkey/common/contextkey.zig");
 const ViewsService = @import("../../services/views/browser/viewsService.zig").ViewsService;
 const CustomTreeView = @import("../../browser/parts/views/treeView.zig").CustomTreeView;
@@ -108,7 +110,7 @@ pub const ViewsExtensionPoint = struct {
             _ = try registry.register(.{
                 .id = id,
                 .title = try a.dupe(u8, title),
-                .glyph = 0xeae8,
+                .icon = terminal_icon.codicon(codicons.Codicon.layers, "V"),
                 .hide_if_empty = true,
                 .order = 20 + self.containers.items.len,
             }, location, .{});

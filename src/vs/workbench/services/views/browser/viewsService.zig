@@ -127,9 +127,9 @@ pub const ViewsService = struct {
         errdefer self.allocator.destroy(model);
         model.* = .init(self.allocator, .{ .id = descriptor.id, .title = descriptor.title, .icon = "" });
         errdefer model.deinit();
-        try self.sidebar.pane.addPaneComposite(.{ .id = descriptor.id, .name = descriptor.title, .glyph = descriptor.glyph, .order = descriptor.order });
+        try self.sidebar.pane.addPaneComposite(.{ .id = descriptor.id, .name = descriptor.title, .icon = descriptor.icon, .order = descriptor.order });
         errdefer self.sidebar.pane.removePaneComposite(id) catch {};
-        if (self.activity_bar) |bar| try bar.addActivity(.{ .id = descriptor.id, .name = descriptor.title, .glyph = descriptor.glyph, .order = descriptor.order });
+        if (self.activity_bar) |bar| try bar.addActivity(.{ .id = descriptor.id, .name = descriptor.title, .icon = descriptor.icon, .order = descriptor.order });
         errdefer if (self.activity_bar) |bar| bar.removeActivity(id) catch {};
         const container = try self.sidebar.createViewPaneContainer(self.view_descriptor_service, model, &.{});
         errdefer self.sidebar.disposeViewPaneContainer(self.view_descriptor_service, container);
@@ -146,7 +146,7 @@ pub const ViewsService = struct {
         errdefer self.allocator.destroy(model);
         model.* = .init(self.allocator, .{ .id = descriptor.id, .title = descriptor.title, .icon = "" });
         errdefer model.deinit();
-        try panel.pane.addPaneComposite(.{ .id = descriptor.id, .name = descriptor.title, .glyph = descriptor.glyph, .order = descriptor.order });
+        try panel.pane.addPaneComposite(.{ .id = descriptor.id, .name = descriptor.title, .icon = descriptor.icon, .order = descriptor.order });
         errdefer panel.pane.removePaneComposite(id) catch {};
         try self.view_descriptor_service.registerViewContainerModel(model);
         errdefer self.view_descriptor_service.unregisterViewContainerModel(model);

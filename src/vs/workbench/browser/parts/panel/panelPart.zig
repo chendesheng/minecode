@@ -14,11 +14,14 @@
 // is still built the upstream way: `renderTitle` creates a `ui.Document`
 // element tree (flex row, one element per composite) and paints it through a
 // `ui.Surface`, so tabs keep DOM-shaped node state instead of ad-hoc spans.
-// Single-cell glyphs replace theme icons. PanelTitle menu actions are resolved
+// Container icons resolve through the terminal presentation. PanelTitle menu
+// actions are resolved
 // through MenuService and reserve the trailing title cells. Floating panels, the
 // overflow switcher and drag-and-drop move actions are not ported.
 
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const pane = @import("../paneCompositePart.zig");
@@ -413,7 +416,10 @@ pub fn renderTitle(
         hasher.update(&[_]u8{0});
         hasher.update(&[_]u8{@intFromBool(item.visible)});
         if (part.pane.getPaneComposite(item.id)) |descriptor| {
-            hasher.update(std.mem.asBytes(&descriptor.glyph));
+            if (descriptor.icon) |icon| {
+                hasher.update(if (palette) |colors| colors.icon(icon) else icon.fallback);
+                hasher.update(&[_]u8{0});
+            }
             hasher.update(descriptor.name);
             hasher.update(&[_]u8{0});
         }
@@ -505,10 +511,14 @@ pub fn renderTitle(
 
         var name_buf: [96]u8 = undefined;
         var label_buf: [160]u8 = undefined;
+        const glyph = if (descriptor.icon) |icon|
+            (if (palette) |colors| colors.icon(icon) else icon.fallback)
+        else
+            "?";
         const label = std.fmt.bufPrint(
             &label_buf,
-            "{u} {s}",
-            .{ descriptor.glyph, upperAscii(&name_buf, descriptor.name) },
+            "{s} {s}",
+            .{ glyph, upperAscii(&name_buf, descriptor.name) },
         ) catch descriptor.name;
         _ = try tab.appendText(label);
 
@@ -533,7 +543,7 @@ pub fn renderTitle(
             .display = .flex,
             .align_items = .center,
             .justify_content = .center,
-            .width = .{ .cells = 2 },
+            .width = .{ .cells = 1 },
             .height = .{ .cells = 1 },
             .flex_shrink = 0,
             .overflow = .hidden,
@@ -542,14 +552,8 @@ pub fn renderTitle(
             .pointer = if (action.enabled()) .pointer else .default,
         });
         const icon = if (menus.MenuItemAction.from(action)) |item| item.item.icon orelse "" else "";
-        const label = if (std.mem.eql(u8, icon, "panel-maximize"))
-            if (action.checked() == true) "⊟" else "⊞"
-        else if (std.mem.eql(u8, icon, "panel-close"))
-            "×"
-        else if (std.mem.eql(u8, icon, "group-by-ref-type"))
-            "≣"
-        else if (std.mem.eql(u8, icon, "ungroup-by-ref-type"))
-            "≡"
+        const label = if (titleActionIcon(icon, action.checked())) |value|
+            (if (palette) |colors| colors.icon(value) else value.fallback)
         else
             action.label();
         _ = try button.appendText(label);
@@ -561,6 +565,21 @@ pub fn renderTitle(
     try surface.paintFrame();
     part.title_signature = signature;
     try grid.blit(surface.grid(), x, y, width, 1);
+}
+
+/// Terminal presentation of the panel title actions. The menu action keeps its
+/// upstream icon ID; the inventory supplies the matching codicon and fallback.
+fn titleActionIcon(icon: []const u8, checked: ?bool) ?icon_presentation.Icon {
+    if (std.mem.eql(u8, icon, "panel-maximize")) {
+        return if (checked == true)
+            icon_presentation.codicon(codicons.Codicon.screenNormal, "⊟")
+        else
+            icon_presentation.codicon(codicons.Codicon.screenFull, "⊞");
+    }
+    if (std.mem.eql(u8, icon, "panel-close")) return icon_presentation.codicon(codicons.Codicon.close, "×");
+    if (std.mem.eql(u8, icon, "group-by-ref-type")) return icon_presentation.codicon(codicons.Codicon.groupByRefType, "≣");
+    if (std.mem.eql(u8, icon, "ungroup-by-ref-type")) return icon_presentation.codicon(codicons.Codicon.ungroupByRefType, "≡");
+    return null;
 }
 
 /// First column after the composite titles and their badges.
@@ -577,7 +596,7 @@ pub fn titleContentEnd(part: *const PanelPart, rect: ui.Rect) usize {
 pub fn titleActionsStart(part: *const PanelPart, rect: ui.Rect) usize {
     const groups = part.titleActionGroups();
     const count = groups[0].len + groups[1].len;
-    const reserve = if (count == 0) 0 else count * 2 + 1;
+    const reserve = if (count == 0) 0 else count + 1;
     return ui.cell.snap(rect.x) + (ui.cell.snap(rect.w) -| reserve);
 }
 
@@ -615,8 +634,8 @@ test "panelPart: opening a composite reveals the panel" {
     var part = PanelPart.init(allocator);
     defer part.deinit();
 
-    try part.pane.addPaneComposite(.{ .id = "workbench.panel.markers", .name = "Problems", .order = 0, .glyph = '!' });
-    try part.pane.addPaneComposite(.{ .id = "terminal", .name = "Terminal", .order = 3, .glyph = '>' });
+    try part.pane.addPaneComposite(.{ .id = "workbench.panel.markers", .name = "Problems", .order = 0, .icon = .{ .theme_icon = .{ .id = "warning" }, .fallback = "!" } });
+    try part.pane.addPaneComposite(.{ .id = "terminal", .name = "Terminal", .order = 3, .icon = .{ .theme_icon = .{ .id = "terminal" }, .fallback = ">" } });
 
     try std.testing.expect(!part.isVisible());
     try std.testing.expect(try part.openPaneComposite("terminal"));
@@ -640,8 +659,8 @@ test "panelPart: title order, badges and hit testing" {
 
     var part = PanelPart.init(allocator);
     defer part.deinit();
-    try part.pane.addPaneComposite(.{ .id = "terminal", .name = "Terminal", .order = 3, .glyph = '>' });
-    try part.pane.addPaneComposite(.{ .id = "workbench.panel.markers", .name = "Problems", .order = 0, .glyph = '!' });
+    try part.pane.addPaneComposite(.{ .id = "terminal", .name = "Terminal", .order = 3, .icon = .{ .theme_icon = .{ .id = "terminal" }, .fallback = ">" } });
+    try part.pane.addPaneComposite(.{ .id = "workbench.panel.markers", .name = "Problems", .order = 0, .icon = .{ .theme_icon = .{ .id = "warning" }, .fallback = "!" } });
     part.visible = true;
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
 

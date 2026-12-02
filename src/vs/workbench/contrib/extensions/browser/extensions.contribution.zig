@@ -3,6 +3,8 @@
 // The activity container retains the terminal's historic "extensions" alias;
 // individual views use upstream IDs and query-driven availability.
 const views = @import("../../../common/views.zig");
+const codicons = @import("../../../../base/common/codicons.zig");
+const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
 const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const pane_composite = @import("../../../services/panecomposite/browser/panecomposite.zig");
@@ -19,7 +21,7 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     _ = try registry.register(.{
         .id = model.VIEW_ID,
         .title = "Extensions",
-        .glyph = extensions_glyph,
+        .icon = terminal_icon.codicon(codicons.Codicon.extensions, "X"),
         .order = 4,
     }, .sidebar, .{});
 }

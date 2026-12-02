@@ -76,6 +76,10 @@ pub const NotificationsController = struct {
         self.toasts_listener = try toasts.on_did_change.listen(self, changed);
         return self;
     }
+    pub fn setIconPresenter(self: *NotificationsController, icons: ?@import("../../../../platform/theme/common/iconPresentation.zig").IIconPresenter) void {
+        self.status.setIconPresenter(icons);
+    }
+
     pub fn attachHostService(self: *NotificationsController, host: @import("../../../services/host/browser/host.zig").IHostService) !void {
         if (self.host_focus_listener) |listener| listener.dispose();
         self.host_focus_listener = null;

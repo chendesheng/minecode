@@ -1,8 +1,8 @@
    ╭───────────────────────────╮╭──────────────────────────────────────────────╮
-  │ EXPLORER                  ││  close.txt ●                                │
-  │ ⌄ Explorer                ││ close.txt                                   │
-  │     close.txt            ││   1xone                                  ▝▀│
-  │     other.txt            ││   2two                                    │
+ E │ EXPLORER                  ││  close.txt ●                                │
+ F │ ⌄ Explorer                ││ close.txt                                   │
+ G │     close.txt            ││   1xone                                  ▝▀│
+ X │     other.txt            ││   2two                                    │
    │           ╭────────────────────────────────────────────────╮             │
    │           │                                                │             │
    │           │  ⚠                                             │             │

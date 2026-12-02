@@ -111,6 +111,9 @@ const syntax_theme_mod = @import("../vs/workbench/services/themes/browser/syntax
 const textmate_background_mod = @import("../vs/workbench/services/textMate/browser/backgroundTokenization/threadedBackgroundTokenizerFactory.zig");
 const TokenizationRegistry = @import("../vs/editor/common/tokenizationRegistry.zig").TokenizationRegistry;
 const theme_colors_mod = @import("../vs/workbench/browser/themeColors.zig");
+const icon_registry_mod = @import("../vs/platform/theme/common/iconRegistry.zig");
+const icon_presentation_mod = @import("../vs/workbench/services/themes/browser/iconPresentation.zig");
+const codicons = @import("../vs/base/common/codicons.zig");
 const SettingsWatcher = configuration_mod.SettingsWatcher;
 const IDisposable = @import("../vs/base/common/lifecycle.zig").IDisposable;
 const breadcrumbs_control_mod = @import("../vs/workbench/browser/parts/editor/breadcrumbsControl.zig");
@@ -461,6 +464,11 @@ pub const TerminalWorkbench = struct {
     terminal_action_services: terminal_actions.TerminalActionServices,
     user_keybindings: *user_keybindings_mod.UserKeybindingsLoader,
     theme_service: ?*theme_service_mod.ThemeService,
+    /// Codicon catalog and the terminal presentation built over it. The
+    /// registry is owned here so contributions can register feature icons;
+    /// the presentation is pointed at the active product icon theme and mode.
+    icon_registry: icon_registry_mod.IconRegistry,
+    icon_presentation: icon_presentation_mod.IconPresentation,
     syntax_theme: syntax_theme_mod.SyntaxTheme,
     syntax_theme_ready: bool,
     /// Process-wide async TextMate tokenizer. Created lazily by
@@ -614,6 +622,10 @@ pub const TerminalWorkbench = struct {
         self.tab_focus = .init(allocator);
         errdefer self.tab_focus.deinit();
         self.theme_service = null;
+        self.icon_registry = icon_registry_mod.IconRegistry.init(allocator);
+        errdefer self.icon_registry.deinit();
+        try self.icon_registry.seedCatalog();
+        self.icon_presentation = .{ .registry = &self.icon_registry };
         self.syntax_theme = .{};
         self.syntax_theme_ready = false;
         self.textmate_background = null;
@@ -1677,7 +1689,7 @@ pub const TerminalWorkbench = struct {
         }
         try self.activity_bar_part.setVisible(true);
 
-        try @import("../vs/workbench/workbench.common.main.zig").registerViewContainers(&self.view_containers_registry);
+        try @import("../vs/workbench/workbench.common.main.zig").registerViewContainers(&self.view_containers_registry, &self.icon_registry);
         try @import("../vs/workbench/workbench.common.main.zig").registerViews(&self.views_registry);
         try @import("../vs/workbench/browser/parts/paneCompositePartService.zig").PaneCompositePartService.populateParts(&self.sidebar_part, &self.panel_part, &self.view_descriptor_service);
         self.testing_contribution = try @import("../vs/workbench/contrib/testing/browser/testing.contribution.zig").TestingContribution.create(self.allocator, &self.testing_service, &self.window_views, &self.window_events, .{ .context = self, .changed = requestWorkbenchFrame, .open_test = openTestingLocation });
@@ -1982,6 +1994,9 @@ pub const TerminalWorkbench = struct {
             theme.selection_background = colors.colorOr("menu.selectionBackground", theme.selection_background);
             theme.selection_foreground = colors.colorOr("menu.selectionForeground", theme.selection_foreground);
             theme.disabled = colors.colorOr("disabledForeground", theme.disabled);
+            theme.check_text = colors.icon(.{ .theme_icon = codicons.Codicon.check, .fallback = "✓" });
+            theme.radio_text = colors.icon(.{ .theme_icon = codicons.Codicon.circleFilled, .fallback = "●" });
+            theme.submenu_text = colors.icon(.{ .theme_icon = codicons.Codicon.chevronRight, .fallback = "›" });
         }
         self.context_menu_service.theme = theme;
     }
@@ -2119,6 +2134,7 @@ pub const TerminalWorkbench = struct {
             self.allocator.destroy(service);
         }
         if (self.theme_palette) |palette| self.allocator.destroy(palette);
+        self.icon_registry.deinit();
         if (self.document_semantic_tokens) |feature| feature.shutdown();
         if (self.syntax_theme_ready) syntax_theme_mod.deinit(&self.syntax_theme);
         if (self.theme_service) |service| service.deinit();
@@ -2487,6 +2503,10 @@ pub const TerminalWorkbench = struct {
         if (config.affectsConfiguration(change, "workbench") or config.affectsConfiguration(change, "zenMode")) {
             self.applyLayoutSettings(change);
             try self.layout.onZenModeConfigurationChange(change);
+        }
+        if (config.affectsConfiguration(change, theme_service_mod.ThemeSettings.ICON_MODE)) {
+            self.syncIconPresentation();
+            self.requestFrame();
         }
         if (config.affectsConfiguration(change, "scm") or config.affectsConfiguration(change, "git") or
             config.affectsConfiguration(change, "explorer.decorations") or config.affectsConfiguration(change, "workbench.tree.renderIndentGuides"))
@@ -4633,7 +4653,9 @@ pub const TerminalWorkbench = struct {
         service.setFileIconThemeRegistry(self.declarative);
         _ = try service.onDidColorThemeChange.listen(self, onColorThemeChanged);
         _ = try service.onDidFileIconThemeChange.listenSignal(self, onFileIconThemeChanged);
+        _ = try service.onDidProductIconThemeChange.listenSignal(self, onProductIconThemeChanged);
         self.theme_service = service;
+        self.syncIconPresentation();
         return service;
     }
 
@@ -4652,12 +4674,36 @@ pub const TerminalWorkbench = struct {
         self.requestFrame();
     }
 
+    fn onProductIconThemeChanged(self: *TerminalWorkbench) !void {
+        self.syncIconPresentation();
+        self.requestFrame();
+    }
+
+    /// Points the presentation at the active product icon theme and reads the
+    /// terminal font mode. The palette holds the presenter interface, so a mode
+    /// change is visible to every subsequent resolve without rebuilding views.
+    fn syncIconPresentation(self: *TerminalWorkbench) void {
+        self.icon_presentation.product_theme = if (self.theme_service) |service| service.getProductIconTheme() else null;
+        self.icon_presentation.font_mode = self.iconFontMode();
+    }
+
+    fn iconFontMode(self: *TerminalWorkbench) icon_presentation_mod.FontMode {
+        const config = self.configuration orelse return .nerd;
+        const value = config.getValue(theme_service_mod.ThemeSettings.ICON_MODE, .{}) orelse return .nerd;
+        return switch (value.*) {
+            .string => |text| if (std.mem.eql(u8, text, "plain")) .plain else .nerd,
+            else => .nerd,
+        };
+    }
+
     fn onColorThemeChanged(_: void, self: *TerminalWorkbench) !void {
         const service = self.theme_service orelse return;
         self.refreshSyntaxTheme(true);
         if (self.document_semantic_tokens) |feature| feature.setTheme(service.getActiveTheme().interface());
+        self.syncIconPresentation();
         const palette = try self.allocator.create(theme_colors_mod.ThemeColors);
         palette.* = theme_colors_mod.ThemeColors.init(service.getActiveTheme());
+        palette.icons = self.icon_presentation.interface();
         const previous = self.theme_palette;
         self.theme_palette = palette;
         self.applyThemeToParts(palette);
@@ -4682,6 +4728,12 @@ pub const TerminalWorkbench = struct {
         self.dialog_handler.setThemeColors(palette);
         self.accessible_view.setThemeColors(palette);
         self.statusbar.main_part.setThemeColors(palette);
+        if (self.core.notification_controller) |controller| controller.setIconPresenter(if (palette) |colors| colors.icons else null);
+        const icon_presenter = if (palette) |colors| colors.icons else null;
+        if (self.problems_view) |*view| view.setIconPresenter(icon_presenter);
+        if (self.markers_status) |status| status.setIconPresenter(icon_presenter);
+        if (self.language_status_contribution) |contribution| contribution.setIconPresenter(icon_presenter);
+        self.testing_contribution.view.setIconPresenter(icon_presenter);
         self.quick_access.setThemeColors(palette);
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {

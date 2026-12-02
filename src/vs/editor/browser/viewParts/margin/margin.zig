@@ -19,6 +19,8 @@
 // visible. The gutter root carries the CSS `:hover` rule as a paint-only
 // `HoverStyle`, the terminal substitute for `.margin-view-overlays:hover`.
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 
 const editorBrowser = @import("../../editorBrowser.zig");
@@ -66,6 +68,7 @@ pub const Theme = struct {
     added_secondary: ui.Color = .{ .r = 47, .g = 75, .b = 6 },
     modified_secondary: ui.Color = .{ .r = 84, .g = 54, .b = 6 },
     deleted_secondary: ui.Color = .{ .r = 98, .g = 11, .b = 11 },
+    icons: ?icon_presentation.IIconPresenter = null,
 
     pub fn dark() Theme {
         return .{};
@@ -667,7 +670,11 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
             setDisplay(row.fold_cell, false);
         } else {
             setDisplay(row.fold_cell, true);
-            row.fold_text.setTextBorrowed(if (paint.fold == .collapsed) "\u{25B8}" else "\u{25BE}");
+            const fold_icon = if (paint.fold == .collapsed)
+                icon_presentation.codicon(codicons.Codicon.chevronRight, "▸")
+            else
+                icon_presentation.codicon(codicons.Codicon.chevronDown, "▾");
+            row.fold_text.setTextBorrowed(if (self.theme.icons) |icons| icons.resolveIcon(fold_icon) else fold_icon.fallback);
         }
         changed = true;
     }
@@ -682,8 +689,14 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
             row.marker = paint.marker;
             if (paint.marker) |marker| {
                 setDisplay(row.marker_cell, true);
-                row.marker_buf[0] = marker.glyph;
-                row.marker_text.setTextBorrowed(row.marker_buf[0..1]);
+                const marker_icon: icon_presentation.Icon = switch (marker.glyph) {
+                    '+' => icon_presentation.codicon(codicons.Codicon.diffAdded, "+"),
+                    '~' => icon_presentation.codicon(codicons.Codicon.diffModified, "~"),
+                    '-' => icon_presentation.codicon(codicons.Codicon.diffRemoved, "-"),
+                    '>' => icon_presentation.codicon(codicons.Codicon.triangleRight, ">"),
+                    else => icon_presentation.codicon(codicons.Codicon.circleSmallFilled, "•"),
+                };
+                row.marker_text.setTextBorrowed(if (self.theme.icons) |icons| icons.resolveIcon(marker_icon) else marker_icon.fallback);
                 row.marker_text.setStyle(.{ .color = marker.color });
                 row.marker_cell.asElement().style.color = marker.color;
             } else {

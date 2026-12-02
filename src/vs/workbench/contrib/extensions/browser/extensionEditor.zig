@@ -4,6 +4,8 @@
 // Markdown document layout replaces the README/changelog webviews. Local
 // manifest/README/changelog data is displayed without executing HTML.
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const model = @import("../common/extensions.zig");
 const service_mod = @import("extensionsWorkbenchService.zig");
@@ -331,6 +333,10 @@ pub const ExtensionEditor = struct {
         self.additional_scroll = @min(self.additional_scroll, if (self.additional_layout) |*layout| layout.maxScroll(self.viewport, false) else 0);
     }
 
+    fn iconText(self: *const ExtensionEditor, value: icon_presentation.Icon) []const u8 {
+        return if (self.palette) |palette| palette.icon(value) else value.fallback;
+    }
+
     pub fn setThemeColors(self: *ExtensionEditor, palette: ?*const theme.ThemeColors) void {
         self.palette = palette;
     }
@@ -653,14 +659,16 @@ pub const ExtensionEditor = struct {
         const normal = TextStyle{ .color = foreground };
         const dim = TextStyle{ .color = colors.dim };
         if (self.extension) |extension| {
-            try appendGlyph(doc, header, 0, 0, list.extension_glyph, strong);
+            _ = try appendEllipsizedText(doc, header, 0, 0, 1, self.iconText(icon_presentation.codicon(codicons.Codicon.extensions, "X")), strong);
             _ = try appendEllipsizedText(doc, header, 2, 0, width -| 2, extension.display_name, strong);
             var info_buffer: [512]u8 = undefined;
             var count_buffer: [32]u8 = undefined;
             var rating_buffer: [32]u8 = undefined;
             const installs = widgets.InstallCountWidget.getInstallLabel(extension, false, &count_buffer);
-            const rating = widgets.RatingsWidget.getRatingLabel(extension, false, &rating_buffer);
-            const info = std.fmt.bufPrint(&info_buffer, "{s}{s}  v{s}  {s}{s}{s}{s}{s}", .{ if (extension.publisher_verified) "✓ " else "", extension.publisher, extension.version, if (extension.is_pre_release) "Pre-Release" else if (extension.state == .Uninstalled) "Marketplace" else if (extension.is_builtin) "Built-in" else "Installed", if (installs != null) "  ↓" else "", installs orelse "", if (rating != null) "  " else "", rating orelse "" }) catch extension.publisher;
+            const rating = widgets.RatingsWidget.getRatingLabelWith(extension, false, &rating_buffer, if (self.palette) |palette| palette.icons else null);
+            const verified = if (extension.publisher_verified) self.iconText(icon_presentation.codicon(codicons.Codicon.verifiedFilled, "✓")) else "";
+            const download = if (installs != null) self.iconText(icon_presentation.codicon(codicons.Codicon.cloudDownload, "↓")) else "";
+            const info = std.fmt.bufPrint(&info_buffer, "{s}{s}  v{s}  {s}{s}{s}{s}{s}", .{ verified, extension.publisher, extension.version, if (extension.is_pre_release) "Pre-Release" else if (extension.state == .Uninstalled) "Marketplace" else if (extension.is_builtin) "Built-in" else "Installed", download, installs orelse "", if (rating != null) "  " else "", rating orelse "" }) catch extension.publisher;
             if (height > 1) _ = try appendEllipsizedText(doc, header, 1, 1, width -| 1, info, dim);
             if (height > 2) _ = try appendEllipsizedText(doc, header, 1, 2, width -| 1, extension.description, normal);
         } else _ = try appendEllipsizedText(doc, header, 0, 0, width, self.input.base.getName(), strong);
@@ -671,7 +679,11 @@ pub const ExtensionEditor = struct {
             for (self.actions(&available), 0..) |action, i| {
                 if (col >= width) break;
                 var label_buffer: [64]u8 = undefined;
-                const label = std.fmt.bufPrint(&label_buffer, " {s} ", .{action.label()}) catch action.label();
+                const action_text = if (action == .manage)
+                    self.iconText(icon_presentation.codicon(codicons.Codicon.gear, "⚙"))
+                else
+                    action.label();
+                const label = std.fmt.bufPrint(&label_buffer, " {s} ", .{action_text}) catch action_text;
                 _ = try appendEllipsizedText(doc, header, col, 3, width - col, label, .{
                     .color = colors.selection_foreground,
                     .background = colors.active_selection,

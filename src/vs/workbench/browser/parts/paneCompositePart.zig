@@ -25,13 +25,14 @@ const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
 const composite_bar = @import("./compositeBar.zig");
 const views = @import("../../common/views.zig");
+const terminal_icon = @import("../../../platform/theme/common/iconPresentation.zig");
 
 pub const PaneCompositeDescriptor = struct {
     id: []const u8,
     name: []const u8,
     order: usize = 0,
-    /// Single-cell glyph used by the terminal composite bars.
-    glyph: u21 = '?',
+    /// Upstream container icon, carrying the terminal plain-mode fallback.
+    icon: ?terminal_icon.Icon = null,
 };
 
 /// Port of `CompositeBarPosition`: where the pane composite bar lives when the

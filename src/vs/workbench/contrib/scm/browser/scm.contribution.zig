@@ -9,6 +9,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const scm = @import("../common/scm.zig");
+const codicons = @import("../../../../base/common/codicons.zig");
+const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 const SCMService = @import("../common/scmService.zig").SCMService;
 const SCMViewService = @import("scmViewService.zig").SCMViewService;
 const quick_diff = @import("../common/quickDiffService.zig");
@@ -158,7 +160,7 @@ pub const SCMContribution = struct {
         self.view_descriptors = descriptors;
         self.container = container;
         self.view_model = model;
-        container.setContainerMenuAction(.{ .id = "workbench.scm.action.showMenu", .label = "More Actions", .glyph = '…' });
+        container.setContainerMenuAction(.{ .id = "workbench.scm.action.showMenu", .label = "More Actions", .icon = terminal_icon.codicon(codicons.Codicon.ellipsis, "…") });
     }
 
     pub fn attachProvider(self: *SCMContribution, provider: *scm.ISCMProvider, quick_providers: []const *quick_diff.QuickDiffProvider, options: Options) !void {
@@ -414,7 +416,7 @@ pub fn registerViewContainer(registry: *@import("../../../common/views.zig").Vie
     _ = try registry.register(.{
         .id = "scm",
         .title = "Source Control",
-        .glyph = '\u{e702}',
+        .icon = terminal_icon.codicon(codicons.Codicon.sourceControl, "G"),
         .order = 2,
     }, .sidebar, .{});
 }

@@ -25,6 +25,7 @@ const WindowQueue = dispatch.Queue;
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 
 const FileIconThemeData = @import("fileIconThemeData.zig").FileIconThemeData;
+const ProductIconThemeData = @import("productIconThemeData.zig").ProductIconThemeData;
 const ConfigurationService = @import("../../configuration/browser/configurationService.zig").ConfigurationService;
 const ExtensionRegistry = @import("../../extensions/common/extensionsRegistry.zig").Registry;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
@@ -110,6 +111,11 @@ pub const ThemeService = struct {
     onDidColorThemeChange: Emitter(void),
     current_file_icon_theme: FileIconThemeData = .{},
     onDidFileIconThemeChange: Emitter(FileIconThemeData),
+    /// Selected product icon theme. The terminal has no custom icon-font
+    /// renderer, so only the definition lookup (direct and inherited
+    /// overrides) is observable; a host supplies definitions explicitly.
+    current_product_icon_theme: ProductIconThemeData,
+    onDidProductIconThemeChange: Emitter(void),
     file_icon_registry: ?*const ExtensionRegistry = null,
     configuration: ?*ConfigurationService = null,
     configuration_listener: ?usize = null,
@@ -176,6 +182,8 @@ pub const ThemeService = struct {
             .active = active,
             .onDidColorThemeChange = Emitter(void).init(allocator),
             .onDidFileIconThemeChange = .init(allocator),
+            .current_product_icon_theme = ProductIconThemeData.init(allocator),
+            .onDidProductIconThemeChange = .init(allocator),
         };
         try self.registerTheme("vs-dark", "Dark (Visual Studio)", .DARK);
         return self;
@@ -197,6 +205,8 @@ pub const ThemeService = struct {
         self.allocator.free(self.active_id);
         self.detachConfiguration();
         self.onDidFileIconThemeChange.deinit();
+        self.current_product_icon_theme.deinit();
+        self.onDidProductIconThemeChange.deinit();
         self.onDidColorThemeChange.deinit();
         if (self.owns_colors) {
             self.colors.deinit();
@@ -207,6 +217,18 @@ pub const ThemeService = struct {
 
     pub fn getFileIconTheme(self: *const ThemeService) FileIconThemeData {
         return self.current_file_icon_theme;
+    }
+
+    pub fn getProductIconTheme(self: *const ThemeService) *const ProductIconThemeData {
+        return &self.current_product_icon_theme;
+    }
+
+    /// Installs a product icon theme and announces the new definition set.
+    /// The service takes ownership of `theme`.
+    pub fn setProductIconTheme(self: *ThemeService, theme: ProductIconThemeData) !void {
+        self.current_product_icon_theme.deinit();
+        self.current_product_icon_theme = theme;
+        try self.onDidProductIconThemeChange.fire({});
     }
 
     pub fn setFileIconThemeRegistry(self: *ThemeService, registry: ?*const ExtensionRegistry) void {
@@ -764,6 +786,9 @@ pub const ThemeSettings = struct {
     pub const COLOR_THEME = "workbench.colorTheme";
     pub const FILE_ICON_THEME = "workbench.iconTheme";
     pub const PRODUCT_ICON_THEME = "workbench.productIconTheme";
+    /// Terminal-only font mode: `nerd` draws Codicon/Nerd Font glyphs, `plain`
+    /// draws the inventory fallbacks for fonts without those glyphs.
+    pub const ICON_MODE = "workbench.iconMode";
     pub const COLOR_CUSTOMIZATIONS = "workbench.colorCustomizations";
     pub const TOKEN_COLOR_CUSTOMIZATIONS = "editor.tokenColorCustomizations";
     pub const SEMANTIC_TOKEN_COLOR_CUSTOMIZATIONS = "editor.semanticTokenColorCustomizations";

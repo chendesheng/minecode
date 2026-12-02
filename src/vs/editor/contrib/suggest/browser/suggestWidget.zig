@@ -7,6 +7,8 @@
 
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const Position = @import("../../../common/core/position.zig").Position;
@@ -45,6 +47,7 @@ pub const Theme = struct {
     selected_background: ui.Color = .{ .r = 58, .g = 62, .b = 82 },
     selected_foreground: ui.Color = .{ .r = 255, .g = 255, .b = 255 },
     scrollbar_foreground: ui.Color = .{ .r = 160, .g = 160, .b = 170 },
+    icons: ?icon_presentation.IIconPresenter = null,
 };
 
 pub const SuggestWidget = struct {
@@ -302,7 +305,8 @@ pub const SuggestWidget = struct {
                 .white_space = .pre,
                 .flex_shrink = 0,
             });
-            const kind_text = try doc.createText(kindLetter(item.kind));
+            const kind_icon = kindIcon(item.kind);
+            const kind_text = try doc.createText(if (self.theme.icons) |icons| icons.resolveIcon(kind_icon) else kind_icon.fallback);
             kind_text.setStyle(.{ .color = if (selected) self.theme.selected_foreground else self.theme.dim_foreground });
             _ = try kind.appendChild(kind_text);
             _ = try row_node.appendChild(kind);
@@ -458,6 +462,41 @@ fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
     event.preventDefault();
 }
 
+/// Upstream kind-to-codicon mapping plus the terminal fallback for each kind.
+fn kindIcon(kind: completion.CompletionItemKind) icon_presentation.Icon {
+    return switch (kind) {
+        .Method => icon_presentation.codicon(codicons.Codicon.symbolMethod, "M"),
+        .Function => icon_presentation.codicon(codicons.Codicon.symbolMethod, "ƒ"),
+        .Constructor => icon_presentation.codicon(codicons.Codicon.symbolMethod, "C"),
+        .Field => icon_presentation.codicon(codicons.Codicon.symbolField, "F"),
+        .Variable => icon_presentation.codicon(codicons.Codicon.symbolVariable, "V"),
+        .Class => icon_presentation.codicon(codicons.Codicon.symbolClass, "C"),
+        .Struct => icon_presentation.codicon(codicons.Codicon.symbolStructure, "S"),
+        .Interface => icon_presentation.codicon(codicons.Codicon.symbolInterface, "I"),
+        .Module => icon_presentation.codicon(codicons.Codicon.symbolNamespace, "N"),
+        .Property => icon_presentation.codicon(codicons.Codicon.symbolProperty, "P"),
+        .Event => icon_presentation.codicon(codicons.Codicon.symbolEvent, "E"),
+        .Operator => icon_presentation.codicon(codicons.Codicon.symbolOperator, "O"),
+        .Unit => icon_presentation.codicon(codicons.Codicon.symbolRuler, "U"),
+        .Value => icon_presentation.codicon(codicons.Codicon.symbolEnum, "V"),
+        .Constant => icon_presentation.codicon(codicons.Codicon.symbolConstant, "C"),
+        .Enum => icon_presentation.codicon(codicons.Codicon.symbolEnum, "E"),
+        .EnumMember => icon_presentation.codicon(codicons.Codicon.symbolEnumMember, "E"),
+        .Keyword => icon_presentation.codicon(codicons.Codicon.symbolKeyword, "K"),
+        .Text => icon_presentation.codicon(codicons.Codicon.symbolKey, "T"),
+        .Color => icon_presentation.codicon(codicons.Codicon.symbolColor, "C"),
+        .File => icon_presentation.codicon(codicons.Codicon.symbolFile, "F"),
+        .Reference => icon_presentation.codicon(codicons.Codicon.goToFile, "R"),
+        .Customcolor => icon_presentation.codicon(codicons.Codicon.symbolColor, "C"),
+        .Folder => icon_presentation.codicon(codicons.Codicon.folder, "D"),
+        .TypeParameter => icon_presentation.codicon(codicons.Codicon.symbolParameter, "T"),
+        .User => icon_presentation.codicon(codicons.Codicon.account, "U"),
+        .Issue => icon_presentation.codicon(codicons.Codicon.issues, "!"),
+        .Tool => icon_presentation.codicon(codicons.Codicon.tools, "T"),
+        .Snippet => icon_presentation.codicon(codicons.Codicon.symbolSnippet, "S"),
+    };
+}
+
 fn kindLetter(kind: completion.CompletionItemKind) []const u8 {
     return switch (kind) {
         .Method => "M",
@@ -495,4 +534,9 @@ fn kindLetter(kind: completion.CompletionItemKind) []const u8 {
 test "suggestWidget: kind letters" {
     try std.testing.expectEqualStrings("M", kindLetter(.Method));
     try std.testing.expectEqualStrings("K", kindLetter(.Keyword));
+    try std.testing.expectEqualStrings("M", kindIcon(.Method).fallback);
+    try std.testing.expectEqualStrings("ƒ", kindIcon(.Function).fallback);
+    try std.testing.expectEqualStrings("C", kindIcon(.Class).fallback);
+    try std.testing.expectEqualStrings("S", kindIcon(.Snippet).fallback);
+    try std.testing.expectEqualStrings("symbol-method", kindIcon(.Method).theme_icon.id);
 }
