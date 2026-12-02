@@ -16466,6 +16466,25 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
             std.debug.print("cancel test: log=[{s}]\n", .{out});
             allocator.free(out);
         }
+        if (try captureGitTest(allocator, root, &.{ "config", "--get", "core.hooksPath" })) |out| {
+            std.debug.print("cancel test: hooksPath=[{s}]\n", .{out});
+            allocator.free(out);
+        }
+        var probe_argv = std.array_list.Managed([]const u8).init(allocator);
+        defer probe_argv.deinit();
+        try probe_argv.appendSlice(&.{ "git", "-C", root, "commit", "-m", "hook probe" });
+        if (std.process.run(allocator, std.testing.io, .{
+            .argv = probe_argv.items,
+            .stdout_limit = .limited(4096),
+            .stderr_limit = .limited(4096),
+            .timeout = .{ .duration = .{ .raw = std.Io.Duration.fromMilliseconds(2000), .clock = .awake } },
+        })) |probe| {
+            defer allocator.free(probe.stdout);
+            defer allocator.free(probe.stderr);
+            std.debug.print("cancel test: probe term={any} stdout=[{s}] stderr=[{s}]\n", .{ probe.term, probe.stdout, probe.stderr });
+        } else |probe_err| {
+            std.debug.print("cancel test: probe error={s}\n", .{@errorName(probe_err)});
+        }
         try std.testing.expect(provider.isCommitRunning());
     }
     try workbench.commands.execute("git.cancelOperation");
