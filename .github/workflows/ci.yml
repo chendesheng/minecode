@@ -169,11 +169,26 @@ jobs:
               if (-not (Test-Path $file)) { continue }
               foreach ($line in Get-Content $file) {
                 if ($annotated -ge 10) { break }
-                if ($line -match '\.\.\.FAIL|panic:|Segmentation|terminated with signal|error:') {
+                if ($line -match '\.\.\.FAIL|panic:|Segmentation|terminated with signal|failed command:|Build Summary:.*failed|error:') {
                   $msg = $line -replace "`r", '' -replace '%', '%25'
                   if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
                   Write-Output ("::error::" + $msg)
                   $annotated++
+                }
+              }
+            }
+            if ($annotated -eq 0) {
+              # Some failures (for example a killed or timed-out child process)
+              # print a summary without an `error:` line. Annotate the tail so
+              # the failure is still visible on the check run.
+              foreach ($file in @('e2e.err', 'e2e.out')) {
+                if (-not (Test-Path $file)) { continue }
+                $lines = @(Get-Content $file | Where-Object { $_.Trim().Length -gt 0 })
+                $take = [Math]::Min(10, $lines.Count)
+                for ($i = $lines.Count - $take; $i -lt $lines.Count; $i++) {
+                  $msg = $lines[$i] -replace "`r", '' -replace '%', '%25'
+                  if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+                  Write-Output ("::error::" + $msg)
                 }
               }
             }
