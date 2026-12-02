@@ -708,7 +708,9 @@ pub const TabDom = struct {
                 var paint = if (action.checked() == true) title_action_active_style else if (hovered) title_action_hover_style else title_action_style;
                 if (!action.enabled()) paint.fg = inactive_style.fg;
                 try self.fill(start, 3, paint);
-                try self.glyph(start + 1, title_control.EditorTitleControl.glyph(action), paint);
+                const action_icon = title_control.EditorTitleControl.glyphIcon(action);
+                const action_text = if (palette) |colors| colors.icon(action_icon) else action_icon.fallback;
+                _ = try self.label(start + 1, action_text, 1, paint);
                 if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = self.x + start, .end = self.x + start + 3, .id = action.id(), .enabled = action.enabled() });
                 slot += 1;
             }
