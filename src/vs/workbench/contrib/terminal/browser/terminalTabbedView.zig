@@ -484,7 +484,7 @@ pub const TerminalTabbedView = struct {
         if (t.terminal_picker) |picker| {
             if (active_title) |title| {
                 if (picker >= start) {
-                    _ = try domText.append(doc, root, picker -| origin_x, 0, 1, tabs.terminal_icon, paint);
+                    _ = try domText.append(doc, root, picker -| origin_x, 0, 1, tabs.runningIcon(palette), paint);
                     self.pushBlit(.{ .x = @floatFromInt(picker), .y = @floatFromInt(top), .w = 1, .h = 1 });
                     const title_width = try domText.append(doc, root, (picker + 2) -| origin_x, 0, t.new_terminal -| (picker + 4), title, paint);
                     if (title_width > 0) self.pushBlit(.{
@@ -493,19 +493,19 @@ pub const TerminalTabbedView = struct {
                         .w = @floatFromInt(title_width),
                         .h = 1,
                     });
-                    _ = try domText.append(doc, root, (t.new_terminal -| 2) -| origin_x, 0, 1, "⌄", paint);
+                    _ = try domText.append(doc, root, (t.new_terminal -| 2) -| origin_x, 0, 1, tabs.dropdownIcon(palette), paint);
                     self.pushBlit(.{ .x = @floatFromInt(t.new_terminal -| 2), .y = @floatFromInt(top), .w = 1, .h = 1 });
                 }
             }
         }
-        _ = try domText.append(doc, root, t.new_terminal -| origin_x, 0, 1, "+", paint);
+        _ = try domText.append(doc, root, t.new_terminal -| origin_x, 0, 1, tabs.addIcon(palette), paint);
         self.pushBlit(.{ .x = @floatFromInt(t.new_terminal), .y = @floatFromInt(top), .w = 1, .h = 1 });
-        _ = try domText.append(doc, root, (t.new_terminal + 1) -| origin_x, 0, 1, "⌄", paint);
+        _ = try domText.append(doc, root, (t.new_terminal + 1) -| origin_x, 0, 1, tabs.dropdownIcon(palette), paint);
         self.pushBlit(.{ .x = @floatFromInt(t.new_terminal + 1), .y = @floatFromInt(top), .w = 1, .h = 1 });
         if (t.split) |split| {
-            _ = try domText.append(doc, root, split -| origin_x, 0, 1, tabs.split_icon, paint);
+            _ = try domText.append(doc, root, split -| origin_x, 0, 1, tabs.splitIcon(palette), paint);
             self.pushBlit(.{ .x = @floatFromInt(split), .y = @floatFromInt(top), .w = 1, .h = 1 });
-            _ = try domText.append(doc, root, (split + 2) -| origin_x, 0, 1, tabs.kill_icon, paint);
+            _ = try domText.append(doc, root, (split + 2) -| origin_x, 0, 1, tabs.killIcon(palette), paint);
             self.pushBlit(.{ .x = @floatFromInt(split + 2), .y = @floatFromInt(top), .w = 1, .h = 1 });
         }
     }

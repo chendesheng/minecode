@@ -13,6 +13,8 @@ const ui = @import("ui");
 const domText = @import("../../../../base/browser/ui/domText.zig");
 const TerminalService = @import("./terminalService.zig").TerminalService;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 
 pub const narrow_view_width = 5;
 pub const wide_view_minimum_width = 10;
@@ -23,6 +25,38 @@ pub const maximum_width = 62;
 pub const terminal_icon = "❯";
 pub const split_icon = "⊞";
 pub const kill_icon = "×";
+
+fn resolveIcon(palette: ?*const ThemeColors, value: icon_presentation.Icon) []const u8 {
+    return if (palette) |colors| colors.icon(value) else value.fallback;
+}
+
+pub fn runningIcon(palette: ?*const ThemeColors) []const u8 {
+    return resolveIcon(palette, icon_presentation.codicon(codicons.Codicon.terminal, terminal_icon));
+}
+
+pub fn stoppedIcon(palette: ?*const ThemeColors) []const u8 {
+    return resolveIcon(palette, icon_presentation.codicon(codicons.Codicon.warning, "!"));
+}
+
+pub fn splitIcon(palette: ?*const ThemeColors) []const u8 {
+    return resolveIcon(palette, icon_presentation.codicon(codicons.Codicon.splitHorizontal, split_icon));
+}
+
+pub fn killIcon(palette: ?*const ThemeColors) []const u8 {
+    return resolveIcon(palette, icon_presentation.codicon(codicons.Codicon.trash, kill_icon));
+}
+
+pub fn dragTargetIcon(palette: ?*const ThemeColors) []const u8 {
+    return resolveIcon(palette, icon_presentation.codicon(codicons.Codicon.triangleRight, "▸"));
+}
+
+pub fn addIcon(palette: ?*const ThemeColors) []const u8 {
+    return resolveIcon(palette, icon_presentation.codicon(codicons.Codicon.add, "+"));
+}
+
+pub fn dropdownIcon(palette: ?*const ThemeColors) []const u8 {
+    return resolveIcon(palette, icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄"));
+}
 
 pub const TerminalTabList = struct {
     width: usize = default_width,
@@ -176,7 +210,7 @@ pub fn appendRow(
     const end = width -| if (actions) @as(usize, 4) else 0;
 
     if (row.drag_target) {
-        _ = try domText.append(doc, node, 0, 0, 1, "▸", .{ .color = fg });
+        _ = try domText.append(doc, node, 0, 0, 1, dragTargetIcon(palette), .{ .color = fg });
     }
 
     var used: usize = @min(1, end);
@@ -184,7 +218,7 @@ pub fn appendRow(
         const prefix = if (row.group_first) "┌ " else if (row.group_last) "└ " else "├ ";
         used += try domText.append(doc, node, used, 0, end -| used, prefix, .{ .color = fg });
     }
-    used += try domText.append(doc, node, used, 0, end -| used, if (row.running) terminal_icon else "!", .{ .color = fg });
+    used += try domText.append(doc, node, used, 0, end -| used, if (row.running) runningIcon(palette) else stoppedIcon(palette), .{ .color = fg });
     if (width >= midpoint_view_width and used + 1 < end) {
         used += 1;
         used += try domText.append(doc, node, used, 0, end -| used, row.title, .{ .color = fg });
@@ -193,8 +227,8 @@ pub fn appendRow(
         }
     }
     if (actions) {
-        _ = try domText.append(doc, node, width - 4, 0, 1, split_icon, .{ .color = fg });
-        _ = try domText.append(doc, node, width - 2, 0, 1, kill_icon, .{ .color = fg });
+        _ = try domText.append(doc, node, width - 4, 0, 1, splitIcon(palette), .{ .color = fg });
+        _ = try domText.append(doc, node, width - 2, 0, 1, killIcon(palette), .{ .color = fg });
     }
 }
 
