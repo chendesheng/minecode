@@ -281,6 +281,7 @@ pub const Model = struct {
     workspace_binding: ?WorkspaceBinding = null,
     repository_count_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
     git_missing_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
+    operation_in_progress_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
 
     pub fn init(allocator: Allocator) Model {
         return .{ .allocator = allocator, .on_did_open_repository = .init(allocator), .on_did_close_repository = .init(allocator) };
@@ -531,6 +532,7 @@ pub const Model = struct {
         if (open_options.context_keys) |keys| {
             if (self.repository_count_key == null) self.repository_count_key = try keys.createKey("gitOpenRepositoryCount", .{ .string = "0" });
             if (self.git_missing_key == null) self.git_missing_key = try keys.createKey("git.missing", .{ .boolean = false });
+            if (self.operation_in_progress_key == null) self.operation_in_progress_key = try keys.createKey("operationInProgress", .{ .boolean = false });
         }
         if (open_options.configuration) |configuration| {
             if (!configuration.getBool("git.enabled", true)) return null;
@@ -623,6 +625,7 @@ pub const Model = struct {
 
         const provider = try Repository.create(self.allocator, cli, concrete, root, open_options.host);
         errdefer provider.destroy();
+        provider.setOperationObserver(.{ .context = self, .notify = operationStateChanged });
         provider.attachWindow(open_options.window);
         if (open_options.host_service) |host| try provider.attachHostService(host);
         try provider.setConfiguration(open_options.configuration);
@@ -634,6 +637,7 @@ pub const Model = struct {
             self.git_root = provider.root;
         }
         self.updateRepositoryCount();
+        self.updateOperationInProgress();
         self.on_did_open_repository.fire(provider) catch {};
         return provider;
     }
@@ -708,8 +712,23 @@ pub const Model = struct {
             const concrete = provider.repository;
             provider.destroy();
             if (self.git) |cli| cli.removeRepository(concrete);
+            self.updateOperationInProgress();
             return;
         }
+    }
+
+    fn operationStateChanged(context: *anyopaque) void {
+        const self: *Model = @ptrCast(@alignCast(context));
+        self.updateOperationInProgress();
+    }
+
+    fn updateOperationInProgress(self: *Model) void {
+        const key = self.operation_in_progress_key orelse return;
+        var active = false;
+        for (self.open_repositories.items) |provider| {
+            if (provider.operations.shouldDisableCommands()) active = true;
+        }
+        key.set(.{ .boolean = active });
     }
 
     pub fn repositories(self: *const Model) []const *Repository {
@@ -874,6 +893,7 @@ pub const Model = struct {
         if (self.workspace_binding) |binding| binding.listener.dispose();
         if (self.repository_count_key) |key| key.reset();
         if (self.git_missing_key) |key| key.reset();
+        if (self.operation_in_progress_key) |key| key.reset();
         self.repository_scan_task.schedule(null);
         while (self.pending_repository_openings.pop()) |pending| pending.cancel();
         self.pending_repository_openings.deinit(self.allocator);

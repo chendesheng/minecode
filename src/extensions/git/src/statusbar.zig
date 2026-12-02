@@ -8,10 +8,10 @@
 //
 // Terminal adaptations and remaining gaps:
 // - Codicon icons are projected to single-cell text glyphs.
-// - Operation progress states (`Checking Out Branch/Tag...`, sync/commit
-//   spinners, disabled command while an operation runs) are not represented:
-//   the terminal Git commands run synchronously and the extension's
-//   OperationManager is not ported.
+// - Operation progress states use upstream's disabled command and tooltip,
+//   with `◌` standing in for the codicon spinner. `RepositoryState` carries
+//   the `Repository.operations` checkout/commit/sync running flags and the
+//   running checkout's `refLabel`.
 // - Branch protection uses the snapshot flag; the branch-protection provider
 //   registry is not ported, so the flag is currently always false.
 // - Remote source publishers are not available in the terminal Git model, so
@@ -55,6 +55,12 @@ pub const RepositoryState = struct {
     /// `git.branchProtection` settings provider; providers contributed through
     /// the Git extension API are not bridged into the native workbench.
     is_branch_protected: bool = false,
+    /// Running states from `Repository.operations` (operation.ts).
+    is_checkout_running: bool = false,
+    is_commit_running: bool = false,
+    is_sync_running: bool = false,
+    /// `CheckoutOperation.refLabel`, set while a checkout is running.
+    ref_label: ?[]const u8 = null,
 
     /// Upstream `Repository.headLabel`.
     pub fn headLabel(self: RepositoryState, allocator: Allocator) ![]const u8 {
@@ -116,14 +122,27 @@ pub const RepositoryState = struct {
 
 pub const CheckoutStatusBar = struct {
     pub fn command(_: *const CheckoutStatusBar, repository: RepositoryState, allocator: Allocator) !Command {
-        const tooltip_text = "Checkout Branch/Tag...";
-        var label = try repository.headLabel(allocator);
-        if (repository.rebase_in_progress) {
-            label = try std.fmt.allocPrint(allocator, "{s} (Rebasing)", .{label});
-        }
-        const icon = checkoutIcon(repository);
+        const tooltip_text: []const u8 = if (repository.is_checkout_running)
+            "Checking Out Branch/Tag..."
+        else if (repository.is_commit_running)
+            "Committing Changes..."
+        else if (repository.is_sync_running)
+            "Synchronizing Changes..."
+        else
+            "Checkout Branch/Tag...";
+        const label = if (repository.ref_label) |value|
+            try allocator.dupe(u8, value)
+        else blk: {
+            var head_label = try repository.headLabel(allocator);
+            if (repository.rebase_in_progress) {
+                head_label = try std.fmt.allocPrint(allocator, "{s} (Rebasing)", .{head_label});
+            }
+            break :blk head_label;
+        };
+        const icon = if (repository.is_checkout_running) glyph_loading else checkoutIcon(repository);
+        const running = repository.is_checkout_running or repository.is_commit_running or repository.is_sync_running;
         return .{
-            .id = checkout_command_id,
+            .id = if (running) "" else checkout_command_id,
             .title = try std.fmt.allocPrint(allocator, "{s} {s}", .{ icon, label }),
             .tooltip = try std.fmt.allocPrint(allocator, "{s}, {s}", .{ label, tooltip_text }),
         };
@@ -180,6 +199,19 @@ pub const SyncStatusBar = struct {
             }
         }
 
+        if (repository.is_checkout_running) {
+            command_id = "";
+            tooltip = "Checking Out Changes...";
+        }
+        if (repository.is_commit_running) {
+            command_id = "";
+            tooltip = "Committing Changes...";
+        }
+        if (repository.is_sync_running) {
+            icon = glyph_loading;
+            command_id = "";
+            tooltip = "Synchronizing Changes...";
+        }
         const title = std.mem.trim(u8, try std.fmt.allocPrint(allocator, "{s} {s}", .{ icon, text }), " ");
         return .{
             .id = command_id,
@@ -246,6 +278,24 @@ test "statusbar: checkout title, tooltip and icons" {
     repo = .{ .head = .{ .ref = .{ .ref_type = .head, .commit = "abcdef" } } };
     commands = try bar.commands(repo, allocator);
     try std.testing.expectEqualStrings("\u{25CF} abcdef", commands[0].title);
+
+    // Running operations disable the command and show the upstream progress
+    // tooltip and loading glyphs.
+    repo = .{ .head = branch, .is_checkout_running = true, .ref_label = "feature" };
+    commands = try bar.commands(repo, allocator);
+    try std.testing.expectEqualStrings("", commands[0].id);
+    try std.testing.expectEqualStrings("\u{25CC} feature", commands[0].title);
+    try std.testing.expectEqualStrings("feature, Checking Out Branch/Tag...", commands[0].tooltip.?);
+
+    repo = .{ .head = branch, .is_commit_running = true };
+    commands = try bar.commands(repo, allocator);
+    try std.testing.expectEqualStrings("", commands[0].id);
+    try std.testing.expectEqualStrings("main, Committing Changes...", commands[0].tooltip.?);
+
+    repo = .{ .head = branch, .is_sync_running = true };
+    commands = try bar.commands(repo, allocator);
+    try std.testing.expectEqualStrings("", commands[0].id);
+    try std.testing.expectEqualStrings("main, Synchronizing Changes...", commands[0].tooltip.?);
 }
 
 test "statusbar: sync/publish command matrix" {
@@ -266,6 +316,26 @@ test "statusbar: sync/publish command matrix" {
     try std.testing.expectEqual(@as(usize, 2), commands.len);
     try std.testing.expectEqualStrings("git.sync", commands[1].id);
     try std.testing.expectEqualStrings("\u{21BB} 2\u{2193} 3\u{2191}", commands[1].title);
+
+    repo.is_sync_running = true;
+    commands = try bar.commands(repo, allocator);
+    try std.testing.expectEqualStrings("", commands[1].id);
+    try std.testing.expect(std.mem.startsWith(u8, commands[1].title, "\u{25CC}"));
+    try std.testing.expectEqualStrings("Synchronizing Changes...", commands[1].tooltip.?);
+
+    repo.is_sync_running = false;
+    repo.is_commit_running = true;
+    commands = try bar.commands(repo, allocator);
+    try std.testing.expectEqualStrings("", commands[1].id);
+    try std.testing.expectEqualStrings("Committing Changes...", commands[1].tooltip.?);
+
+    repo.is_commit_running = false;
+    repo.is_checkout_running = true;
+    commands = try bar.commands(repo, allocator);
+    try std.testing.expectEqualStrings("", commands[1].id);
+    try std.testing.expectEqualStrings("Checking Out Changes...", commands[1].tooltip.?);
+    repo.is_checkout_running = false;
+    commands = try bar.commands(repo, allocator);
     try std.testing.expectEqualStrings("Pull 2 and push 3 commits between origin/main", commands[1].tooltip.?);
 
     head.upstream = null;

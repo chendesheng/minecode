@@ -24,6 +24,11 @@ const git_browser = @import("../../../vs/workbench/contrib/git/browser/gitServic
 const git_mod = @import("./git.zig");
 const statusbar_mod = @import("statusbar.zig");
 const branch_protection = @import("branchProtection.zig");
+const operation_mod = @import("operation.zig");
+pub const OperationObserver = struct {
+    context: *anyopaque,
+    notify: *const fn (context: *anyopaque) void,
+};
 const history_provider_mod = @import("./historyProvider.zig");
 const configuration = @import("../../../vs/platform/configuration/common/configuration.zig");
 const ConfigurationService = @import("../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
@@ -132,6 +137,277 @@ const StatusJob = struct {
     }
 };
 
+/// A blocking Git request executed by an operation fiber. Process I/O suspends
+/// the fiber on the window WorkerIo; the backing worker performs the syscalls.
+pub const OperationRequest = union(enum) {
+    checkout: struct {
+        treeish: []const u8,
+        options: git_mod.Git.CheckoutOptions,
+        pull_before_checkout: bool,
+    },
+    checkout_remote: struct { remote_ref: []const u8 },
+    checkout_detached: struct { treeish: []const u8 },
+    create_branch: struct { name: []const u8, ref: ?[]const u8 },
+    stash: struct { include_untracked: bool },
+    stash_pop_latest,
+    discard_working_changes,
+    commit: struct {
+        message: []const u8,
+        files: []const []const u8,
+        options: git_common.GitCommitOptions,
+    },
+    remote: struct { action: git_mod.Git.RemoteAction, remote_name: ?[]const u8 },
+    sync_check: struct { fetch_on_pull: bool, ignore_rebase_warning: bool },
+    sync_transfer: struct {
+        rebase: bool,
+        tags: bool,
+        auto_stash: bool,
+        follow_tags: bool,
+    },
+};
+
+/// Called on the window thread exactly once unless the repository is disposed
+/// first, in which case `dispose` runs instead (`complete` is never called).
+pub const OperationHandler = struct {
+    context: *anyopaque,
+    complete: *const fn (context: *anyopaque, result: anyerror!void) void,
+    dispose: *const fn (context: *anyopaque) void,
+};
+
+fn cloneOperation(arena: Allocator, operation: operation_mod.Operation) !operation_mod.Operation {
+    var copy = operation;
+    if (operation.ref_label) |label| copy.ref_label = try arena.dupe(u8, label);
+    return copy;
+}
+
+fn cloneRequest(arena: Allocator, request: OperationRequest) !OperationRequest {
+    return switch (request) {
+        .checkout => |value| .{ .checkout = .{
+            .treeish = try arena.dupe(u8, value.treeish),
+            .options = value.options,
+            .pull_before_checkout = value.pull_before_checkout,
+        } },
+        .checkout_remote => |value| .{ .checkout_remote = .{ .remote_ref = try arena.dupe(u8, value.remote_ref) } },
+        .checkout_detached => |value| .{ .checkout_detached = .{ .treeish = try arena.dupe(u8, value.treeish) } },
+        .create_branch => |value| .{ .create_branch = .{
+            .name = try arena.dupe(u8, value.name),
+            .ref = if (value.ref) |ref| try arena.dupe(u8, ref) else null,
+        } },
+        .stash => |value| .{ .stash = .{ .include_untracked = value.include_untracked } },
+        .stash_pop_latest => .stash_pop_latest,
+        .discard_working_changes => .discard_working_changes,
+        .commit => |value| blk: {
+            const cloned_files = try arena.alloc([]const u8, value.files.len);
+            for (value.files, 0..) |file, index| cloned_files[index] = try arena.dupe(u8, file);
+            break :blk .{ .commit = .{
+                .message = try arena.dupe(u8, value.message),
+                .files = cloned_files,
+                .options = value.options,
+            } };
+        },
+        .remote => |value| .{ .remote = .{
+            .action = value.action,
+            .remote_name = if (value.remote_name) |name| try arena.dupe(u8, name) else null,
+        } },
+        .sync_check => |value| .{ .sync_check = value },
+        .sync_transfer => |value| .{ .sync_transfer = value },
+    };
+}
+
+const QueuedOperation = struct {
+    arena: std.heap.ArenaAllocator,
+    operation: operation_mod.Operation,
+    request: OperationRequest,
+    handler: OperationHandler,
+
+    fn create(allocator: Allocator, operation: operation_mod.Operation, request: OperationRequest, handler: OperationHandler) !*QueuedOperation {
+        const self = try allocator.create(QueuedOperation);
+        self.* = .{
+            .arena = std.heap.ArenaAllocator.init(allocator),
+            .operation = operation,
+            .request = request,
+            .handler = handler,
+        };
+        errdefer {
+            self.arena.deinit();
+            allocator.destroy(self);
+        }
+        const arena = self.arena.allocator();
+        self.operation = try cloneOperation(arena, operation);
+        self.request = try cloneRequest(arena, request);
+        return self;
+    }
+
+    fn destroy(self: *QueuedOperation, allocator: Allocator) void {
+        self.arena.deinit();
+        allocator.destroy(self);
+    }
+};
+
+/// One running request. The fiber runs on the window thread but suspends on
+/// WorkerIo I/O; status bars, events and user completions are only touched from
+/// `Repository.applyOperationJob` after the fiber posted its completion.
+const OperationJob = struct {
+    owner: *Repository,
+    queued: *QueuedOperation,
+    /// The window WorkerIo. The operation fiber awaits process I/O through it,
+    /// so `future.cancel` interrupts `std.process.run` and its deferred
+    /// `child.kill` terminates the Git process.
+    io: std.Io,
+    exe: []const u8,
+    timeout: std.Io.Timeout,
+    max_file_size: usize,
+    completion: dispatch.Task,
+    future: std.Io.Future(void) = undefined,
+    result: ?anyerror = null,
+    canceled: bool = false,
+
+    fn create(owner: *Repository, queued: *QueuedOperation, window: *dispatch.Queue) !*OperationJob {
+        const git = owner.git orelse return error.NoGit;
+        const job = try std.heap.page_allocator.create(OperationJob);
+        job.* = .{
+            .owner = owner,
+            .queued = queued,
+            .io = window.io,
+            .exe = git.exe,
+            .timeout = git.timeout,
+            .max_file_size = git.max_file_size,
+            .completion = .{ .queue = window, .context = owner, .run = Repository.applyOperationJob, .progress = true },
+        };
+        return job;
+    }
+
+    fn run(job: *OperationJob) void {
+        defer job.completion.post();
+        var arena = std.heap.ArenaAllocator.init(job.owner.allocator);
+        defer arena.deinit();
+        var git = git_mod.Git.init(arena.allocator(), .{ .git_path = job.exe, .io = job.io }) catch |err| {
+            job.result = err;
+            return;
+        };
+        defer git.deinit();
+        git.timeout = job.timeout;
+        git.max_file_size = job.max_file_size;
+        runRequest(job, git) catch |err| {
+            job.result = err;
+        };
+    }
+
+    fn runRequest(job: *OperationJob, git: *Git) anyerror!void {
+        const root = job.owner.root;
+        const request = job.queued.request;
+        switch (request) {
+            .checkout => |value| {
+                if (value.pull_before_checkout and !value.options.detached) {
+                    fastForwardBranchWorker(git, job.owner.allocator, root, value.treeish) catch {};
+                }
+                try git.checkout(root, value.treeish, value.options);
+            },
+            .checkout_remote => |value| {
+                if (try git.findTrackingBranch(job.owner.allocator, root, value.remote_ref)) |branch| {
+                    defer job.owner.allocator.free(branch);
+                    try git.checkout(root, branch, .{});
+                } else {
+                    try git.checkout(root, value.remote_ref, .{ .track = true });
+                }
+            },
+            .checkout_detached => |value| try git.checkout(root, value.treeish, .{ .detached = true }),
+            .create_branch => |value| try git.createBranch(root, value.name, true, value.ref),
+            .stash => |value| try git.createStash(root, null, value.include_untracked, false),
+            .stash_pop_latest => try git.popStash(root, null),
+            .discard_working_changes => try discardWorkingChanges(git, job.io, job.owner.allocator, root),
+            .commit => |value| try git.commitFiles(root, value.files, value.message, value.options),
+            .remote => |value| try git.runRemoteAction(root, value.action, value.remote_name),
+            .sync_check => |value| {
+                if (value.fetch_on_pull) try git.runRemoteAction(root, .fetch, null);
+                if (value.ignore_rebase_warning) return;
+                var state = try git.status(root);
+                defer state.deinit(git.allocator);
+                const head = state.head orelse return;
+                const branch = head.ref.name orelse return;
+                if (head.upstream == null) return;
+                if (try git.maybeRebased(job.owner.allocator, root, branch)) return error.MaybeRebased;
+            },
+            .sync_transfer => |value| try syncTransferWorker(git, root, value),
+        }
+    }
+};
+
+fn fastForwardBranchWorker(git: *Git, allocator: Allocator, root: []const u8, name: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const branch = (try git.getBranch(a, root, name)) orelse return;
+    const upstream = branch.upstream orelse return;
+    const branch_name = branch.ref.name orelse return;
+    const refspec = try std.fmt.allocPrint(a, "{s}:{s}", .{ upstream.name, branch_name });
+    git.fetchRef(root, upstream.remote, refspec) catch |err| switch (err) {
+        error.BranchFastForwardRejected => return,
+        else => return err,
+    };
+}
+
+fn syncTransferWorker(git: *Git, root: []const u8, options: anytype) !void {
+    var state = try git.status(root);
+    defer state.deinit(git.allocator);
+    const head = state.head orelse return;
+    const upstream = head.upstream orelse {
+        try git.runRemoteAction(root, .push, null);
+        return;
+    };
+    var read_only = false;
+    for (state.remotes) |remote_entry| {
+        if (std.mem.eql(u8, remote_entry.name, upstream.remote)) read_only = remote_entry.is_read_only;
+    }
+    try git.pull(root, .{
+        .remote = upstream.remote,
+        .branch = upstream.name,
+        .rebase = options.rebase,
+        .tags = options.tags,
+        .auto_stash = options.auto_stash,
+    });
+    if (read_only) return;
+    var after = try git.status(root);
+    defer after.deinit(git.allocator);
+    const ahead = if (after.head) |value| value.ahead else null;
+    if (ahead != null and ahead.? == 0) return;
+    const branch = head.ref.name orelse return;
+    const refspec = try std.fmt.allocPrint(git.allocator, "{s}:{s}", .{ branch, upstream.name });
+    defer git.allocator.free(refspec);
+    try git.push(root, .{
+        .remote = upstream.remote,
+        .refspec = refspec,
+        .follow_tags = options.follow_tags,
+    });
+}
+
+fn discardWorkingChanges(git: *Git, io: std.Io, allocator: Allocator, root: []const u8) !void {
+    var state = try git.status(root);
+    defer state.deinit(git.allocator);
+    var restore_paths = std.array_list.Managed([]const u8).init(allocator);
+    defer restore_paths.deinit();
+    for (state.working_tree_changes) |change| {
+        if (change.path.len == 0) continue;
+        try restore_paths.append(change.path);
+        if (change.original_path) |original| try restore_paths.append(original);
+    }
+    if (restore_paths.items.len > 0) try git.runResourceAction(root, .restore, restore_paths.items);
+    for (state.untracked_changes) |change| {
+        if (change.path.len == 0) continue;
+        const absolute = try std.fs.path.join(allocator, &.{ root, change.path });
+        defer allocator.free(absolute);
+        const stat = std.Io.Dir.cwd().statFile(io, absolute, .{}) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+        if (stat.kind == .directory) {
+            try std.Io.Dir.cwd().deleteTree(io, absolute);
+        } else {
+            try std.Io.Dir.cwd().deleteFile(io, absolute);
+        }
+    }
+}
+
 pub const ResourceKind = enum { merge, index, working, untracked };
 
 pub const GitScmResource = struct {
@@ -211,6 +487,10 @@ pub const Repository = struct {
     /// tooltips valid until the UI has consumed the newest command list.
     status_bar_arenas: [2]std.heap.ArenaAllocator,
     status_bar_generation: usize = 0,
+    operations: operation_mod.OperationManager,
+    operation_queue: std.array_list.Managed(*QueuedOperation),
+    operation_job: ?*OperationJob = null,
+    operation_observer: ?OperationObserver = null,
     host: Host,
     groups: [3]GitScmGroup,
     group_pointers: [3]*scm.ISCMResourceGroup,
@@ -276,6 +556,8 @@ pub const Repository = struct {
             .branch = null,
             .branch_protection = branch_protection.Protection.init(allocator),
             .status_bar_arenas = .{ std.heap.ArenaAllocator.init(allocator), std.heap.ArenaAllocator.init(allocator) },
+            .operations = operation_mod.OperationManager.init(allocator),
+            .operation_queue = std.array_list.Managed(*QueuedOperation).init(allocator),
             .host = host,
             .groups = undefined,
             .group_pointers = undefined,
@@ -297,6 +579,8 @@ pub const Repository = struct {
             self.on_groups.deinit();
             self.branch_protection.deinit();
             for (&self.status_bar_arenas) |*arena| arena.deinit();
+            self.operation_queue.deinit();
+            self.operations.deinit();
         }
 
         const group_ids = [_][]const u8{ "merge", "index", "working" };
@@ -398,6 +682,115 @@ pub const Repository = struct {
 
     pub fn attachWindow(self: *Repository, window: *dispatch.Queue) void {
         self.status_timer = .{ .queue = window, .context = self, .run = updateWhenIdle };
+    }
+
+    /// Mirrors upstream `Model`'s per-repository operation listener: the model
+    /// aggregates `shouldDisableCommands()` across open repositories into the
+    /// `operationInProgress` context key.
+    pub fn setOperationObserver(self: *Repository, observer: ?OperationObserver) void {
+        self.operation_observer = observer;
+    }
+
+    /// Starts a blocking Git request. Only one request runs at a time; later
+    /// requests wait in FIFO order, matching the terminal's single Git
+    /// delegate. The handler is consumed on success.
+    pub fn startOperation(self: *Repository, operation: operation_mod.Operation, request: OperationRequest, handler: OperationHandler) !void {
+        if (self.git == null) return error.NoGit;
+        const queued = try QueuedOperation.create(self.allocator, operation, request, handler);
+        if (self.operation_job != null) {
+            errdefer queued.destroy(self.allocator);
+            try self.operation_queue.append(queued);
+            self.updateOperationUi();
+            return;
+        }
+        self.beginOperation(queued) catch |err| {
+            queued.destroy(self.allocator);
+            return err;
+        };
+    }
+
+    fn beginOperation(self: *Repository, queued: *QueuedOperation) !void {
+        try self.operations.start(queued.operation);
+        errdefer self.operations.end(queued.operation);
+        const window = self.status_timer.queue orelse return error.WindowUnavailable;
+        const job = try OperationJob.create(self, queued, window);
+        errdefer std.heap.page_allocator.destroy(job);
+        job.future = window.io.concurrent(OperationJob.run, .{job}) catch return error.OperationStartFailed;
+        self.operation_job = job;
+        self.updateOperationUi();
+    }
+
+    fn startNextOperation(self: *Repository) void {
+        if (self.operation_job != null or self.operation_queue.items.len == 0) return;
+        const queued = self.operation_queue.orderedRemove(0);
+        self.beginOperation(queued) catch |err| {
+            const handler = queued.handler;
+            queueHandlerFailure(handler, err);
+            queued.destroy(self.allocator);
+            self.startNextOperation();
+        };
+    }
+
+    fn applyOperationJob(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *Repository = @ptrCast(@alignCast(context));
+        const job = self.operation_job orelse return false;
+        job.future.await(job.completion.queue.?.io);
+        self.operation_job = null;
+        const result: anyerror!void = if (job.canceled) error.CancellationError else if (job.result) |err| err else {};
+        self.operations.end(job.queued.operation);
+        const queued = job.queued;
+        std.heap.page_allocator.destroy(job);
+        self.updateOperationUi();
+        queued.handler.complete(queued.handler.context, result);
+        queued.destroy(self.allocator);
+        self.startNextOperation();
+        return true;
+    }
+
+    fn queueHandlerFailure(handler: OperationHandler, err: anyerror) void {
+        handler.complete(handler.context, err);
+    }
+
+    /// Upstream cancels the running progress notification; the terminal exposes
+    /// this through `git.cancelOperation`.
+    pub fn cancelOperation(self: *Repository) bool {
+        const job = self.operation_job orelse return false;
+        const window = self.status_timer.queue orelse return false;
+        job.canceled = true;
+        job.future.cancel(window.io);
+        return true;
+    }
+
+    pub fn isCheckoutRunning(self: *const Repository) bool {
+        return self.operations.isRunning(.checkout) or self.operations.isRunning(.checkout_tracking);
+    }
+
+    pub fn isCommitRunning(self: *const Repository) bool {
+        return self.operations.isRunning(.commit);
+    }
+
+    pub fn isSyncRunning(self: *const Repository) bool {
+        return self.operations.isRunning(.sync) or self.operations.isRunning(.push) or self.operations.isRunning(.pull);
+    }
+
+    pub fn isOperationIdle(self: *const Repository) bool {
+        return self.operations.isIdle();
+    }
+
+    /// Whether a request is running or waiting in the FIFO.
+    pub fn hasPendingOperations(self: *const Repository) bool {
+        return self.operation_job != null or self.operation_queue.items.len > 0;
+    }
+
+    fn activeCheckoutRefLabel(self: *const Repository) ?[]const u8 {
+        const job = self.operation_job orelse return null;
+        return job.queued.operation.ref_label;
+    }
+
+    fn updateOperationUi(self: *Repository) void {
+        if (self.operation_observer) |observer| observer.notify(observer.context);
+        self.updateStatusBarCommands();
+        self.on_change.fire({}) catch {};
     }
 
     pub fn onFileChange(self: *Repository, path: []const u8) void {
@@ -551,6 +944,23 @@ pub const Repository = struct {
         self.on_groups.deinit();
         self.branch_protection.deinit();
         for (&self.status_bar_arenas) |*arena| arena.deinit();
+        if (self.operation_job) |job| {
+            job.canceled = true;
+            if (self.status_timer.queue) |window| {
+                job.future.cancel(window.io);
+                job.future.await(window.io);
+            }
+            job.queued.handler.dispose(job.queued.handler.context);
+            job.queued.destroy(self.allocator);
+            std.heap.page_allocator.destroy(job);
+            self.operation_job = null;
+        }
+        for (self.operation_queue.items) |queued| {
+            queued.handler.dispose(queued.handler.context);
+            queued.destroy(self.allocator);
+        }
+        self.operation_queue.deinit();
+        self.operations.deinit();
         if (self.branch) |branch| allocator.free(branch);
         allocator.free(self.root);
         allocator.free(self.id);
@@ -815,6 +1225,10 @@ pub const Repository = struct {
             .rebase_in_progress = state.rebase_in_progress,
             .is_hidden = self.base.is_hidden,
             .is_branch_protected = self.isBranchProtected(state.head),
+            .is_checkout_running = self.isCheckoutRunning(),
+            .is_commit_running = self.isCommitRunning(),
+            .is_sync_running = self.isSyncRunning(),
+            .ref_label = self.activeCheckoutRefLabel(),
         }, arena.allocator()) catch return;
         self.base.status_bar_commands = commands;
         self.status_bar_generation = next;
