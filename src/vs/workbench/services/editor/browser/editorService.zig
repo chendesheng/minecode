@@ -553,7 +553,6 @@ pub const EditorService = struct {
 const Allocator = std.mem.Allocator;
 const TextFileRead = text_files.TextFileRead;
 const media_preview = @import("../../../contrib/mediaPreview/common/mediaPreview.zig");
-const extensions_registry = @import("../../extensions/common/extensionsRegistry.zig");
 const json_language = @import("../../language/common/jsonLanguageClient.zig");
 const LanguageFeaturesService = @import("../../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const HistoryService = @import("../../history/browser/historyService.zig").HistoryService;
@@ -581,7 +580,7 @@ pub const EditorOpening = struct {
     text_file_service: *text_files.TextFileService,
     text_model_resolver: *TextModelResolverService,
     history: *HistoryService,
-    declarative: *const ?*const extensions_registry.Registry,
+    language_catalog: *const ?*const @import("../../../../editor/common/services/languageCatalog.zig").LanguageCatalog,
     json_client: *const ?*json_language.Client,
     language_features: *const ?*LanguageFeaturesService,
     host: struct {
@@ -1801,17 +1800,17 @@ pub const EditorOpening = struct {
             .encoding_name = @tagName(loaded.encoding),
             .absolute_path = loaded.absolute_path,
         };
-        const editor = try Editor.createWithExtensionsFromLoadedText(
+        const editor = try Editor.createWithLanguageCatalogFromLoadedText(
             self.allocator,
             self.io,
             &resolved,
             path,
             size.width,
             size.height,
-            self.declarative.*,
-            self.json_client.*,
+            self.language_catalog.*,
             .{ .reserve_scrollbar = true, .undo_store = try self.text_model_resolver.undoRedoStore() },
         );
+        editor.setJsonLanguageClient(self.json_client.*);
         try self.openCreatedTextEditor(path, editor, options);
     }
 

@@ -11,12 +11,8 @@ src/vs/workbench/test/browser/workbenchTestServices.zig -> src/vs/workbench/brow
 # editor -> workbench: editor styling and theme loading (migration order 2).
 
 # editor -> workbench: editor and language integration (migration order 3).
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/extensions/common/extensionsRegistry.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/keybinding/browser/keybindingService.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/language/common/bundledLanguages.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/language/common/jsonLanguageClient.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/language/common/languageConfigurationExtensionPoint.zig
 src/vs/editor/contrib/hover/browser/terminalHoverProvider.zig -> src/vs/workbench/services/language/common/jsonLanguageClient.zig
 
 # editor -> workbench: file lifecycle and status integration (migration order 4).

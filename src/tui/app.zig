@@ -614,7 +614,11 @@ pub fn main(init: std.process.Init) !u8 {
             .encoding_name = @tagName(loaded.encoding),
             .absolute_path = loaded.absolute_path,
         };
-        var editor = try Editor.createWithExtensionsFromLoadedText(allocator, io, &resolved, paths.items[0], size.width, size.height, if (declarative) |*registry| registry else null, json_client, .{});
+        var preview_catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+        defer preview_catalog.deinit();
+        if (declarative) |*registry| try preview_catalog.setDeclarative(registry);
+        var editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, paths.items[0], size.width, size.height, preview_catalog.interface(), .{});
+        editor.setJsonLanguageClient(json_client);
         defer {
             editor.deinit();
             allocator.destroy(editor);
@@ -1635,7 +1639,9 @@ test "app: q inserts text" {
 test "app: move lines and line comment shortcuts" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "a\nb", "test.zig", 40, 8);
+    var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "a\nb", "test.zig", 40, 8, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1722,7 +1728,9 @@ test "app: indent lines shortcut" {
 test "app: typing an open bracket auto-closes it" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "", "test.zig", 40, 8);
+    var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "", "test.zig", 40, 8, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -2086,6 +2094,9 @@ test "app: vim motions reach the hover before the extension key handler" {
 test "app: hover renders a GFM table and task list" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
+    // The fenced code block is highlighted by the workbench-owned tokenizer;
+    // register it explicitly so the test is independent of suite order.
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
     const editor = try Editor.createFromText(allocator, io, "value here", "test.zig", 72, 80);
     defer {
         editor.deinit();

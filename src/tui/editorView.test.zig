@@ -55,6 +55,8 @@ test "Editor: tokenized Zig lines render through the wrapped view" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
 
     editor.ensureTokensVisible();
     const line = try editor.viewLineData(1);
@@ -85,6 +87,8 @@ test "Editor: syntax stays visible after inserting blank lines" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
 
     try editor.moveDown(false);
     try editor.newline();
@@ -116,6 +120,8 @@ test "Editor: typing a function keeps following comments highlighted" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
 
     try editor.moveDown(false);
     try editor.insertText("pub fn hell() void {");
@@ -172,6 +178,8 @@ test "syntax theme: editor paints the dark+ colors" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
 
     editor.ensureTokensVisible();
     var view = try View.init(allocator, editor);

@@ -496,6 +496,10 @@ pub const TerminalWorkbench = struct {
     /// Pointer capture for the side-bar divider drag.
     hovered_sash: ?union(enum) { workbench: WorkbenchGrid.Sash, editor: *LayoutNode } = null,
     declarative: ?*const extensions_registry.Registry = null,
+    /// Workbench-owned bundled/contributed language catalog consumed by every
+    /// editor document.
+    language_catalog: ?*@import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog = null,
+    language_catalog_api: ?*const @import("../vs/editor/common/services/languageCatalog.zig").LanguageCatalog = null,
     json_client: ?*json_language.Client = null,
     json_activation: ?*JsonClientActivation = null,
     language_features: ?*LanguageFeaturesService = null,
@@ -689,6 +693,10 @@ pub const TerminalWorkbench = struct {
         self.hovered_tab = null;
         self.hovered_pane = null;
         self.declarative = options.initial_declarative;
+        self.language_catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+        errdefer if (self.language_catalog) |catalog| catalog.deinit();
+        if (self.declarative) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
+        self.language_catalog_api = self.language_catalog.?.interface();
         self.json_client = null;
         self.json_activation = null;
         self.language_features = null;
@@ -1010,7 +1018,7 @@ pub const TerminalWorkbench = struct {
             .text_file_service = &self.text_file_service,
             .text_model_resolver = &self.text_model_resolver,
             .history = &self.history,
-            .declarative = &self.declarative,
+            .language_catalog = &self.language_catalog_api,
             .json_client = &self.json_client,
             .language_features = &self.language_features,
             .reload_jobs = .init(allocator),
@@ -1036,6 +1044,7 @@ pub const TerminalWorkbench = struct {
                         editor.document.label_service = host.label_api;
                         editor.attachCodeEditorService(host.code_editor_api, &host.word_highlight_session) catch {};
                         host.configured_languages.applyToEditor(editor);
+                        if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
                         if (host.language_features) |features| editor.attachLanguageServices(features, host.marker_service, host.marker_decorations);
                         host.maybeStartJsonLanguageServer(editor);
                     }
@@ -2109,6 +2118,9 @@ pub const TerminalWorkbench = struct {
         self.workspace.deinit();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
+        if (self.language_catalog) |catalog| catalog.deinit();
+        self.language_catalog = null;
+        self.language_catalog_api = null;
         if (self.document_semantic_tokens) |feature| feature.dispose();
         self.document_semantic_tokens = null;
         self.tab_focus.deinit();
@@ -3302,11 +3314,10 @@ pub const TerminalWorkbench = struct {
         if (self.declarative == registry) return;
         self.snippet_provider.setCatalog(registry);
         self.declarative = registry;
+        if (self.language_catalog) |catalog| catalog.setDeclarative(registry) catch {};
         if (self.ensureThemeService()) |service| service.setFileIconThemeRegistry(registry) else |_| {}
         self.applyExtensionDefaults(registry) catch {};
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| tab.editor.applyDeclarativeExtensions(registry) catch {};
-        }
+        for (self.code_editor_api.listCodeEditors()) |editor| editor.reloadLanguageCatalog() catch {};
     }
 
     fn registerDeclarativeDefaults(context: *const anyopaque, registry: *@import("../vs/platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {

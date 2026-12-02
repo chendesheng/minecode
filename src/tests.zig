@@ -201,6 +201,7 @@ comptime {
     _ = @import("./vs/editor/common/services/languageService.zig");
     _ = @import("./vs/editor/common/services/languagesAssociations.zig");
     _ = @import("./vs/workbench/services/language/common/languageService.zig");
+    _ = @import("./vs/workbench/services/language/common/languageCatalog.test.zig");
     _ = @import("./vs/workbench/services/textMate/browser/indexTransformer.zig");
     _ = @import("./vs/workbench/services/textMate/test/browser/backgroundTokenization.test.zig");
     _ = @import("./vs/editor/test/common/services/languageService.test.zig");

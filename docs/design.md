@@ -125,9 +125,9 @@ keeps its immutable text while edits invalidate the tree’s reference.
   delegate the native opener subprocess to a worker. Startup scans and
   extension-host local-file `openPath` calls still use the synchronous path;
   Explorer single clicks use the async preview open. The foreground TextMate
-  grammar and language-configuration resource loaders still require a
-  synchronous resource at model construction/language change; their I/O is
-  supplied by the host rather than a hidden global backend.
+  grammar and language-configuration loaders still read synchronously at
+  catalog reload and language change; the workbench language catalog owns that
+  I/O and the editor document only applies the resulting catalog.
 - Startup opens files after the sidebar and active editor pane have their
   dimensions. Wrapping uses that pane width on its first pass, and a later
   width-only resize reuses previous break positions. Wrapping reads the model’s cached
@@ -503,6 +503,18 @@ installs the catalog on its own. See the [extension tracker](vscode-builtin-exte
 for the contributions currently connected to the editor. The markdown language
 therefore gets its upstream `<!-- -->` comment rule, bracket pairs, auto-closing
 pairs and off-side folding even when the built-in grammar was already bundled.
+
+The workbench owns the language catalog. `WorkbenchLanguageCatalog`
+(`services/language/common/languageCatalog.zig`) registers the bundled language
+subset and the declarative scan's language contributions, resolves each
+language configuration (contributed `language-configuration.json`, then the
+embedded asset, then the terminal comment/bracket/folding fallback) and
+registers contributed TextMate grammars with the tokenization feature. Editor
+documents apply it through the editor-owned `LanguageCatalog` contract
+(`editor/common/services/languageCatalog.zig`); an editor-only document without
+a host catalog stays plaintext. A late extension scan rebuilds the catalog and
+reloads it into every open editor, including diff panes created outside the
+catalog-aware constructors.
 
 JSON, JSONC and snippets editors use the built-in native Zig port of
 `jsonc-parser`, `vscode-json-languageservice` and `json-language-features`

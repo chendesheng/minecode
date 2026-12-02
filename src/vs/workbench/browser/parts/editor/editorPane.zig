@@ -253,17 +253,17 @@ pub const Tab = struct {
     selection_handler_added: bool = false,
 
     pub fn init(factory: EditorViewFactory, allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize) !*Tab {
-        return initWithDeclarative(factory, allocator, io, path, width, height, null);
+        return initWithLanguageCatalog(factory, allocator, io, path, width, height, null);
     }
 
-    pub fn initWithDeclarative(
+    pub fn initWithLanguageCatalog(
         factory: EditorViewFactory,
         allocator: Allocator,
         io: Io,
         path: []const u8,
         width: usize,
         height: usize,
-        declarative: ?*const @import("../../../services/extensions/common/extensionsRegistry.zig").Registry,
+        catalog: ?*const @import("../../../../editor/common/services/languageCatalog.zig").LanguageCatalog,
     ) !*Tab {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
@@ -282,7 +282,7 @@ pub const Tab = struct {
             .encoding_name = @tagName(loaded.encoding),
             .absolute_path = loaded.absolute_path,
         };
-        const editor = try Editor.createWithDeclarativeFromLoadedText(allocator, io, &resolved, path, width, height, declarative, .{ .reserve_scrollbar = true });
+        const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, path, width, height, catalog, .{ .reserve_scrollbar = true });
         errdefer {
             editor.deinit();
             allocator.destroy(editor);

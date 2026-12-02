@@ -79,7 +79,6 @@ const InternalModelContentChangeEvent = @import("../../../common/textModelEvents
 const ModelDecorationsChangedEvent = @import("../../../common/textModelEvents.zig").ModelDecorationsChangedEvent;
 const String = @import("../../../../base/common/strings.zig").String;
 const strings = @import("../../../../base/common/strings.zig");
-const language = @import("../../../../workbench/services/language/common/bundledLanguages.zig");
 const language_configuration = @import("../../../common/languages/languageConfiguration.zig");
 const EOL = @import("../../../common/core/misc/eolCounter.zig").EOL;
 const countEOL = @import("../../../common/core/misc/eolCounter.zig").countEOL;
@@ -102,8 +101,6 @@ const LanguageConfigurationService = language_configuration_registry.LanguageCon
 const completion = @import("../../../common/languages/completion.zig");
 const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
 const CancellationTokenSource = @import("../../../../base/common/cancellation.zig").CancellationTokenSource;
-const extensions_registry = @import("../../../../workbench/services/extensions/common/extensionsRegistry.zig");
-const language_config_point = @import("../../../../workbench/services/language/common/languageConfigurationExtensionPoint.zig");
 const AttachedView = @import("../../../common/model/tokens/abstractSyntaxTokenBackend.zig").AttachedView;
 const json_language = @import("../../../../workbench/services/language/common/jsonLanguageClient.zig");
 const JsonContentChange = json_language.ContentChange;
@@ -295,7 +292,7 @@ pub const ChangeListener = struct {
     callback: *const fn (context: *anyopaque) void,
 };
 
-const text_mate_tokenizer = @import("../../../../workbench/services/textMate/browser/textMateTokenizationFeature.zig");
+const language_catalog = @import("../../../common/services/languageCatalog.zig");
 
 /// Decoded file contents resolved by the workbench for a file-backed
 /// document. The editor consumes text only; byte decoding, BOM detection and
@@ -353,11 +350,14 @@ pub const EditorDocument = struct {
     /// Owns the strings of the configured `files.associations` patterns; the
     /// language service stores slices into this arena.
     associations_arena: std.heap.ArenaAllocator,
-    /// Owns language-configuration strings loaded from declarative extensions.
-    declarative_arena: std.heap.ArenaAllocator,
+    /// Owns language IDs and the language-configuration strings the workbench
+    /// catalog loads for this document.
+    language_arena: std.heap.ArenaAllocator,
     /// Non-path URI components borrowed by TextModel for virtual resources.
     resource_arena: std.heap.ArenaAllocator,
-    declarative: ?*const extensions_registry.Registry = null,
+    /// Workbench-owned bundled and contributed language catalog. Editor-only
+    /// documents leave it null and use the model's plaintext defaults.
+    catalog: ?*const language_catalog.LanguageCatalog = null,
     /// Encoding identity of the loaded text. The workbench file lifecycle
     /// detects it while resolving the file and applies it when saving; the
     /// document only exposes it to the editor and workbench status adapter.
@@ -397,7 +397,7 @@ pub const EditorDocument = struct {
         io: Io,
         path: []const u8,
         text: ?[]const u8,
-        declarative: ?*const extensions_registry.Registry,
+        catalog: ?*const language_catalog.LanguageCatalog,
         loaded: ?*const LoadedText,
         resource: ?std.Uri,
         undo_store: ?*ModelUndoRedoStore,
@@ -414,22 +414,7 @@ pub const EditorDocument = struct {
         errdefer allocator.destroy(language_service);
         language_service.* = LanguageService.init(allocator, codec);
         errdefer language_service.deinit();
-        for (language.bundled_languages) |bundled| {
-            try language_service.registerLanguage(.{ .id = bundled.id, .aliases = bundled.names, .extensions = bundled.extensions });
-        }
-        if (declarative) |registry| {
-            for (registry.languages) |contribution| {
-                try language_service.registerLanguage(.{
-                    .id = contribution.id,
-                    .aliases = contribution.aliases,
-                    .extensions = contribution.extensions,
-                    .filenames = contribution.filenames,
-                    .filenamePatterns = contribution.filename_patterns,
-                    .firstLine = contribution.first_line,
-                    .mimetypes = contribution.mimetypes,
-                });
-            }
-        }
+        if (catalog) |value| try value.register_languages(value.context, language_service);
 
         // Path matching goes through the ported language associations, which the
         // service derives from the registered language contributions.
@@ -437,8 +422,8 @@ pub const EditorDocument = struct {
         const language_id = path_language orelse "plaintext";
         try codec.register(language_id);
 
-        var declarative_arena = std.heap.ArenaAllocator.init(allocator);
-        errdefer declarative_arena.deinit();
+        var language_arena = std.heap.ArenaAllocator.init(allocator);
+        errdefer language_arena.deinit();
 
         const language_config_service = try allocator.create(LanguageConfigurationService);
         errdefer allocator.destroy(language_config_service);
@@ -464,7 +449,7 @@ pub const EditorDocument = struct {
             allocator.destroy(model);
         }
         const detected = path_language orelse (try guessFromFirstLine(language_service, model)) orelse "plaintext";
-        try configureDocumentLanguage(allocator, io, language_service, declarative_arena.allocator(), declarative, detected);
+        try registerLanguageConfigurationFromCatalog(catalog, language_arena.allocator(), language_service, detected);
         if (!std.mem.eql(u8, language_id, detected)) {
             try codec.register(detected);
             model.setLanguage(detected);
@@ -482,9 +467,9 @@ pub const EditorDocument = struct {
             .language_service = language_service,
             .language_config_service = language_config_service,
             .associations_arena = std.heap.ArenaAllocator.init(allocator),
-            .declarative_arena = declarative_arena,
+            .language_arena = language_arena,
             .resource_arena = resource_arena,
-            .declarative = declarative,
+            .catalog = catalog,
             .encoding_name = encoding_name,
             .on_did_change_encoding = Emitter(void).init(allocator),
             .on_will_dispose = .init(allocator),
@@ -565,7 +550,7 @@ pub const EditorDocument = struct {
         // before the model, then undo, then the language service and codec.
         self.language_config_service.deinit();
         self.allocator.destroy(self.language_config_service);
-        self.declarative_arena.deinit();
+        self.language_arena.deinit();
         if (self.undo_store) |store| store.onWillDisposeModel(self.model);
         self.model.deinit();
         self.allocator.destroy(self.model);
@@ -590,11 +575,17 @@ pub const EditorDocument = struct {
         // The model tokenization part and language codec borrow language IDs.
         // Extension RPC arguments may be released before an untitled model is
         // mounted, so keep the ID in the shared document's lifetime arena.
-        const owned = try self.declarative_arena.allocator().dupe(u8, language_id);
-        try configureDocumentLanguage(self.allocator, self.io, self.language_service, self.declarative_arena.allocator(), self.declarative, owned);
+        const owned = try self.language_arena.allocator().dupe(u8, language_id);
+        try registerLanguageConfigurationFromCatalog(self.catalog, self.language_arena.allocator(), self.language_service, owned);
         try self.codec.register(owned);
         self.model.setLanguage(owned);
         for (self.editors.items) |editor| try editor.applyLanguageState(owned);
+    }
+
+    /// Applies the catalog configuration for `language_id` to the shared
+    /// document language service.
+    pub fn applyLanguageConfiguration(self: *EditorDocument, language_id: []const u8) !void {
+        try registerLanguageConfigurationFromCatalog(self.catalog, self.language_arena.allocator(), self.language_service, language_id);
     }
 
     pub fn isDirty(self: *const EditorDocument) bool {
@@ -1036,67 +1027,54 @@ pub const Editor = struct {
         return createInternal(allocator, io, path, width, height, null, null, options, null);
     }
 
-    pub fn createWithDeclarative(
+    /// Creates an editor whose language detection and configuration come from
+    /// the workbench-owned language catalog.
+    pub fn createWithLanguageCatalog(
         allocator: Allocator,
         io: Io,
         path: []const u8,
         width: usize,
         height: usize,
-        declarative: ?*const extensions_registry.Registry,
+        catalog: ?*const language_catalog.LanguageCatalog,
     ) !*Editor {
-        return createInternal(allocator, io, path, width, height, null, declarative, .{}, null);
+        return createInternal(allocator, io, path, width, height, null, catalog, .{}, null);
     }
 
-    pub fn createWithDeclarativeOptions(
+    pub fn createWithLanguageCatalogOptions(
         allocator: Allocator,
         io: Io,
         path: []const u8,
         width: usize,
         height: usize,
-        declarative: ?*const extensions_registry.Registry,
+        catalog: ?*const language_catalog.LanguageCatalog,
         options: CreateOptions,
     ) !*Editor {
-        return createInternal(allocator, io, path, width, height, null, declarative, options, null);
+        return createInternal(allocator, io, path, width, height, null, catalog, options, null);
     }
 
-    pub fn createWithDeclarativeFromLoadedText(
+    pub fn createFromTextWithLanguageCatalog(
+        allocator: Allocator,
+        io: Io,
+        text: []const u8,
+        path: []const u8,
+        width: usize,
+        height: usize,
+        catalog: ?*const language_catalog.LanguageCatalog,
+    ) !*Editor {
+        return createInternal(allocator, io, path, width, height, text, catalog, .{}, null);
+    }
+
+    pub fn createWithLanguageCatalogFromLoadedText(
         allocator: Allocator,
         io: Io,
         loaded: *const LoadedText,
         path: []const u8,
         width: usize,
         height: usize,
-        declarative: ?*const extensions_registry.Registry,
+        catalog: ?*const language_catalog.LanguageCatalog,
         options: CreateOptions,
     ) !*Editor {
-        return createInternal(allocator, io, path, width, height, null, declarative, options, loaded);
-    }
-
-    pub fn createWithExtensions(
-        allocator: Allocator,
-        io: Io,
-        path: []const u8,
-        width: usize,
-        height: usize,
-        declarative: ?*const extensions_registry.Registry,
-        json_client: ?*json_language.Client,
-    ) !*Editor {
-        return createWithExtensionsOptions(allocator, io, path, width, height, declarative, json_client, .{});
-    }
-
-    pub fn createWithExtensionsOptions(
-        allocator: Allocator,
-        io: Io,
-        path: []const u8,
-        width: usize,
-        height: usize,
-        declarative: ?*const extensions_registry.Registry,
-        json_client: ?*json_language.Client,
-        options: CreateOptions,
-    ) !*Editor {
-        const editor = try createInternal(allocator, io, path, width, height, null, declarative, options, null);
-        editor.setJsonLanguageClient(json_client);
-        return editor;
+        return createInternal(allocator, io, path, width, height, null, catalog, options, loaded);
     }
 
     pub fn createFromText(allocator: Allocator, io: Io, text: []const u8, path: []const u8, width: usize, height: usize) !*Editor {
@@ -1122,24 +1100,8 @@ pub const Editor = struct {
         return createInternal(allocator, io, path, width, height, null, null, options, loaded);
     }
 
-    pub fn createWithExtensionsFromLoadedText(
-        allocator: Allocator,
-        io: Io,
-        loaded: *const LoadedText,
-        path: []const u8,
-        width: usize,
-        height: usize,
-        declarative: ?*const extensions_registry.Registry,
-        json_client: ?*json_language.Client,
-        options: CreateOptions,
-    ) !*Editor {
-        const editor = try createInternal(allocator, io, path, width, height, null, declarative, options, loaded);
-        editor.setJsonLanguageClient(json_client);
-        return editor;
-    }
-
-    fn createInternal(allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize, text: ?[]const u8, declarative: ?*const extensions_registry.Registry, options: CreateOptions, loaded: ?*const LoadedText) !*Editor {
-        const document = try EditorDocument.init(allocator, io, path, text, declarative, loaded, options.resource, options.undo_store);
+    fn createInternal(allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize, text: ?[]const u8, catalog: ?*const language_catalog.LanguageCatalog, options: CreateOptions, loaded: ?*const LoadedText) !*Editor {
+        const document = try EditorDocument.init(allocator, io, path, text, catalog, loaded, options.resource, options.undo_store);
         errdefer document.release();
         return createView(allocator, document, width, height, options);
     }
@@ -2314,27 +2276,28 @@ pub const Editor = struct {
         self.setMessage("Formatted selection", .{});
     }
 
-    /// Applies declarative language contributions to an editor created before
-    /// the extension scan completed. The document owns the registration, so a
-    /// split copy reuses it instead of registering the same contributions
-    /// twice.
-    pub fn applyDeclarativeExtensions(self: *Editor, registry: *const extensions_registry.Registry) !void {
-        if (self.document.declarative == registry) return;
-        self.document.declarative = registry;
-        for (registry.languages) |contribution| {
-            try self.language_service.registerLanguage(.{
-                .id = contribution.id,
-                .aliases = contribution.aliases,
-                .extensions = contribution.extensions,
-                .filenames = contribution.filenames,
-                .filenamePatterns = contribution.filename_patterns,
-                .firstLine = contribution.first_line,
-                .mimetypes = contribution.mimetypes,
-            });
-        }
+    /// Applies a late workbench language catalog (the extension scan runs
+    /// after early editors may already be open). The document owns the
+    /// registration, so a split copy reuses it instead of registering the same
+    /// contributions twice.
+    pub fn applyLanguageCatalog(self: *Editor, catalog: *const language_catalog.LanguageCatalog) !void {
+        if (self.document.catalog == catalog) return;
+        try self.applyCatalog(catalog);
+    }
+
+    /// Re-applies the current catalog after the workbench rebuilt its language
+    /// and configuration entries (a late extension scan).
+    pub fn reloadLanguageCatalog(self: *Editor) !void {
+        const catalog = self.document.catalog orelse return;
+        try self.applyCatalog(catalog);
+    }
+
+    fn applyCatalog(self: *Editor, catalog: *const language_catalog.LanguageCatalog) !void {
+        self.document.catalog = catalog;
+        try catalog.register_languages(catalog.context, self.language_service);
         const guessed = self.language_service.guessLanguageIdByFilepathOrFirstLine(self.path, null) orelse (try guessFromFirstLine(self.language_service, self.model)) orelse self.languageId();
         if (std.mem.eql(u8, guessed, self.languageId())) {
-            try configureDocumentLanguage(self.allocator, self.io, self.language_service, self.document.declarative_arena.allocator(), registry, guessed);
+            try self.document.applyLanguageConfiguration(guessed);
             for (self.document.editors.items) |editor| try editor.applyLanguageState(guessed);
         } else {
             try self.setLanguage(guessed);
@@ -5756,9 +5719,16 @@ pub const Editor = struct {
         self.pushUndoStop();
     }
 
+    /// Comment tokens come from the workbench-loaded language configuration,
+    /// matching the registry lookup upstream uses.
+    fn commentRule(self: *Editor) ?language_configuration.CommentRule {
+        const config = self.language_service.getLanguageConfiguration(self.model.getLanguageId()) orelse return null;
+        return config.comments;
+    }
+
     pub fn toggleLineComment(self: *Editor) !void {
         if (self.read_only) return error.ReadOnly;
-        const rule = language.commentRuleFor(self.model.getLanguageId()) orelse {
+        const rule = self.commentRule() orelse {
             self.setMessage("No comment configuration for {s}", .{self.model.getLanguageId()});
             return;
         };
@@ -5795,7 +5765,7 @@ pub const Editor = struct {
 
     pub fn toggleBlockComment(self: *Editor) !void {
         if (self.read_only) return error.ReadOnly;
-        const rule = language.commentRuleFor(self.model.getLanguageId()) orelse {
+        const rule = self.commentRule() orelse {
             self.setMessage("No comment configuration for {s}", .{self.model.getLanguageId()});
             return;
         };
@@ -6021,50 +5991,79 @@ fn guessFromFirstLine(service: *LanguageService, model: *TextModel) !?[]const u8
     return service.guessLanguageIdByFilepathOrFirstLine(null, line.items);
 }
 
-fn configureDocumentLanguage(
-    allocator: Allocator,
-    io: Io,
-    service: *LanguageService,
+/// Applies the workbench catalog's configuration for one language. The
+/// catalog owns JSONC parsing and grammar registration; the document owns the
+/// resulting `ILanguageService` entry and the configuration's regex lifetime.
+fn registerLanguageConfigurationFromCatalog(
+    catalog: ?*const language_catalog.LanguageCatalog,
     arena: Allocator,
-    registry: ?*const extensions_registry.Registry,
+    service: *LanguageService,
     language_id: []const u8,
 ) !void {
-    var config: ?language_configuration.LanguageConfiguration = null;
-    if (registry) |catalog| {
-        if (catalog.grammarForLanguage(language_id)) |grammar| {
-            registerDeclarativeGrammar(io, allocator, grammar.root, grammar);
-        }
-        if (catalog.language(language_id)) |definition| {
-            if (definition.configuration) |path| config = language_config_point.load(arena, io, definition.root, path) catch null;
-        }
-    }
-    if (config == null) {
-        if (language.bundledLanguageConfiguration(language_id)) |data| config = language_config_point.loadText(arena, data) catch null;
-    }
-    if (config == null) {
-        var fallback = language_configuration.empty();
-        fallback.comments = language.commentRuleFor(language_id);
-        fallback.brackets = language.bracketsFor(language_id);
-        fallback.folding = language.foldingRulesFor(language_id);
-        if (fallback.comments != null or fallback.brackets != null or fallback.folding != null) config = fallback;
-    }
-    if (config) |*value| {
-        errdefer value.deinit();
-        try service.registerLanguageConfiguration(language_id, value.*);
-    }
+    const value = catalog orelse return;
+    const config = (try value.configure_language(value.context, arena, language_id)) orelse return;
+    var owned = config;
+    errdefer owned.deinit();
+    try service.registerLanguageConfiguration(language_id, owned);
 }
 
-fn registerDeclarativeGrammar(io: Io, allocator: Allocator, root: []const u8, grammar: extensions_registry.Grammar) void {
-    if (text_mate_tokenizer.hasCatalogGrammar(grammar.location, grammar.scope)) return;
-    const path = std.fs.path.join(allocator, &.{ root, grammar.path }) catch return;
-    defer allocator.free(path);
-    const data = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .unlimited) catch return;
-    defer allocator.free(data);
-    text_mate_tokenizer.registerGrammar(io, grammar.language, grammar.scope, data);
-    // The host owns tokenizer registration; installing the contributed
-    // grammar also installs its tokenizer in the editor registry.
-    text_mate_tokenizer.ensureTokenizer(io, grammar.language);
-}
+/// Minimal editor-side contract implementation for tests. The workbench owns
+/// the real bundled/contributed catalog; editor tests exercise the contract
+/// with just the languages and configurations they need.
+const TestLanguageCatalog = struct {
+    fn registerLanguages(_: *anyopaque, service: *LanguageService) !void {
+        try service.registerLanguage(.{ .id = "zig", .aliases = &.{"Zig"}, .extensions = &.{".zig"} });
+        try service.registerLanguage(.{ .id = "json", .aliases = &.{"JSON"}, .extensions = &.{".json"} });
+        try service.registerLanguage(.{ .id = "jsonc", .aliases = &.{"JSON with Comments"}, .extensions = &.{".jsonc"} });
+        try service.registerLanguage(.{ .id = "snippets", .aliases = &.{"Code Snippets"}, .extensions = &.{".code-snippets"} });
+        try service.registerLanguage(.{ .id = "plaintext", .aliases = &.{"Plain Text"}, .extensions = &.{".txt"} });
+    }
+
+    fn configureLanguage(_: *anyopaque, _: Allocator, language_id: []const u8) !?language_configuration.LanguageConfiguration {
+        if (std.mem.eql(u8, language_id, "json")) {
+            const RegExp = @import("../../../../../support/regexp.zig").RegExp;
+            var config = language_configuration.empty();
+            config.comments = .{
+                .lineComment = .{ .comment = "//", .noIndent = null },
+                .blockComment = .{ "/*", "*/" },
+            };
+            config.brackets = &test_json_brackets;
+            config.indentationRules = .{
+                .increaseIndentPattern = try RegExp.init("({+(?=((\\\\.|[^\"\\\\])*\"(\\\\.|[^\"\\\\])*\")*[^\"}]*)$)|(\\[+(?=((\\\\.|[^\"\\\\])*\"(\\\\.|[^\"\\\\])*\")*[^\"\\]]*)$)", .{}),
+                .decreaseIndentPattern = try RegExp.init("^\\s*[}\\]],?\\s*$", .{}),
+                .indentNextLinePattern = null,
+                .unIndentedLinePattern = null,
+            };
+            config.folding = .{ .offSide = false, .markers = null };
+            return config;
+        }
+        if (!std.mem.eql(u8, language_id, "zig")) return null;
+        var config = language_configuration.empty();
+        config.comments = .{
+            .lineComment = .{ .comment = "//", .noIndent = null },
+            .blockComment = null,
+        };
+        config.brackets = &test_language_brackets;
+        config.folding = .{ .offSide = false, .markers = null };
+        return config;
+    }
+};
+
+var test_language_catalog_context: u8 = 0;
+var test_language_brackets = [_]language_configuration.CharacterPair{
+    .{ "{", "}" },
+    .{ "[", "]" },
+    .{ "(", ")" },
+};
+var test_json_brackets = [_]language_configuration.CharacterPair{
+    .{ "{", "}" },
+    .{ "[", "]" },
+};
+const test_language_catalog: language_catalog.LanguageCatalog = .{
+    .context = &test_language_catalog_context,
+    .register_languages = TestLanguageCatalog.registerLanguages,
+    .configure_language = TestLanguageCatalog.configureLanguage,
+};
 
 test "Editor: split copy shares the model and keeps view state independent" {
     const allocator = std.testing.allocator;
@@ -6467,7 +6466,7 @@ test "Editor: line comments toggle back to the original text" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "let x = 1;", "test.zig", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "let x = 1;", "test.zig", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6488,7 +6487,7 @@ test "Editor: block comment shortcut is language aware" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "abc", "test.zig", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "abc", "test.zig", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6685,7 +6684,7 @@ test "Editor: reindent lines uses language indentation rules" {
     const decrease = try RegExp.init("^\\s*\\}", .{});
     // The language service owns and frees both regexes on deinit.
 
-    var editor = try Editor.createFromText(allocator, io, "if (a) {\nb\n}", "test.zig", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "if (a) {\nb\n}", "test.zig", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6714,7 +6713,7 @@ test "Editor: Enter honors increaseIndentPattern" {
     const increase = try RegExp.init("^\\s*for\\b", .{});
     const decrease = try RegExp.init("^\\s*end\\b", .{});
 
-    var editor = try Editor.createFromText(allocator, io, "for", "test.zig", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "for", "test.zig", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6742,7 +6741,7 @@ test "Editor: JSON Enter indents inside braces" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "{\n}", "test.json", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{\n}", "test.json", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6767,7 +6766,7 @@ test "Editor: JSON Enter ignores braces inside strings" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "\"a {\"", "test.json", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "\"a {\"", "test.json", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6786,7 +6785,7 @@ test "Editor: JSON Enter between braces indents and leaves the closing brace" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "{}", "test.json", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{}", "test.json", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6811,7 +6810,7 @@ test "Editor: extension-host newline typing honors JSON indentation" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "{\n}", "test.json", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{\n}", "test.json", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6831,7 +6830,7 @@ test "Editor: insertLineAfter honors JSON indentation" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "{\n}", "test.json", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{\n}", "test.json", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6850,7 +6849,7 @@ test "Editor: typing a JSON closing brace outdents the line" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "{\n    \n}", "test.json", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{\n    \n}", "test.json", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6911,7 +6910,7 @@ test "Editor: auto-closes brackets and deletes the pair" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "", "test.zig", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "", "test.zig", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6934,7 +6933,7 @@ test "Editor: overtypes an existing closing bracket" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "", "test.zig", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "", "test.zig", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7371,24 +7370,24 @@ test "Editor: virtual model resource owns its URI through a shared view" {
     try std.testing.expectEqualStrings("git", view.model.uri().scheme);
     try std.testing.expectEqualStrings("ref=HEAD", view.model.uri().query.?.raw);
     try std.testing.expectEqualStrings("/repo/a.zig", view.model.uri().path.raw);
-    try std.testing.expectEqualStrings("zig", view.languageId());
+    // Editor-only documents have no workbench catalog and stay plaintext.
+    try std.testing.expectEqualStrings("plaintext", view.languageId());
 }
 
-test "Editor: bundled languages are registered on the language service" {
+test "Editor: applies the workbench language catalog at document creation" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "const x = 1;", "test.zig", 40, 8);
+    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "const x = 1;", "test.zig", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
     }
 
-    try std.testing.expectEqualStrings("zig", editor.language_service.guessLanguageIdByFilepathOrFirstLine("src/main.zig", null).?);
-    try std.testing.expectEqualStrings("typescript", editor.language_service.guessLanguageIdByFilepathOrFirstLine("app.ts", null).?);
-    try std.testing.expectEqualStrings("markdown", editor.language_service.guessLanguageIdByFilepathOrFirstLine("README.md", null).?);
-    const selection = try editor.language_service.createByFilepathOrFirstLine("src/component.tsx", null);
-    defer selection.deinit();
-    try std.testing.expectEqualStrings("typescriptreact", selection.interface().languageId());
+    try std.testing.expectEqualStrings("zig", editor.languageId());
+    const config = editor.language_service.getLanguageConfiguration("zig") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(config.comments != null);
+    try std.testing.expectEqualStrings("//", config.comments.?.lineComment.?.comment);
+    try std.testing.expect(config.brackets != null);
 }
 
 test "editor applies configured files.associations" {
@@ -7414,64 +7413,6 @@ test "editor applies configured files.associations" {
     try std.testing.expectEqualStrings("plaintext", editor.languageId());
 }
 
-test "declarative markdown-basics configuration reaches the editor" {
-    const allocator = std.testing.allocator;
-    var registry = extensions_registry.scan(allocator, std.testing.io, &.{"vscode/extensions/markdown-basics"}) catch return error.SkipZigTest;
-    defer registry.deinit();
-    if (registry.language("markdown") == null) return error.SkipZigTest;
-
-    const editor = try Editor.createWithDeclarative(allocator, std.testing.io, "README.md", 40, 8, &registry);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try std.testing.expectEqualStrings("markdown", editor.languageId());
-    const config = editor.language_service.getLanguageConfiguration("markdown") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(config.comments != null);
-    try std.testing.expect(config.comments.?.blockComment != null);
-    try std.testing.expectEqualStrings("<!--", config.comments.?.blockComment.?[0]);
-    try std.testing.expectEqualStrings("-->", config.comments.?.blockComment.?[1]);
-    try std.testing.expect(config.folding != null);
-    try std.testing.expect(config.folding.?.offSide orelse false);
-    try std.testing.expect(config.brackets != null and config.brackets.?.len >= 3);
-}
-
-test "Editor: a late language contribution configures file detection and manual language changes" {
-    const allocator = std.testing.allocator;
-    std.Io.Dir.cwd().access(std.testing.io, "vscode/extensions/lua/package.json", .{}) catch return error.SkipZigTest;
-    var catalog = try extensions_registry.scan(allocator, std.testing.io, &.{"vscode/extensions/lua"});
-    defer catalog.deinit();
-    const editor = try Editor.createFromText(allocator, std.testing.io, "-- hello", "script.lua", 32, 6);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try editor.applyDeclarativeExtensions(&catalog);
-    try std.testing.expectEqualStrings("lua", editor.languageId());
-    try editor.setLanguage("plaintext");
-    try editor.setLanguage("lua");
-    const config = editor.language_service.getLanguageConfiguration("lua") orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqualStrings("--", config.comments.?.lineComment.?.comment);
-}
-
-test "Editor: manifest first-line and MIME associations survive configuration reload" {
-    const allocator = std.testing.allocator;
-    std.Io.Dir.cwd().access(std.testing.io, "vscode/extensions/python/package.json", .{}) catch return error.SkipZigTest;
-    var registry = try extensions_registry.scan(allocator, std.testing.io, &.{ "vscode/extensions/python", "vscode/extensions/javascript" });
-    defer registry.deinit();
-    const editor = try Editor.createFromText(allocator, std.testing.io, "#!/usr/bin/env python3.12\npass", "executable", 40, 6);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try editor.applyDeclarativeExtensions(&registry);
-    try std.testing.expectEqualStrings("python", editor.languageId());
-    try editor.applyFileAssociations(&.{});
-    try std.testing.expectEqualStrings("python", editor.languageId());
-    try std.testing.expectEqualStrings("javascript", editor.language_service.getLanguageIdByMimeType("text/javascript").?);
-    try std.testing.expectEqualStrings("javascript", editor.language_service.guessLanguageIdByFilepathOrFirstLine("extension.js", "#!/usr/bin/python").?);
-}
-
 test "Editor: JSON language features populate diagnostics and completion" {
     const allocator = std.testing.allocator;
     const client = try json_language.Client.start(allocator, std.testing.io);
@@ -7488,7 +7429,8 @@ test "Editor: JSON language features populate diagnostics and completion" {
     const data = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, buffer[0..length], allocator, .unlimited);
     defer allocator.free(data);
     const loaded: LoadedText = .{ .text = data, .encoding_name = "utf8", .absolute_path = buffer[0..length] };
-    const editor = try Editor.createWithExtensionsFromLoadedText(allocator, std.testing.io, &loaded, buffer[0..length], 40, 8, null, client, .{});
+    const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, std.testing.io, &loaded, buffer[0..length], 40, 8, &test_language_catalog, .{});
+    editor.setJsonLanguageClient(client);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7515,7 +7457,8 @@ test "Editor: formats JSON through the language server" {
     const data = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, buffer[0..length], allocator, .unlimited);
     defer allocator.free(data);
     const loaded: LoadedText = .{ .text = data, .encoding_name = "utf8", .absolute_path = buffer[0..length] };
-    const editor = try Editor.createWithExtensionsFromLoadedText(allocator, std.testing.io, &loaded, buffer[0..length], 40, 8, null, client, .{});
+    const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, std.testing.io, &loaded, buffer[0..length], 40, 8, &test_language_catalog, .{});
+    editor.setJsonLanguageClient(client);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7530,7 +7473,7 @@ test "Editor: formats JSON through the language server" {
 test "Editor: Alt+F dispatches formatDocument" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "{}", "test.json", 40, 8);
+    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{}", "test.json", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -8011,7 +7954,7 @@ test "JSON synchronizes once per shared document and follows its language" {
     const allocator = std.testing.allocator;
     const client = try json_language.Client.start(allocator, std.testing.io);
     defer client.deinit();
-    const editor = try Editor.createFromText(allocator, std.testing.io, "{}", "events.zig", 40, 8);
+    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, std.testing.io, "{}", "events.zig", 40, 8, &test_language_catalog);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -8051,7 +7994,7 @@ test "JSON incremental edits use pre-edit UTF-8 ranges and discard cancelled out
     const a = std.testing.allocator;
     const client = try json_language.Client.start(a, std.testing.io);
     defer client.deinit();
-    const editor = try Editor.createFromText(a, std.testing.io, "{\"😀key\":1,\"é\":2}", "ranges.json", 80, 12);
+    const editor = try Editor.createFromTextWithLanguageCatalog(a, std.testing.io, "{\"😀key\":1,\"é\":2}", "ranges.json", 80, 12, &test_language_catalog);
     defer {
         editor.deinit();
         a.destroy(editor);
