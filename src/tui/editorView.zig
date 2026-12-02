@@ -110,6 +110,7 @@ const view_events = @import("../vs/editor/common/viewEvents.zig");
 const editor_options = @import("../vs/editor/common/config/editorOptions.zig");
 const terminal_editor_config = @import("../vs/editor/browser/config/terminalEditorConfiguration.zig");
 const theme_colors_mod = @import("../vs/workbench/browser/themeColors.zig");
+const SuggestController = @import("../vs/editor/contrib/suggest/browser/suggestController.zig").SuggestController;
 const theme_mod = @import("../vs/platform/theme/common/theme.zig");
 
 const gutter_color = [3]u8{ 110, 110, 110 };
@@ -1308,6 +1309,9 @@ pub const View = struct {
         self.ghost_text.editor_foreground = if (palette) |colors| colors.color("editor.foreground", .{ 212, 212, 212 }) else color(.{ 212, 212, 212 });
         self.ghost_text.foreground = if (palette) |colors| colors.color("editorGhostText.foreground", .{ 128, 128, 128 }) else color(.{ 128, 128, 128 });
         self.terminal_view_host.viewRef().marginPart().setTheme(marginTheme(palette));
+        if (self.editor.getInstantiatedContribution(SuggestController)) |suggest| {
+            suggest.setTheme(.{ .icons = if (palette) |colors| colors.icons else null });
+        }
         self.clearPaintStyles();
         self.refreshBracketHighlightColors();
         self.document_ready = false;
