@@ -176,6 +176,20 @@ pub const Task = struct {
     idle_node: std.DoublyLinkedList.Node = .{},
     at: ?i64 = null,
 
+    /// Removes a scheduled task from its owner queue. Safe to call when the
+    /// task already ran or was never scheduled; `run` is not called after a
+    /// successful cancel that happens before dispatch removed the node.
+    pub fn cancel(self: *Task) void {
+        const queue = self.queue orelse return;
+        const worker = queue.workerIo();
+        queue.mutex.lockUncancelable(worker);
+        defer queue.mutex.unlock(worker);
+        if (self.at == null) return;
+        queue.scheduled.remove(&self.node);
+        if (self.idle) queue.idle.remove(&self.idle_node);
+        self.at = null;
+    }
+
     pub fn post(self: *Task) void {
         const queue = self.queue orelse return;
         self.schedule(@import("timeCompat.zig").milliTimestamp(queue.workerIo()));

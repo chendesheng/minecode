@@ -1,367 +1,452 @@
+// Shared promise result with explicit, owner-scoped completion delivery.
+//
+// This is a Zig-native refactor of the original pointer-only promise helper:
+//  * `Promise(T)` supports arbitrary `T`, including `void` and optionals.
+//  * Settlement is exactly-once and thread-safe; the first value/reason wins.
+//  * Subscribers are explicit disposable handles. Callbacks are always
+//    delivered through an owner `windowDispatch.Queue`, even when the promise
+//    is already settled, so no JavaScript-style microtask runtime is needed.
+//  * The promise owns a fulfilled payload until `take`/`deinit`; an optional
+//    disposer releases owned payload memory. Rejected promises carry an error
+//    value only (no owned error data).
+//
+// This type is a shared completion result, not a task executor. Execution
+// belongs to `std.Io.Future`, `std.Io.concurrent` or `windowDispatch.workerCall`;
+// an adapter settles the promise when its work completes.
 const std = @import("std");
 const Io = std.Io;
-const ArrayList = std.array_list.Managed;
 const Allocator = std.mem.Allocator;
-const pair = @import("./utils.zig").pair;
-const Pair = @import("./utils.zig").Pair;
-const Emitter = @import("./event.zig").Emitter;
+const ArrayList = std.array_list.Managed;
+const dispatch = @import("windowDispatch.zig");
 
-pub fn PromiseState(comptime T: type) type {
+pub fn PromiseResult(comptime T: type) type {
     return union(enum) {
         pending: void,
         fulfilled: T,
         rejected: anyerror,
+
+        pub fn isPending(self: @This()) bool {
+            return self == .pending;
+        }
+
+        pub fn isRejected(self: @This()) bool {
+            return self == .rejected;
+        }
+
+        /// Returns the value if fulfilled, panics while pending and returns
+        /// the rejection error otherwise.
+        pub fn getDataOrThrow(self: @This()) !T {
+            return switch (self) {
+                .pending => @panic("PromiseResult is still pending"),
+                .rejected => |reason| reason,
+                .fulfilled => |value| value,
+            };
+        }
     };
 }
 
-var _allPromises: *ArrayList(*Promise(*anyopaque)) = undefined;
-
-pub fn init(allocator: Allocator) !void {
-    _allPromises = try allocator.create(ArrayList(*Promise(*anyopaque)));
-    _allPromises.* = ArrayList(*Promise(*anyopaque)).init(allocator);
-}
-
-pub fn deinit() void {
-    const allocator = _allPromises.allocator;
-    _allPromises.deinit();
-    allocator.destroy(_allPromises);
-}
-
-pub fn add(data: *Promise(*anyopaque)) !void {
-    try _allPromises.append(data);
-}
-
-pub fn remove(data: *Promise(*anyopaque)) void {
-    for (0.._allPromises.items.len) |i| {
-        if (_allPromises.items[i] == data) {
-            _ = _allPromises.swapRemove(i);
-            break;
-        }
-    }
-}
-
-// Dispatch settled promises on the owning event loop. Test/worker resolvers
-// may settle concurrently: inspect settlement *before* removing and firing,
-// never remove a promise based on a later state read after an empty delivery.
-pub fn tick() !void {
-    var index: usize = 0;
-    while (index < _allPromises.items.len) {
-        const p = _allPromises.items[index];
-        if (!p.isResolved()) {
-            index += 1;
-            continue;
-        }
-        _ = _allPromises.orderedRemove(index);
-        try p._events.fire(p);
-    }
+/// Upstream name compatibility.
+pub fn PromiseState(comptime T: type) type {
+    return PromiseResult(T);
 }
 
 pub fn Promise(comptime T: type) type {
-    const info = @typeInfo(T);
-    switch (info) {
-        .pointer => {},
-        else => @compileError("T must be a pointer type"),
-    }
-
     return struct {
         const Self = @This();
+        const State = PromiseResult(T);
 
-        _io: Io,
-        _lock: Io.Mutex,
-        _state: PromiseState(T),
-        _events: Emitter(*Self),
-        _allocator: Allocator,
+        pub const Kind = enum { fulfilled, rejected, any };
 
-        pub fn init(allocator: Allocator, io: Io, callback: fn (PromiseResolver(T)) anyerror!void) !*Self {
+        pub const Options = struct {
+            dispose_value: ?*const fn (context: ?*anyopaque, allocator: Allocator, value: *T) void = null,
+            dispose_context: ?*anyopaque = null,
+        };
+
+        pub const Callback = *const fn (
+            context: *anyopaque,
+            promise: *Self,
+            state: State,
+        ) anyerror!void;
+
+        allocator: Allocator,
+        io: Io,
+        mutex: Io.Mutex = .init,
+        state: State = .pending,
+        value_taken: bool = false,
+        options: Options,
+        subscribers: ArrayList(*Continuation),
+        next_id: u64 = 1,
+        active_continuations: usize = 0,
+        destroyed: bool = false,
+
+        /// Disposes a pending or queued subscription. The callback is not
+        /// invoked after a successful dispose. Must be called from the owner
+        /// thread that dispatches the queue; settlement may happen on any
+        /// thread.
+        pub const Subscription = struct {
+            promise: ?*Self = null,
+            continuation: ?*Continuation = null,
+            disposed: bool = false,
+
+            pub fn dispose(self: *Subscription) void {
+                if (self.disposed) return;
+                self.disposed = true;
+                const promise = self.promise orelse return;
+                const continuation = self.continuation orelse return;
+                self.continuation = null;
+                promise.disposeContinuation(continuation);
+            }
+        };
+
+        const Continuation = struct {
+            allocator: Allocator,
+            promise: *Self,
+            id: u64,
+            kind: Kind,
+            context: *anyopaque,
+            callback: Callback,
+            queue: *dispatch.Queue,
+            task: dispatch.Task = undefined,
+            queued: bool = false,
+            canceled: bool = false,
+            running: bool = false,
+            destroy_after_run: bool = false,
+
+            fn startTask(self: *Continuation) void {
+                self.task = .{
+                    .queue = self.queue,
+                    .context = self,
+                    .run = runTask,
+                };
+            }
+
+            fn schedule(self: *Continuation) void {
+                self.queued = true;
+                self.task.schedule(0);
+            }
+
+            fn runTask(raw: *anyopaque, _: i64, _: bool) bool {
+                const self: *Continuation = @ptrCast(@alignCast(raw));
+                const promise = self.promise;
+                promise.mutex.lockUncancelable(promise.io);
+                if (self.canceled) {
+                    self.queued = false;
+                    promise.mutex.unlock(promise.io);
+                    return false;
+                }
+                const state = switch (promise.state) {
+                    .fulfilled => |value| if (self.kind == .fulfilled or self.kind == .any) State{ .fulfilled = value } else {
+                        self.queued = false;
+                        promise.mutex.unlock(promise.io);
+                        return false;
+                    },
+                    .rejected => |reason| if (self.kind == .rejected or self.kind == .any) State{ .rejected = reason } else {
+                        self.queued = false;
+                        promise.mutex.unlock(promise.io);
+                        return false;
+                    },
+                    .pending => {
+                        self.queued = false;
+                        promise.mutex.unlock(promise.io);
+                        return false;
+                    },
+                };
+                self.running = true;
+                self.queued = false;
+                promise.mutex.unlock(promise.io);
+
+                self.callback(self.context, promise, state) catch |err| {
+                    std.log.err("promise continuation: {s}", .{@errorName(err)});
+                };
+
+                promise.mutex.lockUncancelable(promise.io);
+                self.running = false;
+                const destroy_after_run = self.destroy_after_run;
+                promise.mutex.unlock(promise.io);
+                if (destroy_after_run) self.allocator.destroy(self);
+                return false;
+            }
+        };
+
+        pub fn init(allocator: Allocator, io: Io, options: Options) !*Self {
             const self = try allocator.create(Self);
-            self.* = Self{
-                ._io = io,
-                ._lock = Io.Mutex.init,
-                ._state = .{ .pending = {} },
-                ._events = Emitter(*Self).init(allocator),
-                ._allocator = allocator,
+            errdefer allocator.destroy(self);
+            self.* = .{
+                .allocator = allocator,
+                .io = io,
+                .options = options,
+                .subscribers = ArrayList(*Continuation).init(allocator),
             };
-
-            try add(@ptrCast(self));
-
-            try callback(PromiseResolver(T){ .promise = self });
             return self;
         }
 
+        /// Releases the promise. Every subscription must be disposed first;
+        /// a satisfied promise with an untaken payload invokes the optional
+        /// value disposer.
         pub fn deinit(self: *Self) void {
-            self._lock.lockUncancelable(self._io);
+            self.mutex.lockUncancelable(self.io);
+            std.debug.assert(self.subscribers.items.len == 0);
+            std.debug.assert(self.active_continuations == 0);
+            const should_dispose = self.state == .fulfilled and !self.value_taken;
+            if (should_dispose) {
+                if (self.options.dispose_value) |dispose| {
+                    dispose(self.options.dispose_context, self.allocator, &self.state.fulfilled);
+                }
+            }
+            self.destroyed = true;
+            self.mutex.unlock(self.io);
+            self.subscribers.deinit();
+            self.allocator.destroy(self);
+        }
 
-            self._events.deinit();
-            remove(@ptrCast(self));
+        /// Settles the promise with `value`. Returns false when it was already
+        /// settled (the first settlement wins; the caller retains ownership of
+        /// the ignored value).
+        pub fn resolve(self: *Self, value: T) bool {
+            self.mutex.lockUncancelable(self.io);
+            if (self.state != .pending) {
+                self.mutex.unlock(self.io);
+                return false;
+            }
+            self.state = .{ .fulfilled = value };
+            self.scheduleMatching(.fulfilled);
+            self.mutex.unlock(self.io);
+            return true;
+        }
 
-            const allocator = self._allocator;
-            self._lock.unlock(self._io);
-            allocator.destroy(self);
+        pub fn reject(self: *Self, reason: anyerror) bool {
+            self.mutex.lockUncancelable(self.io);
+            if (self.state != .pending) {
+                self.mutex.unlock(self.io);
+                return false;
+            }
+            self.state = .{ .rejected = reason };
+            self.scheduleMatching(.rejected);
+            self.mutex.unlock(self.io);
+            return true;
+        }
+
+        /// Moves a fulfilled payload out of the promise. Subsequent calls and
+        /// the deinit disposer observe that ownership was transferred.
+        pub fn take(self: *Self) ?T {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            if (self.state != .fulfilled or self.value_taken) return null;
+            self.value_taken = true;
+            return self.state.fulfilled;
+        }
+
+        pub fn peekState(self: *Self) State {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            return self.state;
         }
 
         pub fn isPending(self: *Self) bool {
-            self._lock.lockUncancelable(self._io);
-            defer self._lock.unlock(self._io);
-
-            return self._state == .pending;
+            return self.peekState() == .pending;
         }
 
         pub fn isResolved(self: *Self) bool {
-            self._lock.lockUncancelable(self._io);
-            defer self._lock.unlock(self._io);
-
-            return self._state != .pending;
+            return self.peekState() != .pending;
         }
 
-        fn callOnFulfilled(self: *Self, ctx: anytype, comptime onFulfilled: fn (value: T, ctx: @TypeOf(ctx)) anyerror!void) !void {
-            self._lock.lockUncancelable(self._io);
-
-            switch (self._state) {
-                .fulfilled => {
-                    const value = self._state.fulfilled;
-                    self._lock.unlock(self._io);
-                    try onFulfilled(value, ctx);
-                },
-                else => {
-                    self._lock.unlock(self._io);
-                },
-            }
+        pub fn then(
+            self: *Self,
+            queue: *dispatch.Queue,
+            context: anytype,
+            comptime callback: fn (@TypeOf(context), *Self, State) anyerror!void,
+        ) !Subscription {
+            return self.subscribe(.fulfilled, queue, context, callback);
         }
 
-        fn callOnRejected(self: *Self, ctx: anytype, comptime onRejected: fn (reason: anyerror, ctx: @TypeOf(ctx)) anyerror!void) !void {
-            self._lock.lockUncancelable(self._io);
-
-            switch (self._state) {
-                .rejected => {
-                    const reason = self._state.rejected;
-                    self._lock.unlock(self._io);
-                    try onRejected(reason, ctx);
-                },
-                else => {
-                    self._lock.unlock(self._io);
-                },
-            }
+        pub fn catch_(
+            self: *Self,
+            queue: *dispatch.Queue,
+            context: anytype,
+            comptime callback: fn (@TypeOf(context), *Self, State) anyerror!void,
+        ) !Subscription {
+            return self.subscribe(.rejected, queue, context, callback);
         }
 
-        fn callOnFinally(self: *Self, ctx: anytype, comptime onFinally: fn (promise: *Self, ctx: @TypeOf(ctx)) anyerror!void) !void {
-            self._lock.lockUncancelable(self._io);
-
-            switch (self._state) {
-                .fulfilled, .rejected => {
-                    self._lock.unlock(self._io);
-                    try onFinally(self, ctx);
-                },
-                else => {
-                    self._lock.unlock(self._io);
-                },
-            }
+        /// Runs on either settlement kind.
+        pub fn finally(
+            self: *Self,
+            queue: *dispatch.Queue,
+            context: anytype,
+            comptime callback: fn (@TypeOf(context), *Self, State) anyerror!void,
+        ) !Subscription {
+            return self.subscribe(.any, queue, context, callback);
         }
 
-        pub fn then(self: *Self, ctx: anytype, comptime onFulfilled: fn (value: T, ctx: @TypeOf(ctx)) anyerror!void) !void {
-            if (self.isResolved()) {
-                try self.callOnFulfilled(ctx, onFulfilled);
-                return;
-            }
+        fn subscribe(
+            self: *Self,
+            kind: Kind,
+            queue: *dispatch.Queue,
+            context: anytype,
+            comptime callback: fn (@TypeOf(context), *Self, State) anyerror!void,
+        ) !Subscription {
+            const continuation = try self.allocator.create(Continuation);
+            errdefer self.allocator.destroy(continuation);
+            continuation.* = .{
+                .allocator = self.allocator,
+                .promise = self,
+                .id = self.next_id,
+                .kind = kind,
+                .context = @ptrCast(@alignCast(context)),
+                .callback = struct {
+                    fn call(
+                        raw_context: *anyopaque,
+                        promise: *Self,
+                        state: State,
+                    ) anyerror!void {
+                        const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
+                        return callback(typed, promise, state);
+                    }
+                }.call,
+                .queue = queue,
+            };
+            continuation.startTask();
 
-            try self._events.event(ctx, struct {
-                fn cb(this: *Self, ctx_: @TypeOf(ctx)) anyerror!void {
-                    try this.callOnFulfilled(ctx_, onFulfilled);
+            self.mutex.lockUncancelable(self.io);
+            if (self.destroyed) {
+                self.mutex.unlock(self.io);
+                self.allocator.destroy(continuation);
+                return error.PromiseDisposed;
+            }
+            self.next_id += 1;
+            self.active_continuations += 1;
+            const settled = self.state != .pending;
+            const matches = switch (self.state) {
+                .fulfilled => kind == .fulfilled or kind == .any,
+                .rejected => kind == .rejected or kind == .any,
+                .pending => false,
+            };
+            if (settled and matches) {
+                continuation.schedule();
+                self.mutex.unlock(self.io);
+            } else if (settled) {
+                // A non-matching settled promise never invokes the callback.
+                self.mutex.unlock(self.io);
+            } else {
+                self.subscribers.append(continuation) catch |err| {
+                    self.active_continuations -= 1;
+                    self.mutex.unlock(self.io);
+                    self.allocator.destroy(continuation);
+                    return err;
+                };
+                self.mutex.unlock(self.io);
+            }
+            return .{ .promise = self, .continuation = continuation };
+        }
+
+        fn scheduleMatching(self: *Self, kind: Kind) void {
+            var index: usize = 0;
+            while (index < self.subscribers.items.len) {
+                const continuation = self.subscribers.items[index];
+                if (continuation.kind == kind or continuation.kind == .any) {
+                    _ = self.subscribers.orderedRemove(index);
+                    continuation.schedule();
+                } else {
+                    index += 1;
                 }
-            }.cb);
+            }
+            // For a rejected promise the fulfilled subscribers can never run;
+            // they stay owned by their subscriptions so dispose can release
+            // them without touching the settled state.
         }
 
-        pub fn catch_(self: *Self, ctx: anytype, comptime onRejected: fn (reason: anyerror, ctx: @TypeOf(ctx)) anyerror!void) !void {
-            if (self.isResolved()) {
-                try self.callOnRejected(ctx, onRejected);
-                return;
-            }
-
-            try self._events.event(ctx, struct {
-                fn cb(this: *Self, ctx_: @TypeOf(ctx)) anyerror!void {
-                    try this.callOnRejected(ctx_, onRejected);
+        fn disposeContinuation(self: *Self, continuation: *Continuation) void {
+            self.mutex.lockUncancelable(self.io);
+            continuation.canceled = true;
+            const queued = continuation.queued;
+            for (self.subscribers.items, 0..) |candidate, index| {
+                if (candidate == continuation) {
+                    _ = self.subscribers.orderedRemove(index);
+                    break;
                 }
-            }.cb);
-        }
-
-        pub fn finally(self: *Self, ctx: anytype, comptime onFinally: fn (promise: *Self, ctx: @TypeOf(ctx)) anyerror!void) !void {
-            if (self.isResolved()) {
-                try self.callOnFinally(ctx, onFinally);
-                return;
             }
+            if (self.active_continuations > 0) self.active_continuations -= 1;
+            const running = continuation.running;
+            self.mutex.unlock(self.io);
 
-            try self._events.event(ctx, struct {
-                fn cb(this: *Self, ctx_: @TypeOf(ctx)) anyerror!void {
-                    try this.callOnFinally(ctx_, onFinally);
-                }
-            }.cb);
+            if (queued and !running) continuation.task.cancel();
+            if (running) {
+                // The callback is executing on this owner thread; release the
+                // continuation once the callback returns.
+                self.mutex.lockUncancelable(self.io);
+                continuation.destroy_after_run = true;
+                self.mutex.unlock(self.io);
+            } else {
+                self.allocator.destroy(continuation);
+            }
         }
     };
 }
 
 pub fn PromiseResolver(comptime T: type) type {
     return struct {
-        const Self = @This();
         promise: *Promise(T),
 
-        pub fn resolve(self: *Self, value: T) void {
-            self.promise._lock.lockUncancelable(self.promise._io);
-            defer self.promise._lock.unlock(self.promise._io);
-
-            if (self.promise._state == .pending) {
-                self.promise._state = .{ .fulfilled = value };
-            }
+        pub fn resolve(self: @This(), value: T) bool {
+            return self.promise.resolve(value);
         }
 
-        pub fn reject(self: *Self, reason: anyerror) void {
-            self.promise._lock.lockUncancelable(self.promise._io);
-            defer self.promise._lock.unlock(self.promise._io);
-
-            if (self.promise._state == .pending) {
-                self.promise._state = .{ .rejected = reason };
-            }
+        pub fn reject(self: @This(), reason: anyerror) bool {
+            return self.promise.reject(reason);
         }
     };
 }
 
-pub fn promise(comptime T: type, callback: fn (resolver: PromiseResolver(T)) anyerror!void) !*Promise(T) {
-    return try Promise(T).init(std.testing.allocator, std.testing.io, callback);
-}
+test "Promise delivers immediately settled results through the owner queue" {
+    const a = std.testing.allocator;
+    var queue: dispatch.Queue = .{ .io = std.testing.io };
+    const p = try Promise(i32).init(a, std.testing.io, .{});
+    defer p.deinit();
+    try std.testing.expect(p.resolve(42));
 
-test "Promise/resolve" {
-    const allocator = std.testing.allocator;
-    try init(allocator);
-    defer deinit();
-
-    const sleeper = try promise(*const []const u8, struct {
-        fn callback(_: PromiseResolver(*const []const u8)) !void {}
-    }.callback);
-    defer sleeper.deinit();
-
-    var fulfilled: bool = false;
-    _ = try sleeper.then(&fulfilled, struct {
-        fn onFulfilled(value: *const []const u8, fulfilled_: *bool) !void {
-            try std.testing.expectEqualStrings("I'm awake", value.*);
-            fulfilled_.* = true;
-        }
-    }.onFulfilled);
-
-    var rejected: bool = false;
-    _ = try sleeper.catch_(&rejected, struct {
-        fn onRejected(_: anyerror, rejected_: *bool) !void {
-            rejected_.* = true;
-        }
-    }.onRejected);
-
-    var finally_called: bool = false;
-    _ = try sleeper.finally(&finally_called, struct {
-        fn onFinally(_: *Promise(*const []const u8), finally_called_: *bool) !void {
-            finally_called_.* = true;
-        }
-    }.onFinally);
-
-    try std.testing.expect(!fulfilled);
-    try std.testing.expect(!rejected);
-    try std.testing.expect(!finally_called);
-
-    // A pending dispatch cannot consume the callback. Settle from a worker
-    // only after registration, and join instead of relying on a sleep race.
-    try tick();
-    try std.testing.expect(!finally_called);
-    const worker = try std.Thread.spawn(.{}, struct {
-        fn run(res: PromiseResolver(*const []const u8)) void {
-            var r = res;
-            r.resolve(&"I'm awake");
-        }
-    }.run, .{PromiseResolver(*const []const u8){ .promise = sleeper }});
-    worker.join();
-    try tick();
-    try std.testing.expect(fulfilled);
-    try std.testing.expect(!rejected);
-    try std.testing.expect(finally_called);
-}
-
-test "Promise/catch" {
-    const allocator = std.testing.allocator;
-    try init(allocator);
-    defer deinit();
-
-    const sleeper = try promise(*const []const u8, struct {
-        fn callback(_: PromiseResolver(*const []const u8)) !void {}
-    }.callback);
-    defer sleeper.deinit();
-
-    var fulfilled: bool = false;
-    try sleeper.then(&fulfilled, struct {
-        fn onFulfilled(_: *const []const u8, fulfilled_: *bool) !void {
-            fulfilled_.* = true;
-        }
-    }.onFulfilled);
-
-    var rejected: bool = false;
-    try sleeper.catch_(&rejected, struct {
-        fn onRejected(reason: anyerror, rejected_: *bool) !void {
-            try std.testing.expectEqual(error.TestError, reason);
-            rejected_.* = true;
-        }
-    }.onRejected);
-
-    var finally_called: bool = false;
-    try sleeper.finally(&finally_called, struct {
-        fn onFinally(_: *Promise(*const []const u8), finally_called_: *bool) !void {
-            finally_called_.* = true;
-        }
-    }.onFinally);
-
-    try std.testing.expect(!fulfilled);
-    try std.testing.expect(!rejected);
-    try std.testing.expect(!finally_called);
-
-    // A pending dispatch cannot consume the callback. Settle from a worker
-    // only after registration, and join instead of relying on a sleep race.
-    try tick();
-    try std.testing.expect(!finally_called);
-    const worker = try std.Thread.spawn(.{}, struct {
-        fn run(res: PromiseResolver(*const []const u8)) void {
-            var r = res;
-            r.reject(error.TestError);
-        }
-    }.run, .{PromiseResolver(*const []const u8){ .promise = sleeper }});
-    worker.join();
-    try tick();
-    try std.testing.expect(!fulfilled);
-    try std.testing.expect(rejected);
-    try std.testing.expect(finally_called);
-}
-
-test "Promise: settlement during another callback remains queued for delivery" {
-    const allocator = std.testing.allocator;
-    try init(allocator);
-    defer deinit();
-    const T = *const []const u8;
-    const Resolver = PromiseResolver(T);
-    const Callbacks = struct {
-        fn pending(_: Resolver) !void {}
-        fn resolveOther(_: T, other: *Promise(T)) !void {
-            var resolver = Resolver{ .promise = other };
-            resolver.resolve(&"second");
-        }
-        fn delivered(value: T, count: *usize) !void {
-            try std.testing.expectEqualStrings("second", value.*);
-            count.* += 1;
+    var seen: i32 = 0;
+    const Ctx = struct {
+        seen: *i32,
+        fn callback(self: *@This(), _: *Promise(i32), state: PromiseResult(i32)) !void {
+            self.seen.* = state.fulfilled;
         }
     };
-    const second = try promise(T, Callbacks.pending);
-    defer second.deinit();
-    const first = try promise(T, Callbacks.pending);
-    defer first.deinit();
-    var deliveries: usize = 0;
-    try second.then(&deliveries, Callbacks.delivered);
-    try first.then(second, Callbacks.resolveOther);
-    var resolver = Resolver{ .promise = first };
-    resolver.resolve(&"first");
+    var ctx = Ctx{ .seen = &seen };
+    var subscription = try p.then(&queue, &ctx, Ctx.callback);
+    defer subscription.dispose();
+    try std.testing.expectEqual(@as(i32, 0), seen);
+    _ = queue.dispatch(0);
+    try std.testing.expectEqual(@as(i32, 42), seen);
+}
 
-    try tick();
-    try tick();
-    try tick();
-    try std.testing.expectEqual(@as(usize, 1), deliveries);
+test "Promise subscription disposal prevents a pending callback" {
+    const a = std.testing.allocator;
+    var queue: dispatch.Queue = .{ .io = std.testing.io };
+    const p = try Promise(i32).init(a, std.testing.io, .{});
+    defer p.deinit();
+
+    var calls: usize = 0;
+    const Ctx = struct {
+        calls: *usize,
+        fn callback(self: *@This(), _: *Promise(i32), _: PromiseResult(i32)) !void {
+            self.calls.* += 1;
+        }
+    };
+    var ctx = Ctx{ .calls = &calls };
+    var subscription = try p.then(&queue, &ctx, Ctx.callback);
+    subscription.dispose();
+    _ = p.resolve(1);
+    _ = queue.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 0), calls);
+}
+
+test "Promise rejects once and supports void payloads" {
+    const a = std.testing.allocator;
+    const p = try Promise(void).init(a, std.testing.io, .{});
+    defer p.deinit();
+    try std.testing.expect(p.resolve({}));
+    try std.testing.expect(!p.resolve({}));
+    try std.testing.expect(!p.reject(error.TestError));
+    const state = p.peekState();
+    try std.testing.expect(state == .fulfilled);
 }
