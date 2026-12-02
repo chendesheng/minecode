@@ -458,11 +458,15 @@ test "Tokenization: visible range is synchronous, background is chunked" {
         try text.writer.print("const value_{d} = {d};\n", .{ i, i });
     }
 
-    const editor = try Editor.createFromText(allocator, io, text.written(), "bench.zig", 120, 12);
+    var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, text.written(), "bench.zig", 120, 12, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
 
     // Visible-line tokenization is forced synchronously, like upstream.
     editor.ensureTokensVisible();

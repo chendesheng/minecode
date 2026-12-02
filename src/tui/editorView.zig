@@ -3779,11 +3779,15 @@ test "View: content widget flips above and clamps to the text area" {
 test "View: bracket colorization paints nesting levels" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "{ [ ] }\nplain", "test.zig", 30, 6);
+    var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{ [ ] }\nplain", "test.zig", 30, 6, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
     try editor.setCursorPosition(Position.init(2, 1));
 
     const view = try View.init(allocator, editor);
@@ -3837,11 +3841,15 @@ test "View: unexpected closing bracket paints red" {
 test "View: bracket match keeps the colorized foreground" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "{ x }", "test.zig", 30, 6);
+    var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{ x }", "test.zig", 30, 6, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
     try editor.setCursorPosition(Position.init(1, 1));
 
     const view = try View.init(allocator, editor);
@@ -3864,11 +3872,15 @@ test "View: bracket match keeps the colorized foreground" {
 test "View: bracket colorization respects theme colors" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "{ x }\nplain", "test.zig", 30, 6);
+    var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{ x }\nplain", "test.zig", 30, 6, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
     try editor.setCursorPosition(Position.init(2, 1));
 
     const color_utils = @import("../vs/platform/theme/common/colorUtils.zig");
@@ -3930,11 +3942,15 @@ test "View: strings are not bracket-colorized after eager tokenization" {
     @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(std.testing.io, "zig");
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "\"{\"\n{\n}\nplain", "test.zig", 30, 6);
+    var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "\"{\"\n{\n}\nplain", "test.zig", 30, 6, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
     try editor.setCursorPosition(Position.init(4, 1));
 
     const view = try View.init(allocator, editor);
@@ -4739,11 +4755,15 @@ test "View: a focused widget hides bracket highlights" {
 test "View: typing an auto-closed bracket highlights the pair" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "", "test.zig", 20, 4);
+    var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "", "test.zig", 20, 4, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
@@ -6873,11 +6893,15 @@ test "View: top inset reserves rows above the text" {
 test "View: bracket colorization follows a line insertion above the pair" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "plain\n[ ]\nplain", "test.zig", 30, 6);
+    var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "plain\n[ ]\nplain", "test.zig", 30, 6, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
     }
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
+    try editor.setLanguage("zig");
     try editor.setCursorPosition(Position.init(1, 1));
 
     const view = try View.init(allocator, editor);
