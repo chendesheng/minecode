@@ -10,7 +10,8 @@ const testing = std.testing;
 const editor_mod = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = editor_mod.Editor;
 const TextFileService = @import("../../common/textFileService.zig").TextFileService;
-const TextFileEditorModel = @import("../../common/textFileEditorModel.zig").TextFileEditorModel;
+const text_file_model = @import("../../common/textFileEditorModel.zig");
+const TextFileEditorModel = text_file_model.TextFileEditorModel;
 const DiskFileService = @import("../../../../../platform/files/common/fileService.zig").DiskFileService;
 const dispatch = @import("../../../../../base/common/windowDispatch.zig");
 const time_compat = @import("../../../../../base/common/timeCompat.zig");
@@ -385,4 +386,34 @@ test "TextFileEditorModel detaches and frees itself when its document is dispose
     try testing.expectEqualStrings("workbench.editors.files.textFileEditor", model.interface().getTypeId());
     document.release();
     try testing.expect(true);
+}
+
+test "TextFileEditorModel: working copy reference survives closing one of its shared views" {
+    const allocator = testing.allocator;
+    const WorkingCopyService = @import("../../../workingCopy/common/workingCopyService.zig").WorkingCopyService;
+    var service = WorkingCopyService.init(allocator);
+    defer service.deinit();
+    const first = try Editor.createFromText(allocator, testing.io, "original", "a.txt", 40, 8);
+    const second = try Editor.createViewFromEditor(first, 40, 8);
+    defer {
+        second.deinit();
+        allocator.destroy(second);
+    }
+    const first_copy = text_file_model.workingCopyForEditor(first);
+    const second_copy = text_file_model.workingCopyForEditor(second);
+    try testing.expectEqual(first_copy.context, second_copy.context);
+    try service.acquireWorkingCopy(first_copy);
+    try service.acquireWorkingCopy(second_copy);
+    try testing.expectEqual(@as(usize, 1), service.registrations.items.len);
+    try testing.expect(service.releaseWorkingCopy(first_copy));
+    first.deinit();
+    allocator.destroy(first);
+    try testing.expectEqual(@as(usize, 1), service.registrations.items.len);
+    try second.insertText("x");
+    try testing.expect(service.hasDirty());
+    try testing.expectEqual(@as(usize, 1), service.dirtyCount());
+    try second.undo();
+    try testing.expect(!service.hasDirty());
+    try testing.expect(service.releaseWorkingCopy(second_copy));
+    try testing.expectEqual(@as(usize, 0), service.registrations.items.len);
 }

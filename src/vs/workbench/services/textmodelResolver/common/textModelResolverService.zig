@@ -983,7 +983,7 @@ const ResourceModelCollection = struct {
             if (!std.mem.eql(u8, self.document.model.uri().scheme, "file")) return;
             const collection = self.collection orelse return;
             const service = collection.working_copies orelse return;
-            try service.acquireWorkingCopy(self.document.interface());
+            try service.acquireWorkingCopy(text_file_model.workingCopyInterface(self.document));
             self.working_copy_registered = true;
         }
 
@@ -991,7 +991,7 @@ const ResourceModelCollection = struct {
             if (!self.working_copy_registered) return;
             self.working_copy_registered = false;
             if (self.collection) |collection| {
-                if (collection.working_copies) |service| _ = service.releaseWorkingCopy(self.document.interface());
+                if (collection.working_copies) |service| _ = service.releaseWorkingCopy(text_file_model.workingCopyInterface(self.document));
             }
         }
 
@@ -1030,7 +1030,7 @@ const ResourceModelCollection = struct {
             const wait_for_clean = std.mem.eql(u8, uri.scheme, "file") or std.mem.eql(u8, uri.scheme, "untitled");
             if (wait_for_clean and self.document.isDirty()) {
                 if (!self.dirty_listener) {
-                    const working_copy = self.document.interface();
+                    const working_copy = text_file_model.workingCopyInterface(self.document);
                     working_copy.add_dirty_listener(working_copy.context, self.dirtyListener());
                     self.dirty_listener = true;
                 }
@@ -1053,7 +1053,7 @@ const ResourceModelCollection = struct {
 
         fn stopWaitingForClean(self: *Entry) void {
             if (!self.dirty_listener) return;
-            const working_copy = self.document.interface();
+            const working_copy = text_file_model.workingCopyInterface(self.document);
             working_copy.remove_dirty_listener(working_copy.context, self.dirtyListener());
             self.dirty_listener = false;
         }

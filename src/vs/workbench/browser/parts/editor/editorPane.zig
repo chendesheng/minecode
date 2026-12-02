@@ -176,9 +176,9 @@ pub const RestoredEditorPanes = struct {
         if (self.on_restore) |callback| {
             try callback.run(callback.context, tab);
         } else {
-            const widget = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
+            const text_file_model = @import("../../../services/textfile/common/textFileEditorModel.zig");
             for (0..tab.workingCopyCount()) |index| if (tab.workingCopyAt(index)) |editor| {
-                self.working_copies.acquireWorkingCopy(widget.workingCopyInterface(editor)) catch |err| switch (err) {
+                self.working_copies.acquireWorkingCopy(text_file_model.workingCopyForEditor(editor)) catch |err| switch (err) {
                     error.AlreadyRegistered => {},
                     else => return err,
                 };

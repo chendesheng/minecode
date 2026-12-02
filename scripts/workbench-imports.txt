@@ -21,8 +21,6 @@ src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/w
 src/vs/editor/contrib/hover/browser/terminalHoverProvider.zig -> src/vs/workbench/services/language/common/jsonLanguageClient.zig
 
 # editor -> workbench: file lifecycle and status integration (migration order 4).
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/workingCopy/common/workingCopy.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/workingCopy/common/workingCopyService.zig
 
 # editor -> workbench: modal editing and tests (migration order 5).
 

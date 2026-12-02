@@ -2492,11 +2492,11 @@ pub const TerminalWorkbench = struct {
         if (!self.working_copy_service.hasResource(editor.path)) {
             if (self.search_window.view) |view| view.model.result.onModelAdded(editor.path, editor.model) catch {};
         }
-        self.working_copy_service.acquireWorkingCopy(tui_editor_mod.workingCopyInterface(editor)) catch {};
+        self.working_copy_service.acquireWorkingCopy(@import("../vs/workbench/services/textfile/common/textFileEditorModel.zig").workingCopyForEditor(editor)) catch {};
     }
 
     fn releaseWorkingEditor(self: *TerminalWorkbench, editor: *Editor) void {
-        _ = self.working_copy_service.releaseWorkingCopy(tui_editor_mod.workingCopyInterface(editor));
+        _ = self.working_copy_service.releaseWorkingCopy(@import("../vs/workbench/services/textfile/common/textFileEditorModel.zig").workingCopyForEditor(editor));
     }
 
     fn registerWorkingCopy(self: *TerminalWorkbench, tab: *Tab) void {

@@ -271,6 +271,7 @@ fn utf16Column(model: *TextModel, line_number: usize, column: usize) usize {
 const editor_terminal = @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = editor_terminal.Editor;
 const EditorDocument = editor_terminal.EditorDocument;
+const text_file_model = @import("../../services/textfile/common/textFileEditorModel.zig");
 const WorkingCopy = @import("../../services/workingCopy/common/workingCopy.zig").IWorkingCopy;
 const model_events = @import("../../../editor/common/textModelEvents.zig");
 const EOL = @import("../../../editor/common/core/misc/eolCounter.zig").EOL;
@@ -436,7 +437,7 @@ const MirroredDocument = struct {
             a.destroy(self);
             return err;
         };
-        self.* = .{ .owner = owner, .document = document, .retained = retained, .copy = document.interface(), .key = owned, .lines = .init(a), .eol = document.model.getEOL() };
+        self.* = .{ .owner = owner, .document = document, .retained = retained, .copy = text_file_model.workingCopyInterface(document), .key = owned, .lines = .init(a), .eol = document.model.getEOL() };
         if (retained) self.document.retain();
         errdefer self.deinit();
         self.lines = try captureLines(a, document.model);
