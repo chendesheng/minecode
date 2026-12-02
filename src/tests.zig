@@ -146,6 +146,8 @@ comptime {
     _ = @import("./tui/workbench.test.zig");
     _ = @import("./tui/clipboardService.zig");
     _ = @import("vs/workbench/services/authentication/test/browser/authenticationService.test.zig");
+    _ = @import("./vs/workbench/services/authentication/test/browser/authenticationAccessService.test.zig");
+    _ = @import("./vs/platform/secrets/test/common/secrets.test.zig");
     _ = @import("./vs/workbench/browser/workbench.zenMode.contribution.zig");
     _ = @import("./vs/workbench/browser/parts/editor/editorSession.zig");
     _ = @import("./vs/editor/contrib/hover/browser/terminalHoverProvider.zig");
@@ -850,6 +852,7 @@ comptime {
     _ = @import("./vs/workbench/contrib/extensions/test/electron-browser/extensionsWorkbenchService.test.zig");
     _ = @import("./vs/workbench/services/extensionManagement/test/browser/extensionEnablementService.test.zig");
     _ = @import("./tui/extensionStateStorage.zig");
+    _ = @import("./tui/secretStorage.zig");
     _ = @import("./vs/workbench/services/language/common/jsonLanguageClient.zig");
     _ = @import("./vs/base/common/stdUri.zig");
     _ = @import("./vs/editor/common/languageSelector.zig");

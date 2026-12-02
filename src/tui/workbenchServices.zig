@@ -271,5 +271,7 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .show_hover = Adapter.showHover,
         .goto_symbol = Adapter.gotoSymbol,
         .run_lsp_action = Adapter.runLspAction,
+        .secrets = host.secrets_service,
+        .storage = host.storage_api,
     };
 }

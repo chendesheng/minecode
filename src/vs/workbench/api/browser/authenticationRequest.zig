@@ -82,9 +82,9 @@ pub const Request = struct {
         if (!force) for (sessions.array.items) |session| {
             if (!self.matches(session)) continue;
             const id = Accounts.field(session, "id").?;
-            const key = try self.grantKey(scratch, session);
-            if (accounts.granted(key, flag(opts, "clearSessionPreference"))) return rpc.HandlerReply{ .json = session };
-            const label = Accounts.field(session.object.get("account").?, "label") orelse continue;
+            const account = session.object.get("account") orelse continue;
+            const label = Accounts.field(account, "label") orelse continue;
+            if (accounts.access.isAccessAllowed(self.provider, label, self.extension) orelse false) return rpc.HandlerReply{ .json = session };
             try items.append(owned, .{ .item = .{ .id = try std.mem.concat(owned, u8, &.{ "session:", id }), .label = try std.fmt.allocPrint(owned, "Allow with {s}", .{label}) } });
         };
         if (!create or flag(opts, "silent")) return rpc.HandlerReply.empty;
@@ -110,24 +110,15 @@ pub const Request = struct {
             if (!std.mem.eql(u8, id, Accounts.field(wanted, "id") orelse return false)) return false;
         }
         const actual = session.object.get("scopes") orelse return false;
-        if (actual != .array or actual.array.items.len != self.scopes.array.items.len) return false;
+        if (actual != .array) return false;
+        // The provider already filtered by the requested scopes; a session may
+        // carry additional scopes, so require a superset rather than equality.
         for (self.scopes.array.items) |wanted| {
             for (actual.array.items) |scope| {
                 if (scope == .string and std.mem.eql(u8, scope.string, wanted.string)) break;
             } else return false;
         }
         return true;
-    }
-
-    fn grantKey(self: *Request, a: A, session: V) ![]const u8 {
-        var names: std.ArrayList([]const u8) = .empty;
-        for (self.scopes.array.items) |scope| try names.append(a, scope.string);
-        std.mem.sort([]const u8, names.items, {}, struct {
-            fn less(_: void, x: []const u8, y: []const u8) bool {
-                return std.mem.lessThan(u8, x, y);
-            }
-        }.less);
-        return std.json.Stringify.valueAlloc(a, .{ self.extension, self.provider, Accounts.field(session, "id").?, Accounts.field(session.object.get("account").?, "id").?, names.items }, .{});
     }
 
     fn query(self: *Request, a: A) !V {
@@ -215,8 +206,11 @@ pub const Request = struct {
 
     fn recordGrant(self: *Request, session: V) !void {
         if (self.invalidated or !self.accounts.registered.contains(self.provider)) return error.AuthenticationProviderChanged;
-        const key = try self.grantKey(self.arena.allocator(), session);
-        try self.accounts.allow(key, self.provider, Accounts.field(session, "id").?);
+        const account = session.object.get("account") orelse return error.AuthenticationProviderChanged;
+        const label = Accounts.field(account, "label") orelse return error.AuthenticationProviderChanged;
+        self.accounts.access.updateAllowedExtensions(self.provider, label, &.{
+            .{ .id = self.extension, .name = self.extension, .allowed = true },
+        });
     }
 
     fn finish(self: *Request, reply: rpc.HandlerReply) void {

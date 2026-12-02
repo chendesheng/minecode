@@ -6,6 +6,8 @@ const QuickInputService = @import("../../../platform/quickinput/browser/quickInp
 const ManageAccountsAction = @import("../../contrib/authentication/browser/actions/manageAccountsAction.zig").ManageAccountsAction;
 const auth = @import("../../services/authentication/common/authentication.zig");
 const service = @import("../../services/authentication/browser/authenticationService.zig");
+const access_mod = @import("../../services/authentication/browser/authenticationAccessService.zig");
+const storage_mod = @import("../../../platform/storage/common/storage.zig");
 const manager = @import("../../services/extensions/common/extensionHostManager.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
@@ -13,18 +15,6 @@ const proxy = @import("../../services/extensions/common/proxyIdentifier.zig").id
 const actor = proxy(protocol.ExtHostContext.ExtHostAuthentication);
 const command = "workbench.action.accounts.manage";
 const Window = @import("../../../base/common/windowDispatch.zig");
-
-const Grant = struct {
-    key: []const u8,
-    provider: []const u8,
-    session: []const u8,
-
-    fn free(self: Grant, a: Allocator) void {
-        a.free(self.key);
-        a.free(self.provider);
-        a.free(self.session);
-    }
-};
 
 pub const Accounts = struct {
     allocator: Allocator,
@@ -39,13 +29,14 @@ pub const Accounts = struct {
     pending: ?*@import("authenticationRequest.zig").Request = null,
     changed: bool = false,
     signing_in: ?u32 = null,
-    grants: std.ArrayList(Grant) = .empty,
+    access: *access_mod.AuthenticationAccessService,
     registered: std.StringHashMapUnmanaged([]const u8) = .empty,
-
     pub const Status = struct { context: *anyopaque, show: *const fn (*anyopaque, []const u8) void };
 
-    pub fn init(self: *Accounts, allocator: Allocator, commands: *CommandRegistry, quick_input: *QuickInputService, status: Status, host: *manager.HostManager, window: *Window.Queue, extensions: []const manager.ExtensionDescription) !void {
-        self.* = .{ .allocator = allocator, .commands = commands, .quick_input = quick_input, .status = status, .host = host, .window = window, .extensions = extensions, .action = .{
+    pub fn init(self: *Accounts, allocator: Allocator, commands: *CommandRegistry, quick_input: *QuickInputService, status: Status, host: *manager.HostManager, window: *Window.Queue, extensions: []const manager.ExtensionDescription, storage: storage_mod.IStorageService, trusted: []const []const u8) !void {
+        const access = try access_mod.AuthenticationAccessService.init(allocator, storage, trusted);
+        errdefer access.deinit();
+        self.* = .{ .allocator = allocator, .commands = commands, .quick_input = quick_input, .status = status, .host = host, .window = window, .extensions = extensions, .access = access, .action = .{
             .authentication = self.interface(),
             .quick_input = quick_input,
             .window = window,
@@ -64,8 +55,7 @@ pub const Accounts = struct {
             if (self.quick_input.isVisible() and self.quick_input.handler_context == @as(*anyopaque, request)) self.quick_input.hide();
             if (self.pending) |remaining| remaining.destroy();
         }
-        for (self.grants.items) |grant| grant.free(self.allocator);
-        self.grants.deinit(self.allocator);
+        self.access.deinit();
         self.commands.unregister(command);
         var it = self.registered.iterator();
         while (it.next()) |entry| {
@@ -73,39 +63,6 @@ pub const Accounts = struct {
             self.allocator.free(entry.value_ptr.*);
         }
         self.registered.deinit(self.allocator);
-    }
-
-    pub fn granted(self: *Accounts, key: []const u8, forget: bool) bool {
-        for (self.grants.items, 0..) |grant, i| {
-            if (std.mem.eql(u8, grant.key, key)) {
-                if (forget) self.grants.swapRemove(i).free(self.allocator);
-                return !forget;
-            }
-        }
-        return false;
-    }
-
-    pub fn allow(self: *Accounts, key: []const u8, provider: []const u8, session: []const u8) !void {
-        if (self.granted(key, false)) return;
-        const a = self.allocator;
-        const id = try a.dupe(u8, key);
-        errdefer a.free(id);
-        const owner = try a.dupe(u8, provider);
-        errdefer a.free(owner);
-        const sid = try a.dupe(u8, session);
-        errdefer a.free(sid);
-        try self.grants.append(a, .{ .key = id, .provider = owner, .session = sid });
-    }
-
-    fn revoke(self: *Accounts, provider: []const u8, session: ?[]const u8) void {
-        var i = self.grants.items.len;
-        while (i != 0) {
-            i -= 1;
-            const grant = self.grants.items[i];
-            if (!std.mem.eql(u8, grant.provider, provider)) continue;
-            if (session) |id| if (!std.mem.eql(u8, grant.session, id)) continue;
-            self.grants.swapRemove(i).free(self.allocator);
-        }
     }
 
     pub fn invoke(self: *Accounts, method: []const u8, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
@@ -125,7 +82,6 @@ pub const Accounts = struct {
         if (first != .string) return error.InvalidProvider;
         const id = first.string;
         if (std.mem.eql(u8, method, "$unregisterAuthenticationProvider")) {
-            self.revoke(id, null);
             if (self.pending) |request| if (std.mem.eql(u8, request.provider, id)) {
                 request.invalidated = true;
             };
@@ -142,8 +98,7 @@ pub const Accounts = struct {
         } else if (std.mem.eql(u8, method, "$sendDidChangeSessions")) {
             if (args.len > 1 and args[1] == .json and args[1].json == .object) {
                 if (args[1].json.object.get("removed")) |removed| {
-                    if (removed == .array) for (removed.array.items) |session| {
-                        self.revoke(id, field(session, "id") orelse continue);
+                    if (removed == .array) for (removed.array.items) |_| {
                         if (self.pending) |request| if (std.mem.eql(u8, request.provider, id)) {
                             request.invalidated = true;
                         };
@@ -295,8 +250,8 @@ pub const Accounts = struct {
             const id = field(session, "id") orelse continue;
             if (!std.mem.eql(u8, account_label, field(session.object.get("account") orelse continue, "label") orelse continue)) continue;
             _ = try self.requestRpc(a, actor, "$removeSession", &.{ provider, .{ .json = .{ .string = id } } }, null, 5000);
-            self.revoke(provider_id, id);
         }
+        self.access.removeAllowedExtensions(provider_id, account_label);
         self.status.show(self.status.context, "Signed out");
         self.changed = true;
     }

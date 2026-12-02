@@ -679,6 +679,7 @@ pub const Extensions = struct {
             .models = documents_and_editors.ModelCollection.init(allocator, .{ .context = self, .notify = notifyModelMirror }),
         };
 
+        self.secret_state.secrets = services.secrets;
         self.workspace_save_all = .{ .allocator = allocator, .window = services.window, .editors = self.editor_service.interface() };
         errdefer self.workspace_save_all.?.deinit();
         errdefer self.on_did_change_extensions_status.deinit();
@@ -750,7 +751,7 @@ pub const Extensions = struct {
             .on_did_activate = extensionServiceActivatedHost,
             .as_browser_uri = extensionServiceBrowserUriHost,
         } };
-        try self.accounts.init(allocator, services.common.commands, services.common.quick_input, .{ .context = services.common.context, .show = services.common.status_hint }, self.host, services.window, self.descriptions);
+        try self.accounts.init(allocator, services.common.commands, services.common.quick_input, .{ .context = services.common.context, .show = services.common.status_hint }, self.host, services.window, self.descriptions, services.storage, &.{});
         errdefer self.accounts.deinit();
         try self.task_service.init(allocator, services.common.commands, services.common.quick_input, self.descriptions, .{
             .context = self,
@@ -863,7 +864,7 @@ pub const Extensions = struct {
         if (self.services.quick_access.isOpen()) self.services.quick_access.inputService().hide();
         self.message_service.deinit();
         if (self.terminal_completions) |*session| session.deinit();
-        self.secret_state.deinit(self.allocator);
+        self.secret_state.deinit();
         self.accounts.deinit();
         self.task_service.cancelPending();
         self.task_actor.deinit();
@@ -1442,7 +1443,7 @@ pub const Extensions = struct {
 
     fn invokeSecretState(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.secret_state.invoke(self.allocator, self.host, method, args, arena);
+        return self.secret_state.invoke(self.host, method, args, arena);
     }
 
     fn invokeAuthentication(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {

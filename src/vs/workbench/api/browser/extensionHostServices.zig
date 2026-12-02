@@ -15,6 +15,8 @@ const INotificationService = @import("../../../platform/notification/common/noti
 const QuickAccessService = @import("../../browser/quickaccess.zig").QuickAccessService;
 const IViewsService = @import("../../services/views/common/viewsService.zig").IViewsService;
 const WindowQueue = @import("../../../base/common/windowDispatch.zig").Queue;
+const secrets = @import("../../../platform/secrets/common/secrets.zig");
+const storage = @import("../../../platform/storage/common/storage.zig");
 
 pub const Services = struct {
     common: common.Services,
@@ -63,6 +65,10 @@ pub const Services = struct {
     show_hover: *const fn (*anyopaque) anyerror!bool,
     goto_symbol: *const fn (*anyopaque) anyerror!bool,
     run_lsp_action: *const fn (*anyopaque, []const u8) anyerror!bool,
+    /// Platform secret store used by `context.secrets` and the authentication
+    /// service. Null keeps the extension host usable in narrow unit fixtures.
+    secrets: ?*secrets.SecretStorageService = null,
+    storage: storage.IStorageService,
 
     pub fn preferredSideBySideDirection(self: Services) EditorGroups.GroupDirection {
         const configuration = self.common.configuration(self.common.context);
