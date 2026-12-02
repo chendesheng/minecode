@@ -114,6 +114,39 @@ test "input: bracketed paste" {
     try std.testing.expect(events.items[2].key == .paste_end);
 }
 
+test "input: split bracketed paste is held, not typed as text" {
+    const allocator = std.testing.allocator;
+
+    // A terminal can deliver a bracketed paste in pieces. Trailing bytes of
+    // an unfinished paste must be kept for the next read: decoding them as
+    // ordinary typing turns their newlines into Enter keys, which the editor
+    // ignores while pasting, so pasted lines would be joined.
+    var split = try decodeWithRemainder(allocator, "\x1b[200~line 1\nline 2\nli");
+    defer split.items.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 0), split.items.items.len);
+    try std.testing.expectEqual(@as(usize, 0), split.consumed);
+
+    // Text before an unfinished paste is still decoded; only its trailing
+    // paste bytes are held.
+    var mixed = try decodeWithRemainder(allocator, "a\x1b[200~x\ny");
+    defer mixed.items.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 1), mixed.items.items.len);
+    try std.testing.expectEqualStrings("a", mixed.items.items[0].key.key.text);
+    try std.testing.expectEqual(@as(usize, 1), mixed.consumed);
+
+    // Once the terminator arrives, the whole paste is one text run with its
+    // newlines intact.
+    const whole = "\x1b[200~line 1\nline 2\nline 3\x1b[201~";
+    var complete = try decodeWithRemainder(allocator, whole);
+    defer complete.items.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 3), complete.items.items.len);
+    try std.testing.expect(complete.items.items[0].key.key == .paste_start);
+    try std.testing.expectEqualStrings("line 1\nline 2\nline 3", complete.items.items[1].key.key.text);
+    try std.testing.expect(complete.items.items[1].key.from_paste);
+    try std.testing.expect(complete.items.items[2].key.key == .paste_end);
+    try std.testing.expectEqual(whole.len, complete.consumed);
+}
+
 test "input: ordinary typing is one key event per character" {
     const allocator = std.testing.allocator;
     var events = try decodeKeys(allocator, "ab");

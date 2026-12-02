@@ -345,7 +345,9 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
   `KeyboardEvent` (`key`, `code`, `keyCode`, `charCode`, modifiers) derived with
   TermDOM's US-layout tables; `src/vs/base/browser/keyboardEvent.zig` ports
   upstream `StandardKeyboardEvent` on top of it. Bracketed paste is one text
-  run flagged `from_paste` and never runs keybindings. Text runs borrow the
+  run flagged `from_paste` and never runs keybindings. A paste split across
+  reads is held, start marker included, until its terminator arrives so its
+  newlines are never decoded as ordinary Enter presses. Text runs borrow the
   input buffer. Extended keyboard protocols (CSI u, kitty), key
   release/repeat, legacy X10 mouse reports and terminal focus reporting are not
   decoded yet.

@@ -34,9 +34,9 @@ pub const Item = union(enum) {
 
 pub const DecodeResult = struct {
     items: std.ArrayList(Item),
-    /// Bytes consumed. A trailing incomplete escape sequence is left after
-    /// this offset so a caller reading a terminal can wait for the rest and
-    /// decode the sequence instead of typing its tail as text.
+    /// Bytes consumed. A trailing incomplete escape sequence or bracketed
+    /// paste is left after this offset so a caller reading a terminal can wait
+    /// for the rest and decode the sequence instead of typing its tail as text.
     consumed: usize,
 };
 
@@ -217,6 +217,7 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
     var last_pos: usize = 0;
     var pos: usize = 0;
     var sequence_start: ?usize = null;
+    var paste_start: ?usize = null;
     var current: Token = .{ .csi = .{ .parameters = "", .intermediate = "", .final = 0 } };
 
     while (pos < input.len) {
@@ -294,11 +295,15 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
                     current.csi.parameters = input[last_pos..pos];
                     current.csi.intermediate = "";
                     current.csi.final = chr;
-                    try result.append(allocator, current);
                     if (std.mem.eql(u8, current.csi.parameters, "200") and chr == '~') {
+                        // Hold the start marker until the terminator arrives.
+                        // A paste can be split across reads, and the caller
+                        // decodes a held sequence again from its first byte.
                         state = .bracketed_paste;
+                        paste_start = sequence_start;
                         sequence_start = null;
                     } else {
+                        try result.append(allocator, current);
                         state = .normal;
                     }
                     last_pos = pos + 1;
@@ -325,6 +330,9 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
             },
             .bracketed_paste => {
                 if (pos + 6 <= input.len and std.mem.eql(u8, input[pos .. pos + 6], "\x1b[201~")) {
+                    try result.append(allocator, .{
+                        .csi = .{ .parameters = "200", .intermediate = "", .final = '~' },
+                    });
                     if (last_pos < pos) {
                         try result.append(allocator, .{ .paste = input[last_pos..pos] });
                     }
@@ -332,6 +340,7 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
                         .csi = .{ .parameters = "201", .intermediate = "", .final = '~' },
                     });
                     state = .normal;
+                    paste_start = null;
                     pos += 5;
                     last_pos = pos + 1;
                 }
@@ -380,6 +389,9 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
         .ss3, .esc_parameter, .esc_parameter_intermediate, .esc_intermediate, .dcs, .osc, .apc => {
             consumed = sequence_start orelse input.len;
         },
+        // An unfinished bracketed paste is not typing: keep it, start marker
+        // included, until the terminator arrives.
+        .bracketed_paste => consumed = paste_start orelse input.len,
         else => {
             if (last_pos < pos) {
                 try result.append(allocator, .{ .string = input[last_pos..pos] });
