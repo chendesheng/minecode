@@ -224,7 +224,7 @@ pub const ProcessCancellation = struct {
         const child = self.child orelse return;
         const id = child.id orelse return;
         if (builtin.os.tag == .windows) {
-            _ = std.os.windows.ntdll.NtTerminateProcess(id, 1);
+            _ = std.os.windows.ntdll.NtTerminateProcess(id, @fromBackingInt(1));
         } else {
             std.posix.kill(id, std.posix.SIG.TERM) catch {};
         }
