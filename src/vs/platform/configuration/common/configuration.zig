@@ -72,13 +72,23 @@ pub const OverrideChange = struct {
 };
 
 /// `IInspectValue` for one scope. Values are borrowed from the owning model.
+pub const OverrideValue = struct {
+    identifiers: []const []const u8 = &.{},
+    value: ?*const Value = null,
+};
+
+/// `IInspectValue` for one scope: the base value, the value for the inspected
+/// override identifier, and every override block that sets the key.
 pub const InspectValue = struct {
     value: ?*const Value = null,
     override_value: ?*const Value = null,
+    overrides: []const OverrideValue = &.{},
 };
 
 /// Borrowed result of `IConfigurationService.inspect`. Pointers stay valid
-/// until the service reloads its settings.
+/// until the service reloads its settings. The flat fields are the legacy
+/// terminal shape; the `*_inspect` fields carry the upstream `IInspectValue`
+/// data the Settings editor needs.
 pub const ConfigurationValue = struct {
     default: ?*const Value = null,
     user: ?*const Value = null,
@@ -86,6 +96,15 @@ pub const ConfigurationValue = struct {
     workspace_folder: ?*const Value = null,
     value: ?*const Value = null,
     override_identifiers: []const []const u8 = &.{},
+    default_inspect: InspectValue = .{},
+    application_inspect: InspectValue = .{},
+    user_inspect: InspectValue = .{},
+    user_local_inspect: InspectValue = .{},
+    user_remote_inspect: InspectValue = .{},
+    workspace_inspect: InspectValue = .{},
+    workspace_folder_inspect: InspectValue = .{},
+    memory_inspect: InspectValue = .{},
+    policy: ?*const Value = null,
 };
 
 /// The portable subset of upstream IConfigurationService: read/update a
@@ -105,6 +124,8 @@ pub const IConfigurationService = struct {
     get_value: *const fn (context: *anyopaque, key: []const u8) ?*const Value,
     get_scope: ?*const fn (*anyopaque, []const u8) ?ConfigurationScope = null,
     get_value_with_overrides: ?*const fn (*anyopaque, []const u8, Overrides) ?*const Value = null,
+    inspect_fn: ?*const fn (*anyopaque, []const u8, Overrides) ConfigurationValue = null,
+    keys_fn: ?*const fn (*anyopaque) Keys = null,
     update_value: ?*const fn (*anyopaque, []const u8, ?Value, ConfigurationTarget) anyerror!void = null,
     update_resource_value: ?*const fn (*anyopaque, []const u8, ?Value, Overrides, ?ConfigurationTarget) anyerror!void = null,
     request_update: ?*const fn (*anyopaque, []const u8, ?Value, Overrides, ?ConfigurationTarget, ?UpdateListener) anyerror!?UpdateDisposable = null,
@@ -134,6 +155,17 @@ pub const IConfigurationService = struct {
         const result = self.updateResourceValue(key, value, overrides, target);
         if (listener) |done| done.complete(done.context, result) else try result;
         return null;
+    }
+
+    /// Upstream `IConfigurationService.inspect`. A read-only adapter that did
+    /// not implement inspection returns an empty result.
+    pub fn inspect(self: IConfigurationService, key: []const u8, overrides: Overrides) ConfigurationValue {
+        return if (self.inspect_fn) |inspect_fn| inspect_fn(self.context, key, overrides) else .{};
+    }
+
+    /// Upstream `IConfigurationService.keys()`.
+    pub fn getKeys(self: IConfigurationService) Keys {
+        return if (self.keys_fn) |keys_fn| keys_fn(self.context) else .{};
     }
 
     pub fn getScope(self: IConfigurationService, key: []const u8) ?ConfigurationScope {

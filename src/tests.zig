@@ -278,6 +278,21 @@ comptime {
     _ = @import("./vs/workbench/services/configuration/common/experimentalSettings.zig");
     _ = @import("./vs/workbench/services/configuration/test/common/experimentalSettings.test.zig");
     _ = @import("./vs/workbench/services/configuration/test/browser/configurationService.test.zig");
+    _ = @import("./vs/workbench/services/configuration/common/jsonEditing.zig");
+    _ = @import("./vs/workbench/services/preferences/common/preferences.zig");
+    _ = @import("./vs/workbench/services/preferences/common/preferencesModels.zig");
+    _ = @import("./vs/workbench/services/preferences/common/preferencesValidation.zig");
+    _ = @import("./vs/workbench/services/preferences/common/preferencesEditorInput.zig");
+    _ = @import("./vs/workbench/services/preferences/browser/preferencesService.zig");
+    _ = @import("./vs/workbench/contrib/preferences/browser/settingsLayout.zig");
+    _ = @import("./vs/workbench/contrib/preferences/browser/settingsTreeModels.zig");
+    _ = @import("./vs/workbench/contrib/preferences/browser/preferencesSearch.zig");
+    _ = @import("./vs/workbench/contrib/preferences/browser/settingsEditor2.zig");
+    _ = @import("./vs/workbench/contrib/preferences/browser/settingsEditorSettingIndicators.zig");
+    _ = @import("./vs/workbench/contrib/preferences/browser/preferences.contribution.zig");
+    _ = @import("./vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig");
+    _ = @import("./vs/workbench/contrib/preferences/browser/settingsWidgets.zig");
+    _ = @import("./vs/workbench/contrib/preferences/common/smartSnippetInserter.zig");
 
     _ = @import("./vs/editor/common/model/pieceTreeTextBuffer/pieceTreeBase.zig");
     _ = @import("./vs/editor/common/model/pieceTreeTextBuffer/pieceTreeTextBufferBuilder.zig");

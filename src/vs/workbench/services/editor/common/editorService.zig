@@ -47,6 +47,7 @@ pub const IEditorService = struct {
     active_editor_pane_fn: *const fn (*anyopaque) ?editor.IVisibleEditorPane,
     active_editor_fn: *const fn (*anyopaque) ?*EditorInput,
     open_editor_fn: *const fn (*anyopaque, []const u8, OpenOptions) anyerror!void,
+    open_editor_input_fn: ?*const fn (*anyopaque, *EditorInput, OpenOptions) anyerror!void = null,
     save_all_fn: ?*const fn (*anyopaque, *@import("../../../../base/common/windowDispatch.zig").Queue, bool) anyerror!bool = null,
     open_text_resource_fn: ?*const fn (*anyopaque, *@import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput, EditorTarget) anyerror!void = null,
     request_open_resource_uri_fn: ?*const fn (*anyopaque, std.Uri, []const u8) anyerror!void = null,
@@ -68,6 +69,14 @@ pub const IEditorService = struct {
 
     pub fn openEditor(self: IEditorService, resource: []const u8, options: OpenOptions) !void {
         try self.open_editor_fn(self.context, resource, options);
+    }
+
+    /// Opens a typed editor input (the terminal equivalent of upstream
+    /// `IEditorService.openEditor(editor: IEditorInput)`). Panes that are not
+    /// resource-backed (the Settings editor) use this entry.
+    pub fn openEditorInput(self: IEditorService, input: *EditorInput, options: OpenOptions) !void {
+        const open = self.open_editor_input_fn orelse return error.EditorOpeningUnavailable;
+        try open(self.context, input, options);
     }
 
     pub fn openTextResource(self: IEditorService, input: *@import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput, target: EditorTarget) !void {

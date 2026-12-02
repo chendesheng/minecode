@@ -153,3 +153,93 @@ test "terminalConfiguration: defaults parse and load without a service" {
     try std.testing.expectEqual(@as(usize, 1000), config.scrollback);
     try std.testing.expect(config.inherit_env);
 }
+
+/// Port of the Settings editor schemas for the terminal settings the
+/// terminal workbench evaluates. Browser/xterm-only fields (font, GPU,
+/// images, smooth scrolling) remain unregistered.
+pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
+    .{
+        .key = "terminal.integrated.splitCwd",
+        .value_type = "string",
+        .enum_values = &.{ "workspaceRoot", "initial", "inherited" },
+        .enum_descriptions = &.{
+            "A new terminal will use the workspace root as the initial working directory.",
+            "A new terminal will use the current terminal's initial working directory.",
+            "A new terminal will inherit the working directory of its parent terminal.",
+        },
+        .description = "Controls the working directory a split terminal starts with.",
+        .default = .{ .string = "inherited" },
+    },
+    .{
+        .key = "terminal.integrated.tabs.enabled",
+        .value_type = "boolean",
+        .description = "Controls whether terminal tabs are shown.",
+        .default = .{ .bool = true },
+    },
+    .{
+        .key = "terminal.integrated.tabs.hideCondition",
+        .value_type = "string",
+        .enum_values = &.{ "never", "singleTerminal", "singleGroup" },
+        .description = "Controls when terminal tabs are hidden.",
+        .default = .{ .string = "singleTerminal" },
+    },
+    .{
+        .key = "terminal.integrated.tabs.location",
+        .value_type = "string",
+        .enum_values = &.{ "left", "right" },
+        .description = "Controls the location of the terminal tabs.",
+        .default = .{ .string = "right" },
+    },
+    .{
+        .key = "terminal.integrated.tabs.showActiveTerminal",
+        .value_type = "string",
+        .enum_values = &.{ "always", "singleTerminal", "singleTerminalOrNarrow", "never" },
+        .description = "Controls whether the terminal title is shown in the tab strip.",
+        .default = .{ .string = "singleTerminalOrNarrow" },
+    },
+    .{
+        .key = "terminal.integrated.tabs.showActions",
+        .value_type = "string",
+        .enum_values = &.{ "always", "singleTerminal", "singleTerminalOrNarrow", "never" },
+        .description = "Controls whether terminal actions are shown in the tab strip.",
+        .default = .{ .string = "singleTerminalOrNarrow" },
+    },
+    .{
+        .key = "terminal.integrated.tabs.focusMode",
+        .value_type = "string",
+        .enum_values = &.{ "singleClick", "doubleClick" },
+        .description = "Controls how terminal tabs are focused.",
+        .default = .{ .string = "doubleClick" },
+    },
+    .{ .key = "terminal.integrated.tabs.title", .value_type = "string", .description = "Controls the terminal title template.", .default = .{ .string = "${process}" } },
+    .{ .key = "terminal.integrated.tabs.description", .value_type = "string", .description = "Controls the terminal description template.", .default = .{ .string = "${task}${separator}${local}${separator}${cwdFolder}" } },
+    .{ .key = "terminal.integrated.tabs.separator", .value_type = "string", .description = "Controls the separator between terminal description variables.", .default = .{ .string = " - " } },
+    .{ .key = "terminal.integrated.scrollback", .value_type = "number", .description = "Controls the maximum amount of lines the terminal keeps in its buffer.", .default = .{ .integer = 1000 } },
+    .{
+        .key = "terminal.integrated.cursorStyle",
+        .value_type = "string",
+        .enum_values = &.{ "block", "underline", "bar" },
+        .description = "Controls the terminal cursor style.",
+        .default = .{ .string = "block" },
+    },
+    .{
+        .key = "terminal.integrated.cursorStyleInactive",
+        .value_type = "string",
+        .enum_values = &.{ "outline", "block", "underline", "bar" },
+        .description = "Controls the terminal cursor style while the terminal is not focused.",
+        .default = .{ .string = "outline" },
+    },
+    .{ .key = "terminal.integrated.cursorBlinking", .value_type = "boolean", .description = "Controls whether the terminal cursor blinks.", .default = .{ .bool = false } },
+    .{
+        .key = "terminal.integrated.defaultLocation",
+        .value_type = "string",
+        .enum_values = &.{ "view", "editor" },
+        .description = "Controls where newly created terminals will appear.",
+        .default = .{ .string = "view" },
+    },
+    .{ .key = "terminal.integrated.inheritEnv", .value_type = "boolean", .description = "Controls whether the terminal inherits the environment of the parent process.", .default = .{ .bool = true } },
+    .{ .key = "terminal.integrated.enableBell", .value_type = "boolean", .description = "Controls whether the terminal bell is enabled.", .default = .{ .bool = false } },
+    .{ .key = "terminal.integrated.enableVisualBell", .value_type = "boolean", .description = "Controls whether the terminal shows a visual bell.", .default = .{ .bool = false } },
+    .{ .key = "terminal.integrated.hideOnLastClosed", .value_type = "boolean", .description = "Controls whether the terminal panel is hidden when the last terminal is closed.", .default = .{ .bool = true } },
+    .{ .key = "terminal.integrated.shellIntegration.enabled", .value_type = "boolean", .description = "Controls whether shell integration is enabled for the terminal.", .default = .{ .bool = true } },
+};

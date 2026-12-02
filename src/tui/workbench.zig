@@ -1998,6 +1998,28 @@ pub fn handleSidebarPaneHeader(
     return true;
 }
 
+/// Upstream's activity-bar gear opens the `workbench.actions.manage` menu.
+/// The terminal keeps the two actions that have a ported destination.
+pub fn showManageMenu(self: *Workbench, event: *const ui.MouseEvent) !void {
+    const Menu = @import("../vs/platform/contextview/browser/contextMenuHandler.zig").Menu;
+    const commands_mod = @import("../vs/workbench/browser/commands.zig");
+    const CommandAction = struct {
+        commands: *commands_mod.CommandRegistry,
+        id: []const u8,
+
+        pub fn run(action: *@This()) !void {
+            _ = try action.commands.execute(action.id);
+        }
+    };
+    const menu = try Menu.init(self.allocator, @as(u8, 0), struct {
+        fn run(_: *u8, _: []const u8) !void {}
+    }.run);
+    errdefer menu.deinit();
+    try menu.addAction("workbench.action.openSettings", "Settings", null, CommandAction{ .commands = &self.commands, .id = "workbench.action.openSettings" });
+    try menu.addAction("workbench.action.openGlobalKeybindingsFile", "Keyboard Shortcuts", null, CommandAction{ .commands = &self.commands, .id = "workbench.action.openGlobalKeybindingsFile" });
+    try self.context_menu_api.showContextMenu(menu, .mouse(event));
+}
+
 pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     // The activity bar stays clickable while the side bar is hidden; an
     // entry click reveals the side bar again, like upstream.
@@ -2006,10 +2028,13 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         if (event.kind == .move) self.clearSidebarViewHover();
         const activity_rect = self.geometry().activityRect();
         const hit = activity_bar_mod.hitAt(&self.activity_bar_part, event.x, event.y, activity_rect);
-        self.pointer = if (hit != null) .pointer else .default;
+        const gear_hit = activity_bar_mod.gearHitAt(&self.activity_bar_part, event.x, event.y, activity_rect);
+        self.pointer = if (hit != null or gear_hit) .pointer else .default;
         if (event.kind == .down) {
             if (activity_bar_mod.overflowHitAt(&self.activity_bar_part, event.x, event.y, activity_rect)) {
                 self.activity_bar_part.showOverflowMenu(self.geometry().activityRect(), self.pane_composite_api, self.context_menu_api, .mouse(event)) catch {};
+            } else if (gear_hit) {
+                showManageMenu(self, event) catch {};
             } else if (hit) |index| {
                 self.showActivity(index) catch {};
             }

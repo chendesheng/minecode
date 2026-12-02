@@ -101,8 +101,8 @@ pub const FolderQuery = struct {
 /// these from `search.*` settings through `QueryBuilder.getFolderQueryForRoot`.
 pub const FileSearchSettings = struct {
     use_ignore_files: bool = true,
-    use_parent_ignore_files: bool = true,
-    use_global_ignore_files: bool = true,
+    use_parent_ignore_files: bool = false,
+    use_global_ignore_files: bool = false,
     follow_symlinks: bool = true,
 };
 
@@ -298,8 +298,8 @@ pub const TextQueryOptions = struct {
     preview: PreviewOptions = .{},
     max_results: usize = DEFAULT_MAX_SEARCH_RESULTS,
     use_ignore_files: bool = true,
-    use_parent_ignore_files: bool = true,
-    use_global_ignore_files: bool = true,
+    use_parent_ignore_files: bool = false,
+    use_global_ignore_files: bool = false,
     follow_symlinks: bool = true,
     ignore_glob_case: bool = false,
     is_multiline: bool = false,

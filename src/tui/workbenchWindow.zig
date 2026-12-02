@@ -163,6 +163,8 @@ const search_configuration = @import("../vs/workbench/contrib/search/common/sear
 const tree = @import("../vs/workbench/contrib/search/browser/searchTreeModel/searchTreeCommon.zig");
 const group_mod = @import("../vs/workbench/common/editor/editorGroupModel.zig");
 const editor_service_mod = @import("../vs/workbench/services/editor/browser/editorService.zig");
+const editor_pane_registry = @import("../vs/workbench/browser/parts/editor/editorPaneRegistry.zig");
+const settings_editor_input = @import("../vs/workbench/services/preferences/common/preferencesEditorInput.zig");
 const editor_groups = @import("../vs/workbench/services/editor/common/editorGroupsService.zig");
 const extensions_registry = @import("../vs/workbench/services/extensions/common/extensionsRegistry.zig");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
@@ -341,6 +343,9 @@ pub const TerminalWorkbench = struct {
     bulk_edit_service: @import("../vs/workbench/contrib/bulkEdit/browser/bulkEditService.zig").BulkEditService,
     bulk_edit_api: @import("../vs/editor/browser/services/bulkEditService.zig").IBulkEditService,
     model_service_api: @import("../vs/editor/common/services/modelService.zig").IModelService,
+    /// Registered non-resource editor panes (the Settings editor is the first
+    /// descriptor).
+    editor_panes: editor_pane_registry.Registry,
     /// Native file opening and event-driven reload owner.
     editor_opening: editor_service_mod.EditorOpening,
     cols: usize,
@@ -543,6 +548,18 @@ pub const TerminalWorkbench = struct {
         errdefer allocator.destroy(self);
 
         self.* = undefined;
+        self.editor_panes = editor_pane_registry.Registry.init(allocator);
+        errdefer self.editor_panes.deinit();
+        // A construction failure can reach `deinit` before the service block
+        // below initializes PreferencesService. Start with empty caches so the
+        // unconditional teardown is safe; the service block replaces this.
+        self.preferences = .{
+            .allocator = allocator,
+            .editor_service = undefined,
+            .text_file_service = undefined,
+            .settings_paths = undefined,
+            .keybindings_paths = undefined,
+        };
         self.previous_state = state;
         const previous_editor_state = if (state) |previous| previous.data else null;
         self.references_view_registered = false;
@@ -1044,6 +1061,11 @@ pub const TerminalWorkbench = struct {
                         host.editor_configuration.applyToTab(tab);
                         if (host.language_features) |features| tab.attachLanguageRegistry(features);
                         host.attachLanguageContributionServices(tab);
+                        if (tab.settings_json_renderer == null) {
+                            if (host.configuration) |service| {
+                                tab.settings_json_renderer = @import("../vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig").Renderer.attach(host.allocator, tab.editor, service.registry) catch null;
+                            }
+                        }
                         host.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
                         tab.attachDiffActionServices(host.clipboard_api, host.context_menu_api);
                         if (tab.diff != null) {
@@ -1420,6 +1442,13 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(code_editor_service.code_editor_service_id, &self.code_editor_api);
         self.editors = .{ .part = self.part, .opening = &self.editor_opening };
         self.code_editors.opening = .{ .context = &self.editor_opening, .open = editor_service_mod.EditorOpening.requestOpenCodeEditor };
+        self.editor_opening.panes = &self.editor_panes;
+        try self.editor_panes.registerEditorPane(.{
+            .id = "workbench.editor.settings2",
+            .input_type_id = settings_editor_input.SettingsEditor2Input.ID,
+            .context = &self.editor_opening,
+            .create = editor_service_mod.EditorOpening.createSettingsTab,
+        });
         self.editor_api = self.editors.interface();
         self.language_status_api = self.language_status.interface();
         _ = try self.services.set(@import("../vs/workbench/services/languageStatus/common/languageStatusService.zig").language_status_service_id, &self.language_status_api);
@@ -1446,7 +1475,7 @@ pub const TerminalWorkbench = struct {
         };
         self.diff_commands_api = self.diff_commands.interface();
         _ = try self.services.set(@import("../vs/workbench/browser/parts/editor/diffEditorCommandsService.zig").diff_editor_commands_service_id, &self.diff_commands_api);
-        self.preferences = .{ .allocator = self.allocator, .editor_service = &self.editor_api, .text_file_service = &self.text_file_service, .settings_paths = &self.user_settings_paths, .keybindings_paths = &self.user_keybindings.paths };
+        self.preferences = .{ .allocator = self.allocator, .editor_service = &self.editor_api, .text_file_service = &self.text_file_service, .settings_paths = &self.user_settings_paths, .keybindings_paths = &self.user_keybindings.paths, .configuration = if (self.configuration) |service| service.interface() else null, .registry = if (self.configuration) |service| service.registry else null, .workspace = self.workspace, .clipboard = self.clipboard_api, .context_menu = self.context_menu_api };
         self.preferences_api = self.preferences.interface();
         _ = try self.services.set(@import("../vs/workbench/services/preferences/common/preferences.zig").preferences_service_id, &self.preferences_api);
         self.dialog_api = self.dialog_service.interface();
@@ -2107,6 +2136,9 @@ pub const TerminalWorkbench = struct {
         self.workspace.deinit();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
+        // The cached Settings editor input/model reference the configuration
+        // registry; release them with the window, after the panes.
+        self.preferences.deinit();
         if (self.document_semantic_tokens) |feature| feature.dispose();
         self.document_semantic_tokens = null;
         self.tab_focus.deinit();
@@ -2155,6 +2187,7 @@ pub const TerminalWorkbench = struct {
         }
         self.frame.deinit();
         self.editor_opening.deinit();
+        self.editor_panes.deinit();
         self.text_file_service.deinit();
         self.disk_files.deinit();
         self.async_io_state.deinit();
@@ -2347,15 +2380,18 @@ pub const TerminalWorkbench = struct {
             try self.configuration_binding.bind(null);
             configuration.deinit();
             self.configuration = null;
-            try self.ensureConfiguration();
-            self.configureJsonLanguage();
-            try self.layout.onZenModeConfigurationChange(null);
-            self.layoutAll();
-            if (self.lifecycle.phase.reached(.Restored) and self.workspace.getWorkspace().folders.items.len > 0) {
-                self.ensureWorkspaceWatcher() catch |err| {
-                    std.log.scoped(.file_watcher).err("failed to restart workspace watcher: {s}", .{@errorName(err)});
-                };
-            }
+        }
+        // The first call may arrive before startup initialized configuration
+        // (tests and `--user-settings` both set paths early). Build it from
+        // the new paths so the Settings editor and every consumer see them.
+        try self.ensureConfiguration();
+        self.configureJsonLanguage();
+        try self.layout.onZenModeConfigurationChange(null);
+        self.layoutAll();
+        if (self.lifecycle.phase.reached(.Restored) and self.workspace.getWorkspace().folders.items.len > 0) {
+            self.ensureWorkspaceWatcher() catch |err| {
+                std.log.scoped(.file_watcher).err("failed to restart workspace watcher: {s}", .{@errorName(err)});
+            };
         }
     }
 
@@ -2387,6 +2423,10 @@ pub const TerminalWorkbench = struct {
             },
         );
         self.configuration.?.attachWindow(&self.window_events);
+        // The preferences service is constructed before the configuration
+        // service; attach the settings-editor dependencies once they exist.
+        self.preferences.configuration = self.configuration.?.interface();
+        self.preferences.registry = self.configuration.?.registry;
         if (self.history_initialized) {
             self.history.setNavigationScope(historyNavigationScope(self.configuration.?));
             self.history.refreshExcludes();
@@ -3381,7 +3421,7 @@ pub const TerminalWorkbench = struct {
             folder_uris.append(alloc, uri) catch continue;
         }
         const trusted = (WorkspaceTrust{ .io = self.io, .workspace = self.workspace }).isWorkspaceTrusted();
-        const mapped = json_settings.mapFromConfiguration(alloc, self.configuration_api, folder_uris.items, trusted) catch return;
+        const mapped = json_settings.mapFromConfiguration(alloc, self.configuration_api, folder_uris.items, trusted, if (self.configuration) |service| service.registry else null) catch return;
         client.configure(mapped.options, mapped.schemas, mapped.policy) catch return;
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| tab.editor.refreshJsonDiagnostics();

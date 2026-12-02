@@ -311,9 +311,24 @@ commas are accepted. The TUI profile lives at
 `Code/User` directory (`~/Library/Application Support/Code/User` on macOS,
 `~/.config/Code/User` on Linux, `%APPDATA%\Code\User` on Windows).
 
-There is no Settings editor yet: run **Preferences: Open User Settings (JSON)**
-from the command palette, or edit the files directly. All settings files are
-watched and reload automatically.
+Press `Ctrl+,` (or run **Preferences: Open Settings (UI)**) to open the Settings
+editor as an editor tab. Type to search, or use `@modified`, `@tag:`, `@id:`,
+`@lang:` and `@ext:` filters, or the header `[Filter]` menu. Typing `@` opens
+completion suggestions. The target label in the header switches between user,
+workspace and workspace-folder settings; each edit is written through the
+JSONC-preserving configuration-editing path, so comments and formatting stay
+intact. Boolean, enum, number and string settings are editable in the list;
+arrays open a list editor and flat objects open a key/value editor (Space
+toggles booleans). `Shift+F9` or a right-click opens the row menu (Reset
+Setting, Copy Setting ID/JSON/URL, Edit in settings.json). With a
+`settings.json` editor active, **Open Setting Under Cursor in Settings UI**
+resolves the key on the cursor line and opens the filtered catalog. **Open
+Default Settings** shows the generated defaults as read-only JSONC in the
+Settings tab. The keybindings editor, settings sync, policy/managed settings and
+workspace-trust filtering are not available; use
+**Preferences: Open User Settings (JSON)** or
+**Preferences: Open Keyboard Shortcuts (JSON)** for the raw files. All settings
+files are watched and reload automatically.
 
 Color themes are discovered from the enabled declarative extension catalog;
 `workbench.colorTheme` defaults to `Dark 2026`. Syntax colors, `workbench.colorCustomizations`,

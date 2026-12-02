@@ -448,3 +448,38 @@ fn showSourceControl(_: *anyopaque, accessor: Accessor) !void {
 }
 
 pub const show_menu_action = @import("../../../browser/parts/sidebar/sidebarPart.zig").containerMenuAction("workbench.scm.action.showMenu", "Source Control More Actions", "scm");
+
+/// Settings schema for the SCM and Git settings the terminal workbench reads.
+pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
+    .{
+        .key = "scm.diffDecorations",
+        .value_type = "string",
+        .enum_values = &.{ "all", "gutter", "overview", "none" },
+        .description = "Controls when the Source Control decorations are shown in the editor.",
+        .default = .{ .string = "all" },
+        .scope = .RESOURCE,
+    },
+    .{
+        .key = "scm.countBadge",
+        .value_type = "string",
+        .enum_values = &.{ "all", "focused", "off" },
+        .description = "Controls the count badge on the Source Control icon.",
+        .default = .{ .string = "all" },
+        .scope = .WINDOW,
+    },
+    .{ .key = "scm.diffDecorationsGutterPattern.added", .value_type = "boolean", .description = "Show the added line decoration in the gutter.", .default = .{ .bool = false }, .scope = .RESOURCE },
+    .{ .key = "scm.diffDecorationsGutterPattern.modified", .value_type = "boolean", .description = "Show the modified line decoration in the gutter.", .default = .{ .bool = true }, .scope = .RESOURCE },
+};
+
+pub const git_properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
+    .{ .key = "git.enabled", .value_type = "boolean", .description = "Whether Git is enabled.", .default = .{ .bool = true }, .scope = .WINDOW },
+    .{ .key = "git.path", .value_type = "string", .value_types = &.{ "string", "null" }, .description = "Path and filename of the git executable.", .scope = .WINDOW },
+    .{
+        .key = "git.countBadge",
+        .value_type = "string",
+        .enum_values = &.{ "all", "tracked", "off" },
+        .description = "Controls the count badge on the Source Control icon.",
+        .default = .{ .string = "all" },
+        .scope = .WINDOW,
+    },
+};

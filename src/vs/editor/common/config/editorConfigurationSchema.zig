@@ -14,6 +14,21 @@ pub const editor_model_properties = [_]registry.PropertySchema{
     .{ .key = "editor.detectIndentation", .value_type = "boolean", .default = .{ .bool = defaults.detectIndentation }, .scope = .LANGUAGE_OVERRIDABLE },
     .{ .key = "editor.trimAutoWhitespace", .value_type = "boolean", .default = .{ .bool = defaults.trimAutoWhitespace }, .scope = .LANGUAGE_OVERRIDABLE },
     .{ .key = "editor.largeFileOptimizations", .value_type = "boolean", .default = .{ .bool = defaults.largeFileOptimizations }, .scope = .LANGUAGE_OVERRIDABLE },
+    .{
+        .key = "editor.renderWhitespace",
+        .value_type = "string",
+        .enum_values = &.{ "none", "boundary", "selection", "trailing", "all" },
+        .enum_descriptions = &.{
+            "",
+            "Render whitespace characters except for single spaces between words.",
+            "Render whitespace characters only on selected text.",
+            "Render only trailing whitespace characters.",
+            "",
+        },
+        .description = "Controls how the editor should render whitespace characters.",
+        .default = .{ .string = "selection" },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
 };
 
 pub const diff_editor_properties = [_]registry.PropertySchema{

@@ -2005,15 +2005,49 @@ Library constraints:
   inotify on Linux, kqueue for individual files on macOS and overlapped
   `ReadDirectoryChangesW` on Windows. The recursive macOS watcher uses FSEvents.
   The same watcher covers the user keybinding files, so editing them reloads the
-  workbench. Not ported in this configuration-service port:
-  - `updateValue` and settings editing; these need the JSONC-preserving
-    configuration-editing service, which is not ported;
-  - policy, application, remote and profile scopes; the corresponding
-    services do not exist in the terminal workbench;
-  - trusted-workspace filtering and restricted settings; there is no
-    workspace-trust service;
-  - the browser Settings editor/view; with it, the activity-bar gear's
-    Settings entry is unported, so settings are edited through the JSON file.
+  workbench. Settings writes go through the JSONC-preserving
+  `ConfigurationEditing`/`jsonEditing` path: the target file is edited as text,
+  so comments, key order and indentation survive (the former whole-file
+  `std.json.Stringify` rewrite is gone).
+  The Settings editor is an editor tab rendered from the ported catalog:
+  - header rows hold the search `ui.InputBox`, the result count and the
+    `User`/`Workspace`/`Folder` target label (click or `Tab` focus cycles the
+    target; folder targets write the first workspace folder's
+    `.vscode/settings.json`);
+  - the TOC is 24 cells on the left and hides below 88 cells (the terminal
+    equivalent of upstream's 700px narrow threshold);
+  - groups occupy one row; settings occupy two (label/control, then a clipped
+    description); `*` marks a value configured in the selected target;
+  - bool settings toggle with `Enter`/`Space`; enums cycle; string/number rows
+    open a one-row `ui.InputBox`; arrays open a centered list editor
+    (`Enter` edits/adds, `Delete` removes, `Ctrl+Enter` saves, `Escape`
+    closes); flat object rows open the same overlay with key/value editing
+    (`Space` toggles boolean values; exclude/include maps show "+ Add pattern"),
+    while nested objects/complex values edit their JSON inline (`Enter`, then
+    `Enter` commits or `Escape` cancels), and `Ctrl+J` opens the target
+    settings file. The upstream inline chips and object cells are still
+    unported;
+  - `Shift+F9` or a right-click opens the row menu (Reset Setting, Copy
+    Setting ID, Copy Setting as JSON, Copy Setting as URL); reset removes the
+    value from the selected target and keeps unrelated JSONC comments;
+  - invalid values are rejected before writing and the schema message is shown
+    in the status line;
+  - a right-aligned text suffix shows `Preview`/`Experimental`, `Advanced`,
+    `Modified`, scope/language overrides and `Deprecated`; trust/sync/policy
+    indicators are absent with their services;
+  - the local search filters with `@modified`, `@tag:`, `@id:`, `@lang:` and
+    `@ext:`; typing a token beginning with `@` opens a suggestion list
+    (arrows select, Enter/Tab inserts); the 200 ms upstream search debounce runs
+    on the window deadline queue and is flushed before Enter/Tab/Down moves
+    focus into the results;
+  - there is no ARIA, hover, codicon, context-menu action, filter dropdown,
+    setting-indicator badge or `@` completion yet.
+  Still not ported: policy, application, remote and profile scopes (their
+  services do not exist in the terminal workbench), workspace-trust filtering
+  and restricted settings, the JSON settings cog/links/markers and schema
+  registration, and the painted activity-bar gear that hosts
+  `workbench.actions.manage`. The Settings editor opens from `Ctrl+,` and the
+  command palette.
 
 - User keybindings live in `src/vs/workbench/services/keybinding/browser/userKeybindings.zig`,
   over the ported `base/common/keybindingParser.zig` and

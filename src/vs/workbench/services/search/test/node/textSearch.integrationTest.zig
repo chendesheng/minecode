@@ -158,7 +158,12 @@ fn makeQuery(
     roots: []const []const u8,
     options: search.TextQueryOptions,
 ) !search.TextQuery {
-    return search.TextQuery.initWithOptions(allocator, pattern, roots, "", "", &.{}, options);
+    var query = try search.TextQuery.initWithOptions(allocator, pattern, roots, "", "", &.{}, options);
+    // Ignore files in the harness checkout's parents are incidental; keep
+    // fixture-local .gitignore/ignore behavior for the ignore-file tests.
+    query.settings.use_parent_ignore_files = false;
+    query.settings.use_global_ignore_files = false;
+    return query;
 }
 
 test "TextSearch: plain, regex and word searches" {

@@ -58,7 +58,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(runtime.host == null);
 
             const persisted = try tmp.dir.readFile(io, "settings.json", &settings_buffer);
-            try std.testing.expect(std.mem.indexOf(u8, persisted, "\"vim.enabled\":false") != null);
+            try std.testing.expect(std.mem.indexOf(u8, persisted, "\"vim.enabled\": false") != null);
         }
     };
 }

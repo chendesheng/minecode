@@ -17,6 +17,7 @@ const IConfigurationService = config_mod.IConfigurationService;
 const json_language = @import("jsonLanguageClient.zig");
 const schema_req = @import("jsonSchemaRequestService.zig");
 const uri_util = @import("jsonLanguageService/vscode-json-languageservice/src/uri.zig");
+const configuration_registry = @import("../../../../platform/configuration/common/configurationRegistry.zig");
 
 pub const MappedSettings = struct {
     options: json_language.JsonServiceOptions,
@@ -29,6 +30,7 @@ pub fn mapFromConfiguration(
     config: IConfigurationService,
     workspace_folder_uris: []const []const u8,
     workspace_trusted: bool,
+    registry: ?*configuration_registry.ConfigurationRegistry,
 ) !MappedSettings {
     const default_folder_uri: ?[]const u8 = if (workspace_folder_uris.len == 1) workspace_folder_uris[0] else null;
 
@@ -53,6 +55,23 @@ pub fn mapFromConfiguration(
 
     var schemas: std.ArrayListUnmanaged(json_language.JsonSchemaSetting) = .empty;
     var configured_urls: std.ArrayListUnmanaged([]const u8) = .empty;
+
+    // The JSON language service gets a settings schema generated from the
+    // registry, matching upstream's `vscode://schemas/settings/*` content
+    // without a schema server. User `json.schemas` entries are appended after
+    // it and can narrow a pattern further.
+    if (registry) |configuration_registry_ptr| {
+        if (try buildSettingsSchema(arena, configuration_registry_ptr)) |schema| {
+            try schemas.append(arena, .{
+                .url = null,
+                .file_match = &.{
+                    "**/User/settings.json",
+                    "**/.vscode/settings.json",
+                },
+                .schema = schema,
+            });
+        }
+    }
 
     if (config.getValue("json.schemas")) |schemas_val| {
         if (schemas_val.* == .array) {
@@ -340,6 +359,41 @@ const MapConfigMock = struct {
     }
 };
 
+fn buildSettingsSchema(arena: Allocator, registry: *configuration_registry.ConfigurationRegistry) !?json_language.JsonValue {
+    const properties = try registry.getConfigurationPropertiesInOrder(arena);
+    if (properties.len == 0) return null;
+
+    var schema_object: std.json.ObjectMap = .empty;
+    try schema_object.put(arena, "type", .{ .string = "object" });
+    var property_map: std.json.ObjectMap = .empty;
+    for (properties) |entry| {
+        const property = entry.property;
+        var schema: std.json.ObjectMap = .empty;
+        if (property.value_types) |types| {
+            var type_values = std.json.Array.init(arena);
+            for (types) |value_type| try type_values.append(.{ .string = value_type });
+            try schema.put(arena, "type", .{ .array = type_values });
+        } else if (property.value_type.len > 0) {
+            try schema.put(arena, "type", .{ .string = property.value_type });
+        }
+        if (property.enum_values) |values| {
+            var enum_values = std.json.Array.init(arena);
+            for (values) |value| try enum_values.append(.{ .string = value });
+            try schema.put(arena, "enum", .{ .array = enum_values });
+        }
+        if (property.markdown_description orelse property.description) |description| {
+            try schema.put(arena, "description", .{ .string = description });
+        }
+        if (property.deprecation_message) |message| {
+            try schema.put(arena, "deprecationMessage", .{ .string = message });
+        }
+        try property_map.put(arena, entry.key, .{ .object = schema });
+    }
+    try schema_object.put(arena, "properties", .{ .object = property_map });
+    try schema_object.put(arena, "additionalProperties", .{ .bool = true });
+    return try json_language.jsonValueFromStdJson(arena, .{ .object = schema_object });
+}
+
 test "jsonLanguageSettings: exact setting names, +1 limits, language overrides, proxy, trusted domains, and ignored wire names" {
     const allocator = std.testing.allocator;
     var mock = MapConfigMock{ .allocator = allocator };
@@ -373,7 +427,7 @@ test "jsonLanguageSettings: exact setting names, +1 limits, language overrides, 
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    const mapped = try mapFromConfiguration(arena.allocator(), mock.interface(), &.{"file:///workspace/proj"}, false);
+    const mapped = try mapFromConfiguration(arena.allocator(), mock.interface(), &.{"file:///workspace/proj"}, false, null);
 
     try std.testing.expect(!mapped.options.validate_enable);
     try std.testing.expect(!mapped.options.format_enable);
@@ -433,7 +487,7 @@ test "jsonLanguageSettings: json.schemas expansion, relative URL resolution, inl
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    const mapped = try mapFromConfiguration(arena.allocator(), mock.interface(), &.{"file:///Users/dev/my[proj]"}, true);
+    const mapped = try mapFromConfiguration(arena.allocator(), mock.interface(), &.{"file:///Users/dev/my[proj]"}, true, null);
 
     // Default limits when unset -> 5000 + 1
     try std.testing.expect(mapped.options.validate_enable);
@@ -458,4 +512,30 @@ test "jsonLanguageSettings: json.schemas expansion, relative URL resolution, inl
     try std.testing.expect(mapped.policy.trusted_domains == null);
     try std.testing.expect(mapped.policy.schema_download_enable);
     try std.testing.expect(mapped.policy.workspace_trusted);
+}
+
+test "JSON language settings: registry generates the settings schema" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var config = MapConfigMock{ .allocator = allocator };
+    defer config.deinit();
+
+    const registry = try configuration_registry.ConfigurationRegistry.init(allocator);
+    defer registry.deinit();
+    const properties = [_]configuration_registry.PropertySchema{
+        .{ .key = "editor.tabSize", .value_type = "number", .description = "The editor tab size.", .default = .{ .integer = 4 } },
+        .{ .key = "files.autoSave", .value_type = "string", .enum_values = &.{ "off", "afterDelay" }, .default = .{ .string = "off" } },
+    };
+    try registry.registerConfiguration("editor", &properties);
+
+    const mapped = try mapFromConfiguration(arena.allocator(), config.interface(), &.{}, true, registry);
+    try std.testing.expectEqual(@as(usize, 1), mapped.schemas.len);
+    try std.testing.expect(mapped.schemas[0].url == null);
+    try std.testing.expectEqualStrings("**/.vscode/settings.json", mapped.schemas[0].file_match.?[1]);
+    const schema = mapped.schemas[0].schema.?.object;
+    const property_map = schema.get("properties").?.object;
+    try std.testing.expectEqualStrings("number", property_map.get("editor.tabSize").?.object.get("type").?.string);
+    try std.testing.expectEqualStrings("The editor tab size.", property_map.get("editor.tabSize").?.object.get("description").?.string);
+    try std.testing.expectEqual(@as(usize, 2), property_map.get("files.autoSave").?.object.get("enum").?.array.len);
 }

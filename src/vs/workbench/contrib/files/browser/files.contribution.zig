@@ -4,6 +4,37 @@
 const registry = @import("../../../../platform/configuration/common/configurationRegistry.zig");
 
 pub const properties = [_]registry.PropertySchema{
-    .{ .key = "files.eol", .value_type = "string", .enum_values = &.{ "\n", "\r\n", "auto" }, .default = .{ .string = "auto" }, .scope = .LANGUAGE_OVERRIDABLE },
-    .{ .key = "files.insertFinalNewline", .value_type = "boolean", .default = .{ .bool = false }, .scope = .LANGUAGE_OVERRIDABLE },
+    .{
+        .key = "files.eol",
+        .value_type = "string",
+        .enum_values = &.{ "\n", "\r\n", "auto" },
+        .enum_descriptions = &.{ "Use line feed (LF) as the end-of-line character.", "Use carriage return and line feed (CRLF) as the end-of-line character.", "Use the file's existing line endings." },
+        .description = "The default end of line character.",
+        .default = .{ .string = "auto" },
+        .scope = .LANGUAGE_OVERRIDABLE,
+    },
+    .{ .key = "files.insertFinalNewline", .value_type = "boolean", .description = "When enabled, insert a final new line at the end of the file when saving it.", .default = .{ .bool = false }, .scope = .LANGUAGE_OVERRIDABLE },
+    .{
+        .key = "files.exclude",
+        .value_type = "object",
+        .description = "Configure glob patterns for excluding files and folders. For example, the file Explorer decides which files and folders to show or hide based on this setting.",
+        .scope = .RESOURCE,
+    },
+    .{
+        .key = "files.watcherInclude",
+        .value_type = "array",
+        .description = "Configure file paths and glob patterns to include when watching for file changes.",
+        .scope = .RESOURCE,
+    },
+};
+
+/// Explorer settings owned by `src/vs/workbench/contrib/files/browser/explorerView.ts`.
+pub const explorer_properties = [_]registry.PropertySchema{
+    .{
+        .key = "explorer.excludeGitIgnore",
+        .value_type = "boolean",
+        .description = "Controls whether entries in .gitignore should be ignored in the Explorer.",
+        .default = .{ .bool = true },
+        .scope = .RESOURCE,
+    },
 };
