@@ -113,6 +113,7 @@ const TokenizationRegistry = @import("../vs/editor/common/tokenizationRegistry.z
 const theme_colors_mod = @import("../vs/workbench/browser/themeColors.zig");
 const icon_registry_mod = @import("../vs/platform/theme/common/iconRegistry.zig");
 const icon_presentation_mod = @import("../vs/workbench/services/themes/browser/iconPresentation.zig");
+const codicons = @import("../vs/base/common/codicons.zig");
 const SettingsWatcher = configuration_mod.SettingsWatcher;
 const IDisposable = @import("../vs/base/common/lifecycle.zig").IDisposable;
 const breadcrumbs_control_mod = @import("../vs/workbench/browser/parts/editor/breadcrumbsControl.zig");
@@ -1942,6 +1943,9 @@ pub const TerminalWorkbench = struct {
             theme.selection_background = colors.colorOr("menu.selectionBackground", theme.selection_background);
             theme.selection_foreground = colors.colorOr("menu.selectionForeground", theme.selection_foreground);
             theme.disabled = colors.colorOr("disabledForeground", theme.disabled);
+            theme.check_text = colors.icon(.{ .theme_icon = codicons.Codicon.check, .fallback = "✓" });
+            theme.radio_text = colors.icon(.{ .theme_icon = codicons.Codicon.circleFilled, .fallback = "●" });
+            theme.submenu_text = colors.icon(.{ .theme_icon = codicons.Codicon.chevronRight, .fallback = "›" });
         }
         self.context_menu_service.theme = theme;
     }
