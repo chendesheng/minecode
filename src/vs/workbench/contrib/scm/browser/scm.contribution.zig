@@ -160,7 +160,7 @@ pub const SCMContribution = struct {
         self.view_descriptors = descriptors;
         self.container = container;
         self.view_model = model;
-        container.setContainerMenuAction(.{ .id = "workbench.scm.action.showMenu", .label = "More Actions", .glyph = '…' });
+        container.setContainerMenuAction(.{ .id = "workbench.scm.action.showMenu", .label = "More Actions", .icon = terminal_icon.codicon(codicons.Codicon.ellipsis, "…") });
     }
 
     pub fn attachProvider(self: *SCMContribution, provider: *scm.ISCMProvider, quick_providers: []const *quick_diff.QuickDiffProvider, options: Options) !void {
