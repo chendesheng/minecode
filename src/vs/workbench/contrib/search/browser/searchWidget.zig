@@ -625,7 +625,7 @@ test "SearchWidget: centers and aligns Search Editor icon buttons" {
     const grid = widget.grid();
     const right: usize = 40 - css.widgets_right;
     const buttons = [_]struct { control: Control, icon: u32 }{
-        .{ .control = .toggle_context, .icon = 0xeb85 },
+        .{ .control = .toggle_context, .icon = 'C' },
         .{ .control = .more, .icon = '…' },
         .{ .control = .use_excludes, .icon = '⚙' },
     };

@@ -2973,13 +2973,23 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
 - Migrated surfaces: view containers (Search, Source Control, Extensions,
   Testing, Test Results, Problems, Output, Terminal, Refactor Preview and the
   generic extension container), activity bar entries and multi-digit badges,
-  panel/side bar titles, status-bar beak/progress glyphs, the notifications
-  bell states and the git container artwork. File/folder theme icons remain
-  the existing Nerd Font file-icon presentation (outside the inventory).
-- Remaining inventory rows are being migrated to the same path: tab icons and
-  title actions, find/search controls, SCM/history/diff actions, terminal tabs,
-  extension/testing lists, completion kinds and document-symbol kinds still
-  use their previous terminal glyphs. They should carry upstream `ThemeIcon`
+  panel/side bar/view-pane titles and title actions, status-bar beak/progress
+  glyphs, notification bell and notification-list controls, Problems rows and
+  counts, marker navigation, language status, editor tabs (search/extension/
+  terminal icons, close/unsaved and drag image, markdown/search/terminal title
+  actions), search options/replace/result toolbars, SCM commit/refresh/history
+  actions and ref badges, terminal tab/split/kill/picker controls, extension
+  list and editor metrics, completion kinds, document-symbol kinds (outline,
+  breadcrumbs) and test-explorer actions/twisties/states. File/folder theme
+  icons remain the existing Nerd Font file-icon presentation (outside the
+  inventory).
+- Remaining inventory rows still use their previous terminal glyphs and are
+  the next migration steps: the editor find widget (its theme is not wired in
+  the TUI yet), diff-editor chrome and quick diff, test-results rows, quick
+  pick buttons/checkboxes, tree twisties and checked marks, context menus,
+  accessible view/peek view controls, sticky-scroll fold controls, gutter/
+  glyph-margin/decorations, editor title and debug toolbars, and the git
+  status-bar branch/ahead/behind text. They should carry upstream `ThemeIcon`
   IDs and inventory fallbacks rather than new literal glyphs.
 
 ## Notifications
