@@ -18,6 +18,8 @@ const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
 const proxy = @import("../../services/extensions/common/proxyIdentifier.zig").identifierFromEnum;
 const time = @import("../../../base/common/timeCompat.zig");
+const visibility = @import("../../../editor/contrib/inlineCompletions/browser/model/inlineCompletionIsVisible.zig");
+const TextReplacement = @import("../../../editor/common/core/edits/textEdit.zig").TextReplacement;
 const uri = @import("../../../base/common/stdUri.zig");
 const endpoint = proxy(protocol.ExtHostContext.ExtHostLanguageFeatures);
 
@@ -287,6 +289,10 @@ pub const Session = struct {
             if (is_edit != self.request_edits) continue;
             const p = self.position;
             const range = if (item.object.get("range")) |raw| features.rangeFromJson(editor.model, raw) orelse continue else Range.init(p.lineNumber, p.column, p.lineNumber, p.column);
+            if (!is_edit) {
+                const replacement = TextReplacement.init(range, text.string);
+                if (!(visibility.inlineCompletionIsVisible(self.arena.allocator(), replacement, null, editor.model, self.position) catch false)) continue;
+            }
             const shown = if (is_edit)
                 tab.view.ghost_text.showEdit(range, text.string) catch false
             else

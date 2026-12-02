@@ -2393,7 +2393,8 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   `LanguageFeaturesService.inline_completions_provider` (contract in
   `src/vs/editor/common/languages/inlineCompletions.zig`).
   `src/vs/workbench/api/browser/inlineCompletionSession.zig` debounces provider
-  requests (200 ms), walks providers in registry order, requests completions
+  requests (200 ms), applies the ported inline-completion visibility rule,
+  walks providers in registry order, requests completions
   after content changes and next edits after a cursor move, and forwards
   shown/rejection feedback. Tab accepts a suggestion under the cursor, jumps
   to an inline edit elsewhere (a second Tab accepts it), and Escape rejects
