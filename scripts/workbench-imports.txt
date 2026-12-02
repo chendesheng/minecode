@@ -25,7 +25,6 @@ src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/w
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/textfile/common/textFileService.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/workingCopy/common/workingCopy.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/workbench/services/workingCopy/common/workingCopyService.zig
-src/vs/editor/browser/widget/diffEditor/diffProviderFactoryService.zig -> src/vs/workbench/services/textfile/common/encoding.zig
 
 # editor -> workbench: modal editing and tests (migration order 5).
 

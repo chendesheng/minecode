@@ -92,7 +92,7 @@ const SnapshotRead = struct {
         defer reader.allocator.free(bytes);
         const decoded = (try Encoding.decodeText(a, bytes)) orelse return side;
         if (working) side.resource = try self.resource(a, relative, uri_ref, true);
-        side.resource.encoding = decoded.encoding;
+        side.resource.encoding = @tagName(decoded.encoding);
         side.text = decoded.text;
         side.available = true;
         return side;

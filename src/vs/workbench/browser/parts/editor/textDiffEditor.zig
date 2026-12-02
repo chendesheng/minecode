@@ -14,6 +14,7 @@ const diff_options = @import("../../../../editor/browser/widget/diffEditor/diffE
 const diff_editor_input = @import("../../../common/editor/diffEditorInput.zig");
 const editor_input = @import("../../../common/editor/editorInput.zig");
 const text_files = @import("../../../services/textfile/common/textFileService.zig");
+const encoding_mod = @import("../../../services/textfile/common/encoding.zig");
 const TextModelResolverService = @import("../../../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
@@ -167,7 +168,8 @@ pub const SideInput = union(enum) {
 
 pub const SideSource = struct {
     resource: ?std.Uri = null,
-    encoding: ?@import("../../../services/textfile/common/encoding.zig").Encoding = null,
+    /// Workbench text-file encoding identity for a resolved snapshot side.
+    encoding: ?[]const u8 = null,
     file: ?*FileEditorInput = null,
     resolver: ?*TextModelResolverService = null,
 
@@ -186,11 +188,11 @@ pub const SideSource = struct {
                 reference.dispose();
                 return err;
             };
-            if (self.encoding) |encoding| TextModelResolverService.documentOf(reference).setEncoding(encoding);
+            if (self.encoding) |name| if (std.meta.stringToEnum(encoding_mod.Encoding, name)) |encoding| TextModelResolverService.documentOf(reference).setEncoding(encoding);
             return .{ .resource = try TextResourceEditorInput.initFromReference(allocator, reference, label) };
         }
         const input = try TextResourceEditorInput.init(allocator, io, path, label, text, resource);
-        if (self.encoding) |encoding| input.resolve().setEncoding(encoding);
+        if (self.encoding) |name| if (std.meta.stringToEnum(encoding_mod.Encoding, name)) |encoding| input.resolve().setEncoding(encoding);
         return .{ .resource = input };
     }
 };

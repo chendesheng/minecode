@@ -9,6 +9,7 @@ const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorW
 const FileEditorInput = @import("../../../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
 const ImagePreviewEditorInput = @import("../../../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const text_files = @import("../../textfile/common/textFileService.zig");
+const encoding_mod = @import("../../textfile/common/encoding.zig");
 const TextModelResolverService = @import("../../textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
 const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
 const Tab = editor_pane.Tab;
@@ -286,8 +287,8 @@ pub const EditorService = struct {
             if (!tab.diff.?.matchesSnapshot(original_text, modified_text, options) or !tab.diff.?.widget.view_model.is_diff_up_to_date) {
                 try tab.diff.?.replaceWithDiff(original_text, modified_text, dims.width, dims.height, options, computed);
             }
-            if (resources.original) |resource| if (!resource.is_working_file) if (resource.encoding) |encoding| tab.diff.?.original_input.resolve().setEncoding(encoding);
-            if (resources.modified) |resource| if (!resource.is_working_file) if (resource.encoding) |encoding| tab.diff.?.modified_input.resolve().setEncoding(encoding);
+            if (resources.original) |resource| if (!resource.is_working_file) if (resource.encoding) |name| if (std.meta.stringToEnum(encoding_mod.Encoding, name)) |encoding| tab.diff.?.original_input.resolve().setEncoding(encoding);
+            if (resources.modified) |resource| if (!resource.is_working_file) if (resource.encoding) |name| if (std.meta.stringToEnum(encoding_mod.Encoding, name)) |encoding| tab.diff.?.modified_input.resolve().setEncoding(encoding);
             if (self.opening) |opening| {
                 try opening.configureSingleDiff(tab.diff.?.widget);
                 opening.host.configure_tab(opening.host.context, tab);
@@ -1195,7 +1196,7 @@ pub const EditorOpening = struct {
         var reference = try self.text_model_resolver.createResolvedModelReference(resource.uri, resource.path, text, false);
         defer reference.dispose();
         const editor = try Editor.createViewFromDocument(TextModelResolverService.documentOf(reference), width, height, .{ .reserve_scrollbar = true });
-        if (resource.encoding) |encoding| editor.setEncoding(encoding);
+        if (resource.encoding) |name| if (std.meta.stringToEnum(encoding_mod.Encoding, name)) |encoding| editor.setEncoding(encoding);
         return editor;
     }
 

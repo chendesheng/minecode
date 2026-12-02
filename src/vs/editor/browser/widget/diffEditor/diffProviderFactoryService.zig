@@ -23,7 +23,12 @@ pub const SnapshotSource = struct {
         /// The provider resolved a real available file, not an absent or
         /// unsupported snapshot side. Only these may become working copies.
         is_working_file: bool = false,
-        encoding: ?@import("../../../../workbench/services/textfile/common/encoding.zig").Encoding = null,
+        /// Workbench text-file encoding identity (`IResourceEncoding` name,
+        /// e.g. `utf8`, `utf8bom`). The editor never encodes bytes; the
+        /// workbench snapshot provider fills this and the workbench applies it
+        /// to the resolved model. Keeping the name at this boundary avoids an
+        /// editor dependency on the text-file service.
+        encoding: ?[]const u8 = null,
         /// Non-binary resolution failures are distinct from unsupported text.
         failure: ?anyerror = null,
     };
