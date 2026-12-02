@@ -217,6 +217,53 @@ The useful infrastructure that does exist:
   model/option change notifications). Only registration, provision, did-show
   and free are handled today.
 
+### 3.4 Distribution: bundled auth, external Copilot
+
+The authentication extensions are built from the pinned upstream sources under
+`vscode/extensions/` by esbuild (`host/build-builtin-extensions.js`); they are
+not vendored marketplace VSIXs. The slim-release inventory
+(`src/vs/platform/product/common/galleryExtensions.txt`) omits only the four
+qualified language-feature extensions, and
+[the gallery plan](extension-gallery-plan.md) records auth as "keep current
+bundled integration".
+
+Downloading the auth providers from Open VSX is technically possible but not
+a drop-in replacement:
+
+- Open VSX publishes
+  [`vscode.github-authentication`](https://open-vsx.org/extension/vscode/github-authentication)
+  1.95.3 (December 2024) and
+  [`vscode.microsoft-authentication`](https://open-vsx.org/extension/vscode/microsoft-authentication)
+  1.64.0-next (December 2021). Both are older than the pinned 1.147.0 sources;
+  the Microsoft package is four years behind the pinned provider.
+- A gallery package is an optional user installation, not a built-in. Moving
+  auth there would make sign-in unavailable on first run/offline until the
+  user opens Extensions and installs the provider, and would make deterministic
+  auth tests depend on a live registry or a cached VSIX.
+- The pinned providers exercise proposals (`authIssuers`,
+  `authProviderSpecific`, `authSessionAccountIcon`, `authSessionExpiration`,
+  `notificationTelemetry`) whose host support is versioned with this tree.
+  An older gallery build is not the qualified combination.
+
+For Copilot, Open VSX is not an option: `GitHub.copilot` and
+`GitHub.copilot-chat` are not published there (both identifiers return 404),
+and the official extension is Marketplace-only. The plan therefore uses the
+official language server, which the user installs separately, plus the small
+in-repo adapter. The adapter is not published as an extension and should not
+be: publishing it would add a Minecode VSIX publishing pipeline that the
+gallery plan explicitly avoids.
+
+Consequences for this plan:
+
+- Keep `github-authentication` and `microsoft-authentication` bundled from the
+  pinned sources in Phase 1.
+- Keep the Copilot adapter built from `host/copilot-inline`; keep the language
+  server external and user-installed.
+- If a later slim distribution wants auth on demand, treat it as a separate
+  release-policy change: qualify a newer Open VSX package against the host,
+  define offline/preinstall behavior, and update the gallery inventory and
+  tests. It is not a prerequisite for this plan.
+
 ## 4. Phase 1 — finish the GitHub authentication port
 
 Phase 1 keeps the existing behavior and closes the gaps. It is split so each
