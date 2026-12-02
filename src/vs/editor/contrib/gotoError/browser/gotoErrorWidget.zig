@@ -77,7 +77,7 @@ pub const MarkerNavigationWidget = struct {
     }
 
     fn color(self: *const MarkerNavigationWidget, id: []const u8, fallback: [3]u8) ui.Color {
-        return if (self.view.themeColors()) |theme| theme.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+        return @import("../../../common/editorTheme.zig").resolveColor(self.view.themeColors(), id, fallback);
     }
 
     pub fn applyTheme(self: *MarkerNavigationWidget) void {

@@ -650,6 +650,7 @@ comptime {
     _ = @import("./vs/workbench/services/untitled/test/browser/untitledTextEditor.test.zig");
     _ = @import("./vs/workbench/services/themes/common/textMateScopeMatcher.zig");
     _ = @import("./vs/workbench/services/themes/browser/workbenchThemeService.zig");
+    _ = @import("./vs/workbench/services/themes/browser/syntaxTheme.zig");
     _ = @import("./vs/workbench/services/themes/common/hostColorSchemeService.zig");
     _ = @import("./vs/workbench/services/themes/common/themeConfiguration.zig");
     _ = @import("./vs/workbench/services/themes/test/common/workbenchThemeService.test.zig");

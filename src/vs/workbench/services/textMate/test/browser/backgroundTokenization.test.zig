@@ -59,7 +59,7 @@ test "threaded textmate tokenizer: initial tokens and edits reach the renderer" 
 }
 
 test "threaded textmate tokenizer: worker applies host theme via tokenizeLine2" {
-    const SyntaxTheme = @import("../../../../../editor/standalone/browser/standaloneThemeService.zig").SyntaxTheme;
+    const SyntaxTheme = @import("../../../themes/browser/syntaxTheme.zig").SyntaxTheme;
     const allocator = std.testing.allocator;
     var theme: SyntaxTheme = undefined;
     try theme.init(allocator, std.testing.io);
@@ -108,7 +108,7 @@ test "threaded textmate tokenizer: worker applies host theme via tokenizeLine2" 
 }
 
 test "threaded textmate tokenizer: theme replacement while running shares snapshots with zero leaks" {
-    const SyntaxTheme = @import("../../../../../editor/standalone/browser/standaloneThemeService.zig").SyntaxTheme;
+    const SyntaxTheme = @import("../../../themes/browser/syntaxTheme.zig").SyntaxTheme;
     const tm_theme = @import("vscode_textmate").theme;
     const allocator = std.testing.allocator;
     var theme: SyntaxTheme = undefined;

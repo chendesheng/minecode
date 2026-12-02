@@ -10,6 +10,7 @@ const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const css = @import("lightBulbWidget_css.zig");
+const editor_theme = @import("../../../common/editorTheme.zig");
 const codeAction = @import("codeAction.zig");
 const model = @import("codeActionModel.zig");
 const Anchor = @import("../../../../platform/contextview/browser/contextMenuService.zig").Anchor;
@@ -147,9 +148,12 @@ pub const LightBulbWidget = struct {
         return .{ .context = self, .get_id = id, .get_position = positionOf, .width = width, .height = height, .build = build, .focus_node = focusNode, .is_focused = focused };
     }
     fn color(self: *LightBulbWidget) ui.Color {
-        const palette = @import("../../../../workbench/browser/themeColors.zig").ThemeColors.lightBulbTheme(self.view.themeColors());
+        const theme = self.view.themeColors();
         const info = self.info.?;
-        return if (info.all_ai) palette.ai else if (info.preferred) palette.preferred else palette.normal;
+        const normal = editor_theme.resolveColor(theme, "editorLightBulb.foreground", .{ 235, 200, 62 });
+        if (info.all_ai) return editor_theme.resolveColorOr(theme, "editorLightBulbAi.foreground", editor_theme.resolveColorOr(theme, "icon.foreground", editor_theme.resolveForeground(theme)));
+        if (info.preferred) return editor_theme.resolveColorOr(theme, "editorLightBulbAutoFix.foreground", normal);
+        return normal;
     }
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));

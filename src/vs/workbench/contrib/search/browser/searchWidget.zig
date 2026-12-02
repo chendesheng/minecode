@@ -31,7 +31,7 @@ pub const Colors = struct {
     disabled: ui.Color = .{ .r = 140, .g = 140, .b = 148 },
 };
 
-const search_editor_css = editor_css.search_editor;
+const search_editor_css = @import("../../../browser/workbenchCss.zig").search_editor;
 
 pub const Callbacks = struct {
     context: *anyopaque,
@@ -242,7 +242,7 @@ pub const SearchWidget = struct {
         if (self.surface == null) {
             var surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = layout.height });
             errdefer surface.deinit();
-            try editor_css.registerSearchView(surface.document());
+            try @import("../../../browser/workbenchCss.zig").registerSearchView(surface.document());
             self.surface = surface;
         }
         const surface = &self.surface.?;

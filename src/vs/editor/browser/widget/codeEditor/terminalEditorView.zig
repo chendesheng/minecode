@@ -13,7 +13,7 @@ const terminal_editor_config = @import("../../config/terminalEditorConfiguration
 const Position = @import("../../../common/core/position.zig").Position;
 const StickyScrollHost = @import("../../../contrib/stickyScroll/browser/stickyScrollHost.zig").StickyScrollHost;
 const GhostText = @import("../../../contrib/inlineCompletions/browser/ghostText.zig").GhostText;
-const theme_colors_mod = @import("../../../../workbench/browser/themeColors.zig");
+const theme_service = @import("../../../../platform/theme/common/themeService.zig");
 
 /// Terminal contribution callback for `View.applyEditorSettings`.
 pub const ConfigurationListener = struct {
@@ -73,7 +73,7 @@ pub const IEditorView = struct {
         inheritEmbeddedOptions: *const fn (*anyopaque, *const TerminalViewHost) void,
         applyLineNumbersOverride: *const fn (*anyopaque, editor_options.RenderLineNumbersType) anyerror!void,
         setAriaLabel: *const fn (*anyopaque, []const u8) anyerror!void,
-        setThemeColors: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
+        setThemeColors: *const fn (*anyopaque, ?theme_service.IColorTheme) void,
         setMarkerSelectionHighlights: *const fn (*anyopaque, []const editorBrowser.Decoration) anyerror!void,
         setSearchHighlights: *const fn (*anyopaque, []const editorBrowser.Decoration) anyerror!void,
         addConfigurationListener: *const fn (*anyopaque, ConfigurationListener) anyerror!void,
@@ -81,7 +81,7 @@ pub const IEditorView = struct {
         visibleRowOf: *const fn (*anyopaque, Position) ?usize,
         stickyScrollHost: *const fn (*anyopaque) StickyScrollHost,
         interface: *const fn (*anyopaque) editorBrowser.IEditorKeyTarget,
-        themeColors: *const fn (*anyopaque) ?*const theme_colors_mod.ThemeColors,
+        themeColors: *const fn (*anyopaque) ?theme_service.IColorTheme,
         lineStyleFunction: *const fn (*anyopaque) ViewLine.PartStyleFn,
         decorationBitsFunction: *const fn (*anyopaque) *const fn ([]const u8) u32,
     };
@@ -219,7 +219,7 @@ pub const IEditorView = struct {
         try self.vtable.setAriaLabel(self.context, label);
     }
 
-    pub fn setThemeColors(self: *IEditorView, palette: ?*const theme_colors_mod.ThemeColors) void {
+    pub fn setThemeColors(self: *IEditorView, palette: ?theme_service.IColorTheme) void {
         return self.vtable.setThemeColors(self.context, palette);
     }
 
@@ -251,7 +251,7 @@ pub const IEditorView = struct {
         return self.vtable.interface(self.context);
     }
 
-    pub fn themeColors(self: *IEditorView) ?*const theme_colors_mod.ThemeColors {
+    pub fn themeColors(self: *IEditorView) ?theme_service.IColorTheme {
         return self.vtable.themeColors(self.context);
     }
 
@@ -400,7 +400,7 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 try view.setAriaLabel(label);
             }
-            fn setThemeColors(context: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
+            fn setThemeColors(context: *anyopaque, palette: ?theme_service.IColorTheme) void {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.setThemeColors(palette);
             }
@@ -432,9 +432,9 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.interface();
             }
-            fn themeColors(context: *anyopaque) ?*const theme_colors_mod.ThemeColors {
+            fn themeColors(context: *anyopaque) ?theme_service.IColorTheme {
                 const view: *Native = @ptrCast(@alignCast(context));
-                return view.theme_colors;
+                return view.themeColors();
             }
             fn lineStyleFunction(context: *anyopaque) ViewLine.PartStyleFn {
                 const view: *Native = @ptrCast(@alignCast(context));

@@ -127,7 +127,7 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
             const self: *Self = @fieldParentPtr("base", base);
-            const css = @import("../../../../editor/browser/editorCss.zig");
+            const css = @import("../../workbenchCss.zig");
             const container = try parent.document.createElement(.div);
             try container.addClass(css.editor_group.Class.grid_view_container);
             _ = try parent.appendChild(container);

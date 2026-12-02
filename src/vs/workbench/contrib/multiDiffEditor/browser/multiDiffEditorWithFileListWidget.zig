@@ -145,7 +145,7 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
         }
         pub fn setThemeColors(self: *Self, palette: ?*const ThemeColors) void {
             self.theme = palette;
-            self.widget.impl.setThemeColors(palette) catch {};
+            self.widget.impl.setThemeColors(if (palette) |value| value.interface() else null) catch {};
             if (self.file_list) |list| list.theme = palette;
         }
         pub fn paint(self: *Self, frame: *ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {

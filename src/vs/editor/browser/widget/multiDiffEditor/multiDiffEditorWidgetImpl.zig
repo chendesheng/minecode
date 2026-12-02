@@ -17,7 +17,8 @@ const OffsetRange = @import("../../../common/core/ranges/offsetRange.zig").Offse
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
-const ThemeColors = @import("../../../../workbench/browser/themeColors.zig").ThemeColors;
+const theme_service = @import("../../../../platform/theme/common/themeService.zig");
+const editor_theme = @import("../../../common/editorTheme.zig");
 const DiffWordWrap = @import("../diffEditor/diffEditorOptions.zig").DiffWordWrap;
 
 /// Upstream layout debug DTO. Allocated URI labels and item arrays belong
@@ -421,7 +422,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             self.padding.height = height;
             try self.padding.change.fire({});
         }
-        pub fn setThemeColors(self: *Self, theme: ?*const ThemeColors) !void {
+        pub fn setThemeColors(self: *Self, theme: ?theme_service.IColorTheme) !void {
             self.config.theme = theme;
             for (self.manager.items) |managed| if (managed.binding()) |binding| try binding.updateOptions();
             try self.scroll_view.invalidateLayout();
@@ -897,8 +898,8 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             self.origin_y = y;
             if (width == 0 or height == 0) return;
             if (self.scroll_view.width != width or self.scroll_view.height != height) try self.layout(width, height);
-            const bg = if (self.config.theme) |theme| theme.color("multiDiffEditor.background", .{ 30, 30, 30 }) else ui.Color{ .r = 30, .g = 30, .b = 30 };
-            const fg = if (self.config.theme) |theme| theme.foreground else ui.Color{ .r = 204, .g = 204, .b = 204 };
+            const bg = if (self.config.theme) |theme| editor_theme.resolveColor(theme, "multiDiffEditor.background", .{ 30, 30, 30 }) else ui.Color{ .r = 30, .g = 30, .b = 30 };
+            const fg = if (self.config.theme) |theme| editor_theme.resolveForeground(theme) else ui.Color{ .r = 204, .g = 204, .b = 204 };
             const style: ui.cell.PaintStyle = .{ .bg = ui.cell.packColor(bg), .fg = ui.cell.packColor(fg) };
             frame.next.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), style);
             if (self.manager.items.len == 0) {

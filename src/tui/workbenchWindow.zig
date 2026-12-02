@@ -107,7 +107,7 @@ const user_keybindings_mod = @import("../vs/workbench/services/keybinding/browse
 const theme_service_mod = @import("../vs/workbench/services/themes/browser/workbenchThemeService.zig");
 const theme_configuration_mod = @import("../vs/workbench/services/themes/common/themeConfiguration.zig");
 const host_color_scheme_mod = @import("../vs/workbench/services/themes/common/hostColorSchemeService.zig");
-const syntax_theme_mod = @import("../vs/editor/standalone/browser/standaloneThemeService.zig");
+const syntax_theme_mod = @import("../vs/workbench/services/themes/browser/syntaxTheme.zig");
 const textmate_background_mod = @import("../vs/workbench/services/textMate/browser/backgroundTokenization/threadedBackgroundTokenizerFactory.zig");
 const TokenizationRegistry = @import("../vs/editor/common/tokenizationRegistry.zig").TokenizationRegistry;
 const theme_colors_mod = @import("../vs/workbench/browser/themeColors.zig");
@@ -2073,7 +2073,7 @@ pub const TerminalWorkbench = struct {
         }
         if (self.theme_palette) |palette| self.allocator.destroy(palette);
         if (self.document_semantic_tokens) |feature| feature.shutdown();
-        if (self.syntax_theme_ready) self.syntax_theme.deinit();
+        if (self.syntax_theme_ready) syntax_theme_mod.deinit(&self.syntax_theme);
         if (self.theme_service) |service| service.deinit();
         self.quick_access.deinit();
         self.text_model_resolver.bindWorkingCopyService(null) catch {};
@@ -4639,7 +4639,7 @@ pub const TerminalWorkbench = struct {
     fn refreshSyntaxTheme(self: *TerminalWorkbench, loaded: bool) void {
         const service = self.theme_service orelse return;
         if (self.syntax_theme_ready) {
-            self.syntax_theme.deinit();
+            syntax_theme_mod.deinit(&self.syntax_theme);
             self.syntax_theme_ready = false;
         }
         if (loaded and service.getActiveTheme().is_loaded) {

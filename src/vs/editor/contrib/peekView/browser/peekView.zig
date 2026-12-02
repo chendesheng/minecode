@@ -124,7 +124,7 @@ pub const PeekViewWidget = struct {
     }
 
     fn color(self: *PeekViewWidget, id: []const u8, default: [3]u8) ui.Color {
-        return if (self.zone.view.themeColors()) |colors| colors.color(id, default) else .{ .r = default[0], .g = default[1], .b = default[2] };
+        return @import("../../../common/editorTheme.zig").resolveColor(self.zone.view.themeColors(), id, default);
     }
 
     fn element(parent: *ui.Node, class: css.Class, tag: ui.dom.Tag) !*ui.Node {

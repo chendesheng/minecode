@@ -1280,8 +1280,17 @@ pub const View = struct {
 
     /// Resets the theme-dependent document roots; the next render recreates
     /// them because the registry colors are cached per document.
-    pub fn themeColors(self: *View) ?*const theme_colors_mod.ThemeColors {
-        return self.theme_colors;
+    /// The editor view contract exposes the platform color-theme interface;
+    /// retained terminal painting uses the concrete palette internally.
+    pub fn themeColors(self: *View) ?@import("../vs/platform/theme/common/themeService.zig").IColorTheme {
+        return if (self.theme_colors) |palette| palette.interface() else null;
+    }
+
+    /// Host boundary: recover the workbench palette from the platform
+    /// contract before handing it to the retained view.
+    pub fn setThemeColors(self: *View, theme: ?@import("../vs/platform/theme/common/themeService.zig").IColorTheme) void {
+        const palette = if (theme) |value| theme_colors_mod.ThemeColors.fromInterface(value) else null;
+        self.setPalette(palette);
     }
 
     /// The terminal DOM retains editor accessibility metadata even though
@@ -1296,7 +1305,7 @@ pub const View = struct {
         self.invalidate();
     }
 
-    pub fn setThemeColors(self: *View, palette: ?*const theme_colors_mod.ThemeColors) void {
+    fn setPalette(self: *View, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme_colors = palette;
         if (self.owns_surface) {
             editor_css.hover.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
@@ -3317,7 +3326,7 @@ test "View: selection uses the installed theme colors" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
-    view.setThemeColors(&palette);
+    view.setThemeColors(palette.interface());
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -3364,7 +3373,7 @@ test "View: high contrast selection uses the selection foreground" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
-    view.setThemeColors(&palette);
+    view.setThemeColors(palette.interface());
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -3875,7 +3884,7 @@ test "View: bracket colorization respects theme colors" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
-    view.setThemeColors(&palette);
+    view.setThemeColors(palette.interface());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try view.renderAnsi(&out.writer);
@@ -5329,7 +5338,7 @@ test "View: rendered whitespace uses one theme color and guides paint over it" {
     });
     defer theme.deinit();
     const palette = theme_colors_mod.ThemeColors.init(theme);
-    view.setThemeColors(&palette);
+    view.setThemeColors(palette.interface());
 
     view.terminal_view_host.options.set(.renderWhitespace, .all);
     const option_count = @typeInfo(editor_options.EditorOption).@"enum".field_names.len;
@@ -5396,7 +5405,7 @@ test "View: space dot and tab arrow share the whitespace color" {
     });
     defer theme.deinit();
     const palette = theme_colors_mod.ThemeColors.init(theme);
-    view.setThemeColors(&palette);
+    view.setThemeColors(palette.interface());
 
     view.terminal_view_host.options.set(.renderWhitespace, .all);
     const option_count = @typeInfo(editor_options.EditorOption).@"enum".field_names.len;
@@ -5663,7 +5672,7 @@ test "View: indent guides honor per-level theme colors" {
     try editor.setCursorPosition(Position.init(3, 1));
     const view = try View.init(allocator, editor);
     defer view.deinit();
-    view.setThemeColors(&palette);
+    view.setThemeColors(palette.interface());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try view.renderAnsi(&out.writer);
@@ -5768,7 +5777,7 @@ test "View: last visible line keeps bracket guides closing below the viewport" {
     try editor.setCursorPosition(Position.init(3, 1));
     const view = try View.init(allocator, editor);
     defer view.deinit();
-    view.setThemeColors(&palette);
+    view.setThemeColors(palette.interface());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try view.renderAnsi(&out.writer);
@@ -6388,7 +6397,7 @@ test "View: diff line backgrounds and filler rows composite over the dark theme"
     });
     defer theme.deinit();
     const palette = theme_colors_mod.ThemeColors.init(theme);
-    view.setThemeColors(&palette);
+    view.setThemeColors(palette.interface());
     try view.renderAnsi(&out.writer);
     const themed_grid = view.surface.grid();
     try std.testing.expectEqual(ui.cell.packColor(color(.{ 0x12, 0x34, 0x56 })), themed_grid.bg[themed_grid.index(gutter, 0)]);
@@ -6777,7 +6786,7 @@ test "View: glyph hover contribution renders all lane messages and line number m
     });
     defer theme.deinit();
     const palette = theme_colors_mod.ThemeColors.init(theme);
-    view.setThemeColors(&palette);
+    view.setThemeColors(palette.interface());
     const controller = try @import("../vs/editor/contrib/hover/browser/glyphHoverController.zig").GlyphHoverController.getOrCreate(editor, handle, .{ .delay = 4 });
     defer controller.unbindHost();
     controller.setTheme(theme_colors_mod.ThemeColors.hoverTheme(&palette), null);

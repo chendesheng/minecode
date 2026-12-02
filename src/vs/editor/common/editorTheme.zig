@@ -4,6 +4,28 @@ const IColorTheme = themeService.IColorTheme;
 const ITokenStyle = themeService.ITokenStyle;
 const Color = @import("../../base/common/color.zig").Color;
 const ColorScheme = @import("../../platform/theme/common/theme.zig").ColorScheme;
+const ui = @import("ui");
+
+/// Terminal editor color lookups over the platform theme contract. A missing
+/// id keeps the surface-local fallback, which upstream registers as a color
+/// default instead.
+pub fn resolveColor(theme: ?IColorTheme, id: []const u8, fallback: [3]u8) ui.Color {
+    const resolved = if (theme) |value| value.getColor(id, false) else null;
+    const value = resolved orelse return .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+    return .{ .r = value.r, .g = value.g, .b = value.b };
+}
+
+pub fn resolveColorOr(theme: ?IColorTheme, id: []const u8, fallback: ui.Color) ui.Color {
+    return resolveColor(theme, id, .{ fallback.r, fallback.g, fallback.b });
+}
+
+pub fn resolveForeground(theme: ?IColorTheme) ui.Color {
+    return resolveColor(theme, "editor.foreground", .{ 204, 204, 204 });
+}
+
+pub fn resolveBackground(theme: ?IColorTheme) ui.Color {
+    return resolveColor(theme, "editor.background", .{ 30, 30, 33 });
+}
 
 pub const EditorTheme = struct {
     _theme: IColorTheme,

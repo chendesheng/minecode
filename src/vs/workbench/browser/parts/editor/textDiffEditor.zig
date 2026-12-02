@@ -431,7 +431,7 @@ pub fn DiffView(comptime View: type) type {
 
         pub fn setThemeColors(self: *Self, palette: ?*const @import("../../themeColors.zig").ThemeColors) void {
             self.theme_colors = palette;
-            self.widget.setThemeColors(palette);
+            self.widget.setThemeColors(if (palette) |value| value.interface() else null);
         }
 
         pub fn paint(self: *Self, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {

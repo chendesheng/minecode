@@ -231,7 +231,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             context: *anyopaque,
             handle_key: *const fn (*anyopaque, *ui.KeyEvent) anyerror!bool,
             mouse_target: MouseTarget,
-            set_theme: *const fn (*anyopaque, ?*const @import("../../../../workbench/browser/themeColors.zig").ThemeColors) void,
+            set_theme: *const fn (*anyopaque, ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void,
             attach_language: *const fn (*anyopaque, LanguageHost) void,
             dispose: *const fn (*anyopaque) void,
             pub const LanguageHost = struct {
@@ -351,7 +351,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 }
                 fn color(ctx: *anyopaque, id: []const u8, fallback: [3]u8) ui.Color {
                     const view: *View = @ptrCast(@alignCast(ctx));
-                    return if (view.themeColors()) |palette| palette.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+                    return @import("../../../common/editorTheme.zig").resolveColor(view.themeColors(), id, fallback);
                 }
                 fn invalidate(ctx: *anyopaque) void {
                     const view: *View = @ptrCast(@alignCast(ctx));
@@ -1307,13 +1307,13 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.on_did_update_diff.fire({}) catch {};
         }
 
-        fn applyZoneTheme(self: *Self, palette: ?*const @import("../../../../workbench/browser/themeColors.zig").ThemeColors) void {
+        fn applyZoneTheme(self: *Self, palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void {
             if (palette) |colors| {
                 self.zones.setColors(.{
-                    .filler = colors.color("diffEditor.diagonalFill", .{ 40, 42, 44 }),
-                    .removed_line = colors.color("diffEditor.removedLineBackground", .{ 75, 24, 24 }),
-                    .removed_text = colors.color("diffEditor.removedTextBackground", .{ 92, 30, 30 }),
-                    .indicator = colors.color("editorGutter.deletedBackground", .{ 158, 93, 80 }),
+                    .filler = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.diagonalFill", .{ 40, 42, 44 }),
+                    .removed_line = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.removedLineBackground", .{ 75, 24, 24 }),
+                    .removed_text = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.removedTextBackground", .{ 92, 30, 30 }),
+                    .indicator = @import("../../../common/editorTheme.zig").resolveColor(colors, "editorGutter.deletedBackground", .{ 158, 93, 80 }),
                 });
             } else self.zones.setColors(.{});
         }
@@ -1328,7 +1328,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             if (self.native_input_services) |services| services.attach_language(services.context, host);
         }
 
-        pub fn setThemeColors(self: *Self, palette: ?*const @import("../../../../workbench/browser/themeColors.zig").ThemeColors) void {
+        pub fn setThemeColors(self: *Self, palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void {
             if (!self.hasModel()) return;
             if (self.native_input_services) |services| services.set_theme(services.context, palette);
             self.original_view.setThemeColors(palette);
@@ -1379,14 +1379,14 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 if (self.sideBySide()) {
                     try self.renderGutterDom(canvas, widths.original, 0, h);
                     if (widths.moves > 0) {
-                        const normal = if (palette) |colors| colors.color(@import("registrations.contribution.zig").diffMoveBorder, .{ 139, 139, 139 }) else ui.Color{ .r = 139, .g = 139, .b = 139 };
-                        const active = if (palette) |colors| colors.color(@import("registrations.contribution.zig").diffMoveBorderActive, .{ 255, 165, 0 }) else ui.Color{ .r = 255, .g = 165, .b = 0 };
+                        const normal = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, @import("registrations.contribution.zig").diffMoveBorder, .{ 139, 139, 139 }) else ui.Color{ .r = 139, .g = 139, .b = 139 };
+                        const active = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, @import("registrations.contribution.zig").diffMoveBorderActive, .{ 255, 165, 0 }) else ui.Color{ .r = 255, .g = 165, .b = 0 };
                         try self.moved_blocks.renderDom(canvas, widths.original + widths.gutter, 0, widths.moves, h, normal, active);
                     }
                 }
                 if (widths.toolbar > 0) {
-                    const normal = if (palette) |colors| colors.color("disabledForeground", .{ 110, 110, 110 }) else ui.Color{ .r = 110, .g = 110, .b = 110 };
-                    const active = if (palette) |colors| colors.foreground else ui.Color{ .r = 220, .g = 220, .b = 220 };
+                    const normal = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, "disabledForeground", .{ 110, 110, 110 }) else ui.Color{ .r = 110, .g = 110, .b = 110 };
+                    const active = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveForeground(colors) else ui.Color{ .r = 220, .g = 220, .b = 220 };
                     try self.gutter_toolbar.renderDom(canvas, widths.toolbarLeft(self.sideBySide()), 0, widths.toolbar, h, normal, active);
                 }
                 if (widths.overview > 0) {
@@ -1396,9 +1396,9 @@ pub fn DiffEditorWidget(comptime View: type) type {
                         self.modified_editor,
                         h,
                     );
-                    const removed = if (palette) |colors| colors.color("diffEditorOverview.removedForeground", overview_feature.removed_foreground) else ui.Color{ .r = overview_feature.removed_foreground[0], .g = overview_feature.removed_foreground[1], .b = overview_feature.removed_foreground[2] };
-                    const inserted = if (palette) |colors| colors.color("diffEditorOverview.insertedForeground", overview_feature.inserted_foreground) else ui.Color{ .r = overview_feature.inserted_foreground[0], .g = overview_feature.inserted_foreground[1], .b = overview_feature.inserted_foreground[2] };
-                    const thumb = if (palette) |colors| colors.color("scrollbarSlider.background", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
+                    const removed = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditorOverview.removedForeground", overview_feature.removed_foreground) else ui.Color{ .r = overview_feature.removed_foreground[0], .g = overview_feature.removed_foreground[1], .b = overview_feature.removed_foreground[2] };
+                    const inserted = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditorOverview.insertedForeground", overview_feature.inserted_foreground) else ui.Color{ .r = overview_feature.inserted_foreground[0], .g = overview_feature.inserted_foreground[1], .b = overview_feature.inserted_foreground[2] };
+                    const thumb = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, "scrollbarSlider.background", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
                     try self.overview.renderDom(canvas, w - widths.overview, 0, self.modified_editor, removed, inserted, thumb);
                 }
                 try self.chrome.paint();
@@ -1507,9 +1507,9 @@ pub fn DiffEditorWidget(comptime View: type) type {
         /// glyph of every visible change, with the current change highlighted.
         fn renderGutterDom(self: *Self, canvas: *diff_chrome.Canvas, x: usize, y: usize, height: usize) !void {
             const palette = self.modified_view.themeColors();
-            const normal = if (palette) |colors| colors.color("diffEditor.border", .{ 80, 80, 80 }) else ui.Color{ .r = 80, .g = 80, .b = 80 };
-            const current_fg = if (palette) |colors| colors.foreground else ui.Color{ .r = 220, .g = 220, .b = 220 };
-            const current_bg = if (palette) |colors| colors.color("editor.lineHighlightBackground", .{ 60, 60, 64 }) else ui.Color{ .r = 60, .g = 60, .b = 64 };
+            const normal = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.border", .{ 80, 80, 80 }) else ui.Color{ .r = 80, .g = 80, .b = 80 };
+            const current_fg = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveForeground(colors) else ui.Color{ .r = 220, .g = 220, .b = 220 };
+            const current_bg = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, "editor.lineHighlightBackground", .{ 60, 60, 64 }) else ui.Color{ .r = 60, .g = 60, .b = 64 };
             const mappings = self.state().?.mappings;
             const cursor_line = self.focusedEditor().modelCursorPosition().lineNumber;
             const current_mapping = gutter_feature.mappingIndexAtModelLine(mappings, self.focused == .original, cursor_line) orelse self.current_change;

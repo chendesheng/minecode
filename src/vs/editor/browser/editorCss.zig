@@ -13,15 +13,6 @@ const view_lines_css = @import("viewParts/viewLines/viewLines_css.zig");
 const overlay_widgets_css = @import("viewParts/overlayWidgets/overlayWidgets_css.zig");
 const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
 const folding_css = @import("../contrib/folding/browser/folding_css.zig");
-const workbench_css = @import("../../workbench/browser/workbenchCss.zig");
-pub const workbench = workbench_css.workbench;
-pub const part = workbench_css.part;
-pub const gridview = workbench_css.gridview;
-pub const splitview = workbench_css.splitview;
-pub const editor_group = workbench_css.editor_group;
-pub const search_view = workbench_css.search_view;
-pub const search_editor = workbench_css.search_editor;
-pub const scm = workbench_css.scm;
 pub const codelens = @import("../contrib/codelens/browser/codelensWidget_css.zig");
 pub const zone_widget = @import("../contrib/zoneWidget/browser/zoneWidget_css.zig");
 pub const peek_view = @import("../contrib/peekView/browser/media/peekViewWidget_css.zig");
@@ -63,15 +54,6 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(light_bulb.sheet);
     _ = try doc.registerSheet(message.sheet);
     _ = try doc.registerSheet(goto_error.sheet);
-}
-
-pub fn registerWorkbench(doc: *ui.Document) !void {
-    try register(doc);
-    try workbench_css.register(doc);
-}
-
-pub fn registerSearchView(doc: *ui.Document) !void {
-    try workbench_css.registerSearchView(doc);
 }
 
 test "editor css: sheets register into disjoint class ranges" {
@@ -134,26 +116,4 @@ test "editor css: sheets register into disjoint class ranges" {
     try std.testing.expect(view_lines_css.base < overlay_widgets_css.base);
     try std.testing.expect(overlay_widgets_css.base < sash_css.base);
     try std.testing.expect(sash_css.base < folding_css.base);
-}
-
-test "editor css: workbench editor and split layout rules register together" {
-    var doc = try ui.Document.init(std.testing.allocator, .{ .cols = 20, .rows = 8 });
-    defer doc.deinit();
-    try registerWorkbench(&doc);
-
-    const root = doc.classStyle(@backingInt(workbench.Class.monaco_workbench)).?;
-    try std.testing.expectEqual(ui.Position.relative, root.position.?);
-    try std.testing.expectEqual(ui.Overflow.hidden, doc.classStyle(@backingInt(part.Class.part)).?.overflow.?);
-    const grid = doc.classStyle(@backingInt(gridview.Class.monaco_grid_view)).?;
-    try std.testing.expectEqual(ui.Overflow.hidden, grid.overflow.?);
-    const split = doc.classStyle(@backingInt(splitview.Class.split_view_view)).?;
-    try std.testing.expectEqual(ui.Position.absolute, split.position.?);
-    const hidden = doc.classStyle(@backingInt(splitview.Class.hidden_view)).?;
-    try std.testing.expectEqual(ui.Display.none, hidden.display.?);
-    const instance = doc.classStyle(@backingInt(editor_group.Class.editor_instance)).?;
-    try std.testing.expectEqual(ui.Dimension{ .percent = 100 }, instance.height.?);
-    const more = doc.classStyle(@backingInt(search_view.Class.more)).?;
-    try std.testing.expectEqual(ui.Pointer.pointer, more.pointer.?);
-    const guard = doc.classStyle(@backingInt(code_editor.Class.overflow_guard)).?;
-    try std.testing.expectEqual(ui.Overflow.hidden, guard.overflow.?);
 }

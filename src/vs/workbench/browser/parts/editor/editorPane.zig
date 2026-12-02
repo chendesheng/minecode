@@ -693,7 +693,7 @@ pub const Tab = struct {
             multi.setThemeColors(palette);
         } else if (self.diff) |diff| {
             diff.setThemeColors(palette);
-        } else self.view.setThemeColors(palette);
+        } else self.view.setThemeColors(if (palette) |value| value.interface() else null);
         if (self.controllers) |controllers| controllers.setThemeColors(palette);
         if (self.original_controllers) |controllers| controllers.setThemeColors(palette);
     }
@@ -820,7 +820,7 @@ pub const Tab = struct {
         const element = self.element orelse created: {
             const node = try doc.createElement(.div);
             errdefer doc.destroy(node);
-            try node.addClass(@import("../../../../editor/browser/editorCss.zig").editor_group.Class.editor_instance);
+            try node.addClass(@import("../../workbenchCss.zig").editor_group.Class.editor_instance);
             node.setStyle(.{ .position = .relative, .width = .{ .percent = 100 } });
             self.element = node;
             break :created node;
@@ -1615,7 +1615,7 @@ pub const Controllers = struct {
             try createSuggest(self);
         } else try SuggestController.registerFactory(editor, self, createSuggest);
 
-        self.setThemeColors(view.themeColors());
+        self.setThemeColors(if (view.themeColors()) |theme| theme_colors_mod.ThemeColors.fromInterface(theme) else null);
         self.find.applyConfiguration(view.terminal_view_host.options.get(.find));
         self.find.widget().attachViewZones(editor, view.terminal_view_host, view.viewZones());
         errdefer self.find.widget().detachViewZones();
@@ -1697,7 +1697,7 @@ pub const Controllers = struct {
         if (self.window) |window| hover.attachWindow(window);
         if (self.widgets_attached) try view.addContentWidget(hover.widget().contentWidget());
         self.hover = hover;
-        self.setThemeColors(view.themeColors());
+        self.setThemeColors(if (view.themeColors()) |theme| theme_colors_mod.ThemeColors.fromInterface(theme) else null);
     }
 
     fn createGlyphHover(context: *anyopaque) !void {
@@ -1707,7 +1707,7 @@ pub const Controllers = struct {
         const glyph = try GlyphHoverController.getOrCreate(self.editor, self.view, hoverSettings(self.view));
         if (self.window) |window| glyph.attachWindow(window);
         self.glyph_hover = glyph;
-        self.setThemeColors(self.view.themeColors());
+        self.setThemeColors(if (self.view.themeColors()) |theme| theme_colors_mod.ThemeColors.fromInterface(theme) else null);
     }
 
     fn createSuggest(context: *anyopaque) !void {
@@ -1736,7 +1736,7 @@ pub const Controllers = struct {
         if (self.window) |window| suggest.attachWindow(window);
         if (self.widgets_attached) try view.addContentWidget(suggest.widgetInterface());
         self.suggest = suggest;
-        self.setThemeColors(view.themeColors());
+        self.setThemeColors(if (view.themeColors()) |theme| theme_colors_mod.ThemeColors.fromInterface(theme) else null);
     }
 
     pub fn attachInlayHintsServices(self: *Controllers, services: InlayHintsServices) !void {
@@ -1831,7 +1831,7 @@ pub const Controllers = struct {
         const services = self.code_lens_services orelse return error.CodeLensServicesUnavailable;
         const view = self.view;
         const lens = try CodeLensContribution.getOrCreate(self.editor, view.terminal_view_host, view.viewZones(), services.features.interface(), services.cache, services.commands, services.window);
-        lens.setColors(Tab.codeLensColors(view.themeColors()));
+        lens.setColors(Tab.codeLensColors(if (view.themeColors()) |theme| theme_colors_mod.ThemeColors.fromInterface(theme) else null));
         self.code_lens = lens;
     }
 
@@ -2003,8 +2003,9 @@ pub const MultiDiffBindingServices = struct {
         self.original.hideHovers();
         self.modified.hideHovers();
     }
-    fn setTheme(context: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
+    fn setTheme(context: *anyopaque, theme: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void {
         const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));
+        const palette = if (theme) |value| theme_colors_mod.ThemeColors.fromInterface(value) else null;
         self.original.setThemeColors(palette);
         self.modified.setThemeColors(palette);
     }

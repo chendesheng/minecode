@@ -160,7 +160,7 @@ pub const TextEditorConfiguration = struct {
             control.setLineDecorationsWidth(if (widget.options.render_indicators) 1 else 0);
             if (self.zen_hide_line_numbers) view.applyLineNumbersOverride(.Off) catch {};
         }
-        widget.setThemeColors(self.theme.*);
+        widget.setThemeColors(if (self.theme.*) |value| value.interface() else null);
     }
 
     pub fn applyToTab(self: *TextEditorConfiguration, tab: *Tab) void {
@@ -216,7 +216,7 @@ pub const TextEditorConfiguration = struct {
             tab.view.applyLineNumbersOverride(.Off) catch {};
         }
         if (self.theme.*) |palette| {
-            tab.view.setThemeColors(palette);
+            tab.view.setThemeColors(palette.interface());
             if (tab.image_preview) |pane| pane.setThemeColors(palette);
         }
     }

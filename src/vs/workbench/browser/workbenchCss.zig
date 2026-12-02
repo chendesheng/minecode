@@ -7,6 +7,7 @@
 //! (see `docs/css.md`); the document stores the styles and nodes only carry
 //! integer class IDs.
 
+const std = @import("std");
 const ui = @import("ui");
 
 pub const workbench = @import("media/style_css.zig");
@@ -37,7 +38,6 @@ pub fn registerSearchView(doc: *ui.Document) !void {
 }
 
 test "workbench css: registers the part and search sheets" {
-    const std = @import("std");
     var doc = try ui.Document.init(std.testing.allocator, .{ .cols = 20, .rows = 4 });
     defer doc.deinit();
 
@@ -51,4 +51,27 @@ test "workbench css: registers the part and search sheets" {
     try std.testing.expect(editor_group_style.height != null);
     const search = doc.classStyle(@backingInt(search_view.Class.search_view)).?;
     try std.testing.expect(search.position != null or search.display != null);
+}
+
+const editor_css = @import("../../editor/browser/editorCss.zig");
+
+test "workbench css: editor and split layout rules register together" {
+    var doc = try ui.Document.init(std.testing.allocator, .{ .cols = 20, .rows = 8 });
+    defer doc.deinit();
+    try editor_css.register(&doc);
+    try register(&doc);
+
+    const root = doc.classStyle(@backingInt(workbench.Class.monaco_workbench)).?;
+    try std.testing.expectEqual(ui.Position.relative, root.position.?);
+    try std.testing.expectEqual(ui.Overflow.hidden, doc.classStyle(@backingInt(part.Class.part)).?.overflow.?);
+    const grid = doc.classStyle(@backingInt(gridview.Class.monaco_grid_view)).?;
+    try std.testing.expectEqual(ui.Overflow.hidden, grid.overflow.?);
+    const split = doc.classStyle(@backingInt(splitview.Class.split_view_view)).?;
+    try std.testing.expectEqual(ui.Position.absolute, split.position.?);
+    const hidden = doc.classStyle(@backingInt(splitview.Class.hidden_view)).?;
+    try std.testing.expectEqual(ui.Display.none, hidden.display.?);
+    const instance = doc.classStyle(@backingInt(editor_group.Class.editor_instance)).?;
+    try std.testing.expectEqual(ui.Dimension{ .percent = 100 }, instance.height.?);
+    const more = doc.classStyle(@backingInt(search_view.Class.more)).?;
+    try std.testing.expectEqual(ui.Pointer.pointer, more.pointer.?);
 }

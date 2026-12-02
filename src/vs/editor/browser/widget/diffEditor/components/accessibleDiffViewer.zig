@@ -8,7 +8,8 @@ const DiffMapping = @import("../diffEditorViewModel.zig").DiffMapping;
 const LineRange = @import("../../../../common/core/ranges/lineRange.zig").LineRange;
 const LineRangeMapping = @import("../../../../common/diff/rangeMapping.zig").LineRangeMapping;
 const Editor = @import("../../codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const ThemeColors = @import("../../../../../workbench/browser/themeColors.zig").ThemeColors;
+const theme_service = @import("../../../../../platform/theme/common/themeService.zig");
+const editor_theme = @import("../../../../common/editorTheme.zig");
 const render_lines = @import("./diffEditorViewZones/renderLines.zig");
 
 pub const LineType = enum { header, unchanged, deleted, added };
@@ -160,7 +161,7 @@ pub const AccessibleDiffViewer = struct {
         self.model = null;
     }
 
-    pub fn show(self: *AccessibleDiffViewer, diffs: []const DiffMapping, original: *Editor, modified: *Editor, width: usize, height: usize, can_close: bool, paint_args: render_lines.PaintOptions, theme: ?*const ThemeColors) !void {
+    pub fn show(self: *AccessibleDiffViewer, diffs: []const DiffMapping, original: *Editor, modified: *Editor, width: usize, height: usize, can_close: bool, paint_args: render_lines.PaintOptions, theme: ?theme_service.IColorTheme) !void {
         if (self.visible()) return;
         self.model = try ViewModel.init(self.allocator, diffs, original.model.getLineCount(), modified.model.getLineCount(), modified.modelCursorPosition().lineNumber);
         errdefer self.close();
@@ -193,7 +194,7 @@ pub const AccessibleDiffViewer = struct {
         try self.updateView();
     }
 
-    pub fn setTheme(self: *AccessibleDiffViewer, theme: ?*const ThemeColors) !void {
+    pub fn setTheme(self: *AccessibleDiffViewer, theme: ?theme_service.IColorTheme) !void {
         if (self.view) |*view| {
             view.theme = theme;
             view.last_group = null;
@@ -274,9 +275,9 @@ const View = struct {
     scroll_top: usize = 0,
     last_group: ?usize = null,
     paint_options: render_lines.PaintOptions,
-    theme: ?*const ThemeColors,
+    theme: ?theme_service.IColorTheme,
 
-    fn init(allocator: std.mem.Allocator, original: *Editor, modified: *Editor, width: usize, height: usize, paint: render_lines.PaintOptions, theme: ?*const ThemeColors) !View {
+    fn init(allocator: std.mem.Allocator, original: *Editor, modified: *Editor, width: usize, height: usize, paint: render_lines.PaintOptions, theme: ?theme_service.IColorTheme) !View {
         return .{
             .allocator = allocator,
             .original = original,
@@ -294,7 +295,7 @@ const View = struct {
     }
 
     fn color(self: *View, id: []const u8, fallback: [3]u8) ui.Color {
-        return if (self.theme) |colors| colors.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+        return if (self.theme) |colors| editor_theme.resolveColor(colors, id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
     }
 
     fn update(self: *View, model: *const ViewModel, can_close: bool) !void {

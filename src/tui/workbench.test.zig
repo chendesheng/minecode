@@ -38,6 +38,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ui = @import("ui");
 const editor_css = @import("../vs/editor/browser/editorCss.zig");
+const workbench_css = @import("../vs/workbench/browser/workbenchCss.zig");
 const editor_group_watermark = @import("../vs/workbench/browser/parts/editor/editorGroupWatermark.zig");
 const Tab = @import("../vs/workbench/browser/parts/editor/editorPane.zig").Tab;
 const FileEditorInput = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
@@ -841,7 +842,7 @@ test "Workbench: editor group focus stays put when wheeling over another pane" {
     try std.testing.expectEqual(surface.document(), @import("./editorView.zig").View.nativeView(right_tab.view).root_node.?.document);
     try std.testing.expectEqual(left.dom.?.editor_container, left_tab.element.?.parent.?);
     try std.testing.expectEqual(right.dom.?.editor_container, right_tab.element.?.parent.?);
-    try std.testing.expect(left.dom.?.split_view.hasClass(editor_css.splitview.Class.split_view_view));
+    try std.testing.expect(left.dom.?.split_view.hasClass(workbench_css.splitview.Class.split_view_view));
     try std.testing.expect(@import("./editorView.zig").View.nativeView(left_tab.view).root_node.?.hasClass(editor_css.code_editor.Class.monaco_editor));
 
     const x = ui.cell.snap(left.rect.x) + left_tab.editor.gutterWidth();
@@ -10220,25 +10221,25 @@ test "workbench startup creates the live editor part and applies extraClasses be
     const wb = wb_window.workbench;
     defer wb_window.deinit();
     const main = wb.layout.main_container.?;
-    try std.testing.expect(main.hasClass(editor_css.workbench.Class.monaco_workbench));
+    try std.testing.expect(main.hasClass(workbench_css.workbench.Class.monaco_workbench));
     try std.testing.expect(main.hasClass(extra));
     var child = main.first_child;
     inline for (.{ .activitybar, .sidebar, .editor, .panel, .statusbar }) |id| {
         const container = (try wb.layout.getPart(id)).getContainer().?;
         try std.testing.expectEqual(child, container);
-        try std.testing.expect(container.hasClass(@field(editor_css.part.Class, @tagName(id))));
+        try std.testing.expect(container.hasClass(@field(workbench_css.part.Class, @tagName(id))));
         try std.testing.expectEqualStrings("workbench.parts." ++ @tagName(id), container.getAttribute("id").?);
         child = container.nextSibling();
     }
     try std.testing.expect(child == null);
     for ([_]workbench_layout.Parts{ .activitybar, .sidebar }) |id| {
         const node = (try wb.layout.getPart(id)).getContainer().?;
-        try std.testing.expect(node.hasClass(editor_css.part.Class.left));
+        try std.testing.expect(node.hasClass(workbench_css.part.Class.left));
     }
     try wb.layout.setSideBarPosition(.right);
     const sidebar_node = (try wb.layout.getPart(.sidebar)).getContainer().?;
-    try std.testing.expect(sidebar_node.hasClass(editor_css.part.Class.right));
-    try std.testing.expect(!sidebar_node.hasClass(editor_css.part.Class.left));
+    try std.testing.expect(sidebar_node.hasClass(workbench_css.part.Class.right));
+    try std.testing.expect(!sidebar_node.hasClass(workbench_css.part.Class.left));
     try wb.layout.setSideBarPosition(.left);
     const status = (try wb.layout.getPart(.statusbar)).getContainer().?;
     try std.testing.expectEqual(.footer, status.asElement().tag);
@@ -10247,8 +10248,8 @@ test "workbench startup creates the live editor part and applies extraClasses be
     const part = try wb.layout.getPart(.editor);
     const editor = part.getContainer().?;
     try std.testing.expectEqual(main, editor.parent.?);
-    try std.testing.expect(editor.hasClass(editor_css.part.Class.part));
-    try std.testing.expect(editor.hasClass(editor_css.part.Class.editor));
+    try std.testing.expect(editor.hasClass(workbench_css.part.Class.part));
+    try std.testing.expect(editor.hasClass(workbench_css.part.Class.editor));
     try std.testing.expectEqualStrings("workbench.parts.editor", editor.getAttribute("id").?);
     try std.testing.expectEqualStrings("main", editor.getAttribute("role").?);
     try std.testing.expectEqual(editor, part.content_area.?.parent.?);
@@ -10652,7 +10653,7 @@ test "Workbench listens to window focus and dialog visibility through services" 
     try std.testing.expectEqual(@as(usize, 2), listener.count);
 
     const main = wb.layout.main_container.?;
-    const class = editor_css.workbench.Class.modal_dialog_visible;
+    const class = workbench_css.workbench.Class.modal_dialog_visible;
     try std.testing.expect(!main.hasClass(class));
     const handle = try wb.dialog_api.confirm(.{ .message = "Confirm" }, .{ .context = &listener, .complete = Listener.confirmed });
     try std.testing.expect(main.hasClass(class));

@@ -151,11 +151,11 @@ pub const Workbench = struct {
     }
 
     fn onWillShowDialog(_: void, self: *Workbench) !void {
-        if (self.layout.main_container) |main| try main.addClass(editor_css.workbench.Class.modal_dialog_visible);
+        if (self.layout.main_container) |main| try main.addClass(workbench_css.workbench.Class.modal_dialog_visible);
     }
 
     fn onDidShowDialog(_: void, self: *Workbench) !void {
-        if (self.layout.main_container) |main| main.removeClass(editor_css.workbench.Class.modal_dialog_visible);
+        if (self.layout.main_container) |main| main.removeClass(workbench_css.workbench.Class.modal_dialog_visible);
     }
 
     fn renderWorkbench(self: *Workbench, parent: *ui.Node, options: IWorkbenchOptions) !void {
@@ -164,14 +164,14 @@ pub const Workbench = struct {
         try workbench_css.register(doc);
         const main = try doc.createElement(.div);
         self.layout.main_container = main;
-        try main.addClass(editor_css.workbench.Class.monaco_workbench);
+        try main.addClass(workbench_css.workbench.Class.monaco_workbench);
         try main.addClass(switch (@import("builtin").os.tag) {
-            .windows => editor_css.workbench.Class.windows,
-            .macos => editor_css.workbench.Class.mac,
-            else => editor_css.workbench.Class.linux,
+            .windows => workbench_css.workbench.Class.windows,
+            .macos => workbench_css.workbench.Class.mac,
+            else => workbench_css.workbench.Class.linux,
         });
         for (options.extra_classes) |class| try main.addClass(class);
-        const Class = editor_css.part.Class;
+        const Class = workbench_css.part.Class;
         const side: Class = if (self.layout_api.getSideBarPosition() == .left) .left else .right;
         const panel_side = Layout.panelPositionClass(self.layout_api.getPanelPosition());
         inline for (.{
@@ -189,11 +189,11 @@ pub const Workbench = struct {
         _ = try parent.appendChild(main);
     }
 
-    fn createPart(main: *ui.Node, comptime id: workbench_layout.Parts, role: []const u8, classes: []const editor_css.part.Class) !*ui.Node {
+    fn createPart(main: *ui.Node, comptime id: workbench_layout.Parts, role: []const u8, classes: []const workbench_css.part.Class) !*ui.Node {
         const element = try main.document.createElement(if (id == .statusbar) .footer else .div);
         try element.setAttribute("id", "workbench.parts." ++ @tagName(id));
         try element.setAttribute("role", role);
-        try element.addClass(editor_css.part.Class.part);
+        try element.addClass(workbench_css.part.Class.part);
         for (classes) |class| try element.addClass(class);
         if (id == .statusbar) try element.setAttribute("aria-live", "off");
         _ = try main.appendChild(element);

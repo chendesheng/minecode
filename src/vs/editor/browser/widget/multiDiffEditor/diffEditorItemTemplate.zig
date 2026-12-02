@@ -21,7 +21,8 @@ const time = @import("../../../../base/common/timeCompat.zig");
 const OffsetRange = @import("../../../common/core/ranges/offsetRange.zig").OffsetRange;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const ContentSizeChangedEvent = @import("../../../common/viewModelEventDispatcher.zig").ContentSizeChangedEvent;
-const ThemeColors = @import("../../../../workbench/browser/themeColors.zig").ThemeColors;
+const theme_service = @import("../../../../platform/theme/common/themeService.zig");
+const editor_theme = @import("../../../common/editorTheme.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const actions_mod = @import("../../../../platform/actions/common/actions.zig");
 const menu_mod = @import("../../../../platform/actions/common/menuService.zig");
@@ -51,7 +52,7 @@ pub const Configuration = struct {
     use_inline_when_limited: ?bool = null,
     word_wrap: ?@import("../diffEditor/diffEditorOptions.zig").DiffWordWrap = null,
     hide_original_line_numbers: ?bool = null,
-    theme: ?*const ThemeColors = null,
+    theme: ?theme_service.IColorTheme = null,
 
     pub fn outerHeight(self: *const Configuration) usize {
         return self.variant.headerHeight + self.variant.contentBottomPadding;
@@ -781,7 +782,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
         }
 
         fn color(self: *const Self, id: []const u8, fallback: [3]u8) ui.Color {
-            return if (self.config.theme) |theme| theme.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+            return if (self.config.theme) |theme| editor_theme.resolveColor(theme, id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
         }
         fn element(parent: *ui.Node, class: css.Class, tag: ui.dom.Tag) !*ui.Node {
             const node = try parent.document.createElement(tag);

@@ -5,7 +5,7 @@
 const std = @import("std");
 const Editor = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Position = @import("../vs/editor/common/core/position.zig").Position;
-const SyntaxTheme = @import("../vs/editor/standalone/browser/standaloneThemeService.zig").SyntaxTheme;
+const SyntaxTheme = @import("../vs/workbench/services/themes/browser/syntaxTheme.zig").SyntaxTheme;
 const View = @import("editorView.zig").View;
 
 test "Editor: create, edit, undo, and render" {
@@ -160,6 +160,7 @@ test "Editor: reserving the scrollbar avoids a second wrapping pass" {
 }
 
 test "syntax theme: editor paints the dark+ colors" {
+    @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(std.testing.io, "zig");
     var theme: SyntaxTheme = undefined;
     try theme.init(std.testing.allocator, std.testing.io);
     defer theme.deinit();

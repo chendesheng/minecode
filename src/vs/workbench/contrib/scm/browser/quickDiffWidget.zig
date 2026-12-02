@@ -198,7 +198,7 @@ pub const QuickDiffWidget = struct {
             .delete => "editorGutter.deletedBackground",
             .modify => "editorGutter.modifiedBackground",
         };
-        self.peek.style(if (c.view.themeColors()) |colors| colors.color(color_id, rgb) else .{ .r = rgb[0], .g = rgb[1], .b = rgb[2] });
+        self.peek.style(@import("../../../../editor/common/editorTheme.zig").resolveColor(c.view.themeColors(), color_id, rgb));
         if (use_position or self.peek.zone.zone_id == null) {
             const position = Position.init(quick.getModifiedEndLineNumber(labeled.change), 1);
             const height = @min(quick.getChangeHeight(labeled.change) + 8, @max(3, c.view.editor.textHeight() / 3));

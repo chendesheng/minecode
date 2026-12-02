@@ -2438,7 +2438,7 @@ pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *
 fn editorGroupAtNode(self: *Workbench, target: *ui.Node) ?*GroupPane {
     var current: ?*ui.Node = target;
     while (current) |node| : (current = node.parent) {
-        if (!node.hasClass(editor_css.editor_group.Class.editor_group_container)) continue;
+        if (!node.hasClass(@import("../vs/workbench/browser/workbenchCss.zig").editor_group.Class.editor_group_container)) continue;
         for (self.part.group_views.items) |pane| {
             if (pane.dom.?.group == node) return pane;
         }

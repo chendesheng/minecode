@@ -14,6 +14,7 @@ const std = @import("std");
 const ui = @import("ui");
 const color_theme = @import("../services/themes/common/colorThemeData.zig");
 const base_color = @import("../../base/common/color.zig");
+const theme_service = @import("../../platform/theme/common/themeService.zig");
 
 pub const ThemeColors = struct {
     theme: *color_theme.ColorThemeData,
@@ -42,6 +43,49 @@ pub const ThemeColors = struct {
     pub fn colorOr(self: ThemeColors, id: []const u8, fallback: ui.Color) ui.Color {
         const raw = resolve(self.theme, id) orelse return fallback;
         return self.composite(raw);
+    }
+
+    /// Adapter for editor views, which consume the platform color-theme
+    /// contract instead of this workbench class.
+    pub fn interface(self: *const ThemeColors) theme_service.IColorTheme {
+        return .{
+            .theme_type = self.theme.theme_type,
+            .label = self.theme.label,
+            .semanticHighlighting = self.theme.semantic_highlighting,
+            .context = @constCast(self),
+            .vtable = &vtable,
+        };
+    }
+
+    /// Recovers the workbench palette at a host boundary after a
+    /// platform-contract call. Returns null for a foreign implementation.
+    pub fn fromInterface(theme: theme_service.IColorTheme) ?*const ThemeColors {
+        if (theme.vtable != &vtable) return null;
+        return @ptrCast(@alignCast(theme.context));
+    }
+
+    const vtable = theme_service.IColorTheme.VTable{
+        .getColor = interfaceGetColor,
+        .defines = interfaceDefines,
+        .getTokenStyleMetadata = interfaceGetTokenStyleMetadata,
+    };
+
+    fn interfaceGetColor(context: *anyopaque, id: []const u8, use_default: bool) ?base_color.Color {
+        _ = use_default;
+        const self: *ThemeColors = @ptrCast(@alignCast(context));
+        const raw = self.rawColor(id) orelse return null;
+        const composited = self.compositeColor(raw);
+        return .{ .r = composited.r, .g = composited.g, .b = composited.b, .a = 1 };
+    }
+
+    fn interfaceDefines(context: *anyopaque, id: []const u8) bool {
+        const self: *ThemeColors = @ptrCast(@alignCast(context));
+        return self.rawColor(id) != null;
+    }
+
+    fn interfaceGetTokenStyleMetadata(context: *anyopaque, token_type: []const u8, modifiers: []const []const u8, model_language: []const u8) ?theme_service.ITokenStyle {
+        const self: *ThemeColors = @ptrCast(@alignCast(context));
+        return self.theme.getTokenStyleMetadata(token_type, modifiers, model_language);
     }
 
     pub fn sashHoverBorder(self: ThemeColors) ui.Color {

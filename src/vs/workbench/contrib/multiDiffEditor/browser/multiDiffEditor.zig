@@ -163,7 +163,7 @@ pub fn MultiDiffEditor(comptime View: type) type {
             if (self.composite) |value| try value.setWorkspace(workspace);
         }
         pub fn setThemeColors(self: *Self, palette: ?*const ThemeColors) void {
-            if (self.composite) |value| value.setThemeColors(palette) else self.widget.impl.setThemeColors(palette) catch {};
+            if (self.composite) |value| value.setThemeColors(palette) else self.widget.impl.setThemeColors(if (palette) |value| value.interface() else null) catch {};
         }
         pub fn paint(self: *Self, frame: *ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {
             if (self.composite) |value| try value.paint(frame, x, y, width, height) else try self.widget.paint(frame, x, y, width, height);

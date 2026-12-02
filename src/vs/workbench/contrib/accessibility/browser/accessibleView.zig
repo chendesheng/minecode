@@ -61,7 +61,7 @@ pub const AccessibleView = struct {
         view.applySubEditorOptionOverrides(false, false, false);
         try view.applyLineNumbersOverride(.Off);
         try view.setAriaLabel(if (provider.kind == .Help) "Accessibility Help" else "Accessible View");
-        view.setThemeColors(theme);
+        view.setThemeColors(if (theme) |value| value.interface() else null);
         _ = view.setFocused(true);
         return .{ .allocator = allocator, .provider = provider, .editor = editor, .view = view };
     }
@@ -385,7 +385,7 @@ pub const AccessibleViewService = struct {
     }
     pub fn setThemeColors(self: *AccessibleViewService, theme: ?*const theme_mod.ThemeColors) void {
         self.theme = theme;
-        if (self.current) |*view| view.view.setThemeColors(theme);
+        if (self.current) |*view| view.view.setThemeColors(if (theme) |value| value.interface() else null);
     }
     pub fn render(self: *AccessibleViewService, grid: *ui.CellGrid) !void {
         if (self.current) |*view| try view.render(grid, self.theme);

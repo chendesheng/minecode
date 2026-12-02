@@ -40,7 +40,7 @@ const editor_input = @import("../../../common/editor/editorInput.zig");
 const editor_mod = @import("../../../common/editor.zig");
 const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
 const file_dialogs = @import("../../../services/dialogs/browser/abstractFileDialogService.zig");
-const css = @import("../../../../editor/browser/editorCss.zig");
+const css = @import("../../workbenchCss.zig");
 
 const EditorInput = editor_input.EditorInput;
 const EditorsOrder = editor_mod.EditorsOrder;
