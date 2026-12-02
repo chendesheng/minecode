@@ -1493,15 +1493,24 @@ in [terminal-ui.md](terminal-ui.md).
   repository. Terminal adaptations: codicons are single-cell glyphs, command
   arguments and source-control handles are not carried (commands target the
   active repository), the checkout picker keeps its command rows above the
-  filtered refs instead of moving them below, Force Checkout deletes
-  untracked files without a trash step, and operation-progress states are not
-  shown because the terminal Git operations remain synchronous. The
+  filtered refs instead of moving them below, and Force Checkout deletes
+  untracked files without a trash step. Blocking Git work does not run on the
+  window thread: `Repository` owns the ported `operation.zig`
+  `OperationManager` plus a FIFO, runs one request on a `WorkerIo` backing
+  worker, and posts the completion through the window queue. The status bars
+  project the running checkout/commit/sync state with a loading glyph,
+  disabled command and the upstream `Checking Out Branch/Tag...` /
+  `Committing Changes...` / `Synchronizing Changes...` tooltips; the
+  `operationInProgress` context key gates commands, and the terminal-only
+  `git.cancelOperation` command cancels the running process (upstream cancels
+  from the progress notification's Cancel button). Read-only status refreshes
+  remain synchronous. The
   `git.branchProtection` settings provider (`branchProtection.zig`) is ported:
   protected branches show the `⚿` lock in the status entry and the checkout
   picker. Remaining gaps include branch-protection providers contributed
   through the Git extension API (and their `git.branchProtectionPrompt`
-  commit flow), remote source publishers, the unsaved-document save prompts of
-  the smart-commit/stash flows, and operation progress/cancellation. The activity badge follows
+  commit flow), remote source publishers, and the unsaved-document save
+  prompts of the smart-commit/stash flows. The activity badge follows
   `scm.countBadge` (`all`/`focused`/`off`). There is no extension-host SCM
   actor, so `vscode.git` is replaced by the CLI delegate and the mirrored
   `src/extensions/git/src/historyProvider.zig`.

@@ -1986,6 +1986,7 @@ pub const TerminalWorkbench = struct {
             .simple_browser = &self.simple_browser.actions(),
             .git_refresh = &self.git_commands.refreshActions(),
             .git_checkout = &self.git_commands.checkoutActions(),
+            .git_cancel_operation = self.git_commands.cancelOperationAction(),
             .git_remote = &self.git_commands.remoteActions(),
             .git_open = &self.git_commands.openActions(),
             .git_diff = &(self.git_commands.diffActions() ++ self.git_commands.multiDiffActions()),

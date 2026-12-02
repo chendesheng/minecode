@@ -134,6 +134,7 @@ pub const ActionContributions = struct {
     simple_browser: []const Action2,
     git_refresh: []const Action2,
     git_checkout: []const Action2,
+    git_cancel_operation: Action2,
     git_remote: []const Action2,
     git_open: []const Action2,
     git_diff: []const Action2,
@@ -192,6 +193,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (panel_actions.focus_and_switch_actions) |action| try commands.registerAction(instantiation, action);
     for (contributions.git_refresh) |action| try commands.registerAction(instantiation, action);
     for (contributions.git_checkout) |action| try commands.registerAction(instantiation, action);
+    try commands.registerAction(instantiation, contributions.git_cancel_operation);
     try commands.registerAction(instantiation, scm_view_mod.changes_menu_action);
     try commands.registerAction(instantiation, scm_history_view_mod.graph_menu_action);
     try commands.registerAction(instantiation, scm_contribution.show_menu_action);

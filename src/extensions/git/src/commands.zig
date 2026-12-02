@@ -1,10 +1,13 @@
 // Port of the native commit, resource, checkout, sync and publish command subset
 // of vscode/extensions/git/src/commands.ts. The smart-commit, empty-commit and
-// signing settings follow upstream; branch protection and async operation
-// progress are not ported (they depend on the Git extension API and an
-// asynchronous operation manager). Commands own their captured paths and report results
-// to the status and repository-refresh boundary; there is no Workbench
-// dependency.
+// signing settings follow upstream. Blocking checkout, branch, stash, commit,
+// sync and remote commands are dispatched through the repository's operation
+// runner (`operation.zig`: OperationManager + WorkerIo worker + FIFO), so the
+// window thread only builds the request and handles the completion. Commands
+// own their captured paths and report results to the status and
+// repository-refresh boundary; there is no Workbench dependency. Branch
+// protection providers contributed through the Git extension API are not
+// bridged.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const repository_mod = @import("repository.zig");
@@ -16,6 +19,7 @@ const ConfigurationTarget = @import("../../../vs/platform/configuration/common/c
 const IEditorService = @import("../../../vs/workbench/services/editor/common/editorService.zig").IEditorService;
 
 const statusbar_mod = @import("statusbar.zig");
+const operation_mod = @import("operation.zig");
 const scm = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
 const CommitAction = scm.CommitAction;
 const dialogs = @import("../../../vs/platform/dialogs/common/dialogs.zig");
@@ -202,202 +206,7 @@ pub const Commands = struct {
         }
     };
 
-    fn status(self: Commands, comptime format: []const u8, args: anytype) void {
-        var buffer: [256]u8 = undefined;
-        self.host.report_status(self.host.context, std.fmt.bufPrint(&buffer, format, args) catch "Git command failed");
-    }
-
-    pub fn remote(self: Commands, action: git_mod.Git.RemoteAction, remote_name: ?[]const u8) !void {
-        const git = self.repository.git orelse return error.NoGit;
-        try git.runRemoteAction(self.repository.root, action, remote_name);
-        self.host.did_run_operation(self.host.context);
-    }
-
-    /// Upstream `Repository.checkout`: switch HEAD and refresh status/history.
-    /// `git.pullBeforeCheckout` fast-forwards the target branch first, and a
-    /// dirty worktree propagates `error.DirtyWorkTree` so the UI offers the
-    /// upstream recovery choices.
-    pub fn checkout(self: Commands, treeish: []const u8, options: git_mod.Git.CheckoutOptions) !void {
-        const git = self.repository.git orelse return error.NoGit;
-        if (!options.detached and self.configBool("git.pullBeforeCheckout", false)) {
-            self.fastForwardBranch(treeish) catch {};
-        }
-        try git.checkout(self.repository.root, treeish, options);
-        self.host.did_run_operation(self.host.context);
-    }
-
-    /// Upstream `Repository.fastForwardBranch`.
-    fn fastForwardBranch(self: Commands, name: []const u8) !void {
-        const git = self.repository.git orelse return error.NoGit;
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const allocator = arena.allocator();
-        const branch = (try git.getBranch(allocator, self.repository.root, name)) orelse return;
-        const upstream = branch.upstream orelse return;
-        const branch_name = branch.ref.name orelse return;
-        const refspec = try std.fmt.allocPrint(allocator, "{s}:{s}", .{ upstream.name, branch_name });
-        git.fetchRef(self.repository.root, upstream.remote, refspec) catch |err| switch (err) {
-            error.BranchFastForwardRejected => return,
-            else => return err,
-        };
-    }
-
-    fn configBool(self: Commands, key: []const u8, default: bool) bool {
-        const configuration = self.configuration orelse return default;
-        return configuration.getBool(key, default);
-    }
-
-    /// Upstream `_stash` without the unsaved-document prompt (the terminal Git
-    /// command owns no text documents).
-    pub fn stash(self: Commands, include_untracked: bool) !void {
-        const git = self.repository.git orelse return error.NoGit;
-        try git.createStash(self.repository.root, null, include_untracked, false);
-        self.host.did_run_operation(self.host.context);
-    }
-
-    /// Upstream `stashPopLatest`.
-    pub fn stashPopLatest(self: Commands) !void {
-        const git = self.repository.git orelse return error.NoGit;
-        try git.popStash(self.repository.root, null);
-        self.host.did_run_operation(self.host.context);
-    }
-
-    /// Upstream `cleanAll` for the dirty-worktree checkout recovery: restores
-    /// tracked working-tree changes and deletes untracked files.
-    pub fn discardAllWorkingChanges(self: Commands) !void {
-        const host = self.host.resources orelse return error.ResourceActionsUnavailable;
-        const git = self.repository.git orelse return error.NoGit;
-        var state = try git.status(self.repository.root);
-        defer state.deinit(git.allocator);
-        var restore_paths = std.array_list.Managed([]const u8).init(self.allocator);
-        defer restore_paths.deinit();
-        for (state.working_tree_changes) |change| {
-            if (change.path.len == 0) continue;
-            try restore_paths.append(change.path);
-            if (change.original_path) |original| try restore_paths.append(original);
-        }
-        if (restore_paths.items.len > 0) try git.runResourceAction(self.repository.root, .restore, restore_paths.items);
-        for (state.untracked_changes) |change| {
-            if (change.path.len == 0) continue;
-            const absolute = try std.fs.path.join(self.allocator, &.{ self.repository.root, change.path });
-            defer self.allocator.free(absolute);
-            const stat = std.Io.Dir.cwd().statFile(host.io, absolute, .{}) catch |err| switch (err) {
-                error.FileNotFound => continue,
-                else => return err,
-            };
-            if (stat.kind == .directory) {
-                try std.Io.Dir.cwd().deleteTree(host.io, absolute);
-            } else {
-                try std.Io.Dir.cwd().deleteFile(host.io, absolute);
-            }
-        }
-        self.host.did_run_operation(self.host.context);
-    }
-
-    /// Upstream `CheckoutRemoteHeadItem.run`: prefer an existing local branch
-    /// that tracks the remote ref, otherwise create a tracking branch.
-    pub fn checkoutRemote(self: Commands, remote_ref: []const u8) !void {
-        const git = self.repository.git orelse return error.NoGit;
-        if (try git.findTrackingBranch(self.allocator, self.repository.root, remote_ref)) |branch| {
-            defer self.allocator.free(branch);
-            try git.checkout(self.repository.root, branch, .{});
-        } else {
-            try git.checkout(self.repository.root, remote_ref, .{ .track = true });
-        }
-        self.host.did_run_operation(self.host.context);
-    }
-
-    /// Upstream `Repository.branch`: create a branch and optionally check it
-    /// out (`git checkout -q -b <name> --no-track [ref]`).
-    pub fn createBranch(self: Commands, name: []const u8, check_out: bool, ref: ?[]const u8) !void {
-        const git = self.repository.git orelse return error.NoGit;
-        try git.createBranch(self.repository.root, name, check_out, ref);
-        self.host.did_run_operation(self.host.context);
-    }
-
-    /// Upstream `git.checkoutDetached`: `git checkout --detach <treeish>`.
-    pub fn checkoutDetached(self: Commands, treeish: []const u8) !void {
-        const git = self.repository.git orelse return error.NoGit;
-        try git.checkout(self.repository.root, treeish, .{ .detached = true });
-        self.host.did_run_operation(self.host.context);
-    }
-
-    /// Upstream `CommandCenter._sync`: pull the configured upstream and push
-    /// local commits. Commands are synchronous in the terminal, so progress
-    /// and cancellation are not represented.
-    pub fn sync(self: Commands, rebase: bool) !void {
-        const repository = self.repository;
-        const git = repository.git orelse return error.NoGit;
-        const head = repository.repository.stateRef().head orelse return;
-        defer self.host.did_run_operation(self.host.context);
-        if (self.configBool("git.fetchOnPull", false)) try git.runRemoteAction(repository.root, .fetch, null);
-
-        // Upstream checkIfMaybeRebased runs after the optional fetch and before
-        // the pull. The caller resumes through `resumeSync` after the warning.
-        if (head.upstream != null and !self.configBool("git.ignoreRebaseWarning", false)) {
-            if (head.ref.name) |branch_name| {
-                if (try git.maybeRebased(self.allocator, repository.root, branch_name)) return error.MaybeRebased;
-            }
-        }
-        try self.pullAndPush(rebase);
-    }
-
-    /// Upstream `Repository.sync` after the maybe-rebased warning was accepted.
-    pub fn resumeSync(self: Commands, rebase: bool) !void {
-        defer self.host.did_run_operation(self.host.context);
-        try self.pullAndPush(rebase);
-    }
-
-    fn pullAndPush(self: Commands, rebase: bool) !void {
-        const repository = self.repository;
-        const git = repository.git orelse return error.NoGit;
-        const head = repository.repository.stateRef().head orelse return;
-        const config = self.configuration;
-
-        if (head.upstream) |upstream| {
-            try git.pull(repository.root, .{
-                .remote = upstream.remote,
-                .branch = upstream.name,
-                .rebase = rebase,
-                .tags = if (config) |service| service.getBool("git.pullTags", true) else true,
-                .auto_stash = if (config) |service| service.getBool("git.autoStash", false) else false,
-            });
-            const read_only = for (repository.repository.stateRef().remotes) |remote_entry| {
-                if (std.mem.eql(u8, remote_entry.name, upstream.remote)) break remote_entry.is_read_only;
-            } else false;
-            if (read_only) return;
-            const should_push = if (head.ahead) |ahead| ahead > 0 else true;
-            if (!should_push) return;
-            const branch = head.ref.name orelse return;
-            const refspec = try std.fmt.allocPrint(self.allocator, "{s}:{s}", .{ branch, upstream.name });
-            defer self.allocator.free(refspec);
-            try git.push(repository.root, .{
-                .remote = upstream.remote,
-                .refspec = refspec,
-                .follow_tags = if (config) |service| service.getBool("git.followTagsWhenSync", false) else false,
-            });
-        } else {
-            try git.runRemoteAction(repository.root, .push, null);
-        }
-    }
-
-    fn finishCommit(self: Commands, action: CommitAction) void {
-        if (action == .sync) {
-            self.remote(.pull, null) catch |err| {
-                self.status("Committed, but pull failed: {s}", .{@errorName(err)});
-                return;
-            };
-        }
-        if (action == .push or action == .sync) {
-            self.remote(.push, null) catch |err| {
-                self.status("Committed, but push failed: {s}", .{@errorName(err)});
-                return;
-            };
-        }
-        self.status("Committed", .{});
-    }
-
-    /// Upstream `CommitOptions` subset applied by `Repository.commit`.
+    /// Upstream `CommitOptions` subset applied by the repository's commit operation.
     pub const CommitRequest = struct {
         action: CommitAction = .commit,
         /// Smart commit: stage all working-tree and untracked changes.
@@ -406,102 +215,6 @@ pub const Commands = struct {
         sign_off: bool = false,
         empty: bool = false,
     };
-
-    pub fn commit(self: Commands, message: []const u8, request: CommitRequest) !void {
-        const action = request.action;
-        const provider = self.repository;
-        const state = provider.repository.stateRef();
-        if (message.len == 0 and action != .amend) {
-            self.status("Commit message is required", .{});
-            return error.EmptyCommitMessage;
-        }
-        if (state.merge_changes.len > 0) {
-            self.status("Resolve the merge conflicts before committing", .{});
-            return error.UnresolvedConflicts;
-        }
-        const total = state.index_changes.len +
-            state.working_tree_changes.len +
-            state.untracked_changes.len;
-        if (total == 0 and action != .amend and !request.empty) {
-            self.status("No changes to commit", .{});
-            return error.NoChanges;
-        }
-
-        const git = provider.git orelse {
-            self.status("Commit failed: Git is not available", .{});
-            return error.NoGit;
-        };
-
-        const options = git_mod.GitCommitOptions{
-            .amend = action == .amend,
-            .sign_commit = request.sign_commit,
-            .sign_off = request.sign_off,
-            .allow_empty = request.empty,
-        };
-        if (state.index_changes.len > 0 or total == 0) {
-            git.commitFiles(provider.root, &.{}, message, options) catch |err| {
-                self.status("Commit failed: {s}", .{@errorName(err)});
-                return err;
-            };
-            self.host.did_run_operation(self.host.context);
-            self.finishCommit(action);
-            return;
-        }
-
-        // Smart commit: stage all working-tree (and, unless
-        // `git.smartCommitChanges=tracked`, untracked) changes first.
-        if (!request.all) {
-            self.status("No staged changes to commit", .{});
-            return error.NothingStaged;
-        }
-        var tracked_only = false;
-        if (self.configuration) |configuration| {
-            if (configuration.getValue("git.smartCommitChanges")) |value| {
-                switch (value.*) {
-                    .string => |text| tracked_only = std.mem.eql(u8, text, "tracked"),
-                    else => {},
-                }
-            }
-        }
-        var files = std.array_list.Managed([]const u8).init(self.allocator);
-        defer files.deinit();
-        var seen = std.StringHashMap(void).init(self.allocator);
-        defer seen.deinit();
-        const working_paths = try uniqueChangePaths(&seen, state.working_tree_changes, files.allocator);
-        defer files.allocator.free(working_paths);
-        try files.appendSlice(working_paths);
-        if (!tracked_only) {
-            const untracked_paths = try uniqueChangePaths(&seen, state.untracked_changes, files.allocator);
-            defer files.allocator.free(untracked_paths);
-            try files.appendSlice(untracked_paths);
-        }
-        if (files.items.len == 0) {
-            self.status("No tracked changes to commit", .{});
-            return error.NothingStaged;
-        }
-        git.commitFiles(provider.root, files.items, message, options) catch |err| {
-            self.status("Commit failed: {s}", .{@errorName(err)});
-            return err;
-        };
-        self.host.did_run_operation(self.host.context);
-        self.finishCommit(action);
-    }
-
-    fn uniqueChangePaths(
-        seen: *std.StringHashMap(void),
-        changes: []const repository_mod.GitChange,
-        allocator: Allocator,
-    ) ![]const []const u8 {
-        var paths = std.array_list.Managed([]const u8).init(allocator);
-        errdefer paths.deinit();
-        for (changes) |change| {
-            if (change.path.len == 0) continue;
-            if (seen.contains(change.path)) continue;
-            try seen.put(change.path, {});
-            try paths.append(change.path);
-        }
-        return paths.toOwnedSlice();
-    }
 };
 
 // Native counterpart of the command registration and publish picker in
@@ -526,6 +239,7 @@ const git_available = Expr{ .Not = "git.missing" };
 const git_repository_open = Expr{ .NotEquals = .{ .key = "gitOpenRepositoryCount", .value = .{ .string = "0" } } };
 const quick_diff_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &stageable_quick_diff }) };
 const not_operation = Expr{ .Not = "operationInProgress" };
+const operation_running = Expr{ .Equals = .{ .key = "operationInProgress", .value = .{ .boolean = true } } };
 const unstage_quick_diff_visible = Expr{ .False = {} };
 const stageable_diff_palette = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &git_repository_open, &stageable_diff }) };
 const git_command_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &git_repository_open }) };
@@ -707,23 +421,154 @@ pub const CommandContribution = struct {
         };
     }
 
-    fn syncRepository(self: *CommandContribution, repository: *repository_mod.Repository, rebase: bool) void {
-        self.commandsFor(repository).sync(rebase) catch |err| switch (err) {
-            error.MaybeRebased => self.promptMaybeRebased(repository, rebase),
-            else => self.status("Sync failed: {s}", .{@errorName(err)}),
+    /// Schedules a repository operation and reports synchronous scheduling
+    /// failures through the same completion callback.
+    fn scheduleOperation(
+        self: *CommandContribution,
+        root: []const u8,
+        operation: operation_mod.Operation,
+        request: repository_mod.OperationRequest,
+        handler: repository_mod.OperationHandler,
+    ) void {
+        const repository = self.model.repositoryForRoot(root) orelse {
+            handler.complete(handler.context, error.RepositoryChanged);
+            return;
         };
+        repository.startOperation(operation, request, handler) catch |err| handler.complete(handler.context, err);
     }
+
+    /// Small completion used by one-shot commands: refresh the model state and
+    /// optionally report a success or failure message.
+    const StatusHandler = struct {
+        contribution: *CommandContribution,
+        root: []u8,
+        failure: []const u8,
+        success: ?[]const u8 = null,
+
+        fn complete(context: *anyopaque, result: anyerror!void) void {
+            const self: *StatusHandler = @ptrCast(@alignCast(context));
+            defer dispose(context);
+            if (result) |_| {
+                self.contribution.host.did_run_operation(self.contribution.host.context);
+                if (self.success) |message| self.contribution.status("{s}", .{message});
+            } else |err| {
+                self.contribution.status("{s}: {s}", .{ self.failure, @errorName(err) });
+            }
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *StatusHandler = @ptrCast(@alignCast(context));
+            self.contribution.allocator.free(self.root);
+            self.contribution.allocator.destroy(self);
+        }
+    };
+
+    fn statusHandler(self: *CommandContribution, root: []const u8, failure: []const u8, success: ?[]const u8) ?repository_mod.OperationHandler {
+        const state = self.allocator.create(StatusHandler) catch return null;
+        const root_copy = self.allocator.dupe(u8, root) catch {
+            self.allocator.destroy(state);
+            return null;
+        };
+        state.* = .{ .contribution = self, .root = root_copy, .failure = failure, .success = success };
+        return .{ .context = state, .complete = StatusHandler.complete, .dispose = StatusHandler.dispose };
+    }
+
+    fn reportStatusHandlerFailure(self: *CommandContribution, failure: []const u8) void {
+        self.status("{s}: out of memory", .{failure});
+    }
+
+    /// A sync runs as two operations: fetch plus the maybe-rebased probe, then
+    /// the pull/push transfer after any warning prompt.
+    const SyncFlow = struct {
+        contribution: *CommandContribution,
+        root: []u8,
+        rebase: bool,
+
+        fn create(contribution: *CommandContribution, root: []const u8, rebase: bool) ?*SyncFlow {
+            const state = contribution.allocator.create(SyncFlow) catch return null;
+            const root_copy = contribution.allocator.dupe(u8, root) catch {
+                contribution.allocator.destroy(state);
+                return null;
+            };
+            state.* = .{ .contribution = contribution, .root = root_copy, .rebase = rebase };
+            return state;
+        }
+
+        fn destroy(self: *SyncFlow) void {
+            self.contribution.allocator.free(self.root);
+            self.contribution.allocator.destroy(self);
+        }
+    };
+
+    fn syncRepository(self: *CommandContribution, repository: *repository_mod.Repository, rebase: bool) void {
+        const flow = SyncFlow.create(self, repository.root, rebase) orelse {
+            self.reportStatusHandlerFailure("Sync failed");
+            return;
+        };
+        self.startSyncCheck(flow);
+    }
+
+    fn startSyncCheck(self: *CommandContribution, flow: *SyncFlow) void {
+        self.scheduleOperation(flow.root, operation_mod.sync, .{ .sync_check = .{
+            .fetch_on_pull = self.configBool("git.fetchOnPull", false),
+            .ignore_rebase_warning = self.configBool("git.ignoreRebaseWarning", false),
+        } }, .{ .context = flow, .complete = SyncCheck.complete, .dispose = SyncCheck.dispose });
+    }
+
+    const SyncCheck = struct {
+        fn complete(context: *anyopaque, result: anyerror!void) void {
+            const flow: *SyncFlow = @ptrCast(@alignCast(context));
+            var handed_off = false;
+            defer if (!handed_off) flow.destroy();
+            if (result) |_| {
+                flow.contribution.startSyncTransfer(flow);
+                handed_off = true;
+            } else |err| switch (err) {
+                error.MaybeRebased => {
+                    if (flow.contribution.promptMaybeRebasedFlow(flow)) handed_off = true;
+                },
+                else => flow.contribution.status("Sync failed: {s}", .{@errorName(err)}),
+            }
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const flow: *SyncFlow = @ptrCast(@alignCast(context));
+            flow.destroy();
+        }
+    };
+
+    fn startSyncTransfer(self: *CommandContribution, flow: *SyncFlow) void {
+        self.scheduleOperation(flow.root, operation_mod.sync, .{ .sync_transfer = .{
+            .rebase = flow.rebase,
+            .tags = self.configBool("git.pullTags", true),
+            .auto_stash = self.configBool("git.autoStash", false),
+            .follow_tags = self.configBool("git.followTagsWhenSync", false),
+        } }, .{ .context = flow, .complete = SyncTransfer.complete, .dispose = SyncTransfer.dispose });
+    }
+
+    const SyncTransfer = struct {
+        fn complete(context: *anyopaque, result: anyerror!void) void {
+            const flow: *SyncFlow = @ptrCast(@alignCast(context));
+            defer flow.destroy();
+            if (result) |_| {
+                flow.contribution.host.did_run_operation(flow.contribution.host.context);
+            } else |err| {
+                flow.contribution.status("Sync failed: {s}", .{@errorName(err)});
+            }
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const flow: *SyncFlow = @ptrCast(@alignCast(context));
+            flow.destroy();
+        }
+    };
 
     /// Upstream `checkIfMaybeRebased` warning: Always Pull persists
     /// `git.ignoreRebaseWarning`, Pull continues once and Don't Pull aborts.
-    fn promptMaybeRebased(self: *CommandContribution, repository: *repository_mod.Repository, rebase: bool) void {
-        if (self.dialogs.hasDialog()) return;
-        const state = self.allocator.create(MaybeRebasedPrompt) catch return;
-        const root = self.allocator.dupe(u8, repository.root) catch {
-            self.allocator.destroy(state);
-            return;
-        };
-        const head = repository.repository.stateRef().head;
+    fn promptMaybeRebasedFlow(self: *CommandContribution, flow: *SyncFlow) bool {
+        if (self.dialogs.hasDialog()) return false;
+        const state = self.allocator.create(MaybeRebasedPrompt) catch return false;
+        const head = self.model.repository.?.repository.stateRef().head;
         const message = if (head) |value| blk: {
             if (value.ref.name) |branch_name| {
                 break :blk std.fmt.allocPrint(self.allocator, "It looks like the current branch \"{s}\" might have been rebased. Are you sure you still want to pull into it?", .{branch_name}) catch null;
@@ -731,11 +576,10 @@ pub const CommandContribution = struct {
             break :blk null;
         } else null;
         const owned_message = message orelse self.allocator.dupe(u8, "It looks like the current branch might have been rebased. Are you sure you still want to pull into it?") catch {
-            self.allocator.free(root);
             self.allocator.destroy(state);
-            return;
+            return false;
         };
-        state.* = .{ .contribution = self, .root = root, .message = owned_message, .rebase = rebase };
+        state.* = .{ .contribution = self, .flow = flow, .message = owned_message };
         _ = self.dialogs.prompt(.{
             .message = owned_message,
             .buttons = &.{ "Always Pull", "Pull", "Don't Pull" },
@@ -745,33 +589,43 @@ pub const CommandContribution = struct {
             .complete = MaybeRebasedPrompt.complete,
             .dispose = MaybeRebasedPrompt.dispose,
         }) catch |err| {
-            MaybeRebasedPrompt.dispose(state);
+            // The caller still owns `flow` when the prompt cannot be shown.
+            self.allocator.free(owned_message);
+            self.allocator.destroy(state);
             self.status("Sync failed: {s}", .{@errorName(err)});
+            return false;
         };
+        return true;
     }
 
     const MaybeRebasedPrompt = struct {
         contribution: *CommandContribution,
-        root: []u8,
+        flow: *SyncFlow,
         message: []u8,
-        rebase: bool,
+        handed_off: bool = false,
 
         fn complete(context: *anyopaque, selected: ?usize) void {
             const self: *MaybeRebasedPrompt = @ptrCast(@alignCast(context));
-            const choice = selected orelse return;
-            if (choice == 2) return;
+            self.handed_off = true;
+            const choice = selected orelse {
+                self.flow.destroy();
+                return;
+            };
+            if (choice == 2) {
+                self.flow.destroy();
+                return;
+            }
             if (choice == 0) {
                 self.contribution.configuration.updateValue("git.ignoreRebaseWarning", .{ .bool = true }, .USER) catch |err| {
                     self.contribution.status("Could not update git.ignoreRebaseWarning: {s}", .{@errorName(err)});
                 };
             }
-            const repository = self.contribution.model.repositoryForRoot(self.root) orelse return;
-            self.contribution.commandsFor(repository).resumeSync(self.rebase) catch |err| self.contribution.status("Sync failed: {s}", .{@errorName(err)});
+            self.contribution.startSyncTransfer(self.flow);
         }
 
         fn dispose(context: *anyopaque) void {
             const self: *MaybeRebasedPrompt = @ptrCast(@alignCast(context));
-            self.contribution.allocator.free(self.root);
+            if (!self.handed_off) self.flow.destroy();
             self.contribution.allocator.free(self.message);
             self.contribution.allocator.destroy(self);
         }
@@ -817,12 +671,163 @@ pub const CommandContribution = struct {
             return;
         }
         if (smart_enabled and no_staged) request.all = true;
-        try self.commitNow(repository, message, request);
+        self.commitNow(repository, message, request);
     }
 
-    fn commitNow(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) !void {
-        try self.commandsFor(repository).commit(message, request);
+    /// Builds the commit plan on the window thread and runs the staging and
+    /// commit on a worker.
+    fn commitNow(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) void {
+        const state = repository.repository.stateRef();
+        const action = request.action;
+        if (message.len == 0 and action != .amend) {
+            self.status("Commit message is required", .{});
+            return;
+        }
+        if (state.merge_changes.len > 0) {
+            self.status("Resolve the merge conflicts before committing", .{});
+            return;
+        }
+        const total = state.index_changes.len + state.working_tree_changes.len + state.untracked_changes.len;
+        if (total == 0 and action != .amend and !request.empty) {
+            self.status("No changes to commit", .{});
+            return;
+        }
+        const no_staged = state.index_changes.len == 0;
+        if (no_staged and total > 0 and !request.all) {
+            self.status("No staged changes to commit", .{});
+            return;
+        }
+        var files = std.array_list.Managed([]const u8).init(self.allocator);
+        defer files.deinit();
+        var seen = std.StringHashMap(void).init(self.allocator);
+        defer seen.deinit();
+        if (request.all and no_staged) {
+            var tracked_only = false;
+            if (self.configuration.getValue("git.smartCommitChanges")) |value| {
+                switch (value.*) {
+                    .string => |text| tracked_only = std.mem.eql(u8, text, "tracked"),
+                    else => {},
+                }
+            }
+            for (state.working_tree_changes) |change| {
+                if (std.mem.eql(u8, change.path, "")) continue;
+                if (seen.contains(change.path)) continue;
+                seen.put(change.path, {}) catch return self.reportStatusHandlerFailure("Commit failed");
+                files.append(change.path) catch return self.reportStatusHandlerFailure("Commit failed");
+            }
+            if (!tracked_only) for (state.untracked_changes) |change| {
+                if (std.mem.eql(u8, change.path, "")) continue;
+                if (seen.contains(change.path)) continue;
+                seen.put(change.path, {}) catch return self.reportStatusHandlerFailure("Commit failed");
+                files.append(change.path) catch return self.reportStatusHandlerFailure("Commit failed");
+            };
+            if (files.items.len == 0) {
+                self.status("No tracked changes to commit", .{});
+                return;
+            }
+        }
+        const options = git_mod.GitCommitOptions{
+            .amend = action == .amend,
+            .sign_commit = request.sign_commit,
+            .sign_off = request.sign_off,
+            .allow_empty = request.empty,
+        };
+        const flow = CommitFlow.create(self, repository.root, message, action) orelse {
+            self.reportStatusHandlerFailure("Commit failed");
+            return;
+        };
+        self.scheduleOperation(flow.root, operation_mod.commit, .{ .commit = .{
+            .message = message,
+            .files = files.items,
+            .options = options,
+        } }, .{ .context = flow, .complete = CommitFlow.complete, .dispose = CommitFlow.dispose });
     }
+
+    const CommitFlow = struct {
+        contribution: *CommandContribution,
+        root: []u8,
+        message: []u8,
+        action: CommitAction,
+
+        fn create(contribution: *CommandContribution, root: []const u8, message: []const u8, action: CommitAction) ?*CommitFlow {
+            const state = contribution.allocator.create(CommitFlow) catch return null;
+            const root_copy = contribution.allocator.dupe(u8, root) catch {
+                contribution.allocator.destroy(state);
+                return null;
+            };
+            const message_copy = contribution.allocator.dupe(u8, message) catch {
+                contribution.allocator.free(root_copy);
+                contribution.allocator.destroy(state);
+                return null;
+            };
+            state.* = .{ .contribution = contribution, .root = root_copy, .message = message_copy, .action = action };
+            return state;
+        }
+
+        fn destroy(self: *CommitFlow) void {
+            self.contribution.allocator.free(self.root);
+            self.contribution.allocator.free(self.message);
+            self.contribution.allocator.destroy(self);
+        }
+
+        fn complete(context: *anyopaque, result: anyerror!void) void {
+            const self: *CommitFlow = @ptrCast(@alignCast(context));
+            var handed_off = false;
+            defer if (!handed_off) self.destroy();
+            if (result) |_| {
+                self.contribution.host.did_run_operation(self.contribution.host.context);
+                if (self.action == .commit) {
+                    self.contribution.status("Committed", .{});
+                    return;
+                }
+                self.contribution.startPostCommitRemote(self);
+                handed_off = true;
+            } else |err| {
+                self.contribution.status("Commit failed: {s}", .{@errorName(err)});
+            }
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *CommitFlow = @ptrCast(@alignCast(context));
+            self.destroy();
+        }
+    };
+
+    fn startPostCommitRemote(self: *CommandContribution, flow: *CommitFlow) void {
+        if (flow.action == .push) {
+            self.scheduleOperation(flow.root, operation_mod.push, .{ .remote = .{ .action = .push, .remote_name = null } }, .{ .context = flow, .complete = PostCommit.completePush, .dispose = PostCommit.dispose });
+            return;
+        }
+        self.scheduleOperation(flow.root, operation_mod.pull, .{ .remote = .{ .action = .pull, .remote_name = null } }, .{ .context = flow, .complete = PostCommit.completePull, .dispose = PostCommit.dispose });
+    }
+
+    const PostCommit = struct {
+        fn completePull(context: *anyopaque, result: anyerror!void) void {
+            const flow: *CommitFlow = @ptrCast(@alignCast(context));
+            if (result) |_| {
+                flow.contribution.scheduleOperation(flow.root, operation_mod.push, .{ .remote = .{ .action = .push, .remote_name = null } }, .{ .context = flow, .complete = completePush, .dispose = dispose });
+            } else |err| {
+                flow.contribution.status("Committed, but pull failed: {s}", .{@errorName(err)});
+                flow.destroy();
+            }
+        }
+
+        fn completePush(context: *anyopaque, result: anyerror!void) void {
+            const flow: *CommitFlow = @ptrCast(@alignCast(context));
+            defer flow.destroy();
+            if (result) |_| {
+                flow.contribution.host.did_run_operation(flow.contribution.host.context);
+                flow.contribution.status("Committed", .{});
+            } else |err| {
+                flow.contribution.status("Committed, but push failed: {s}", .{@errorName(err)});
+            }
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const flow: *CommitFlow = @ptrCast(@alignCast(context));
+            flow.destroy();
+        }
+    };
 
     const CommitPromptKind = enum { empty, smart };
 
@@ -844,7 +849,7 @@ pub const CommandContribution = struct {
                     var next = self.request;
                     next.empty = true;
                     const repository = contribution.model.repositoryForRoot(self.root) orelse return;
-                    contribution.commitNow(repository, self.message, next) catch |err| contribution.status("Commit failed: {s}", .{@errorName(err)});
+                    contribution.commitNow(repository, self.message, next);
                 },
                 .smart => {
                     if (choice == 2) {
@@ -864,7 +869,7 @@ pub const CommandContribution = struct {
                     var next = self.request;
                     next.all = true;
                     const repository = contribution.model.repositoryForRoot(self.root) orelse return;
-                    contribution.commitNow(repository, self.message, next) catch |err| contribution.status("Commit failed: {s}", .{@errorName(err)});
+                    contribution.commitNow(repository, self.message, next);
                 },
             }
         }
@@ -1173,54 +1178,116 @@ pub const CommandContribution = struct {
             return;
         };
         if (std.mem.startsWith(u8, id, "ref:detached:")) {
-            self.checkoutWithRecovery(repository, .detached, id["ref:detached:".len..]);
+            self.startCheckout(repository, .detached, id["ref:detached:".len..]);
         } else if (std.mem.startsWith(u8, id, "ref:local:")) {
-            self.checkoutWithRecovery(repository, .local, id["ref:local:".len..]);
+            self.startCheckout(repository, .local, id["ref:local:".len..]);
         } else if (std.mem.startsWith(u8, id, "ref:remote:")) {
-            self.checkoutWithRecovery(repository, .remote, id["ref:remote:".len..]);
+            self.startCheckout(repository, .remote, id["ref:remote:".len..]);
         } else if (std.mem.startsWith(u8, id, "ref:tag:")) {
-            self.checkoutWithRecovery(repository, .local, id["ref:tag:".len..]);
+            self.startCheckout(repository, .local, id["ref:tag:".len..]);
         }
     }
 
-    /// Which upstream checkout item to rerun after the dirty-worktree
-    /// recovery choice.
+    /// Which upstream checkout item to run (and rerun after recovery).
     const CheckoutVariant = enum { local, remote, detached };
 
-    fn runCheckoutVariant(self: *CommandContribution, repository: *repository_mod.Repository, variant: CheckoutVariant, treeish: []const u8) !void {
-        const repository_commands = self.commandsFor(repository);
-        switch (variant) {
-            .local => try repository_commands.checkout(treeish, .{}),
-            .remote => try repository_commands.checkoutRemote(treeish),
-            .detached => try repository_commands.checkoutDetached(treeish),
+    /// A scheduled checkout and its dirty-worktree recovery chain.
+    const CheckoutFlow = struct {
+        contribution: *CommandContribution,
+        root: []u8,
+        treeish: []u8,
+        variant: CheckoutVariant,
+        recovered: bool = false,
+        pop_after_checkout: bool = false,
+
+        fn create(contribution: *CommandContribution, root: []const u8, variant: CheckoutVariant, treeish: []const u8) ?*CheckoutFlow {
+            const state = contribution.allocator.create(CheckoutFlow) catch return null;
+            const root_copy = contribution.allocator.dupe(u8, root) catch {
+                contribution.allocator.destroy(state);
+                return null;
+            };
+            const treeish_copy = contribution.allocator.dupe(u8, treeish) catch {
+                contribution.allocator.free(root_copy);
+                contribution.allocator.destroy(state);
+                return null;
+            };
+            state.* = .{ .contribution = contribution, .root = root_copy, .treeish = treeish_copy, .variant = variant };
+            return state;
         }
-    }
 
-    /// Upstream catch of `GitErrorCodes.DirtyWorkTree` around `item.run` in
-    /// the checkout command: prompt for stash, migrate or force.
-    fn checkoutWithRecovery(self: *CommandContribution, repository: *repository_mod.Repository, variant: CheckoutVariant, treeish: []const u8) void {
-        self.runCheckoutVariant(repository, variant, treeish) catch |err| switch (err) {
-            error.DirtyWorkTree => self.promptDirtyWorktree(repository, variant, treeish),
-            else => self.status("Checkout failed: {s}", .{@errorName(err)}),
+        fn destroy(self: *CheckoutFlow) void {
+            self.contribution.allocator.free(self.root);
+            self.contribution.allocator.free(self.treeish);
+            self.contribution.allocator.destroy(self);
+        }
+
+        fn start(self: *CheckoutFlow) void {
+            const operation: operation_mod.Operation = switch (self.variant) {
+                .local, .detached => operation_mod.checkout(self.treeish),
+                .remote => operation_mod.checkoutTracking(self.treeish),
+            };
+            const request: repository_mod.OperationRequest = switch (self.variant) {
+                .local => .{ .checkout = .{
+                    .treeish = self.treeish,
+                    .options = .{},
+                    .pull_before_checkout = self.contribution.configBool("git.pullBeforeCheckout", false),
+                } },
+                .detached => .{ .checkout_detached = .{ .treeish = self.treeish } },
+                .remote => .{ .checkout_remote = .{ .remote_ref = self.treeish } },
+            };
+            self.contribution.scheduleOperation(self.root, operation, request, .{
+                .context = self,
+                .complete = complete,
+                .dispose = dispose,
+            });
+        }
+
+        fn complete(context: *anyopaque, result: anyerror!void) void {
+            const self: *CheckoutFlow = @ptrCast(@alignCast(context));
+            var handed_off = false;
+            defer if (!handed_off) self.destroy();
+            if (result) |_| {
+                self.contribution.host.did_run_operation(self.contribution.host.context);
+                if (self.pop_after_checkout) {
+                    self.pop_after_checkout = false;
+                    if (self.contribution.statusHandler(self.root, "Stash pop failed", null)) |handler| {
+                        self.contribution.scheduleOperation(self.root, operation_mod.stash, .stash_pop_latest, handler);
+                    }
+                }
+                return;
+            } else |err| switch (err) {
+                error.DirtyWorkTree => {
+                    if (self.recovered) {
+                        self.contribution.status("Checkout failed: {s}", .{@errorName(err)});
+                        return;
+                    }
+                    if (self.contribution.promptDirtyWorktree(self)) handed_off = true;
+                },
+                else => self.contribution.status("Checkout failed: {s}", .{@errorName(err)}),
+            }
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *CheckoutFlow = @ptrCast(@alignCast(context));
+            self.destroy();
+        }
+    };
+
+    fn startCheckout(self: *CommandContribution, repository: *repository_mod.Repository, variant: CheckoutVariant, treeish: []const u8) void {
+        const flow = CheckoutFlow.create(self, repository.root, variant, treeish) orelse {
+            self.reportStatusHandlerFailure("Checkout failed");
+            return;
         };
+        flow.start();
     }
 
-    fn promptDirtyWorktree(self: *CommandContribution, repository: *repository_mod.Repository, variant: CheckoutVariant, treeish: []const u8) void {
+    fn promptDirtyWorktree(self: *CommandContribution, flow: *CheckoutFlow) bool {
         if (self.dialogs.hasDialog()) {
             self.status("Checkout recovery: another dialog is open", .{});
-            return;
+            return false;
         }
-        const state = self.allocator.create(DirtyWorktreeRecovery) catch return;
-        const root = self.allocator.dupe(u8, repository.root) catch {
-            self.allocator.destroy(state);
-            return;
-        };
-        const treeish_copy = self.allocator.dupe(u8, treeish) catch {
-            self.allocator.free(root);
-            self.allocator.destroy(state);
-            return;
-        };
-        state.* = .{ .contribution = self, .root = root, .treeish = treeish_copy, .variant = variant };
+        const state = self.allocator.create(DirtyWorktreeRecovery) catch return false;
+        state.* = .{ .contribution = self, .flow = flow };
         _ = self.dialogs.prompt(.{
             .message = "Your local changes would be overwritten by checkout.",
             .buttons = &.{ "Stash & Checkout", "Migrate Changes", "Force Checkout" },
@@ -1230,53 +1297,79 @@ pub const CommandContribution = struct {
             .complete = DirtyWorktreeRecovery.complete,
             .dispose = DirtyWorktreeRecovery.dispose,
         }) catch |err| {
-            DirtyWorktreeRecovery.dispose(state);
+            // The caller still owns `flow` when the prompt cannot be shown.
+            self.allocator.destroy(state);
             self.status("Checkout failed: {s}", .{@errorName(err)});
+            return false;
         };
+        return true;
     }
 
     const DirtyWorktreeRecovery = struct {
         contribution: *CommandContribution,
-        root: []u8,
-        treeish: []u8,
-        variant: CheckoutVariant,
+        flow: *CheckoutFlow,
+        /// Set once `complete` hands the flow to the recovery step. `dispose`
+        /// runs after `complete`, so it must not free a handed-off flow.
+        handed_off: bool = false,
 
         fn complete(context: *anyopaque, selected: ?usize) void {
             const self: *DirtyWorktreeRecovery = @ptrCast(@alignCast(context));
-            const choice = selected orelse return;
-            const repository = self.contribution.model.repositoryForRoot(self.root) orelse return;
-            const repository_commands = self.contribution.commandsFor(repository);
-            switch (choice) {
-                2 => {
-                    repository_commands.discardAllWorkingChanges() catch |err| {
-                        self.contribution.status("Checkout failed: {s}", .{@errorName(err)});
-                        return;
-                    };
-                    self.contribution.runCheckoutVariant(repository, self.variant, self.treeish) catch |err| {
-                        self.contribution.status("Checkout failed: {s}", .{@errorName(err)});
-                    };
-                },
-                0, 1 => {
-                    repository_commands.stash(true) catch |err| {
-                        self.contribution.status("Stash failed: {s}", .{@errorName(err)});
-                        return;
-                    };
-                    self.contribution.runCheckoutVariant(repository, self.variant, self.treeish) catch |err| {
-                        self.contribution.status("Checkout failed: {s}", .{@errorName(err)});
-                        return;
-                    };
-                    if (choice == 1) {
-                        repository_commands.stashPopLatest() catch |err| self.contribution.status("Stash pop failed: {s}", .{@errorName(err)});
-                    }
-                },
-                else => {},
-            }
+            self.handed_off = true;
+            const choice = selected orelse {
+                self.flow.destroy();
+                return;
+            };
+            self.flow.recovered = true;
+            const step_state = self.contribution.allocator.create(RecoveryStep) catch {
+                self.flow.destroy();
+                return;
+            };
+            const pop_after = choice == 1;
+            const request: repository_mod.OperationRequest = if (choice == 2)
+                .discard_working_changes
+            else
+                .{ .stash = .{ .include_untracked = true } };
+            step_state.* = .{
+                .contribution = self.contribution,
+                .flow = self.flow,
+                .pop_after = pop_after,
+                .failure = if (choice == 2) "Checkout failed" else "Stash failed",
+            };
+            self.contribution.scheduleOperation(self.flow.root, if (choice == 2) operation_mod.clean else operation_mod.stash, request, .{
+                .context = step_state,
+                .complete = RecoveryStep.complete,
+                .dispose = RecoveryStep.dispose,
+            });
         }
 
         fn dispose(context: *anyopaque) void {
             const self: *DirtyWorktreeRecovery = @ptrCast(@alignCast(context));
-            self.contribution.allocator.free(self.root);
-            self.contribution.allocator.free(self.treeish);
+            if (!self.handed_off) self.flow.destroy();
+            self.contribution.allocator.destroy(self);
+        }
+    };
+
+    const RecoveryStep = struct {
+        contribution: *CommandContribution,
+        flow: *CheckoutFlow,
+        pop_after: bool,
+        failure: []const u8,
+
+        fn complete(context: *anyopaque, result: anyerror!void) void {
+            const self: *RecoveryStep = @ptrCast(@alignCast(context));
+            defer self.contribution.allocator.destroy(self);
+            if (result) |_| {
+                if (self.pop_after) self.flow.pop_after_checkout = true;
+                self.flow.start();
+            } else |err| {
+                self.contribution.status("{s}: {s}", .{ self.failure, @errorName(err) });
+                self.flow.destroy();
+            }
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *RecoveryStep = @ptrCast(@alignCast(context));
+            self.flow.destroy();
             self.contribution.allocator.destroy(self);
         }
     };
@@ -1401,13 +1494,16 @@ pub const CommandContribution = struct {
     }
 
     fn createBranchFromName(self: *CommandContribution, root: []const u8, target: ?[]const u8, raw: []const u8) !void {
-        const repository = self.model.repositoryForRoot(root) orelse return error.RepositoryChanged;
+        _ = self.model.repositoryForRoot(root) orelse return error.RepositoryChanged;
         const whitespace_char = self.configString("git.branchWhitespaceChar") orelse "-";
         const name = try sanitizeBranchName(self.allocator, raw, whitespace_char);
         defer self.allocator.free(name);
         if (name.len == 0) return error.EmptyBranchName;
-        const repository_commands = self.commandsFor(repository);
-        try repository_commands.createBranch(name, true, target);
+        const handler = self.statusHandler(root, "Create branch failed", null) orelse {
+            self.reportStatusHandlerFailure("Create branch failed");
+            return;
+        };
+        self.scheduleOperation(root, operation_mod.branch, .{ .create_branch = .{ .name = name, .ref = target } }, handler);
     }
 
     pub fn deinit(self: *CommandContribution) void {
@@ -1692,7 +1788,27 @@ pub const CommandContribution = struct {
 
     pub fn runRemoteAction(self: *CommandContribution, action: git_mod.Git.RemoteAction, remote: ?[]const u8) !void {
         const repository = self.model.repository orelse return error.NoRepository;
-        try self.commandsFor(repository).remote(action, remote);
+        self.startRemote(repository.root, action, remote);
+    }
+
+    fn startRemote(self: *CommandContribution, root: []const u8, action: git_mod.Git.RemoteAction, remote: ?[]const u8) void {
+        const failure: []const u8 = switch (action) {
+            .fetch => "Fetch failed",
+            .pull => "Pull failed",
+            .push => "Push failed",
+            .publish => "Publish failed",
+        };
+        const operation: operation_mod.Operation = switch (action) {
+            .fetch => operation_mod.fetch,
+            .pull => operation_mod.pull,
+            .push => operation_mod.push,
+            .publish => operation_mod.publish,
+        };
+        const handler = self.statusHandler(root, failure, null) orelse {
+            self.reportStatusHandlerFailure(failure);
+            return;
+        };
+        self.scheduleOperation(root, operation, .{ .remote = .{ .action = action, .remote_name = remote } }, handler);
     }
 
     pub fn runRemoteCommand(self: *CommandContribution, comptime action: git_mod.Git.RemoteAction) void {
@@ -1740,7 +1856,7 @@ pub const CommandContribution = struct {
         const root = self.publish_root orelse return;
         if (!std.mem.eql(u8, root, repository.root)) return;
         const item = picker.selectedItem() orelse picker.activeItem() orelse return;
-        self.runRemoteAction(.publish, item.id) catch |err| self.status("Publish failed: {s}", .{@errorName(err)});
+        self.startRemote(repository.root, .publish, item.id);
     }
 
     fn refresh(self: *CommandContribution) !void {
@@ -1803,6 +1919,19 @@ pub const CommandContribution = struct {
 
     fn syncAction(self: *CommandContribution) !void {
         self.sync();
+    }
+
+    /// Terminal affordance for the progress-notification Cancel button.
+    pub fn cancelOperationAction(self: *CommandContribution) platform_actions.Action2 {
+        var action = self.actionDescriptor("git.cancelOperation", "Cancel Git Operation", cancelOperation, .{});
+        action.command.category = "Git";
+        action.command.precondition = &operation_running;
+        return action;
+    }
+
+    fn cancelOperation(self: *CommandContribution) !void {
+        const repository = self.model.repository orelse return;
+        _ = repository.cancelOperation();
     }
 
     pub fn checkoutActions(self: *CommandContribution) [4]platform_actions.Action2 {

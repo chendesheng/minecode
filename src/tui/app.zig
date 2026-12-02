@@ -850,6 +850,8 @@ pub fn main(init: std.process.Init) !u8 {
         _ = try workbench.storage_api.on_will_save_state.listen(&session_writer, SessionOnShutdown.onWillSaveState);
     }
 
+    // Git contributes `operationInProgress` and other command preconditions.
+    _ = workbench.ensureContextKeys() catch {};
     workbench.initGitAsync() catch {};
     if (profile.user_data_dir) |user_data| workbench.setSidebarViewStorage(user_data) catch {};
     const LayoutStorage = @import("layoutStorage.zig").LayoutStorage;

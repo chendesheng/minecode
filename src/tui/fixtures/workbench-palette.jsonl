@@ -157,6 +157,7 @@
 ["git.checkoutDetached","Checkout to (Detached)...","Git","",true,false,true,false,true]
 ["git.branch","Create Branch...","Git","",true,false,true,false,true]
 ["git.branchFrom","Create Branch From...","Git","",true,false,true,false,true]
+["git.cancelOperation","Cancel Git Operation","Git","",true,false,true,false,false]
 ["workbench.scm.action.showChangesMenu","Changes More Actions","","",false,false,false,false,false]
 ["workbench.scm.action.graph.showMenu","Graph More Actions","","",false,false,false,false,false]
 ["workbench.scm.action.showMenu","Source Control More Actions","","",false,false,false,false,false]

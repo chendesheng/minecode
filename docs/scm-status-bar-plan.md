@@ -175,8 +175,13 @@ the provider metadata event.
   untracked files without moving them to the OS trash.
 - The unsaved-document save prompts of the smart-commit and stash flows are not
   ported: the terminal Git command owns no text documents.
-- Git operations are synchronous, so operation-progress states, spinners,
-  disabled-during-operation states and cancellation are not represented.
+- Blocking Git work is queued per repository and executed on a `WorkerIo`
+  backing worker; the status bars render the checkout/commit/sync progress
+  states with disabled commands, and the terminal-only `git.cancelOperation`
+  command cancels the running process. Upstream runs command handlers
+  concurrently and cancels from the progress notification's Cancel button;
+  the terminal serializes requests in FIFO order and has no notification
+  progress surface.
 - There is no extension-host SCM actor; `vscode.git` is replaced by the CLI
   delegate and the mirrored history provider.
 
@@ -190,9 +195,6 @@ the provider metadata event.
 - Remote source publishers: a repository without remotes produces no
   sync/publish entry instead of the upstream "publish to provider" variant.
   `registerRemoteSourcePublisher` has the same extension-API dependency.
-- Queued operation manager, progress reporting and cancellation: the native
-  Git CLI runs synchronously on the window thread, so there is no operation
-  queue or cancellation token to project.
 - Unsaved-document save prompts in the smart-commit and stash flows (the
   terminal Git command owns no text documents).
 

@@ -171,6 +171,19 @@ fn pumpHistoryForTests(workbench: *Workbench) !void {
     try std.testing.expect(view.page_job == null);
 }
 
+/// Pumps the window queue until the Git operation FIFO is empty. Git work runs
+/// on a WorkerIo backing worker, so completions arrive through window events.
+fn pumpGitOperations(workbench: *Workbench) !void {
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
+    while (true) {
+        const repository = workbench.git_model.repository orelse break;
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        if (!repository.hasPendingOperations()) break;
+        if (time_compat.milliTimestamp(std.testing.io) >= deadline) return error.TestExpectedOperationCompletion;
+        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+}
+
 fn pumpOpenForTests(workbench: *Workbench) void {
     var guard: usize = 0;
     while (workbench.editor_opening.pending_open != null and guard < 1000) : (guard += 1) {
@@ -10026,6 +10039,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         try std.testing.expectEqualStrings("Commit & Sync", commit_rows[4].label);
         workbench.context_menu_service.hideContextMenu();
         _ = try workbench.commands.execute("git.commit");
+        try pumpGitOperations(workbench);
         const after_commit = provider.repository.stateRef();
         try std.testing.expectEqual(@as(usize, 0), after_commit.index_changes.len);
         try std.testing.expect(after_commit.working_tree_changes.len > 0);
@@ -10045,6 +10059,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         try std.testing.expect(std.mem.indexOf(u8, smart_prompt.message, "There are no staged changes to commit.") != null);
         var accept_smart = ui.KeyEvent{ .key = .enter };
         try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &accept_smart));
+        try pumpGitOperations(workbench);
         const after_smart = provider.repository.stateRef();
         try std.testing.expectEqual(@as(usize, 0), after_smart.index_changes.len);
         try std.testing.expectEqual(@as(usize, 0), after_smart.working_tree_changes.len);
@@ -15986,6 +16001,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     }
     picker.setActiveIndex(feature_index orelse return error.TestExpectedCheckoutItem);
     picker.accept();
+    try pumpGitOperations(workbench);
 
     const provider = workbench.git_model.repository.?;
     try std.testing.expectEqualStrings("feature", provider.repository.stateRef().head.?.ref.name.?);
@@ -16044,6 +16060,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     }
     picker.setActiveIndex(main_index orelse return error.TestExpectedCheckoutItem);
     picker.accept();
+    try pumpGitOperations(workbench);
     if (!workbench.isDialogOpen()) {
         const hint = workbench.statusbar.main_part.model.findEntry("workbench.hint");
         std.debug.print("checkout recovery hint: [{s}]\n", .{if (hint) |entry| entry.item.text() else "<none>"});
@@ -16056,6 +16073,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     try std.testing.expectEqualStrings("Force Checkout", recovery_dialog.buttons[2]);
     var stash_enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &stash_enter));
+    try pumpGitOperations(workbench);
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expectEqualStrings("main", provider.repository.stateRef().head.?.ref.name.?);
     const stash_list = try captureGitTest(allocator, root, &.{ "stash", "list" });
@@ -16077,6 +16095,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     }
     picker.setActiveIndex(create_index orelse return error.TestExpectedCreateBranchItem);
     picker.accept();
+    try pumpGitOperations(workbench);
     try std.testing.expectEqualStrings("created", provider.repository.stateRef().head.?.ref.name.?);
 
     // "Checkout detached..." reopens the picker without command items and
@@ -16107,6 +16126,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     defer allocator.free(expected_commit);
     picker.setActiveIndex(detached_ref_index.?);
     picker.accept();
+    try pumpGitOperations(workbench);
     const detached_head = provider.repository.stateRef().head orelse return error.TestExpectedHead;
     try std.testing.expect(detached_head.ref.name == null);
     try std.testing.expectEqualStrings(expected_commit, detached_head.ref.commit.?);
@@ -16181,6 +16201,7 @@ test "Workbench: git status bar sync pulls the upstream and clears behind count"
     defer frame.deinit();
     try renderFrame(workbench, &frame.writer);
     try std.testing.expect(try clickStatusEntry(workbench, "status.scm.1"));
+    try pumpGitOperations(workbench);
 
     const head = try captureGitTest(allocator, local_root, &.{ "rev-parse", "HEAD" });
     defer if (head) |value| allocator.free(value);
@@ -16242,6 +16263,7 @@ test "Workbench: git sync warns when the branch might have been rebased" {
     defer frame.deinit();
     try renderFrame(workbench, &frame.writer);
     try std.testing.expect(try clickStatusEntry(workbench, "status.scm.1"));
+    try pumpGitOperations(workbench);
     try std.testing.expect(workbench.isDialogOpen());
     const dialog = workbench.dialog_handler.current orelse return error.TestExpectedDialog;
     try std.testing.expectEqualStrings("It looks like the current branch \"main\" might have been rebased. Are you sure you still want to pull into it?", dialog.message);
@@ -16265,6 +16287,7 @@ test "Workbench: git sync warns when the branch might have been rebased" {
     try workbench.setUserConfigurationValue("git.ignoreRebaseWarning", .{ .bool = true });
     try renderFrame(workbench, &frame.writer);
     try std.testing.expect(try clickStatusEntry(workbench, "status.scm.1"));
+    try pumpGitOperations(workbench);
     try std.testing.expect(!workbench.isDialogOpen());
 }
 
@@ -16312,6 +16335,7 @@ test "Workbench: git commit dialogs cover smart commit, empty commit and signoff
     try std.testing.expectEqualStrings("Never", smart_dialog.buttons[2]);
     var enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    try pumpGitOperations(workbench);
     try std.testing.expect(!workbench.isDialogOpen());
     const smart_subject = try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%s" });
     defer if (smart_subject) |value| allocator.free(value);
@@ -16329,6 +16353,7 @@ test "Workbench: git commit dialogs cover smart commit, empty commit and signoff
     try std.testing.expectEqualStrings("There are no changes to commit.", empty_dialog.message);
     try std.testing.expectEqualStrings("Create Empty Commit", empty_dialog.buttons[0]);
     try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    try pumpGitOperations(workbench);
     try std.testing.expect(!workbench.isDialogOpen());
     const empty_subject = try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%s" });
     defer if (empty_subject) |value| allocator.free(value);
@@ -16341,8 +16366,93 @@ test "Workbench: git commit dialogs cover smart commit, empty commit and signoff
     workbench.refreshGitStatus();
     scm_repository.input.setValue("signed", false);
     try std.testing.expect(workbench.scm.changes.?.commitInput());
+    try pumpGitOperations(workbench);
     try std.testing.expect(!workbench.isDialogOpen());
     const signed_body = try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%B" });
     defer if (signed_body) |value| allocator.free(value);
     try std.testing.expect(std.mem.indexOf(u8, signed_body.?, "Signed-off-by: Test User <test@example.com>") != null);
+}
+
+test "Workbench: cancelling a running Git operation stops it and clears state" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buffer);
+    const root = root_buffer[0..root_len];
+    if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+    _ = try runGitTest(allocator, root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+    _ = try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" });
+    _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
+    _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "one\n" });
+    if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "staged\n" });
+    if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    // A slow pre-commit hook keeps the commit operation running until the
+    // test cancels it.
+    const hook_path = try std.fs.path.join(allocator, &.{ root, ".git", "hooks", "pre-commit" });
+    defer allocator.free(hook_path);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = hook_path, .data = "#!/bin/sh\ntouch .git/cancel-started\nsleep 30\n" });
+    try std.Io.Dir.cwd().setFilePermissions(io, hook_path, std.Io.File.Permissions.executable_file, .{});
+
+    const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    _ = try workbench.ensureContextKeys();
+    const settings = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
+    defer allocator.free(settings);
+    try workbench.setUserSettingsPaths(&.{settings});
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+    try workbench.initGit();
+    const keys = (try workbench.ensureContextKeys()).interface();
+
+    const provider = workbench.git_model.repository orelse return error.TestExpectedRepository;
+    const scm_repository = workbench.scm.service_api.?.repositories()[0];
+    scm_repository.input.setValue("slow commit", false);
+    try std.testing.expect(workbench.scm.changes.?.commitInput());
+    try std.testing.expect(provider.isCommitRunning());
+    try std.testing.expect(keys.getContextKeyValue("operationInProgress").boolean);
+    const running_entry = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
+    try std.testing.expect(running_entry.item.entry.command == null);
+    try std.testing.expect(std.mem.indexOf(u8, running_entry.item.entry.tooltip.?, "Committing Changes...") != null);
+
+    // Wait until the pre-commit hook is actually running, then cancel. The
+    // WorkerIo cancellation aborts the process wait and `std.process.run`'s
+    // deferred `child.kill` terminates the Git process.
+    const marker = try std.fs.path.join(allocator, &.{ root, ".git", "cancel-started" });
+    defer allocator.free(marker);
+    const start_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+    var started = false;
+    while (time_compat.milliTimestamp(std.testing.io) < start_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        const stat = std.Io.Dir.cwd().statFile(std.testing.io, marker, .{}) catch null;
+        if (stat != null) {
+            started = true;
+            break;
+        }
+        std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
+    }
+    try std.testing.expect(started);
+    try workbench.commands.execute("git.cancelOperation");
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
+    while (provider.hasPendingOperations()) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        try std.testing.expect(time_compat.milliTimestamp(std.testing.io) < deadline);
+        std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
+    }
+    try std.testing.expect(!provider.isCommitRunning());
+    try std.testing.expect(!keys.getContextKeyValue("operationInProgress").boolean);
+    const restored_entry = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
+    try std.testing.expect(restored_entry.item.entry.command != null);
+
+    const subject = try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%s" });
+    defer if (subject) |value| allocator.free(value);
+    try std.testing.expect(subject != null);
+    try std.testing.expectEqualStrings("initial", std.mem.trim(u8, subject.?, " \t\r\n"));
 }
