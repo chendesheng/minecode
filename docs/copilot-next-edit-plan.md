@@ -71,6 +71,9 @@ Implemented in the terminal tree:
 - The inline provider registry moved from the RPC bridge into the portable
   `LanguageFeaturesService` (`inline_completions_provider`), with the provider
   contract in `src/vs/editor/common/languages/inlineCompletions.zig`.
+- The portable model helper
+  `browser/model/singleTextEditHelpers.zig` is ported with tests (common-prefix
+  removal, CRLF normalization and augment detection).
 - Inline completions and next edits: `ghostText.zig` now supports
   range-anchored inline edits and Tab jump/accept; `inlineCompletionSession.zig`
   requests next edits after cursor moves (separate from the 200 ms completion
