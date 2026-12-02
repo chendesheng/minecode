@@ -64,14 +64,14 @@ pub const Session = struct {
         self.request_task = .{ .queue = self.window, .context = self, .run = onRequestDeadline };
         self.active_listener = try self.editors.onDidActiveEditorChange().listen(self, onActiveEditorChange);
         self.visible_listener = try self.editors.onDidVisibleEditorsChange().listen(self, onVisibleEditorsChange);
-        self.provider_listener = try actor.inline_providers.on_did_change.listen(self, onProvidersChanged);
+        self.provider_listener = try actor.inlineProviders().on_did_change.listen(self, onProvidersChanged);
         try self.updateActiveEditor();
     }
 
     pub fn deinit(self: *Session) void {
         if (self.active_listener) |listener| self.editors.onDidActiveEditorChange().unlisten(listener);
         if (self.visible_listener) |listener| self.editors.onDidVisibleEditorsChange().unlisten(listener);
-        if (self.provider_listener) |listener| self.actor.?.inline_providers.on_did_change.unlisten(listener);
+        if (self.provider_listener) |listener| self.actor.?.inlineProviders().on_did_change.unlisten(listener);
         self.detachEditor();
         self.arena.deinit();
     }
@@ -168,7 +168,7 @@ pub const Session = struct {
 
     fn eligible(self: *Session, tab: *Tab) bool {
         if (!self.has_editor_focus(self.host_context) or tab.editor.read_only or tab.markdown_preview != null) return false;
-        if (self.actor == null or self.actor.?.inline_providers.entries.items.len == 0) return false;
+        if (self.actor == null or self.actor.?.inlineProviders().entries.items.len == 0) return false;
         if (!self.configuration.getBool("editor.inlineSuggest.enabled", true)) return false;
         if (tab.editor.snippet_state.in_snippet_mode) return false;
         if (tab.controllers) |controllers| {
@@ -235,7 +235,7 @@ pub const Session = struct {
             self.host.rpc.cancel(request);
             self.pending = null;
         } else if (self.stale) {
-            self.remaining = try self.actor.?.inline_providers.ordered(a, editor.model, false);
+            self.remaining = try self.actor.?.inlineProviders().ordered(a, editor.model, false);
         }
         self.stale = false;
         if (self.remaining.len == 0) return;

@@ -2389,6 +2389,9 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   completions are anchored at the cursor and show the inserted text with
   struck-through replaced text; inline edits are anchored at their target
   range, compute the inserted/removed diff, and can sit away from the cursor.
+  The providers are registered in the portable
+  `LanguageFeaturesService.inline_completions_provider` (contract in
+  `src/vs/editor/common/languages/inlineCompletions.zig`).
   `src/vs/workbench/api/browser/inlineCompletionSession.zig` debounces provider
   requests (200 ms), walks providers in registry order, requests completions
   after content changes and next edits after a cursor move, and forwards

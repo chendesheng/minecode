@@ -858,6 +858,7 @@ comptime {
     _ = @import("./vs/editor/common/languageSelector.zig");
     _ = @import("./vs/editor/common/languageFeatureRegistry.zig");
     _ = @import("./vs/editor/common/services/languageFeaturesService.zig");
+    _ = @import("./vs/editor/common/languages/inlineCompletions.zig");
     _ = @import("./vs/editor/test/common/modes/languageSelector.test.zig");
     _ = @import("./vs/editor/test/common/languageFeatureRegistry.test.zig");
     _ = @import("./vs/platform/markers/common/markers.zig");

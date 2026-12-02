@@ -5,12 +5,13 @@
 // the registries and returns this pointer bag through `interface()`.
 //
 // Deferred registries from upstream (links, colors,
-// call/type hierarchy, inline completions, paste/drop edits and the remaining
-// language-feature registries) are not present.
+// call/type hierarchy, paste/drop edits and the remaining language-feature
+// registries) are not present.
 
 const registry = @import("../languageFeatureRegistry.zig");
 const languages = @import("../languages.zig");
 const completion = @import("../languages/completion.zig");
+const inline_completions = @import("../languages/inlineCompletions.zig");
 
 pub const ILanguageFeaturesService = struct {
     inlay_hints_provider: *registry.LanguageFeatureRegistry(languages.InlayHintsProvider),
@@ -35,4 +36,5 @@ pub const ILanguageFeaturesService = struct {
     document_formatting_edit_provider: *registry.LanguageFeatureRegistry(languages.DocumentFormattingEditProvider),
     document_range_formatting_edit_provider: *registry.LanguageFeatureRegistry(languages.DocumentRangeFormattingEditProvider),
     on_type_formatting_edit_provider: *registry.LanguageFeatureRegistry(languages.OnTypeFormattingEditProvider),
+    inline_completions_provider: *registry.LanguageFeatureRegistry(inline_completions.Provider),
 };

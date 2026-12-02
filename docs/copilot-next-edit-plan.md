@@ -68,6 +68,9 @@ Implemented in the terminal tree:
   activation, account enumeration and sign-out. The RPC bridge supplies the
   extension-host transport; the interactive consent and account-menu sign-in
   callbacks remain at the boundary.
+- The inline provider registry moved from the RPC bridge into the portable
+  `LanguageFeaturesService` (`inline_completions_provider`), with the provider
+  contract in `src/vs/editor/common/languages/inlineCompletions.zig`.
 - Inline completions and next edits: `ghostText.zig` now supports
   range-anchored inline edits and Tab jump/accept; `inlineCompletionSession.zig`
   requests next edits after cursor moves (separate from the 200 ms completion
