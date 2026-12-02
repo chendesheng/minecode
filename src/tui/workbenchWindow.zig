@@ -3826,7 +3826,7 @@ pub const TerminalWorkbench = struct {
     ) anyerror!void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const view = self.scm.history orelse return;
-        try view.render(grid, rect, focused);
+        try view.renderWithBorderCapabilities(grid, rect, focused, if (self.part.cell_borders) self.part.cell_border_capabilities else .{});
     }
 
     fn scmHistoryHandleKey(context: *anyopaque, event: *ui.KeyEvent) anyerror!bool {

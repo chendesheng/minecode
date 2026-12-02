@@ -695,6 +695,11 @@ Modal dialogs, the breadcrumb picker, editor hovers, and Source Control
 commit hovers use rounded cell edges when the terminal advertises `round`
 and rounded glyphs otherwise. The `radius` and `outside` extensions control
 the arc radius and fill the area outside each corner.
+Source Control history graph connectors use the `center` extension when
+advertised, so their vertical and horizontal strokes meet the centers of the
+same cells that contain commit circles. Terminals without center arms keep
+the box-drawing glyphs; row widths and lane coordinates are identical in
+both modes.
 An editor tab drag transfers the selected editors. Dragging the empty
 background of a tab strip transfers its whole group. A center drop moves or
 merges into the target group, an edge drop places a split on that side, and a

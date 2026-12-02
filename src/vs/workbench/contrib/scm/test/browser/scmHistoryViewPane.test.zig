@@ -455,6 +455,69 @@ test "SCM history view pane: merge graph uses orthogonal connectors" {
     try testing.expect(std.mem.indexOf(u8, second_row, "\u{253C}") != null); // ┼
 }
 
+test "SCM history view pane: native centerline connectors share the commit cell columns" {
+    const allocator = testing.allocator;
+    var host = TestHost{};
+    var provider: TestHistoryProvider = undefined;
+    try provider.init(allocator, 6);
+    defer provider.deinit();
+    provider.merge_parents = true;
+
+    const view = try createView(allocator, &host, &provider);
+    defer {
+        view.deinit();
+        allocator.destroy(view);
+    }
+
+    var grid = try ui.CellGrid.init(allocator, 80, 12);
+    defer grid.deinit();
+    const rect = ui.Rect{ .x = 3, .y = 2, .w = 70, .h = 3 };
+    const lane0 = 5;
+    const lane1 = 6;
+    const Segment = ui.cell_border.Segment;
+
+    try view.render(&grid, rect, true);
+    const dot = grid.cluster[grid.index(lane0, 2)];
+    try testing.expectEqual(@as(u32, '\u{25C9}'), dot); // ◉
+    try testing.expectEqual(@as(u32, '\u{256E}'), grid.cluster[grid.index(lane1, 2)]); // ╮
+    try testing.expectEqual(@as(u32, '\u{253C}'), grid.cluster[grid.index(lane1, 3)]); // ┼
+    try testing.expectEqual(@as(u32, '\u{2502}'), grid.cluster[grid.index(lane0, 4)]); // │
+    const lane_color = ui.cell.unpackColor(grid.fg[grid.index(lane0, 4)]);
+
+    const caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,half,center\x1b\\").?;
+    try view.renderWithBorderCapabilities(&grid, rect, true, caps);
+    // The node stays at the same column as the native vertical stroke; a
+    // box-drawing glyph is no longer sent for any of the connector cells.
+    try testing.expectEqual(dot, grid.cluster[grid.index(lane0, 2)]);
+    try testing.expect(grid.borderSetAt(lane0, 2).isEmpty());
+    try testing.expectEqual(@as(u32, ' '), grid.cluster[grid.index(lane0, 4)]);
+    const line = grid.borderSetAt(lane0, 4).*;
+    try testing.expect(line.strokeAt(Segment.v_top) != null);
+    try testing.expect(line.strokeAt(Segment.v_bottom) != null);
+    try testing.expect(line.strokeAt(Segment.left) == null);
+    try testing.expect(line.strokeAt(Segment.right) == null);
+    try testing.expect(line.strokeAt(Segment.v_top).?.color.eql(.{ .rgb = lane_color }));
+
+    const corner = grid.borderSetAt(lane1, 2).*;
+    try testing.expect(corner.strokeAt(Segment.h_left) != null);
+    try testing.expect(corner.strokeAt(Segment.v_bottom) != null);
+    try testing.expect(corner.strokeAt(Segment.v_top) == null);
+    const junction = grid.borderSetAt(lane1, 3).*;
+    try testing.expect(junction.strokeAt(Segment.v_top) != null);
+    try testing.expect(junction.strokeAt(Segment.v_bottom) != null);
+    try testing.expect(junction.strokeAt(Segment.h_left) != null);
+    try testing.expect(junction.strokeAt(Segment.h_right) != null);
+    const first_row = try grid.rowText(allocator, 2);
+    defer allocator.free(first_row);
+    try testing.expect(std.mem.indexOf(u8, first_row, "subject 0") != null);
+
+    // Capability negotiation is independent of the retained DOM cache.
+    const edge_only = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect\x1b\\").?;
+    try view.renderWithBorderCapabilities(&grid, rect, true, edge_only);
+    try testing.expectEqual(@as(u32, '\u{2502}'), grid.cluster[grid.index(lane0, 4)]);
+    try testing.expect(grid.borderSetAt(lane0, 4).isEmpty());
+}
+
 test "SCM history reference picker owns provider values through acceptance and disposal" {
     const allocator = testing.allocator;
     const QuickInputService = @import("../../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;

@@ -1271,6 +1271,10 @@ pub const SCMHistoryViewPane = struct {
     // ------------------------------------------------------------------
 
     pub fn render(self: *SCMHistoryViewPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
+        try self.renderWithBorderCapabilities(grid, rect, focused, .{});
+    }
+
+    pub fn renderWithBorderCapabilities(self: *SCMHistoryViewPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, caps: ui.cell_border.Capabilities) !void {
         const x = ui.cell.snap(rect.x);
         const y = ui.cell.snap(rect.y);
         const width = ui.cell.snap(rect.w);
@@ -1367,7 +1371,44 @@ pub const SCMHistoryViewPane = struct {
             self.signature = signature;
         }
         try grid.blit(surface.grid(), x, y, width, height);
+        if (caps.has(.pen) and caps.has(.center)) {
+            self.paintGraphCenterLines(grid, x, y, width, height);
+        }
         ui.ScrollView.paintBar(grid, rect, self.rows.items.len, @floatFromInt(self.scroll), ui.ScrollView.default_bar_colors);
+    }
+
+    /// Box-drawing glyphs can be rasterized on the cell edge by the terminal
+    /// instead of the center, leaving them half a cell away from commit dots.
+    /// Use native center arms when available. Only the graph prefix is
+    /// converted; labels, node glyphs and all DOM layout stay unchanged.
+    fn paintGraphCenterLines(self: *const SCMHistoryViewPane, grid: *ui.CellGrid, x: usize, y: usize, width: usize, height: usize) void {
+        const list_width = ui.ScrollView.contentWidth(width, height, self.rows.items.len);
+        const end = @min(self.rows.items.len, self.scroll + height);
+        for (self.rows.items[self.scroll..end], 0..) |row, offset| {
+            const graph_width = switch (row) {
+                .history_item => |vm| scm_history.graphWidth(&self.view_models[vm]),
+                .change => |change| scm_history.placeholderWidth(self.view_models[change.vm].output_swimlanes),
+                .folder => |folder| scm_history.placeholderWidth(self.view_models[folder.vm].output_swimlanes),
+                .load_more => |load_more| scm_history.placeholderWidth(self.view_models[load_more.vm].output_swimlanes),
+                .welcome => continue,
+            };
+            // The DOM graph container has a one-cell left inset.
+            const row_y = y + offset;
+            if (row_y >= grid.rows) break;
+            const graph_end = @min(grid.cols, x + @min(list_width, graph_width + 1));
+            for (@min(x + 1, graph_end)..graph_end) |col| {
+                const index = grid.index(col, row_y);
+                const cp = grid.cluster[index];
+                const mask = graphCenterMask(cp);
+                if (mask == 0) continue;
+                const fg = grid.fg[index];
+                grid.putCellAt(index, ' ', 1, .{ .fg = fg, .bg = grid.bg[index], .attrs = grid.attrs[index] });
+                grid.addBorder(col, row_y, mask, .{
+                    .width = if (cp == '\u{2503}') 32 else 16,
+                    .color = if (fg == 0) .default_fg else .{ .rgb = ui.cell.unpackColor(fg) },
+                });
+            }
+        }
     }
 
     const HistoryDomTemplate = struct {
@@ -1731,6 +1772,27 @@ fn appendFileIcon(doc: *ui.Document, parent: *ui.Node, icon: file_icon.Icon) !vo
     const len = try std.unicode.utf8Encode(icon.glyph, &buffer);
     _ = try node.appendText(buffer[0..len]);
     _ = try parent.appendChild(node);
+}
+
+/// Center-arm equivalents of the terminal graph renderer's connector glyphs.
+fn graphCenterMask(cp: u32) u12 {
+    const Segment = ui.cell_border.Segment;
+    return switch (cp) {
+        '\u{2502}', '\u{2503}' => Segment.vertical, // │ ┃
+        '\u{2500}' => Segment.horizontal, // ─
+        '\u{253C}' => Segment.vertical | Segment.horizontal, // ┼
+        '\u{2524}' => Segment.vertical | Segment.h_left, // ┤
+        '\u{251C}' => Segment.vertical | Segment.h_right, // ├
+        '\u{256F}' => Segment.v_top | Segment.h_left, // ╯
+        '\u{2570}' => Segment.v_top | Segment.h_right, // ╰
+        '\u{256E}' => Segment.v_bottom | Segment.h_left, // ╮
+        '\u{256D}' => Segment.v_bottom | Segment.h_right, // ╭
+        '\u{2575}' => Segment.v_top, // ╵
+        '\u{2577}' => Segment.v_bottom, // ╷
+        '\u{2574}' => Segment.h_left, // ╴
+        '\u{2576}' => Segment.h_right, // ╶
+        else => 0,
+    };
 }
 
 fn appendGlyphs(
