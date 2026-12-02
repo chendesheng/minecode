@@ -1771,8 +1771,10 @@ in [terminal-ui.md](terminal-ui.md).
   Arrow keys, Home/End, Enter/Space and Escape navigate while focused,
   `Ctrl-Alt-S` toggles editor/status focus, and the `Focus Status Bar` command
   is in the palette.
-  The workbench uses its status-bar part; the editor view no longer renders a
-  built-in fallback status string. The read-only preview supplies its own status
+  The controller projects the active code editor into
+  `IEditorStatusTarget` itself (`createTarget`); the editor widget no longer
+  imports the status contribution. The workbench uses its status-bar part; the
+  editor view no longer renders a built-in fallback status string. The read-only preview supplies its own status
   row text through `setStatusText`. The bar's terminal adaptations are documented in
   [terminal-ui.md](terminal-ui.md): codicons are plain text, text ellipsis is
   pre-truncation, focus is an underline, the tooltip is plain text, hidden
@@ -2824,9 +2826,13 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   (`workbench/services/textfile/common/encoding.zig`): UTF-8/UTF-16 LE/BE
   detection, decode (stripping BOMs) and encode (adding them); `TextFileService`
   exposes `readWithEncoding`/`writeWithEncoding`, and `TextFileEditorModel`
-  preserves the detected encoding across load/save. Save participants are
-  ported (participant-driven content updates, `skipSaveParticipants` and error
-  propagation that keeps the model dirty). Soft revert (keep current text,
+  preserves the detected encoding across load/save. The editor document only
+  consumes decoded `LoadedText` and the current encoding name; the workbench
+  model attaches the editor-owned `FileLifecycle` when the text model resolver
+  registers a file-backed document, so byte I/O and encoding stay out of the
+  editor package. Save participants are ported (participant-driven content
+  updates, `skipSaveParticipants` and error propagation that keeps the model
+  dirty). Soft revert (keep current text,
   clear dirty) and hard revert (reload from disk) fire `onDidRevert`. Heuristic charset guessing
   (ANSI/ShiftJIS via jschardet/ICU) is a documented terminal omission.
 
@@ -2853,9 +2859,12 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   `isDirty`, and register/unregister/dirty/content/save events, with the
   terminal `IWorkingCopy` listener contract and the full upstream
   registry-basics / duplicate-identifier / same-resource-different-type tests.
-  The TUI registers every opened/restored editor with the service (via a
-  terminal `IWorkingCopy` adapter) and unregisters on close, so dirty counts,
-  per-resource queries and dirty/content/save events track the open editors.
+  The TUI registers every opened/restored editor with the service and
+  unregisters on close, so dirty counts, per-resource queries and
+  dirty/content/save events track the open editors. The editor document
+  exposes editor-owned dirty/content/save listener lists; the workbench
+  `TextFileEditorModel` projects them onto `IWorkingCopy`, so working-copy
+  registration stays with the workbench.
   `WorkingCopyEditorService` registers editor handlers and finds the open editor
   for a working copy (callers pass the open editor list).
 
