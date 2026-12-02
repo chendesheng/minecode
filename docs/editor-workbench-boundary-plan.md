@@ -1,6 +1,6 @@
-# Restore the editor–workbench dependency boundary
+# Restore the editor and platform dependency boundaries with the workbench
 
-The editor should run with editor and platform services supplied by its host. The workbench may import the editor, implement its contracts, and register providers. The target is zero imports from `src/vs/editor/**` into `src/vs/workbench/**`, including editor tests. This plan covers source ownership and behavior. A separate editor build artifact can be evaluated after the boundary holds.
+The editor should run with editor and platform services supplied by its host. The workbench may import the editor, implement its contracts, and register providers. The target is zero direct imports into `src/vs/workbench/**` from either `src/vs/editor/**` or `src/vs/platform/**`, including tests. Workbench code may consume both layers. This plan covers source ownership and behavior. A separate editor build artifact can be evaluated after the boundary holds.
 
 ## Baseline
 
@@ -14,7 +14,18 @@ At port revision `c01640a0`, a scan of literal Zig imports found 30 workbench re
 | Modal editing | `vimEngine.zig`, `helixEngine.zig` | Workbench extension-host editor, window, command and key-event contracts |
 | Dedicated test paths | `vimEngine.test.zig`, `vimTestHarness.zig`, `helixEngine.test.zig`, `helixTestHarness.zig`, `snippetVariables.test.zig` | Built-in extension host, label and workspace implementations |
 
-## Migration order
+## Platform quick input
+
+At port revision `57e3ab7a`, both direct platform-to-workbench imports are in `QuickPickWidget`. The pinned VS Code platform has zero such imports, including tests. In the permitted direction, 206 Zig workbench files outside test and fixture paths import platform code. [Zig quick-input list](../src/vs/platform/quickinput/browser/quickInputList.zig)
+
+| Current dependency | Upstream ownership | Planned change |
+| --- | --- | --- |
+| `themeColors.zig` supplies the workbench palette to the platform widget. | The platform quick-input service uses `IThemeService` to compute and refresh `IQuickInputStyles`. | Define the styles consumed by the platform picker. Have the workbench resolve its palette into those styles and refresh the open picker when the theme changes. [Upstream quick-input service](../vscode/src/vs/platform/quickinput/browser/quickInputService.ts) |
+| `fileIconThemeData.zig` supplies the active file-icon theme and fallback lookup. | Quick-pick items carry icon paths or classes that the upstream list renders. | Have the workbench quick-access service resolve the themed or fallback glyph and color for each file item. Pass that presentation to the platform list and refresh it on an icon-theme change. [Upstream list renderer](../vscode/src/vs/platform/quickinput/browser/quickInputList.ts) · [Zig quick-access service](../src/vs/workbench/browser/quickaccess.zig) |
+
+This change can land independently of the editor migration. Exercise an open picker through a color-theme switch, including focus and highlight colors. Check a file row with an active icon theme, the same row with fallback icons, and a non-file row. Platform widget tests should supply styles and icon values directly. Workbench integration tests should cover resolving and updating them.
+
+## Editor migration order
 
 1. **Start with TextModel and tokenization.** The upstream editor backend looks up tokenization support by language. The workbench registers a lazy TextMate factory, reads the language-specific `editor.maxTokenizationLineLength`, and wraps the tokenizer before returning it. Move the Zig TextMate implementation and scope registration to their workbench owner. Remove the model's concrete tokenizer setup on construction and language changes, and the backend's TextMate type check. Wire grammar registration and the configured limit from the host, including the current fallback when extension assets are absent. Test an editor-only model with an empty registry and a supplied fake provider. At the workbench level, exercise language switching, grammar registration and disposal, configuration changes, and lines just below and at the cutoff. [Upstream editor lookup](../vscode/src/vs/editor/common/model/tokens/tokenizerSyntaxTokenBackend.ts) · [Upstream TextMate factory](../vscode/src/vs/workbench/services/textMate/browser/textMateTokenizationFeatureImpl.ts)
 
@@ -28,6 +39,6 @@ At port revision `c01640a0`, a scan of literal Zig imports found 30 workbench re
 
 ## Verification and completion
 
-- Extend the existing token-aware [workbench checker](../scripts/check-workbench.zig) to resolve each literal `@import` relative to its source file and report the importer, line, and normalized destination. Include inline imports and tests. Use the inventory to track progress; the final check should allow zero editor-to-workbench edges. Review named module imports and re-exports so that a platform facade cannot silently reintroduce a concrete workbench dependency.
+- Extend the existing token-aware [workbench checker](../scripts/check-workbench.zig) to resolve each literal `@import` relative to its source file and report the importer, line, and normalized destination. Include inline imports and tests. Report editor and platform counts separately. Completion requires zero direct workbench imports in each tree. Review named module imports and re-exports so that a platform facade cannot silently reintroduce a concrete workbench dependency.
 - Land each ownership change with its producer, consumer, and relevant tests. Use `test-core` and `test-markdown` for tokenization, `test-json` for JSON integration, `test-view` and `test-diff` for editor behavior, and `test-vim`, `test-helix`, and `test-window-cassettes` for modal integration. Register any relocated tests in their owning test roots.
 - Finish with `zig build`, `zig build check-workbench`, and `zig build test`. Run the extension-host E2E suite for changes to real host adapters. Confirm both standalone editor operation and workbench-provided behavior. Record build-time measurements separately if the editor later becomes its own compiled artifact.
