@@ -235,7 +235,10 @@ git diff --check
 ```
 
 `zig build test --summary all` passes 94/94 build steps with 4435 tests
-(4327 passed, 108 skipped). The palette snapshot test
+(4327 passed, 108 skipped). The cancellation test terminates a running
+hook-backed commit on POSIX; on Windows it cancels before the Git child
+starts, because terminating Git does not deterministically close the
+hook's inherited pipes in this harness. The palette snapshot test
 (`src/tui/fixtures/workbench-palette.jsonl`) must list the new
 `git.checkout`, `git.branchFrom`, `git.sync` and `git.cancelOperation`
 entries in registration order. CI must still pass on Linux, macOS and

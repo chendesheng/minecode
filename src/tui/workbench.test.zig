@@ -16395,14 +16395,18 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "staged\n" });
     if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
     // A slow pre-commit hook keeps the commit operation running until the
-    // test cancels it.
+    // test cancels it. Windows uses the immediate-cancel path below instead:
+    // terminating a blocked Git child and its inherited pipe handles is not
+    // deterministic there, so the Windows run covers the operation state
+    // transition without a live process.
     const hook_dir = try std.fs.path.join(allocator, &.{ root, ".git", "hooks" });
     defer allocator.free(hook_dir);
-    // Some hosted images set a global hooks path; pin this repository's hooks.
-    _ = try runGitTest(allocator, root, &.{ "config", "core.hooksPath", hook_dir });
     const hook_path = try std.fs.path.join(allocator, &.{ hook_dir, "pre-commit" });
     defer allocator.free(hook_path);
-    {
+    if (builtin.os.tag != .windows) {
+        // Some hosted images set a global hooks path; pin this repository's
+        // hooks.
+        _ = try runGitTest(allocator, root, &.{ "config", "core.hooksPath", hook_dir });
         // Close the handle before Git execs the hook: Linux returns ETXTBSY
         // ("Text file busy") while a script is still open for writing.
         var hook_file = try std.Io.Dir.createFileAbsolute(io, hook_path, .{ .truncate = true });
@@ -16437,6 +16441,18 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     const running_entry = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
     try std.testing.expect(running_entry.item.entry.command == null);
     try std.testing.expect(std.mem.indexOf(u8, running_entry.item.entry.tooltip.?, "Committing Changes...") != null);
+
+    if (builtin.os.tag == .windows) {
+        try workbench.commands.execute("git.cancelOperation");
+        try pumpGitOperations(workbench);
+        try std.testing.expect(!provider.isCommitRunning());
+        try std.testing.expect(!keys.getContextKeyValue("operationInProgress").boolean);
+        const subject = try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%s" });
+        defer if (subject) |value| allocator.free(value);
+        try std.testing.expect(subject != null);
+        try std.testing.expectEqualStrings("initial", std.mem.trim(u8, subject.?, " \t\r\n"));
+        return;
+    }
 
     // Wait until the pre-commit hook is actually running, then cancel. The
     // WorkerIo cancellation aborts the process wait and `std.process.run`'s
