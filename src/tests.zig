@@ -690,6 +690,7 @@ comptime {
     _ = @import("./vs/base/common/keybindingParser.zig");
     _ = @import("./vs/workbench/services/keybinding/common/keybindingIO.zig");
     _ = @import("./vs/workbench/services/keybinding/test/browser/keybindingIO.test.zig");
+    _ = @import("./vs/workbench/services/keybinding/test/browser/keybindingService.test.zig");
     _ = @import("./vs/workbench/services/keybinding/browser/userKeybindings.zig");
     _ = @import("./vs/workbench/browser/themeColors.zig");
     _ = @import("./vs/platform/keybinding/common/baseResolvedKeybinding.zig");

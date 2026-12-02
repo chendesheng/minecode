@@ -1604,6 +1604,50 @@ fn setViewDecorations(context: ?*anyopaque, decorations: []const editorBrowser.D
     view.setDecorations(decorations) catch {};
 }
 
+/// Editor tests that exercise the real editor-action rules through the
+/// workbench-owned keybinding service. The service executes resolved commands
+/// on the editor it was created for, mirroring the shared tab service.
+const TestShortcutHost = struct {
+    allocator: std.mem.Allocator,
+    editor: *Editor,
+    service: *@import("../vs/workbench/services/keybinding/browser/keybindingService.zig").KeybindingService,
+
+    fn create(allocator: std.mem.Allocator, editor: *Editor) !*TestShortcutHost {
+        const Service = @import("../vs/workbench/services/keybinding/browser/keybindingService.zig").KeybindingService;
+        const self = try allocator.create(TestShortcutHost);
+        errdefer allocator.destroy(self);
+        self.* = .{ .allocator = allocator, .editor = editor, .service = undefined };
+        self.service = try Service.initWithOptions(allocator, .{
+            .rules = &@import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").shortcut_keybinding_rules,
+            .executor = .{ .context = self, .execute = executeCommand },
+        });
+        errdefer self.service.deinit();
+        editor.attachKeybindingDispatch(.{ .context = self, .dispatch = dispatchKey, .lookup = lookupKey });
+        return self;
+    }
+
+    fn destroy(self: *TestShortcutHost) void {
+        self.editor.attachKeybindingDispatch(null);
+        self.service.deinit();
+        self.allocator.destroy(self);
+    }
+
+    fn executeCommand(context: *anyopaque, command_id: []const u8) !void {
+        const self: *TestShortcutHost = @ptrCast(@alignCast(context));
+        _ = try self.editor.executeShortcutCommand(command_id);
+    }
+
+    fn dispatchKey(context: *anyopaque, _: *anyopaque, event: input.KeyEvent) !bool {
+        const self: *TestShortcutHost = @ptrCast(@alignCast(context));
+        return self.service.dispatch(event);
+    }
+
+    fn lookupKey(context: *anyopaque, allocator: std.mem.Allocator, command_id: []const u8) !?@import("../vs/base/common/keybindings.zig").ResolvedKeybinding {
+        const self: *TestShortcutHost = @ptrCast(@alignCast(context));
+        return self.service.service.lookupKeybinding(allocator, command_id, false);
+    }
+};
+
 fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool {
     return editorInputDispatch.dispatch(editor, event, is_pasting);
 }
@@ -1646,6 +1690,8 @@ test "app: move lines and line comment shortcuts" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    var shortcuts = try TestShortcutHost.create(allocator, editor);
+    defer shortcuts.destroy();
 
     var pasting = false;
     const alt_down = input.KeyEvent{ .key = .down, .mods = .{ .alt = true } };
@@ -1680,6 +1726,8 @@ test "app: folding shortcuts fold and unfold the current region" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    var shortcuts = try TestShortcutHost.create(allocator, editor);
+    defer shortcuts.destroy();
 
     var pasting = false;
     const ctrl_k = input.KeyEvent{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
@@ -1701,6 +1749,8 @@ test "app: jump to bracket shortcut" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    var shortcuts = try TestShortcutHost.create(allocator, editor);
+    defer shortcuts.destroy();
 
     var pasting = false;
     const ctrl_backslash = input.KeyEvent{ .key = .{ .char = '\\' }, .mods = .{ .ctrl = true } };
@@ -1716,6 +1766,8 @@ test "app: indent lines shortcut" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    var shortcuts = try TestShortcutHost.create(allocator, editor);
+    defer shortcuts.destroy();
 
     var pasting = false;
     const ctrl_bracket = input.KeyEvent{ .key = .{ .char = ']' }, .mods = .{ .ctrl = true } };
@@ -1762,6 +1814,8 @@ test "app: Ctrl-F opens the find bar through the byte decoder" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    var shortcuts = try TestShortcutHost.create(allocator, editor);
+    defer shortcuts.destroy();
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
@@ -2425,6 +2479,8 @@ test "app: in-place replace shortcut cycles the value" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    var shortcuts = try TestShortcutHost.create(allocator, editor);
+    defer shortcuts.destroy();
 
     var pasting = false;
     const next = input.KeyEvent{
@@ -2448,7 +2504,11 @@ test "app: navigation keys resolve through the keybinding registry" {
 
     try editor.setSelections(&[_]Selection{Selection.init(1, 3, 1, 3)});
 
+    var shortcuts = try TestShortcutHost.create(allocator, editor);
+    defer shortcuts.destroy();
+
     const left = input.KeyEvent{ .key = .left };
+
     try std.testing.expect(try editor.dispatchShortcut(left));
     try std.testing.expectEqualDeep(Selection.init(1, 2, 1, 2), editor.modelSelection());
 
@@ -2475,7 +2535,11 @@ test "app: editing keys resolve through the keybinding registry" {
     }
 
     try editor.setSelections(&[_]Selection{Selection.init(1, 3, 1, 3)});
+    var shortcuts = try TestShortcutHost.create(allocator, editor);
+    defer shortcuts.destroy();
+
     try std.testing.expect(try editor.dispatchShortcut(.{ .key = .enter }));
+
     try std.testing.expectEqual(@as(usize, 2), editor.model.getLineCount());
 
     try std.testing.expect(try editor.dispatchShortcut(.{ .key = .backspace }));

@@ -2637,7 +2637,14 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   shortcut dispatch now live in
   `src/vs/workbench/services/keybinding/browser/keybindingService.zig` (flat
   context, no-op notifications, command execution; tab-command results such as
-  quit are carried back to the caller). Workbench tab/group shortcuts
+  quit are carried back to the caller). The editor widget no longer creates a
+  keybinding service: the workbench owns one service for the workbench-global
+  rules, one for tab/group rules and one for the editor action table, and the
+  widget dispatches and looks bindings up through the editor-owned
+  `KeybindingDispatch` contract. The editor service executes a resolved command
+  on the editor that owns the key event, so split and diff panes keep their own
+  action table, while user keybinding removals are rebuilt with the other
+  services. Workbench tab/group shortcuts
   already dispatch through a `KeybindingsRegistry` + `KeybindingResolver`
   (`workbench.action.closeActiveEditor`, next/previous editor, focus group
   left/right, `openEditorAtIndex1-9`). Workbench-global shortcuts also resolve

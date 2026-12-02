@@ -48,7 +48,6 @@ const WordBreak = @import("../../../common/modelLineProjectionData.zig").WordBre
 const WrappingIndent = @import("../../../common/config/editorOptions.zig").WrappingIndent;
 const WordWrap = @import("../../../common/config/editorOptions.zig").WordWrap;
 const terminal_editor_config = @import("../../config/terminalEditorConfiguration.zig");
-const resolved_keybinding_item = @import("../../../../platform/keybinding/common/resolvedKeybindingItem.zig");
 const EditorAutoIndentStrategy = @import("../../../common/config/editorOptions.zig").EditorAutoIndentStrategy;
 const cursorCommon = @import("../../../common/cursorCommon.zig");
 const CursorConfiguration = cursorCommon.CursorConfiguration;
@@ -109,7 +108,7 @@ const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
 const languagesAssociations = @import("../../../common/services/languagesAssociations.zig");
 const input = @import("ui").input;
 const ui_scroll = @import("ui").scroll;
-const keybinding_service = @import("../../../../workbench/services/keybinding/browser/keybindingService.zig");
+const keybinding_dispatch = @import("../../services/keybindingDispatch.zig");
 const key_codes = @import("../../../../base/common/keyCodes.zig");
 const keybinding_registry = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 const CommandRegistry = @import("../../../../platform/commands/common/commands.zig").CommandRegistry;
@@ -969,12 +968,12 @@ pub const Editor = struct {
     /// Whether multi-cursor paste spreads clipboard lines over cursors. The
     /// terminal has no settings service yet; upstream's default is `spread`.
     multi_cursor_paste_spread: bool = true,
-    /// Ctrl/Alt character shortcuts are resolved through the ported keybinding
-    /// registry; text editing itself stays on the editor methods below.
-    keybindings: ?*keybinding_service.KeybindingService = null,
-    /// User-keybinding removals that apply to this editor's shortcut rules.
-    keybinding_overrides: []const *const resolved_keybinding_item.ResolvedKeybindingItem = &.{},
+    /// Host-owned keybinding dispatch for the editor action table. The
+    /// workbench resolves the rules (including user overrides) and routes the
+    /// resolved command back to this editor.
+    keybinding_dispatch: ?keybinding_dispatch.KeybindingDispatch = null,
     shortcut_commands: CommandRegistry,
+    shortcut_commands_ready: bool = false,
     /// Find controller hooks, installed by the per-tab controllers.
     find_context: ?*anyopaque = null,
     find_start_fn: ?*const fn (context: *anyopaque, replace: bool) anyerror!void = null,
@@ -1350,6 +1349,7 @@ pub const Editor = struct {
 
     pub fn createViewFromEditorWithOptions(source: *Editor, width: usize, height: usize, options: CreateOptions) !*Editor {
         const editor = try createViewFromDocument(source.document, width, height, options);
+        editor.keybinding_dispatch = source.keybinding_dispatch;
         editor.read_only = source.read_only;
         editor.status_row = source.status_row;
         editor.gutter_line_numbers = source.gutter_line_numbers;
@@ -1430,46 +1430,34 @@ pub const Editor = struct {
     }
 
     pub fn lookupShortcut(self: *Editor, id: []const u8) !?@import("../../../../base/common/keybindings.zig").ResolvedKeybinding {
-        try self.ensureShortcutKeybindings();
-        return self.keybindings.?.service.lookupKeybinding(self.allocator, id, false);
+        const dispatch = self.keybinding_dispatch orelse return null;
+        return dispatch.lookup(dispatch.context, self.allocator, id);
     }
 
-    fn ensureShortcutKeybindings(self: *Editor) !void {
-        if (self.keybindings != null) return;
+    /// Attaches the workbench-owned keybinding resolver/executor. A null
+    /// dispatch leaves only the direct editor commands available.
+    pub fn attachKeybindingDispatch(self: *Editor, dispatch: ?keybinding_dispatch.KeybindingDispatch) void {
+        self.keybinding_dispatch = dispatch;
+    }
 
-        for (shortcut_specs) |spec| {
+    fn ensureShortcutCommands(self: *Editor) !void {
+        if (self.shortcut_commands_ready) return;
+        self.shortcut_commands_ready = true;
+        for (shortcut_actions) |spec| {
             try self.shortcut_commands.register(.{
                 .id = spec.id,
                 .context = self,
                 .run = spec.run,
             });
         }
-
-        const service = try keybinding_service.KeybindingService.initWithOptions(self.allocator, .{
-            .rules = &shortcut_keybinding_rules,
-            .executor = .{ .context = self, .execute = executeShortcutCommand },
-            .overrides = self.keybinding_overrides,
-        });
-        self.keybindings = service;
     }
 
-    /// Rebuilds the shortcut host after the user keymap changed. The removals
-    /// stay borrowed from the workbench's user-keybindings owner, which must
-    /// outlive the editor's next dispatch.
-    pub fn reloadShortcutKeybindings(
-        self: *Editor,
-        overrides: []const *const resolved_keybinding_item.ResolvedKeybindingItem,
-    ) void {
-        if (self.keybindings) |service| {
-            service.deinit();
-            self.keybindings = null;
-        }
-        self.keybinding_overrides = overrides;
-    }
-
-    fn executeShortcutCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
-        const self: *Editor = @ptrCast(@alignCast(context));
-        _ = try self.shortcut_commands.execute(command_id);
+    /// Executes one editor action by command id. The host keybinding executor
+    /// calls this after resolving the key, so a split/diff pane executes the
+    /// command on the editor that owns the key event.
+    pub fn executeShortcutCommand(self: *Editor, command_id: []const u8) !bool {
+        try self.ensureShortcutCommands();
+        return self.shortcut_commands.execute(command_id);
     }
 
     /// Resolves a shortcut through the keybinding registry. Ctrl/Alt character
@@ -1492,8 +1480,8 @@ pub const Editor = struct {
         }
         if (is_editing and blocked) return false;
 
-        try self.ensureShortcutKeybindings();
-        const consumed = self.keybindings.?.dispatch(event);
+        const dispatch = self.keybinding_dispatch orelse return false;
+        const consumed = try dispatch.dispatch(dispatch.context, self, event);
         if (is_navigation or is_editing) return consumed;
         return true;
     }
@@ -2324,7 +2312,6 @@ pub const Editor = struct {
         self.working_copy_content_listeners.deinit();
         self.scroll_listeners.deinit();
         self.working_copy_save_listeners.deinit();
-        if (self.keybindings) |service| service.deinit();
         self.shortcut_commands.deinit();
         self.on_did_change_dirty.deinit();
         self.on_did_layout_change.deinit();
@@ -6989,7 +6976,7 @@ test "Editor: word movement applies to every cursor" {
     try std.testing.expectEqual(@as(usize, 5), cursors[1].viewState.position.column);
 }
 
-const shortcut_specs = [_]struct {
+pub const shortcut_actions = [_]struct {
     id: []const u8,
     run: *const fn (*anyopaque) anyerror!void,
 }{
@@ -7276,7 +7263,7 @@ fn cmdStartFindReplace(context: *anyopaque) anyerror!void {
     return start(editor.find_context.?, true);
 }
 
-const shortcut_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
+pub const shortcut_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "workbench.action.files.save", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyS) } },
     .{
         .id = "editor.action.formatDocument",
@@ -7478,6 +7465,21 @@ test "Editor: Alt+F dispatches formatDocument" {
         editor.deinit();
         allocator.destroy(editor);
     }
+    // The workbench owns keybinding resolution; editor tests provide the
+    // narrow contract and assert that the resolved action runs on this editor.
+    const Dispatch = struct {
+        fn dispatch(_: *anyopaque, target: *anyopaque, key: input.KeyEvent) !bool {
+            if (key.key != .{ .char = 'F' } or !key.mods.alt) return false;
+            const target_editor: *Editor = @ptrCast(@alignCast(target));
+            return target_editor.executeShortcutCommand("editor.action.formatDocument");
+        }
+
+        fn lookup(_: *anyopaque, _: Allocator, _: []const u8) !?@import("../../../../base/common/keybindings.zig").ResolvedKeybinding {
+            return null;
+        }
+    };
+    var dispatch_context: u8 = 0;
+    editor.attachKeybindingDispatch(.{ .context = &dispatch_context, .dispatch = Dispatch.dispatch, .lookup = Dispatch.lookup });
     const event = input.KeyEvent{ .key = .{ .char = 'F' }, .mods = .{ .alt = true } };
     try std.testing.expect(try editor.dispatchShortcut(event));
     try std.testing.expectEqualStrings("No JSON language server", editor.message());

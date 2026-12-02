@@ -441,6 +441,12 @@ pub const TerminalWorkbench = struct {
     shutdown_tracker: ?*WorkingCopyBackupTracker = null,
     tab_service: ?*keybinding_service.KeybindingService,
     tab_command_result: ?TabKeyResult = null,
+    /// Workbench-created service for the editor action table. The widget no
+    /// longer creates one; it dispatches through the editor-owned contract.
+    editor_service: ?*keybinding_service.KeybindingService = null,
+    /// Editor that owns the key event currently being dispatched through the
+    /// editor keybinding service.
+    editor_keybinding_target: ?*Editor = null,
     global_service: ?*keybinding_service.KeybindingService,
     context_keys: ?*context_key_mod.ContextKeyService,
     tab_focus: @import("../vs/editor/browser/config/tabFocus.zig").TabFocus,
@@ -583,6 +589,8 @@ pub const TerminalWorkbench = struct {
         self.overlay_surface.document().setRoot(overlay_root);
         self.cols = surface.document().cols;
         self.tab_service = null;
+        self.editor_service = null;
+        self.editor_keybinding_target = null;
         self.global_service = null;
         self.context_keys = null;
         self.tab_focus = .init(allocator);
@@ -1043,6 +1051,7 @@ pub const TerminalWorkbench = struct {
                         // document is registered.
                         editor.document.label_service = host.label_api;
                         editor.attachCodeEditorService(host.code_editor_api, &host.word_highlight_session) catch {};
+                        editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
                         host.configured_languages.applyToEditor(editor);
                         if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
                         if (host.language_features) |features| editor.attachLanguageServices(features, host.marker_service, host.marker_decorations);
@@ -2073,6 +2082,7 @@ pub const TerminalWorkbench = struct {
         self.sidebar = null;
         self.deinitShellModels();
         if (self.tab_service) |service| service.deinit();
+        if (self.editor_service) |service| service.deinit();
         if (self.global_service) |service| {
             service.deinit();
         }
@@ -4568,15 +4578,16 @@ pub const TerminalWorkbench = struct {
             service.deinit();
             self.tab_service = null;
         }
+        if (self.editor_service) |service| {
+            service.deinit();
+            self.editor_service = null;
+        }
     }
 
     fn applyKeybindingConsumers(self: *TerminalWorkbench) void {
         const removals = self.userRemovalOverrides();
         for (self.part.group_views.items) |pane| {
             if (pane.watermark) |*watermark| watermark.invalidateShortcuts();
-            for (pane.tabs.items) |tab| {
-                if (!tab.isDiff()) tab.editor.reloadShortcutKeybindings(removals);
-            }
         }
         if (self.search_window.view) |view| view.reloadKeybindings(removals);
     }
@@ -4699,6 +4710,22 @@ pub const TerminalWorkbench = struct {
             .overrides = self.userRemovalOverrides(),
         });
         self.tab_service = service;
+        return service;
+    }
+
+    /// Editor action rules stay in their own workbench-created service so the
+    /// tab-level fallbacks in `handleTabKey` (diff navigation, tab switching)
+    /// keep precedence over editor chords, matching the former per-editor
+    /// dispatch order.
+    pub fn ensureEditorService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
+        if (self.editor_service) |service| return service;
+        self.user_keybindings.ensureLoaded() catch {};
+        const service = try keybinding_service.KeybindingService.initWithOptions(self.allocator, .{
+            .rules = &tui_editor_mod.shortcut_keybinding_rules,
+            .executor = .{ .context = self, .execute = executeEditorCommand },
+            .overrides = self.userRemovalOverrides(),
+        });
+        self.editor_service = service;
         return service;
     }
 
@@ -5385,7 +5412,7 @@ fn executeStatusbarCommand(context: *anyopaque, command: statusbar_types.Statusb
     _ = try self.commands.platform.execute(command.id);
 }
 
-const tab_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
+const base_tab_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "workbench.action.closeActiveEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyW) } },
     .{ .id = "workbench.action.nextEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.PageDown) } },
     .{ .id = "workbench.action.previousEditor", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.PageUp) } },
@@ -5401,6 +5428,8 @@ const tab_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "workbench.action.openEditorAtIndex8", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit8) } },
     .{ .id = "workbench.action.openEditorAtIndex9", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Digit9) } },
 };
+
+const tab_keybinding_rules = base_tab_keybinding_rules;
 
 const terminal_focus_when = context_key_mod.Expr{ .Defined = "terminalFocus" };
 const Expr = context_key_mod.Expr;
@@ -5560,6 +5589,26 @@ fn applyListSearch(self: *TerminalWorkbench) void {
 fn executeTabCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (try self.runTabCommand(command_id)) |result| self.tab_command_result = result;
+}
+
+fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const editor = self.editor_keybinding_target orelse self.code_editor_api.getFocusedCodeEditor() orelse return;
+    _ = try editor.executeShortcutCommand(command_id);
+}
+
+fn dispatchEditorKeybinding(context: *anyopaque, target: *anyopaque, event: @import("ui").KeyEvent) anyerror!bool {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.editor_keybinding_target = @ptrCast(@alignCast(target));
+    defer self.editor_keybinding_target = null;
+    const service = try self.ensureEditorService();
+    return service.dispatch(event);
+}
+
+fn lookupEditorKeybinding(context: *anyopaque, allocator: std.mem.Allocator, command_id: []const u8) anyerror!?@import("../vs/base/common/keybindings.zig").ResolvedKeybinding {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const service = try self.ensureEditorService();
+    return service.service.lookupKeybinding(allocator, command_id, false);
 }
 
 fn executeGlobalCommand(context: *anyopaque, command_id: []const u8) anyerror!void {

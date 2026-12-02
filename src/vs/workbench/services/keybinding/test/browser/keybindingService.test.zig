@@ -1,0 +1,159 @@
+// Port of the editor-action subset of
+// `src/vs/workbench/services/keybinding/test/browser/keybindingService.test.ts`.
+//
+// The terminal workbench owns keybinding service creation (including user
+// keybinding overrides) and resolves the editor action rules in the shared tab
+// service. This test exercises that contract with an editor target instead of
+// a DOM workbench.
+const std = @import("std");
+const testing = std.testing;
+
+const key_codes = @import("../../../../../base/common/keyCodes.zig");
+const key_bindings = @import("../../../../../base/common/keybindings.zig");
+const item_module = @import("../../../../../platform/keybinding/common/resolvedKeybindingItem.zig");
+const us_module = @import("../../../../../platform/keybinding/common/usLayoutResolvedKeybinding.zig");
+const keybinding_mod = @import("../../browser/keybindingService.zig");
+const editor_mod = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
+const Editor = editor_mod.Editor;
+
+const KeybindingService = keybinding_mod.KeybindingService;
+const ResolvedKeybindingItem = item_module.ResolvedKeybindingItem;
+const USLayoutResolvedKeybinding = us_module.USLayoutResolvedKeybinding;
+
+/// Owns one override item and the resolved keybinding it borrows.
+const Override = struct {
+    allocator: std.mem.Allocator,
+    resolved: *USLayoutResolvedKeybinding,
+    item: *ResolvedKeybindingItem,
+
+    fn create(allocator: std.mem.Allocator, encoded: u32, command: []const u8) !Override {
+        const decoded = (try key_bindings.decodeKeybinding(allocator, .{ .single = encoded }, keybinding_mod.bindingOS())).?;
+        defer key_bindings.freeChords(allocator, decoded);
+        const resolved_value = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, decoded, keybinding_mod.bindingOS())).?;
+        const resolved = try allocator.create(USLayoutResolvedKeybinding);
+        errdefer allocator.destroy(resolved);
+        resolved.* = resolved_value;
+        errdefer resolved.deinit();
+        const item = try allocator.create(ResolvedKeybindingItem);
+        errdefer allocator.destroy(item);
+        item.* = try ResolvedKeybindingItem.init(allocator, resolved.interface(), command, null, null, false, null, false, false);
+        return .{ .allocator = allocator, .resolved = resolved, .item = item };
+    }
+
+    fn deinit(self: *Override) void {
+        self.item.deinit(self.allocator);
+        self.allocator.destroy(self.item);
+        self.resolved.deinit();
+        self.allocator.destroy(self.resolved);
+    }
+};
+
+fn executeOnEditor(context: *anyopaque, command_id: []const u8) anyerror!void {
+    const editor: *Editor = @ptrCast(@alignCast(context));
+    _ = try editor.executeShortcutCommand(command_id);
+}
+
+const Host = struct {
+    service: *KeybindingService,
+
+    fn dispatchKey(context: *anyopaque, _: *anyopaque, event: @import("ui").KeyEvent) !bool {
+        const self: *Host = @ptrCast(@alignCast(context));
+        return self.service.dispatch(event);
+    }
+
+    fn lookupKey(context: *anyopaque, allocator: std.mem.Allocator, command_id: []const u8) !?@import("../../../../../base/common/keybindings.zig").ResolvedKeybinding {
+        const self: *Host = @ptrCast(@alignCast(context));
+        return self.service.service.lookupKeybinding(allocator, command_id, false);
+    }
+};
+
+test "keybindingService: user overrides remove and add editor action bindings" {
+    const allocator = testing.allocator;
+    const editor = try Editor.createFromText(allocator, testing.io, "abc", "test.txt", 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+
+    // `-undo` removes the default Ctrl+Z binding; Ctrl+U is a user addition.
+    var removal = try Override.create(allocator, key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyZ), "-undo");
+    defer removal.deinit();
+    var addition = try Override.create(allocator, key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyU), "undo");
+    defer addition.deinit();
+    const overrides = [_]*const ResolvedKeybindingItem{ removal.item, addition.item };
+
+    const service = try KeybindingService.initWithOptions(allocator, .{
+        .rules = &editor_mod.shortcut_keybinding_rules,
+        .executor = .{ .context = editor, .execute = executeOnEditor },
+        .overrides = &overrides,
+    });
+    defer service.deinit();
+    var host: Host = .{ .service = service };
+    editor.attachKeybindingDispatch(.{ .context = &host, .dispatch = Host.dispatchKey, .lookup = Host.lookupKey });
+    defer editor.attachKeybindingDispatch(null);
+
+    try editor.insertText("X");
+    {
+        const value = try editor.model.getValue(.TextDefined, false);
+        defer value.deinit();
+        try testing.expectEqualStrings("Xabc", value.items);
+    }
+
+    // The removed default no longer resolves or executes undo.
+    const ctrl_z = @import("ui").input.KeyEvent{ .key = .{ .char = 'z' }, .mods = .{ .ctrl = true } };
+    try testing.expect(!service.dispatch(ctrl_z));
+    {
+        const value = try editor.model.getValue(.TextDefined, false);
+        defer value.deinit();
+        try testing.expectEqualStrings("Xabc", value.items);
+    }
+
+    // The user-added Ctrl+U runs the same editor command.
+    const ctrl_u = @import("ui").input.KeyEvent{ .key = .{ .char = 'u' }, .mods = .{ .ctrl = true } };
+    try testing.expect(service.dispatch(ctrl_u));
+    {
+        const value = try editor.model.getValue(.TextDefined, false);
+        defer value.deinit();
+        try testing.expectEqualStrings("abc", value.items);
+    }
+
+    // Editing keys still resolve through the same shared service.
+    const backspace = @import("ui").input.KeyEvent{ .key = .backspace };
+    try editor.setCursorPosition(.{ .lineNumber = 1, .column = 4 });
+    try testing.expect(service.dispatch(backspace));
+    {
+        const value = try editor.model.getValue(.TextDefined, false);
+        defer value.deinit();
+        try testing.expectEqualStrings("ab", value.items);
+    }
+}
+
+test "keybindingService: editor action rules execute on the targeted editor" {
+    const allocator = testing.allocator;
+    var catalog = try @import("../../../language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, testing.io);
+    defer catalog.deinit();
+    const editor = try Editor.createWithLanguageCatalog(allocator, testing.io, "test.zig", 40, 8, catalog.interface());
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const service = try KeybindingService.init(allocator, &editor_mod.shortcut_keybinding_rules, .{ .context = editor, .execute = executeOnEditor });
+    defer service.deinit();
+    var host: Host = .{ .service = service };
+    editor.attachKeybindingDispatch(.{ .context = &host, .dispatch = Host.dispatchKey, .lookup = Host.lookupKey });
+    defer editor.attachKeybindingDispatch(null);
+
+    // Ctrl+A selects all, Ctrl+/ toggles the line comment through the editor
+    // action table.
+    const ctrl_a = @import("ui").input.KeyEvent{ .key = .{ .char = 'a' }, .mods = .{ .ctrl = true } };
+    try testing.expect(service.dispatch(ctrl_a));
+    const selections = try editor.getSelections();
+    defer allocator.free(selections);
+    try testing.expectEqual(@as(usize, 1), selections[0].endColumn);
+    try editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
+    const ctrl_slash = @import("ui").input.KeyEvent{ .key = .{ .char = '/' }, .mods = .{ .ctrl = true } };
+    try testing.expect(service.dispatch(ctrl_slash));
+    const line = try editor.model.getLineContent(1);
+    defer line.deinit();
+    try testing.expectEqualStrings("// ", line.items);
+}
