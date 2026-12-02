@@ -15942,6 +15942,11 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
     if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
     if (!try runGitTest(allocator, root, &.{ "branch", "feature" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, root, &.{ "checkout", "feature" })) return error.SkipZigTest;
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "feature\n" });
+    if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "feature" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, root, &.{ "checkout", "main" })) return error.SkipZigTest;
     if (!try runGitTest(allocator, root, &.{ "remote", "add", "origin", "file:///tmp/minecode-origin.git" })) return error.SkipZigTest;
 
     const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
@@ -15981,6 +15986,36 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     try std.testing.expectEqualStrings("feature", provider.repository.stateRef().head.?.ref.name.?);
     const refreshed = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
     try std.testing.expect(std.mem.indexOf(u8, refreshed.item.text(), "feature") != null);
+
+    // A dirty worktree asks for the upstream recovery choice; "Stash &
+    // Checkout" stores the changes, switches branches and keeps them in the
+    // stash.
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "changed\n" });
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
+    var main_index: ?usize = null;
+    for (picker.items.items, 0..) |item, index| {
+        if (item == .item and std.mem.eql(u8, item.item.id, "ref:local:main")) {
+            main_index = index;
+            break;
+        }
+    }
+    picker.setActiveIndex(main_index orelse return error.TestExpectedCheckoutItem);
+    picker.accept();
+    try std.testing.expect(workbench.isDialogOpen());
+    const recovery_dialog = workbench.dialog_handler.current orelse return error.TestExpectedDialog;
+    try std.testing.expectEqualStrings("Your local changes would be overwritten by checkout.", recovery_dialog.message);
+    try std.testing.expectEqualStrings("Stash & Checkout", recovery_dialog.buttons[0]);
+    try std.testing.expectEqualStrings("Migrate Changes", recovery_dialog.buttons[1]);
+    try std.testing.expectEqualStrings("Force Checkout", recovery_dialog.buttons[2]);
+    var stash_enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &stash_enter));
+    try std.testing.expect(!workbench.isDialogOpen());
+    try std.testing.expectEqualStrings("main", provider.repository.stateRef().head.?.ref.name.?);
+    const stash_list = try captureGitTest(allocator, root, &.{ "stash", "list" });
+    defer if (stash_list) |value| allocator.free(value);
+    try std.testing.expect(stash_list != null);
+    try std.testing.expect(std.mem.trim(u8, stash_list.?, " \t\r\n").len > 0);
 
     // Typing a name and picking "Create new branch..." creates and checks out
     // the branch named by the typed filter text.

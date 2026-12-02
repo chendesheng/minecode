@@ -686,7 +686,16 @@ pub const Git = struct {
         const result = try self.run(argv.items, root, status_output_limit);
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
-        if (!result.term.success()) return error.GitFailed;
+        if (!result.term.success()) {
+            // Upstream `Git.checkout` maps "Please commit your changes or
+            // stash them" to GitErrorCodes.DirtyWorkTree.
+            if (std.mem.indexOf(u8, result.stderr, "Please commit your changes or stash them") != null or
+                std.mem.indexOf(u8, result.stderr, "Please, commit your changes or stash them") != null)
+            {
+                return error.DirtyWorkTree;
+            }
+            return error.GitFailed;
+        }
     }
 
     /// Upstream `Git.branch` (renamed to avoid shadowing locals): `git branch
@@ -729,6 +738,55 @@ pub const Git = struct {
             return try allocator.dupe(u8, branch);
         }
         return null;
+    }
+
+    /// Upstream `Git.fetch` with an explicit remote and refspec. A rejected
+    /// non-fast-forward update is reported separately so branch fast-forwarding
+    /// during checkout can ignore it.
+    pub fn fetchRef(self: *Git, root: []const u8, remote: []const u8, refspec: []const u8) !void {
+        if (remote.len == 0 or std.mem.startsWith(u8, remote, "-")) return error.InvalidRef;
+        if (refspec.len == 0 or std.mem.startsWith(u8, refspec, "-")) return error.InvalidRef;
+        const result = try self.run(&.{ self.exe, "fetch", remote, refspec }, root, status_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) {
+            if (std.mem.indexOf(u8, result.stderr, "! [rejected]") != null and std.mem.indexOf(u8, result.stderr, "non-fast-forward") != null) {
+                return error.BranchFastForwardRejected;
+            }
+            return error.GitFailed;
+        }
+    }
+
+    /// Upstream `Git.createStash`: `git stash push [-u] [-S] [-m <message>]`.
+    pub fn createStash(self: *Git, root: []const u8, message: ?[]const u8, include_untracked: bool, staged: bool) !void {
+        var argv = std.array_list.Managed([]const u8).init(self.allocator);
+        defer argv.deinit();
+        try argv.appendSlice(&.{ self.exe, "stash", "push" });
+        if (include_untracked) try argv.append("-u");
+        if (staged) try argv.append("-S");
+        if (message) |value| try argv.appendSlice(&.{ "-m", value });
+        const result = try self.run(argv.items, root, status_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) return error.GitFailed;
+    }
+
+    /// Upstream `Git.popStash`: `git stash pop [stash@{n}]`.
+    pub fn popStash(self: *Git, root: []const u8, index: ?usize) !void {
+        var argv = std.array_list.Managed([]const u8).init(self.allocator);
+        defer argv.deinit();
+        try argv.appendSlice(&.{ self.exe, "stash", "pop" });
+        var index_buffer: [32]u8 = undefined;
+        if (index) |value| try argv.append(try std.fmt.bufPrint(&index_buffer, "stash@{{{d}}}", .{value}));
+        const result = try self.run(argv.items, root, status_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) {
+            if (std.mem.indexOf(u8, result.stderr, "No stash found") != null) return error.NoStashFound;
+            if (std.mem.indexOf(u8, result.stderr, "Your local changes to the following files would be overwritten") != null) return error.LocalChangesOverwritten;
+            if (std.mem.indexOf(u8, result.stdout, "CONFLICT") != null or std.mem.indexOf(u8, result.stderr, "CONFLICT") != null) return error.StashConflict;
+            return error.GitFailed;
+        }
     }
 
     pub const PullOptions = struct {

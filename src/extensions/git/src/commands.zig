@@ -1,8 +1,7 @@
 // Port of the native commit, resource, checkout, sync and publish command subset
 // of vscode/extensions/git/src/commands.ts. The terminal accepts the smart-commit
 // prompt automatically when the index is empty; signing/branch-protection,
-// checkout dirty-worktree recovery, empty-commit dialogs and async operation
-// progress are not ported. Commands own their captured paths and report results
+// empty-commit dialogs and async operation progress are not ported. Commands own their captured paths and report results
 // to the status and repository-refresh boundary; there is no Workbench
 // dependency.
 const std = @import("std");
@@ -214,9 +213,83 @@ pub const Commands = struct {
     }
 
     /// Upstream `Repository.checkout`: switch HEAD and refresh status/history.
+    /// `git.pullBeforeCheckout` fast-forwards the target branch first, and a
+    /// dirty worktree propagates `error.DirtyWorkTree` so the UI offers the
+    /// upstream recovery choices.
     pub fn checkout(self: Commands, treeish: []const u8, options: git_mod.Git.CheckoutOptions) !void {
         const git = self.repository.git orelse return error.NoGit;
+        if (!options.detached and self.configBool("git.pullBeforeCheckout", false)) {
+            self.fastForwardBranch(treeish) catch {};
+        }
         try git.checkout(self.repository.root, treeish, options);
+        self.host.did_run_operation(self.host.context);
+    }
+
+    /// Upstream `Repository.fastForwardBranch`.
+    fn fastForwardBranch(self: Commands, name: []const u8) !void {
+        const git = self.repository.git orelse return error.NoGit;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const allocator = arena.allocator();
+        const branch = (try git.getBranch(allocator, self.repository.root, name)) orelse return;
+        const upstream = branch.upstream orelse return;
+        const branch_name = branch.ref.name orelse return;
+        const refspec = try std.fmt.allocPrint(allocator, "{s}:{s}", .{ upstream.name, branch_name });
+        git.fetchRef(self.repository.root, upstream.remote, refspec) catch |err| switch (err) {
+            error.BranchFastForwardRejected => return,
+            else => return err,
+        };
+    }
+
+    fn configBool(self: Commands, key: []const u8, default: bool) bool {
+        const configuration = self.configuration orelse return default;
+        return configuration.getBool(key, default);
+    }
+
+    /// Upstream `_stash` without the unsaved-document prompt (the terminal Git
+    /// command owns no text documents).
+    pub fn stash(self: Commands, include_untracked: bool) !void {
+        const git = self.repository.git orelse return error.NoGit;
+        try git.createStash(self.repository.root, null, include_untracked, false);
+        self.host.did_run_operation(self.host.context);
+    }
+
+    /// Upstream `stashPopLatest`.
+    pub fn stashPopLatest(self: Commands) !void {
+        const git = self.repository.git orelse return error.NoGit;
+        try git.popStash(self.repository.root, null);
+        self.host.did_run_operation(self.host.context);
+    }
+
+    /// Upstream `cleanAll` for the dirty-worktree checkout recovery: restores
+    /// tracked working-tree changes and deletes untracked files.
+    pub fn discardAllWorkingChanges(self: Commands) !void {
+        const host = self.host.resources orelse return error.ResourceActionsUnavailable;
+        const git = self.repository.git orelse return error.NoGit;
+        var state = try git.status(self.repository.root);
+        defer state.deinit(git.allocator);
+        var restore_paths = std.array_list.Managed([]const u8).init(self.allocator);
+        defer restore_paths.deinit();
+        for (state.working_tree_changes) |change| {
+            if (change.path.len == 0) continue;
+            try restore_paths.append(change.path);
+            if (change.original_path) |original| try restore_paths.append(original);
+        }
+        if (restore_paths.items.len > 0) try git.runResourceAction(self.repository.root, .restore, restore_paths.items);
+        for (state.untracked_changes) |change| {
+            if (change.path.len == 0) continue;
+            const absolute = try std.fs.path.join(self.allocator, &.{ self.repository.root, change.path });
+            defer self.allocator.free(absolute);
+            const stat = std.Io.Dir.cwd().statFile(host.io, absolute, .{}) catch |err| switch (err) {
+                error.FileNotFound => continue,
+                else => return err,
+            };
+            if (stat.kind == .directory) {
+                try std.Io.Dir.cwd().deleteTree(host.io, absolute);
+            } else {
+                try std.Io.Dir.cwd().deleteFile(host.io, absolute);
+            }
+        }
         self.host.did_run_operation(self.host.context);
     }
 
@@ -854,17 +927,111 @@ pub const CommandContribution = struct {
             self.status("Checkout failed: repository changed", .{});
             return;
         };
-        const repository_commands = self.commandsFor(repository);
         if (std.mem.startsWith(u8, id, "ref:detached:")) {
-            repository_commands.checkoutDetached(id["ref:detached:".len..]) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+            self.checkoutWithRecovery(repository, .detached, id["ref:detached:".len..]);
         } else if (std.mem.startsWith(u8, id, "ref:local:")) {
-            repository_commands.checkout(id["ref:local:".len..], .{}) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+            self.checkoutWithRecovery(repository, .local, id["ref:local:".len..]);
         } else if (std.mem.startsWith(u8, id, "ref:remote:")) {
-            repository_commands.checkoutRemote(id["ref:remote:".len..]) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+            self.checkoutWithRecovery(repository, .remote, id["ref:remote:".len..]);
         } else if (std.mem.startsWith(u8, id, "ref:tag:")) {
-            repository_commands.checkout(id["ref:tag:".len..], .{}) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+            self.checkoutWithRecovery(repository, .local, id["ref:tag:".len..]);
         }
     }
+
+    /// Which upstream checkout item to rerun after the dirty-worktree
+    /// recovery choice.
+    const CheckoutVariant = enum { local, remote, detached };
+
+    fn runCheckoutVariant(self: *CommandContribution, repository: *repository_mod.Repository, variant: CheckoutVariant, treeish: []const u8) !void {
+        const repository_commands = self.commandsFor(repository);
+        switch (variant) {
+            .local => try repository_commands.checkout(treeish, .{}),
+            .remote => try repository_commands.checkoutRemote(treeish),
+            .detached => try repository_commands.checkoutDetached(treeish),
+        }
+    }
+
+    /// Upstream catch of `GitErrorCodes.DirtyWorkTree` around `item.run` in
+    /// the checkout command: prompt for stash, migrate or force.
+    fn checkoutWithRecovery(self: *CommandContribution, repository: *repository_mod.Repository, variant: CheckoutVariant, treeish: []const u8) void {
+        self.runCheckoutVariant(repository, variant, treeish) catch |err| switch (err) {
+            error.DirtyWorkTree => self.promptDirtyWorktree(repository, variant, treeish),
+            else => self.status("Checkout failed: {s}", .{@errorName(err)}),
+        };
+    }
+
+    fn promptDirtyWorktree(self: *CommandContribution, repository: *repository_mod.Repository, variant: CheckoutVariant, treeish: []const u8) void {
+        if (self.dialogs.hasDialog()) return;
+        const state = self.allocator.create(DirtyWorktreeRecovery) catch return;
+        const root = self.allocator.dupe(u8, repository.root) catch {
+            self.allocator.destroy(state);
+            return;
+        };
+        const treeish_copy = self.allocator.dupe(u8, treeish) catch {
+            self.allocator.free(root);
+            self.allocator.destroy(state);
+            return;
+        };
+        state.* = .{ .contribution = self, .root = root, .treeish = treeish_copy, .variant = variant };
+        _ = self.dialogs.prompt(.{
+            .message = "Your local changes would be overwritten by checkout.",
+            .buttons = &.{ "Stash & Checkout", "Migrate Changes", "Force Checkout" },
+            .severity = .Warning,
+        }, .{
+            .context = state,
+            .complete = DirtyWorktreeRecovery.complete,
+            .dispose = DirtyWorktreeRecovery.dispose,
+        }) catch |err| {
+            DirtyWorktreeRecovery.dispose(state);
+            self.status("Checkout failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    const DirtyWorktreeRecovery = struct {
+        contribution: *CommandContribution,
+        root: []u8,
+        treeish: []u8,
+        variant: CheckoutVariant,
+
+        fn complete(context: *anyopaque, selected: ?usize) void {
+            const self: *DirtyWorktreeRecovery = @ptrCast(@alignCast(context));
+            const choice = selected orelse return;
+            const repository = self.contribution.model.repositoryForRoot(self.root) orelse return;
+            const repository_commands = self.contribution.commandsFor(repository);
+            switch (choice) {
+                2 => {
+                    repository_commands.discardAllWorkingChanges() catch |err| {
+                        self.contribution.status("Checkout failed: {s}", .{@errorName(err)});
+                        return;
+                    };
+                    self.contribution.runCheckoutVariant(repository, self.variant, self.treeish) catch |err| {
+                        self.contribution.status("Checkout failed: {s}", .{@errorName(err)});
+                    };
+                },
+                0, 1 => {
+                    repository_commands.stash(true) catch |err| {
+                        self.contribution.status("Stash failed: {s}", .{@errorName(err)});
+                        return;
+                    };
+                    self.contribution.runCheckoutVariant(repository, self.variant, self.treeish) catch |err| {
+                        self.contribution.status("Checkout failed: {s}", .{@errorName(err)});
+                        return;
+                    };
+                    if (choice == 1) {
+                        repository_commands.stashPopLatest() catch |err| self.contribution.status("Stash pop failed: {s}", .{@errorName(err)});
+                    }
+                },
+                else => {},
+            }
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *DirtyWorktreeRecovery = @ptrCast(@alignCast(context));
+            self.contribution.allocator.free(self.root);
+            self.contribution.allocator.free(self.treeish);
+            self.contribution.allocator.destroy(self);
+        }
+    };
 
     fn openBranchFromPicker(self: *CommandContribution, root: []const u8) !void {
         const repository = self.model.repositoryForRoot(root) orelse return error.RepositoryChanged;
