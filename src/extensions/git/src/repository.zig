@@ -9,6 +9,9 @@
 //
 // Groups: `Merge Changes`, `Staged Changes`, `Changes` (working-tree changes
 // with untracked files mixed in, matching `git.untrackedChanges=mixed`).
+// The repository also projects `statusbar.ts` commands into the provider's
+// `status_bar_commands`; two string generations keep published titles valid
+// until the SCM activity controller has consumed the latest command list.
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
@@ -19,6 +22,7 @@ const git_quick_diff = @import("quickDiffProvider.zig");
 const git_common = @import("../../../vs/workbench/contrib/git/common/gitService.zig");
 const git_browser = @import("../../../vs/workbench/contrib/git/browser/gitService.zig");
 const git_mod = @import("./git.zig");
+const statusbar_mod = @import("statusbar.zig");
 const history_provider_mod = @import("./historyProvider.zig");
 const configuration = @import("../../../vs/platform/configuration/common/configuration.zig");
 const ConfigurationService = @import("../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
@@ -199,7 +203,11 @@ pub const Repository = struct {
     label: []u8,
     name: []u8,
     branch: ?[]u8 = null,
-    status_bar: @import("statusbar.zig").StatusBarCommands = .{},
+    status_bar: statusbar_mod.StatusBarCommands = .{},
+    /// Two generations of status-bar strings keep already-published titles and
+    /// tooltips valid until the UI has consumed the newest command list.
+    status_bar_arenas: [2]std.heap.ArenaAllocator,
+    status_bar_generation: usize = 0,
     host: Host,
     groups: [3]GitScmGroup,
     group_pointers: [3]*scm.ISCMResourceGroup,
@@ -263,6 +271,7 @@ pub const Repository = struct {
             .label = label,
             .name = name_copy,
             .branch = null,
+            .status_bar_arenas = .{ std.heap.ArenaAllocator.init(allocator), std.heap.ArenaAllocator.init(allocator) },
             .host = host,
             .groups = undefined,
             .group_pointers = undefined,
@@ -282,6 +291,7 @@ pub const Repository = struct {
             self.on_did_run_git_status.deinit();
             self.on_did_change_original_resource.deinit();
             self.on_groups.deinit();
+            for (&self.status_bar_arenas) |*arena| arena.deinit();
         }
 
         const group_ids = [_][]const u8{ "merge", "index", "working" };
@@ -534,6 +544,7 @@ pub const Repository = struct {
         self.on_did_run_git_status.deinit();
         self.on_did_change_original_resource.deinit();
         self.on_groups.deinit();
+        for (&self.status_bar_arenas) |*arena| arena.deinit();
         if (self.branch) |branch| allocator.free(branch);
         allocator.free(self.root);
         allocator.free(self.id);
@@ -565,7 +576,8 @@ pub const Repository = struct {
 
     fn onDidChangeConfiguration(change: configuration.Change, self: *Repository) !void {
         if (configuration.affectsConfiguration(change, "git.showCommitInput") or
-            configuration.affectsConfiguration(change, "git.commitShortHashLength"))
+            configuration.affectsConfiguration(change, "git.commitShortHashLength") or
+            configuration.affectsConfiguration(change, "git.enableStatusBarSync"))
             self.applyConfiguration();
     }
 
@@ -579,6 +591,8 @@ pub const Repository = struct {
             }
         }
         self.setCommitShortHashLength(short_hash_length);
+        self.status_bar.setEnabled(if (config) |service| service.getBool("git.enableStatusBarSync", true) else true);
+        self.updateStatusBarCommands();
         self.on_change.fire({}) catch {};
     }
 
@@ -731,7 +745,7 @@ pub const Repository = struct {
             }
         }
         self.base.count = self.count();
-        self.base.status_bar_commands = self.status_bar.update(state, self.count());
+        self.updateStatusBarCommands();
         if (self.branch) |branch| self.allocator.free(branch);
         self.branch = null;
         if (state.head) |head| {
@@ -749,6 +763,28 @@ pub const Repository = struct {
             std.fmt.bufPrint(&self.input_placeholder_buffer, "Message (Enter to commit on \"{s}\")", .{branch}) catch "Message (Enter to commit)"
         else
             "Message (Enter to commit)";
+    }
+
+    /// Rebuilds the provider's status-bar commands. Strings are published from
+    /// the next arena generation; a failed update keeps the previous list so
+    /// already-rendered entries do not point at freed memory.
+    fn updateStatusBarCommands(self: *Repository) void {
+        const state = self.repository.stateRef();
+        const next = (self.status_bar_generation + 1) % 2;
+        const arena = &self.status_bar_arenas[next];
+        _ = arena.reset(.retain_capacity);
+        const commands = self.status_bar.commands(.{
+            .head = state.head,
+            .remotes = state.remotes,
+            .index_changes = state.index_changes.len,
+            .working_tree_changes = state.working_tree_changes.len,
+            .untracked_changes = state.untracked_changes.len,
+            .merge_in_progress = state.merge_in_progress,
+            .rebase_in_progress = state.rebase_in_progress,
+            .is_hidden = self.base.is_hidden,
+        }, arena.allocator()) catch return;
+        self.base.status_bar_commands = commands;
+        self.status_bar_generation = next;
     }
 
     fn appendResource(self: *Repository, group_index: usize, kind: ResourceKind, change: GitChange) !void {

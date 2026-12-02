@@ -509,7 +509,7 @@ fn copyValue(a: Allocator, value: Value) Allocator.Error!Value {
     };
 }
 fn command(value: Value) ?scm.Command {
-    return .{ .id = str(field(value, "id")) orelse return null, .title = str(field(value, "title")) orelse "", .arguments = if (field(value, "arguments") != .null) field(value, "arguments") else null };
+    return .{ .id = str(field(value, "id")) orelse return null, .title = str(field(value, "title")) orelse "", .tooltip = str(field(value, "tooltip")), .arguments = if (field(value, "arguments") != .null) field(value, "arguments") else null };
 }
 fn arg(args: []const rpc.Arg, index: usize) Value {
     return if (index < args.len) args[index].jsonValue() orelse .null else .null;

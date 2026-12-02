@@ -1938,6 +1938,7 @@ pub const MainThreadLanguageFeatures = struct {
         return .{
             .id = try dupJsonString(a, value.object.get("id")),
             .title = try dupJsonString(a, value.object.get("title")),
+            .tooltip = try optionalJsonString(a, value.object.get("tooltip")),
             .arguments = if (value.object.get("arguments")) |arguments| try rpc.cloneJsonValue(a, arguments) else null,
         };
     }

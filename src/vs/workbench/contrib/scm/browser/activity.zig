@@ -1,14 +1,26 @@
 // Port of the count-badge and status-bar portions of SCMActiveRepositoryController from
-// src/vs/workbench/contrib/scm/browser/activity.ts. The active-repository and
-// resource events replace upstream observables. Title variables and explicit
-// repository visibility selection still need their service contracts.
+// src/vs/workbench/contrib/scm/browser/activity.ts. The active-repository,
+// resource and provider-metadata events replace upstream observables. Title
+// variables and explicit repository visibility selection still need their
+// service contracts.
+//
+// Status-bar entries are reconciled in place (`status.scm.0`, `status.scm.1`,
+// ...) instead of being re-added on every observable run, so focus and the
+// compact location chain survive text updates. The multi-repository provider
+// chooser (`status.scm.provider` / `scm.setActiveProvider`) is not ported.
 const std = @import("std");
 const scm = @import("../common/scm.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const statusbar = @import("../../../browser/parts/statusbar/statusbarPart.zig");
+const statusbar_api = @import("../../../services/statusbar/browser/statusbar.zig");
 const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
 const event = @import("../../../../base/common/event.zig");
+
+const StatusEntry = struct {
+    accessor: statusbar.EntryAccessor,
+    id: []u8,
+};
 
 pub const SCMActiveRepositoryController = struct {
     allocator: std.mem.Allocator,
@@ -16,7 +28,13 @@ pub const SCMActiveRepositoryController = struct {
     scm_view_service: scm.ISCMViewService,
     activity_service: *ActivityService,
     statusbar_service: *statusbar.StatusbarService,
-    status_entry: ?statusbar.EntryAccessor = null,
+    status_entries: std.array_list.Managed(StatusEntry),
+    /// Two string generations keep already-published entry text/tooltips valid
+    /// until the next successful update.
+    status_arenas: [2]std.heap.ArenaAllocator,
+    status_generation: usize = 0,
+    provider_listener: ?event.SignalSubscription = null,
+    active_provider: ?*scm.ISCMProvider = null,
     subscriptions: [4]?event.SignalSubscription = @splat(null),
     configuration_service: ?*ConfigurationService = null,
     configuration_listener: ?usize = null,
@@ -25,12 +43,21 @@ pub const SCMActiveRepositoryController = struct {
 
     pub fn create(allocator: std.mem.Allocator, service: scm.ISCMService, views: scm.ISCMViewService, resource_events: *event.Emitter(void), activity_service: *ActivityService, statusbar_service: *statusbar.StatusbarService, config: ?*ConfigurationService) !*SCMActiveRepositoryController {
         const self = try allocator.create(SCMActiveRepositoryController);
-        self.* = .{ .allocator = allocator, .scm_service = service, .scm_view_service = views, .activity_service = activity_service, .statusbar_service = statusbar_service };
+        self.* = .{
+            .allocator = allocator,
+            .scm_service = service,
+            .scm_view_service = views,
+            .activity_service = activity_service,
+            .statusbar_service = statusbar_service,
+            .status_entries = std.array_list.Managed(StatusEntry).init(allocator),
+            .status_arenas = .{ std.heap.ArenaAllocator.init(allocator), std.heap.ArenaAllocator.init(allocator) },
+        };
         errdefer self.destroy();
         self.subscriptions[0] = try resource_events.listenDisposable(self, onDidChangeResources);
         self.subscriptions[1] = try views.on_did_change_active_repository.listenDisposable(self, onActiveRepositoryChanged);
         self.subscriptions[2] = try service.on_did_add_repository.listenDisposable(self, onRepositoriesChanged);
         self.subscriptions[3] = try service.on_did_remove_repository.listenDisposable(self, onRepositoriesChanged);
+        try self.followActiveProvider();
         try self.setConfiguration(config);
         try self.updateStatusBar();
         return self;
@@ -55,15 +82,35 @@ pub const SCMActiveRepositoryController = struct {
     }
 
     fn onActiveRepositoryChanged(_: ?scm.ActiveRepository, self: *SCMActiveRepositoryController) !void {
-        try onDidChangeResources({}, self);
+        try self.followActiveProvider();
+        try self.updateStatusBar();
     }
 
     fn onRepositoriesChanged(_: *scm.ISCMRepository, self: *SCMActiveRepositoryController) !void {
+        try self.followActiveProvider();
         try self.updateActivityCountBadge();
+        try self.updateStatusBar();
+    }
+
+    fn onProviderChanged(_: void, self: *SCMActiveRepositoryController) !void {
+        try self.updateStatusBar();
     }
 
     fn onDidChangeConfiguration(change: configuration.Change, self: *SCMActiveRepositoryController) !void {
         if (configuration.affectsConfiguration(change, "scm.countBadge")) try self.updateActivityCountBadge();
+    }
+
+    /// Follow the active provider's metadata event (the port's replacement for
+    /// the upstream `statusBarCommands` observable).
+    fn followActiveProvider(self: *SCMActiveRepositoryController) !void {
+        const next: ?*scm.ISCMProvider = if (self.scm_view_service.activeRepository()) |active| active.repository.provider else null;
+        if (next == self.active_provider) return;
+        if (self.provider_listener) |listener| listener.dispose();
+        self.provider_listener = null;
+        self.active_provider = next;
+        if (next) |provider| {
+            if (provider.on_did_change) |emitter| self.provider_listener = try emitter.listenDisposable(self, onProviderChanged);
+        }
     }
 
     fn updateActivityCountBadge(self: *SCMActiveRepositoryController) !void {
@@ -92,37 +139,125 @@ pub const SCMActiveRepositoryController = struct {
         self.count = count;
     }
 
-    /// The native provider currently supplies one combined checkout/sync
-    /// command. Its text is borrowed from the repository's stable buffer.
+    /// Port of SCMActiveRepositoryController._updateStatusBar. Commands are
+    /// published by the provider (`ISCMProvider.status_bar_commands`) and the
+    /// active provider's metadata event drives this reconciliation.
     fn updateStatusBar(self: *SCMActiveRepositoryController) !void {
-        const commands = if (self.scm_view_service.activeRepository()) |active| active.repository.provider.status_bar_commands else &.{};
+        const active = self.scm_view_service.activeRepository() orelse {
+            self.clearStatusEntries();
+            return;
+        };
+        const provider = active.repository.provider;
+        const commands = provider.status_bar_commands;
         if (commands.len == 0) {
-            if (self.status_entry) |entry| entry.dispose();
-            self.status_entry = null;
+            self.clearStatusEntries();
             return;
         }
-        const command = commands[0];
-        const entry: @import("../../../services/statusbar/browser/statusbar.zig").StatusbarEntry = .{
-            .name = "Source Control",
-            .text = command.title,
-            .tooltip = command.id,
-            .command = if (command.id.len == 0) null else .{ .id = command.id },
-        };
-        if (self.status_entry) |accessor| {
-            accessor.update(entry);
-        } else {
-            self.status_entry = try self.statusbar_service.addEntry(entry, "workbench.scm.branch", .left, .{ .number = 100 });
+
+        const next = (self.status_generation + 1) % 2;
+        const arena = &self.status_arenas[next];
+        _ = arena.reset(.retain_capacity);
+        const allocator = arena.allocator();
+        const label = try repositoryLabel(provider, allocator);
+        errdefer self.clearStatusEntries();
+
+        var index: usize = 0;
+        while (index < commands.len) : (index += 1) {
+            const command = commands[index];
+            const tooltip = if (command.tooltip) |value|
+                try std.fmt.allocPrint(allocator, "{s} - {s}", .{ label, value })
+            else
+                try allocator.dupe(u8, label);
+            const name = if (try statusBarCommandGenericName(command, allocator)) |generic|
+                try std.fmt.allocPrint(allocator, "Source Control {s}", .{generic})
+            else
+                try allocator.dupe(u8, "Source Control");
+            const entry = statusbar_api.StatusbarEntry{
+                .name = name,
+                .text = command.title,
+                .aria_label = tooltip,
+                .tooltip = tooltip,
+                .command = if (command.id.len == 0) null else statusbar_api.StatusbarCommand{ .id = command.id },
+            };
+            if (index < self.status_entries.items.len) {
+                self.status_entries.items[index].accessor.update(entry);
+            } else {
+                const id = try std.fmt.allocPrint(self.allocator, "status.scm.{d}", .{index});
+                errdefer self.allocator.free(id);
+                const priority: statusbar.PriorityInput = if (index == 0)
+                    .{ .number = 10000 }
+                else
+                    .{ .location = .{
+                        .location = .{ .id = self.status_entries.items[index - 1].id, .priority = 10000 },
+                        .alignment = .right,
+                        .compact = true,
+                    } };
+                const accessor = try self.statusbar_service.addEntry(entry, id, .left, priority);
+                errdefer accessor.dispose();
+                try self.status_entries.append(.{ .accessor = accessor, .id = id });
+            }
         }
+        while (self.status_entries.items.len > commands.len) {
+            const removed = self.status_entries.pop().?;
+            removed.accessor.dispose();
+            self.allocator.free(removed.id);
+        }
+        self.status_generation = next;
+    }
+
+    fn clearStatusEntries(self: *SCMActiveRepositoryController) void {
+        for (self.status_entries.items) |entry| {
+            entry.accessor.dispose();
+            self.allocator.free(entry.id);
+        }
+        self.status_entries.clearRetainingCapacity();
+        for (&self.status_arenas) |*arena| _ = arena.reset(.retain_capacity);
     }
 
     pub fn destroy(self: *SCMActiveRepositoryController) void {
         self.detachConfiguration();
-        if (self.status_entry) |entry| entry.dispose();
+        self.clearStatusEntries();
+        if (self.provider_listener) |listener| listener.dispose();
+        self.provider_listener = null;
+        self.active_provider = null;
         for (self.subscriptions) |subscription| if (subscription) |value| value.dispose();
         if (self.count != 0) self.activity_service.removeActivity("scm", "scm.changes");
+        self.status_entries.deinit();
+        for (&self.status_arenas) |*arena| arena.deinit();
         self.allocator.destroy(self);
     }
 };
+
+/// Upstream getRepositoryLabel: `<basename> (<provider label>)` when the
+/// provider has a root, otherwise the provider label.
+fn repositoryLabel(provider: *scm.ISCMProvider, allocator: std.mem.Allocator) ![]const u8 {
+    if (provider.root_path) |root| {
+        const trimmed = std.mem.trimEnd(u8, root, "/\\");
+        const base = std.fs.path.basename(trimmed);
+        if (base.len > 0) return std.fmt.allocPrint(allocator, "{s} ({s})", .{ base, provider.label });
+    }
+    return allocator.dupe(u8, provider.label);
+}
+
+/// Upstream getStatusBarCommandGenericName. Only a string first argument can
+/// supply a generic name; git's status-bar commands pass a source-control
+/// handle (absent in the terminal contract), so they use "Source Control".
+fn statusBarCommandGenericName(command: @import("../../../../editor/common/languages.zig").Command, allocator: std.mem.Allocator) !?[]const u8 {
+    const arguments = command.arguments orelse return null;
+    const first: ?[]const u8 = switch (arguments) {
+        .string => |value| value,
+        .array => |array| if (array.items.len > 0 and array.items[0] == .string) array.items[0].string else null,
+        else => null,
+    };
+    var generic = first orelse return null;
+    if (std.mem.lastIndexOfScalar(u8, generic, '/')) |index| generic = generic[0..index];
+    if (std.mem.startsWith(u8, generic, "git.")) generic = generic["git.".len..] else if (std.mem.startsWith(u8, generic, "remoteHub.")) generic = generic["remoteHub.".len..];
+    generic = std.mem.trim(u8, generic, " \t\r\n");
+    if (generic.len == 0) return null;
+    const result = try allocator.dupe(u8, generic);
+    result[0] = std.ascii.toUpper(result[0]);
+    return result;
+}
 
 /// Port of getRepositoryResourceCount from SCM's browser/util.ts.
 fn getRepositoryResourceCount(provider: scm.ISCMProvider) usize {

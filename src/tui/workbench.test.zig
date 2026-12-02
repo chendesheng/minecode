@@ -15871,3 +15871,145 @@ fn findPanelTitleRow(allocator: std.mem.Allocator, workbench: *@import("workbenc
     }
     return error.MissingPanelTitle;
 }
+
+fn gitFileUrl(allocator: Allocator, path: []const u8) ![]u8 {
+    var out = std.array_list.Managed(u8).init(allocator);
+    errdefer out.deinit();
+    try out.appendSlice("file://");
+    if (builtin.os.tag == .windows and path.len > 1 and path[1] == ':') try out.append('/');
+    for (path) |byte| try out.append(if (byte == '\\') '/' else byte);
+    return out.toOwnedSlice();
+}
+
+test "Workbench: git status bar checkout switches branches and honors sync enablement" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buffer);
+    const root = root_buffer[0..root_len];
+    if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+    _ = try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" });
+    _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
+    _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "one\n" });
+    if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, root, &.{ "branch", "feature" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, root, &.{ "remote", "add", "origin", "file:///tmp/minecode-origin.git" })) return error.SkipZigTest;
+
+    const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const settings = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
+    defer allocator.free(settings);
+    try workbench.setUserSettingsPaths(&.{settings});
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+    try workbench.initGit();
+
+    const first = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
+    try std.testing.expect(std.mem.indexOf(u8, first.item.text(), "main") != null);
+    try std.testing.expect(first.item.entry.tooltip != null);
+    try std.testing.expect(workbench.statusbar.main_part.model.findEntry("status.scm.1") != null);
+
+    var frame: std.Io.Writer.Allocating = .init(allocator);
+    defer frame.deinit();
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
+    const picker = workbench.quick_access.inputService().pickerRef();
+    try std.testing.expect(picker.visible);
+    var feature_index: ?usize = null;
+    for (picker.items.items, 0..) |item, index| {
+        if (item == .item and std.mem.eql(u8, item.item.id, "ref:local:feature")) {
+            feature_index = index;
+            break;
+        }
+    }
+    picker.setActiveIndex(feature_index orelse return error.TestExpectedCheckoutItem);
+    picker.accept();
+
+    const provider = workbench.git_model.repository.?;
+    try std.testing.expectEqualStrings("feature", provider.repository.stateRef().head.?.ref.name.?);
+    const refreshed = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
+    try std.testing.expect(std.mem.indexOf(u8, refreshed.item.text(), "feature") != null);
+
+    try workbench.setUserConfigurationValue("git.enableStatusBarSync", .{ .bool = false });
+    try std.testing.expect(workbench.statusbar.main_part.model.findEntry("status.scm.1") == null);
+    try workbench.setUserConfigurationValue("git.enableStatusBarSync", .{ .bool = true });
+    try std.testing.expect(workbench.statusbar.main_part.model.findEntry("status.scm.1") != null);
+}
+
+test "Workbench: git status bar sync pulls the upstream and clears behind count" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buffer);
+    const root = root_buffer[0..root_len];
+
+    const remote_root = try std.fs.path.join(allocator, &.{ root, "origin.git" });
+    defer allocator.free(remote_root);
+    const local_root = try std.fs.path.join(allocator, &.{ root, "local" });
+    defer allocator.free(local_root);
+    const other_root = try std.fs.path.join(allocator, &.{ root, "other" });
+    defer allocator.free(other_root);
+    if (!try runGitTest(allocator, root, &.{ "init", "--bare", remote_root })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, root, &.{ "init", local_root })) return error.SkipZigTest;
+    _ = try runGitTest(allocator, local_root, &.{ "config", "core.autocrlf", "false" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "user.name", "Test User" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "user.email", "test@example.com" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "pull.rebase", "false" });
+    _ = try runGitTest(allocator, local_root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "local\n" });
+    if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+    const remote_url = try gitFileUrl(allocator, remote_root);
+    defer allocator.free(remote_url);
+    if (!try runGitTest(allocator, local_root, &.{ "remote", "add", "origin", remote_url })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "push", "-u", "origin", "main" })) return error.SkipZigTest;
+
+    if (!try runGitTest(allocator, root, &.{ "clone", remote_url, other_root })) return error.SkipZigTest;
+    _ = try runGitTest(allocator, other_root, &.{ "config", "user.name", "Other User" });
+    _ = try runGitTest(allocator, other_root, &.{ "config", "user.email", "other@example.com" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "other/b.txt", .data = "remote\n" });
+    if (!try runGitTest(allocator, other_root, &.{ "add", "b.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, other_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "remote change" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, other_root, &.{ "push", "origin", "main" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "fetch", "origin" })) return error.SkipZigTest;
+
+    const path = try std.fs.path.join(allocator, &.{ local_root, "a.txt" });
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const settings = try std.fs.path.join(allocator, &.{ local_root, ".git", "test-settings.json" });
+    defer allocator.free(settings);
+    try workbench.setUserSettingsPaths(&.{settings});
+    try workbench.initSidebar(local_root);
+    pumpSidebarForTests(workbench);
+    try workbench.initGit();
+    try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
+
+    const provider = workbench.git_model.repository orelse return error.TestExpectedRepository;
+    try std.testing.expectEqual(@as(usize, 1), provider.repository.stateRef().head.?.behind.?);
+    const sync_entry = workbench.statusbar.main_part.model.findEntry("status.scm.1") orelse return error.TestExpectedStatusEntry;
+    try std.testing.expect(std.mem.indexOf(u8, sync_entry.item.text(), "1\u{2193}") != null);
+
+    var frame: std.Io.Writer.Allocating = .init(allocator);
+    defer frame.deinit();
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expect(try clickStatusEntry(workbench, "status.scm.1"));
+
+    const head = try captureGitTest(allocator, local_root, &.{ "rev-parse", "HEAD" });
+    defer if (head) |value| allocator.free(value);
+    const upstream = try captureGitTest(allocator, local_root, &.{ "rev-parse", "refs/remotes/origin/main" });
+    defer if (upstream) |value| allocator.free(value);
+    try std.testing.expect(head != null and upstream != null);
+    try std.testing.expectEqualStrings(std.mem.trim(u8, upstream.?, " \t\r\n"), std.mem.trim(u8, head.?, " \t\r\n"));
+    try std.testing.expect(provider.repository.stateRef().head.?.behind.? == 0);
+}

@@ -1464,11 +1464,32 @@ in [terminal-ui.md](terminal-ui.md).
   before restoring tracked files or permanently deleting an untracked file.
   Gaps include multi-line commit messages, input
   validation/history, hover tooltips, multi-selection, the tree filter/find,
-  drag/drop and auto-reveal. The branch/count status entry
-  (`⎇ branch ↑n ↓m (count)`) opens the SCM view, and the activity badge follows
-  `scm.countBadge` (`all`/`focused`/`off`). There is no extension-host SCM
-  actor, so `vscode.git` is replaced by the CLI delegate and the mirrored
-  `src/extensions/git/src/historyProvider.zig`.
+  drag/drop and auto-reveal. The status bar is projected from the active
+  provider's `statusBarCommands` (`src/extensions/git/src/statusbar.zig`, a
+  port of `statusbar.ts`): a checkout entry (`⎇ branch` plus `*`/`+`/`!`
+  markers, or tag/commit glyphs) opens the branch/tag quick pick
+  (`git.checkout`), and a sync/publish entry (`↻`/`⇧`, with
+  `behind↓ ahead↑` when an upstream is configured) runs `git.sync` or
+  `git.publish`. Both commands are registered in the command palette.
+  Checkout lists local/remote/tag refs per `git.checkoutType`, skips
+  `origin/HEAD`, reuses a local tracking branch for a remote ref and otherwise
+  creates one with `--track`. Sync honors `git.confirmSync` (including
+  "OK, Don't Show Again"), `git.rebaseWhenSync`, `git.fetchOnPull`,
+  `git.pullTags`, `git.autoStash` and `git.followTagsWhenSync`;
+  `git.enableStatusBarSync` hides the second entry. The SCM activity
+  controller renders the commands as `status.scm.0`, `status.scm.1`, ... and
+  re-reads them when the active provider's metadata changes. Terminal
+  adaptations: codicons are single-cell glyphs, command arguments and
+  source-control handles are not carried (commands target the active
+  repository), and operation-progress states are not shown because the
+  terminal Git operations remain synchronous. Remaining gaps include branch
+  protection, remote source publishers, the multi-repository provider chooser
+  (`scm.setActiveProvider`), checkout's "Create new branch"/"Checkout
+  detached" items, dirty-worktree stash/migrate/force recovery,
+  `pullBeforeCheckout`, the maybe-rebased warning and cancellation. The
+  activity badge follows `scm.countBadge` (`all`/`focused`/`off`). There is no
+  extension-host SCM actor, so `vscode.git` is replaced by the CLI delegate and
+  the mirrored `src/extensions/git/src/historyProvider.zig`.
 
 ### Source Control Graph
 

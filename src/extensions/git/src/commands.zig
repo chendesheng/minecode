@@ -1,8 +1,10 @@
-// Port of the native commit and resource-command subset of vscode/extensions/git/src/commands.ts.
-// The terminal currently accepts the smart-commit prompt automatically when
-// the index is empty; signing/branch-protection and empty-commit dialogs are
-// not ported here. The command owns the selected paths and reports the result
-// to the status and repository-refresh boundary; no Workbench dependency.
+// Port of the native commit, resource, checkout, sync and publish command subset
+// of vscode/extensions/git/src/commands.ts. The terminal accepts the smart-commit
+// prompt automatically when the index is empty; signing/branch-protection,
+// checkout dirty-worktree recovery, branch creation, empty-commit dialogs and
+// async operation progress are not ported. Commands own their captured paths
+// and report results to the status and repository-refresh boundary; there is no
+// Workbench dependency.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const repository_mod = @import("repository.zig");
@@ -10,8 +12,10 @@ const git_mod = @import("git.zig");
 const SnapshotSource = @import("../../../vs/editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource;
 const history_source = @import("../../../vs/workbench/contrib/multiDiffEditor/browser/scmMultiDiffSourceResolver.zig").ScmHistoryItemResolver;
 const IConfigurationService = @import("../../../vs/platform/configuration/common/configuration.zig").IConfigurationService;
+const ConfigurationTarget = @import("../../../vs/platform/configuration/common/configuration.zig").ConfigurationTarget;
 const IEditorService = @import("../../../vs/workbench/services/editor/common/editorService.zig").IEditorService;
 
+const statusbar_mod = @import("statusbar.zig");
 const scm = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
 const CommitAction = scm.CommitAction;
 const dialogs = @import("../../../vs/platform/dialogs/common/dialogs.zig");
@@ -27,7 +31,7 @@ pub const Commands = struct {
     pub const Host = struct {
         context: *anyopaque,
         report_status: *const fn (*anyopaque, []const u8) void,
-        did_run_remote_action: *const fn (*anyopaque) void,
+        did_run_operation: *const fn (*anyopaque) void,
         resources: ?ResourceHost = null,
     };
 
@@ -206,7 +210,66 @@ pub const Commands = struct {
     pub fn remote(self: Commands, action: git_mod.Git.RemoteAction, remote_name: ?[]const u8) !void {
         const git = self.repository.git orelse return error.NoGit;
         try git.runRemoteAction(self.repository.root, action, remote_name);
-        self.host.did_run_remote_action(self.host.context);
+        self.host.did_run_operation(self.host.context);
+    }
+
+    /// Upstream `Repository.checkout`: switch HEAD and refresh status/history.
+    pub fn checkout(self: Commands, treeish: []const u8, options: git_mod.Git.CheckoutOptions) !void {
+        const git = self.repository.git orelse return error.NoGit;
+        try git.checkout(self.repository.root, treeish, options);
+        self.host.did_run_operation(self.host.context);
+    }
+
+    /// Upstream `CheckoutRemoteHeadItem.run`: prefer an existing local branch
+    /// that tracks the remote ref, otherwise create a tracking branch.
+    pub fn checkoutRemote(self: Commands, remote_ref: []const u8) !void {
+        const git = self.repository.git orelse return error.NoGit;
+        if (try git.findTrackingBranch(self.allocator, self.repository.root, remote_ref)) |branch| {
+            defer self.allocator.free(branch);
+            try git.checkout(self.repository.root, branch, .{});
+        } else {
+            try git.checkout(self.repository.root, remote_ref, .{ .track = true });
+        }
+        self.host.did_run_operation(self.host.context);
+    }
+
+    /// Upstream `CommandCenter._sync`: pull the configured upstream and push
+    /// local commits. Commands are synchronous in the terminal, so progress
+    /// and cancellation are not represented.
+    pub fn sync(self: Commands, rebase: bool) !void {
+        const repository = self.repository;
+        const git = repository.git orelse return error.NoGit;
+        const head = repository.repository.stateRef().head orelse return;
+        const config = self.configuration;
+        const fetch_on_pull = if (config) |service| service.getBool("git.fetchOnPull", false) else false;
+        defer self.host.did_run_operation(self.host.context);
+
+        if (head.upstream) |upstream| {
+            if (fetch_on_pull) try git.runRemoteAction(repository.root, .fetch, null);
+            try git.pull(repository.root, .{
+                .remote = upstream.remote,
+                .branch = upstream.name,
+                .rebase = rebase,
+                .tags = if (config) |service| service.getBool("git.pullTags", true) else true,
+                .auto_stash = if (config) |service| service.getBool("git.autoStash", false) else false,
+            });
+            const read_only = for (repository.repository.stateRef().remotes) |remote_entry| {
+                if (std.mem.eql(u8, remote_entry.name, upstream.remote)) break remote_entry.is_read_only;
+            } else false;
+            if (read_only) return;
+            const should_push = if (head.ahead) |ahead| ahead > 0 else true;
+            if (!should_push) return;
+            const branch = head.ref.name orelse return;
+            const refspec = try std.fmt.allocPrint(self.allocator, "{s}:{s}", .{ branch, upstream.name });
+            defer self.allocator.free(refspec);
+            try git.push(repository.root, .{
+                .remote = upstream.remote,
+                .refspec = refspec,
+                .follow_tags = if (config) |service| service.getBool("git.followTagsWhenSync", false) else false,
+            });
+        } else {
+            try git.runRemoteAction(repository.root, .push, null);
+        }
     }
 
     fn finishCommit(self: Commands, action: CommitAction) void {
@@ -332,6 +395,7 @@ const quick_diff_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled
 const not_operation = Expr{ .Not = "operationInProgress" };
 const unstage_quick_diff_visible = Expr{ .False = {} };
 const stageable_diff_palette = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &git_repository_open, &stageable_diff }) };
+const git_command_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &git_repository_open }) };
 
 pub const CommandContribution = struct {
     allocator: Allocator,
@@ -344,11 +408,13 @@ pub const CommandContribution = struct {
     dialogs: *const dialogs.IDialogService,
     publish_arena: std.heap.ArenaAllocator,
     publish_root: ?[]const u8 = null,
+    checkout_arena: std.heap.ArenaAllocator,
+    checkout_root: ?[]const u8 = null,
     host: struct {
         context: *anyopaque,
         focus_editor: *const fn (*anyopaque) void,
         refresh_resources: *const fn (*anyopaque) void,
-        did_run_remote_action: *const fn (*anyopaque) void,
+        did_run_operation: *const fn (*anyopaque) void,
         files_changed: *const fn (*anyopaque, []const FileChange) void,
         request_frame: *const fn (*anyopaque) void,
         report_status: *const fn (*anyopaque, []const u8) void,
@@ -382,10 +448,10 @@ pub const CommandContribution = struct {
                         owner.host.report_status(owner.host.context, message);
                     }
                 }.run,
-                .did_run_remote_action = struct {
+                .did_run_operation = struct {
                     fn run(context: *anyopaque) void {
                         const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                        owner.host.did_run_remote_action(owner.host.context);
+                        owner.host.did_run_operation(owner.host.context);
                     }
                 }.run,
                 .resources = .{
@@ -461,19 +527,246 @@ pub const CommandContribution = struct {
     pub fn runBranchAction(self: *CommandContribution, action: scm.BranchAction) void {
         switch (action) {
             .publish => self.publish() catch |err| self.status("Publish failed: {s}", .{@errorName(err)}),
-            .sync => {
-                self.runRemoteAction(.pull, null) catch |err| {
-                    self.status("Pull failed: {s}", .{@errorName(err)});
-                    return;
+            .sync => self.sync(),
+        }
+    }
+
+    /// `git.checkout`: no treeish argument means the interactive branch/tag
+    /// picker. Always targets the active repository.
+    pub fn checkout(self: *CommandContribution) void {
+        self.openCheckoutPicker() catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+    }
+
+    /// `git.sync`: reproduce the upstream confirmation before pulling and
+    /// pushing. `OK, Don't Show Again` persists `git.confirmSync=false`.
+    pub fn sync(self: *CommandContribution) void {
+        const repository = self.model.repository orelse return;
+        const head = repository.repository.stateRef().head orelse return;
+        const rebase = self.configBool("git.rebaseWhenSync", false);
+        const read_only = if (head.upstream) |upstream| for (repository.repository.stateRef().remotes) |remote_entry| {
+            if (std.mem.eql(u8, remote_entry.name, upstream.remote)) break remote_entry.is_read_only;
+        } else false else false;
+        if (!self.configBool("git.confirmSync", true) or head.upstream == null or read_only) {
+            self.syncRepository(repository, rebase);
+            return;
+        }
+        const upstream = head.upstream.?;
+        const message = std.fmt.allocPrint(self.allocator, "This action will pull and push commits from and to \"{s}/{s}\".", .{ upstream.remote, upstream.name }) catch {
+            self.status("Sync failed: out of memory", .{});
+            return;
+        };
+        const root = self.allocator.dupe(u8, repository.root) catch {
+            self.allocator.free(message);
+            self.status("Sync failed: out of memory", .{});
+            return;
+        };
+        const state = self.allocator.create(SyncConfirmation) catch {
+            self.allocator.free(root);
+            self.allocator.free(message);
+            self.status("Sync failed: out of memory", .{});
+            return;
+        };
+        state.* = .{ .contribution = self, .root = root, .message = message, .rebase = rebase };
+        _ = self.dialogs.prompt(.{
+            .message = message,
+            .buttons = &.{ "OK", "OK, Don't Show Again", "Cancel" },
+            .severity = .Warning,
+        }, .{
+            .context = state,
+            .complete = SyncConfirmation.complete,
+            .dispose = SyncConfirmation.dispose,
+        }) catch |err| {
+            SyncConfirmation.dispose(state);
+            self.status("Sync failed: {s}", .{@errorName(err)});
+            return;
+        };
+    }
+
+    fn syncRepository(self: *CommandContribution, repository: *repository_mod.Repository, rebase: bool) void {
+        self.commandsFor(repository).sync(rebase) catch |err| self.status("Sync failed: {s}", .{@errorName(err)});
+    }
+
+    fn configBool(self: *const CommandContribution, key: []const u8, default: bool) bool {
+        return self.configuration.getBool(key, default);
+    }
+
+    fn configInteger(self: *const CommandContribution, key: []const u8, default: usize) usize {
+        const value = self.configuration.getValue(key) orelse return default;
+        return switch (value.*) {
+            .integer => |integer| std.math.cast(usize, integer) orelse default,
+            else => default,
+        };
+    }
+
+    fn configString(self: *const CommandContribution, key: []const u8) ?[]const u8 {
+        return self.configuration.getString(key);
+    }
+
+    const SyncConfirmation = struct {
+        contribution: *CommandContribution,
+        root: []u8,
+        message: []u8,
+        rebase: bool,
+
+        fn complete(context: *anyopaque, selected: ?usize) void {
+            const self: *SyncConfirmation = @ptrCast(@alignCast(context));
+            const choice = selected orelse return;
+            if (choice == 2) return;
+            if (choice == 1) {
+                self.contribution.configuration.updateValue("git.confirmSync", .{ .bool = false }, .USER_LOCAL) catch |err| {
+                    self.contribution.status("Could not update git.confirmSync: {s}", .{@errorName(err)});
                 };
-                self.runRemoteCommand(.push);
+            }
+            const repository = self.contribution.model.repositoryForRoot(self.root) orelse return;
+            self.contribution.syncRepository(repository, self.rebase);
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *SyncConfirmation = @ptrCast(@alignCast(context));
+            self.contribution.allocator.free(self.root);
+            self.contribution.allocator.free(self.message);
+            self.contribution.allocator.destroy(self);
+        }
+    };
+
+    const CheckoutKind = enum { local, remote, tag };
+
+    fn openCheckoutPicker(self: *CommandContribution) !void {
+        const repository = self.model.repository orelse return error.NoRepository;
+        const git = repository.git orelse return error.NoGit;
+        if (self.quick_input.isVisible()) self.quick_input.hide();
+        _ = self.checkout_arena.reset(.retain_capacity);
+        self.checkout_root = null;
+        const arena = self.checkout_arena.allocator();
+        const root = try arena.dupe(u8, repository.root);
+        errdefer {
+            self.checkout_root = null;
+            _ = self.checkout_arena.reset(.retain_capacity);
+        }
+        self.checkout_root = root;
+
+        const sort: git_mod.GitRefSort = if (self.configString("git.branchSortOrder")) |value|
+            std.meta.stringToEnum(git_mod.GitRefSort, value) orelse .alphabetically
+        else
+            .alphabetically;
+        const refs = try git.getRefs(arena, root, .{ .sort = sort }, git_mod.CancellationToken.None);
+        const short_length = self.configInteger("git.commitShortHashLength", 7);
+
+        var items = std.array_list.Managed(QuickPickItem).init(arena);
+        for (self.checkoutKinds()) |kind| {
+            const typed = kind orelse continue;
+            try self.appendCheckoutGroup(&items, refs, typed, short_length);
+        }
+        const picks = try items.toOwnedSlice();
+        try self.quick_input.showPick(picks, .{
+            .placeholder = "Select a branch or tag to checkout",
+            .cleanup = cleanupCheckout,
+            .cleanup_context = self,
+        }, onCheckoutPick, self);
+    }
+
+    fn checkoutKinds(self: *const CommandContribution) [3]?CheckoutKind {
+        var result = [_]?CheckoutKind{ null, null, null };
+        const value = self.configuration.getValue("git.checkoutType") orelse return .{ .local, .remote, .tag };
+        var index: usize = 0;
+        switch (value.*) {
+            .string => |text| appendCheckoutKind(&result, &index, text),
+            .array => |array| for (array.items) |item| {
+                if (item == .string) appendCheckoutKind(&result, &index, item.string);
             },
+            else => {},
+        }
+        if (index == 0) return .{ .local, .remote, .tag };
+        return result;
+    }
+
+    fn appendCheckoutKind(result: *[3]?CheckoutKind, index: *usize, value: []const u8) void {
+        if (std.mem.eql(u8, value, "all")) {
+            for ([_]CheckoutKind{ .local, .remote, .tag }) |kind| {
+                if (index.* >= result.len) return;
+                result[index.*] = kind;
+                index.* += 1;
+            }
+            return;
+        }
+        const kind: CheckoutKind = if (std.mem.eql(u8, value, "local")) .local else if (std.mem.eql(u8, value, "remote")) .remote else if (std.mem.eql(u8, value, "tags")) .tag else return;
+        for (result[0..index.*]) |existing| if (existing) |existing_kind| if (existing_kind == kind) return;
+        if (index.* >= result.len) return;
+        result[index.*] = kind;
+        index.* += 1;
+    }
+
+    fn appendCheckoutGroup(self: *CommandContribution, items: *std.array_list.Managed(QuickPickItem), refs: []const git_mod.GitRef, kind: CheckoutKind, short_length: usize) !void {
+        const arena = self.checkout_arena.allocator();
+        var first = true;
+        for (refs) |ref| {
+            const matches = switch (kind) {
+                .local => ref.ref_type == .head,
+                .remote => ref.ref_type == .remote_head,
+                .tag => ref.ref_type == .tag,
+            };
+            const name = ref.name orelse continue;
+            if (name.len == 0 or !matches) continue;
+            if (kind == .remote and std.mem.eql(u8, name, "origin/HEAD")) continue;
+            if (first) {
+                try items.append(.{ .separator = .{ .label = switch (kind) {
+                    .local => "branches",
+                    .remote => "remote branches",
+                    .tag => "tags",
+                } } });
+                first = false;
+            }
+            const glyph = switch (kind) {
+                .local => statusbar_mod.glyph_branch,
+                .remote => statusbar_mod.glyph_remote,
+                .tag => statusbar_mod.glyph_tag,
+            };
+            const description = switch (kind) {
+                .local => try arena.dupe(u8, shortCommit(ref.commit, short_length)),
+                .remote => try std.fmt.allocPrint(arena, "Remote branch at {s}", .{shortCommit(ref.commit, short_length)}),
+                .tag => try std.fmt.allocPrint(arena, "Tag at {s}", .{shortCommit(ref.commit, short_length)}),
+            };
+            try items.append(.{ .item = .{
+                .id = try std.fmt.allocPrint(arena, "ref:{s}:{s}", .{ @tagName(kind), name }),
+                .label = try std.fmt.allocPrint(arena, "{s} {s}", .{ glyph, name }),
+                .description = description,
+            } });
+        }
+    }
+
+    fn shortCommit(ref_commit: ?[]const u8, length: usize) []const u8 {
+        const value = ref_commit orelse return "";
+        return value[0..@min(value.len, @max(length, 1))];
+    }
+
+    fn cleanupCheckout(context: *anyopaque) void {
+        const self: *CommandContribution = @ptrCast(@alignCast(context));
+        self.checkout_root = null;
+        _ = self.checkout_arena.reset(.retain_capacity);
+    }
+
+    fn onCheckoutPick(context: *anyopaque, picker: *QuickPick) !void {
+        const self: *CommandContribution = @ptrCast(@alignCast(context));
+        const root = self.checkout_root orelse return;
+        const item = picker.selectedItem() orelse picker.activeItem() orelse return;
+        const repository = self.model.repositoryForRoot(root) orelse {
+            self.status("Checkout failed: repository changed", .{});
+            return;
+        };
+        const id = item.id;
+        if (std.mem.startsWith(u8, id, "ref:local:")) {
+            self.commandsFor(repository).checkout(id["ref:local:".len..], .{}) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+        } else if (std.mem.startsWith(u8, id, "ref:remote:")) {
+            self.commandsFor(repository).checkoutRemote(id["ref:remote:".len..]) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+        } else if (std.mem.startsWith(u8, id, "ref:tag:")) {
+            self.commandsFor(repository).checkout(id["ref:tag:".len..], .{}) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
         }
     }
 
     pub fn deinit(self: *CommandContribution) void {
         if (self.quick_input.handler_context == @as(*anyopaque, self)) self.quick_input.hide();
         self.publish_arena.deinit();
+        self.checkout_arena.deinit();
     }
 
     fn status(self: *CommandContribution, comptime fmt: []const u8, args: anytype) void {
@@ -839,6 +1132,25 @@ pub const CommandContribution = struct {
         };
     }
 
+    fn visibleActionDescriptor(self: *CommandContribution, id: []const u8, title: []const u8, comptime run: anytype) platform_actions.Action2 {
+        var action = self.actionDescriptor(id, title, run, .{});
+        action.command.category = "Git";
+        action.command.precondition = &git_command_visible;
+        return action;
+    }
+
+    fn checkoutAction(self: *CommandContribution) !void {
+        self.checkout();
+    }
+
+    fn syncAction(self: *CommandContribution) !void {
+        self.sync();
+    }
+
+    pub fn checkoutActions(self: *CommandContribution) [1]platform_actions.Action2 {
+        return .{self.visibleActionDescriptor("git.checkout", "Checkout to...", checkoutAction)};
+    }
+
     pub fn refreshActions(self: *CommandContribution) [2]platform_actions.Action2 {
         return .{
             self.actionDescriptor("git.refresh", "Refresh", refresh, .{}),
@@ -846,12 +1158,13 @@ pub const CommandContribution = struct {
         };
     }
 
-    pub fn remoteActions(self: *CommandContribution) [4]platform_actions.Action2 {
+    pub fn remoteActions(self: *CommandContribution) [5]platform_actions.Action2 {
         return .{
             self.actionDescriptor("git.fetchAll", "Fetch From All Remotes", remoteCommand, .{git_mod.Git.RemoteAction.fetch}),
             self.actionDescriptor("git.pullRef", "Pull", remoteCommand, .{git_mod.Git.RemoteAction.pull}),
             self.actionDescriptor("git.pushRef", "Push", remoteCommand, .{git_mod.Git.RemoteAction.push}),
             self.actionDescriptor("git.publish", "Publish Branch", publish, .{}),
+            self.visibleActionDescriptor("git.sync", "Sync", syncAction),
         };
     }
 

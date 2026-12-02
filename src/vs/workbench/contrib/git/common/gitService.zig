@@ -278,6 +278,11 @@ pub const GitRepositoryState = struct {
     submodules: []GitSubmodule = &.{},
     worktrees: []GitWorktree = &.{},
     is_worktree: bool = false,
+    /// Terminal extension: upstream keeps these on the extension's `Repository`
+    /// (not `IGitRepositoryState`). The status snapshot carries them because
+    /// the status read is what resolves dotGit for the terminal CLI.
+    merge_in_progress: bool = false,
+    rebase_in_progress: bool = false,
     merge_changes: []GitChange = &.{},
     index_changes: []GitChange = &.{},
     working_tree_changes: []GitChange = &.{},
@@ -290,6 +295,7 @@ pub const GitRepositoryState = struct {
         if (!remotesEql(a.remotes, b.remotes)) return false;
         if (!submodulesEql(a.submodules, b.submodules)) return false;
         if (a.is_worktree != b.is_worktree or !worktreesEql(a.worktrees, b.worktrees)) return false;
+        if (a.merge_in_progress != b.merge_in_progress or a.rebase_in_progress != b.rebase_in_progress) return false;
         if (!changesEql(a.merge_changes, b.merge_changes)) return false;
         if (!changesEql(a.index_changes, b.index_changes)) return false;
         if (!changesEql(a.working_tree_changes, b.working_tree_changes)) return false;
@@ -333,6 +339,8 @@ pub const GitRepositoryState = struct {
             .submodules = try cloneSubmodules(self.submodules, allocator),
             .worktrees = try cloneWorktrees(self.worktrees, allocator),
             .is_worktree = self.is_worktree,
+            .merge_in_progress = self.merge_in_progress,
+            .rebase_in_progress = self.rebase_in_progress,
             .merge_changes = try cloneChanges(self.merge_changes, allocator),
             .index_changes = try cloneChanges(self.index_changes, allocator),
             .working_tree_changes = try cloneChanges(self.working_tree_changes, allocator),

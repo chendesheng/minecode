@@ -309,3 +309,46 @@ test "parseGitmodules: first property wins and incomplete sections are ignored" 
     const sample = "[submodule \"one\"]\npath = \"with space\"\npath = ignored\nurl = ../one\n[submodule \"missing-url\"]\npath = missing\n[remote \"origin\"]\nurl = ../remote\n";
     try expectSubmodules(sample, &.{.{ .name = "one", .path = "with space", .url = "../one" }});
 }
+
+fn expectRemotes(raw: []const u8, expected: []const struct { name: []const u8, fetch: ?[]const u8, push: ?[]const u8, read_only: bool }) !void {
+    const allocator = testing.allocator;
+    const remotes = try git.parseGitRemotes(allocator, raw);
+    defer {
+        for (remotes) |remote| {
+            allocator.free(remote.name);
+            if (remote.fetch_url) |url| allocator.free(url);
+            if (remote.push_url) |url| allocator.free(url);
+        }
+        if (remotes.len > 0) allocator.free(remotes);
+    }
+    try testing.expectEqual(expected.len, remotes.len);
+    for (expected, remotes) |want, actual| {
+        try testing.expectEqualStrings(want.name, actual.name);
+        if (want.fetch) |value| try testing.expectEqualStrings(value, actual.fetch_url.?) else try testing.expect(actual.fetch_url == null);
+        if (want.push) |value| try testing.expectEqualStrings(value, actual.push_url.?) else try testing.expect(actual.push_url == null);
+        try testing.expectEqual(want.read_only, actual.is_read_only);
+    }
+}
+
+test "parseGitRemotes: empty" {
+    try expectRemotes("", &.{});
+}
+
+test "parseGitRemotes: single remote" {
+    try expectRemotes("[remote \"origin\"]\n\turl = https://github.com/microsoft/vscode.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", &.{
+        .{ .name = "origin", .fetch = "https://github.com/microsoft/vscode.git", .push = "https://github.com/microsoft/vscode.git", .read_only = false },
+    });
+}
+
+test "parseGitRemotes: multiple urls use the first value" {
+    try expectRemotes("[remote \"origin\"]\n\turl = https://github.com/microsoft/vscode.git\n\turl = https://github.com/microsoft/vscode2.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", &.{
+        .{ .name = "origin", .fetch = "https://github.com/microsoft/vscode.git", .push = "https://github.com/microsoft/vscode.git", .read_only = false },
+    });
+}
+
+test "parseGitRemotes: pushurl and no_push" {
+    try expectRemotes("[remote \"origin\"]\n\turl = fetch-url\n\tpushurl = push-url\n[remote \"readonly\"]\n\turl = fetch-only\n\tpushurl = no_push\n", &.{
+        .{ .name = "origin", .fetch = "fetch-url", .push = "push-url", .read_only = false },
+        .{ .name = "readonly", .fetch = "fetch-only", .push = "no_push", .read_only = false },
+    });
+}

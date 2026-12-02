@@ -982,11 +982,12 @@ pub const TerminalWorkbench = struct {
             .editors = &self.editor_api,
             .dialogs = &self.dialog_api,
             .publish_arena = std.heap.ArenaAllocator.init(allocator),
+            .checkout_arena = std.heap.ArenaAllocator.init(allocator),
             .host = .{
                 .context = self,
                 .focus_editor = scmFocusEditor,
                 .refresh_resources = scmRefresh,
-                .did_run_remote_action = onScmRemoteAction,
+                .did_run_operation = onScmOperation,
                 .request_frame = requestWorkbenchFrame,
                 .files_changed = struct {
                     fn run(context: *anyopaque, changes: []const @import("../vs/platform/files/common/files.zig").FileChange) void {
@@ -1983,6 +1984,7 @@ pub const TerminalWorkbench = struct {
             .github_publish = self.github_publish.descriptor(),
             .simple_browser = &self.simple_browser.actions(),
             .git_refresh = &self.git_commands.refreshActions(),
+            .git_checkout = &self.git_commands.checkoutActions(),
             .git_remote = &self.git_commands.remoteActions(),
             .git_open = &self.git_commands.openActions(),
             .git_diff = &(self.git_commands.diffActions() ++ self.git_commands.multiDiffActions()),
@@ -3870,7 +3872,7 @@ pub const TerminalWorkbench = struct {
         self.git_commands.runBranchAction(action);
     }
 
-    fn onScmRemoteAction(context: *anyopaque) void {
+    fn onScmOperation(context: *anyopaque) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.refreshGitStatus();
         if (self.scm.history) |view| view.refresh(.reload) catch {};

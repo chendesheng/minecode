@@ -872,6 +872,7 @@ pub const OnTypeFormattingEditProvider = struct {
 pub const Command = struct {
     id: []const u8,
     title: []const u8 = "",
+    tooltip: ?[]const u8 = null,
     arguments: ?std.json.Value = null,
 };
 

@@ -14,9 +14,12 @@
 //   forever on a hung git process.
 //
 // The read-only diff plan only needs `openRepository`, `status` and `readRef`.
-// `getRefs`, `diffBetweenWithStats`, `diffBetweenWithStats2` and `commitFiles`
-// are implemented with real git commands so the delegate is not a stub, but
-// `commitFiles` is outside the read-only plan and is not exercised by the TUI.
+// `getRefs`, `diffBetweenWithStats`, `diffBetweenWithStats2`, `commitFiles`, the
+// remote/config reads and the checkout/pull/push commands are implemented with
+// real git commands so the delegate, status bar and SCM action button are not
+// stubs. `GitRepositoryState` also carries the terminal-only merge/rebase flags
+// because this status read owns dotGit resolution; upstream keeps those on the
+// extension `Repository`.
 //
 // Adaptation notes:
 // - Resources are local paths instead of `URI` (see the common git service).
@@ -42,9 +45,11 @@ pub const GitWorktree = git_common.GitWorktree;
 pub const GitChange = git_common.GitChange;
 pub const GitDiffChange = git_common.GitDiffChange;
 pub const GitBranch = git_common.GitBranch;
+pub const GitRemote = git_common.GitRemote;
 pub const GitRef = git_common.GitRef;
 pub const GitRefType = git_common.GitRefType;
 pub const GitRefQuery = git_common.GitRefQuery;
+pub const GitRefSort = git_common.GitRefSort;
 pub const GitUpstreamRef = git_common.GitUpstreamRef;
 pub const GitCommitOptions = git_common.GitCommitOptions;
 pub const freeGitCommits = git_common.freeGitCommits;
@@ -555,13 +560,204 @@ pub const Git = struct {
 
         var state = try parseStatus(self.allocator, result.stdout);
         errdefer state.deinit(self.allocator);
+        if (state.head) |*head| {
+            if (head.ref.name == null and head.ref.commit != null) {
+                // Upstream `getHEADRef`: a detached HEAD pointing at a tag is
+                // reported as a tag ref so the status bar/action button can
+                // show it and `headLabel` uses the tag name.
+                self.resolveDetachedHeadTag(head, root) catch {};
+            }
+        }
         state.submodules = try self.getSubmodules(root);
         const dot_git = try self.getRepositoryDotGit(root);
         defer dot_git.deinit(self.allocator);
         state.is_worktree = !equalRoots(dot_git.path, dot_git.common_path, builtin.os.tag == .windows);
+        state.remotes = try self.getRemotes(dot_git, root);
+        state.merge_in_progress = self.pathExistsIn(dot_git.path, "MERGE_HEAD");
+        state.rebase_in_progress = self.pathExistsIn(dot_git.path, "rebase-merge") or
+            self.pathExistsIn(dot_git.path, "rebase-apply");
         // A successful status requires a working tree, not a bare repository.
         state.worktrees = try self.getWorktreesFS(dot_git, false);
         return state;
+    }
+
+    /// Upstream `getHEADRef` tag fallback. The tag's peeled commit is used by
+    /// `parseRefs`, so an annotated tag matches the detached commit too.
+    fn resolveDetachedHeadTag(self: *Git, head: *GitBranch, root: []const u8) !void {
+        const commit = head.ref.commit orelse return;
+        const tags = self.getRefs(self.allocator, root, .{ .pattern = "refs/tags" }, CancellationToken.None) catch return;
+        defer git_common.freeGitRefs(self.allocator, tags);
+        for (tags) |tag| {
+            if (tag.ref_type != .tag) continue;
+            if (tag.commit == null or !std.mem.eql(u8, tag.commit.?, commit)) continue;
+            const name = tag.name orelse continue;
+            head.ref.ref_type = .tag;
+            head.ref.name = try self.allocator.dupe(u8, name);
+            return;
+        }
+    }
+
+    /// Upstream `getRemotes`: prefer the config file, then fall back to
+    /// `git remote --verbose`. A remote without a usable push URL is read-only.
+    pub fn getRemotes(self: *Git, dot_git: DotGit, root: []const u8) ![]GitRemote {
+        const remotes = self.getRemotesFS(dot_git) catch |err| switch (err) {
+            else => self.getRemotesGit(root) catch return error.GitFailed,
+        };
+        errdefer freeGitRemotes(self.allocator, remotes);
+        for (remotes) |*remote| {
+            remote.is_read_only = remote.push_url == null or std.mem.eql(u8, remote.push_url.?, "no_push");
+        }
+        return remotes;
+    }
+
+    fn getRemotesFS(self: *Git, dot_git: DotGit) ![]GitRemote {
+        const common_config = try std.fs.path.join(self.allocator, &.{ dot_git.common_path, "config" });
+        defer self.allocator.free(common_config);
+        const raw = std.Io.Dir.cwd().readFileAlloc(self.io, common_config, self.allocator, .unlimited) catch |err| switch (err) {
+            error.FileNotFound, error.NotDir => blk: {
+                const config = try std.fs.path.join(self.allocator, &.{ dot_git.path, "config" });
+                defer self.allocator.free(config);
+                break :blk try std.Io.Dir.cwd().readFileAlloc(self.io, config, self.allocator, .unlimited);
+            },
+            else => return err,
+        };
+        defer self.allocator.free(raw);
+        return parseGitRemotes(self.allocator, raw);
+    }
+
+    fn getRemotesGit(self: *Git, root: []const u8) ![]GitRemote {
+        const result = try self.run(&.{ self.exe, "remote", "--verbose" }, root, discovery_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) return error.GitFailed;
+        var remotes: std.ArrayList(GitRemote) = .empty;
+        errdefer freeGitRemotes(self.allocator, remotes.items);
+        var lines = std.mem.splitScalar(u8, result.stdout, '\n');
+        while (lines.next()) |untrimmed| {
+            const line = std.mem.trimEnd(u8, untrimmed, "\r");
+            if (line.len == 0) continue;
+            var fields = std.mem.tokenizeAny(u8, line, " \t");
+            const name = fields.next() orelse continue;
+            const url = fields.next() orelse continue;
+            const kind = fields.next() orelse {
+                // `git remote --verbose` prints fetch and push lines; a lone
+                // line without a kind is not expected.
+                continue;
+            };
+            const remote = for (remotes.items) |*candidate| {
+                if (std.mem.eql(u8, candidate.name, name)) break candidate;
+            } else blk: {
+                const owned_name = try self.allocator.dupe(u8, name);
+                errdefer self.allocator.free(owned_name);
+                try remotes.append(self.allocator, .{ .name = owned_name });
+                break :blk &remotes.items[remotes.items.len - 1];
+            };
+            if (std.mem.eql(u8, kind, "(fetch)")) {
+                if (remote.fetch_url) |old| self.allocator.free(old);
+                remote.fetch_url = try self.allocator.dupe(u8, url);
+            } else {
+                if (remote.push_url) |old| self.allocator.free(old);
+                remote.push_url = try self.allocator.dupe(u8, url);
+            }
+        }
+        return remotes.toOwnedSlice(self.allocator);
+    }
+
+    fn pathExistsIn(self: *Git, directory: []const u8, name: []const u8) bool {
+        const path = std.fs.path.join(self.allocator, &.{ directory, name }) catch return false;
+        defer self.allocator.free(path);
+        _ = std.Io.Dir.cwd().statFile(self.io, path, .{}) catch return false;
+        return true;
+    }
+
+    pub const CheckoutOptions = struct {
+        track: bool = false,
+        detached: bool = false,
+    };
+
+    /// `git checkout -q [--track] [--detach] <treeish>`.
+    pub fn checkout(self: *Git, root: []const u8, treeish: []const u8, options: CheckoutOptions) !void {
+        var argv = std.array_list.Managed([]const u8).init(self.allocator);
+        defer argv.deinit();
+        try argv.appendSlice(&.{ self.exe, "checkout", "-q" });
+        if (options.track) try argv.append("--track");
+        if (options.detached) try argv.append("--detach");
+        try argv.append(treeish);
+        const result = try self.run(argv.items, root, status_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) return error.GitFailed;
+    }
+
+    /// Upstream `Repository.findTrackingBranches`: local branches whose
+    /// configured upstream is `upstream_ref`, in `for-each-ref` order.
+    pub fn findTrackingBranch(self: *Git, allocator: Allocator, root: []const u8, upstream_ref: []const u8) !?[]u8 {
+        const result = try self.run(&.{ self.exe, "for-each-ref", "--format=%(refname:short)%00%(upstream:short)", "refs/heads" }, root, get_refs_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) return error.GitFailed;
+        var lines = std.mem.splitScalar(u8, result.stdout, '\n');
+        while (lines.next()) |untrimmed| {
+            const line = std.mem.trimEnd(u8, untrimmed, "\r");
+            if (line.len == 0) continue;
+            var fields = std.mem.splitScalar(u8, line, 0);
+            const branch = fields.next() orelse continue;
+            const upstream = fields.next() orelse continue;
+            if (branch.len == 0 or !std.mem.eql(u8, upstream, upstream_ref)) continue;
+            return try allocator.dupe(u8, branch);
+        }
+        return null;
+    }
+
+    pub const PullOptions = struct {
+        remote: ?[]const u8 = null,
+        branch: ?[]const u8 = null,
+        rebase: bool = false,
+        tags: bool = false,
+        auto_stash: bool = false,
+    };
+
+    /// `git pull` with the upstream remote/branch. The old-Git auto-stash
+    /// wrapper is not ported; `--autostash` is used when Git supports it.
+    pub fn pull(self: *Git, root: []const u8, options: PullOptions) !void {
+        var argv = std.array_list.Managed([]const u8).init(self.allocator);
+        defer argv.deinit();
+        try argv.appendSlice(&.{ self.exe, "pull" });
+        if (options.tags) try argv.append("--tags");
+        if (options.auto_stash and self.hasGitVersionAtLeast(2, 27)) try argv.append("--autostash");
+        if (options.rebase) try argv.append("-r");
+        if (options.remote) |remote| {
+            if (options.branch) |branch| {
+                try argv.append(remote);
+                try argv.append(branch);
+            }
+        }
+        const result = try self.run(argv.items, root, status_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) return error.GitFailed;
+    }
+
+    pub const PushOptions = struct {
+        remote: ?[]const u8 = null,
+        refspec: ?[]const u8 = null,
+        set_upstream: bool = false,
+        follow_tags: bool = false,
+    };
+
+    /// `git push` with the upstream remote/refspec.
+    pub fn push(self: *Git, root: []const u8, options: PushOptions) !void {
+        var argv = std.array_list.Managed([]const u8).init(self.allocator);
+        defer argv.deinit();
+        try argv.appendSlice(&.{ self.exe, "push" });
+        if (options.set_upstream) try argv.append("-u");
+        if (options.follow_tags) try argv.append("--follow-tags");
+        if (options.remote) |remote| try argv.append(remote);
+        if (options.refspec) |refspec| try argv.append(refspec);
+        const result = try self.run(argv.items, root, status_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) return error.GitFailed;
     }
 
     fn appendWorktree(self: *Git, result: *std.ArrayList(GitWorktree), name: []const u8, path: []const u8, head: []const u8, main: bool) !void {
@@ -1466,10 +1662,10 @@ pub const Git = struct {
                         .{if (std.mem.startsWith(u8, local_name, "refs/heads/")) local_name["refs/heads/".len..] else local_name},
                     );
                     defer self.allocator.free(checkout_pattern);
-                    if (try self.getReflogSubject(allocator, root, "HEAD", checkout_pattern)) |checkout| {
-                        defer allocator.free(checkout);
-                        if (std.mem.indexOf(u8, checkout, "checkout: moving from ")) |start| {
-                            const rest = checkout[start + "checkout: moving from ".len ..];
+                    if (try self.getReflogSubject(allocator, root, "HEAD", checkout_pattern)) |reflog_checkout| {
+                        defer allocator.free(reflog_checkout);
+                        if (std.mem.indexOf(u8, reflog_checkout, "checkout: moving from ")) |start| {
+                            const rest = reflog_checkout[start + "checkout: moving from ".len ..];
                             if (std.mem.indexOf(u8, rest, " ")) |end| {
                                 if (try self.branchOrUpstream(allocator, root, rest[0..end])) |base| {
                                     branch.deinit(allocator);
@@ -2089,6 +2285,15 @@ fn freeRefs(allocator: Allocator, refs: []const GitRef) void {
     for (refs) |ref| freeRef(allocator, ref);
 }
 
+fn freeGitRemotes(allocator: Allocator, remotes: []GitRemote) void {
+    for (remotes) |remote| {
+        allocator.free(remote.name);
+        if (remote.fetch_url) |url| allocator.free(url);
+        if (remote.push_url) |url| allocator.free(url);
+    }
+    if (remotes.len > 0) allocator.free(remotes);
+}
+
 fn freeBranch(allocator: Allocator, branch: *GitBranch) void {
     if (branch.ref.name) |name| allocator.free(name);
     if (branch.ref.commit) |commit| allocator.free(commit);
@@ -2182,6 +2387,33 @@ pub fn parseGitmodules(allocator: Allocator, raw: []const u8) ![]GitSubmodule {
         try modules.append(allocator, owned);
     }
     return modules.toOwnedSlice(allocator);
+}
+
+/// Port of upstream `parseGitRemotes`. Duplicate `url`/`pushurl` keys use
+/// the first value, matching `GitConfigParser`.
+pub fn parseGitRemotes(allocator: Allocator, raw: []const u8) ![]GitRemote {
+    const sections = try GitConfigParser.parse(allocator, raw);
+    defer {
+        for (sections) |*section| section.properties.deinit(allocator);
+        allocator.free(sections);
+    }
+    var remotes: std.ArrayList(GitRemote) = .empty;
+    errdefer freeGitRemotes(allocator, remotes.items);
+    for (sections) |section| {
+        if (!std.mem.eql(u8, section.name, "remote")) continue;
+        const name = section.subsection orelse continue;
+        if (name.len == 0) continue;
+        const fetch_url = section.properties.get("url");
+        const push_url = section.properties.get("pushurl") orelse fetch_url;
+        const owned_name = try allocator.dupe(u8, name);
+        errdefer allocator.free(owned_name);
+        const owned_fetch = if (fetch_url) |value| try allocator.dupe(u8, value) else null;
+        errdefer if (owned_fetch) |value| allocator.free(value);
+        const owned_push = if (push_url) |value| try allocator.dupe(u8, value) else null;
+        errdefer if (owned_push) |value| allocator.free(value);
+        try remotes.append(allocator, .{ .name = owned_name, .fetch_url = owned_fetch, .push_url = owned_push });
+    }
+    return remotes.toOwnedSlice(allocator);
 }
 
 // ---------------------------------------------------------------------------
@@ -2983,6 +3215,59 @@ test "integration: stage supplied contents without changing the working file or 
     const added = (try cli.readRef(root, "new.txt", .index)).?;
     defer allocator.free(added);
     try std.testing.expectEqualStrings("new\n", added);
+}
+
+test "integration: status reports remotes, merge/rebase state and detached tags" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buffer);
+    const root = root_buffer[0..root_len];
+    if (!try gitOk(allocator, root, &.{"init"})) return error.SkipZigTest;
+    _ = try gitOk(allocator, root, &.{ "config", "core.autocrlf", "false" });
+    _ = try gitOk(allocator, root, &.{ "config", "user.name", "Test User" });
+    _ = try gitOk(allocator, root, &.{ "config", "user.email", "test@example.com" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "a.txt", .data = "a\n" });
+    if (!try gitOk(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try gitOk(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+    if (!try gitOk(allocator, root, &.{ "remote", "add", "origin", "file:///tmp/origin.git" })) return error.SkipZigTest;
+    if (!try gitOk(allocator, root, &.{ "remote", "set-url", "--push", "origin", "no_push" })) return error.SkipZigTest;
+
+    var cli = try Git.init(allocator, .{ .io = std.testing.io, .timeout_ms = 20_000 });
+    defer cli.deinit();
+
+    var state = try cli.status(root);
+    try std.testing.expectEqual(@as(usize, 1), state.remotes.len);
+    try std.testing.expectEqualStrings("origin", state.remotes[0].name);
+    try std.testing.expectEqualStrings("file:///tmp/origin.git", state.remotes[0].fetch_url.?);
+    try std.testing.expectEqualStrings("no_push", state.remotes[0].push_url.?);
+    try std.testing.expect(state.remotes[0].is_read_only);
+    try std.testing.expect(!state.merge_in_progress and !state.rebase_in_progress);
+    state.deinit(allocator);
+
+    // A real merge conflict marker makes status report the merge state.
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = ".git/MERGE_HEAD", .data = "0000000000000000000000000000000000000000\n" });
+    state = try cli.status(root);
+    try std.testing.expect(state.merge_in_progress);
+    state.deinit(allocator);
+    try tmp.dir.deleteFile(std.testing.io, ".git/MERGE_HEAD");
+
+    var rebase_path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const rebase_path = try std.fmt.bufPrint(&rebase_path_buffer, "{s}/.git/rebase-merge", .{root});
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, rebase_path);
+    state = try cli.status(root);
+    try std.testing.expect(state.rebase_in_progress);
+    state.deinit(allocator);
+    try std.Io.Dir.cwd().deleteTree(std.testing.io, rebase_path);
+
+    if (!try gitOk(allocator, root, &.{ "tag", "v1" })) return error.SkipZigTest;
+    if (!try gitOk(allocator, root, &.{ "checkout", "--detach", "v1" })) return error.SkipZigTest;
+    state = try cli.status(root);
+    try std.testing.expect(state.head != null);
+    try std.testing.expectEqual(GitRefType.tag, state.head.?.ref.ref_type);
+    try std.testing.expectEqualStrings("v1", state.head.?.ref.name.?);
+    state.deinit(allocator);
 }
 
 test "integration: temp repository status and readRef" {
