@@ -602,7 +602,19 @@ pub fn main(init: std.process.Init) !u8 {
             };
         }
         defer if (json_client) |client| client.deinit();
-        var editor = try Editor.createWithExtensions(allocator, io, paths.items[0], size.width, size.height, if (declarative) |*registry| registry else null, json_client);
+        const editor_files = @import("../vs/workbench/services/textfile/common/textFileService.zig");
+        var disk = @import("../vs/platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
+        defer disk.deinit();
+        var text_files = editor_files.TextFileService.init(allocator, &disk);
+        defer text_files.deinit();
+        var loaded = try text_files.resolve(paths.items[0], true);
+        defer loaded.deinit(allocator);
+        const resolved: @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").LoadedText = .{
+            .text = loaded.text,
+            .encoding_name = @tagName(loaded.encoding),
+            .absolute_path = loaded.absolute_path,
+        };
+        var editor = try Editor.createWithExtensionsFromLoadedText(allocator, io, &resolved, paths.items[0], size.width, size.height, if (declarative) |*registry| registry else null, json_client, .{});
         defer {
             editor.deinit();
             allocator.destroy(editor);

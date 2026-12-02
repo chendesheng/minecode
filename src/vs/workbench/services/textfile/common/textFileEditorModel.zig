@@ -1,358 +1,469 @@
-// Terminal subset of
-// `src/vs/workbench/services/textfile/common/textFileEditorModel.ts`:
-// text content/version/dirty state backed by `TextFileService`. BOM-based
-// encoding detection (UTF-8/UTF-16 LE/BE) is ported; heuristic charset
-// guessing, auto-save and external file events are not.
+// Port of `src/vs/workbench/services/textfile/common/textFileEditorModel.ts`:
+// the file lifecycle and working copy of an editor document.
+//
+// Upstream `TextFileEditorModel` owns the `TextModel` and is itself the
+// resource working copy. The terminal editor owns the shared
+// `EditorDocument` (text, undo, views), so this workbench model attaches to
+// that document through the editor-owned `FileLifecycle` contract and owns
+// everything file-related: encoding detection, save participants, the
+// asynchronous save queue, reload and the `IWorkingCopy` projection. The
+// editor never imports this module; the workbench attaches the lifecycle when
+// it registers a file-backed document.
 const std = @import("std");
+const Io = std.Io;
 const Allocator = std.mem.Allocator;
+const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
+const EditorDocument = editor_mod.EditorDocument;
 const text_file = @import("./textFileService.zig");
 const encoding_mod = @import("./encoding.zig");
 const TextFileService = text_file.TextFileService;
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const working_copy = @import("../../workingCopy/common/workingCopy.zig");
+const IWorkingCopy = working_copy.IWorkingCopy;
+const WorkingCopyListener = working_copy.WorkingCopyListener;
+const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
+
+/// Upstream `TEXT_FILE_EDITOR_MODEL_TYPE_ID`.
+pub const TYPE_ID = "workbench.editors.files.textFileEditor";
 
 pub const TextFileEditorModel = struct {
     allocator: Allocator,
-    path: []u8,
     text_files: *TextFileService,
-    content: ?[]u8 = null,
-    saved_content: ?[]u8 = null,
-    encoding: encoding_mod.Encoding = .utf8,
-    version: u32 = 0,
-    disposed: bool = false,
-    onDidChangeContent: Emitter(void),
-    onDidChangeDirty: Emitter(void),
-    onDidRevert: Emitter(void),
+    document: *EditorDocument,
+    /// Window scheduler used for asynchronous saves. Null keeps saves
+    /// synchronous (tests, headless callers).
+    window: ?*window_dispatch.Queue,
+    /// Resolver-owned models keep an explicit save alive across tab closure.
+    save_managed: bool,
+    pending_save: ?*SaveRequest = null,
+    queued_save: ?QueuedSave = null,
+    saving: bool = false,
+    saving_participants: bool = false,
+    dispose_listener: ?usize = null,
+    lifecycle: editor_mod.FileLifecycle = undefined,
 
-    pub fn create(allocator: Allocator, text_files: *TextFileService, path: []const u8) !*TextFileEditorModel {
+    /// Attaches the workbench file lifecycle to a file-backed document.
+    /// Attaching twice returns the existing model, matching the resolver's
+    /// idempotent `configureDocumentSave`.
+    pub fn attach(
+        allocator: Allocator,
+        text_files: *TextFileService,
+        document: *EditorDocument,
+        window: ?*window_dispatch.Queue,
+        managed: bool,
+    ) !*TextFileEditorModel {
+        if (document.file_lifecycle) |lifecycle| return @ptrCast(@alignCast(lifecycle.context));
         const self = try allocator.create(TextFileEditorModel);
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
-            .path = try allocator.dupe(u8, path),
             .text_files = text_files,
-            .onDidChangeContent = Emitter(void).init(allocator),
-            .onDidChangeDirty = Emitter(void).init(allocator),
-            .onDidRevert = Emitter(void).init(allocator),
+            .document = document,
+            .window = window,
+            .save_managed = managed,
         };
+        self.lifecycle = .{
+            .context = self,
+            .request_save = requestSaveCallback,
+            .save = saveCallback,
+            .cancel_pending_save = cancelPendingSaveCallback,
+            .has_pending_save = hasPendingSaveCallback,
+            .reload = reloadCallback,
+        };
+        self.dispose_listener = try document.on_will_dispose.listen(self, onDocumentDispose);
+        document.file_lifecycle = self.lifecycle;
         return self;
     }
 
+    /// Detaches the workbench lifecycle from a document whose resolver is
+    /// shutting down. The document may still be retained by other references,
+    /// but file saves are no longer available, matching the old teardown that
+    /// cleared the document's text-file service.
+    pub fn detach(document: *EditorDocument) void {
+        const lifecycle = document.file_lifecycle orelse return;
+        const self: *TextFileEditorModel = @ptrCast(@alignCast(lifecycle.context));
+        self.destroy();
+    }
+
     pub fn destroy(self: *TextFileEditorModel) void {
-        self.onDidChangeContent.deinit();
-        self.onDidChangeDirty.deinit();
-        self.onDidRevert.deinit();
-        if (self.content) |content| self.allocator.free(content);
-        if (self.saved_content) |content| self.allocator.free(content);
-        self.allocator.free(self.path);
-        self.disposed = true;
+        if (self.dispose_listener) |id| {
+            self.document.on_will_dispose.unlisten(id);
+            self.dispose_listener = null;
+        }
+        if (self.document.file_lifecycle) |lifecycle| {
+            if (lifecycle.context == @as(*anyopaque, @ptrCast(self))) self.document.file_lifecycle = null;
+        }
+        self.cancelPendingSave();
         self.allocator.destroy(self);
     }
 
-    pub fn load(self: *TextFileEditorModel) !void {
-        const result = try self.text_files.readWithEncoding(self.path, self.allocator);
-        errdefer self.allocator.free(result.text);
-        const text = result.text;
-        if (self.content) |content| self.allocator.free(content);
-        if (self.saved_content) |content| self.allocator.free(content);
-        self.content = text;
-        self.encoding = result.encoding;
-        self.saved_content = try self.allocator.dupe(u8, text);
-        self.version +%= 1;
-        try self.onDidChangeContent.fire({});
-        try self.onDidChangeDirty.fire({});
+    fn onDocumentDispose(_: void, self: *TextFileEditorModel) !void {
+        self.dispose_listener = null;
+        self.document.file_lifecycle = null;
+        self.cancelPendingSave();
+        self.allocator.destroy(self);
     }
 
-    pub fn getText(self: *const TextFileEditorModel) []const u8 {
-        return self.content orelse "";
+    pub fn currentEncoding(self: *const TextFileEditorModel) encoding_mod.Encoding {
+        return std.meta.stringToEnum(encoding_mod.Encoding, self.document.encodingName()) orelse .utf8;
     }
 
     pub fn isDirty(self: *const TextFileEditorModel) bool {
-        const saved = self.saved_content orelse return false;
-        return !std.mem.eql(u8, self.getText(), saved);
+        return self.document.isDirty();
     }
-
-    pub fn versionId(self: *const TextFileEditorModel) u32 {
-        return self.version;
-    }
-
-    pub fn updateContent(self: *TextFileEditorModel, text: []const u8) !void {
-        const copy = try self.allocator.dupe(u8, text);
-        if (self.content) |content| self.allocator.free(content);
-        self.content = copy;
-        self.version +%= 1;
-        try self.onDidChangeContent.fire({});
-        try self.onDidChangeDirty.fire({});
-    }
-
-    pub fn setEncoding(self: *TextFileEditorModel, encoding: encoding_mod.Encoding) void {
-        self.encoding = encoding;
-    }
-
-    pub fn getEncoding(self: *const TextFileEditorModel) encoding_mod.Encoding {
-        return self.encoding;
-    }
-
-    pub const SaveOptions = struct {
-        skip_save_participants: bool = false,
-    };
 
     pub fn save(self: *TextFileEditorModel) !void {
-        return self.saveWithOptions(.{});
-    }
-
-    pub fn saveWithOptions(self: *TextFileEditorModel, options: SaveOptions) !void {
-        const was_dirty = self.isDirty();
-        if (!options.skip_save_participants) {
-            for (self.text_files.save_participants.items) |participant| {
-                try participant.participate(participant.context, self);
+        if (self.pending_save != null) return error.SaveInProgress;
+        if (!@import("builtin").is_test) {
+            if (self.window) |window| {
+                if (window.scheduler != null) return error.AsyncSaveRequired;
             }
         }
-        const dirty_after_participants = self.isDirty();
-        try self.text_files.writeWithEncoding(self.path, self.getText(), self.encoding);
-        if (self.saved_content) |content| self.allocator.free(content);
-        self.saved_content = try self.allocator.dupe(u8, self.getText());
-        if (was_dirty or dirty_after_participants) try self.onDidChangeDirty.fire({});
+        return self.saveWithIo(self.document.io);
     }
 
-    pub const RevertOptions = struct {
-        /// Soft revert keeps the current text and marks it as saved instead of
-        /// reloading the file from disk.
-        soft: bool = false,
+    fn saveWithIo(self: *TextFileEditorModel, executor: Io) !void {
+        try executor.checkCancel();
+        if (self.saving) return error.SaveInProgress;
+        self.saving = true;
+        defer self.saving = false;
+        self.saving_participants = true;
+        defer self.saving_participants = false;
+        try self.text_files.participateInDocumentSave(self.document.model, executor);
+        try executor.checkCancel();
+        // A save participant is allowed to modify the live model before the
+        // snapshot. Edits made while the detached write is running stay dirty.
+        const version = self.document.model.getAlternativeVersionId();
+        if (self.pending_save) |request| request.version = self.document.model.getVersionId();
+        const value = try self.document.model.getValue(.TextDefined, true);
+        defer value.deinit();
+        const path = try self.allocator.dupe(u8, self.document.path);
+        defer self.allocator.free(path);
+        const encoded = try encoding_mod.encode(self.allocator, value.items, self.currentEncoding());
+        defer self.allocator.free(encoded);
+        try window_dispatch.workerCall(executor, writeSnapshot, .{ window_dispatch.backingIo(executor), path, encoded });
+
+        self.document.markSaved(version);
+        self.document.didSave();
+    }
+
+    fn writeSnapshot(io: Io, path: []const u8, encoded: []const u8) !void {
+        const cwd = Io.Dir.cwd();
+        var exists = true;
+        const maybe_file = cwd.openFile(io, path, .{}) catch |err| switch (err) {
+            error.FileNotFound => blk: {
+                exists = false;
+                break :blk null;
+            },
+            else => return err,
+        };
+        if (maybe_file) |file| file.close(io);
+        var atomic = try cwd.createFileAtomic(io, path, .{ .replace = exists });
+        defer atomic.deinit(io);
+        try atomic.file.writeStreamingAll(io, encoded);
+        if (exists) try atomic.replace(io) else try atomic.link(io);
+    }
+
+    const SaveListeners = std.ArrayList(editor_mod.SaveCompletion);
+    const QueuedSave = struct {
+        window: *window_dispatch.Queue,
+        listeners: SaveListeners = .empty,
     };
 
-    pub fn revert(self: *TextFileEditorModel) !void {
-        return self.revertWithOptions(.{});
+    const SaveRequest = struct {
+        model: *TextFileEditorModel,
+        document: *EditorDocument,
+        window: *window_dispatch.Queue,
+        listeners: SaveListeners,
+        version: u32,
+        future: Io.Future(anyerror!void),
+        completion: window_dispatch.Task,
+
+        fn run(self: *SaveRequest) anyerror!void {
+            defer self.completion.post();
+            try self.model.saveWithIo(self.window.io);
+        }
+
+        fn complete(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *SaveRequest = @ptrCast(@alignCast(context));
+            const model = self.model;
+            const document = self.document;
+            const result: anyerror!bool = if (self.future.await(self.window.io)) !document.isDirty() else |err| err;
+            model.pending_save = null;
+            const listeners = self.listeners;
+            const allocator = document.allocator;
+            allocator.destroy(self);
+            // The request's retained document survives dirty-state disposal
+            // and callbacks that close the final editor.
+            defer document.release();
+            if (result) |_| {} else |err| {
+                for (document.editors.items) |editor| editor.setMessage("Unable to save: {s}", .{@errorName(err)});
+            }
+            const queued = model.queued_save;
+            model.queued_save = null;
+            var queued_result: ?anyerror!bool = null;
+            if (queued) |value| {
+                if (result catch false) {
+                    queued_result = true;
+                } else {
+                    model.startSave(value.window, value.listeners) catch |err| {
+                        queued_result = err;
+                    };
+                }
+            }
+            deliverSaveListeners(allocator, listeners, result);
+            if (queued_result) |value| deliverSaveListeners(allocator, queued.?.listeners, value);
+            return true;
+        }
+    };
+
+    fn deliverSaveListeners(allocator: Allocator, listeners: SaveListeners, result: anyerror!bool) void {
+        var owned = listeners;
+        defer owned.deinit(allocator);
+        for (owned.items) |callback| callback.complete(callback.context, result);
     }
 
-    pub fn revertWithOptions(self: *TextFileEditorModel, options: RevertOptions) !void {
-        if (options.soft) {
-            const saved = try self.allocator.dupe(u8, self.getText());
-            if (self.saved_content) |old| self.allocator.free(old);
-            self.saved_content = saved;
-            try self.onDidChangeDirty.fire({});
-        } else {
-            try self.load();
+    fn startSave(self: *TextFileEditorModel, queue: *window_dispatch.Queue, listeners: SaveListeners) !void {
+        const request = try self.allocator.create(SaveRequest);
+        errdefer self.allocator.destroy(request);
+        request.* = .{
+            .model = self,
+            .document = self.document,
+            .window = queue,
+            .listeners = listeners,
+            .version = self.document.model.getVersionId(),
+            .future = undefined,
+            .completion = .{ .queue = queue, .context = request, .run = SaveRequest.complete, .progress = true },
+        };
+        request.future = try queue.io.concurrent(SaveRequest.run, .{request});
+        self.document.retain();
+        self.pending_save = request;
+    }
+
+    /// Port of `TextFileEditorModel.save`: coalesce a save of the current
+    /// version with the pending write, queue a newer version behind it, and
+    /// refuse recursive saves from a save participant.
+    pub fn requestSave(self: *TextFileEditorModel, listener: ?editor_mod.SaveCompletion) !void {
+        if (self.saving_participants) {
+            if (listener) |callback| callback.complete(callback.context, !self.isDirty());
+            return;
         }
-        try self.onDidRevert.fire({});
+        if (self.pending_save) |request| {
+            if (request.version == self.document.model.getVersionId()) {
+                if (listener) |callback| try request.listeners.append(self.allocator, callback);
+                return;
+            }
+            // A changed version is saved after the current disk write.
+            if (self.queued_save == null) self.queued_save = .{ .window = request.window };
+            if (listener) |callback| try self.queued_save.?.listeners.append(self.allocator, callback);
+            return;
+        }
+        if (self.saving) return error.SaveInProgress;
+        if (self.window) |queue| {
+            if (queue.scheduler != null) {
+                var listeners: SaveListeners = .empty;
+                errdefer listeners.deinit(self.allocator);
+                if (listener) |callback| try listeners.append(self.allocator, callback);
+                return self.startSave(queue, listeners);
+            }
+        }
+        try self.save();
+        if (listener) |callback| callback.complete(callback.context, true);
+    }
+
+    pub fn cancelPendingSave(self: *TextFileEditorModel) void {
+        const request = self.pending_save orelse return;
+        const allocator = self.allocator;
+        const queued = self.queued_save;
+        self.queued_save = null;
+        request.future.cancel(request.window.io) catch {};
+        request.completion.schedule(null);
+        self.pending_save = null;
+        const listeners = request.listeners;
+        allocator.destroy(request);
+        // The active save owns a document reference until every listener is
+        // notified.
+        defer self.document.release();
+        deliverSaveListeners(allocator, listeners, error.Canceled);
+        if (queued) |value| deliverSaveListeners(allocator, value.listeners, error.Canceled);
+    }
+
+    /// Reloads the decoded file into the document. Encoding detection belongs
+    /// to the text-file service, not the editor.
+    pub fn reload(self: *TextFileEditorModel) !void {
+        var content = try self.text_files.readWithEncoding(self.document.path, self.allocator);
+        defer content.deinit(self.allocator);
+        self.document.setEncoding(@tagName(content.encoding));
+        if (self.document.editors.items.len > 0) {
+            try self.document.editors.items[0].applyReloadedContent(content.text);
+        } else {
+            _ = try self.document.replaceGeneratedContents(content.text);
+        }
+    }
+
+    /// `soft` is the working-copy shutdown path: upstream clears the modified
+    /// state without reloading the model. A hard revert reloads from disk.
+    pub fn revert(self: *TextFileEditorModel, soft: bool) !void {
+        if (soft) {
+            self.document.setFileDirty(false);
+            return;
+        }
+        try self.reload();
+    }
+
+    fn requestSaveCallback(context: *anyopaque, listener: ?editor_mod.SaveCompletion) anyerror!void {
+        const self: *TextFileEditorModel = @ptrCast(@alignCast(context));
+        return self.requestSave(listener);
+    }
+    fn saveCallback(context: *anyopaque) anyerror!void {
+        const self: *TextFileEditorModel = @ptrCast(@alignCast(context));
+        return self.save();
+    }
+    fn cancelPendingSaveCallback(context: *anyopaque) void {
+        const self: *TextFileEditorModel = @ptrCast(@alignCast(context));
+        self.cancelPendingSave();
+    }
+    fn hasPendingSaveCallback(context: *anyopaque) bool {
+        const self: *TextFileEditorModel = @ptrCast(@alignCast(context));
+        return self.pending_save != null;
+    }
+    fn reloadCallback(context: *anyopaque) anyerror!void {
+        const self: *TextFileEditorModel = @ptrCast(@alignCast(context));
+        return self.reload();
+    }
+
+    // -----------------------------------------------------------------------
+    // `IWorkingCopy` projection
+    // -----------------------------------------------------------------------
+    pub fn interface(self: *TextFileEditorModel) IWorkingCopy {
+        return workingCopyInterface(self.document);
     }
 };
 
-test "TextFileEditorModel tracks content, version and dirty state" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const root_len = try tmp.dir.realPath(io, &buffer);
-    const root = buffer[0..root_len];
-    const path = try std.fs.path.join(allocator, &.{ root, "model.txt" });
-    defer allocator.free(path);
+/// Projects a document registered with the workbench through the
+/// `IWorkingCopy` contract. The document is the stable identity so split views
+/// and repeated registrations resolve to the same registration.
+pub fn workingCopyInterface(document: *EditorDocument) IWorkingCopy {
+    return .{
+        .context = document,
+        .resource = wcResource,
+        .resource_uri = wcResourceUri,
+        .type_id = wcTypeId,
+        .name = wcName,
+        .is_dirty = wcIsDirty,
+        .is_modified = wcIsDirty,
+        .save_fn = wcSave,
+        .request_save_fn = wcRequestSave,
+        .revert_fn = wcRevert,
+        .add_dirty_listener = wcAddDirty,
+        .remove_dirty_listener = wcRemoveDirty,
+        .add_content_listener = wcAddContent,
+        .remove_content_listener = wcRemoveContent,
+        .add_save_listener = wcAddSave,
+        .remove_save_listener = wcRemoveSave,
+    };
+}
 
-    var files = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
-    defer files.deinit();
-    var text_files = TextFileService.init(allocator, &files);
-    try text_files.write(path, "one");
-    var model = try TextFileEditorModel.create(allocator, &text_files, path);
-    defer model.destroy();
-    const Listener = struct {
-        fn onDirty(_: void, count: *usize) anyerror!void {
-            count.* += 1;
+/// Convenience for the host that registers a mounted editor as a working
+/// copy.
+pub fn workingCopyForEditor(editor: *editor_mod.Editor) IWorkingCopy {
+    return workingCopyInterface(editor.document);
+}
+
+/// Bridges the workbench save completion used by editor inputs onto the
+/// editor-owned save completion of the document's file lifecycle.
+pub fn requestEditorSave(editor: *editor_mod.Editor, completion: ?working_copy.SaveCompletion) !void {
+    return wcRequestSave(editor.document, completion);
+}
+
+fn documentOf(context: *anyopaque) *EditorDocument {
+    return @ptrCast(@alignCast(context));
+}
+
+fn wcResource(context: *anyopaque) []const u8 {
+    return documentOf(context).path;
+}
+fn wcResourceUri(context: *anyopaque) std.Uri {
+    return documentOf(context).model.uri();
+}
+fn wcTypeId(_: *anyopaque) []const u8 {
+    return TYPE_ID;
+}
+fn wcName(context: *anyopaque) []const u8 {
+    return std.fs.path.basename(documentOf(context).path);
+}
+fn wcIsDirty(context: *anyopaque) bool {
+    return documentOf(context).isDirty();
+}
+fn wcSave(context: *anyopaque) !void {
+    try documentOf(context).save();
+}
+fn wcRequestSave(context: *anyopaque, listener: ?working_copy.SaveCompletion) !void {
+    const document = documentOf(context);
+    const completion = listener orelse return document.requestSave(null);
+    const Wrapper = struct {
+        allocator: Allocator,
+        completion: working_copy.SaveCompletion,
+
+        fn complete(raw_context: *anyopaque, result: anyerror!bool) void {
+            const self: *@This() = @ptrCast(@alignCast(raw_context));
+            const allocator = self.allocator;
+            const callback = self.completion;
+            allocator.destroy(self);
+            callback.complete(callback.context, result);
         }
     };
-    var dirty_events: usize = 0;
-    _ = try model.onDidChangeDirty.listen(&dirty_events, Listener.onDirty);
-    try model.load();
-    try std.testing.expectEqualStrings("one", model.getText());
-    try std.testing.expect(!model.isDirty());
-    const version = model.versionId();
-
-    try model.updateContent("two");
-    try std.testing.expect(model.isDirty());
-    try std.testing.expect(dirty_events > 0);
-    try std.testing.expect(model.versionId() != version);
-    try model.save();
-    try std.testing.expect(!model.isDirty());
-    const dirty_after_save = dirty_events;
-    try model.save();
-    try std.testing.expectEqual(dirty_after_save, dirty_events);
-    const saved = try text_files.read(path, allocator);
-    defer allocator.free(saved);
-    try std.testing.expectEqualStrings("two", saved);
-
-    try model.updateContent("three");
-    try std.testing.expect(model.isDirty());
-    try model.revert();
-    try std.testing.expectEqualStrings("two", model.getText());
-    try std.testing.expect(!model.isDirty());
+    const wrapper = try document.allocator.create(Wrapper);
+    wrapper.* = .{ .allocator = document.allocator, .completion = completion };
+    errdefer document.allocator.destroy(wrapper);
+    return document.requestSave(.{ .context = wrapper, .complete = Wrapper.complete });
 }
-
-test "TextFileEditorModel reports missing files" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var files = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
-    defer files.deinit();
-    var text_files = TextFileService.init(allocator, &files);
-    var model = try TextFileEditorModel.create(allocator, &text_files, "/definitely/not/here.txt");
-    defer model.destroy();
-    try std.testing.expectError(error.FileNotFound, model.load());
-    try std.testing.expectEqualStrings("", model.getText());
+fn wcRevert(context: *anyopaque, soft: bool) !void {
+    const document = documentOf(context);
+    if (soft) {
+        document.setFileDirty(false);
+        return;
+    }
+    try document.reload();
 }
-
-test "TextFileEditorModel creates missing parents when saving" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const root_len = try tmp.dir.realPath(io, &buffer);
-    const root = buffer[0..root_len];
-    const path = try std.fs.path.join(allocator, &.{ root, "a", "b", "model.txt" });
-    defer allocator.free(path);
-
-    var files = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
-    defer files.deinit();
-    var text_files = TextFileService.init(allocator, &files);
-    var model = try TextFileEditorModel.create(allocator, &text_files, path);
-    defer model.destroy();
-    try model.updateContent("created");
-    try model.save();
-    try std.testing.expect(files.existsFile(path));
-    try std.testing.expect(!model.isDirty());
+fn wcAddDirty(context: *anyopaque, listener: WorkingCopyListener) void {
+    documentOf(context).dirty_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
 }
-
-test "TextFileEditorModel preserves BOM encodings across load and save" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const root_len = try tmp.dir.realPath(io, &buffer);
-    const path = try std.fs.path.join(allocator, &.{ buffer[0..root_len], "encoded.txt" });
-    defer allocator.free(path);
-
-    var files = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
-    defer files.deinit();
-    var text_files = TextFileService.init(allocator, &files);
-
-    try text_files.writeWithEncoding(path, "hello", .utf8_with_bom);
-    var model = try TextFileEditorModel.create(allocator, &text_files, path);
-    defer model.destroy();
-    try model.load();
-    try std.testing.expectEqualStrings("hello", model.getText());
-    try std.testing.expectEqual(encoding_mod.Encoding.utf8_with_bom, model.getEncoding());
-
-    try model.updateContent("changed");
-    try model.save();
-    const read_back = try text_files.readWithEncoding(path, allocator);
-    defer allocator.free(read_back.text);
-    try std.testing.expectEqualStrings("changed", read_back.text);
-    try std.testing.expectEqual(encoding_mod.Encoding.utf8_with_bom, read_back.encoding);
-
-    try text_files.writeWithEncoding(path, "utf16 text", .utf16le_with_bom);
-    try model.load();
-    try std.testing.expectEqualStrings("utf16 text", model.getText());
-    try std.testing.expectEqual(encoding_mod.Encoding.utf16le_with_bom, model.getEncoding());
-    try model.updateContent("utf16 changed");
-    try model.save();
-    const utf16_read = try text_files.readWithEncoding(path, allocator);
-    defer allocator.free(utf16_read.text);
-    try std.testing.expectEqualStrings("utf16 changed", utf16_read.text);
-    try std.testing.expectEqual(encoding_mod.Encoding.utf16le_with_bom, utf16_read.encoding);
-}
-
-test "TextFileEditorModel runs save participants and honors skip/error" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const root_len = try tmp.dir.realPath(io, &buffer);
-    const path = try std.fs.path.join(allocator, &.{ buffer[0..root_len], "participants.txt" });
-    defer allocator.free(path);
-
-    var files = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
-    defer files.deinit();
-    var text_files = TextFileService.init(allocator, &files);
-    defer text_files.deinit();
-    try text_files.write(path, "initial");
-
-    var model = try TextFileEditorModel.create(allocator, &text_files, path);
-    defer model.destroy();
-    try model.load();
-    try model.updateContent("foo");
-
-    const Participant = struct {
-        count: usize = 0,
-        fail: bool = false,
-
-        fn participate(context: *anyopaque, raw_model: *anyopaque) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.count += 1;
-            if (self.fail) return error.ParticipantFailed;
-            const editor_model: *TextFileEditorModel = @ptrCast(@alignCast(raw_model));
-            try editor_model.updateContent("bar");
+fn wcRemoveDirty(context: *anyopaque, listener: WorkingCopyListener) void {
+    const document = documentOf(context);
+    var index: usize = 0;
+    while (index < document.dirty_listeners.items.len) : (index += 1) {
+        const current = document.dirty_listeners.items[index];
+        if (current.context == listener.context and current.callback == listener.callback) {
+            _ = document.dirty_listeners.orderedRemove(index);
+            return;
         }
-    };
-    var participant = Participant{};
-    try text_files.addSaveParticipant(&participant, Participant.participate);
-
-    try model.save();
-    try std.testing.expectEqual(@as(usize, 1), participant.count);
-    try std.testing.expectEqualStrings("bar", model.getText());
-    try std.testing.expect(!model.isDirty());
-
-    try model.updateContent("skipped");
-    try model.saveWithOptions(.{ .skip_save_participants = true });
-    try std.testing.expectEqual(@as(usize, 1), participant.count);
-    const skipped = try text_files.read(path, allocator);
-    defer allocator.free(skipped);
-    try std.testing.expectEqualStrings("skipped", skipped);
-
-    try model.updateContent("failing");
-    participant.fail = true;
-    try std.testing.expectError(error.ParticipantFailed, model.save());
-    try std.testing.expect(model.isDirty());
-    const unchanged = try text_files.read(path, allocator);
-    defer allocator.free(unchanged);
-    try std.testing.expectEqualStrings("skipped", unchanged);
+    }
 }
-
-test "TextFileEditorModel supports soft and hard revert" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const root_len = try tmp.dir.realPath(io, &buffer);
-    const path = try std.fs.path.join(allocator, &.{ buffer[0..root_len], "revert.txt" });
-    defer allocator.free(path);
-
-    var files = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
-    defer files.deinit();
-    var text_files = TextFileService.init(allocator, &files);
-    defer text_files.deinit();
-    try text_files.write(path, "on disk");
-
-    var model = try TextFileEditorModel.create(allocator, &text_files, path);
-    defer model.destroy();
-    try model.load();
-
-    var revert_events: usize = 0;
-    _ = try model.onDidRevert.listen(&revert_events, struct {
-        fn onRevert(_: void, context: *usize) anyerror!void {
-            context.* += 1;
+fn wcAddContent(context: *anyopaque, listener: WorkingCopyListener) void {
+    documentOf(context).content_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
+}
+fn wcRemoveContent(context: *anyopaque, listener: WorkingCopyListener) void {
+    const document = documentOf(context);
+    var index: usize = 0;
+    while (index < document.content_listeners.items.len) : (index += 1) {
+        const current = document.content_listeners.items[index];
+        if (current.context == listener.context and current.callback == listener.callback) {
+            _ = document.content_listeners.orderedRemove(index);
+            return;
         }
-    }.onRevert);
-
-    try model.updateContent("dirty");
-    try model.revertWithOptions(.{ .soft = true });
-    try std.testing.expectEqualStrings("dirty", model.getText());
-    try std.testing.expect(!model.isDirty());
-    try std.testing.expectEqual(@as(usize, 1), revert_events);
-
-    try model.updateContent("dirty again");
-    try model.revert();
-    try std.testing.expectEqualStrings("on disk", model.getText());
-    try std.testing.expect(!model.isDirty());
-    try std.testing.expectEqual(@as(usize, 2), revert_events);
+    }
+}
+fn wcAddSave(context: *anyopaque, listener: WorkingCopyListener) void {
+    documentOf(context).save_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
+}
+fn wcRemoveSave(context: *anyopaque, listener: WorkingCopyListener) void {
+    const document = documentOf(context);
+    var index: usize = 0;
+    while (index < document.save_listeners.items.len) : (index += 1) {
+        const current = document.save_listeners.items[index];
+        if (current.context == listener.context and current.callback == listener.callback) {
+            _ = document.save_listeners.orderedRemove(index);
+            return;
+        }
+    }
 }

@@ -362,7 +362,8 @@ pub const NativeEditorHost = struct {
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 if (!tab.isDiff() and pathsEqual(tab.editor.path, path)) {
-                    return tab.editor.requestSave(completion);
+                    const text_file_model = @import("../../../services/textfile/common/textFileEditorModel.zig");
+                    return text_file_model.requestEditorSave(tab.editor, completion);
                 }
             }
         }

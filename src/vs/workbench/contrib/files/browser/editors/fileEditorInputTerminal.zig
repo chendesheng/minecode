@@ -6,7 +6,9 @@
 // owns the text model, undo stack and view state, so the input owns the
 // `Editor` directly and exposes its path, dirty state and save operation to
 // the ported `EditorGroupModel`. The tab strip and editor-part shell consume
-// this input; encoding, file services and external changes remain unported.
+// this input. File resolution happens in the workbench before the editor is
+// constructed; save, encoding and the working copy belong to the workbench
+// text-file model attached when the document is registered.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -106,7 +108,8 @@ pub const FileEditorInput = struct {
 
     fn requestSave(base: *EditorInput, _: GroupIdentifier, completion: ?editor_input.SaveCompletion) !void {
         const self: *FileEditorInput = @ptrCast(@alignCast(base.impl.?));
-        return self.editor.requestSave(completion);
+        const text_file_model = @import("../../../../services/textfile/common/textFileEditorModel.zig");
+        return text_file_model.requestEditorSave(self.editor, completion);
     }
 
     fn save(base: *EditorInput, group: GroupIdentifier) anyerror!SaveResult {
@@ -202,13 +205,25 @@ pub const FileEditorSerializer = struct {
     fn deserialize(context: *anyopaque, data: []const u8) anyerror!?*EditorInput {
         const self: *FileEditorSerializer = @ptrCast(@alignCast(context));
         const text_files = @import("../../../../services/textfile/common/textFileService.zig");
+        const editor_mod = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
         const editor = blk: {
             for (self.resolved_documents.items) |document| {
                 if (text_files.samePath(self.allocator, self.io, document.path, data)) {
                     break :blk Editor.createViewFromDocument(document, self.width, self.height, .{ .reserve_scrollbar = true }) catch return null;
                 }
             }
-            const created = Editor.createWithOptions(self.allocator, self.io, data, self.width, self.height, .{ .reserve_scrollbar = true, .undo_store = self.undo_store }) catch return null;
+            var files = @import("../../../../../platform/files/common/fileService.zig").DiskFileService.init(self.allocator, self.io);
+            defer files.deinit();
+            var service = text_files.TextFileService.init(self.allocator, &files);
+            defer service.deinit();
+            var loaded = service.resolve(data, true) catch return null;
+            defer loaded.deinit(self.allocator);
+            const resolved: editor_mod.LoadedText = .{
+                .text = loaded.text,
+                .encoding_name = @tagName(loaded.encoding),
+                .absolute_path = loaded.absolute_path,
+            };
+            const created = Editor.createFromLoadedText(self.allocator, self.io, &resolved, data, self.width, self.height, .{ .reserve_scrollbar = true, .undo_store = self.undo_store }) catch return null;
             self.resolved_documents.append(self.allocator, created.document) catch |err| {
                 created.deinit();
                 self.allocator.destroy(created);

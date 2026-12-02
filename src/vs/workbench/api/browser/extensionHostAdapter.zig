@@ -1844,7 +1844,7 @@ pub const Extensions = struct {
             const self: *DocumentSaveRequest = @ptrCast(@alignCast(context));
             self.channel = channel;
             self.id = id;
-            self.document.requestSave(self.owner.services.window, .{ .context = self, .complete = complete }) catch |err| complete(self, err);
+            self.document.requestSave(.{ .context = self, .complete = complete }) catch |err| complete(self, err);
         }
 
         fn complete(context: *anyopaque, result: anyerror!bool) void {

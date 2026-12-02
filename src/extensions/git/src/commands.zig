@@ -583,7 +583,7 @@ pub const CommandContribution = struct {
                 switch (operation) {
                     .stage => {
                         const text = try staging.applyLineChanges(a, changes.original_model, editor.model, &.{selected});
-                        try provider.stage(path, text, editor.getEncoding());
+                        try provider.stage(path, text, std.meta.stringToEnum(@import("../../../vs/workbench/services/textfile/common/encoding.zig").Encoding, editor.getEncoding()) orelse .utf8);
                     },
                     .revert => {
                         if (editor.isReadOnly()) return error.ReadOnly;
@@ -619,7 +619,7 @@ pub const CommandContribution = struct {
                         }
                         std.mem.sort(staging.LineChange, inverted.items, {}, staging.compareLineChanges);
                         const text = try staging.applyLineChanges(a, editor.model, changes.original_model, inverted.items);
-                        try provider.stage(path, text, editor.getEncoding());
+                        try provider.stage(path, text, std.meta.stringToEnum(@import("../../../vs/workbench/services/textfile/common/encoding.zig").Encoding, editor.getEncoding()) orelse .utf8);
                     },
                 }
                 if (operation != .unstage) try editor.setCursorPosition(.init(@min(selected.modifiedStartLineNumber +| 1, editor.model.getLineCount()), 1));

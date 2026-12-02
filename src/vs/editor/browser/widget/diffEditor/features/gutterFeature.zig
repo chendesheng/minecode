@@ -413,7 +413,7 @@ pub const DiffGutterToolbar = struct {
             const command = menu_api.MenuItemAction.from(action) orelse continue;
             const staged_value = try computeStagedValue(allocator, mapping, self.original.model, self.modified.model);
             defer allocator.free(staged_value);
-            const argument: DiffEditorSelectionHunkToolbarContext = .{ .mapping = mapping, .originalWithModifiedChanges = staged_value, .modifiedUri = self.modified.model.uri(), .originalUri = self.original.model.uri(), .modifiedEncoding = @tagName(self.modified.getEncoding()) };
+            const argument: DiffEditorSelectionHunkToolbarContext = .{ .mapping = mapping, .originalWithModifiedChanges = staged_value, .modifiedUri = self.modified.model.uri(), .originalUri = self.original.model.uri(), .modifiedEncoding = self.modified.getEncoding() };
             try command.runWithArgument(CommandArgument.from(DiffEditorSelectionHunkToolbarContext, &argument));
             return;
         };

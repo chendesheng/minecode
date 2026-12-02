@@ -4,6 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const text_file = @import("../../textfile/common/textFileService.zig");
+const text_file_model = @import("../../textfile/common/textFileEditorModel.zig");
 const encoding = @import("../../textfile/common/encoding.zig");
 const uri_util = @import("../../../../base/common/stdUri.zig");
 const DiskFileService = @import("../../../../platform/files/common/fileService.zig").DiskFileService;
@@ -356,11 +357,14 @@ pub const TextModelResolverService = struct {
         }
     };
 
+    /// File-backed documents get the workbench text-file lifecycle. It owns
+    /// encoding, save participants, asynchronous writes and the working-copy
+    /// projection; the document only forwards to it. Read-only and non-file
+    /// models keep no lifecycle, matching upstream's resolved text models.
     fn configureDocumentSave(self: *TextModelResolverService, document: *EditorDocument, readonly: bool) void {
         if (readonly or !std.mem.eql(u8, document.model.uri().scheme, "file")) return;
-        document.save_window = self.window;
-        document.save_managed = true;
-        if (self.text_files) |service| document.text_file_service = service;
+        const service = self.text_files orelse return;
+        _ = text_file_model.TextFileEditorModel.attach(self.allocator, service, document, self.window, true) catch {};
     }
 
     pub fn registerDocument(self: *TextModelResolverService, document: *EditorDocument, readonly: bool) !void {
@@ -658,7 +662,7 @@ pub const TextModelResolverService = struct {
                                 };
                             }
                             if (owner) |reference| if (value.encoding) |name| if (std.meta.stringToEnum(encoding.Encoding, name)) |kind| {
-                                documentOf(reference).setEncoding(kind);
+                                documentOf(reference).setEncoding(@tagName(kind));
                             };
                         }
                     } else self.failure = error.BinaryFile;
@@ -799,10 +803,11 @@ pub const TextModelResolverService = struct {
                     doc(context).setFileDirty(value);
                 }
                 fn getEncoding(context: *anyopaque) encoding.Encoding {
-                    return doc(context).encoding;
+                    return std.meta.stringToEnum(encoding.Encoding, doc(context).encodingName()) orelse .utf8;
                 }
                 fn update(context: *anyopaque, text: []const u8, charset: encoding.Encoding, dirty_value: bool) !void {
-                    try doc(context).applyFileOperationContents(text, charset, dirty_value);
+                    doc(context).setEncoding(@tagName(charset));
+                    try doc(context).applyFileOperationContents(text, dirty_value);
                 }
                 fn setLanguage(context: *anyopaque, language: []const u8) !void {
                     try doc(context).setLanguage(language);
@@ -934,7 +939,7 @@ const ResourceModelCollection = struct {
             var pending: ?*EditorDocument = null;
             var scan = self.entries.valueIterator();
             while (scan.next()) |entry| {
-                if (entry.*.document.pending_save != null) {
+                if (entry.*.document.hasPendingSave()) {
                     pending = entry.*.document;
                     break;
                 }
@@ -951,10 +956,7 @@ const ResourceModelCollection = struct {
         // with active references destroys itself on the last release.
         var iterator = self.entries.valueIterator();
         while (iterator.next()) |value| {
-            const document = value.*.document;
-            document.save_managed = false;
-            document.save_window = null;
-            document.text_file_service = null;
+            text_file_model.TextFileEditorModel.detach(value.*.document);
             self.on_model_removed.fire(value.*.modelInterface()) catch {};
             value.*.detach();
         }
@@ -1107,7 +1109,7 @@ const CachedContentRequest = struct {
         const uri = try uri_util.encodedResource(a, document.model.uri());
         const path = try a.dupe(u8, document.path);
         const content = try a.dupe(u8, text.items);
-        self.* = .{ .arena = arena, .uri = uri, .path = path, .text = content, .encoding_name = @tagName(document.encoding), .is_working_file = working_file };
+        self.* = .{ .arena = arena, .uri = uri, .path = path, .text = content, .encoding_name = document.encodingName(), .is_working_file = working_file };
         return .{ .context = self, .read = read, .destroy = destroy };
     }
     fn read(context: *anyopaque, a: Allocator) !resolver.TextContentRequest.Result {

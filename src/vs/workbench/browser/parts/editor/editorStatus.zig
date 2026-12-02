@@ -58,7 +58,7 @@ pub const IEditorStatusTarget = struct {
     selection: *const fn (context: *anyopaque) SelectionStatus,
     indentation: *const fn (context: *anyopaque) IndentationStatus,
     eol: *const fn (context: *anyopaque) EOL,
-    encoding: *const fn (context: *anyopaque) encoding_mod.Encoding,
+    encoding: *const fn (context: *anyopaque) []const u8,
     language_id: *const fn (context: *anyopaque) []const u8,
     language_name: *const fn (context: *anyopaque) []const u8,
     languages: *const fn (context: *anyopaque, allocator: Allocator) anyerror![]const LanguageNameIdPair,
@@ -68,7 +68,7 @@ pub const IEditorStatusTarget = struct {
     indentation_to_spaces: *const fn (context: *anyopaque) anyerror!void,
     indentation_to_tabs: *const fn (context: *anyopaque) anyerror!void,
     set_eol: *const fn (context: *anyopaque, eol: EOL) anyerror!void,
-    set_encoding: *const fn (context: *anyopaque, encoding: encoding_mod.Encoding) void,
+    set_encoding: *const fn (context: *anyopaque, encoding_name: []const u8) void,
     set_language: *const fn (context: *anyopaque, language_id: []const u8) anyerror!void,
     subscribe: ?*const fn (*anyopaque, Allocator, StatusListener) anyerror!IDisposable = null,
 };
@@ -502,7 +502,7 @@ pub const EditorStatus = struct {
     }
 
     pub fn showEncodingPicker(self: *EditorStatus) !void {
-        const current = if (self.target) |target| target.encoding(target.context) else .utf8;
+        const current = if (self.target) |target| target.encoding(target.context) else @tagName(encoding_mod.Encoding.utf8);
         const items = [_]QuickPickItem{
             // Only encodings that round-trip through BOM detection are offered;
             // the terminal encoding port has no heuristic charset detection.
@@ -515,7 +515,7 @@ pub const EditorStatus = struct {
             &items,
             .{
                 .placeholder = "Select Encoding",
-                .active_id = @tagName(current),
+                .active_id = current,
             },
             onEncodingAccepted,
             self,
@@ -648,8 +648,8 @@ fn onEncodingAccepted(context: *anyopaque, picker: *QuickPick) anyerror!void {
     const self: *EditorStatus = @ptrCast(@alignCast(context));
     const target = self.target orelse return;
     const item = picker.selectedItem() orelse return;
-    const encoding = std.meta.stringToEnum(encoding_mod.Encoding, item.id) orelse return;
-    target.set_encoding(target.context, encoding);
+    if (std.meta.stringToEnum(encoding_mod.Encoding, item.id) == null) return;
+    target.set_encoding(target.context, item.id);
     self.refreshed();
 }
 
@@ -657,7 +657,8 @@ fn eolLabel(eol: EOL) []const u8 {
     return if (eol == .CRLF) "CRLF" else "LF";
 }
 
-fn encodingLabel(encoding: encoding_mod.Encoding) []const u8 {
+fn encodingLabel(encoding_name: []const u8) []const u8 {
+    const encoding = std.meta.stringToEnum(encoding_mod.Encoding, encoding_name) orelse return "UTF-8";
     return switch (encoding) {
         .utf8 => "UTF-8",
         .utf8_with_bom => "UTF-8 with BOM",

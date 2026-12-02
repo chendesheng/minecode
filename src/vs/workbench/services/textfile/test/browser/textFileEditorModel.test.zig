@@ -1,0 +1,388 @@
+// Port of the `TextFileEditorModel` cases in
+// `src/vs/workbench/services/textfile/test/browser/textFileEditorModel.test.ts`.
+//
+// The terminal editor owns the shared `EditorDocument`; the workbench model
+// owns file resolution results, encoding, save participants, the asynchronous
+// save queue, reload and the working-copy projection. These tests exercise
+// the same transitions as the ported editor tests they replace.
+const std = @import("std");
+const testing = std.testing;
+const editor_mod = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
+const Editor = editor_mod.Editor;
+const TextFileService = @import("../../common/textFileService.zig").TextFileService;
+const TextFileEditorModel = @import("../../common/textFileEditorModel.zig").TextFileEditorModel;
+const DiskFileService = @import("../../../../../platform/files/common/fileService.zig").DiskFileService;
+const dispatch = @import("../../../../../base/common/windowDispatch.zig");
+const time_compat = @import("../../../../../base/common/timeCompat.zig");
+
+fn tempPath(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir, name: []const u8) ![]u8 {
+    return std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, name });
+}
+
+test "TextFileEditorModel tracks loaded content, dirty state and saves" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, &tmp, "tracked.txt");
+    defer allocator.free(path);
+    try testing.expect(std.fs.path.dirname(path) != null);
+
+    var disk = DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+    try text_files.write(path, "one");
+
+    var resolved = try text_files.resolve(path, true);
+    defer resolved.deinit(allocator);
+    const loaded: editor_mod.LoadedText = .{
+        .text = resolved.text,
+        .encoding_name = @tagName(resolved.encoding),
+        .absolute_path = resolved.absolute_path,
+    };
+    const editor = try Editor.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    try testing.expect(!model.isDirty());
+    {
+        const line = try editor.model.getLineContent(1);
+        defer line.deinit();
+        try testing.expectEqualStrings("one", line.items);
+    }
+    try testing.expect(!editor.isDirty());
+
+    var dirty_events: usize = 0;
+    editor.document.dirty_listeners.append(.{
+        .context = &dirty_events,
+        .callback = struct {
+            fn changed(context: *anyopaque) void {
+                const count: *usize = @ptrCast(@alignCast(context));
+                count.* += 1;
+            }
+        }.changed,
+    }) catch {};
+
+    try editor.insertText("two");
+    try testing.expect(model.isDirty());
+    try testing.expect(editor.isDirty());
+    const dirty_before_save = dirty_events;
+    try model.save();
+    try testing.expect(!model.isDirty());
+    try testing.expect(!editor.isDirty());
+    try testing.expect(dirty_events > dirty_before_save);
+
+    const saved = try text_files.read(path, allocator);
+    defer allocator.free(saved);
+    try testing.expectEqualStrings("twoone", saved);
+
+    // A clean save does not publish another dirty transition.
+    try model.save();
+    try testing.expectEqual(dirty_events, dirty_before_save + 1);
+}
+
+test "TextFileEditorModel preserves CRLF and BOM encodings across save" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, &tmp, "encoded.txt");
+    defer allocator.free(path);
+
+    var disk = DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+    try text_files.writeWithEncoding(path, "a\r\nb\r\n", .utf8_with_bom);
+
+    var resolved = try text_files.resolve(path, true);
+    defer resolved.deinit(allocator);
+    const loaded: editor_mod.LoadedText = .{
+        .text = resolved.text,
+        .encoding_name = @tagName(resolved.encoding),
+        .absolute_path = resolved.absolute_path,
+    };
+    const editor = try Editor.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    try testing.expectEqualStrings("utf8_with_bom", editor.getEncoding());
+    try testing.expectEqualStrings("a\r\nb\r\n", resolved.text);
+
+    try editor.insertText("X");
+    try model.save();
+    var buffer: [64]u8 = undefined;
+    const bytes = try tmp.dir.readFile(io, "encoded.txt", &buffer);
+    try testing.expectEqualStrings("\xEF\xBB\xBFXa\r\nb\r\n", bytes);
+}
+
+test "TextFileEditorModel changing the encoding controls the next save" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, &tmp, "encoding.txt");
+    defer allocator.free(path);
+
+    var disk = DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+
+    const editor = try Editor.createFromText(allocator, io, "hi", path, 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    _ = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    try testing.expectEqualStrings("utf8", editor.getEncoding());
+    editor.setEncoding("utf8_with_bom");
+    try editor.save();
+
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings("\xEF\xBB\xBFhi", try tmp.dir.readFile(io, "encoding.txt", &buffer));
+
+    var resolved = try text_files.resolve(path, false);
+    defer resolved.deinit(allocator);
+    try testing.expectEqualStrings("utf8_with_bom", @tagName(resolved.encoding));
+    try testing.expectEqualStrings("hi", resolved.text);
+}
+
+test "TextFileEditorModel reopening a missing file loads empty and creates it on save" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, &tmp, "new.txt");
+    defer allocator.free(path);
+
+    var disk = DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+
+    var resolved = try text_files.resolve(path, true);
+    defer resolved.deinit(allocator);
+    try testing.expectEqualStrings("", resolved.text);
+    const loaded: editor_mod.LoadedText = .{
+        .text = resolved.text,
+        .encoding_name = @tagName(resolved.encoding),
+        .absolute_path = resolved.absolute_path,
+    };
+    const editor = try Editor.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    _ = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    try testing.expectEqual(@as(usize, 1), editor.model.getLineCount());
+    try testing.expect(!editor.isDirty());
+    try editor.insertText("hi");
+    try editor.save();
+
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings("hi", try tmp.dir.readFile(io, "new.txt", &buffer));
+}
+
+test "TextFileEditorModel runs save participants before the snapshot" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, &tmp, "participants.txt");
+    defer allocator.free(path);
+
+    var disk = DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+    try text_files.write(path, "initial");
+
+    const Participant = struct {
+        count: usize = 0,
+        fail: bool = false,
+
+        fn participate(context: *anyopaque, model: *@import("../../../../../editor/common/model/textModel.zig").TextModel, _: std.Io) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.count += 1;
+            if (self.fail) return error.Canceled;
+            var operations = [_]@import("../../../../../editor/common/model.zig").IdentifiedSingleEditOperation{
+                .init(model.getFullModelRange(), @import("../../../../../base/common/strings.zig").String.initBorrowed("participant")),
+            };
+            _ = try model.applyEdits(&operations, false);
+        }
+    };
+    var participant = Participant{};
+    try text_files.addDocumentSaveParticipant(.{ .context = &participant, .participate = Participant.participate });
+
+    var resolved = try text_files.resolve(path, true);
+    defer resolved.deinit(allocator);
+    const loaded: editor_mod.LoadedText = .{
+        .text = resolved.text,
+        .encoding_name = @tagName(resolved.encoding),
+        .absolute_path = resolved.absolute_path,
+    };
+    const editor = try Editor.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    try editor.insertText("!");
+
+    try model.save();
+    try testing.expectEqual(@as(usize, 1), participant.count);
+    const saved = try text_files.read(path, allocator);
+    defer allocator.free(saved);
+    try testing.expectEqualStrings("participant", saved);
+    try testing.expect(!editor.isDirty());
+
+    // A canceled participant aborts the save before the snapshot; upstream
+    // treats cancellation differently from other participant failures.
+    try editor.insertText("?");
+    participant.fail = true;
+    try testing.expectError(error.Canceled, model.save());
+    try testing.expect(editor.isDirty());
+    const unchanged = try text_files.read(path, allocator);
+    defer allocator.free(unchanged);
+    try testing.expectEqualStrings("participant", unchanged);
+}
+
+test "TextFileEditorModel cancellation of a suspended save does not write the snapshot" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "save.txt", .data = "hello" });
+    const path = try tempPath(allocator, &tmp, "save.txt");
+    defer allocator.free(path);
+
+    var runtime = try @import("ui").WorkerIo.init(allocator, io, .{});
+    defer runtime.deinit();
+    var queue = dispatch.Queue.initWithWorkerIo(&runtime);
+    var disk = DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+
+    const Probe = struct {
+        entered: bool = false,
+        finished: bool = false,
+        result: ?anyerror!bool = null,
+        callbacks: usize = 0,
+        ready: std.Io.Event = .unset,
+
+        fn participant(context: *anyopaque, _: *@import("../../../../../editor/common/model/textModel.zig").TextModel, serial: std.Io) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.entered = true;
+            try self.ready.wait(serial);
+            self.finished = true;
+        }
+
+        fn saved(context: *anyopaque, result: anyerror!bool) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.result = result;
+            self.callbacks += 1;
+        }
+    };
+    var probe: Probe = .{};
+    try text_files.addDocumentSaveParticipant(.{ .context = &probe, .participate = Probe.participant });
+
+    const editor = try Editor.createFromText(allocator, io, "hello", path, 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, &queue, true);
+    try editor.insertText("X");
+    try model.requestSave(.{ .context = &probe, .complete = Probe.saved });
+    try model.requestSave(.{ .context = &probe, .complete = Probe.saved });
+    _ = queue.dispatch(time_compat.milliTimestamp(io));
+    try testing.expect(probe.entered and !probe.finished);
+    try testing.expect(probe.result == null);
+    model.cancelPendingSave();
+    try testing.expectError(error.Canceled, probe.result.?);
+    try testing.expectEqual(@as(usize, 2), probe.callbacks);
+    try testing.expect(editor.isDirty());
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings("hello", try tmp.dir.readFile(io, "save.txt", &buffer));
+
+    // A new save can proceed after the canceled operation is joined.
+    probe.result = null;
+    probe.ready.set(queue.io);
+    try model.requestSave(.{ .context = &probe, .complete = Probe.saved });
+    const deadline = time_compat.milliTimestamp(io) + 5_000;
+    while (probe.result == null and time_compat.milliTimestamp(io) < deadline) {
+        _ = queue.dispatch(time_compat.milliTimestamp(io));
+        io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    try testing.expect(probe.result != null);
+    try testing.expect(try probe.result.?);
+    try testing.expect(probe.finished and !editor.isDirty());
+    try testing.expectEqualStrings("Xhello", try tmp.dir.readFile(io, "save.txt", &buffer));
+}
+
+test "TextFileEditorModel supports soft and hard revert" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, &tmp, "revert.txt");
+    defer allocator.free(path);
+
+    var disk = DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+    try text_files.write(path, "on disk");
+
+    var resolved = try text_files.resolve(path, true);
+    defer resolved.deinit(allocator);
+    const loaded: editor_mod.LoadedText = .{
+        .text = resolved.text,
+        .encoding_name = @tagName(resolved.encoding),
+        .absolute_path = resolved.absolute_path,
+    };
+    const editor = try Editor.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+
+    try editor.insertText("dirty");
+    try model.revert(true);
+    {
+        const line = try editor.model.getLineContent(1);
+        defer line.deinit();
+        try testing.expectEqualStrings("dirtyon disk", line.items);
+    }
+    try testing.expect(!editor.isDirty());
+
+    try editor.insertText("again");
+    try model.revert(false);
+    try testing.expect(!editor.isDirty());
+    const line = try editor.model.getLineContent(1);
+    defer line.deinit();
+    try testing.expectEqualStrings("on disk", line.items);
+}
+
+test "TextFileEditorModel detaches and frees itself when its document is disposed" {
+    const allocator = testing.allocator;
+    var disk = DiskFileService.init(allocator, testing.io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+
+    const document = try editor_mod.EditorDocument.createFromText(allocator, testing.io, "gone", "/dispose.txt", null);
+    const model = try TextFileEditorModel.attach(allocator, &text_files, document, null, true);
+    try testing.expect(document.file_lifecycle != null);
+    try testing.expectEqualStrings("workbench.editors.files.textFileEditor", model.interface().getTypeId());
+    document.release();
+    try testing.expect(true);
+}

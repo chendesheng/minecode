@@ -1030,7 +1030,9 @@ pub const TerminalWorkbench = struct {
                     fn configure(context: *anyopaque, editor: *Editor) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         host.ensureConfiguration() catch {};
-                        editor.document.text_file_service = &host.text_file_service;
+                        // File lifecycle (encoding/save/working copy) is attached
+                        // by the workbench text model resolver when this editor's
+                        // document is registered.
                         editor.document.label_service = host.label_api;
                         editor.attachCodeEditorService(host.code_editor_api, &host.word_highlight_session) catch {};
                         host.configured_languages.applyToEditor(editor);

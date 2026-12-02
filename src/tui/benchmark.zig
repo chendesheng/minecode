@@ -201,7 +201,19 @@ fn printStages(iteration: usize, stages: []const Stage, extra: []const u8) void 
 /// owns the returned tab and must deinit it.
 fn openOnce(allocator: Allocator, io: Io, path: []const u8, stages: *[6]Stage) !*Tab {
     var t0 = nowUs(io);
-    const editor = try Editor.createWithOptions(allocator, io, path, 140, 44, .{ .reserve_scrollbar = true });
+    const editor_files = @import("../vs/workbench/services/textfile/common/textFileService.zig");
+    var disk = @import("../vs/platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = editor_files.TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+    var loaded = try text_files.resolve(path, true);
+    defer loaded.deinit(allocator);
+    const resolved: @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").LoadedText = .{
+        .text = loaded.text,
+        .encoding_name = @tagName(loaded.encoding),
+        .absolute_path = loaded.absolute_path,
+    };
+    const editor = try Editor.createFromLoadedText(allocator, io, &resolved, path, 140, 44, .{ .reserve_scrollbar = true });
     errdefer {
         editor.deinit();
         allocator.destroy(editor);

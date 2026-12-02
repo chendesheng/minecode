@@ -7,6 +7,9 @@ const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEdit
 const FileEditorInput = @import("../../../files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
 const TextResourceEditorInput = @import("../../../../../workbench/common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
 const dispatch = @import("../../../../../base/common/windowDispatch.zig");
+const DiskFileService = @import("../../../../../platform/files/common/fileService.zig").DiskFileService;
+const TextFileService = @import("../../../../../workbench/services/textfile/common/textFileService.zig").TextFileService;
+const TextFileEditorModel = @import("../../../../../workbench/services/textfile/common/textFileEditorModel.zig").TextFileEditorModel;
 
 test "MultiDiffEditorInput: aggregate dirty events and save/revert retain both real file input references" {
     var tmp = testing.tmpDir(.{});
@@ -15,6 +18,11 @@ test "MultiDiffEditorInput: aggregate dirty events and save/revert retain both r
     const path = try tmp.dir.realPathFileAlloc(testing.io, "working.txt", testing.allocator);
     defer testing.allocator.free(path);
     const working = try Editor.createFromText(testing.allocator, testing.io, "old", path, 80, 10);
+    var disk = DiskFileService.init(testing.allocator, testing.io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(testing.allocator, &disk);
+    defer text_files.deinit();
+    _ = try TextFileEditorModel.attach(testing.allocator, &text_files, working.document, null, false);
     var file = try FileEditorInput.init(testing.allocator, working);
     defer file.deinit();
     const original = try TextResourceEditorInput.init(testing.allocator, testing.io, path, "Original", "base", .{ .scheme = "git", .path = .{ .raw = path }, .query = .{ .raw = "HEAD" } });

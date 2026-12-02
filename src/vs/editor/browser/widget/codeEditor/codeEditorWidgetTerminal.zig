@@ -7,6 +7,12 @@
 // `EditorDocument` (shared model, undo, language services, saved/dirty state)
 // plus `Editor` (one independent view: wrapping, cursors, folding, scroll).
 // Split editor groups create a second `Editor` over the same document.
+//
+// File lifecycle: upstream `TextFileEditorModel` owns save, reload and
+// encoding while the editor owns only the text model. The terminal document
+// therefore reaches the workbench-owned file lifecycle through the narrow
+// `FileLifecycle` interface below. Editor-only documents leave it null; the
+// editor never imports the text-file or working-copy services.
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const std = @import("std");
 const Io = std.Io;
@@ -75,7 +81,6 @@ const String = @import("../../../../base/common/strings.zig").String;
 const strings = @import("../../../../base/common/strings.zig");
 const language = @import("../../../../workbench/services/language/common/bundledLanguages.zig");
 const language_configuration = @import("../../../common/languages/languageConfiguration.zig");
-const encoding_mod = @import("../../../../workbench/services/textfile/common/encoding.zig");
 const EOL = @import("../../../common/core/misc/eolCounter.zig").EOL;
 const countEOL = @import("../../../common/core/misc/eolCounter.zig").countEOL;
 const editor_status = @import("../../../../workbench/browser/parts/editor/editorStatus.zig");
@@ -291,9 +296,37 @@ pub const ChangeListener = struct {
     callback: *const fn (context: *anyopaque) void,
 };
 
-const text_files = @import("../../../../workbench/services/textfile/common/textFileService.zig");
 const text_mate_tokenizer = @import("../../../../workbench/services/textMate/browser/textMateTokenizationFeature.zig");
-const LoadedText = text_files.ResolvedTextFile;
+
+/// Decoded file contents resolved by the workbench for a file-backed
+/// document. The editor consumes text only; byte decoding, BOM detection and
+/// writing belong to the workbench text-file service.
+pub const LoadedText = struct {
+    text: []const u8,
+    /// Workbench encoding identity (`IResourceEncoding` name, e.g. `utf8`).
+    encoding_name: []const u8 = "utf8",
+    /// Canonical filesystem path used as the model resource.
+    absolute_path: []const u8,
+};
+
+/// Save result delivered to a workbench working copy or editor input.
+pub const SaveCompletion = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!bool) void,
+};
+
+/// Workbench-supplied file lifecycle for a file-backed document. Upstream the
+/// `TextFileEditorModel` owns these operations; the terminal workbench
+/// implements this editor-owned contract so the editor stays independent of
+/// the text-file and working-copy services.
+pub const FileLifecycle = struct {
+    context: *anyopaque,
+    request_save: *const fn (*anyopaque, ?SaveCompletion) anyerror!void,
+    save: *const fn (*anyopaque) anyerror!void,
+    cancel_pending_save: *const fn (*anyopaque) void,
+    has_pending_save: *const fn (*anyopaque) bool,
+    reload: *const fn (*anyopaque) anyerror!void,
+};
 
 /// The shared document behind one or more editor views.
 ///
@@ -326,26 +359,29 @@ pub const EditorDocument = struct {
     /// Non-path URI components borrowed by TextModel for virtual resources.
     resource_arena: std.heap.ArenaAllocator,
     declarative: ?*const extensions_registry.Registry = null,
-    encoding: encoding_mod.Encoding = .utf8,
+    /// Encoding identity of the loaded text. The workbench file lifecycle
+    /// detects it while resolving the file and applies it when saving; the
+    /// document only exposes it to the editor and workbench status adapter.
+    encoding_name: []const u8 = "utf8",
     on_did_change_encoding: Emitter(void),
     on_will_dispose: Emitter(void),
-    /// Working copy notifications belong to the shared document, not any
-    /// particular editor view that happens to be mounted.
-    working_copy_dirty_listeners: std.array_list.Managed(ChangeListener),
-    working_copy_content_listeners: std.array_list.Managed(ChangeListener),
-    working_copy_save_listeners: std.array_list.Managed(ChangeListener),
+    /// Document-level change notifications. They belong to the shared
+    /// document, not any particular editor view that happens to be mounted;
+    /// the workbench working copy forwards them to its service. The editor
+    /// owns the lists so it never references the workbench working-copy types.
+    dirty_listeners: std.array_list.Managed(ChangeListener),
+    content_listeners: std.array_list.Managed(ChangeListener),
+    save_listeners: std.array_list.Managed(ChangeListener),
+    /// Save/reload owner for a file-backed document, supplied by the
+    /// workbench. Null for editor-only and generated documents.
+    file_lifecycle: ?FileLifecycle = null,
+    /// Platform label service used by snippet variable resolution. It is a
+    /// platform contract, not a workbench dependency.
+    label_service: ?@import("../../../../platform/label/common/label.zig").ILabelService = null,
     dirty_state: bool = false,
     /// Alternative version id at the last successful save. Shared by every
     /// view so both split panes flip clean together.
     saved_version: u32,
-    text_file_service: ?*text_files.TextFileService = null,
-    label_service: ?@import("../../../../platform/label/common/label.zig").ILabelService = null,
-    save_window: ?*window_dispatch.Queue = null,
-    save_managed: bool = false,
-    pending_save: ?*SaveRequest = null,
-    queued_save: ?QueuedSave = null,
-    saving: bool = false,
-    saving_participants: bool = false,
     /// True when the file changed on disk while it had unsaved edits.
     conflict: bool = false,
     json: json_language.Document = .{},
@@ -422,8 +458,8 @@ pub const EditorDocument = struct {
 
         var resource_arena = std.heap.ArenaAllocator.init(allocator);
         errdefer resource_arena.deinit();
-        var encoding: encoding_mod.Encoding = .utf8;
-        const model = try createModel(allocator, io, path, language_id, undo_redo, language_service, language_config_service, text, loaded, &encoding, resource, resource_arena.allocator());
+        var encoding_name: []const u8 = "utf8";
+        const model = try createModel(allocator, io, path, language_id, undo_redo, language_service, language_config_service, text, loaded, &encoding_name, resource, resource_arena.allocator());
         errdefer {
             model.deinit();
             allocator.destroy(model);
@@ -450,12 +486,12 @@ pub const EditorDocument = struct {
             .declarative_arena = declarative_arena,
             .resource_arena = resource_arena,
             .declarative = declarative,
-            .encoding = encoding,
+            .encoding_name = encoding_name,
             .on_did_change_encoding = Emitter(void).init(allocator),
             .on_will_dispose = .init(allocator),
-            .working_copy_dirty_listeners = .init(allocator),
-            .working_copy_content_listeners = .init(allocator),
-            .working_copy_save_listeners = .init(allocator),
+            .dirty_listeners = .init(allocator),
+            .content_listeners = .init(allocator),
+            .save_listeners = .init(allocator),
             .saved_version = model.getAlternativeVersionId(),
             .refs = 1,
             .editors = std.array_list.Managed(*Editor).init(allocator),
@@ -480,7 +516,7 @@ pub const EditorDocument = struct {
 
     fn contentChanged(event: InternalModelContentChangeEvent, self: *EditorDocument) anyerror!void {
         self.publishDirtyState();
-        for (self.working_copy_content_listeners.items) |listener| listener.callback(listener.context);
+        for (self.content_listeners.items) |listener| listener.callback(listener.context);
         if (self.json.uri == null or self.editors.items.len == 0) return;
         self.editors.items[0].changeJsonDocument(&event.contentChangedEvent) catch |err| self.editors.items[0].setMessage("JSON sync failed: {s}", .{@errorName(err)});
     }
@@ -515,10 +551,14 @@ pub const EditorDocument = struct {
         };
     }
 
-    pub fn setEncoding(self: *EditorDocument, encoding: encoding_mod.Encoding) void {
-        if (self.encoding == encoding) return;
-        self.encoding = encoding;
+    pub fn setEncoding(self: *EditorDocument, name: []const u8) void {
+        if (std.mem.eql(u8, self.encoding_name, name)) return;
+        self.encoding_name = name;
         self.on_did_change_encoding.fire({}) catch {};
+    }
+
+    pub fn encodingName(self: *const EditorDocument) []const u8 {
+        return self.encoding_name;
     }
 
     pub fn retain(self: *EditorDocument) void {
@@ -533,14 +573,16 @@ pub const EditorDocument = struct {
 
     fn deinit(self: *EditorDocument) void {
         std.debug.assert(self.editors.items.len == 0);
-        self.cancelPendingSave();
+        // A pending save retains the document, so no file lifecycle job can
+        // still reference it here. The workbench file model detaches from
+        // `on_will_dispose`.
         self.on_will_dispose.fire({}) catch {};
         self.on_will_dispose.deinit();
         self.editors.deinit();
         self.on_did_change_encoding.deinit();
-        self.working_copy_dirty_listeners.deinit();
-        self.working_copy_content_listeners.deinit();
-        self.working_copy_save_listeners.deinit();
+        self.dirty_listeners.deinit();
+        self.content_listeners.deinit();
+        self.save_listeners.deinit();
         // Mirror the old single-owner teardown order: registry/arena data
         // before the model, then undo, then the language service and codec.
         self.language_config_service.deinit();
@@ -582,182 +624,51 @@ pub const EditorDocument = struct {
     }
 
     pub fn save(self: *EditorDocument) !void {
-        if (self.pending_save != null) return error.SaveInProgress;
-        if (!@import("builtin").is_test) {
-            if (self.save_window) |window| {
-                if (window.scheduler != null) return error.AsyncSaveRequired;
-            }
-        }
-        return self.saveWithIo(self.io);
+        const lifecycle = self.file_lifecycle orelse return error.SaveUnsupported;
+        return lifecycle.save(lifecycle.context);
     }
 
-    fn saveWithIo(self: *EditorDocument, executor: Io) !void {
-        try executor.checkCancel();
-        if (self.saving) return error.SaveInProgress;
-        self.saving = true;
-        defer self.saving = false;
-        if (self.text_file_service) |service| {
-            self.saving_participants = true;
-            defer self.saving_participants = false;
-            try service.participateInDocumentSave(self.model, executor);
-        }
-        try executor.checkCancel();
-        // A save participant is allowed to modify the live model before the
-        // snapshot. Edits made while the detached write is running stay dirty.
-        const version = self.model.getAlternativeVersionId();
-        if (self.pending_save) |request| request.version = self.model.getVersionId();
-        const value = try self.model.getValue(.TextDefined, true);
-        defer value.deinit();
-        const path = try self.allocator.dupe(u8, self.path);
-        defer self.allocator.free(path);
-        const encoded = try encoding_mod.encode(self.allocator, value.items, self.encoding);
-        defer self.allocator.free(encoded);
-        try window_dispatch.workerCall(executor, writeSnapshot, .{ window_dispatch.backingIo(executor), path, encoded });
-
-        self.saved_version = version;
-        self.clearConflict();
-        self.refreshDirtyState();
-        for (self.working_copy_save_listeners.items) |listener| listener.callback(listener.context);
-        for (self.editors.items) |editor| {
-            for (editor.working_copy_save_listeners.items) |listener| listener.callback(listener.context);
-            editor.setMessage("Saved {s}", .{path});
-        }
-    }
-
-    fn writeSnapshot(io: Io, path: []const u8, encoded: []const u8) !void {
-        const cwd = Io.Dir.cwd();
-        var exists = true;
-        const maybe_file = cwd.openFile(io, path, .{}) catch |err| switch (err) {
-            error.FileNotFound => blk: {
-                exists = false;
-                break :blk null;
-            },
-            else => return err,
-        };
-        if (maybe_file) |file| file.close(io);
-        var atomic = try cwd.createFileAtomic(io, path, .{ .replace = exists });
-        defer atomic.deinit(io);
-        try atomic.file.writeStreamingAll(io, encoded);
-        if (exists) try atomic.replace(io) else try atomic.link(io);
-    }
-
-    const SaveListeners = std.ArrayList(text_files.SaveCompletion);
-    const QueuedSave = struct {
-        window: *window_dispatch.Queue,
-        listeners: SaveListeners = .empty,
-    };
-
-    const SaveRequest = struct {
-        document: *EditorDocument,
-        window: *window_dispatch.Queue,
-        listeners: SaveListeners,
-        version: u32,
-        future: Io.Future(anyerror!void),
-        completion: window_dispatch.Task,
-
-        fn run(self: *SaveRequest) anyerror!void {
-            defer self.completion.post();
-            try self.document.saveWithIo(self.window.io);
-        }
-
-        fn complete(context: *anyopaque, _: i64, _: bool) bool {
-            const self: *SaveRequest = @ptrCast(@alignCast(context));
-            const document = self.document;
-            const result: anyerror!bool = if (self.future.await(self.window.io)) !document.isDirty() else |err| err;
-            document.pending_save = null;
-            const listeners = self.listeners;
-            const allocator = document.allocator;
-            allocator.destroy(self);
-            // The request's retained document survives dirty-state disposal
-            // and callbacks that close the final editor.
-            defer document.release();
-            if (result) |_| {} else |err| {
-                for (document.editors.items) |editor| editor.setMessage("Unable to save: {s}", .{@errorName(err)});
-            }
-            const queued = document.queued_save;
-            document.queued_save = null;
-            var queued_result: ?anyerror!bool = null;
-            if (queued) |value| {
-                if (result catch false) {
-                    queued_result = true;
-                } else {
-                    document.startSave(value.window, value.listeners) catch |err| {
-                        queued_result = err;
-                    };
-                }
-            }
-            deliverSaveListeners(allocator, listeners, result);
-            if (queued_result) |value| deliverSaveListeners(allocator, queued.?.listeners, value);
-            return true;
-        }
-    };
-
-    fn deliverSaveListeners(allocator: Allocator, listeners: SaveListeners, result: anyerror!bool) void {
-        var owned = listeners;
-        defer owned.deinit(allocator);
-        for (owned.items) |callback| callback.complete(callback.context, result);
-    }
-
-    fn startSave(self: *EditorDocument, queue: *window_dispatch.Queue, listeners: SaveListeners) !void {
-        const request = try self.allocator.create(SaveRequest);
-        errdefer self.allocator.destroy(request);
-        request.* = .{
-            .document = self,
-            .window = queue,
-            .listeners = listeners,
-            .version = self.model.getVersionId(),
-            .future = undefined,
-            .completion = .{ .queue = queue, .context = request, .run = SaveRequest.complete, .progress = true },
-        };
-        request.future = try queue.io.concurrent(SaveRequest.run, .{request});
-        self.retain();
-        self.pending_save = request;
-    }
-
-    pub fn requestSave(self: *EditorDocument, window: ?*window_dispatch.Queue, listener: ?text_files.SaveCompletion) !void {
-        // Upstream refuses recursive saves from a save participant. Return
-        // the current saved state rather than wait for our own participant.
-        if (self.saving_participants) {
+    /// Save/listener ordering stays with the workbench `TextFileEditorModel`;
+    /// the document only forwards to its attached file lifecycle.
+    pub fn requestSave(self: *EditorDocument, listener: ?SaveCompletion) !void {
+        const lifecycle = self.file_lifecycle orelse {
             if (listener) |callback| callback.complete(callback.context, !self.isDirty());
             return;
-        }
-        if (self.pending_save) |request| {
-            if (request.version == self.model.getVersionId()) {
-                if (listener) |callback| try request.listeners.append(self.allocator, callback);
-                return;
-            }
-            // A changed version is saved after the current disk write.
-            if (self.queued_save == null) self.queued_save = .{ .window = request.window };
-            if (listener) |callback| try self.queued_save.?.listeners.append(self.allocator, callback);
-            return;
-        }
-        if (self.saving) return error.SaveInProgress;
-        if (window orelse self.save_window) |queue| {
-            if (queue.scheduler != null) {
-                var listeners: SaveListeners = .empty;
-                errdefer listeners.deinit(self.allocator);
-                if (listener) |callback| try listeners.append(self.allocator, callback);
-                return self.startSave(queue, listeners);
-            }
-        }
-        try self.save();
-        if (listener) |callback| callback.complete(callback.context, true);
+        };
+        return lifecycle.request_save(lifecycle.context, listener);
     }
 
     pub fn cancelPendingSave(self: *EditorDocument) void {
-        const request = self.pending_save orelse return;
-        const allocator = self.allocator;
-        const queued = self.queued_save;
-        self.queued_save = null;
-        request.future.cancel(request.window.io) catch {};
-        request.completion.schedule(null);
-        self.pending_save = null;
-        const listeners = request.listeners;
-        allocator.destroy(request);
-        // The active save owns a reference until every listener is notified.
-        defer self.release();
-        deliverSaveListeners(allocator, listeners, error.Canceled);
-        if (queued) |value| deliverSaveListeners(allocator, value.listeners, error.Canceled);
+        const lifecycle = self.file_lifecycle orelse return;
+        lifecycle.cancel_pending_save(lifecycle.context);
+    }
+
+    pub fn hasPendingSave(self: *const EditorDocument) bool {
+        const lifecycle = self.file_lifecycle orelse return false;
+        return lifecycle.has_pending_save(lifecycle.context);
+    }
+
+    pub fn reload(self: *EditorDocument) !void {
+        const lifecycle = self.file_lifecycle orelse return error.ReloadUnsupported;
+        return lifecycle.reload(lifecycle.context);
+    }
+
+    /// Records the alternative version id a completed save wrote and publishes
+    /// the clean state to every view and working-copy listener.
+    pub fn markSaved(self: *EditorDocument, version: u32) void {
+        self.saved_version = version;
+        self.clearConflict();
+        self.refreshDirtyState();
+    }
+
+    /// Notifies save participants that the workbench finished writing this
+    /// document, matching `TextFileEditorModel`'s save events.
+    pub fn didSave(self: *EditorDocument) void {
+        for (self.save_listeners.items) |listener| listener.callback(listener.context);
+        for (self.editors.items) |editor| {
+            for (editor.working_copy_save_listeners.items) |listener| listener.callback(listener.context);
+            editor.setMessage("Saved {s}", .{self.path});
+        }
     }
 
     /// The text-file model owner uses a soft revert during move/delete:
@@ -770,8 +681,7 @@ pub const EditorDocument = struct {
 
     /// A working-copy file-operation result replaces the resolved contents
     /// without clearing the workspace file undo element that caused it.
-    pub fn applyFileOperationContents(self: *EditorDocument, text: []const u8, encoding: encoding_mod.Encoding, dirty: bool) !void {
-        self.setEncoding(encoding);
+    pub fn applyFileOperationContents(self: *EditorDocument, text: []const u8, dirty: bool) !void {
         var current = try self.model.getValue(.TextDefined, true);
         defer current.deinit();
         if (!std.mem.eql(u8, current.items, text)) {
@@ -868,7 +778,7 @@ pub const EditorDocument = struct {
         const dirty = self.isDirty();
         if (dirty == self.dirty_state) return;
         self.dirty_state = dirty;
-        for (self.working_copy_dirty_listeners.items) |listener| listener.callback(listener.context);
+        for (self.dirty_listeners.items) |listener| listener.callback(listener.context);
     }
 
     fn refreshDirtyState(self: *EditorDocument) void {
@@ -1166,6 +1076,19 @@ pub const Editor = struct {
         return createInternal(allocator, io, path, width, height, null, declarative, options, null);
     }
 
+    pub fn createWithDeclarativeFromLoadedText(
+        allocator: Allocator,
+        io: Io,
+        loaded: *const LoadedText,
+        path: []const u8,
+        width: usize,
+        height: usize,
+        declarative: ?*const extensions_registry.Registry,
+        options: CreateOptions,
+    ) !*Editor {
+        return createInternal(allocator, io, path, width, height, null, declarative, options, loaded);
+    }
+
     pub fn createWithExtensions(
         allocator: Allocator,
         io: Io,
@@ -1379,7 +1302,6 @@ pub const Editor = struct {
         std.debug.assert(!self.hasModel());
         const allocator = self.allocator;
         const model = document.model;
-        if (self.folding_task.queue) |window| document.save_window = window;
         const language_id = model.getLanguageId();
         const resolved = model.getOptions();
         self.document = document;
@@ -2482,9 +2404,8 @@ pub const Editor = struct {
         self.folding_task.schedule(null);
         self.in_place_replace_task.schedule(null);
         if (self.document.editors.items.len == 1) {
-            // Resolver-owned working copies keep explicit saves alive across
-            // tab closure. Standalone editors must join their own last job.
-            if (!self.document.save_managed) self.document.cancelPendingSave();
+            // Resolver-owned file lifecycles keep explicit saves alive across
+            // tab closure; editor-only documents have no pending file job.
             self.detachJsonLanguage();
         }
         // Unregister the shared-model listeners first: the model may outlive
@@ -3260,7 +3181,6 @@ pub const Editor = struct {
         self.cancelFormat();
         self.folding_task.schedule(null);
         self.folding_task = .{ .queue = window, .context = self, .run = onFoldingDeadline };
-        if (self.hasModel()) self.document.save_window = window;
         self.in_place_replace_task.schedule(null);
         self.in_place_replace_task = .{ .queue = window, .context = self, .run = onInPlaceReplaceDeadline };
         if (self.folding_dirty) self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
@@ -3552,12 +3472,15 @@ pub const Editor = struct {
         self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
     }
 
-    pub fn getEncoding(self: *const Editor) encoding_mod.Encoding {
-        return self.document.encoding;
+    /// Workbench encoding identity for the document. Upstream reads it from
+    /// the text-file service (`getEncoding`); the workbench file lifecycle
+    /// resolves it while loading and saves with it.
+    pub fn getEncoding(self: *const Editor) []const u8 {
+        return self.document.encodingName();
     }
 
-    pub fn setEncoding(self: *Editor, encoding: encoding_mod.Encoding) void {
-        self.document.setEncoding(encoding);
+    pub fn setEncoding(self: *Editor, encoding_name: []const u8) void {
+        self.document.setEncoding(encoding_name);
     }
 
     pub fn statusTarget(self: *Editor) editor_status.IEditorStatusTarget {
@@ -3711,9 +3634,9 @@ pub const Editor = struct {
         return self.model.getEOL();
     }
 
-    fn statusEncoding(context: *anyopaque) encoding_mod.Encoding {
+    fn statusEncoding(context: *anyopaque) []const u8 {
         const self: *Editor = @ptrCast(@alignCast(context));
-        return self.document.encoding;
+        return self.document.encodingName();
     }
 
     fn statusLanguageId(context: *anyopaque) []const u8 {
@@ -3781,9 +3704,9 @@ pub const Editor = struct {
         self.pushUndoStop();
     }
 
-    fn statusSetEncoding(context: *anyopaque, encoding: encoding_mod.Encoding) void {
+    fn statusSetEncoding(context: *anyopaque, encoding_name: []const u8) void {
         const self: *Editor = @ptrCast(@alignCast(context));
-        self.setEncoding(encoding);
+        self.setEncoding(encoding_name);
     }
 
     fn statusSetLanguage(context: *anyopaque, language_id: []const u8) !void {
@@ -6158,9 +6081,8 @@ pub const Editor = struct {
     /// Applies a reloaded file on the TUI thread. Replacement starts a new edit
     /// history, like VS Code's `_setValueFromTextBuffer` clearing the command
     /// manager; the caller keeps ownership of the decoded text.
-    pub fn applyReloadedContent(self: *Editor, text: []const u8, encoding: encoding_mod.Encoding) !void {
+    pub fn applyReloadedContent(self: *Editor, text: []const u8) !void {
         if (self.read_only) return error.ReadOnly;
-        self.setEncoding(encoding);
         try self.replaceGeneratedContents(text, true);
     }
 
@@ -6178,13 +6100,7 @@ pub const Editor = struct {
     /// the text-file service on the async Io and applies the result here.
     pub fn reloadFromDisk(self: *Editor) !void {
         if (self.read_only) return error.ReadOnly;
-        var files = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(self.allocator, self.io);
-        defer files.deinit();
-        var service = text_files.TextFileService.init(self.allocator, &files);
-        defer service.deinit();
-        var content = try service.readWithEncoding(self.path, self.allocator);
-        defer content.deinit(self.allocator);
-        try self.applyReloadedContent(content.text, content.encoding);
+        return self.document.reload();
     }
 
     /// Marks an external-change conflict (the file changed while dirty).
@@ -6238,9 +6154,9 @@ pub const Editor = struct {
         self.document.clearConflict();
     }
 
-    pub fn requestSave(self: *Editor, listener: ?text_files.SaveCompletion) !void {
+    pub fn requestSave(self: *Editor, listener: ?SaveCompletion) !void {
         if (self.read_only) return error.ReadOnly;
-        return self.document.requestSave(self.folding_task.queue, listener);
+        return self.document.requestSave(listener);
     }
 
     pub fn save(self: *Editor) !void {
@@ -6275,7 +6191,7 @@ fn createModel(
     language_configuration_service: *LanguageConfigurationService,
     text: ?[]const u8,
     loaded: ?*const LoadedText,
-    encoding_out: *encoding_mod.Encoding,
+    encoding_out: *[]const u8,
     resource: ?std.Uri,
     resource_allocator: Allocator,
 ) !*TextModel {
@@ -6294,25 +6210,21 @@ fn createModel(
         .bracketPairColorizationOptions = .{ .enabled = true, .independentColorPoolPerBracketType = false },
     };
 
-    var owned: ?LoadedText = null;
-    defer if (owned) |*value| value.deinit(allocator);
-    const value = loaded orelse blk: {
-        if (text) |bytes| {
-            const encoding = if (encoding_mod.detectBOM(bytes)) |bom| bom.encoding else .utf8;
-            const decoded = try encoding_mod.decode(allocator, bytes, encoding);
-            errdefer allocator.free(decoded);
-            owned = .{ .text = decoded, .encoding = encoding, .absolute_path = try text_files.absolutePath(allocator, io, path) };
-        } else {
-            var files = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
-            defer files.deinit();
-            var service = text_files.TextFileService.init(allocator, &files);
-            defer service.deinit();
-            owned = try service.resolve(path, true);
-        }
-        break :blk &owned.?;
+    // The workbench resolves and decodes files before constructing a
+    // document (`LoadedText`). A caller that supplies `text` provides already
+    // decoded contents; no disk read or BOM detection happens in the editor.
+    var owned_path: ?[]u8 = null;
+    defer if (owned_path) |value| allocator.free(value);
+    const encoding_name = if (loaded) |value| value.encoding_name else "utf8";
+    const absolute_path = if (loaded) |value|
+        value.absolute_path
+    else blk: {
+        owned_path = try modelResourcePath(allocator, io, path);
+        break :blk owned_path.?;
     };
-    encoding_out.* = value.encoding;
-    var fixed = Io.Reader.fixed(value.text);
+    const contents = if (loaded) |value| value.text else text orelse "";
+    encoding_out.* = encoding_name;
+    var fixed = Io.Reader.fixed(contents);
     const associated = if (resource) |uri| std.Uri{
         .scheme = try resource_allocator.dupe(u8, uri.scheme),
         .user = null,
@@ -6328,11 +6240,26 @@ fn createModel(
         .password = null,
         .host = .{ .raw = "" },
         .port = null,
-        .path = .{ .raw = try allocator.dupe(u8, value.absolute_path) },
+        .path = .{ .raw = try allocator.dupe(u8, absolute_path) },
         .query = null,
         .fragment = null,
     };
     return try TextModel.init(allocator, io, &fixed, language_id, options, associated, undo_redo, language_service, language_configuration_service);
+}
+
+/// Canonical path used as the model resource when the caller supplies text
+/// instead of a workbench-resolved file. Terminal adaptation: the workbench
+/// canonicalizes real files, so this only mirrors that identity for editors
+/// constructed directly from text.
+fn modelResourcePath(allocator: Allocator, io: Io, path: []const u8) ![]u8 {
+    if (std.fs.path.isAbsolute(path)) return std.fs.path.resolve(allocator, &.{path});
+    var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+    if (Io.Dir.cwd().realPathFile(io, path, &buffer)) |length| {
+        return allocator.dupe(u8, buffer[0..length]);
+    } else |_| {}
+    var cwd_buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+    const cwd_length = try Io.Dir.cwd().realPathFile(io, ".", &cwd_buffer);
+    return std.fs.path.resolve(allocator, &.{ cwd_buffer[0..cwd_length], path });
 }
 
 fn guessFromFirstLine(service: *LanguageService, model: *TextModel) !?[]const u8 {
@@ -6529,228 +6456,6 @@ test "Editor: scroll height and absolute top line follow the viewport" {
     try std.testing.expect(editor.setTopViewLine(0));
     try std.testing.expectEqual(@as(usize, 1), editor.topViewLine());
     try std.testing.expect(!editor.setTopViewLine(1));
-}
-
-test "Editor: save writes the model value" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/save.txt", .{tmp.sub_path});
-    defer allocator.free(path);
-
-    var editor = try Editor.createFromText(allocator, io, "hello", path, 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try editor.insertText("X");
-    try editor.save();
-    try std.testing.expect(!editor.isDirty());
-
-    var buffer: [64]u8 = undefined;
-    const content = try tmp.dir.readFile(io, "save.txt", &buffer);
-    try std.testing.expectEqualStrings("Xhello", content);
-
-    try editor.insertText("Y");
-    try editor.save();
-    const content2 = try tmp.dir.readFile(io, "save.txt", &buffer);
-    try std.testing.expectEqualStrings("XYhello", content2);
-}
-
-test "Editor: cancellation of a suspended save participant does not write the snapshot" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "save.txt", .data = "hello" });
-    const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/save.txt", .{tmp.sub_path});
-    defer allocator.free(path);
-    var runtime = try @import("ui").WorkerIo.init(allocator, io, .{});
-    defer runtime.deinit();
-    var queue = window_dispatch.Queue.initWithWorkerIo(&runtime);
-    var disk = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
-    defer disk.deinit();
-    var files = text_files.TextFileService.init(allocator, &disk);
-    defer files.deinit();
-    const Probe = struct {
-        entered: bool = false,
-        finished: bool = false,
-        result: ?anyerror!bool = null,
-        callbacks: usize = 0,
-        ready: Io.Event = .unset,
-
-        fn participant(context: *anyopaque, _: *TextModel, serial: Io) !void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.entered = true;
-            try self.ready.wait(serial);
-            self.finished = true;
-        }
-
-        fn saved(context: *anyopaque, result: anyerror!bool) void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.result = result;
-            self.callbacks += 1;
-        }
-    };
-    var probe: Probe = .{};
-    try files.addDocumentSaveParticipant(.{ .context = &probe, .participate = Probe.participant });
-    const editor = try Editor.createFromText(allocator, io, "hello", path, 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    editor.document.text_file_service = &files;
-    editor.attachWindow(&queue);
-    try editor.insertText("X");
-    try editor.requestSave(.{ .context = &probe, .complete = Probe.saved });
-    try editor.requestSave(.{ .context = &probe, .complete = Probe.saved });
-    _ = queue.dispatch(time_compat.milliTimestamp(std.testing.io));
-    try std.testing.expect(probe.entered and !probe.finished);
-    try std.testing.expect(probe.result == null);
-    editor.document.cancelPendingSave();
-    try std.testing.expectError(error.Canceled, probe.result.?);
-    try std.testing.expectEqual(@as(usize, 2), probe.callbacks);
-    try std.testing.expect(editor.isDirty());
-    var buffer: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("hello", try tmp.dir.readFile(io, "save.txt", &buffer));
-    // A new save can proceed after the canceled operation is joined.
-    probe.result = null;
-    probe.ready.set(queue.io);
-    try editor.requestSave(.{ .context = &probe, .complete = Probe.saved });
-    const deadline = time_compat.milliTimestamp(std.testing.io) + 5_000;
-    while (probe.result == null and time_compat.milliTimestamp(std.testing.io) < deadline) {
-        _ = queue.dispatch(time_compat.milliTimestamp(std.testing.io));
-        io.sleep(.fromMilliseconds(1), .awake) catch {};
-    }
-    try std.testing.expect(probe.result != null);
-    try std.testing.expect(try probe.result.?);
-    try std.testing.expect(probe.finished and !editor.isDirty());
-    try std.testing.expectEqualStrings("Xhello", try tmp.dir.readFile(io, "save.txt", &buffer));
-}
-
-test "Editor: cursor and deletion across a wrap boundary" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "abcdefghij", "test.txt", 11, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    // Gutter is 6 columns, so the text wraps at 5 columns: abcde / fghij.
-    var i: usize = 0;
-    while (i < 5) : (i += 1) try editor.moveRight(false);
-    try std.testing.expectEqual(@as(usize, 2), editor.viewCursorPosition().lineNumber);
-    try std.testing.expectEqual(@as(usize, 6), editor.modelCursorPosition().column);
-
-    try editor.deleteLeft();
-    const line = try editor.model.getLineContent(1);
-    defer line.deinit();
-    try std.testing.expectEqualStrings("abcdfghij", line.items);
-    try std.testing.expectEqual(@as(usize, 5), editor.modelCursorPosition().column);
-}
-
-test "Editor: save preserves CRLF" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/crlf.txt", .{tmp.sub_path});
-    defer allocator.free(path);
-
-    var editor = try Editor.createFromText(allocator, io, "a\r\nb\r\n", path, 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try editor.insertText("X");
-    try editor.save();
-
-    var buffer: [64]u8 = undefined;
-    const content = try tmp.dir.readFile(io, "crlf.txt", &buffer);
-    try std.testing.expectEqualStrings("Xa\r\nb\r\n", content);
-}
-
-test "Editor: save preserves the BOM" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/bom.txt", .{tmp.sub_path});
-    defer allocator.free(path);
-
-    var editor = try Editor.createFromText(allocator, io, "\xEF\xBB\xBFhi", path, 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try editor.insertText("X");
-    try editor.save();
-
-    var buffer: [64]u8 = undefined;
-    const content = try tmp.dir.readFile(io, "bom.txt", &buffer);
-    try std.testing.expectEqualStrings("\xEF\xBB\xBFXhi", content);
-}
-
-test "Editor: selecting an encoding controls load and save" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/encoding.txt", .{tmp.sub_path});
-    defer allocator.free(path);
-
-    var editor = try Editor.createFromText(allocator, io, "hi", path, 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try std.testing.expectEqual(encoding_mod.Encoding.utf8, editor.getEncoding());
-    editor.setEncoding(.utf8_with_bom);
-    try editor.save();
-
-    var buffer: [64]u8 = undefined;
-    const content = try tmp.dir.readFile(io, "encoding.txt", &buffer);
-    try std.testing.expectEqualStrings("\xEF\xBB\xBFhi", content);
-
-    var reloaded = try Editor.create(allocator, io, path, 40, 8);
-    defer {
-        reloaded.deinit();
-        allocator.destroy(reloaded);
-    }
-    try std.testing.expectEqual(encoding_mod.Encoding.utf8_with_bom, reloaded.getEncoding());
-    const text = try reloaded.model.getValue(.TextDefined, false);
-    defer text.deinit();
-    try std.testing.expectEqualStrings("hi", text.items);
-}
-
-test "Editor: missing file opens empty and save creates it" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/new.txt", .{tmp.sub_path});
-    defer allocator.free(path);
-
-    var editor = try Editor.create(allocator, io, path, 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try std.testing.expectEqual(@as(usize, 1), editor.model.getLineCount());
-    try std.testing.expect(!editor.isDirty());
-    try editor.insertText("hi");
-    try editor.save();
-
-    var buffer: [64]u8 = undefined;
-    const content = try tmp.dir.readFile(io, "new.txt", &buffer);
-    try std.testing.expectEqualStrings("hi", content);
 }
 
 test "Editor: discarding future and removed undo elements releases their memory" {
@@ -7933,9 +7638,28 @@ fn wcIsDirty(context: *anyopaque) bool {
     const document: *EditorDocument = @ptrCast(@alignCast(context));
     return document.isDirty();
 }
+/// Bridges a working-copy save result onto the editor-owned save completion
+/// used by the file lifecycle. The wrapper is owned by the pending save and
+/// is destroyed when the result is delivered.
+const WorkingCopySave = struct {
+    allocator: Allocator,
+    completion: working_copy.SaveCompletion,
+
+    fn complete(context: *anyopaque, result: anyerror!bool) void {
+        const self: *WorkingCopySave = @ptrCast(@alignCast(context));
+        const callback = self.completion;
+        self.allocator.destroy(self);
+        callback.complete(callback.context, result);
+    }
+};
+
 fn wcRequestSave(context: *anyopaque, listener: ?working_copy.SaveCompletion) !void {
     const document: *EditorDocument = @ptrCast(@alignCast(context));
-    try document.requestSave(document.save_window, listener);
+    const callback = listener orelse return document.requestSave(null);
+    const wrapper = try document.allocator.create(WorkingCopySave);
+    errdefer document.allocator.destroy(wrapper);
+    wrapper.* = .{ .allocator = document.allocator, .completion = callback };
+    return document.requestSave(.{ .context = wrapper, .complete = WorkingCopySave.complete });
 }
 fn wcSave(context: *anyopaque) !void {
     const document: *EditorDocument = @ptrCast(@alignCast(context));
@@ -7959,27 +7683,27 @@ fn wcRevert(context: *anyopaque, soft: bool) !void {
 
 fn wcAddDirty(context: *anyopaque, listener: WorkingCopyListener) void {
     const document: *EditorDocument = @ptrCast(@alignCast(context));
-    document.working_copy_dirty_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
+    document.dirty_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
 }
 fn wcRemoveDirty(context: *anyopaque, listener: WorkingCopyListener) void {
     const document: *EditorDocument = @ptrCast(@alignCast(context));
-    Editor.removeChangeListener(&document.working_copy_dirty_listeners, .{ .context = listener.context, .callback = listener.callback });
+    Editor.removeChangeListener(&document.dirty_listeners, .{ .context = listener.context, .callback = listener.callback });
 }
 fn wcAddContent(context: *anyopaque, listener: WorkingCopyListener) void {
     const document: *EditorDocument = @ptrCast(@alignCast(context));
-    document.working_copy_content_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
+    document.content_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
 }
 fn wcRemoveContent(context: *anyopaque, listener: WorkingCopyListener) void {
     const document: *EditorDocument = @ptrCast(@alignCast(context));
-    Editor.removeChangeListener(&document.working_copy_content_listeners, .{ .context = listener.context, .callback = listener.callback });
+    Editor.removeChangeListener(&document.content_listeners, .{ .context = listener.context, .callback = listener.callback });
 }
 fn wcAddSave(context: *anyopaque, listener: WorkingCopyListener) void {
     const document: *EditorDocument = @ptrCast(@alignCast(context));
-    document.working_copy_save_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
+    document.save_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
 }
 fn wcRemoveSave(context: *anyopaque, listener: WorkingCopyListener) void {
     const document: *EditorDocument = @ptrCast(@alignCast(context));
-    Editor.removeChangeListener(&document.working_copy_save_listeners, .{ .context = listener.context, .callback = listener.callback });
+    Editor.removeChangeListener(&document.save_listeners, .{ .context = listener.context, .callback = listener.callback });
 }
 
 pub fn workingCopyInterface(editor: *Editor) IWorkingCopy {
@@ -8145,7 +7869,10 @@ test "Editor: JSON language features populate diagnostics and completion" {
 
     var marker_service = MarkerService.init(allocator);
     defer marker_service.deinit();
-    const editor = try Editor.createWithExtensions(allocator, std.testing.io, buffer[0..length], 40, 8, null, client);
+    const data = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, buffer[0..length], allocator, .unlimited);
+    defer allocator.free(data);
+    const loaded: LoadedText = .{ .text = data, .encoding_name = "utf8", .absolute_path = buffer[0..length] };
+    const editor = try Editor.createWithExtensionsFromLoadedText(allocator, std.testing.io, &loaded, buffer[0..length], 40, 8, null, client, .{});
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -8169,7 +7896,10 @@ test "Editor: formats JSON through the language server" {
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const length = try tmp.dir.realPathFile(std.testing.io, "format.json", &buffer);
 
-    const editor = try Editor.createWithExtensions(allocator, std.testing.io, buffer[0..length], 40, 8, null, client);
+    const data = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, buffer[0..length], allocator, .unlimited);
+    defer allocator.free(data);
+    const loaded: LoadedText = .{ .text = data, .encoding_name = "utf8", .absolute_path = buffer[0..length] };
+    const editor = try Editor.createWithExtensionsFromLoadedText(allocator, std.testing.io, &loaded, buffer[0..length], 40, 8, null, client, .{});
     defer {
         editor.deinit();
         allocator.destroy(editor);

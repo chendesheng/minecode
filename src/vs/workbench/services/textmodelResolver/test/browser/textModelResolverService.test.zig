@@ -516,7 +516,7 @@ test "TextModelResolverService: registered filesystem bytes and URI changes use 
     try std.testing.expect(opened.failure == null);
     const reference = opened.reference orelse return error.TestExpectedResource;
     const document = resolver.TextModelResolverService.documentOf(reference);
-    try std.testing.expectEqual(.utf16le_with_bom, document.encoding);
+    try std.testing.expectEqualStrings("utf16le_with_bom", document.encodingName());
     try expectLine(document.model, 1, "A");
     try std.testing.expect(service.hasResolvedModel(uri));
 
@@ -530,6 +530,6 @@ test "TextModelResolverService: registered filesystem bytes and URI changes use 
     service.worker.?.waitForReply();
     flush(&queue);
     try expectLine(document.model, 1, "new");
-    try std.testing.expectEqual(.utf8, document.encoding);
+    try std.testing.expectEqualStrings("utf8", document.encodingName());
     try std.testing.expect(!document.isDirty());
 }

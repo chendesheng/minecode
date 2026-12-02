@@ -4047,7 +4047,7 @@ test "Workbench: status bar spans the window and shows editor state" {
     // Active editor subscriptions update the status before the next frame,
     // without a workbench status refresh.
     try workbench.activeTab().?.editor.setCursorPosition(Position.init(1, 3));
-    workbench.activeTab().?.editor.setEncoding(.utf8_with_bom);
+    workbench.activeTab().?.editor.setEncoding("utf8_with_bom");
     try renderFrame(workbench, &out.writer);
     const updated_status = try workbench.frame.prev.rowText(allocator, 9);
     defer allocator.free(updated_status);
@@ -4202,8 +4202,8 @@ test "Workbench: EOL and language pickers update the editor" {
     _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
     var enter = ui.KeyEvent{ .key = .enter };
     _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
-    try std.testing.expectEqual(
-        encoding_mod.Encoding.utf8_with_bom,
+    try std.testing.expectEqualStrings(
+        "utf8_with_bom",
         workbench.activeTab().?.editor.getEncoding(),
     );
     try std.testing.expectEqualStrings(
@@ -9782,10 +9782,7 @@ fn seedFile(allocator: Allocator, io: Io, tmp: *std.testing.TmpDir, name: []cons
     if (std.fs.path.dirname(path)) |directory| {
         Io.Dir.cwd().createDirPath(io, directory) catch {};
     }
-    var editor = try Editor.createFromText(allocator, io, contents, path, 40, 7);
-    try editor.save();
-    editor.deinit();
-    allocator.destroy(editor);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = contents });
     return path;
 }
 
@@ -13016,7 +13013,7 @@ test "Workbench: serialize and restore multiple explicit file resources without 
     try std.testing.expectEqual(old_document, vm.items[0].original);
     try expectLine(vm.items[0].original.model, 1, "unsaved left content");
     try expectLine(vm.items[0].modified.model, 1, "right content");
-    try std.testing.expectEqual(encoding_mod.Encoding.utf16le_with_bom, vm.items[0].modified.encoding);
+    try std.testing.expectEqualStrings("utf16le_with_bom", vm.items[0].modified.encodingName());
     try std.testing.expect(vm.items[1].isBinary());
     try std.testing.expect(multi.input.last_resolution_failure != null);
     try std.testing.expectEqual(@as(usize, 3), multi.input.initial_resources.?.len);
@@ -13492,7 +13489,7 @@ test "Workbench: git scm integration URI models distinguish missing and binary r
                 };
                 defer reference.dispose();
                 try std.testing.expect(reference.object.isReadonly());
-                try std.testing.expectEqual(.utf16le_with_bom, model_resolver.documentOf(reference).encoding);
+                try std.testing.expectEqualStrings("utf16le_with_bom", model_resolver.documentOf(reference).encodingName());
                 try expectLine(reference.object.textEditorModel, 1, "A");
                 try expectLine(reference.object.textEditorModel, 2, "B");
             },
@@ -13554,8 +13551,8 @@ test "Workbench: git scm integration URI models distinguish missing and binary r
     try pumpDiffForTests(wb);
     const tab = wb.activeTab() orelse return error.TestExpectedDiff;
     const diff = tab.diff orelse return error.TestExpectedDiff;
-    try std.testing.expectEqual(.utf16le_with_bom, diff.widget.original_editor.getEncoding());
-    try std.testing.expectEqual(.utf16le_with_bom, diff.widget.modified_editor.getEncoding());
+    try std.testing.expectEqualStrings("utf16le_with_bom", diff.widget.original_editor.getEncoding());
+    try std.testing.expectEqualStrings("utf16le_with_bom", diff.widget.modified_editor.getEncoding());
     try expectLine(diff.widget.original_editor.model, 2, "B");
     try expectLine(diff.widget.modified_editor.model, 2, "C");
     try std.testing.expect(!diff.widget.modified_editor.isReadOnly());

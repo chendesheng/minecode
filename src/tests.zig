@@ -645,7 +645,7 @@ comptime {
     _ = @import("./vs/workbench/services/textmodelResolver/test/browser/textModelResolverService.test.zig");
     _ = @import("./vs/workbench/services/textfile/test/node/encoding/encoding.test.zig");
     _ = @import("./vs/workbench/services/textfile/test/browser/textFileEditorModelManager.test.zig");
-    _ = @import("./vs/workbench/services/textfile/common/textFileEditorModel.zig");
+    _ = @import("./vs/workbench/services/textfile/test/browser/textFileEditorModel.test.zig");
     _ = @import("./vs/workbench/services/untitled/common/untitledTextEditorInput.zig");
     _ = @import("./vs/workbench/services/untitled/test/browser/untitledTextEditor.test.zig");
     _ = @import("./vs/workbench/services/themes/common/textMateScopeMatcher.zig");

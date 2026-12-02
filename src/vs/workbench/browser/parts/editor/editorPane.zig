@@ -268,7 +268,21 @@ pub const Tab = struct {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
 
-        const editor = try Editor.createWithDeclarativeOptions(allocator, io, path, width, height, declarative, .{ .reserve_scrollbar = true });
+        // File resolution belongs to the workbench: resolve and decode before
+        // the editor is constructed, then hand it the resolved text.
+        const text_files = @import("../../../services/textfile/common/textFileService.zig");
+        var files = @import("../../../../platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
+        defer files.deinit();
+        var service = text_files.TextFileService.init(allocator, &files);
+        defer service.deinit();
+        var loaded = try service.resolve(path, true);
+        defer loaded.deinit(allocator);
+        const resolved: @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").LoadedText = .{
+            .text = loaded.text,
+            .encoding_name = @tagName(loaded.encoding),
+            .absolute_path = loaded.absolute_path,
+        };
+        const editor = try Editor.createWithDeclarativeFromLoadedText(allocator, io, &resolved, path, width, height, declarative, .{ .reserve_scrollbar = true });
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
