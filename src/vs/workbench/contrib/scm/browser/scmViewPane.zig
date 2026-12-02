@@ -1665,9 +1665,15 @@ pub const SCMViewPane = struct {
             const background = if (enabled) palette.button_background else palette.button_secondary;
             var label_buffer: [96]u8 = undefined;
             const label = if (branch_action) |action| switch (action) {
-                .publish => "⇧ Publish Branch",
-                .sync => |counts| std.fmt.bufPrint(&label_buffer, "↻ Sync Changes {d}↓ {d}↑", .{ counts.behind, counts.ahead }) catch "↻ Sync Changes",
-            } else "✓ Commit";
+                .publish => std.fmt.bufPrint(&label_buffer, "{s} Publish Branch", .{self.iconText(icon_presentation.codicon(codicons.Codicon.cloudUpload, "⇧"))}) catch "Publish Branch",
+                .sync => |counts| std.fmt.bufPrint(&label_buffer, "{s} Sync Changes {d}{s} {d}{s}", .{
+                    self.iconText(icon_presentation.codicon(codicons.Codicon.sync, "↻")),
+                    counts.behind,
+                    self.iconText(icon_presentation.codicon(codicons.Codicon.arrowDown, "↓")),
+                    counts.ahead,
+                    self.iconText(icon_presentation.codicon(codicons.Codicon.arrowUp, "↑")),
+                }) catch "Sync Changes",
+            } else std.fmt.bufPrint(&label_buffer, "{s} Commit", .{self.iconText(icon_presentation.codicon(codicons.Codicon.check, "✓"))}) catch "Commit";
             const split = try doc.createElement(.div);
             try split.addClass(css.Class.button_container);
             split.setStyle(.{
@@ -1701,7 +1707,7 @@ pub const SCMViewPane = struct {
                 divider.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .color = palette.button_separator });
                 _ = try divider.appendText("│");
                 _ = try dropdown.appendChild(divider);
-                _ = try dropdown.appendText("⌄");
+                _ = try dropdown.appendText(self.iconText(icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄")));
                 _ = try split.appendChild(dropdown);
             }
         }

@@ -3,6 +3,8 @@
 // documentation and overload controls. Markdown documentation is plain text
 // here; rich markdown links/scrolling remain a portable rendering gap.
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const editor_browser = @import("../../../browser/editorBrowser.zig");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -108,13 +110,21 @@ pub const ParameterHintsWidget = struct {
         if (data.help.signatures.len > 1) {
             const controls = try doc.createElement(.div);
             try controls.addClass(css.Class.controls);
-            const previous = try textElement(doc, "▲", css.Class.button);
+            const previous_text = if (self.view) |view| if (view.themeColors()) |palette|
+                palette.icon(icon_presentation.codicon(codicons.Codicon.chevronUp, "▲"))
+            else
+                "▲" else "▲";
+            const previous = try textElement(doc, previous_text, css.Class.button);
             try previous.addEventListener(.{ .context = self, .click = onPrevious });
             _ = try controls.appendChild(previous);
             var buffer: [32]u8 = undefined;
             const count = try std.fmt.bufPrint(&buffer, "{d}/{d}", .{ data.help.active_signature + 1, data.help.signatures.len });
             _ = try controls.appendChild(try textElement(doc, count, css.Class.overloads));
-            const next = try textElement(doc, "▼", css.Class.button);
+            const next_text = if (self.view) |view| if (view.themeColors()) |palette|
+                palette.icon(icon_presentation.codicon(codicons.Codicon.chevronDown, "▼"))
+            else
+                "▼" else "▼";
+            const next = try textElement(doc, next_text, css.Class.button);
             try next.addEventListener(.{ .context = self, .click = onNext });
             _ = try controls.appendChild(next);
             _ = try wrapper.appendChild(controls);
