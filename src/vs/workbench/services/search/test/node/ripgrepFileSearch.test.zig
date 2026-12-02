@@ -89,7 +89,10 @@ test "buildArgs: default quick-open flags" {
     try std.testing.expect(hasArg(args.args, "--follow"));
     try std.testing.expect(hasArg(args.args, "--no-config"));
     try std.testing.expect(!hasArg(args.args, "--no-ignore"));
-    try std.testing.expect(!hasArg(args.args, "--no-ignore-parent"));
+    // Parent/global ignore files default off (`search.useParentIgnoreFiles` /
+    // `search.useGlobalIgnoreFiles` default false).
+    try std.testing.expect(hasArg(args.args, "--no-ignore-parent"));
+    try std.testing.expect(hasArg(args.args, "--no-ignore-global"));
     try std.testing.expect(!args.sibling_clauses);
 }
 

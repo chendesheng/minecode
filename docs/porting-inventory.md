@@ -1132,6 +1132,43 @@ registry/scope-dependent cases (`configurationRegistry`,
 `configurationService`, `configurationVariables`) remain, as does the TUI
 settings watcher's upstream parity pass.
 
+**Settings editor status:** the Settings UI slice is started. The ported files
+are `services/configuration/common/jsonEditing.zig` (JSONC property edits),
+`services/preferences/common/preferences.zig` and `preferencesModels.zig`
+(catalog/model types and `DefaultSettings`), `preferencesEditorInput.zig`, `preferencesValidation.zig` (schema validator), default-settings JSONC
+rendering and upstream title/id/extension grouping in `preferencesModels.zig`,
+the read-only default-settings view in the Settings pane, and
+`workbench.action.openSettingsFromJson` (cursor-key navigation) and
+`settingsJsonRenderer.zig` (cog/unsupported gutter markers),
+
+`browser/parts/editor/editorPaneRegistry.zig` (editor pane descriptors),
+`jsonLanguageSettings.zig` (registry-generated settings JSON schema),
+`browser/preferencesService.zig` (GUI/JSON open paths and cached input/model),
+`contrib/preferences/browser/settingsLayout.zig` (the complete upstream TOC),
+`settingsTreeModels.zig` (element model, TOC resolution, inspection, filters,
+`parseQuery`), `preferencesSearch.zig` (local `SettingMatches` provider),
+`smartSnippetInserter.zig` (JSON settings snippet positions) and
+`settingsEditor2.zig` (the terminal pane with search, TOC, targets, inline
+bool/enum/number/string editing and inline JSON editing for object values and a modal list
+editor for arrays and a key/value editor for flat objects), `settingsWidgets.zig`
+(the list/object editors), and `settingsEditorSettingIndicators.zig`
+(modified/scope/language/preview/advanced/deprecation text suffix). The
+activity-bar gear now opens a partial `workbench.actions.manage` menu
+(Settings, Keyboard Shortcuts); rows expose Reset Setting and Copy Setting
+ID/JSON/URL actions. `configurationRegistry.zig` and
+`configurationExtensionPoint.zig` now preserve description/markdown/order/
+enum-label/tags metadata in registration order; `configurationEditing` writes
+through the live text model and preserves JSONC comments. The integration test
+`tui.workbench.test.zig` opens `workbench.action.openSettings`, renders the
+catalog, persists a setting, resets through the row menu, edits arrays and flat
+objects, and verifies the 200 ms debounced search, `@` completion and the header filter
+menu. Not ported: `preferencesValidation.zig`, the
+array/object/include-exclude widgets and setting indicators, the filter
+dropdown and `@` completion, the JSON settings renderers/schema registration,
+the split default-settings editor, the keybindings editor, and the
+policy/trust/sync/profile/AI surfaces. These are tracked in
+`docs/settings-ui-port-plan.md`.
+
 **Exit criteria per slice:** the upstream module exists under the mirrored
 path, its upstream tests are ported and registered, the TUI consumes it, and
 README/docs drop the corresponding limitation.

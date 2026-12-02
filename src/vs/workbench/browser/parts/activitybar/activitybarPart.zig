@@ -305,6 +305,22 @@ pub fn overflowHitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.
     return y == row;
 }
 
+/// The manage gear sits in the bottom rail row when the activity list does
+/// not use that row for the overflow entry. Upstream renders it as a separate
+/// global action at the bottom of the Activity Bar.
+pub fn gearVisible(part: *const ActivityBarPart, rect: ui.Rect) bool {
+    if (!part.visible) return false;
+    if (overflowVisible(part, rect)) return false;
+    return part.visibleCount() < visibleCapacity(rect);
+}
+
+pub fn gearHitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) bool {
+    _ = x;
+    if (ui.cell.snap(rect.w) == 0 or ui.cell.snap(rect.h) == 0) return false;
+    if (!gearVisible(part, rect)) return false;
+    return y == ui.cell.snap(rect.y) + ui.cell.snap(rect.h) - 1;
+}
+
 pub fn hitAt(part: *const ActivityBarPart, x: usize, y: usize, rect: ui.Rect) ?usize {
     _ = x;
     if (y <= ui.cell.snap(rect.y)) return null;
@@ -491,6 +507,18 @@ fn buildActivityRows(
             (width -| 1) / 2,
             row,
             0x2026,
+            colors.foreground,
+            colors.background,
+            false,
+        );
+    }
+    if (gearVisible(part, rect) and height > 0) {
+        try appendGlyph(
+            doc,
+            root,
+            (width -| ui.dom.defaultMeasureWidth(0x2699)) / 2,
+            height - 1,
+            0x2699,
             colors.foreground,
             colors.background,
             false,

@@ -417,6 +417,9 @@ const GlyphColor = struct {
 /// Terminal mapping for the upstream glyph CSS classes. The upstream classes
 /// are icon-font names; the terminal substitutes a single cell glyph.
 pub fn glyphForClass(class_name: []const u8) ?GlyphColor {
+    if (std.mem.indexOf(u8, class_name, "settings-cog") != null) {
+        return .{ .codepoint = 0x2699, .color = .{ .r = 110, .g = 164, .b = 118 } };
+    }
     if (std.mem.indexOf(u8, class_name, "fold-unchanged") != null) {
         return .{ .codepoint = 0x25BE, .color = .{ .r = 160, .g = 160, .b = 160 } };
     }
@@ -515,4 +518,9 @@ test "glyph margin: maps the known terminal glyph classes" {
     try std.testing.expectEqual(@as(u8, 204), warning.color.r);
 
     try std.testing.expect(glyphForClass("unknown-glyph") == null);
+}
+
+test "settings cog glyph maps to a gear" {
+    const glyph = glyphForClass("settings-cog").?;
+    try testing.expectEqual(@as(u21, 0x2699), glyph.codepoint);
 }

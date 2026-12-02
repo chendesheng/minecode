@@ -47,6 +47,41 @@ pub const PropertySchema = struct {
     included: bool = true,
     agent_host_key: ?[]const u8 = null,
     experiment_mode: ?[]const u8 = null,
+    // UI metadata consumed by the Settings editor catalog
+    // (`DefaultSettings.parseProperties`). See the upstream
+    // `IConfigurationPropertySchema` fields in `configurationRegistry.ts`.
+    title: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    markdown_description: ?[]const u8 = null,
+    deprecation_message: ?[]const u8 = null,
+    markdown_deprecation_message: ?[]const u8 = null,
+    deprecation_message_severity: ?[]const u8 = null,
+    deprecation_message_show_in_settings: bool = false,
+    keywords: ?[]const []const u8 = null,
+    enum_item_labels: ?[]const []const u8 = null,
+    markdown_enum_descriptions: ?[]const []const u8 = null,
+    order: ?i64 = null,
+    edit_presentation: ?[]const u8 = null,
+    unique_items: ?bool = null,
+    items: ?std.json.Value = null,
+    object_properties: ?std.json.Value = null,
+    pattern_properties: ?std.json.Value = null,
+    additional_properties: ?std.json.Value = null,
+    property_names: ?std.json.Value = null,
+    ignore_sync: bool = false,
+    disallow_sync_ignore: bool = false,
+};
+
+/// A registered configuration node. Upstream passes an
+/// `IConfigurationNode` to `registerConfiguration`; the terminal keeps the
+/// node metadata on the properties so the settings catalog can recover the
+/// owning section and extension without a global schema registry.
+pub const ConfigurationNode = struct {
+    id: []const u8,
+    title: ?[]const u8 = null,
+    order: ?i64 = null,
+    extension_info: ?ExtensionSource = null,
+    properties: []const PropertySchema = &.{},
 };
 
 pub const Property = struct {
@@ -68,6 +103,31 @@ pub const Property = struct {
     agent_host_key: ?[]const u8 = null,
     experiment_mode: ?[]const u8 = null,
     default_value_source: ?ConfigurationDefaultSource = null,
+    title: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    markdown_description: ?[]const u8 = null,
+    deprecation_message: ?[]const u8 = null,
+    markdown_deprecation_message: ?[]const u8 = null,
+    deprecation_message_severity: ?[]const u8 = null,
+    deprecation_message_show_in_settings: bool = false,
+    keywords: ?[]const []const u8 = null,
+    enum_item_labels: ?[]const []const u8 = null,
+    markdown_enum_descriptions: ?[]const []const u8 = null,
+    order: ?i64 = null,
+    edit_presentation: ?[]const u8 = null,
+    unique_items: ?bool = null,
+    items: ?std.json.Value = null,
+    object_properties: ?std.json.Value = null,
+    pattern_properties: ?std.json.Value = null,
+    additional_properties: ?std.json.Value = null,
+    property_names: ?std.json.Value = null,
+    ignore_sync: bool = false,
+    disallow_sync_ignore: bool = false,
+    section_id: ?[]const u8 = null,
+    section_title: ?[]const u8 = null,
+    section_order: ?i64 = null,
+    extension_id: ?[]const u8 = null,
+    extension_display_name: ?[]const u8 = null,
 };
 
 pub const AgentHostConfig = struct {
@@ -93,6 +153,10 @@ pub const ConfigurationRegistry = struct {
     excluded_properties: std.StringHashMap(Property),
     agent_host_configurations: std.StringHashMap(AgentHostConfig),
     nodes: std.StringHashMap(std.array_list.Managed([]const u8)),
+    /// First-registration order of the included properties. Upstream iterates
+    /// the registry object it builds from the registration sequence; the
+    /// settings catalog needs the same stable order.
+    property_order: std.array_list.Managed([]const u8),
     on_did_update_configuration: Emitter([]const []const u8),
 
     const Contribution = struct {
@@ -116,6 +180,7 @@ pub const ConfigurationRegistry = struct {
             .excluded_properties = std.StringHashMap(Property).init(allocator),
             .agent_host_configurations = std.StringHashMap(AgentHostConfig).init(allocator),
             .nodes = std.StringHashMap(std.array_list.Managed([]const u8)).init(allocator),
+            .property_order = std.array_list.Managed([]const u8).init(allocator),
             .on_did_update_configuration = Emitter([]const []const u8).init(allocator),
         };
         return self;
@@ -140,6 +205,7 @@ pub const ConfigurationRegistry = struct {
         var nodes = self.nodes.valueIterator();
         while (nodes.next()) |keys| keys.deinit();
         self.nodes.deinit();
+        self.property_order.deinit();
         self.on_did_update_configuration.deinit();
         self.arena.deinit();
         self.allocator.destroy(self);
@@ -152,13 +218,27 @@ pub const ConfigurationRegistry = struct {
         return copy;
     }
 
+    fn cloneOptString(allocator: Allocator, value: ?[]const u8) !?[]const u8 {
+        return if (value) |text| try allocator.dupe(u8, text) else null;
+    }
+
     /// Registers configuration properties. A property whose policy name was
     /// already registered is skipped (upstream logs and ignores it).
     pub fn registerConfiguration(self: *ConfigurationRegistry, id: []const u8, properties: []const PropertySchema) !void {
+        return self.registerConfigurationNode(.{ .id = id, .properties = properties });
+    }
+
+    /// Registers a configuration node with its section metadata. The metadata
+    /// is copied onto each property so `DefaultSettings` can rebuild the
+    /// Settings editor groups without a global schema registry.
+    pub fn registerConfigurationNode(self: *ConfigurationRegistry, node: ConfigurationNode) !void {
         const arena = self.arena.allocator();
-        const node_entry = try self.nodes.getOrPut(try arena.dupe(u8, id));
+        const node_entry = try self.nodes.getOrPut(try arena.dupe(u8, node.id));
         if (!node_entry.found_existing) node_entry.value_ptr.* = std.array_list.Managed([]const u8).init(arena);
-        for (properties) |schema| {
+        const section_title = try cloneOptString(arena, node.title);
+        const extension_id = if (node.extension_info) |info| try arena.dupe(u8, info.id) else null;
+        const extension_display_name = if (node.extension_info) |info| try cloneOptString(arena, info.display_name) else null;
+        for (node.properties) |schema| {
             try node_entry.value_ptr.append(try arena.dupe(u8, schema.key));
             if (schema.policy != null and schema.policy_reference != null) continue;
             if (schema.policy) |policy| {
@@ -191,9 +271,35 @@ pub const ConfigurationRegistry = struct {
                 .included = schema.included,
                 .agent_host_key = if (schema.agent_host_key) |key| try arena.dupe(u8, key) else null,
                 .experiment_mode = if (schema.experiment_mode) |mode| try arena.dupe(u8, mode) else null,
+                .title = try cloneOptString(arena, schema.title),
+                .description = try cloneOptString(arena, schema.description),
+                .markdown_description = try cloneOptString(arena, schema.markdown_description),
+                .deprecation_message = try cloneOptString(arena, schema.deprecation_message),
+                .markdown_deprecation_message = try cloneOptString(arena, schema.markdown_deprecation_message),
+                .deprecation_message_severity = try cloneOptString(arena, schema.deprecation_message_severity),
+                .deprecation_message_show_in_settings = schema.deprecation_message_show_in_settings,
+                .keywords = try cloneStrings(arena, schema.keywords),
+                .enum_item_labels = try cloneStrings(arena, schema.enum_item_labels),
+                .markdown_enum_descriptions = try cloneStrings(arena, schema.markdown_enum_descriptions),
+                .order = schema.order,
+                .edit_presentation = try cloneOptString(arena, schema.edit_presentation),
+                .unique_items = schema.unique_items,
+                .items = if (schema.items) |value| try cloneValue(arena, value) else null,
+                .object_properties = if (schema.object_properties) |value| try cloneValue(arena, value) else null,
+                .pattern_properties = if (schema.pattern_properties) |value| try cloneValue(arena, value) else null,
+                .additional_properties = if (schema.additional_properties) |value| try cloneValue(arena, value) else null,
+                .property_names = if (schema.property_names) |value| try cloneValue(arena, value) else null,
+                .ignore_sync = schema.ignore_sync,
+                .disallow_sync_ignore = schema.disallow_sync_ignore,
+                .section_id = try arena.dupe(u8, node.id),
+                .section_title = section_title,
+                .section_order = node.order,
+                .extension_id = extension_id,
+                .extension_display_name = extension_display_name,
             };
             if (schema.included) {
                 if (!self.properties.contains(schema.key)) {
+                    try self.property_order.append(try arena.dupe(u8, schema.key));
                     try self.base_defaults.put(try arena.dupe(u8, schema.key), try cloneValue(arena, base_value));
                     try self.properties.put(try arena.dupe(u8, schema.key), property);
                 }
@@ -207,7 +313,7 @@ pub const ConfigurationRegistry = struct {
             }
         }
         var keys = std.array_list.Managed([]const u8).init(arena);
-        for (properties) |schema| try keys.append(schema.key);
+        for (node.properties) |schema| try keys.append(schema.key);
         self.on_did_update_configuration.fire(keys.items) catch {};
     }
 
@@ -342,6 +448,9 @@ pub const ConfigurationRegistry = struct {
             for (entry.value_ptr.items) |key| try keys.append(try arena.dupe(u8, key));
             try clone.nodes.put(try arena.dupe(u8, entry.key_ptr.*), keys);
         }
+        for (self.property_order.items) |key| {
+            try clone.property_order.append(try arena.dupe(u8, key));
+        }
         for (self.contributions.items) |contribution| {
             var entries = std.array_list.Managed(DefaultOverride).init(arena);
             for (contribution.entries) |entry| {
@@ -375,6 +484,7 @@ pub const ConfigurationRegistry = struct {
         self.policy_reference_configurations = clone.policy_reference_configurations;
         self.agent_host_configurations = clone.agent_host_configurations;
         self.nodes = clone.nodes;
+        self.property_order = clone.property_order;
         self.contributions = clone.contributions;
         self.defaults = clone.defaults;
         // The moved lists were allocated by the snapshot's arena allocator.
@@ -413,6 +523,7 @@ pub const ConfigurationRegistry = struct {
         var nodes = self.nodes.valueIterator();
         while (nodes.next()) |keys| keys.deinit();
         self.nodes.deinit();
+        self.property_order.deinit();
         self.contributions.deinit();
         self.arena.deinit();
         self.properties = std.StringHashMap(Property).init(self.allocator);
@@ -423,6 +534,7 @@ pub const ConfigurationRegistry = struct {
         self.policy_reference_configurations = std.StringHashMap(std.array_list.Managed([]const u8)).init(self.allocator);
         self.agent_host_configurations = std.StringHashMap(AgentHostConfig).init(self.allocator);
         self.nodes = std.StringHashMap(std.array_list.Managed([]const u8)).init(self.allocator);
+        self.property_order = std.array_list.Managed([]const u8).init(self.allocator);
         self.contributions = std.array_list.Managed(Contribution).init(self.allocator);
         self.defaults = std.array_list.Managed(*ConfigurationModel).init(self.allocator);
         self.arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -431,18 +543,48 @@ pub const ConfigurationRegistry = struct {
     fn cloneProperty(arena: Allocator, property: Property) !Property {
         return .{
             .value_type = try arena.dupe(u8, property.value_type),
+            .value_types = try cloneStrings(arena, property.value_types),
+            .enum_values = try cloneStrings(arena, property.enum_values),
+            .enum_descriptions = try cloneStrings(arena, property.enum_descriptions),
+            .tags = try cloneStrings(arena, property.tags),
+            .agents_window_default = if (property.agents_window_default) |value| try cloneValue(arena, value) else null,
             .default = try cloneValue(arena, property.default),
             .scope = property.scope,
             .restricted = property.restricted,
             .disallow_configuration_default = property.disallow_configuration_default,
-            .policy = if (property.policy) |policy| try arena.dupe(u8, policy) else null,
-            .policy_reference = if (property.policy_reference) |reference| try arena.dupe(u8, reference) else null,
+            .policy = try cloneOptString(arena, property.policy),
+            .policy_reference = try cloneOptString(arena, property.policy_reference),
             .policy_managed_settings = property.policy_managed_settings,
             .policy_restricted_value = if (property.policy_restricted_value) |value| try cloneValue(arena, value) else null,
             .included = property.included,
-            .agent_host_key = if (property.agent_host_key) |key| try arena.dupe(u8, key) else null,
-            .experiment_mode = if (property.experiment_mode) |mode| try arena.dupe(u8, mode) else null,
+            .agent_host_key = try cloneOptString(arena, property.agent_host_key),
+            .experiment_mode = try cloneOptString(arena, property.experiment_mode),
             .default_value_source = try cloneSource(arena, property.default_value_source),
+            .title = try cloneOptString(arena, property.title),
+            .description = try cloneOptString(arena, property.description),
+            .markdown_description = try cloneOptString(arena, property.markdown_description),
+            .deprecation_message = try cloneOptString(arena, property.deprecation_message),
+            .markdown_deprecation_message = try cloneOptString(arena, property.markdown_deprecation_message),
+            .deprecation_message_severity = try cloneOptString(arena, property.deprecation_message_severity),
+            .deprecation_message_show_in_settings = property.deprecation_message_show_in_settings,
+            .keywords = try cloneStrings(arena, property.keywords),
+            .enum_item_labels = try cloneStrings(arena, property.enum_item_labels),
+            .markdown_enum_descriptions = try cloneStrings(arena, property.markdown_enum_descriptions),
+            .order = property.order,
+            .edit_presentation = try cloneOptString(arena, property.edit_presentation),
+            .unique_items = property.unique_items,
+            .items = if (property.items) |value| try cloneValue(arena, value) else null,
+            .object_properties = if (property.object_properties) |value| try cloneValue(arena, value) else null,
+            .pattern_properties = if (property.pattern_properties) |value| try cloneValue(arena, value) else null,
+            .additional_properties = if (property.additional_properties) |value| try cloneValue(arena, value) else null,
+            .property_names = if (property.property_names) |value| try cloneValue(arena, value) else null,
+            .ignore_sync = property.ignore_sync,
+            .disallow_sync_ignore = property.disallow_sync_ignore,
+            .section_id = try cloneOptString(arena, property.section_id),
+            .section_title = try cloneOptString(arena, property.section_title),
+            .section_order = property.section_order,
+            .extension_id = try cloneOptString(arena, property.extension_id),
+            .extension_display_name = try cloneOptString(arena, property.extension_display_name),
         };
     }
 
@@ -456,6 +598,24 @@ pub const ConfigurationRegistry = struct {
 
     pub fn getConfigurationProperties(self: *ConfigurationRegistry) *std.StringHashMap(Property) {
         return &self.properties;
+    }
+
+    pub const OrderedProperty = struct {
+        key: []const u8,
+        property: *const Property,
+    };
+
+    /// Registered included properties in first-registration order, skipping
+    /// keys removed by deregistration or by default-only property cleanup.
+    /// The caller owns the returned slice.
+    pub fn getConfigurationPropertiesInOrder(self: *ConfigurationRegistry, allocator: Allocator) ![]OrderedProperty {
+        var result = std.array_list.Managed(OrderedProperty).init(allocator);
+        errdefer result.deinit();
+        for (self.property_order.items) |key| {
+            const property = self.properties.getPtr(key) orelse continue;
+            try result.append(.{ .key = key, .property = property });
+        }
+        return result.toOwnedSlice();
     }
 
     pub fn getExcludedConfigurationProperties(self: *ConfigurationRegistry) *std.StringHashMap(Property) {
@@ -520,6 +680,21 @@ pub const ConfigurationRegistry = struct {
                 } else {
                     index += 1;
                 }
+            }
+        }
+        var order_index: usize = 0;
+        while (order_index < self.property_order.items.len) {
+            var remove = false;
+            for (keys.items) |key| {
+                if (std.mem.eql(u8, self.property_order.items[order_index], key)) {
+                    remove = true;
+                    break;
+                }
+            }
+            if (remove) {
+                _ = self.property_order.orderedRemove(order_index);
+            } else {
+                order_index += 1;
             }
         }
         _ = self.nodes.remove(id);
@@ -757,6 +932,51 @@ test "ConfigurationRegistry: terminal defaults hide VCS metadata and ignore file
     try std.testing.expect(model.getValue("diffEditor.ignoreTrimWhitespace").?.bool);
     try std.testing.expectEqual(@as(i64, 50), model.getValue("diffEditor.maxFileSize").?.integer);
     try std.testing.expectEqualStrings("advanced", model.getValue("diffEditor.diffAlgorithm").?.string);
+}
+
+test "ConfigurationRegistry: keeps registration order and node metadata" {
+    const allocator = std.testing.allocator;
+    const registry = try ConfigurationRegistry.init(allocator);
+    defer registry.deinit();
+
+    try registry.registerConfigurationNode(.{
+        .id = "editor",
+        .title = "Text Editor",
+        .order = 1,
+        .properties = &.{
+            .{ .key = "editor.fontSize", .value_type = "number", .description = "Controls the font size." },
+            .{ .key = "editor.fontFamily", .value_type = "string", .description = "Controls the font family." },
+        },
+    });
+    try registry.registerConfiguration("files", &.{
+        .{ .key = "files.autoSave", .value_type = "string", .enum_values = &.{ "off", "afterDelay" } },
+    });
+
+    const ordered = try registry.getConfigurationPropertiesInOrder(allocator);
+    defer allocator.free(ordered);
+    try std.testing.expectEqual(@as(usize, 3), ordered.len);
+    try std.testing.expectEqualStrings("editor.fontSize", ordered[0].key);
+    try std.testing.expectEqualStrings("editor.fontFamily", ordered[1].key);
+    try std.testing.expectEqualStrings("files.autoSave", ordered[2].key);
+    try std.testing.expectEqualStrings("Text Editor", ordered[0].property.section_title.?);
+    try std.testing.expectEqual(@as(?i64, 1), ordered[0].property.section_order);
+    try std.testing.expectEqualStrings("editor", ordered[0].property.section_id.?);
+    try std.testing.expectEqualStrings("Controls the font size.", ordered[0].property.description.?);
+
+    // Snapshot/restore keeps the ordered catalog.
+    var snapshot = try registry.record(allocator);
+    var snapshot_live = true;
+    defer if (snapshot_live) snapshot.deinit();
+    registry.deregisterConfigurations("editor");
+    const after_deregister = try registry.getConfigurationPropertiesInOrder(allocator);
+    defer allocator.free(after_deregister);
+    try std.testing.expectEqual(@as(usize, 1), after_deregister.len);
+    try registry.restore(&snapshot);
+    snapshot_live = false;
+    const restored = try registry.getConfigurationPropertiesInOrder(allocator);
+    defer allocator.free(restored);
+    try std.testing.expectEqual(@as(usize, 3), restored.len);
+    try std.testing.expectEqualStrings("editor.fontSize", restored[0].key);
 }
 
 pub const ExtensionSource = struct {

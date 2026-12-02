@@ -70,7 +70,7 @@ fn registerNode(
         if (key.len == 0) continue;
         if (entry.value_ptr.* != .object) continue;
         const property = entry.value_ptr.object;
-        const value_type = schemaType(property.get("type"));
+        const value_types = try schemaTypes(scratch, property.get("type"));
         const default_value = property.get("default");
         const scope = if (property.get("scope")) |scope_value|
             if (scope_value == .string) parseScope(scope_value.string) else .WINDOW
@@ -82,18 +82,107 @@ fn registerNode(
             true;
         try properties.append(.{
             .key = try scratch.dupe(u8, key),
-            .value_type = value_type,
+            .value_type = if (value_types.len > 0) value_types[0] else "object",
+            .value_types = if (value_types.len > 0) value_types else null,
+            .enum_values = try stringArrayField(scratch, property, "enum"),
+            .enum_descriptions = try stringArrayField(scratch, property, "enumDescriptions"),
+            .enum_item_labels = try stringArrayField(scratch, property, "enumItemLabels"),
+            .markdown_enum_descriptions = try stringArrayField(scratch, property, "markdownEnumDescriptions"),
+            .tags = try stringArrayField(scratch, property, "tags"),
+            .keywords = try stringArrayField(scratch, property, "keywords"),
             .default = if (default_value) |item| try configuration.cloneValue(scratch, item) else null,
             .scope = scope,
             .included = included,
             .restricted = boolField(property, "restricted"),
             .disallow_configuration_default = boolField(property, "disallowConfigurationDefault"),
+            .ignore_sync = boolField(property, "ignoreSync"),
+            .disallow_sync_ignore = boolField(property, "disallowSyncIgnore"),
+            .title = try stringField(scratch, property, "title"),
+            .description = try stringField(scratch, property, "description"),
+            .markdown_description = try stringField(scratch, property, "markdownDescription"),
+            .deprecation_message = try stringField(scratch, property, "deprecationMessage"),
+            .markdown_deprecation_message = try stringField(scratch, property, "markdownDeprecationMessage"),
+            .deprecation_message_severity = try stringField(scratch, property, "deprecationMessageSeverity"),
+            .deprecation_message_show_in_settings = boolField(property, "deprecationMessageShowInSettings"),
+            .order = numberField(property, "order"),
+            .edit_presentation = try stringField(scratch, property, "editPresentation"),
+            .unique_items = boolFieldOpt(property, "uniqueItems"),
+            .items = try jsonField(scratch, property, "items"),
+            .object_properties = try jsonField(scratch, property, "properties"),
+            .pattern_properties = try jsonField(scratch, property, "patternProperties"),
+            .additional_properties = try jsonField(scratch, property, "additionalProperties"),
+            .property_names = try jsonField(scratch, property, "propertyNames"),
         });
     }
 
     if (properties.items.len > 0) {
-        try registry.registerConfiguration(extension_id, properties.items);
+        try registry.registerConfigurationNode(.{
+            .id = extension_id,
+            .title = try stringField(scratch, node, "title"),
+            .order = numberField(node, "order"),
+            .extension_info = .{ .id = extension_id },
+            .properties = properties.items,
+        });
     }
+}
+
+fn schemaTypes(scratch: Allocator, value: ?std.json.Value) ![]const []const u8 {
+    const item = value orelse return &.{};
+    switch (item) {
+        .string => |name| {
+            const types = try scratch.alloc([]const u8, 1);
+            types[0] = try scratch.dupe(u8, name);
+            return types;
+        },
+        .array => |array| {
+            var types = std.array_list.Managed([]const u8).init(scratch);
+            for (array.items) |candidate| {
+                if (candidate == .string) try types.append(try scratch.dupe(u8, candidate.string));
+            }
+            return types.toOwnedSlice();
+        },
+        else => return &.{},
+    }
+}
+
+fn stringField(scratch: Allocator, object: std.json.ObjectMap, name: []const u8) !?[]const u8 {
+    const value = object.get(name) orelse return null;
+    if (value != .string) return null;
+    return try scratch.dupe(u8, value.string);
+}
+
+fn stringArrayField(scratch: Allocator, object: std.json.ObjectMap, name: []const u8) ![]const []const u8 {
+    const value = object.get(name) orelse return &.{};
+    if (value != .array) return &.{};
+    var result = std.array_list.Managed([]const u8).init(scratch);
+    for (value.array.items) |item| {
+        switch (item) {
+            .string => |text| try result.append(try scratch.dupe(u8, text)),
+            .integer => |number| try result.append(try std.fmt.allocPrint(scratch, "{d}", .{number})),
+            .float => |number| try result.append(try std.fmt.allocPrint(scratch, "{d}", .{number})),
+            else => {},
+        }
+    }
+    return result.toOwnedSlice();
+}
+
+fn jsonField(scratch: Allocator, object: std.json.ObjectMap, name: []const u8) !?std.json.Value {
+    const value = object.get(name) orelse return null;
+    return try configuration.cloneValue(scratch, value);
+}
+
+fn numberField(object: std.json.ObjectMap, name: []const u8) ?i64 {
+    const value = object.get(name) orelse return null;
+    return switch (value) {
+        .integer => |number| number,
+        .float => |number| @intFromFloat(number),
+        else => null,
+    };
+}
+
+fn boolFieldOpt(object: std.json.ObjectMap, name: []const u8) ?bool {
+    const value = object.get(name) orelse return null;
+    return if (value == .bool) value.bool else null;
 }
 
 pub fn registerConfigurationDefaults(
@@ -178,6 +267,58 @@ test "configuration extension point registers defaults and scopes" {
         ConfigurationScope.LANGUAGE_OVERRIDABLE,
         registry.getConfigurationProperties().get("js/ts.format.enabled").?.scope,
     );
+}
+
+test "configuration extension point preserves Settings editor metadata" {
+    const allocator = std.testing.allocator;
+    const registry = try ConfigurationRegistry.init(allocator);
+    defer registry.deinit();
+
+    const manifest =
+        \\{
+        \\  "contributes": {
+        \\    "configuration": {
+        \\      "title": "Editor",
+        \\      "order": 1,
+        \\      "properties": {
+        \\        "sample.fontSize": {
+        \\          "type": "number",
+        \\          "default": 14,
+        \\          "description": "Controls the font size.",
+        \\          "markdownDescription": "Controls the **font** size.",
+        \\          "scope": "language-overridable",
+        \\          "tags": ["experimental"],
+        \\          "enum": [12, 14, 16],
+        \\          "enumDescriptions": ["Small", "Default", "Large"],
+        \\          "enumItemLabels": ["S", "M", "L"],
+        \\          "order": 5,
+        \\          "editPresentation": "singlelineText",
+        \\          "uniqueItems": true,
+        \\          "deprecationMessage": "Use another setting."
+        \\        }
+        \\      }
+        \\    }
+        \\  }
+        \\}
+    ;
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, manifest, .{});
+    defer parsed.deinit();
+    try registerManifest(registry, parsed.value, "sample.extension");
+
+    const property = registry.getConfigurationProperties().get("sample.fontSize").?;
+    try std.testing.expectEqualStrings("Controls the font size.", property.description.?);
+    try std.testing.expectEqualStrings("Controls the **font** size.", property.markdown_description.?);
+    try std.testing.expectEqualStrings("Use another setting.", property.deprecation_message.?);
+    try std.testing.expectEqual(@as(?i64, 5), property.order);
+    try std.testing.expectEqualStrings("singlelineText", property.edit_presentation.?);
+    try std.testing.expectEqual(@as(?bool, true), property.unique_items);
+    try std.testing.expectEqualStrings("Editor", property.section_title.?);
+    try std.testing.expectEqualStrings("sample.extension", property.extension_id.?);
+    try std.testing.expectEqual(@as(usize, 3), property.enum_values.?.len);
+    try std.testing.expectEqualStrings("Default", property.enum_descriptions.?[1]);
+    try std.testing.expectEqualStrings("L", property.enum_item_labels.?[2]);
+    try std.testing.expectEqual(@as(usize, 1), property.tags.?.len);
+    try std.testing.expectEqualStrings("experimental", property.tags.?[0]);
 }
 
 const extension_features = @import("../../services/extensionManagement/common/extensionFeatures.zig");

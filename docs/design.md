@@ -1142,17 +1142,49 @@ in [terminal-ui.md](terminal-ui.md).
   layer, the workspace file, each folder's `.vscode/settings.json` and the
   keybinding files, and reloads automatically. "Preferences: Open User Settings
   (JSON)" in the command palette opens the terminal layer and creates it when
-  missing. Not ported:
-  - `updateValue` and settings editing through the configuration service (the
-    JSON file is edited directly);
-  - policy, application, remote and profile scopes (those services do not exist
+  missing.
+  The Settings editor is ported as an editor tab registered through the new
+  `EditorPaneRegistry`/`EditorPaneDescriptor` (`editorPaneRegistry.zig`), the
+  terminal equivalent of upstream's editor-pane registry (`Ctrl+,` and
+  `workbench.action.openSettings`). It builds its catalog from the
+  configuration registry, renders the upstream TOC/group/setting list with the
+  user/workspace/folder target selector, filters with the local search
+  provider (`@modified`, `@tag:`, `@id:`, `@lang:`, `@ext:`) with a header
+  filter menu and `@` completion suggestions, debounces the
+  query on the window deadline queue like upstream, and edits
+  bool/enum/number/string settings through the configuration service. A row
+  context menu (`Shift+F9` or right-click) offers Reset Setting, Copy Setting
+  ID, Copy Setting as JSON and Copy Setting as URL. Writes
+  go through the new JSONC-preserving `ConfigurationEditing` path, so comments,
+  key order and indentation in the target settings file survive. Language
+  override blocks resolve through `override_identifier` and can be selected
+  with `@lang:`.
+  Remaining configuration-editor gaps:
+  - the built-in schema catalog covers the editor model/whitespace/eol options,
+    Workbench activity bar/status bar/tips/notifications/editor tabs/panels/
+    side-bar/tree, the terminal settings the TUI evaluates, files/explorer,
+    search and SCM/Git; it is still far from the full upstream catalog, though
+    extension-contributed descriptions/enums are preserved by the extension
+    point;
+  - array and object rows preview item/entry counts; arrays use a centered list
+    editor and flat objects a key/value editor, while nested objects and
+    complex values edit JSON inline or through `Ctrl+J`. The upstream inline
+    chips/object cells are not ported; multiline text uses a single-line field
+    (no registered multiline setting currently needs `ui.TextArea`);
+  - settings JSON editors get a gutter cog for registered top-level keys and a
+    warning marker for unknown keys, refreshed on edit; clickable cogs,
+    `#setting#` links unsupported-setting code actions and the default-settings
+    filesystem provider are not ported. The cursor command
+    `workbench.action.openSettingsFromJson` substitutes for the cog;
+  - `workbench.action.openDefaultSettings` renders the registry defaults as
+    read-only JSONC in the Settings tab; upstream's side-by-side split editor is
+    not ported;
+  - settings sync, policy/managed settings, workspace trust, profiles and the
+    remote/application targets are not available (their services do not exist
     in the terminal workbench);
-  - trusted-workspace filtering and restricted settings (no workspace-trust
-    service);
-  - the Settings editor/view, and with it the activity-bar gear's Settings
-    entry. Language override blocks such as `[typescript]` resolve through
-    `getValue(..., override_identifier)` but are not projected by a Settings
-    UI.
+  - the keybindings editor remains unported; keybindings are edited as JSON.
+  Policy, application, remote and profile scopes remain absent, as do
+  trusted-workspace filtering and restricted settings.
 - Color themes are discovered from the enabled declarative extension catalog:
   the pinned built-ins (including all ten `theme-defaults` themes) followed by
   user extensions in scan order (later scan order wins for duplicate theme
@@ -1288,8 +1320,11 @@ in [terminal-ui.md](terminal-ui.md).
   while the side panel has focus. There is no Settings container: upstream's
   Settings entry is the `workbench.actions.manage` activity-bar gear, an
   action whose Settings item opens the Settings editor as an editor tab, not a
-  view container. The port has no Settings editor, so settings are edited
-  through the `Open User Settings (JSON)` command.
+  view container. The Settings editor itself is ported (see the configuration
+  section) and opens through `Ctrl+,`, the command palette, and the
+  `workbench.action.openSettings` menu registration; the painted activity-bar
+  gear that hosts the global `workbench.actions.manage` menu is still
+  unported.
   The model owns order, visibility, the active container and compact width.
   Containers are registered in the ported view-container registry
   (`src/vs/workbench/common/views.zig`). Extension-*contributed* containers and

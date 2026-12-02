@@ -1,20 +1,177 @@
-// Port of the JSON preferences actions from
-// src/vs/workbench/contrib/preferences/browser/preferences.contribution.ts.
+// Port of the Settings editor commands from
+// `src/vs/workbench/contrib/preferences/browser/preferences.contribution.ts`.
+//
+// The terminal registers the same command ids, titles, categories and the
+// `Ctrl+,` keybinding. Query/`options` arguments are accepted by the command
+// palette's generic argument path but the terminal palette does not pass typed
+// settings options yet; the pane's own search box covers that interaction.
+const std = @import("std");
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const preferences = @import("../../../services/preferences/common/preferences.zig");
+const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const keyCodes = @import("../../../../base/common/keyCodes.zig");
+const code_editor_service = @import("../../../../editor/browser/services/codeEditorService.zig");
 
-pub const preferences_actions = [_]actions.Action2{
-    .{ .command = .{ .id = "workbench.action.openSettingsJson", .title = "Open User Settings (JSON)", .category = "Preferences" }, .f1 = true, .context = @constCast(&{}), .run_fn = openSettingsJson },
-    .{ .command = .{ .id = "workbench.action.openGlobalKeybindingsFile", .title = "Open Keyboard Shortcuts (JSON)", .category = "Preferences" }, .f1 = true, .context = @constCast(&{}), .run_fn = openGlobalKeybindingsFile },
+const open_settings_id = "workbench.action.openSettings";
+const open_settings_keybinding = keybindings.IKeybindingRule{
+    .id = open_settings_id,
+    .weight = @backingInt(keybindings.KeybindingWeight.WorkbenchContrib),
+    .bindings = .{ .primary = keyCodes.KeyMod.CtrlCmd | @as(u32, @intCast(@backingInt(keyCodes.KeyCode.Comma))) },
 };
 
+pub const preferences_actions = [_]actions.Action2{
+    .{
+        .command = .{ .id = open_settings_id, .title = "Settings", .category = "Preferences" },
+        .f1 = true,
+        .keybindings = &.{open_settings_keybinding},
+        .menus = &.{.{ .id = actions.menu_ids.GlobalActivity, .group = "2_configuration", .order = 2 }},
+        .context = @constCast(&{}),
+        .run_fn = openSettings,
+    },
+    .{
+        .command = .{ .id = "workbench.action.openSettings2", .title = "Open Settings (UI)", .category = "Preferences" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = openSettingsUi,
+    },
+    .{
+        .command = .{ .id = "workbench.action.openSettingsFromJson", .title = "Open Setting Under Cursor in Settings UI", .category = "Preferences" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = openSettingsFromJson,
+    },
+    .{
+        .command = .{ .id = "workbench.action.openGlobalSettings", .title = "Open User Settings", .category = "Preferences" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = openGlobalSettings,
+    },
+    .{
+        .command = .{ .id = "workbench.action.openSettingsJson", .title = "Open User Settings (JSON)", .category = "Preferences" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = openSettingsJson,
+    },
+    .{
+        .command = .{ .id = "workbench.action.openDefaultSettings", .title = "Open Default Settings", .category = "Preferences" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = openDefaultSettings,
+    },
+    .{
+        .command = .{ .id = "workbench.action.openWorkspaceSettings", .title = "Open Workspace Settings", .category = "Preferences" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = openWorkspaceSettings,
+    },
+    .{
+        .command = .{ .id = "workbench.action.openWorkspaceSettingsFile", .title = "Open Workspace Settings (JSON)", .category = "Preferences" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = openWorkspaceSettingsJson,
+    },
+    .{
+        .command = .{ .id = "workbench.action.openGlobalKeybindingsFile", .title = "Open Keyboard Shortcuts (JSON)", .category = "Preferences" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = openGlobalKeybindingsFile,
+    },
+};
+
+fn service(accessor: ServicesAccessor) !*preferences.IPreferencesService {
+    return try accessor.get(preferences.preferences_service_id);
+}
+
+fn openSettings(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const preferences_service = try service(accessor);
+    try preferences_service.openSettings(.{});
+}
+
+fn openSettingsUi(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const preferences_service = try service(accessor);
+    try preferences_service.openSettings(.{ .json_editor = false });
+}
+
+/// Extracts the setting key on a settings.json line at the given one-based
+/// column. Only quoted keys followed by a colon count. The returned slice
+/// borrows `line`.
+pub fn settingKeyAtLine(line: []const u8, column: usize) ?[]const u8 {
+    var index: usize = 0;
+    var first: ?[]const u8 = null;
+    var at_cursor: ?[]const u8 = null;
+    while (index < line.len) {
+        if (line[index] == '/' and index + 1 < line.len and line[index + 1] == '/') break;
+        if (line[index] != '"') {
+            index += 1;
+            continue;
+        }
+        const start = index + 1;
+        index = start;
+        while (index < line.len and line[index] != '"') index += 1;
+        if (index >= line.len) break;
+        const end = index;
+        index += 1;
+        var after = index;
+        while (after < line.len and (line[after] == ' ' or line[after] == '\t')) after += 1;
+        if (after >= line.len or line[after] != ':') continue;
+        const key = line[start..end];
+        if (first == null) first = key;
+        const column_zero = if (column > 0) column - 1 else 0;
+        if (column_zero >= start - 1 and column_zero <= end) at_cursor = key;
+    }
+    return at_cursor orelse first;
+}
+
+fn openSettingsFromJson(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const editors = try accessor.get(code_editor_service.code_editor_service_id);
+    const editor = editors.getActiveCodeEditor() orelse return;
+    if (!std.mem.endsWith(u8, editor.path, "settings.json")) return;
+    const model = editor.getModel() orelse return;
+    const selection = editor.getSelection();
+    const line = model.getLineContent(selection.positionLineNumber) catch return;
+    defer line.deinit();
+    const key = settingKeyAtLine(line.items, selection.positionColumn) orelse return;
+    var query_buf: [512]u8 = undefined;
+    const query = std.fmt.bufPrint(&query_buf, "@id:{s}", .{key}) catch return;
+    const preferences_service = try service(accessor);
+    try preferences_service.openSettings(.{ .query = query });
+}
+
+fn openGlobalSettings(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const preferences_service = try service(accessor);
+    try preferences_service.openSettings(.{ .target = .USER_LOCAL });
+}
+
 fn openSettingsJson(_: *anyopaque, accessor: ServicesAccessor) !void {
-    const service = try accessor.get(preferences.preferences_service_id);
-    try service.openUserSettings();
+    const preferences_service = try service(accessor);
+    try preferences_service.openSettings(.{ .json_editor = true });
+}
+
+fn openDefaultSettings(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const preferences_service = try service(accessor);
+    try preferences_service.openDefaultSettings();
+}
+
+fn openWorkspaceSettings(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const preferences_service = try service(accessor);
+    try preferences_service.openSettings(.{ .target = .WORKSPACE });
+}
+
+fn openWorkspaceSettingsJson(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const preferences_service = try service(accessor);
+    try preferences_service.openSettings(.{ .target = .WORKSPACE, .json_editor = true });
 }
 
 fn openGlobalKeybindingsFile(_: *anyopaque, accessor: ServicesAccessor) !void {
-    const service = try accessor.get(preferences.preferences_service_id);
-    try service.openGlobalKeybindingSettings(true);
+    const preferences_service = try service(accessor);
+    try preferences_service.openGlobalKeybindingSettings(true);
+}
+
+test "settingKeyAtLine: finds keys and ignores values/comments" {
+    try std.testing.expectEqualStrings("editor.tabSize", settingKeyAtLine("    \"editor.tabSize\": 4", 6).?);
+    try std.testing.expectEqualStrings("editor.tabSize", settingKeyAtLine("\"editor.tabSize\": 4", 1).?);
+    try std.testing.expect(settingKeyAtLine("    \"value\"", 6) == null);
+    try std.testing.expect(settingKeyAtLine("// \"editor.tabSize\": 4", 6) == null);
+    try std.testing.expectEqualStrings("files.exclude", settingKeyAtLine("    \"files.exclude\": {", 7).?);
 }

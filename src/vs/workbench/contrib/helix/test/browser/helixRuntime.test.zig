@@ -69,7 +69,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(runtime.host == null);
 
             const persisted = try tmp.dir.readFile(io, "settings.json", &settings_buffer);
-            try std.testing.expect(std.mem.indexOf(u8, persisted, "\"helix.enabled\":false") != null);
+            try std.testing.expect(std.mem.indexOf(u8, persisted, "\"helix.enabled\": false") != null);
         }
 
         test "Helix runtime: enabling Helix disables and persists Vim off" {

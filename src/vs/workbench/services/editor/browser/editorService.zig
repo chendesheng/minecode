@@ -12,6 +12,8 @@ const ImagePreviewEditorInput = @import("../../../contrib/mediaPreview/browser/i
 const text_files = @import("../../textfile/common/textFileService.zig");
 const TextModelResolverService = @import("../../textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
 const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
+const settings_input = @import("../../preferences/common/preferencesEditorInput.zig");
+const editor_pane_registry = @import("../../../browser/parts/editor/editorPaneRegistry.zig");
 const Tab = editor_pane.Tab;
 const GroupView = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupView);
@@ -399,6 +401,13 @@ pub const EditorService = struct {
                     try opening.openPathWithOptions(resource, options);
                 }
             }.open,
+            .open_editor_input_fn = struct {
+                fn open(context: *anyopaque, input: *EditorInput, options: OpenOptions) !void {
+                    const service: *EditorService = @ptrCast(@alignCast(context));
+                    const opening = service.opening orelse return error.EditorOpeningUnavailable;
+                    try opening.openInputEditor(input, options);
+                }
+            }.open,
             .save_all_fn = struct {
                 fn save(context: *anyopaque, window: *@import("../../../../base/common/windowDispatch.zig").Queue, include_untitled: bool) !bool {
                     const service: *EditorService = @ptrCast(@alignCast(context));
@@ -576,6 +585,7 @@ pub const EditorOpening = struct {
     view_factory: editor_pane.EditorViewFactory,
     images: *ui.image.Runtime,
     window_events: *@import("../../../../base/common/windowDispatch.zig").Queue,
+    panes: ?*editor_pane_registry.Registry = null,
     text_file_service: *text_files.TextFileService,
     text_model_resolver: *TextModelResolverService,
     history: *HistoryService,
@@ -1314,6 +1324,60 @@ pub const EditorOpening = struct {
         self.pruneTabs(pane);
     }
 
+    /// Generic typed-input entry used by non-resource panes. The settings
+    /// editor is the first consumer; other pane kinds keep their typed openers
+    /// until the pane registry migration.
+    pub fn openInputEditor(self: *EditorOpening, input: *EditorInput, options: OpenOptions) !void {
+        const registry = self.panes orelse return error.EditorPaneRegistryUnavailable;
+        const descriptor = registry.getEditorPane(input.type_id) orelse return error.UnsupportedEditorInput;
+        const opened = try self.part.service.openEditor(input, null, .{ .open = .{ .pinned = options.pinned, .active = true } });
+        const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
+        if (!opened.result.is_new) {
+            if (pane.tabForInput(input)) |tab| {
+                if (std.mem.eql(u8, input.type_id, settings_input.SettingsEditor2Input.ID)) {
+                    const settings: *settings_input.SettingsEditor2Input = @ptrCast(@alignCast(input.impl orelse return error.InvalidEditorInput));
+                    if (tab.settings_editor) |settings_pane| {
+                        settings_pane.setOptions(settings.pending_query, settings.pending_target);
+                        if (settings.show_defaults) settings_pane.setDefaultSettings(settings.defaults);
+                    }
+                }
+                try pane.activateTab(tab);
+                if (!options.preserve_focus) tab.focusEditor();
+            }
+            self.pruneTabs(pane);
+            return;
+        }
+        var owned_tab: ?*Tab = null;
+        var mounted = false;
+        errdefer if (!mounted) {
+            _ = opened.group.model.closeEditor(input, .UNKNOWN, true) catch {};
+            if (owned_tab) |tab| tab.deinit();
+        };
+        const tab = try descriptor.create(descriptor.context, input);
+        owned_tab = tab;
+        try pane.addTab(tab);
+        mounted = true;
+        owned_tab = null;
+        try pane.activateTab(tab);
+        if (!options.preserve_focus) tab.focusEditor();
+        self.pruneTabs(pane);
+    }
+
+    /// Descriptor factory for the Settings pane. The context is the
+    /// `EditorOpening` that registered it, so pane creation uses the same
+    /// allocator, view factory and window queue as the editor service.
+    pub fn createSettingsTab(context: *anyopaque, input: *EditorInput) !*Tab {
+        const self: *EditorOpening = @ptrCast(@alignCast(context));
+        const settings: *settings_input.SettingsEditor2Input = @ptrCast(@alignCast(input.impl orelse return error.InvalidEditorInput));
+        const dimensions = self.host.image_dimensions(self.host.context);
+        const tab = try Tab.initSettings(self.view_factory, self.allocator, self.io, settings, dimensions.width, dimensions.height, self.window_events);
+        if (tab.settings_editor) |settings_pane| {
+            settings_pane.setOptions(settings.pending_query, settings.pending_target);
+            if (settings.show_defaults) settings_pane.setDefaultSettings(settings.defaults);
+        }
+        return tab;
+    }
+
     pub fn openExtension(self: *EditorOpening, service: *@import("../../../contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService, identifier: []const u8) !void {
         const extension = service.find(identifier) orelse return error.ExtensionNotFound;
         const Input = @import("../../../contrib/extensions/common/extensionsInput.zig").ExtensionsInput;
@@ -1330,7 +1394,7 @@ pub const EditorOpening = struct {
         var owned_tab: ?*Tab = null;
         var mounted = false;
         errdefer if (!mounted) {
-            _ = opened.group.model.closeEditor(input.interface(), .UNKNOWN, true) catch {};
+            _ = opened.group.model.closeEditor(&input.base, .UNKNOWN, true) catch {};
             if (owned_tab) |tab| tab.deinit();
         };
         const dimensions = self.host.image_dimensions(self.host.context);

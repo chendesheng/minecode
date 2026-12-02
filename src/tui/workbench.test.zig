@@ -3452,6 +3452,426 @@ test "Workbench: Preferences JSON commands create and open the TUI layer" {
     try std.testing.expectEqualStrings("settings.json", workbench.activeTab().?.input.getName());
 }
 
+test "Workbench: Settings editor opens, renders and persists a setting" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const profile_settings = try seedFile(allocator, io, &tmp, "profile-settings.json", "{\n    // profile comment\n    \"editor.tabSize\": 2\n}\n");
+    defer allocator.free(profile_settings);
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{\n    // keep this comment\n    \"editor.tabSize\": 2,\n    \"editor.insertSpaces\": true\n}\n");
+    defer allocator.free(settings_path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{ profile_settings, settings_path });
+
+    try workbench.commands.execute("workbench.action.openSettings");
+    try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+    const tab = workbench.activeTab().?;
+    const pane = tab.settings_editor orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("Settings", tab.input.getName());
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "Settings") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "Text Editor") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "editor.detectIndentation") != null);
+    const activity_bar = pane.catalog.getSetting("workbench.activityBar.location") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@import("../vs/workbench/services/preferences/common/preferences.zig").SettingValueType.enum_value, activity_bar.value_type);
+    try std.testing.expect(activity_bar.description.len > 0);
+    const whitespace = pane.catalog.getSetting("editor.renderWhitespace") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 5), whitespace.enum_values.?.len);
+    const scrollback = pane.catalog.getSetting("terminal.integrated.scrollback") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@import("../vs/workbench/services/preferences/common/preferences.zig").SettingValueType.number, scrollback.value_type);
+    try std.testing.expect(pane.catalog.getSetting("search.exclude") != null);
+    try std.testing.expect(pane.catalog.getSetting("scm.diffDecorations") != null);
+    const show_tabs = pane.catalog.getSetting("workbench.editor.showTabs") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 3), show_tabs.enum_values.?.len);
+    try std.testing.expect(pane.catalog.getSetting("workbench.tree.renderIndentGuides") != null);
+    try std.testing.expect(pane.catalog.getSetting("workbench.sideBar.location") != null);
+
+    try pane.updateValue("editor.tabSize", .{ .integer = 6 });
+    const written = try workbench.text_file_service.read(settings_path, allocator);
+    defer allocator.free(written);
+    try std.testing.expect(std.mem.indexOf(u8, written, "// keep this comment") != null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "\"editor.tabSize\": 6") != null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "\"editor.tabSize\": 2") == null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "\"editor.insertSpaces\": true") != null);
+
+    // A second update keeps the JSONC document valid and the tab singular.
+    try workbench.commands.execute("workbench.action.openSettings");
+    try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+}
+
+test "Workbench: Settings row context menu resets a setting" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{\n    // reset comment\n    \"editor.insertSpaces\": true,\n    \"editor.tabSize\": 2\n}\n");
+    defer allocator.free(settings_path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    try workbench.commands.execute("workbench.action.openSettings");
+    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+
+    // Search focus -> tree, then move to editor.tabSize (row 9: group,
+    // codeActionWidget x2, detectIndentation, indentSize, insertSpaces,
+    // largeFileOptimizations, renderWhitespace, tabFocusMode, tabSize).
+    var key = ui.KeyEvent{ .key = .tab };
+    _ = try pane.handleKey(&key);
+    for (0..9) |_| {
+        key = .{ .key = .down };
+        _ = try pane.handleKey(&key);
+    }
+    key = .{ .key = .f9, .mods = .{ .shift = true } };
+    _ = try pane.handleKey(&key);
+    try std.testing.expect(workbench.context_menu_service.current != null);
+    try chooseContextMenuItem(workbench, "Reset Setting");
+
+    const written = try workbench.text_file_service.read(settings_path, allocator);
+    defer allocator.free(written);
+    try std.testing.expect(std.mem.indexOf(u8, written, "// reset comment") != null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "editor.tabSize") == null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "\"editor.insertSpaces\": true") != null);
+}
+
+test "Workbench: array setting list editor adds and saves an item" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{\n    \"files.watcherInclude\": [\n        \"**/.git\"\n    ]\n}\n");
+    defer allocator.free(settings_path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    try workbench.commands.execute("workbench.action.openSettings");
+    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+
+    var key = ui.KeyEvent{ .key = .{ .text = "watcherInclude" } };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .tab };
+    _ = try pane.handleKey(&key);
+    for (0..2) |_| {
+        key = .{ .key = .down };
+        _ = try pane.handleKey(&key);
+    }
+    key = .{ .key = .enter };
+    _ = try pane.handleKey(&key);
+    try std.testing.expect(pane.array_editor != null);
+
+    // Select the add row, create the item and accept the typed value.
+    key = .{ .key = .down };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .enter };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .{ .text = "**/node_modules" } };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .enter };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .enter, .mods = .{ .ctrl = true } };
+    _ = try pane.handleKey(&key);
+    try std.testing.expect(pane.array_editor == null);
+
+    const written = try workbench.text_file_service.read(settings_path, allocator);
+    defer allocator.free(written);
+    try std.testing.expect(std.mem.indexOf(u8, written, "**/.git") != null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "**/node_modules") != null);
+}
+
+test "Workbench: object setting editor adds and saves an entry" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{\n    \"search.exclude\": {\n        \"**/node_modules\": true\n    }\n}\n");
+    defer allocator.free(settings_path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    try workbench.commands.execute("workbench.action.openSettings");
+    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+
+    var key = ui.KeyEvent{ .key = .{ .text = "search.exclude" } };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .tab };
+    _ = try pane.handleKey(&key);
+    for (0..2) |_| {
+        key = .{ .key = .down };
+        _ = try pane.handleKey(&key);
+    }
+    key = .{ .key = .enter };
+    _ = try pane.handleKey(&key);
+    try std.testing.expect(pane.object_editor != null);
+
+    // Add row -> key -> value -> save.
+    key = .{ .key = .down };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .enter };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .{ .text = "**/dist" } };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .enter };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .{ .text = "true" } };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .enter };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .enter, .mods = .{ .ctrl = true } };
+    _ = try pane.handleKey(&key);
+    try std.testing.expect(pane.object_editor == null);
+
+    const written = try workbench.text_file_service.read(settings_path, allocator);
+    defer allocator.free(written);
+    try std.testing.expect(std.mem.indexOf(u8, written, "**/node_modules") != null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "**/dist") != null);
+}
+
+test "Workbench: Settings search is debounced and flushes before navigation" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{}\n");
+    defer allocator.free(settings_path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    try workbench.commands.execute("workbench.action.openSettings");
+    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    const initial_count = pane.settings_count;
+    try std.testing.expect(initial_count > 0);
+
+    var key = ui.KeyEvent{ .key = .{ .text = "scrollback" } };
+    _ = try pane.handleKey(&key);
+    try std.testing.expect(pane.search_timer.isScheduled());
+    try std.testing.expectEqual(initial_count, pane.settings_count);
+
+    try pane.flushSearch();
+    try std.testing.expect(pane.settings_count < initial_count);
+    try std.testing.expectEqualStrings("scrollback", pane.query.items);
+    var found = false;
+    for (pane.rows.items) |row| {
+        if (row.element.setting) |setting| {
+            if (std.mem.eql(u8, setting.key, "terminal.integrated.scrollback")) found = true;
+        }
+    }
+    try std.testing.expect(found);
+}
+
+test "Workbench: settings search suggests and applies @ filters" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{}\n");
+    defer allocator.free(settings_path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    try workbench.commands.execute("workbench.action.openSettings");
+    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+
+    var key = ui.KeyEvent{ .key = .{ .text = "scrollback @" } };
+    _ = try pane.handleKey(&key);
+    try std.testing.expect(pane.suggestion_visible);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "@modified") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "@lang:") != null);
+
+    key = .{ .key = .enter };
+    _ = try pane.handleKey(&key);
+    try std.testing.expect(!pane.suggestion_visible);
+    try std.testing.expect(std.mem.indexOf(u8, pane.query.items, "@modified") != null);
+    try std.testing.expect(std.mem.indexOf(u8, pane.query.items, "scrollback") != null);
+}
+
+test "Workbench: settings filter menu applies a modified filter" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{\n    \"editor.tabSize\": 4\n}\n");
+    defer allocator.free(settings_path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    try workbench.commands.execute("workbench.action.openSettings");
+    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    const click = ui.MouseEvent{ .kind = .down, .x = pane.width -| 24, .y = 0 };
+    try std.testing.expect(try pane.handleMouse(&click));
+    try std.testing.expect(workbench.context_menu_service.current != null);
+    try chooseContextMenuItem(workbench, "Modified");
+    try std.testing.expect(std.mem.indexOf(u8, pane.query.items, "@modified") != null);
+    try std.testing.expect(pane.settings_count >= 1);
+    var found = false;
+    for (pane.rows.items) |row| {
+        if (row.element.setting) |setting| {
+            if (std.mem.eql(u8, setting.key, "editor.tabSize")) found = true;
+        }
+    }
+    try std.testing.expect(found);
+}
+
+test "Workbench: invalid setting values are rejected before writing" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{}\n");
+    defer allocator.free(settings_path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    try workbench.commands.execute("workbench.action.openSettings");
+    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+
+    try pane.updateValue("terminal.integrated.tabs.location", .{ .string = "sideways" });
+    try std.testing.expect(pane.status_message != null);
+    try std.testing.expect(std.mem.indexOf(u8, pane.status_message.?, "not accepted") != null);
+    const unchanged = try workbench.text_file_service.read(settings_path, allocator);
+    defer allocator.free(unchanged);
+    try std.testing.expect(std.mem.indexOf(u8, unchanged, "tabs.location") == null);
+
+    try pane.updateValue("terminal.integrated.tabs.location", .{ .string = "left" });
+    const written = try workbench.text_file_service.read(settings_path, allocator);
+    defer allocator.free(written);
+    try std.testing.expect(std.mem.indexOf(u8, written, "\"left\"") != null);
+}
+
+test "Workbench: settings row menu opens the edit-in-JSON target" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{}\n");
+    defer allocator.free(settings_path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    try workbench.commands.execute("workbench.action.openSettings");
+    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+
+    var key = ui.KeyEvent{ .key = .tab };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .down };
+    _ = try pane.handleKey(&key);
+    key = .{ .key = .f9, .mods = .{ .shift = true } };
+    _ = try pane.handleKey(&key);
+    try std.testing.expect(workbench.context_menu_service.current != null);
+    try chooseContextMenuItem(workbench, "Edit in settings.json");
+    try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
+    try std.testing.expectEqualStrings(settings_path, workbench.activeTab().?.editor.path);
+}
+
+test "Workbench: openDefaultSettings shows the read-only defaults" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{}\n");
+    defer allocator.free(settings_path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    try workbench.commands.execute("workbench.action.openDefaultSettings");
+    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    try std.testing.expect(pane.show_defaults);
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "Default Settings (read-only)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "editor.tabSize") != null);
+
+    var key = ui.KeyEvent{ .key = .escape };
+    _ = try pane.handleKey(&key);
+    try std.testing.expect(!pane.show_defaults);
+    out.clearRetainingCapacity();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "Text Editor") != null);
+}
+
+test "Workbench: settings JSON gets cog and unsupported gutter markers" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try seedFile(allocator, io, &tmp, "config/settings.json", "{\n    \"editor.tabSize\": 4,\n    \"totally.unknown\": true\n}\n");
+    defer allocator.free(settings_path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 110, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    try workbench.editor_api.openEditor(settings_path, .{});
+    const tab = workbench.activeTab() orelse return error.TestUnexpectedResult;
+    try std.testing.expect(tab.settings_json_renderer != null);
+    const decorations = try tab.editor.model.getAllDecorations(@import("../vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig").owner_id, false);
+    defer tab.editor.allocator.free(decorations);
+    var cog = false;
+    var warning = false;
+    for (decorations) |decoration| {
+        const glyph = decoration.options.glyphMarginClassName orelse continue;
+        if (std.mem.indexOf(u8, glyph, "settings-cog") != null) cog = true;
+        if (std.mem.indexOf(u8, glyph, "settings-unsupported") != null) warning = true;
+    }
+    try std.testing.expect(cog);
+    try std.testing.expect(warning);
+
+    // The renderer refreshes on content changes.
+    try tab.editor.insertText("\n");
+    const refreshed = try tab.editor.model.getAllDecorations(@import("../vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig").owner_id, false);
+    defer tab.editor.allocator.free(refreshed);
+    try std.testing.expect(refreshed.len >= 2);
+}
+
+test "Workbench: activity bar gear opens the manage menu" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 18);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+
+    const rect = workbench.geometry().activityRect();
+    const gear_y = ui.cell.snap(rect.y) + ui.cell.snap(rect.h) - 1;
+    const click = ui.MouseEvent{ .kind = .down, .x = 1, .y = gear_y };
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try std.testing.expect(workbench.context_menu_service.current != null);
+    try chooseContextMenuItem(workbench, "Settings");
+    try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+    try std.testing.expect(workbench.activeTab().?.settings_editor != null);
+}
+
 test "Workbench: user keybindings override defaults, honor when and removals" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

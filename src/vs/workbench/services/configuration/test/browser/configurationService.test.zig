@@ -516,5 +516,7 @@ test "ConfigurationService: queued window updates preserve order and publish aft
     try std.testing.expectEqualSlices(i64, &.{ 7, 9 }, &probe.observed);
     const text = try tmp.dir.readFileAlloc(io, "settings.json", a, .unlimited);
     defer a.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, "\"editor.tabSize\":9") != null);
+    // JSONC property insertion follows upstream formatting (`": "`), unlike
+    // the former whole-tree `std.json.Stringify` writer.
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"editor.tabSize\": 9") != null);
 }

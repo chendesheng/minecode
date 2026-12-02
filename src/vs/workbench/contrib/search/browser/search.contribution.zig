@@ -41,3 +41,18 @@ pub fn registerViewContainer(registry: *@import("../../../common/views.zig").Vie
         .order = 1,
     }, .sidebar, .{});
 }
+
+/// Settings schema for the search settings the terminal search service reads.
+pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
+    .{
+        .key = "search.exclude",
+        .value_type = "object",
+        .description = "Configure glob patterns for excluding files and folders in fulltext searches and quick open. Inherits all glob patterns from the `#files.exclude#` setting.",
+        .scope = .RESOURCE,
+    },
+    .{ .key = "search.useIgnoreFiles", .value_type = "boolean", .description = "Controls whether to use .gitignore and .ignore files when searching.", .default = .{ .bool = true }, .scope = .RESOURCE },
+    .{ .key = "search.useParentIgnoreFiles", .value_type = "boolean", .description = "Controls whether to use .gitignore and .ignore files in parent folders when searching.", .default = .{ .bool = false }, .scope = .RESOURCE },
+    .{ .key = "search.useGlobalIgnoreFiles", .value_type = "boolean", .description = "Controls whether to use global .gitignore and .ignore files when searching.", .default = .{ .bool = false }, .scope = .RESOURCE },
+    .{ .key = "search.followSymlinks", .value_type = "boolean", .description = "Controls whether to follow symlinks while searching.", .default = .{ .bool = true }, .scope = .RESOURCE },
+    .{ .key = "search.maxResults", .value_type = "number", .description = "Controls the maximum number of search results.", .default = .{ .integer = 20000 }, .scope = .RESOURCE },
+};

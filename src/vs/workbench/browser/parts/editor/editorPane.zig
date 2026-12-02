@@ -59,6 +59,8 @@ const MarkdownPreviewConfig = @import("../../../contrib/markdown/browser/markdow
 const StickyScrollHost = @import("../../../../editor/contrib/stickyScroll/browser/stickyScrollHost.zig").StickyScrollHost;
 const StickyScrollController = @import("../../../../editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController;
 const ExtensionEditor = @import("../../../contrib/extensions/browser/extensionEditor.zig").ExtensionEditor;
+const SettingsEditorPane = @import("../../../contrib/preferences/browser/settingsEditor2.zig").SettingsEditor2;
+const SettingsEditorInput = @import("../../../services/preferences/common/preferencesEditorInput.zig").SettingsEditor2Input;
 const ExtensionsInput = @import("../../../contrib/extensions/common/extensionsInput.zig").ExtensionsInput;
 const ExtensionsWorkbenchService = @import("../../../contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
 const ImagePreviewPane = @import("../../../contrib/mediaPreview/browser/imagePreviewPane.zig").ImagePreviewPane;
@@ -239,6 +241,9 @@ pub const Tab = struct {
     image_input: ?*ImagePreviewEditorInput = null,
     extension_editor: ?*ExtensionEditor = null,
     extension_input: ?*ExtensionsInput = null,
+    settings_editor: ?*SettingsEditorPane = null,
+    settings_json_renderer: ?*@import("../../../contrib/preferences/browser/settingsJsonRenderer.zig").Renderer = null,
+    settings_input: ?*SettingsEditorInput = null,
     terminal_input: ?*TerminalEditorInput = null,
     search_editor_input: ?*SearchEditorInput = null,
     image_runtime: ?*ui.image.Runtime = null,
@@ -437,6 +442,41 @@ pub const Tab = struct {
         errdefer view.deinit();
         const pane = try ExtensionEditor.init(allocator, io, service, input, window);
         self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input.interface(), .extension_input = input, .extension_editor = pane };
+        return self;
+    }
+
+    /// Settings editor tab. The pane owns its own document/input; the
+    /// placeholder editor/view only satisfies the legacy tab contract.
+    pub fn initSettings(
+        factory: EditorViewFactory,
+        allocator: Allocator,
+        io: Io,
+        input: *SettingsEditorInput,
+        width: usize,
+        height: usize,
+        window: *@import("../../../../base/common/windowDispatch.zig").Queue,
+    ) !*Tab {
+        const self = try allocator.create(Tab);
+        errdefer allocator.destroy(self);
+        const editor = try Editor.createFromText(allocator, io, "", "Settings", width, height);
+        errdefer {
+            editor.deinit();
+            allocator.destroy(editor);
+        }
+        editor.setReadOnly(true);
+        const view = try factory(allocator, editor);
+        errdefer view.deinit();
+        const pane = try SettingsEditorPane.init(allocator, input, window);
+        errdefer pane.deinit();
+        self.* = .{
+            .allocator = allocator,
+            .editor = editor,
+            .view = view,
+            .file_input = null,
+            .input = &input.base,
+            .settings_editor = pane,
+            .settings_input = input,
+        };
         return self;
     }
 
@@ -703,6 +743,10 @@ pub const Tab = struct {
             pane.setThemeColors(palette);
             return;
         }
+        if (self.settings_editor) |pane| {
+            pane.setThemeColors(palette);
+            return;
+        }
         if (self.multi_diff) |multi| {
             multi.setThemeColors(palette);
         } else if (self.diff) |diff| {
@@ -714,6 +758,10 @@ pub const Tab = struct {
 
     pub fn refresh(self: *Tab) !void {
         if (self.extension_editor != null) return;
+        if (self.settings_editor) |pane| {
+            pane.focusPane();
+            return;
+        }
         if (self.markdown_preview != null) return;
         if (self.terminal_input != null) return;
         if (self.image_preview) |pane| {
@@ -843,7 +891,7 @@ pub const Tab = struct {
             if (container.first_child) |old| _ = container.removeChild(old);
             _ = try container.appendChild(element);
         }
-        if (self.extension_editor != null or self.terminal_input != null or self.isImage() or self.markdown_preview != null or self.multi_diff != null) return;
+        if (self.extension_editor != null or self.settings_editor != null or self.terminal_input != null or self.isImage() or self.markdown_preview != null or self.multi_diff != null) return;
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
         if (self.diff) |diff| {
             try diff.widget.mount(surface, element, x, y);
@@ -855,6 +903,7 @@ pub const Tab = struct {
     /// Prepares shared editor elements and paints preview and terminal cells.
     pub fn paint(self: *Tab, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         if (self.extension_editor) |pane| return pane.paint(frame, x, y, w, h);
+        if (self.settings_editor) |pane| return pane.paint(frame, x, y, w, h);
         if (self.terminalInstance()) |instance| {
             try terminal_editor.paint(instance, &frame.next, .{ .x = @floatFromInt(x), .y = @floatFromInt(y), .w = @floatFromInt(w), .h = @floatFromInt(h) });
             return;
@@ -886,6 +935,7 @@ pub const Tab = struct {
     /// widget; every surface answers from its own style tree.
     pub fn pointerAt(self: *Tab, x: usize, y: usize) !ui.Pointer {
         if (self.extension_editor != null) return if (y == 3 or y == 5) .pointer else .default;
+        if (self.settings_editor) |pane| return (try pane.pointerAt(x, y)) orelse .default;
         if (self.terminal_input != null) return .text;
         if (self.image_preview) |pane| {
             return (try pane.pointerAt(x, y)) orelse .default;
@@ -901,7 +951,7 @@ pub const Tab = struct {
             const cursor = terminal_editor.cursorCell(instance, .{ .w = @floatFromInt(self.last_width), .h = @floatFromInt(self.last_height) }) orelse return null;
             return .{ .row = cursor.row, .col = cursor.col };
         }
-        if (self.extension_editor != null or self.image_preview != null or self.markdown_preview != null) return null;
+        if (self.extension_editor != null or self.settings_editor != null or self.image_preview != null or self.markdown_preview != null) return null;
         if (self.multi_diff) |multi| {
             const cell = multi.cursorCell() orelse return null;
             return .{ .row = cell.row, .col = cell.col };
@@ -915,6 +965,10 @@ pub const Tab = struct {
 
     pub fn focusEditor(self: *Tab) void {
         if (self.extension_editor != null) return;
+        if (self.settings_editor) |pane| {
+            pane.focusPane();
+            return;
+        }
         if (self.markdown_preview != null) return;
         if (self.terminal_input != null) return;
         if (self.image_preview) |pane| {
@@ -1104,6 +1158,16 @@ pub const Tab = struct {
     pub fn imageStatusInfo(self: *Tab) ?@import("../../../contrib/mediaPreview/browser/mediaPreviewStatusBar.zig").Info {
         const pane = self.image_preview orelse return null;
         return pane.statusInfo();
+    }
+
+    pub fn handleSettingsKey(self: *Tab, event: *const ui.KeyEvent) !bool {
+        const pane = self.settings_editor orelse return false;
+        return pane.handleKey(event);
+    }
+
+    pub fn handleSettingsMouse(self: *Tab, event: *const ui.MouseEvent) !bool {
+        const pane = self.settings_editor orelse return false;
+        return pane.handleMouse(event);
     }
 
     pub fn handleImageKey(self: *Tab, event: *const ui.KeyEvent) @import("../../../contrib/mediaPreview/browser/imagePreviewPane.zig").Action {
@@ -1331,6 +1395,8 @@ pub const Tab = struct {
     }
 
     pub fn deinit(self: *Tab) void {
+        if (self.settings_json_renderer) |renderer| renderer.deinit();
+        self.settings_json_renderer = null;
         self.detachCodeLensServices();
         // Disposable.onWillDispose: detach consumers while the code editor's
         // event handlers and its model still exist.
@@ -1353,6 +1419,10 @@ pub const Tab = struct {
         if (self.extension_editor) |pane| {
             pane.deinit();
             self.extension_editor = null;
+        }
+        if (self.settings_editor) |pane| {
+            pane.deinit();
+            self.settings_editor = null;
         }
         if (self.image_preview) |pane| {
             pane.deinit();
@@ -1380,6 +1450,9 @@ pub const Tab = struct {
         if (self.multi_diff) |multi| {
             self.detachMultiDiffListeners(multi);
             multi.destroy();
+            self.editor.deinit();
+            self.allocator.destroy(self.editor);
+        } else if (self.settings_input != null) {
             self.editor.deinit();
             self.allocator.destroy(self.editor);
         } else if (self.extension_input) |input| {

@@ -27,6 +27,7 @@ const Io = std.Io;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const configurationModels = @import("../../../../platform/configuration/common/configurationModels.zig");
 const registry_mod = @import("../../../../platform/configuration/common/configurationRegistry.zig");
+const jsonEditing = @import("../common/jsonEditing.zig");
 const workspace_context = @import("../../workspaces/common/workspaceContextService.zig");
 const event = @import("../../../../base/common/event.zig");
 
@@ -528,7 +529,17 @@ pub const ConfigurationService = struct {
     }
 
     pub fn interface(self: *ConfigurationService) configuration.IConfigurationService {
-        return .{ .context = self, .get_value = getValueForInterface, .get_value_with_overrides = getValueWithOverridesForInterface, .get_scope = getScopeForInterface, .update_value = updateValueForInterface, .update_resource_value = updateResourceValueForInterface, .request_update = requestUpdate, .on_did_change_configuration = &self.change_emitter };
+        return .{ .context = self, .get_value = getValueForInterface, .get_value_with_overrides = getValueWithOverridesForInterface, .get_scope = getScopeForInterface, .inspect_fn = inspectForInterface, .keys_fn = keysForInterface, .update_value = updateValueForInterface, .update_resource_value = updateResourceValueForInterface, .request_update = requestUpdate, .on_did_change_configuration = &self.change_emitter };
+    }
+
+    fn inspectForInterface(context: *anyopaque, key: []const u8, overrides: configuration.Overrides) configuration.ConfigurationValue {
+        const self: *ConfigurationService = @ptrCast(@alignCast(context));
+        return self.inspect(key, overrides);
+    }
+
+    fn keysForInterface(context: *anyopaque) configuration.Keys {
+        const self: *ConfigurationService = @ptrCast(@alignCast(context));
+        return self.keys();
     }
 
     fn getScopeForInterface(context: *anyopaque, key: []const u8) ?configuration.ConfigurationScope {
@@ -597,6 +608,8 @@ pub const ConfigurationService = struct {
         section: []const u8,
         overrides: configuration.Overrides,
     ) configuration.ConfigurationValue {
+        _ = self.scratch.reset(.retain_capacity);
+        const scratch = self.scratch.allocator();
         const folder_model = self.folderModel(overrides.resource);
         const effective = self.effectiveModel(overrides) orelse &self.workspace_consolidated;
         var value = effective.getValue(section);
@@ -618,13 +631,13 @@ pub const ConfigurationService = struct {
             if (overridden) |model| value = model.getValue(section);
         }
         if (overrides.override_identifier) |identifier| {
-            _ = self.scratch.reset(.retain_capacity);
-            const ids = self.scratch.allocator().alloc([]const u8, 1) catch null;
+            const ids = scratch.alloc([]const u8, 1) catch null;
             if (ids) |slice| {
                 slice[0] = identifier;
                 override_identifiers = slice;
             }
         }
+        const identifier = overrides.override_identifier;
         return .{
             .default = self.defaults.getValue(section),
             .user = self.user.getValue(section),
@@ -632,6 +645,39 @@ pub const ConfigurationService = struct {
             .workspace_folder = if (allow_workspace) (if (folder_model) |model| model.getValue(section) else null) else null,
             .value = value,
             .override_identifiers = override_identifiers,
+            .default_inspect = inspectScope(&self.defaults, section, identifier, scratch),
+            .application_inspect = .{},
+            .user_inspect = inspectScope(&self.user, section, identifier, scratch),
+            .user_local_inspect = inspectScope(&self.user, section, identifier, scratch),
+            .user_remote_inspect = .{},
+            .workspace_inspect = if (allow_workspace) inspectScope(&self.workspace_model, section, identifier, scratch) else .{},
+            .workspace_folder_inspect = if (allow_workspace) (if (folder_model) |model| inspectScope(@constCast(model), section, identifier, scratch) else .{}) else .{},
+            .memory_inspect = .{},
+            .policy = null,
+        };
+    }
+
+    fn inspectScope(
+        model: *ConfigurationModel,
+        section: []const u8,
+        identifier: ?[]const u8,
+        scratch: Allocator,
+    ) configuration.InspectValue {
+        var override_value: ?*const Value = null;
+        if (identifier) |id| {
+            if (model.resolveOverride(id) catch null) |overridden| {
+                override_value = overridden.getValue(section);
+            }
+        }
+        var overrides = std.array_list.Managed(configuration.OverrideValue).init(scratch);
+        for (model.overrides) |entry| {
+            const entry_value = configuration.getConfigurationValue(&entry.contents, section) orelse continue;
+            overrides.append(.{ .identifiers = entry.identifiers, .value = entry_value }) catch break;
+        }
+        return .{
+            .value = model.getValue(section),
+            .override_value = override_value,
+            .overrides = overrides.toOwnedSlice() catch &.{},
         };
     }
 
@@ -720,41 +766,33 @@ pub const ConfigurationService = struct {
     }
 
     fn writeSettingsFile(allocator: Allocator, io: Io, path: []const u8, is_workspace_file: bool, key: []const u8, value: ?Value, language: ?[]const u8) !void {
-        var arena = std.heap.ArenaAllocator.init(allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        var root: Value = .{ .object = .{} };
-        if (Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_settings_file_size))) |bytes| {
-            defer allocator.free(bytes);
-            const sanitized = try configurationModels.stripJsonc(a, bytes);
-            if (std.json.parseFromSliceLeaky(Value, a, sanitized, .{ .duplicate_field_behavior = .use_last })) |parsed| {
-                if (parsed == .object) root = parsed;
-            } else |_| {}
-        } else |_| {}
-        var settings = &root;
+        const current = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_settings_file_size)) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        };
+        defer if (current) |bytes| allocator.free(bytes);
+        const text = current orelse "{\n}\n";
+
+        var segments: [3][]const u8 = undefined;
+        var count: usize = 0;
         if (is_workspace_file) {
-            const entry = try root.object.getOrPut(a, "settings");
-            if (!entry.found_existing or entry.value_ptr.* != .object) entry.value_ptr.* = .{ .object = .{} };
-            settings = entry.value_ptr;
+            segments[count] = "settings";
+            count += 1;
         }
+        var language_key: ?[]u8 = null;
+        defer if (language_key) |owned| allocator.free(owned);
         if (language) |identifier| {
-            // Reuse a matching single-language override. The combination keys
-            // are independent scopes; only the explicitly requested language
-            // is changed when a new override must be introduced.
-            const language_key = try std.fmt.allocPrint(a, "[{s}]", .{identifier});
-            const entry = try settings.object.getOrPut(a, language_key);
-            if (!entry.found_existing or entry.value_ptr.* != .object) entry.value_ptr.* = .{ .object = .{} };
-            settings = entry.value_ptr;
+            language_key = try std.fmt.allocPrint(allocator, "[{s}]", .{identifier});
+            segments[count] = language_key.?;
+            count += 1;
         }
-        if (value == null or value.? == .null) {
-            _ = settings.object.orderedRemove(key);
-        } else try settings.object.put(a, key, value.?);
+        segments[count] = key;
+        count += 1;
+
+        const updated = try jsonEditing.writeText(allocator, text, segments[0..count], value);
+        defer allocator.free(updated);
         if (std.fs.path.dirname(path)) |dir| try Io.Dir.cwd().createDirPath(io, dir);
-        var out: Io.Writer.Allocating = .init(allocator);
-        defer out.deinit();
-        try std.json.Stringify.value(root, .{}, &out.writer);
-        try out.writer.writeByte('\n');
-        try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out.written() });
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = updated });
     }
 
     /// The configuration editing boundary for workbench migrations. Each

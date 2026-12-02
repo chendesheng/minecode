@@ -1108,7 +1108,7 @@ pub fn main(init: std.process.Init) !u8 {
                     const modal_host = helix_runtime.host orelse vim_runtime.host;
                     if (modal_host) |host| {
                         const editor_focused = workbench.focus == .editor;
-                        const normal_tab = if (workbench.activeTab()) |tab| !tab.isDiff() and !tab.isMultiDiff() and !tab.isImage() and tab.extension_editor == null and tab.markdown_preview == null and tab.terminal_input == null else false;
+                        const normal_tab = if (workbench.activeTab()) |tab| !tab.isDiff() and !tab.isMultiDiff() and !tab.isImage() and tab.extension_editor == null and tab.settings_editor == null and tab.markdown_preview == null and tab.terminal_input == null else false;
                         if (!workbench.is_pasting and editor_focused and normal_tab and
                             dispatchExtensionKey(workbench, host, event))
                         {
@@ -1129,6 +1129,10 @@ pub fn main(init: std.process.Init) !u8 {
                     const current = workbench.activeTab() orelse continue;
                     if (current.extension_editor) |pane| {
                         if (try pane.handleKey(event)) needs_render = true;
+                        continue;
+                    }
+                    if (current.settings_editor != null) {
+                        if (try current.handleSettingsKey(event)) needs_render = true;
                         continue;
                     }
                     if (current.markdown_preview) |preview| {
@@ -1232,6 +1236,11 @@ pub fn main(init: std.process.Init) !u8 {
                     if (current.extension_editor) |pane| {
                         if (event.kind == .down) workbench.focusEditor();
                         if (try pane.handleMouse(adjusted)) needs_render = true;
+                        continue;
+                    }
+                    if (current.settings_editor != null) {
+                        if (event.kind == .down) workbench.focusEditor();
+                        if (try current.handleSettingsMouse(adjusted)) needs_render = true;
                         continue;
                     }
                     if (current.isImage()) {

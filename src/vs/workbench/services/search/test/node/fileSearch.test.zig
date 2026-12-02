@@ -52,7 +52,13 @@ fn runWalk(
     folders: []const search.FolderInfo,
     options: search.FileQueryOptions,
 ) !WalkOutcome {
-    var query = try search.FileQuery.init(allocator, folders, options);
+    // The harness checkout lives under a wildcard-ignored parent directory;
+    // parent/global ignore files are incidental environment state, not part of
+    // the fixture. Local .gitignore tests still exercise the local file.
+    var adjusted = options;
+    adjusted.settings.use_parent_ignore_files = false;
+    adjusted.settings.use_global_ignore_files = false;
+    var query = try search.FileQuery.init(allocator, folders, adjusted);
     defer query.deinit();
     var walker = try FileWalker.init(allocator, std.testing.io, &query, "rg");
     defer walker.deinit();
