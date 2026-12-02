@@ -36,8 +36,10 @@ pub const Modifiers = event.Modifiers;
 pub const FocusEvent = event.FocusEvent;
 pub const Listener = event.Listener;
 pub const FocusDirection = event.FocusDirection;
+pub const UiEvent = event.UiEvent;
+pub const UiEventKind = event.UiEventKind;
 
-pub const Tag = enum { div, span, generic, footer, img };
+pub const Tag = enum { div, span, generic, footer, img, select, option };
 
 /// Resolved content of an `img` element: the terminal counterpart of a loaded
 /// `HTMLImageElement`. `image_id` is the kitty image id that placement cells
@@ -82,6 +84,13 @@ pub const Element = struct {
     /// Replaced content of an `img` element; null renders the `alt` text.
     /// Set it with `Node.setImage`.
     image: ?Image = null,
+    /// Selectedness of an `option` element (the DOM `selected` property). The
+    /// `selected` attribute is the default selectedness and setting it through
+    /// `setAttribute` also sets this field, the way a browser applies the
+    /// selectedness setting algorithm. A single-select `select` keeps at most
+    /// one option selected; the list lives on the options themselves, so the
+    /// select's own `selectedIndex` is derived.
+    selected: bool = false,
     /// Normalized source of an image loaded with `Node.setSrc`; the document's
     /// image store resolves it to content. Arena-owned.
     image_key: ?[]const u8 = null,
@@ -351,6 +360,30 @@ pub const Document = struct {
         self.next_node_serial +%= 1;
         if (self.next_node_serial == 0) self.next_node_serial = 1;
         return serial;
+    }
+
+    /// Applies the HTML select reset algorithm for an option that entered a
+    /// select: a newly selected option wins over its siblings, and a
+    /// single-select that still has no selected option selects its first
+    /// enabled option. This is the DOM's own behavior; no widget drives it.
+    fn didInsertNode(self: *Document, node: *Node) void {
+        _ = self;
+        const parent = node.parent orelse return;
+        if (!parent.isSelect() or !node.isOption()) return;
+        if (node.asElement().selected) {
+            if (parent.isSingleSelect()) _ = parent.clearSelectedExcept(node);
+            return;
+        }
+        _ = parent.resetSelectSelection();
+    }
+
+    /// Applies the same reset algorithm after an option left a select. Removing
+    /// the selected option leaves a single-select with no selected option, so
+    /// the next enabled option is selected, as browsers do.
+    fn didRemoveNode(self: *Document, node: *Node, old_parent: *Node) void {
+        _ = self;
+        if (!old_parent.isSelect() or !node.isOption()) return;
+        _ = old_parent.resetSelectSelection();
     }
 
     pub fn createElement(self: *Document, tag: Tag) !*Node {
@@ -756,6 +789,245 @@ pub const Node = struct {
         return self.getAttribute("alt") orelse "";
     }
 
+    pub fn isSelect(self: *const Node) bool {
+        return switch (self.kind) {
+            .element => |element| element.tag == .select,
+            .text => false,
+        };
+    }
+
+    pub fn isOption(self: *const Node) bool {
+        return switch (self.kind) {
+            .element => |element| element.tag == .option,
+            .text => false,
+        };
+    }
+
+    /// The select's option elements in tree order. The HTML options collection
+    /// includes option descendants; this DOM has no `optgroup`, so option
+    /// children are the list.
+    pub fn selectOptions(self: *const Node) OptionIterator {
+        return .{ .next_node = if (self.isSelect()) self.first_child else null };
+    }
+
+    pub fn selectOptionCount(self: *const Node) usize {
+        var count: usize = 0;
+        var options = self.selectOptions();
+        while (options.next() != null) count += 1;
+        return count;
+    }
+
+    pub fn selectOptionAt(self: *const Node, index: usize) ?*Node {
+        var options = self.selectOptions();
+        var current: usize = 0;
+        while (options.next()) |option| : (current += 1) {
+            if (current == index) return option;
+        }
+        return null;
+    }
+
+    /// The index of the first selected option, or null when none is selected
+    /// (the DOM's `selectedIndex === -1`). Reads the select's option list.
+    pub fn selectedIndex(self: *const Node) ?usize {
+        var options = self.selectOptions();
+        var index: usize = 0;
+        while (options.next()) |option| : (index += 1) {
+            if (option.isOptionSelected()) return index;
+        }
+        return null;
+    }
+
+    pub fn selectedOption(self: *const Node) ?*Node {
+        var options = self.selectOptions();
+        while (options.next()) |option| {
+            if (option.isOptionSelected()) return option;
+        }
+        return null;
+    }
+
+    /// Selects the option at `index` and deselects every other option, like
+    /// the DOM `selectedIndex` setter (also on a multiple select). Null or an
+    /// out-of-range index clears the selection. Programmatic selection does
+    /// not fire `input`/`change`; only a user action does.
+    pub fn setSelectedIndex(self: *Node, index: ?usize) void {
+        if (!self.isSelect()) return;
+        const target = if (index) |value| self.selectOptionAt(value) else null;
+        var changed = false;
+        var options = self.selectOptions();
+        while (options.next()) |option| {
+            const selected = option == target;
+            if (option.asElement().selected == selected) continue;
+            option.asElement().selected = selected;
+            changed = true;
+        }
+        if (changed) self.document.notifyMutation(self, .style);
+    }
+
+    /// The value of the first selected option, or "" when nothing is selected.
+    pub fn selectValue(self: *const Node) []const u8 {
+        const option = self.selectedOption() orelse return "";
+        return option.optionValue();
+    }
+
+    /// Selects the first option whose value equals `value`. Returns whether a
+    /// matching option was found.
+    pub fn setSelectValue(self: *Node, value: []const u8) bool {
+        var options = self.selectOptions();
+        var index: usize = 0;
+        while (options.next()) |option| : (index += 1) {
+            if (std.mem.eql(u8, option.optionValue(), value)) {
+                self.setSelectedIndex(index);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Whether the `multiple` attribute is present.
+    pub fn isMultiple(self: *const Node) bool {
+        return self.isSelect() and self.getAttribute("multiple") != null;
+    }
+
+    pub fn setMultiple(self: *Node, multiple: bool) !void {
+        if (!self.isSelect()) return;
+        if (multiple) {
+            try self.setAttribute("multiple", "");
+        } else {
+            self.removeAttribute("multiple");
+        }
+    }
+
+    /// The `size` attribute as a positive display size. An absent, invalid or
+    /// zero attribute means one visible row, the HTML initial value.
+    pub fn selectSize(self: *const Node) usize {
+        const value = self.getAttribute("size") orelse return 1;
+        const parsed = std.fmt.parseInt(usize, value, 10) catch return 1;
+        return @max(parsed, 1);
+    }
+
+    /// Whether this element is a select that shows one row and allows one
+    /// selected option, i.e. the drop-down form.
+    fn isSingleSelect(self: *const Node) bool {
+        return self.isSelect() and !self.isMultiple() and self.selectSize() <= 1;
+    }
+
+    /// The option's index in its parent select, or null when it is not an
+    /// option child of a select.
+    pub fn optionIndex(self: *const Node) ?usize {
+        const parent = self.parent orelse return null;
+        if (!parent.isSelect()) return null;
+        var options = parent.selectOptions();
+        var index: usize = 0;
+        while (options.next()) |option| : (index += 1) {
+            if (option == self) return index;
+        }
+        return null;
+    }
+
+    /// The option's text: its first text child. A terminal option holds one
+    /// label; nested inline markup is not part of the option model.
+    pub fn optionText(self: *const Node) []const u8 {
+        if (!self.isOption()) return "";
+        var child = self.first_child;
+        while (child) |node| : (child = node.next) {
+            switch (node.kind) {
+                .text => |text| return text.data,
+                .element => {},
+            }
+        }
+        return "";
+    }
+
+    /// The DOM `option.value`: the `value` attribute when present, otherwise
+    /// the option's text.
+    pub fn optionValue(self: *const Node) []const u8 {
+        if (!self.isOption()) return "";
+        return self.getAttribute("value") orelse self.optionText();
+    }
+
+    /// The DOM `option.label`: the `label` attribute when present, otherwise
+    /// the option's text.
+    pub fn optionLabel(self: *const Node) []const u8 {
+        if (!self.isOption()) return "";
+        return self.getAttribute("label") orelse self.optionText();
+    }
+
+    pub fn isOptionSelected(self: *const Node) bool {
+        return switch (self.kind) {
+            .element => |element| element.tag == .option and element.selected,
+            .text => false,
+        };
+    }
+
+    /// Sets the option's selectedness. Selecting an option in a single-select
+    /// deselects its siblings; deselecting one leaves the rest untouched, as
+    /// assigning to the DOM `selected` property does. No events are fired.
+    pub fn setOptionSelected(self: *Node, selected: bool) void {
+        if (!self.isOption()) return;
+        if (!self.applyOptionSelected(selected)) return;
+        self.document.notifyMutation(self, .style);
+    }
+
+    fn applyOptionSelected(self: *Node, selected: bool) bool {
+        if (!self.isOption()) return false;
+        var changed = false;
+        const element = self.asElement();
+        if (element.selected != selected) {
+            element.selected = selected;
+            changed = true;
+        }
+        if (selected) {
+            if (self.parent) |parent| {
+                if (parent.isSingleSelect() and parent.clearSelectedExcept(self)) changed = true;
+            }
+        }
+        return changed;
+    }
+
+    fn clearSelectedExcept(self: *Node, keep: *Node) bool {
+        var changed = false;
+        var options = self.selectOptions();
+        while (options.next()) |option| {
+            if (option == keep) continue;
+            const element = option.asElement();
+            if (!element.selected) continue;
+            element.selected = false;
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// HTML's "ask for a reset" for a single-select: when no option is
+    /// selected, select the first enabled option. Returns whether it changed
+    /// the selection.
+    fn resetSelectSelection(self: *Node) bool {
+        if (!self.isSingleSelect()) return false;
+        if (self.selectedIndex() != null) return false;
+        var options = self.selectOptions();
+        while (options.next()) |option| {
+            if (option.isDisabled()) continue;
+            option.asElement().selected = true;
+            self.document.notifyMutation(self, .style);
+            return true;
+        }
+        return false;
+    }
+
+    /// Whether the `disabled` attribute is present. Applies to controls such
+    /// as `select` and `option`.
+    pub fn isDisabled(self: *const Node) bool {
+        return self.getAttribute("disabled") != null;
+    }
+
+    pub fn setDisabled(self: *Node, disabled: bool) !void {
+        if (self.kind != .element) return;
+        if (disabled) {
+            try self.setAttribute("disabled", "");
+        } else {
+            self.removeAttribute("disabled");
+        }
+    }
+
     /// The paint style that applies to this text node. Elements return null;
     /// their paint flow is merged from `element.style` by the painter.
     pub fn paintStyle(self: *const Node) ?*const style_mod.PaintStyle {
@@ -815,6 +1087,7 @@ pub const Node = struct {
             self.first_child = child;
             child.prev = child;
         }
+        self.document.didInsertNode(child);
         self.document.notifyMutation(child, .tree);
         return child;
     }
@@ -835,6 +1108,7 @@ pub const Node = struct {
             ref.prev.?.next = child;
         }
         ref.prev = child;
+        self.document.didInsertNode(child);
         self.document.notifyMutation(child, .tree);
         return child;
     }
@@ -877,6 +1151,7 @@ pub const Node = struct {
         child.parent = null;
         child.next = null;
         child.prev = null;
+        self.document.didRemoveNode(child, self);
         self.document.notifyMutation(child, .tree);
         return child;
     }
@@ -935,6 +1210,11 @@ pub const Node = struct {
         const key = try allocator.dupe(u8, name);
         const val = try allocator.dupe(u8, value);
         try element.attributes.put(allocator, key, val);
+        // The selected content attribute is the option's default selectedness.
+        // A browser applies the selectedness setting algorithm when it changes.
+        if (element.tag == .option and std.mem.eql(u8, name, "selected")) {
+            _ = self.applyOptionSelected(true);
+        }
         self.document.notifyMutation(self, .style);
     }
 
@@ -1052,10 +1332,15 @@ fn hasClassId(element: *const Element, id: u16) bool {
 
 /// HTML-ish initial display for the small tag set. `img` is inline in HTML;
 /// its replaced content participates in the inline flow as one atomic item.
+/// `select` is an inline-block form control. `option` elements are not in the
+/// page's flow: a browser renders them in the select's dropdown, so this DOM
+/// keeps them out of layout and a widget renders the list.
 pub fn defaultDisplay(tag: Tag) style_mod.Display {
     return switch (tag) {
         .div, .generic, .footer => .block,
         .span, .img => .inline_,
+        .select => .inline_block,
+        .option => .none,
     };
 }
 
@@ -1072,6 +1357,22 @@ pub const ChildIterator = struct {
 pub fn children(node: *const Node) ChildIterator {
     return .{ .next_node = node.first_child };
 }
+
+/// Iterates a select's option children in tree order, skipping text and other
+/// element children.
+pub const OptionIterator = struct {
+    next_node: ?*Node,
+
+    pub fn next(self: *OptionIterator) ?*Node {
+        var current = self.next_node;
+        while (current) |node| {
+            self.next_node = node.next;
+            if (node.isOption()) return node;
+            current = node.next;
+        }
+        return null;
+    }
+};
 
 fn isAncestorOf(ancestor: *Node, node: *Node) bool {
     var current: ?*Node = node;

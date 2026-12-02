@@ -33,6 +33,7 @@ const mouse = @import("mouse.zig");
 const mouse_events = @import("mouse_events.zig");
 const todo = @import("todo.zig");
 const context_menu = @import("context_menu.zig");
+const select = @import("select.zig");
 
 const sidebar_width = 16;
 const items_top = 2;
@@ -68,6 +69,7 @@ const entries = [_]Entry{
     .{ .title = "mouse events", .open = mouse_events.mouseEventsExample },
     .{ .title = "todo", .open = todo.todoGalleryExample },
     .{ .title = "context menu", .open = context_menu.contextMenuExample },
+    .{ .title = "select", .open = select.selectExample },
 };
 
 const sidebar_background = common.rgb(22, 22, 30);

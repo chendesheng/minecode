@@ -34,6 +34,7 @@ pub const probe = @import("terminal/probe.zig");
 pub const screen = @import("terminal/screen.zig");
 pub const scroll = @import("widgets/scroll.zig");
 pub const scroll_view = @import("widgets/scroll_view.zig");
+pub const select = @import("widgets/select.zig");
 pub const list_view_dom = @import("widgets/list_view_dom.zig");
 pub const style = @import("style/style.zig");
 pub const surface = @import("surface.zig");
@@ -81,6 +82,8 @@ pub const RowPlacement = list_view_dom.Placement;
 pub const RowDetails = list_view_dom.RowDetails;
 pub const RowSelection = list_view_dom.Selection;
 pub const StickyRow = list_view_dom.StickyRow;
+pub const Select = select.Select;
+pub const SelectOption = select.Option;
 pub const ScrollCallback = scroll_view.ScrollCallback;
 pub const ScrollWindow = scroll.ScrollWindow;
 pub const FocusEvent = event.FocusEvent;
@@ -115,6 +118,8 @@ pub const UnderlineStyle = style.UnderlineStyle;
 pub const WhiteSpace = style.WhiteSpace;
 pub const WordBreak = style.WordBreak;
 pub const Surface = surface.Surface;
+pub const UiEvent = event.UiEvent;
+pub const UiEventKind = event.UiEventKind;
 
 /// Thread-affine cooperative fiber executor for event loops and worker threads.
 pub const WorkerIo = @import("runtime/worker_io.zig").WorkerIo;

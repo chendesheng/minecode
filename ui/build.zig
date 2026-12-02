@@ -131,6 +131,7 @@ pub fn build(b: *std.Build) void {
         .{ .step = "example-mouse-events", .path = "examples/mouse_events.zig", .description = "Run the interactive mouse event log" },
         .{ .step = "example-todo", .path = "examples/todo.zig", .description = "Run the interactive TodoMVC example" },
         .{ .step = "example-context-menu", .path = "examples/context_menu.zig", .description = "Run the native context menu example" },
+        .{ .step = "example-select", .path = "examples/select.zig", .description = "Run the interactive select/option drop-down example" },
     };
 
     const all_examples = b.step("examples", "Open the fullscreen examples gallery");

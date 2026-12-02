@@ -233,7 +233,10 @@ pub const Text = struct {
 ```
 
 - **Tags are enum values**, not Zig types: only the tags the UI actually uses
-  (`div`, `span`, ...) plus `.generic`; no per-tag behavior.
+  (`div`, `span`, `img`, `select`, `option`, ...) plus `.generic`. Tags carry
+  behavior only where the port needs it: `img` is the replaced element and
+  `select`/`option` carry the HTML selection model (§4.5); every other tag has
+  no per-tag behavior.
 - **Attributes** are a small string map. `class` is not interpreted; classes
   are integer IDs into the document's array-backed style table. The class list
   is cascade order and the inline `style` declaration is applied after it.
@@ -249,9 +252,10 @@ pub const Text = struct {
   `parentNode`, `root`, `textContent` (read/write), `setAttribute`,
   `getAttribute`, `removeAttribute`, `classList` (`contains/add/remove/toggle`).
 - **Not implemented until a port needs them:** `querySelector*`,
-  `Range`/`Selection`, `shadowRoot`, forms, HTML parsing, and the full DOM
-  exception taxonomy. Checks we do keep: no cycles, a node has one parent, a
-  document has one root element.
+  `Range`/`Selection`, `shadowRoot`, the rest of the forms surface (form
+  submission and validation, `input`/`textarea`, multiple-select list boxes),
+  HTML parsing, and the full DOM exception taxonomy. Checks we do keep: no
+  cycles, a node has one parent, a document has one root element.
 - **Events and focus:** see §4.4. A node has a listener list; key events run
   capture/target/bubble; `Document.activeElement` and `focus`/`blur` drive
   keyboard delivery. There is no `Event` class hierarchy and no per-type `on*`
@@ -265,14 +269,16 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
 - Every node has a listener list (`addEventListener` /
   `removeEventListener`). A listener is a struct of optional callbacks
   (`key_down`, `mouse_down`, `mouse_move`, `mouse_up`, `click`, `wheel`,
-  `focus`, `blur`, `focus_in`, `focus_out`) plus an optional context. There is
-  no `Event` base class and no per-type `on*` property. Entries are stable and
+  `focus`, `blur`, `focus_in`, `focus_out`, `input`, `change`) plus an
+  optional context. There is no `Event` inheritance tree and no per-type `on*`
+  property; form controls use the small bubbling `UiEvent` for
+  `input`/`change` (§4.5). Entries are stable and
   arena-owned: removing a listener marks it removed, so an in-flight dispatch
   keeps walking a valid list and skips the removed entry. Each node snapshots
   its listener count when the dispatch reaches it, so entries appended to that
   node afterwards are not visited by the current dispatch.
-- Key, mouse and `focusin`/`focusout` events run capture (root → parent),
-  target, then bubble (parent → root). `stopPropagation`,
+- Key, mouse, `input`/`change` and `focusin`/`focusout` events run capture
+  (root → parent), target, then bubble (parent → root). `stopPropagation`,
   `stopImmediatePropagation` and `preventDefault` have the usual meanings for
   key and mouse events; focus events can be stopped but are not cancelable.
   Only `key_down` exists: a terminal reports bytes, not releases or repeats.
@@ -343,6 +349,36 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
   input buffer. Extended keyboard protocols (CSI u, kitty), key
   release/repeat, legacy X10 mouse reports and terminal focus reporting are not
   decoded yet.
+
+### 4.5 Select and option
+
+`dom.Tag.select` and `dom.Tag.option` carry the HTML form-control selection
+model, not just tag names. Selectedness lives on the option
+(`Element.selected`), so a select's `selectedIndex`/`selectedOption` is
+derived; `optionValue` falls back to the option text, and `optionLabel` falls
+back to the text too. `selectOptionCount`/`selectOptionAt` expose the option
+list, `setSelectedIndex` replaces the selection, `setSelectValue` matches by
+value, and `isMultiple`/`selectSize` reflect the corresponding attributes.
+The DOM applies the browser's select reset algorithm itself: a single-select
+with no selected option selects its first enabled option when options are
+inserted or the selected option is removed, and a newly selected option wins
+over its siblings. Programmatic setters fire no events.
+
+A user-initiated change dispatches bubbling `input` and then `change`
+`UiEvent`s on the select element through the normal listener list. The
+terminal control is `ui.Select` in `ui/src/widgets/select.zig`: it builds a
+focusable `select` with the selected label and marker, mirrors its model into
+`option` children (which the UA keeps out of layout), and opens an absolutely
+positioned list at the document root so the popup overlays later content
+without a stacking pass. Up/Down change the value while closed, Enter/Space
+opens and commits, Escape cancels, Tab commits and moves focus, and printable
+characters search the next label starting with that character (ASCII
+case-insensitively; there is no timer for a typeahead buffer). The bordered
+control is three terminal rows (one content row plus the frame); `borderless`
+draws a single-row control with no frame and uses `focus_background` as its
+focus cue. The popup flips above the control when there is no room below and
+windows tall option lists with the wheel. `<optgroup>`, multiple selection and the `size > 1` list box
+are represented in the DOM model but not rendered by the widget.
 
 ## 5. Layout tree
 

@@ -107,6 +107,24 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   separators, accelerators, submenus, keyboard navigation and mouse
   press/release handling. It is not a DOM node: the host renders it over its
   frame and routes input to it while open.
+- A `Select` drop-down built from DOM `select`/`option` elements. The DOM owns
+  the HTML selection model: `selectOptionAt`/`selectOptionCount`,
+  `selectedIndex`, `selectValue`/`setSelectValue`, `option.value` falling back
+  to the option text, disabled options, the first-enabled auto-selection and
+  the reset that runs when options are inserted or the selected option is
+  removed. `Element.selected` is the option's selectedness; `multiple` and
+  `size` stay represented on the element. The widget paints the closed field
+  (selected label plus marker) and opens an absolutely positioned list at the
+  document root, so it overlays later content without a CSS stacking pass. A
+  user change dispatches bubbling `input` then `change` `UiEvent`s on the
+  select element; programmatic setters fire nothing. Keyboard (Up/Down,
+  Home/End, Enter/Space, Escape, Tab commit, first-letter typeahead), pointer
+  selection and disabled-option skipping follow the native control. The
+  bordered control is three rows tall (label row plus frame); set `borderless`
+  for a one-row, frame-less control such as a toolbar field, where
+  `focus_background` replaces the focus border. It is a single-select
+  drop-down: `<optgroup>`, multiple selection and the `size > 1` list box are
+  not rendered.
 - `RowHost`, the retained virtualized DOM row host used by the shared list/tree
   contract: pooled visible rows, template disposal and a sticky-row overlay.
 - A double-buffered `CellGrid` renderer that emits only the ANSI frame diff.
@@ -150,7 +168,8 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   `focusin`/`focusout`, and `Tab` traversal driven by `Element.focusable` /
   `Element.tab_index`. `Surface.elementFromPoint` hit-tests the box tree against
   a viewport cell, and mouse presses focus the nearest focusable ancestor.
-  Terminal bytes are decoded by `ui.input.decode`.
+  Form controls also dispatch bubbling `input`/`change` `UiEvent`s through the
+  same listener list. Terminal bytes are decoded by `ui.input.decode`.
 - Mouse pointer shapes: `Style.pointer` is an inherited CSS-`cursor`-like
   property, `Surface.pointerAt` resolves the computed shape from the box under
   a cell, and `ui.pointer` writes the kitty/xterm OSC 22 sequence when the
@@ -190,6 +209,7 @@ zig build example-mouse    # interactive: hover/click/drag a list, wheel scrolli
 zig build example-mouse-events # interactive: hover/down/move/up/click/wheel log
 zig build example-todo     # interactive: TodoMVC input, wrapped list, filters and buttons
 zig build example-context-menu # interactive: native context menu, checks, submenu, keyboard
+zig build example-select    # interactive: select/option drop-downs, borderless row, disabled options, change events
 zig build examples         # fullscreen gallery with a side navigation menu
 ```
 

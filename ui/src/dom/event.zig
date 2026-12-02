@@ -3,8 +3,9 @@
 //! The model is DOM-shaped but deliberately smaller: every node carries one
 //! listener list, key and mouse events run through capture -> target -> bubble,
 //! and focus moves use `focus`/`blur` (non-bubbling) plus `focusin`/`focusout`
-//! (bubbling). There is no `Event` base class and no per-type `on*` property;
-//! a listener is a struct of optional callbacks.
+//! (bubbling). There is no `Event` inheritance tree and no per-type `on*`
+//! property; a listener is a struct of optional callbacks. Form controls add a
+//! small bubbling `UiEvent` (`input`/`change`) with the same propagation flags.
 //!
 //! This follows the same split as the references:
 //! - Lightpanda's `EventTarget`/`EventManager`: a listener list, capture and
@@ -353,6 +354,35 @@ pub const FocusEvent = struct {
     }
 };
 
+pub const UiEventKind = enum { input, change };
+
+/// A bubbling value-change event, the small subset of the DOM `Event` used by
+/// form controls. A user changing a select's selection dispatches `input` and
+/// then `change` on the select element, both of which bubble like their DOM
+/// counterparts; programmatic `selectedIndex`/`value` changes do not fire.
+pub const UiEvent = struct {
+    kind: UiEventKind,
+    target: ?*dom.Node = null,
+    current_target: ?*dom.Node = null,
+    phase: Phase = .target,
+    default_prevented: bool = false,
+    propagation_stopped: bool = false,
+    immediate_stopped: bool = false,
+
+    pub fn preventDefault(self: *UiEvent) void {
+        self.default_prevented = true;
+    }
+
+    pub fn stopPropagation(self: *UiEvent) void {
+        self.propagation_stopped = true;
+    }
+
+    pub fn stopImmediatePropagation(self: *UiEvent) void {
+        self.propagation_stopped = true;
+        self.immediate_stopped = true;
+    }
+};
+
 /// The button a mouse event names. A SGR release names the button that was
 /// released, not `none`, and motion names the button held during the drag.
 pub const MouseButton = enum { none, left, middle, right };
@@ -395,10 +425,11 @@ pub const MouseEvent = struct {
 
 /// A listener callback plus the optional context passed back to it.
 ///
-/// Key, mouse and focusin/focusout listeners run in the capture or bubble pass
-/// according to `capture`; a mouse listener runs only for its own event kind.
-/// Focus callbacks run on the target only for `focus`/`blur`; `focus_in` and
-/// `focus_out` additionally capture and bubble through ancestors.
+/// Key, mouse, input/change and focusin/focusout listeners run in the capture
+/// or bubble pass according to `capture`; a mouse listener runs only for its
+/// own event kind. Focus callbacks run on the target only for `focus`/`blur`;
+/// `focus_in` and `focus_out` additionally capture and bubble through
+/// ancestors.
 pub const Listener = struct {
     context: ?*anyopaque = null,
     capture: bool = false,
@@ -412,6 +443,8 @@ pub const Listener = struct {
     blur: ?*const fn (context: ?*anyopaque, event: *FocusEvent) void = null,
     focus_in: ?*const fn (context: ?*anyopaque, event: *FocusEvent) void = null,
     focus_out: ?*const fn (context: ?*anyopaque, event: *FocusEvent) void = null,
+    input: ?*const fn (context: ?*anyopaque, event: *UiEvent) void = null,
+    change: ?*const fn (context: ?*anyopaque, event: *UiEvent) void = null,
 
     /// DOM `removeEventListener` identity: same callback, context and phase.
     pub fn eql(a: Listener, b: Listener) bool {
@@ -426,7 +459,9 @@ pub const Listener = struct {
             a.focus == b.focus and
             a.blur == b.blur and
             a.focus_in == b.focus_in and
-            a.focus_out == b.focus_out;
+            a.focus_out == b.focus_out and
+            a.input == b.input and
+            a.change == b.change;
     }
 };
 
@@ -484,6 +519,75 @@ pub fn dispatchKey(document: *dom.Document, key: Key, mods: Modifiers) KeyEvent 
 /// listeners set. The propagation flags are reset before the dispatch.
 pub fn dispatchEvent(document: *dom.Document, event: *KeyEvent) void {
     _ = dispatchEventInFocusScope(document, event, null);
+}
+
+/// Dispatches one bubbling `input` or `change` event at `target`.
+pub fn dispatchUiEvent(target: *dom.Node, kind: UiEventKind) void {
+    var event = UiEvent{ .kind = kind, .target = target };
+    event.current_target = null;
+    event.phase = .target;
+    event.default_prevented = false;
+    event.propagation_stopped = false;
+    event.immediate_stopped = false;
+
+    dispatchUiCapture(target, &event);
+    if (!event.propagation_stopped) dispatchUiAtTarget(target, &event);
+    if (!event.propagation_stopped) dispatchUiBubble(target, &event);
+}
+
+/// The user changed a form control's value: fire `input` and then `change`,
+/// in that order, as browsers do for selects.
+pub fn dispatchInputChange(target: *dom.Node) void {
+    dispatchUiEvent(target, .input);
+    dispatchUiEvent(target, .change);
+}
+
+fn dispatchUiCapture(node: *dom.Node, event: *UiEvent) void {
+    if (node.parent) |parent| {
+        dispatchUiCapture(parent, event);
+        if (event.propagation_stopped) return;
+    }
+    if (node == event.target) return;
+    event.current_target = node;
+    event.phase = .capture;
+    invokeUiListeners(node, event, true);
+}
+
+fn dispatchUiAtTarget(target: *dom.Node, event: *UiEvent) void {
+    event.current_target = target;
+    event.phase = .target;
+    var listeners = ListenerIterator.init(target);
+    while (listeners.next()) |listener| {
+        if (event.immediate_stopped) return;
+        invokeUiListener(listener, event);
+    }
+}
+
+fn dispatchUiBubble(target: *dom.Node, event: *UiEvent) void {
+    var current = target.parent;
+    while (current) |node| : (current = node.parent) {
+        if (event.propagation_stopped) return;
+        event.current_target = node;
+        event.phase = .bubble;
+        invokeUiListeners(node, event, false);
+    }
+}
+
+fn invokeUiListeners(node: *dom.Node, event: *UiEvent, capture: bool) void {
+    var listeners = ListenerIterator.init(node);
+    while (listeners.next()) |listener| {
+        if (event.immediate_stopped) return;
+        if (listener.capture != capture) continue;
+        invokeUiListener(listener, event);
+    }
+}
+
+fn invokeUiListener(listener: Listener, event: *UiEvent) void {
+    const handler = switch (event.kind) {
+        .input => listener.input,
+        .change => listener.change,
+    } orelse return;
+    handler(listener.context, event);
 }
 
 /// The same event dispatch, with a native focus-scope boundary. Like WebKit's

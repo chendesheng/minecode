@@ -29,6 +29,7 @@ comptime {
     _ = @import("scroll.zig");
     _ = @import("scroll_view.zig");
     _ = @import("scrollbar.zig");
+    _ = @import("select.zig");
     _ = @import("list_view_dom.zig");
     _ = @import("stress.zig");
     _ = @import("style.zig");
