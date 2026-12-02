@@ -51,8 +51,9 @@ pub const RepositoryState = struct {
     merge_in_progress: bool = false,
     rebase_in_progress: bool = false,
     is_hidden: bool = false,
-    /// Ported from `Repository.isBranchProtected()`; the branch-protection
-    /// provider is not ported, so callers currently pass false.
+    /// Ported from `Repository.isBranchProtected()` using the
+    /// `git.branchProtection` settings provider; providers contributed through
+    /// the Git extension API are not bridged into the native workbench.
     is_branch_protected: bool = false,
 
     /// Upstream `Repository.headLabel`.

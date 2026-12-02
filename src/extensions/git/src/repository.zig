@@ -23,6 +23,7 @@ const git_common = @import("../../../vs/workbench/contrib/git/common/gitService.
 const git_browser = @import("../../../vs/workbench/contrib/git/browser/gitService.zig");
 const git_mod = @import("./git.zig");
 const statusbar_mod = @import("statusbar.zig");
+const branch_protection = @import("branchProtection.zig");
 const history_provider_mod = @import("./historyProvider.zig");
 const configuration = @import("../../../vs/platform/configuration/common/configuration.zig");
 const ConfigurationService = @import("../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
@@ -204,6 +205,8 @@ pub const Repository = struct {
     name: []u8,
     branch: ?[]u8 = null,
     status_bar: statusbar_mod.StatusBarCommands = .{},
+    /// `git.branchProtection` matcher for the default provider.
+    branch_protection: branch_protection.Protection,
     /// Two generations of status-bar strings keep already-published titles and
     /// tooltips valid until the UI has consumed the newest command list.
     status_bar_arenas: [2]std.heap.ArenaAllocator,
@@ -271,6 +274,7 @@ pub const Repository = struct {
             .label = label,
             .name = name_copy,
             .branch = null,
+            .branch_protection = branch_protection.Protection.init(allocator),
             .status_bar_arenas = .{ std.heap.ArenaAllocator.init(allocator), std.heap.ArenaAllocator.init(allocator) },
             .host = host,
             .groups = undefined,
@@ -291,6 +295,7 @@ pub const Repository = struct {
             self.on_did_run_git_status.deinit();
             self.on_did_change_original_resource.deinit();
             self.on_groups.deinit();
+            self.branch_protection.deinit();
             for (&self.status_bar_arenas) |*arena| arena.deinit();
         }
 
@@ -544,6 +549,7 @@ pub const Repository = struct {
         self.on_did_run_git_status.deinit();
         self.on_did_change_original_resource.deinit();
         self.on_groups.deinit();
+        self.branch_protection.deinit();
         for (&self.status_bar_arenas) |*arena| arena.deinit();
         if (self.branch) |branch| allocator.free(branch);
         allocator.free(self.root);
@@ -577,7 +583,8 @@ pub const Repository = struct {
     fn onDidChangeConfiguration(change: configuration.Change, self: *Repository) !void {
         if (configuration.affectsConfiguration(change, "git.showCommitInput") or
             configuration.affectsConfiguration(change, "git.commitShortHashLength") or
-            configuration.affectsConfiguration(change, "git.enableStatusBarSync"))
+            configuration.affectsConfiguration(change, "git.enableStatusBarSync") or
+            configuration.affectsConfiguration(change, "git.branchProtection"))
             self.applyConfiguration();
     }
 
@@ -592,6 +599,19 @@ pub const Repository = struct {
         }
         self.setCommitShortHashLength(short_hash_length);
         self.status_bar.setEnabled(if (config) |service| service.getBool("git.enableStatusBarSync", true) else true);
+        var protected_branches = std.array_list.Managed([]const u8).init(self.allocator);
+        defer protected_branches.deinit();
+        if (config) |service| {
+            if (service.getValue("git.branchProtection", .{})) |value| {
+                if (value.* == .array) for (value.array.items) |item| {
+                    if (item != .string) continue;
+                    const branch_pattern = std.mem.trim(u8, item.string, " \t\r\n");
+                    if (branch_pattern.len == 0) continue;
+                    protected_branches.append(branch_pattern) catch continue;
+                };
+            }
+        }
+        self.branch_protection.update(protected_branches.items) catch {};
         self.updateStatusBarCommands();
         self.on_change.fire({}) catch {};
     }
@@ -765,6 +785,18 @@ pub const Repository = struct {
             "Message (Enter to commit)";
     }
 
+    /// Upstream `Repository.isBranchProtected`.
+    pub fn isBranchProtected(self: *const Repository, head: ?git_common.GitBranch) bool {
+        const branch = head orelse return false;
+        const name = branch.ref.name orelse return false;
+        return self.branch_protection.matches(name);
+    }
+
+    /// Branch-name form used by the checkout picker's protected item.
+    pub fn isBranchNameProtected(self: *const Repository, name: []const u8) bool {
+        return self.branch_protection.matches(name);
+    }
+
     /// Rebuilds the provider's status-bar commands. Strings are published from
     /// the next arena generation; a failed update keeps the previous list so
     /// already-rendered entries do not point at freed memory.
@@ -782,6 +814,7 @@ pub const Repository = struct {
             .merge_in_progress = state.merge_in_progress,
             .rebase_in_progress = state.rebase_in_progress,
             .is_hidden = self.base.is_hidden,
+            .is_branch_protected = self.isBranchProtected(state.head),
         }, arena.allocator()) catch return;
         self.base.status_bar_commands = commands;
         self.status_bar_generation = next;
