@@ -54,7 +54,4 @@ src/vs/editor/contrib/vim/test/browser/vimTestHarness.zig -> src/vs/workbench/ap
 src/vs/editor/contrib/snippet/test/browser/snippetVariables.test.zig -> src/vs/workbench/services/label/common/labelService.zig
 src/vs/editor/contrib/snippet/test/browser/snippetVariables.test.zig -> src/vs/workbench/services/workspaces/common/workspaceContextService.zig
 
-# platform -> workbench: quick input (remove independently).
-src/vs/platform/quickinput/browser/quickInputList.zig -> src/vs/workbench/browser/themeColors.zig
-src/vs/platform/quickinput/browser/quickInputList.zig -> src/vs/workbench/services/themes/browser/fileIconThemeData.zig
 

@@ -29,7 +29,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
-const theme_colors_mod = @import("../../../workbench/browser/themeColors.zig");
 const QuickPick = @import("./quickInput.zig").QuickPick;
 
 const model = @import("../common/quickInput.zig");
@@ -40,7 +39,6 @@ const clock = @import("../../../base/common/timeCompat.zig");
 const busy_delay_ms = 800;
 const progress_frame_ms = 50;
 const scrollbar_hide_ms = 500;
-const file_icons = @import("../../../workbench/services/themes/browser/fileIconThemeData.zig");
 const css = @import("./media/quickInput_css.zig");
 
 const base_background = ui.Color{ .r = 31, .g = 31, .b = 31 };
@@ -71,18 +69,42 @@ pub const Layout = struct {
     }
 };
 
-pub const QuickPickWidget = struct {
-    pub const Colors = struct {
-        background: ui.Color = base_background,
-        foreground: ui.Color = base_foreground,
-        dim_foreground: ui.Color = base_dim_foreground,
-        active_background: ui.Color = base_active_background,
-        hover_background: ui.Color = base_hover_background,
-    };
+/// The workbench resolves its palette into the colors the picker paints.
+/// Platform code does not depend on a concrete theme implementation.
+pub const Styles = struct {
+    background: ui.Color = base_background,
+    foreground: ui.Color = base_foreground,
+    dim_foreground: ui.Color = base_dim_foreground,
+    active_background: ui.Color = base_active_background,
+    hover_background: ui.Color = base_hover_background,
+    focus_border: ui.Color = .{ .r = 0, .g = 122, .b = 204 },
+    widget_border: ui.Color = .{ .r = 69, .g = 69, .b = 69 },
+    input_background: ui.Color = base_background,
+    picker_group_border: ui.Color = base_dim_foreground,
+    keybinding_background: ui.Color = .{ .r = 55, .g = 55, .b = 55 },
+    keybinding_foreground: ui.Color = base_foreground,
+    progress_background: ui.Color = .{ .r = 14, .g = 112, .b = 192 },
+    scrollbar_active_background: ui.Color = .{ .r = 165, .g = 165, .b = 165 },
+    scrollbar_hover_background: ui.Color = .{ .r = 130, .g = 130, .b = 130 },
+    scrollbar_background: ui.Color = .{ .r = 90, .g = 90, .b = 90 },
+};
 
+/// A file row's resolved icon. The workbench owns the file-icon theme and
+/// passes the themed or fallback glyph and color for each label.
+pub const FileIcon = struct {
+    glyph: u21,
+    color: ui.Color,
+};
+
+pub const FileIconProvider = struct {
+    context: *anyopaque,
+    resolve: *const fn (*anyopaque, name: []const u8) FileIcon,
+};
+
+pub const QuickPickWidget = struct {
     allocator: Allocator,
-    theme: ?*const theme_colors_mod.ThemeColors = null,
-    colors: Colors = .{},
+    styles: Styles = .{},
+    colors: Styles = .{},
     caps: ui.cell_border.Capabilities = .{},
     open_to_bottom: bool = false,
     focused_action: ?usize = null,
@@ -108,10 +130,8 @@ pub const QuickPickWidget = struct {
     hover_index: ?usize = null,
     syncing: bool = false,
     active_picker: ?*QuickPick = null,
-    /// The workbench file-icon theme, so quick-pick rows use the same
-    /// associations and colors as editor tabs and the Explorer. The static
-    /// fallback table lacks most language associations (for example `.cs`).
-    file_icon_theme: ?file_icons.FileIconThemeData = null,
+    /// Resolved per-row icon presentation supplied by the workbench.
+    file_icon_provider: ?FileIconProvider = null,
 
     pub fn init(allocator: Allocator) !*QuickPickWidget {
         const self = try allocator.create(QuickPickWidget);
@@ -126,24 +146,16 @@ pub const QuickPickWidget = struct {
         return self;
     }
 
-    pub fn setThemeColors(self: *QuickPickWidget, palette: ?*const theme_colors_mod.ThemeColors) void {
-        if (self.theme == palette) return;
-        self.theme = palette;
+    pub fn setStyles(self: *QuickPickWidget, styles: Styles) void {
+        self.styles = styles;
         // The fingerprint only tracks the picker's five base colors; the
-        // border, keybinding, scrollbar and progress ids are resolved straight
-        // from the palette and need an explicit rebuild when it changes.
+        // border, keybinding, scrollbar and progress colors need an explicit
+        // rebuild when the palette changes.
         self.dom_dirty = true;
     }
 
-    fn resolveColors(self: *const QuickPickWidget) Colors {
-        const palette = self.theme orelse return .{};
-        return .{
-            .background = palette.colorOr("quickInput.background", base_background),
-            .foreground = palette.colorOr("quickInput.foreground", base_foreground),
-            .dim_foreground = palette.colorOr("descriptionForeground", base_dim_foreground),
-            .active_background = palette.colorOr("quickInputList.focusBackground", base_active_background),
-            .hover_background = palette.colorOr("list.hoverBackground", base_hover_background),
-        };
+    fn resolveColors(self: *const QuickPickWidget) Styles {
+        return self.styles;
     }
 
     pub fn deinit(self: *QuickPickWidget) void {
@@ -316,7 +328,7 @@ pub const QuickPickWidget = struct {
                 .height = .{ .cells = 1 },
                 .border = ui.EdgeDecl.all(2),
                 .border_style = .rounded,
-                .border_color = self.themeColor("focusBorder", .{ .r = 0, .g = 122, .b = 204 }),
+                .border_color = self.styles.focus_border,
             });
             _ = try root.appendChild(focus);
         }
@@ -328,7 +340,7 @@ pub const QuickPickWidget = struct {
 
     fn buildFrame(self: *QuickPickWidget, doc: *ui.Document, root: *ui.Node, layout: Layout) !void {
         if (layout.inset == 0) return;
-        const border = self.themeColor("widget.border", .{ .r = 69, .g = 69, .b = 69 });
+        const border = self.styles.widget_border;
         const frame = try doc.createElement(.div);
         var frame_style = ui.Style{
             .position = .absolute,
@@ -368,7 +380,7 @@ pub const QuickPickWidget = struct {
             .height = .{ .cells = 1 },
             .white_space = .pre,
             .overflow = .hidden,
-            .background = self.themeColor("input.background", self.colors.background),
+            .background = self.styles.input_background,
             .color = self.colors.foreground,
         });
         try row.setAttribute("data-part", "input");
@@ -484,7 +496,7 @@ pub const QuickPickWidget = struct {
                 .width = .{ .cells = @floatFromInt(row_width) },
                 .height = .{ .cells = 1 },
                 .border = .{ .top = 1 },
-                .border_color = self.themeColor("pickerGroup.border", self.colors.dim_foreground),
+                .border_color = self.styles.picker_group_border,
             });
             _ = try root.appendChild(line);
         }
@@ -526,12 +538,11 @@ pub const QuickPickWidget = struct {
         _ = try line.appendChild(icon_label);
 
         if (entry.file_icon) {
-            const icon = if (self.file_icon_theme) |theme|
-                theme.forFile(entry.label, null)
-            else
-                file_icons.file(entry.label);
-            if (try appendFlexGlyphWithGap(doc, icon_label, icon.glyph, .{ .fg = icon.color })) |node|
-                try node.setAttribute("data-part", "file-icon");
+            if (self.file_icon_provider) |provider| {
+                const icon = provider.resolve(provider.context, entry.label);
+                if (try appendFlexGlyphWithGap(doc, icon_label, icon.glyph, .{ .fg = icon.color })) |node|
+                    try node.setAttribute("data-part", "file-icon");
+            }
         }
 
         if (try appendFlexText(doc, icon_label, entry.label, .{ .fg = self.colors.foreground }, entry.highlights.label, css.Class.text)) |node|
@@ -546,8 +557,8 @@ pub const QuickPickWidget = struct {
         }
 
         if (entry.keycaps.len > 0) {
-            const key_bg = self.themeColor("keybindingLabel.background", .{ .r = 55, .g = 55, .b = 55 });
-            const key_fg = self.themeColor("keybindingLabel.foreground", self.colors.foreground);
+            const key_bg = self.styles.keybinding_background;
+            const key_fg = self.styles.keybinding_foreground;
             const keybinding = try doc.createElement(.div);
             try keybinding.addClass(css.Class.keybinding);
             _ = try rows.appendChild(keybinding);
@@ -666,7 +677,7 @@ pub const QuickPickWidget = struct {
 
     /// The `progressBar.background` theme color.
     fn progressColor(self: *QuickPickWidget) ui.Color {
-        return self.themeColor("progressBar.background", .{ .r = 14, .g = 112, .b = 192 });
+        return self.styles.progress_background;
     }
 
     fn paintProgressFallback(self: *QuickPickWidget, grid: *ui.CellGrid, layout: Layout) void {
@@ -684,9 +695,9 @@ pub const QuickPickWidget = struct {
     }
 
     fn scrollbarColor(self: *QuickPickWidget) ui.Color {
-        if (self.drag != null) return self.themeColor("scrollbarSlider.activeBackground", .{ .r = 165, .g = 165, .b = 165 });
-        if (self.over_thumb) return self.themeColor("scrollbarSlider.hoverBackground", .{ .r = 130, .g = 130, .b = 130 });
-        return self.themeColor("scrollbarSlider.background", .{ .r = 90, .g = 90, .b = 90 });
+        if (self.drag != null) return self.styles.scrollbar_active_background;
+        if (self.over_thumb) return self.styles.scrollbar_hover_background;
+        return self.styles.scrollbar_background;
     }
 
     /// Cheap state hash of everything the built subtree reads. A change of any
@@ -929,10 +940,6 @@ pub const QuickPickWidget = struct {
 
     fn actionCount(entry: model.Item, show: bool, width: usize) usize {
         return if (show) @min(entry.actions.len, (width -| 3) / 3) else 0;
-    }
-
-    fn themeColor(self: *QuickPickWidget, id: []const u8, fallback: ui.Color) ui.Color {
-        return if (self.theme) |palette| palette.colorOr(id, fallback) else fallback;
     }
 
     /// Handles one key. Returns true when the picker consumed it.
@@ -1584,6 +1591,40 @@ test "QuickPickWidget: renders input, items, separators and active row" {
     try std.testing.expect(frame.next.borderSetAt(right, bottom).joints & joint.bottom_right != 0);
 }
 
+test "QuickPickWidget: supplied styles drive background, focus and highlight colors" {
+    const allocator = std.testing.allocator;
+    var picker = QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    try picker.setItems(&.{
+        .{ .item = .{ .id = "a", .label = "alpha.txt" } },
+        .{ .item = .{ .id = "b", .label = "beta.txt" } },
+    });
+
+    const widget = try QuickPickWidget.init(allocator);
+    defer widget.deinit();
+    widget.setStyles(.{
+        .background = .{ .r = 11, .g = 12, .b = 13 },
+        .foreground = .{ .r = 210, .g = 211, .b = 212 },
+        .active_background = .{ .r = 21, .g = 22, .b = 23 },
+        .hover_background = .{ .r = 31, .g = 32, .b = 33 },
+        .focus_border = .{ .r = 41, .g = 42, .b = 43 },
+    });
+    try std.testing.expect(widget.dom_dirty);
+
+    var frame = try ui.Frame.init(allocator, 40, 10);
+    defer frame.deinit();
+    frame.begin();
+    const layout = try widget.render(&picker, &frame.next);
+    const grid = frame.next;
+    try std.testing.expectEqual(widget.styles, widget.colors);
+    try std.testing.expectEqual(ui.cell.packColor(widget.styles.active_background), grid.bg[grid.index(layout.x + 1, layout.y + layout.inset + 1)]);
+    try std.testing.expectEqual(ui.cell.packColor(widget.styles.background), grid.bg[grid.index(layout.x + 1, layout.y + layout.inset + 2)]);
+    widget.hover_index = 1;
+    frame.begin();
+    _ = try widget.render(&picker, &frame.next);
+    try std.testing.expectEqual(ui.cell.packColor(widget.styles.hover_background), frame.next.bg[frame.next.index(layout.x + 1, layout.y + layout.inset + 2)]);
+}
+
 test "QuickPickWidget: progress starts at 800 ms, advances and clears on completion" {
     const allocator = std.testing.allocator;
     const widget = try QuickPickWidget.init(allocator);
@@ -1710,6 +1751,12 @@ test "QuickPickWidget: multi-select and extension buttons are reachable by keybo
     try picker.setItems(&.{.{ .item = .{ .id = "a", .label = "Alpha", .buttons = &.{.{ .handle = 2, .tooltip = "Configure" }} } }});
     const widget = try QuickPickWidget.init(a);
     defer widget.deinit();
+    const Icons = struct {
+        fn resolve(_: *anyopaque, _: []const u8) FileIcon {
+            return .{ .glyph = 'F', .color = .{ .r = 200, .g = 200, .b = 200 } };
+        }
+    };
+    widget.file_icon_provider = .{ .context = undefined, .resolve = Icons.resolve };
     var frame = try ui.Frame.init(a, 50, 10);
     defer frame.deinit();
     frame.begin();
@@ -1760,6 +1807,12 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
 
     const widget = try QuickPickWidget.init(allocator);
     defer widget.deinit();
+    const Icons = struct {
+        fn resolve(_: *anyopaque, _: []const u8) FileIcon {
+            return .{ .glyph = 'F', .color = .{ .r = 200, .g = 200, .b = 200 } };
+        }
+    };
+    widget.file_icon_provider = .{ .context = undefined, .resolve = Icons.resolve };
     widget.caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
 
     var frame = try ui.Frame.init(allocator, 50, 12);
@@ -1839,7 +1892,7 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     try std.testing.expectEqualStrings("[ ] ", unchecked);
 }
 
-test "QuickPickWidget: file rows use the workbench icon theme and full labels" {
+test "QuickPickWidget: file rows use the supplied icon presentation and full labels" {
     const allocator = std.testing.allocator;
     var picker = QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
@@ -1855,17 +1908,14 @@ test "QuickPickWidget: file rows use the workbench icon theme and full labels" {
     };
     try picker.setItems(&items);
 
-    var theme_json = try std.json.parseFromSlice(
-        std.json.Value,
-        allocator,
-        "{\"iconDefinitions\":{\"_c_sharp\":{\"fontColor\":\"#68217a\"}},\"fileExtensions\":{\"cs\":\"_c_sharp\"}}",
-        .{},
-    );
-    defer theme_json.deinit();
-
+    const Icons = struct {
+        fn resolve(_: *anyopaque, _: []const u8) FileIcon {
+            return .{ .glyph = 0xE648, .color = .{ .r = 0x68, .g = 0x21, .b = 0x7a } };
+        }
+    };
     const widget = try QuickPickWidget.init(allocator);
     defer widget.deinit();
-    widget.file_icon_theme = .{ .theme = theme_json.value, .foreground = .{ .r = 200, .g = 200, .b = 200 } };
+    widget.file_icon_provider = .{ .context = undefined, .resolve = Icons.resolve };
 
     var frame = try ui.Frame.init(allocator, 60, 8);
     defer frame.deinit();

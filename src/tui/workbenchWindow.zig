@@ -4591,6 +4591,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onFileIconThemeChanged(self: *TerminalWorkbench) !void {
+        self.quick_access.setFileIconTheme(self.getFileIconTheme());
         self.requestFrame();
     }
 

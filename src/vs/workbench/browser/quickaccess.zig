@@ -52,7 +52,77 @@ const quick_input = @import("../../platform/quickinput/common/quickInput.zig");
 const QuickPickItem = quick_input.QuickPickItem;
 const widget_mod = @import("../../platform/quickinput/browser/quickInputList.zig");
 const theme_colors_mod = @import("./themeColors.zig");
+const file_icon_mod = @import("../services/themes/browser/fileIconThemeData.zig");
 const QuickPickWidget = widget_mod.QuickPickWidget;
+
+fn resolveStyles(palette: ?*const theme_colors_mod.ThemeColors) widget_mod.Styles {
+    var styles = widget_mod.Styles{};
+    const colors = palette orelse return styles;
+    styles.background = colors.colorOr("quickInput.background", styles.background);
+    styles.foreground = colors.colorOr("quickInput.foreground", styles.foreground);
+    styles.dim_foreground = colors.colorOr("descriptionForeground", styles.dim_foreground);
+    styles.active_background = colors.colorOr("quickInputList.focusBackground", styles.active_background);
+    styles.hover_background = colors.colorOr("list.hoverBackground", styles.hover_background);
+    styles.focus_border = colors.colorOr("focusBorder", styles.focus_border);
+    styles.widget_border = colors.colorOr("widget.border", styles.widget_border);
+    styles.input_background = colors.colorOr("input.background", styles.background);
+    styles.picker_group_border = colors.colorOr("pickerGroup.border", styles.dim_foreground);
+    styles.keybinding_background = colors.colorOr("keybindingLabel.background", styles.keybinding_background);
+    styles.keybinding_foreground = colors.colorOr("keybindingLabel.foreground", styles.foreground);
+    styles.progress_background = colors.colorOr("progressBar.background", styles.progress_background);
+    styles.scrollbar_active_background = colors.colorOr("scrollbarSlider.activeBackground", styles.scrollbar_active_background);
+    styles.scrollbar_hover_background = colors.colorOr("scrollbarSlider.hoverBackground", styles.scrollbar_hover_background);
+    styles.scrollbar_background = colors.colorOr("scrollbarSlider.background", styles.scrollbar_background);
+    return styles;
+}
+
+fn fileIconFor(theme: ?file_icon_mod.FileIconThemeData, name: []const u8) widget_mod.FileIcon {
+    const icon = if (theme) |active| active.forFile(name, null) else file_icon_mod.file(name);
+    return .{ .glyph = icon.glyph, .color = icon.color };
+}
+
+fn resolveFileIcon(context: *anyopaque, name: []const u8) widget_mod.FileIcon {
+    const self: *QuickAccessService = @ptrCast(@alignCast(context));
+    return fileIconFor(self.file_icon_theme, name);
+}
+
+test "quick access: resolves picker styles and themed/fallback file icons" {
+    const allocator = std.testing.allocator;
+    const color_theme = @import("../services/themes/common/colorThemeData.zig");
+    const color_utils = @import("../../platform/theme/common/colorUtils.zig");
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "vs-dark", &.{
+        .{ "quickInput.background", "#101112" },
+        .{ "quickInput.foreground", "#d2d3d4" },
+        .{ "quickInputList.focusBackground", "#151617" },
+        .{ "list.hoverBackground", "#1f2021" },
+        .{ "focusBorder", "#292a2b" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors_mod.ThemeColors.init(theme);
+    const styles = resolveStyles(&palette);
+    try std.testing.expectEqual(ui.Color{ .r = 0x10, .g = 0x11, .b = 0x12 }, styles.background);
+    try std.testing.expectEqual(ui.Color{ .r = 0xd2, .g = 0xd3, .b = 0xd4 }, styles.foreground);
+    try std.testing.expectEqual(ui.Color{ .r = 0x15, .g = 0x16, .b = 0x17 }, styles.active_background);
+    try std.testing.expectEqual(ui.Color{ .r = 0x1f, .g = 0x20, .b = 0x21 }, styles.hover_background);
+    try std.testing.expectEqual(ui.Color{ .r = 0x29, .g = 0x2a, .b = 0x2b }, styles.focus_border);
+
+    var icon_json = try std.json.parseFromSlice(
+        std.json.Value,
+        allocator,
+        "{\"iconDefinitions\":{\"_c_sharp\":{\"fontColor\":\"#68217a\"}},\"fileExtensions\":{\"cs\":\"_c_sharp\"}}",
+        .{},
+    );
+    defer icon_json.deinit();
+    const themed = file_icon_mod.FileIconThemeData{ .theme = icon_json.value, .foreground = .{ .r = 200, .g = 200, .b = 200 } };
+    const themed_icon = fileIconFor(themed, "Program.cs");
+    try std.testing.expectEqual(@as(u21, 0xE648), themed_icon.glyph);
+    try std.testing.expectEqual(ui.Color{ .r = 0x68, .g = 0x21, .b = 0x7a }, themed_icon.color);
+    const fallback_icon = fileIconFor(null, "Program.cs");
+    try std.testing.expectEqual(file_icon_mod.file("Program.cs").glyph, fallback_icon.glyph);
+    try std.testing.expectEqual(ui.Color{ .r = 0xB0, .g = 0xB8, .b = 0xC4 }, fileIconFor(null, "notes.unknown").color);
+}
 
 pub fn keycaps(arena: Allocator, binding: @import("../../base/common/keybindings.zig").ResolvedKeybinding) ![]const []const u8 {
     const labels = @import("../../base/common/keybindingLabels.zig").UILabelProvider.labelsFor(@import("../services/keybinding/browser/keybindingService.zig").bindingOS());
@@ -86,7 +156,7 @@ pub const Host = struct {
     get_file_search_settings: ?*const fn (context: *anyopaque) search_common.FileSearchSettings = null,
     /// The workbench file-icon theme for file rows (labels, associations and
     /// colors), matching editor tabs and the Explorer.
-    file_icon_theme: ?*const fn (context: *anyopaque) @import("../services/themes/browser/fileIconThemeData.zig").FileIconThemeData = null,
+    file_icon_theme: ?*const fn (context: *anyopaque) file_icon_mod.FileIconThemeData = null,
 };
 
 pub const Options = struct {
@@ -112,6 +182,7 @@ pub const QuickAccessService = struct {
     commands_provider: *CommandsQuickAccessProvider,
     workspace_symbols: *@import("../contrib/search/browser/symbolsQuickAccess.zig").SymbolsQuickAccessProvider,
     input: *QuickInputService,
+    file_icon_theme: ?file_icon_mod.FileIconThemeData = null,
     on_show: @import("../../base/common/event.zig").Emitter(void),
     on_hide: @import("../../base/common/event.zig").Emitter(void),
 
@@ -159,6 +230,8 @@ pub const QuickAccessService = struct {
         errdefer self.widget.deinit();
         self.widget.on_action = triggerAction;
         self.widget.action_context = self;
+        self.widget.file_icon_provider = .{ .context = self, .resolve = resolveFileIcon };
+        if (host.file_icon_theme) |get| self.file_icon_theme = get(host.context);
 
         self.registry = Registry.init(allocator);
         errdefer self.registry.deinit();
@@ -238,7 +311,13 @@ pub const QuickAccessService = struct {
     }
 
     pub fn setThemeColors(self: *QuickAccessService, palette: ?*const theme_colors_mod.ThemeColors) void {
-        self.widget.setThemeColors(palette);
+        self.widget.setStyles(resolveStyles(palette));
+    }
+
+    /// Refresh the file-icon presentation used by the open picker.
+    pub fn setFileIconTheme(self: *QuickAccessService, theme: file_icon_mod.FileIconThemeData) void {
+        self.file_icon_theme = theme;
+        self.widget.dom_dirty = true;
     }
 
     pub fn setWorkspace(self: *QuickAccessService, workspace: *WorkspaceContextService) !void {
@@ -430,7 +509,6 @@ pub const QuickAccessService = struct {
             self.animation.schedule(null);
             return;
         };
-        if (self.host.file_icon_theme) |get| self.widget.file_icon_theme = get(self.host.context);
         const now = time_compat.milliTimestamp(if (self.animation.queue) |queue| queue.io else self.io);
         // The quick pick owns a retained `ui.Surface` sized to its overlay
         // rect and composites only the painted rect into the frame. The TUI
