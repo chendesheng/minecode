@@ -364,7 +364,7 @@ pub const TextModelResolverService = struct {
     fn configureDocumentSave(self: *TextModelResolverService, document: *EditorDocument, readonly: bool) void {
         if (readonly or !std.mem.eql(u8, document.model.uri().scheme, "file")) return;
         const service = self.text_files orelse return;
-        _ = text_file_model.TextFileEditorModel.attach(self.allocator, service, document, self.window, true) catch {};
+        _ = text_file_model.TextFileEditorModel.attach(self.allocator, service, document, self.window) catch {};
     }
 
     pub fn registerDocument(self: *TextModelResolverService, document: *EditorDocument, readonly: bool) !void {

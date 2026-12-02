@@ -22,7 +22,7 @@ test "MultiDiffEditorInput: aggregate dirty events and save/revert retain both r
     defer disk.deinit();
     var text_files = TextFileService.init(testing.allocator, &disk);
     defer text_files.deinit();
-    _ = try TextFileEditorModel.attach(testing.allocator, &text_files, working.document, null, false);
+    _ = try TextFileEditorModel.attach(testing.allocator, &text_files, working.document, null);
     var file = try FileEditorInput.init(testing.allocator, working);
     defer file.deinit();
     const original = try TextResourceEditorInput.init(testing.allocator, testing.io, path, "Original", "base", .{ .scheme = "git", .path = .{ .raw = path }, .query = .{ .raw = "HEAD" } });

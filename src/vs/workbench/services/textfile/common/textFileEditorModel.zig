@@ -32,8 +32,6 @@ pub const TextFileEditorModel = struct {
     /// Window scheduler used for asynchronous saves. Null keeps saves
     /// synchronous (tests, headless callers).
     window: ?*window_dispatch.Queue,
-    /// Resolver-owned models keep an explicit save alive across tab closure.
-    save_managed: bool,
     pending_save: ?*SaveRequest = null,
     queued_save: ?QueuedSave = null,
     saving: bool = false,
@@ -49,7 +47,6 @@ pub const TextFileEditorModel = struct {
         text_files: *TextFileService,
         document: *EditorDocument,
         window: ?*window_dispatch.Queue,
-        managed: bool,
     ) !*TextFileEditorModel {
         if (document.file_lifecycle) |lifecycle| return @ptrCast(@alignCast(lifecycle.context));
         const self = try allocator.create(TextFileEditorModel);
@@ -59,7 +56,6 @@ pub const TextFileEditorModel = struct {
             .text_files = text_files,
             .document = document,
             .window = window,
-            .save_managed = managed,
         };
         self.lifecycle = .{
             .context = self,

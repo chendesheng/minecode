@@ -47,7 +47,7 @@ test "TextFileEditorModel tracks loaded content, dirty state and saves" {
         editor.deinit();
         allocator.destroy(editor);
     }
-    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null);
     try testing.expect(!model.isDirty());
     {
         const line = try editor.model.getLineContent(1);
@@ -111,7 +111,7 @@ test "TextFileEditorModel preserves CRLF and BOM encodings across save" {
         editor.deinit();
         allocator.destroy(editor);
     }
-    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null);
     try testing.expectEqualStrings("utf8_with_bom", editor.getEncoding());
     try testing.expectEqualStrings("a\r\nb\r\n", resolved.text);
 
@@ -140,7 +140,7 @@ test "TextFileEditorModel changing the encoding controls the next save" {
         editor.deinit();
         allocator.destroy(editor);
     }
-    _ = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    _ = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null);
     try testing.expectEqualStrings("utf8", editor.getEncoding());
     editor.setEncoding("utf8_with_bom");
     try editor.save();
@@ -180,7 +180,7 @@ test "TextFileEditorModel reopening a missing file loads empty and creates it on
         editor.deinit();
         allocator.destroy(editor);
     }
-    _ = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    _ = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null);
     try testing.expectEqual(@as(usize, 1), editor.model.getLineCount());
     try testing.expect(!editor.isDirty());
     try editor.insertText("hi");
@@ -233,7 +233,7 @@ test "TextFileEditorModel runs save participants before the snapshot" {
         editor.deinit();
         allocator.destroy(editor);
     }
-    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null);
     try editor.insertText("!");
 
     try model.save();
@@ -299,7 +299,7 @@ test "TextFileEditorModel cancellation of a suspended save does not write the sn
         editor.deinit();
         allocator.destroy(editor);
     }
-    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, &queue, true);
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, &queue);
     try editor.insertText("X");
     try model.requestSave(.{ .context = &probe, .complete = Probe.saved });
     try model.requestSave(.{ .context = &probe, .complete = Probe.saved });
@@ -354,7 +354,7 @@ test "TextFileEditorModel supports soft and hard revert" {
         editor.deinit();
         allocator.destroy(editor);
     }
-    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null, true);
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, null);
 
     try editor.insertText("dirty");
     try model.revert(true);
@@ -381,7 +381,7 @@ test "TextFileEditorModel detaches and frees itself when its document is dispose
     defer text_files.deinit();
 
     const document = try editor_mod.EditorDocument.createFromText(allocator, testing.io, "gone", "/dispose.txt", null);
-    const model = try TextFileEditorModel.attach(allocator, &text_files, document, null, true);
+    const model = try TextFileEditorModel.attach(allocator, &text_files, document, null);
     try testing.expect(document.file_lifecycle != null);
     try testing.expectEqualStrings("workbench.editors.files.textFileEditor", model.interface().getTypeId());
     document.release();
