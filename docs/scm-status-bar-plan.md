@@ -1,8 +1,7 @@
 # SCM status bar: branch checkout, sync and publish
 
-**Status:** implemented on branch `scm-status-bar-checkout-sync`. This snapshot
-was committed and pushed from a constrained VPS without running a build or
-`zig fmt`; run the checks in [Validation](#validation) on the next machine.
+**Status:** implemented on branch `scm-status-bar-checkout-sync`, rebased onto
+`main` and validated locally. See [Validation](#validation).
 
 ## Goal
 
@@ -167,8 +166,7 @@ the provider metadata event.
 
 ## Validation
 
-Not run for this snapshot (the branch was saved without a build or formatter at
-the requester's instruction). On the next machine run:
+Validated on macOS after rebasing the branch onto `main`:
 
 ```sh
 zig build
@@ -181,5 +179,8 @@ zig fmt --check src/extensions/git/src/statusbar.zig \
 git diff --check
 ```
 
-Resolve any failure before treating the port as complete; CI must pass on
-Linux, macOS and Windows.
+`zig build test --summary all` passes 94/94 build steps with 4421 tests
+(4313 passed, 108 skipped). The palette snapshot test
+(`src/tui/fixtures/workbench-palette.jsonl`) must list the new `git.checkout`
+and `git.sync` entries in registration order. CI must still pass on Linux,
+macOS and Windows.
