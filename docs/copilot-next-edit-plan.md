@@ -76,7 +76,8 @@ Implemented in the terminal tree:
   normalization, augment detection) and
   `browser/model/inlineCompletionIsVisible.zig` (cursor/prefix/subsequence
   visibility), `textModelValueReference.zig` (version snapshots, targets and
-  length) and `computeGhostText.zig` are ported with tests; the latter covers prefix,
+  length), `typingSpeed.zig` (session thresholds and average interval) and
+  `computeGhostText.zig` are ported with tests; the latter covers prefix,
   subword and smart-mode bracket-aware diffing, including preview-suffix
   parts (the upstream diff cache is deferred). The session applies the
   visibility rule before showing a completion. The inline-edit view kinds and the
