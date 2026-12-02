@@ -38,6 +38,8 @@
 //! boxes painted by `editorDropTarget`.
 
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const theme_colors_mod = @import("../../themeColors.zig");
 const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
@@ -53,6 +55,10 @@ pub const TabInfo = struct {
     /// Base file name used for the Explorer file icon; empty shows no icon.
     file_name: []const u8 = "",
     icon: ?file_icon.Icon = null,
+    /// Resolved terminal-icon text for non-file tabs (search editor,
+    /// extension, terminal). Takes precedence over the file icon.
+    icon_text: ?[]const u8 = null,
+    icon_fg: ?ui.Color = null,
     dirty: bool = false,
     /// Upstream `!isPinned`: preview tabs are italic.
     pinned: bool = true,
@@ -163,6 +169,7 @@ fn textWidth(text: []const u8) usize {
 }
 
 fn iconFor(tab: TabInfo) ?file_icon.Icon {
+    if (tab.icon_text != null) return null;
     if (tab.icon) |icon| return icon;
     if (tab.file_name.len == 0) return null;
     return file_icon.file(tab.file_name);
@@ -170,7 +177,12 @@ fn iconFor(tab: TabInfo) ?file_icon.Icon {
 
 /// One glyph cell plus the gap after it.
 fn iconSpace(tab: TabInfo) usize {
+    if (tab.icon_text != null) return 2;
     return if (iconFor(tab) != null) 2 else 0;
+}
+
+fn resolvedIconText(palette: ?*const theme_colors_mod.ThemeColors, icon: icon_presentation.Icon) []const u8 {
+    return if (palette) |colors| colors.icon(icon) else icon.fallback;
 }
 
 fn closeWidth(tab: TabInfo) usize {
@@ -256,15 +268,18 @@ pub fn baseTabInfo(tab: *const Tab, palette: ?*const theme_colors_mod.ThemeColor
     };
     if (tab.search_editor_input != null) {
         info.file_name = "";
-        info.icon = .{ .glyph = 0xf002, .color = if (palette) |colors| colors.color("tab.activeForeground", .{ 110, 164, 118 }) else .{ .r = 110, .g = 164, .b = 118 } };
+        info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.search, "F"));
+        info.icon_fg = if (palette) |colors| colors.color("tab.activeForeground", .{ 110, 164, 118 }) else .{ .r = 110, .g = 164, .b = 118 };
     } else if (tab.extension_input != null) {
         info.file_name = "";
-        info.icon = .{ .glyph = 0xEAE6, .color = if (palette) |colors| colors.color("icon.foreground", .{ 197, 197, 197 }) else .{ .r = 197, .g = 197, .b = 197 } };
+        info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.extensions, "X"));
+        info.icon_fg = if (palette) |colors| colors.color("icon.foreground", .{ 197, 197, 197 }) else .{ .r = 197, .g = 197, .b = 197 };
     } else if (tab.markdown_panel != null) {
         info.file_name = "";
     } else if (tab.terminal_input != null) {
         info.file_name = "";
-        info.icon = .{ .glyph = '❯', .color = .{ .r = 204, .g = 204, .b = 204 } };
+        info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.terminal, "❯"));
+        info.icon_fg = .{ .r = 204, .g = 204, .b = 204 };
     } else if (icons.disabled) {
         info.file_name = "";
     } else if (info.file_name.len > 0) {
@@ -604,9 +619,18 @@ pub const TabDom = struct {
 
             var cursor = col + 1 + (if (options.close_button_left) closeWidth(tab) else 0);
 
-            // Explorer file icon, then a gap.
-            if (iconFor(tab)) |icon| {
-                if (cursor + 2 <= col + tab_width -| (if (options.close_button_left) 0 else closeWidth(tab))) {
+            // Explorer file icon or resolved theme icon, then a gap.
+            if (cursor + 2 <= col + tab_width -| (if (options.close_button_left) 0 else closeWidth(tab))) {
+                if (tab.icon_text) |text| {
+                    const cells = textWidth(text);
+                    _ = try self.label(cursor, text, cells, .{
+                        .fg = ui.cell.packColor(tab.icon_fg orelse .{ .r = 204, .g = 204, .b = 204 }),
+                        .bg = paint.bg,
+                    });
+                    cursor += cells;
+                    try self.glyph(cursor, ' ', paint);
+                    cursor += 1;
+                } else if (iconFor(tab)) |icon| {
                     try self.glyph(cursor, icon.glyph, .{
                         .fg = ui.cell.packColor(icon.color),
                         .bg = paint.bg,
@@ -642,12 +666,16 @@ pub const TabDom = struct {
                 const close_col = if (options.close_button_left) col else col + tab_width - 2;
                 const show_close = tab.closeable and (is_active or hovered or tab.dirty);
                 if (show_close) {
-                    const close_glyph: u21 = if (tab.dirty and !hovered) 0x25CF else 0x00D7;
+                    const close_icon = if (tab.dirty and !hovered)
+                        icon_presentation.codicon(codicons.Codicon.circleFilled, "●")
+                    else
+                        icon_presentation.codicon(codicons.Codicon.close, "×");
+                    const close_text = resolvedIconText(palette, close_icon);
                     const close_paint = if (tab.dirty and !hovered)
                         PaintStyle{ .fg = dirty_style.fg, .bg = paint.bg, .attrs = dirty_style.attrs }
                     else
                         PaintStyle{ .fg = paint.fg, .bg = paint.bg };
-                    try self.glyph(close_col, close_glyph, close_paint);
+                    _ = try self.label(close_col, close_text, 1, close_paint);
                     try hits.append(.{
                         .start = self.x + col,
                         .end = self.x + col + tab_width,
@@ -769,8 +797,17 @@ pub fn drawDragImage(
         const paint = dragTabPaint(tab, image.active, palette);
         try dom.fill(0, width, paint);
         var cursor: usize = 1 + if (image.close_button_left) closeWidth(tab) else 0;
-        if (iconFor(tab)) |icon| {
-            if (cursor + 2 <= width -| (if (image.close_button_left) 0 else closeWidth(tab))) {
+        if (cursor + 2 <= width -| (if (image.close_button_left) 0 else closeWidth(tab))) {
+            if (tab.icon_text) |text| {
+                const cells = textWidth(text);
+                _ = try dom.label(cursor, text, cells, .{
+                    .fg = ui.cell.packColor(tab.icon_fg orelse .{ .r = 204, .g = 204, .b = 204 }),
+                    .bg = paint.bg,
+                });
+                cursor += cells;
+                try dom.glyph(cursor, ' ', paint);
+                cursor += 1;
+            } else if (iconFor(tab)) |icon| {
                 try dom.glyph(cursor, icon.glyph, .{
                     .fg = ui.cell.packColor(icon.color),
                     .bg = paint.bg,
@@ -793,7 +830,11 @@ pub fn drawDragImage(
         // the drag image has no hover, so it mirrors the active/dirty states.
         if (reserved_close == 2 and width >= 4 and (image.active or tab.dirty)) {
             const close_col = if (image.close_button_left) 0 else width - 2;
-            const glyph: u21 = if (tab.dirty) 0x25CF else 0x00D7;
+            const close_icon = if (tab.dirty)
+                icon_presentation.codicon(codicons.Codicon.circleFilled, "●")
+            else
+                icon_presentation.codicon(codicons.Codicon.close, "×");
+            const close_text = resolvedIconText(palette, close_icon);
             const close_paint = if (tab.dirty)
                 PaintStyle{
                     .fg = ui.cell.packColor(if (palette) |colors| colors.color("gitDecoration.modifiedResourceForeground", .{ 230, 170, 70 }) else .{ .r = 230, .g = 170, .b = 70 }),
@@ -802,7 +843,7 @@ pub fn drawDragImage(
                 }
             else
                 PaintStyle{ .fg = paint.fg, .bg = paint.bg };
-            try dom.glyph(close_col, glyph, close_paint);
+            _ = try dom.label(close_col, close_text, 1, close_paint);
         }
         return;
     }
@@ -908,17 +949,25 @@ pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void
     }
     const active_tab = pane.activeTab();
     const title_action: ?TitleAction = if (active_tab) |tab| blk: {
-        if (tab.terminal_input != null) break :blk .{
-            .glyphs = "+⌄",
-            .hovered = options.title_hovered,
-        };
+        if (tab.terminal_input != null) {
+            const add = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.add, "+"));
+            const chevron = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄"));
+            break :blk .{
+                .glyphs = try std.fmt.allocPrint(scratch, "{s}{s}", .{ add, chevron }),
+                .hovered = options.title_hovered,
+            };
+        }
         if (tab.search_editor_input != null) break :blk .{
-            .glyphs = "↻",
+            .glyphs = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.refresh, "↻")),
             .hovered = options.title_hovered,
         };
-        if (tab.markdown_preview != null) break :blk .{ .glyphs = "<>", .hovered = options.title_hovered };
+        if (tab.markdown_preview != null) break :blk .{
+            .glyphs = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.code, "<>")),
+            .hovered = options.title_hovered,
+        };
         if (!tab.isMarkdown()) break :blk null;
         break :blk .{
+            .glyphs = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.openPreview, "◫⌕")),
             .hovered = options.title_hovered,
         };
     } else null;
