@@ -22,11 +22,11 @@ pub fn computeLightBulbInfo(actions: *const codeAction.ManagedCodeActionSet) ?Li
     const ai = actions.hasAIFix();
     const all_ai = actions.allAIFixes();
     const icon = if (all_ai)
-        icon_presentation.codicon(codicons.Codicon.sparkleFilled, "✦")
+        icon_presentation.codicon(codicons.Codicon.sparkle, "✦")
     else if (actions.hasAutoFix())
-        (if (ai) icon_presentation.codicon(codicons.Codicon.lightbulbSparkle, "✧") else icon_presentation.codicon(codicons.Codicon.lightbulbAutofix, "◆"))
+        (if (ai) icon_presentation.codicon(codicons.Codicon.sparkle, "✧") else icon_presentation.codicon(codicons.Codicon.lightbulbAutofix, "◆"))
     else if (ai)
-        icon_presentation.codicon(codicons.Codicon.lightbulbSparkle, "✧")
+        icon_presentation.codicon(codicons.Codicon.sparkle, "✧")
     else
         icon_presentation.codicon(codicons.Codicon.lightbulb, "◉");
     return .{ .icon = icon, .auto_run = all_ai and actions.valid_actions.len == 1, .preferred = actions.hasAutoFix(), .ai = ai, .all_ai = all_ai };

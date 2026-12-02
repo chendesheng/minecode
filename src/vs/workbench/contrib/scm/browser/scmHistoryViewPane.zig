@@ -927,7 +927,7 @@ pub const SCMHistoryViewPane = struct {
         const provider = self.provider orelse return &.{};
         const has_remote = provider.history_item_remote_ref != null;
         self.actions = .{
-            .{ .id = PICK_HISTORY_ITEM_REFS_ACTION_ID, .label = self.filterLabel(), .icon = icon_presentation.codicon(codicons.Codicon.gitBranch, "B"), .show_label = true },
+            .{ .id = PICK_HISTORY_ITEM_REFS_ACTION_ID, .label = self.filterLabel(), .icon = icon_presentation.codicon(codicons.Codicon.sourceControl, "B"), .show_label = true },
             .{ .id = REVEAL_CURRENT_HISTORY_ITEM_ACTION_ID, .label = "Go to Current History Item", .icon = icon_presentation.codicon(codicons.Codicon.target, "H"), .enabled = self.hasCurrentHistoryItem() },
             .{ .id = "git.fetchAll", .label = "Fetch From All Remotes", .icon = icon_presentation.codicon(codicons.Codicon.gitFetch, "⇣") },
             .{ .id = "git.pullRef", .label = "Pull", .icon = icon_presentation.codicon(codicons.Codicon.repoPull, "↓"), .enabled = has_remote },
@@ -1668,7 +1668,7 @@ pub const SCMHistoryViewPane = struct {
 
             const badge_icon: icon_presentation.Icon = switch (icon) {
                 .head => icon_presentation.codicon(codicons.Codicon.target, "H"),
-                .branch => icon_presentation.codicon(codicons.Codicon.gitBranch, "B"),
+                .branch => icon_presentation.codicon(codicons.Codicon.sourceControl, "B"),
                 .remote => icon_presentation.codicon(codicons.Codicon.cloud, "R"),
                 .tag => icon_presentation.codicon(codicons.Codicon.tag, "T"),
             };

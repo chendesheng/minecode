@@ -1353,7 +1353,7 @@ pub const ExtensionsListView = struct {
         const rating = if (show_metrics) widgets.RatingsWidget.getRatingLabelWith(display, true, &rating_buffer, self.iconPresenter()) else null;
         const metrics = std.fmt.bufPrint(&metrics_buffer, "{s}{s}{s}{s}{s}", .{
             if (actions.restart_required) self.iconText(icon_presentation.codicon(codicons.Codicon.refresh, "↻")) else "",
-            if (count != null) self.iconText(icon_presentation.codicon(codicons.Codicon.download, "↓")) else "",
+            if (count != null) self.iconText(icon_presentation.codicon(codicons.Codicon.cloudDownload, "↓")) else "",
             count orelse "",
             if (count != null and rating != null) " " else "",
             rating orelse "",

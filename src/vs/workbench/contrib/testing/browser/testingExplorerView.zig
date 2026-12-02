@@ -556,8 +556,8 @@ pub const TestingExplorerView = struct {
             .failed => self.iconText(icon_presentation.codicon(codicons.Codicon.@"error", "×")),
             .errored => self.iconText(icon_presentation.codicon(codicons.Codicon.warning, "×")),
             .running => self.iconText(icon_presentation.codicon(codicons.Codicon.play, "▶")),
-            .queued => self.iconText(icon_presentation.codicon(codicons.Codicon.clockface, "◷")),
-            .skipped => self.iconText(icon_presentation.codicon(codicons.Codicon.skip, "−")),
+            .queued => self.iconText(icon_presentation.codicon(codicons.Codicon.clock, "◷")),
+            .skipped => self.iconText(icon_presentation.codicon(codicons.Codicon.debugStepOver, "−")),
             .unset => self.iconText(icon_presentation.codicon(codicons.Codicon.circle, "○")),
         };
         const glyph_color: ui.Color = switch (state) {

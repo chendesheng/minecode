@@ -667,7 +667,7 @@ pub const ExtensionEditor = struct {
             const installs = widgets.InstallCountWidget.getInstallLabel(extension, false, &count_buffer);
             const rating = widgets.RatingsWidget.getRatingLabelWith(extension, false, &rating_buffer, if (self.palette) |palette| palette.icons else null);
             const verified = if (extension.publisher_verified) self.iconText(icon_presentation.codicon(codicons.Codicon.verifiedFilled, "✓")) else "";
-            const download = if (installs != null) self.iconText(icon_presentation.codicon(codicons.Codicon.download, "↓")) else "";
+            const download = if (installs != null) self.iconText(icon_presentation.codicon(codicons.Codicon.cloudDownload, "↓")) else "";
             const info = std.fmt.bufPrint(&info_buffer, "{s}{s}  v{s}  {s}{s}{s}{s}{s}", .{ verified, extension.publisher, extension.version, if (extension.is_pre_release) "Pre-Release" else if (extension.state == .Uninstalled) "Marketplace" else if (extension.is_builtin) "Built-in" else "Installed", download, installs orelse "", if (rating != null) "  " else "", rating orelse "" }) catch extension.publisher;
             if (height > 1) _ = try appendEllipsizedText(doc, header, 1, 1, width -| 1, info, dim);
             if (height > 2) _ = try appendEllipsizedText(doc, header, 1, 2, width -| 1, extension.description, normal);

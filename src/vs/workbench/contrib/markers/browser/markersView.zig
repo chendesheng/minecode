@@ -626,7 +626,7 @@ fn severityGlyph(severity: u32, icons: ?icon_presentation.IIconPresenter) []cons
         markers.MarkerSeverity.Error => icon_presentation.codicon(codicons.Codicon.@"error", "✖"),
         markers.MarkerSeverity.Warning => icon_presentation.codicon(codicons.Codicon.warning, "⚠"),
         markers.MarkerSeverity.Info => icon_presentation.codicon(codicons.Codicon.info, "ℹ"),
-        else => icon_presentation.codicon(codicons.Codicon.lightbulbEmpty, "·"),
+        else => icon_presentation.codicon(codicons.Codicon.lightbulb, "·"),
     };
     return if (icons) |presenter| presenter.resolveIcon(value) else value.fallback;
 }
