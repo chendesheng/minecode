@@ -3,18 +3,26 @@
 // `quickInputList.ts`.
 //
 // The picker is a DOM subtree on a retained `ui.Surface` sized to its overlay
-// rect: the rounded frame, input row (a real `ui.InputBox` node), header and
-// footer rows, visible list rows, inline separators, action buttons, keybinding
-// hints, checkboxes, scrollbar and progress bar are absolutely positioned
-// `ui.Node`s. `renderDom` rebuilds that subtree only when a state/theme/size
-// fingerprint changes; the retained surface is then painted and only the
-// painted rect is blitted into the workbench frame. The picker is an overlay of
-// the workbench, not an editor overlay: it is blitted after every pane and the
-// tab strip.
+// rect. Its chrome (rounded frame, input row — a real `ui.InputBox` node —
+// header/footer, scrollbar and progress) is absolutely positioned in the
+// overlay, as is each virtualized Monaco-list row. Inside a row the structure
+// follows upstream `quickInputList.ts` and `quickInput.css` through the ported
+// `media/quickInput_css.zig` sheet:
 //
-// Terminal adaptations: the narrow progress underline fallback (terminals
-// without the cell-border pen) is applied to the painted surface grid after the
-// DOM paint, because an SGR underline over the existing input glyphs cannot be
+//   row > entry > label > rows > row > icon + label/description/detail
+//         entry > separator, entry > action bar
+//
+// `renderDom` rebuilds that subtree only when a state/theme/size fingerprint
+// changes; the retained surface is then painted and only the painted rect is
+// blitted into the workbench frame. The picker is an overlay of the workbench,
+// not an editor overlay: it is blitted after every pane and the tab strip.
+//
+// Terminal adaptations: a terminal row is one cell high, so upstream's second
+// text row (detail) follows the description on the same row. `text-overflow:
+// ellipsis`, opacity, pixel padding and borders are replaced by flex clipping
+// and cell metrics. The narrow progress underline fallback (terminals without
+// the cell-border pen) is applied to the painted surface grid after the DOM
+// paint, because an SGR underline over the existing input glyphs cannot be
 // expressed without overwriting them. The rounded frame still uses the native
 // cell-border protocol when available and box-drawing glyphs otherwise.
 
@@ -33,6 +41,7 @@ const busy_delay_ms = 800;
 const progress_frame_ms = 50;
 const scrollbar_hide_ms = 500;
 const file_icons = @import("../../../workbench/services/themes/browser/fileIconThemeData.zig");
+const css = @import("./media/quickInput_css.zig");
 
 const base_background = ui.Color{ .r = 31, .g = 31, .b = 31 };
 const base_foreground = ui.Color{ .r = 230, .g = 230, .b = 230 };
@@ -204,6 +213,7 @@ pub const QuickPickWidget = struct {
                 .cols = layout.width,
                 .rows = layout.height,
             });
+            _ = try self.dom_surface.?.document().registerSheet(css.sheet);
         }
         const surface = &self.dom_surface.?;
         try surface.resize(layout.width, layout.height);
@@ -388,6 +398,25 @@ pub const QuickPickWidget = struct {
         }
     }
 
+    fn buildFlexButtons(
+        self: *QuickPickWidget,
+        doc: *ui.Document,
+        parent: *ui.Node,
+        buttons: []const model.Button,
+        item: ?usize,
+    ) !void {
+        for (buttons, 0..) |button, index| {
+            var button_paint = SpanPaint{ .fg = if (item != null) self.colors.foreground else self.colors.dim_foreground };
+            if (self.focused_button) |focus| {
+                if (focus.item == item and focus.index == index) button_paint.reverse = true;
+            }
+            if (try appendFlexGlyph(doc, parent, buttonGlyph(button), button_paint, css.Class.action)) |node| {
+                try node.setAttribute("data-part", "button");
+                try node.setAttribute("data-button-index", try std.fmt.allocPrint(doc.arena.allocator(), "{d}", .{index}));
+            }
+        }
+    }
+
     fn buildList(
         self: *QuickPickWidget,
         doc: *ui.Document,
@@ -426,6 +455,8 @@ pub const QuickPickWidget = struct {
         const row_fg = if (is_active) self.colors.foreground else self.colors.dim_foreground;
         const detail_fg = if (is_active) self.colors.foreground else self.colors.dim_foreground;
 
+        // The list row itself is absolutely positioned (virtualization); its
+        // content follows the upstream quick-input flex tree.
         const row = try doc.createElement(.div);
         row.setStyle(.{
             .position = .absolute,
@@ -436,109 +467,149 @@ pub const QuickPickWidget = struct {
             .background = row_bg,
             .color = row_fg,
             .overflow = .hidden,
+            .display = .flex,
+            .align_items = .center,
         });
         try row.setAttribute("role", "option");
         try row.setAttribute("data-part", "row");
         if (is_active) try row.setAttribute("aria-selected", "true");
         _ = try root.appendChild(row);
 
-        var right: usize = row_width - 1;
-        var left: usize = @min(1, right);
-        const buttons = actionCount(entry, is_active or is_hover, row_width);
-        right -= buttons * 3;
-        for (entry.actions[0..buttons], 0..) |action, action_index| {
-            const glyph: u21 = switch (action) {
-                .open_side => if (self.open_to_bottom) '⊟' else '◫',
-                .configure_keybinding => '⚙',
-                .remove_history => '×',
-            };
-            if (try appendGlyph(doc, row, right + action_index * 3 + 1, 0, glyph, .{
-                .fg = row_fg,
-                .reverse = is_active and self.focused_action == action_index,
-            })) |node| try node.setAttribute("data-part", "action");
+        if (index > 0 and picker.items.items[index - 1] == .separator and index != picker.rows.items[0] and self.caps.has(.pen)) {
+            const line = try doc.createElement(.div);
+            line.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(row_top) },
+                .width = .{ .cells = @floatFromInt(row_width) },
+                .height = .{ .cells = 1 },
+                .border = .{ .top = 1 },
+                .border_color = self.themeColor("pickerGroup.border", self.colors.dim_foreground),
+            });
+            _ = try root.appendChild(line);
         }
 
-        if (picker.can_select_many and right - left >= 4) {
+        // .quick-input-list-entry: the label/checkbox group, separator and
+        // action bar share one flex row.
+        const entry_node = try doc.createElement(.div);
+        try entry_node.addClass(css.Class.entry);
+        _ = try row.appendChild(entry_node);
+
+        const label_node = try doc.createElement(.div);
+        try label_node.addClass(css.Class.label);
+        _ = try entry_node.appendChild(label_node);
+
+        if (picker.can_select_many) {
             const checked = picker.isChecked(entry.id);
-            if (try addTextSpan(doc, row, left, 0, 4, if (checked) "[x] " else "[ ] ", .{ .fg = row_fg }, &.{})) |node|
-                try node.setAttribute("data-part", "checkbox");
-            left += 4;
-        }
-        const extension_buttons = buttonCount(entry.buttons, right - left);
-        right -= extension_buttons * 3;
-        try self.buildButtons(doc, row, entry.buttons[0..extension_buttons], right, 0, index, .{ .fg = row_fg });
-
-        if (index > 0 and picker.items.items[index - 1] == .separator) {
-            if (index != picker.rows.items[0] and self.caps.has(.pen)) {
-                const line = try doc.createElement(.div);
-                line.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = @floatFromInt(row_top) },
-                    .width = .{ .cells = @floatFromInt(row_width) },
-                    .height = .{ .cells = 1 },
-                    .border = .{ .top = 1 },
-                    .border_color = self.themeColor("pickerGroup.border", self.colors.dim_foreground),
-                });
-                _ = try root.appendChild(line);
-            }
-            const group = picker.items.items[index - 1].separator.label;
-            const group_width = textWidth(group);
-            if (group_width + 2 < right - left) {
-                right -= group_width;
-                if (try addTextSpan(doc, row, right, 0, group_width, group, .{ .fg = detail_fg }, &.{})) |node|
-                    try node.setAttribute("data-part", "separator");
-                right -= 1;
-            }
+            const checkbox = try appendFlexText(
+                doc,
+                label_node,
+                if (checked) "[x] " else "[ ] ",
+                .{ .fg = row_fg },
+                &.{},
+                css.Class.checkbox,
+            );
+            if (checkbox) |node| try node.setAttribute("data-part", "checkbox");
         }
 
-        var keys_width: usize = 0;
-        for (entry.keycaps) |key| keys_width += textWidth(key) + 3;
-        if (keys_width < right - left) {
-            right -= keys_width;
-            const key_bg = self.themeColor("keybindingLabel.background", .{ .r = 55, .g = 55, .b = 55 });
-            const key_fg = self.themeColor("keybindingLabel.foreground", self.colors.foreground);
-            var key_x = right + 1;
-            for (entry.keycaps) |key| {
-                const key_width = textWidth(key);
-                const background = try doc.createElement(.div);
-                background.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = @floatFromInt(key_x) },
-                    .top = .{ .cells = 0 },
-                    .width = .{ .cells = @floatFromInt(key_width + 2) },
-                    .height = .{ .cells = 1 },
-                    .background = key_bg,
-                });
-                _ = try row.appendChild(background);
-                if (try addTextSpan(doc, row, key_x + 1, 0, key_width, key, .{ .fg = key_fg }, &.{})) |node|
-                    try node.setAttribute("data-part", "keycap");
-                key_x += key_width + 3;
-            }
-        }
+        const rows = try doc.createElement(.div);
+        try rows.addClass(css.Class.rows);
+        _ = try label_node.appendChild(rows);
+        const line = try doc.createElement(.div);
+        try line.addClass(css.Class.row);
+        _ = try rows.appendChild(line);
 
-        if (entry.file_icon and right - left > 2) {
+        // .monaco-icon-label: icon + name/description, flex 1 so the
+        // keybinding group and action bar stay at the right edge.
+        const icon_label = try doc.createElement(.div);
+        try icon_label.addClass(css.Class.icon_label);
+        _ = try line.appendChild(icon_label);
+
+        if (entry.file_icon) {
             const icon = if (self.file_icon_theme) |theme|
                 theme.forFile(entry.label, null)
             else
                 file_icons.file(entry.label);
-            if (try appendGlyph(doc, row, left, 0, icon.glyph, .{ .fg = icon.color })) |node|
+            if (try appendFlexGlyphWithGap(doc, icon_label, icon.glyph, .{ .fg = icon.color })) |node|
                 try node.setAttribute("data-part", "file-icon");
-            left += 2;
         }
-        const label_width = right - left;
-        if (try addTextSpan(doc, row, left, 0, label_width, entry.label, .{ .fg = self.colors.foreground }, entry.highlights.label)) |node|
+
+        if (try appendFlexText(doc, icon_label, entry.label, .{ .fg = self.colors.foreground }, entry.highlights.label, css.Class.text)) |node|
             try node.setAttribute("data-part", "label");
-        left += clampedTextWidth(entry.label, label_width);
-        if (left < right) {
-            const description_width = right - left - 1;
-            if (try addTextSpan(doc, row, left + 1, 0, description_width, entry.description, .{ .fg = detail_fg }, entry.highlights.description)) |node|
+        if (entry.description.len > 0) {
+            if (try appendFlexText(doc, icon_label, entry.description, .{ .fg = detail_fg }, entry.highlights.description, css.Class.label_meta)) |node|
                 try node.setAttribute("data-part", "description");
-            left += 1 + clampedTextWidth(entry.description, description_width);
         }
-        if (left < right and entry.detail.len > 0) {
-            if (try addTextSpan(doc, row, left + 1, 0, right - left - 1, entry.detail, .{ .fg = detail_fg }, &.{})) |node|
+        if (entry.detail.len > 0) {
+            if (try appendFlexText(doc, icon_label, entry.detail, .{ .fg = detail_fg }, &.{}, css.Class.label_meta)) |node|
                 try node.setAttribute("data-part", "detail");
+        }
+
+        if (entry.keycaps.len > 0) {
+            const key_bg = self.themeColor("keybindingLabel.background", .{ .r = 55, .g = 55, .b = 55 });
+            const key_fg = self.themeColor("keybindingLabel.foreground", self.colors.foreground);
+            const keybinding = try doc.createElement(.div);
+            try keybinding.addClass(css.Class.keybinding);
+            _ = try rows.appendChild(keybinding);
+            for (entry.keycaps) |key| {
+                const key_width = textWidth(key);
+                const chip = try doc.createElement(.div);
+                try chip.addClass(css.Class.keycap);
+                chip.setStyle(.{
+                    .display = .flex,
+                    .align_items = .center,
+                    .flex_shrink = 0,
+                    .height = .{ .cells = 1 },
+                    .width = .{ .cells = @floatFromInt(key_width + 1) },
+                    .padding = .{ .left = 1 },
+                    .background = key_bg,
+                });
+                _ = try keybinding.appendChild(chip);
+                const text_span = try doc.createElement(.span);
+                text_span.setStyle(.{
+                    .display = .block,
+                    .flex_shrink = 0,
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .color = key_fg,
+                });
+                _ = try text_span.appendChild(try doc.createText(key));
+                _ = try chip.appendChild(text_span);
+                try text_span.setAttribute("data-part", "keycap");
+            }
+        }
+
+        if (index > 0 and picker.items.items[index - 1] == .separator) {
+            const group = picker.items.items[index - 1].separator.label;
+            if (group.len > 0) {
+                if (try appendFlexText(doc, entry_node, group, .{ .fg = detail_fg }, &.{}, css.Class.separator)) |node|
+                    try node.setAttribute("data-part", "separator");
+            }
+        }
+
+        const show_actions = is_active or is_hover;
+        const actions = actionCount(entry, show_actions, row_width);
+        const buttons = buttonCount(entry.buttons, row_width);
+        if (actions > 0 or buttons > 0) {
+            const bar = try doc.createElement(.div);
+            try bar.addClass(css.Class.action_bar);
+            _ = try entry_node.appendChild(bar);
+            try self.buildFlexButtons(doc, bar, entry.buttons[0..buttons], index);
+            for (entry.actions[0..actions], 0..) |action, action_index| {
+                const glyph: u21 = switch (action) {
+                    .open_side => if (self.open_to_bottom) '⊟' else '◫',
+                    .configure_keybinding => '⚙',
+                    .remove_history => '×',
+                };
+                if (try appendFlexGlyph(doc, bar, glyph, .{
+                    .fg = row_fg,
+                    .reverse = is_active and self.focused_action == action_index,
+                }, css.Class.action)) |node| {
+                    try node.setAttribute("data-part", "action");
+                    try node.setAttribute("data-action-index", try std.fmt.allocPrint(doc.arena.allocator(), "{d}", .{action_index}));
+                }
+            }
         }
     }
 
@@ -1057,17 +1128,23 @@ pub const QuickPickWidget = struct {
                 switch (picker.items.items[value]) {
                     .item => |entry| {
                         if (event.button != .left) return true;
-                        const buttons = actionCount(entry, self.hover_index == value or picker.active_index == value, inner.width);
-                        const start = inner.width - 1 - buttons * 3;
-                        if (x >= start and x < inner.width - 1) {
-                            if (self.on_action) |callback| callback(self.action_context.?, picker, value, entry.actions[(x - start) / 3]);
-                            return true;
-                        }
-                        const row_buttons = buttonCount(entry.buttons, (start -| 1) -| (if (picker.can_select_many) @as(usize, 4) else 0));
-                        const button_start = start - row_buttons * 3;
-                        if (x >= button_start and x < start) {
-                            picker.triggerButton(entry.id, entry.buttons[(x - button_start) / 3]);
-                            return true;
+                        // The flex action bar is hit through the retained DOM:
+                        // each action/button span carries its index.
+                        if (self.dom_surface) |*surface| {
+                            const local_x = event.x - self.layout.x;
+                            const local_y = event.y - self.layout.y;
+                            if (domPartIndexAt(surface, local_x, local_y, "action", "data-action-index")) |action_index| {
+                                if (action_index < entry.actions.len) {
+                                    if (self.on_action) |callback| callback(self.action_context.?, picker, value, entry.actions[action_index]);
+                                    return true;
+                                }
+                            }
+                            if (domPartIndexAt(surface, local_x, local_y, "button", "data-button-index")) |button_index| {
+                                if (button_index < entry.buttons.len) {
+                                    picker.triggerButton(entry.id, entry.buttons[button_index]);
+                                    return true;
+                                }
+                            }
                         }
                         picker.setActiveIndex(value);
                         if (picker.can_select_many) picker.toggleActiveChecked() catch {} else picker.accept();
@@ -1094,6 +1171,24 @@ pub const QuickPickWidget = struct {
         const index = picker.scroll_top + row;
         if (index >= picker.rows.items.len) return null;
         return picker.rows.items[index];
+    }
+
+    fn domPartIndexAt(
+        surface: *ui.Surface,
+        x: usize,
+        y: usize,
+        part: []const u8,
+        index_attr: []const u8,
+    ) ?usize {
+        const hit = surface.elementFromPoint(x, y) catch null orelse return null;
+        var current: ?*ui.Node = hit;
+        while (current) |node| : (current = node.parent) {
+            const value = node.getAttribute("data-part") orelse continue;
+            if (!std.mem.eql(u8, value, part)) continue;
+            const raw = node.getAttribute(index_attr) orelse return null;
+            return std.fmt.parseInt(usize, raw, 10) catch null;
+        }
+        return null;
     }
 
     /// The pointer shape at a screen cell: the input row is text, item rows are
@@ -1138,23 +1233,6 @@ fn textWidth(text: []const u8) usize {
     return width;
 }
 
-/// Width of the prefix the old cell `drawText` could fit in `max_width` cells.
-/// The DOM span clips the rest; this keeps the description/detail columns on the
-/// same cells the cell painter used.
-fn clampedTextWidth(text: []const u8, max_width: usize) usize {
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len and width < max_width) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (width + cell_width > max_width) break;
-        width += cell_width;
-        offset += decoded.len;
-    }
-    return width;
-}
-
 fn isMatched(matches: []const Match, offset: usize) bool {
     for (matches) |match| {
         if (offset >= match.start and offset < match.end) return true;
@@ -1168,6 +1246,56 @@ const SpanPaint = struct {
     dim: bool = false,
     reverse: bool = false,
 };
+
+/// Appends a flex text run: no absolute position, the caller's flex container
+/// decides its width. The browser quick pick uses `flex: 1` + text-overflow;
+/// the terminal clips the run to the cells flex resolves for it.
+fn appendFlexText(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    text: []const u8,
+    paint: SpanPaint,
+    matches: []const Match,
+    class: css.Class,
+) !?*ui.Node {
+    if (text.len == 0) return null;
+    const span = try doc.createElement(.span);
+    try span.addClass(class);
+    span.setStyle(.{
+        .color = paint.fg,
+        .bold = if (paint.bold) true else null,
+        .dim = if (paint.dim) true else null,
+        .reverse = if (paint.reverse) true else null,
+    });
+    try appendTextRuns(doc, span, text, matches, paint);
+    _ = try parent.appendChild(span);
+    return span;
+}
+
+fn appendFlexGlyph(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    glyph: u21,
+    paint: SpanPaint,
+    class: css.Class,
+) !?*ui.Node {
+    var buffer: [4]u8 = undefined;
+    const length = std.unicode.utf8Encode(glyph, &buffer) catch return null;
+    return appendFlexText(doc, parent, buffer[0..length], paint, &.{}, class);
+}
+
+/// Icon column: one glyph cell plus the upstream padding gap.
+fn appendFlexGlyphWithGap(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    glyph: u21,
+    paint: SpanPaint,
+) !?*ui.Node {
+    var buffer: [8]u8 = undefined;
+    const length = std.unicode.utf8Encode(glyph, &buffer) catch return null;
+    buffer[length] = ' ';
+    return appendFlexText(doc, parent, buffer[0 .. length + 1], paint, &.{}, css.Class.icon);
+}
 
 /// Appends one absolutely positioned, single-row text span. The optional
 /// `matches` mark label/description ranges that the cell painter rendered bold.
@@ -1338,6 +1466,15 @@ fn findPart(node: *ui.Node, part: []const u8) ?*ui.Node {
     var child = node.firstChild();
     while (child) |current| : (child = current.nextSibling()) {
         if (findPart(current, part)) |found| return found;
+    }
+    return null;
+}
+
+fn findClass(node: *ui.Node, class: css.Class) ?*ui.Node {
+    if (node.hasClass(class)) return node;
+    var child = node.firstChild();
+    while (child) |current| : (child = current.nextSibling()) {
+        if (findClass(current, class)) |found| return found;
     }
     return null;
 }
@@ -1655,6 +1792,24 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     // One-cell inset + one-cell row start + checkbox (4) + file icon (2).
     try std.testing.expectEqual(@as(usize, 7), ui.cell.snap(label.asElement().rect.x));
 
+    // Upstream flex tree: row > entry > label > rows; separator and action
+    // bar are children of entry, not absolutely positioned row children.
+    const row_node = findPart(root, "row").?;
+    const entry_node = findClass(root, css.Class.entry).?;
+    const label_node = findClass(root, css.Class.label).?;
+    const rows_node = findClass(root, css.Class.rows).?;
+    const icon_label = findClass(root, css.Class.icon_label).?;
+    const action_bar = findClass(root, css.Class.action_bar).?;
+    try std.testing.expect(entry_node.parent == row_node);
+    try std.testing.expect(label_node.parent == entry_node);
+    try std.testing.expect(rows_node.parent == label_node);
+    try std.testing.expect(icon_label.parent != null and icon_label.parent.?.hasClass(css.Class.row));
+    try std.testing.expect(action_bar.parent == entry_node);
+    const surface = &widget.dom_surface.?;
+    try std.testing.expectEqual(ui.Display.flex, surface.box_tree.find(entry_node).?.style.display);
+    try std.testing.expectEqual(ui.Display.flex, surface.box_tree.find(rows_node).?.style.display);
+    try std.testing.expectEqual(ui.Position.static, surface.box_tree.find(action_bar).?.style.position);
+
     const keycap = findPart(root, "keycap").?;
     const keycap_text = try keycap.textContentAlloc(allocator);
     defer allocator.free(keycap_text);
@@ -1722,9 +1877,10 @@ test "QuickPickWidget: file rows use the workbench icon theme and full labels" {
     const icon = findPart(root, "file-icon").?;
     const icon_text = try icon.textContentAlloc(allocator);
     defer allocator.free(icon_text);
-    var expected: [4]u8 = undefined;
+    var expected: [8]u8 = undefined;
     const expected_len = try std.unicode.utf8Encode(0xE648, &expected);
-    try std.testing.expectEqualStrings(expected[0..expected_len], icon_text);
+    expected[expected_len] = ' ';
+    try std.testing.expectEqualStrings(expected[0 .. expected_len + 1], icon_text);
 
     const row = try widget.dom_surface.?.grid().rowText(allocator, layout.inputContent().y - layout.y + 1);
     defer allocator.free(row);

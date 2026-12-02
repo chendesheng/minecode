@@ -2811,6 +2811,41 @@ test "Workbench: moveActiveEditor honors counts, center and selected tabs across
     try std.testing.expect(target.group.model.indexOf(.{ .input = other }) != null);
 }
 
+fn findQuickPart(node: *ui.Node, part: []const u8, index_value: ?usize) ?*ui.Node {
+    if (node.getAttribute("data-part")) |value| {
+        if (std.mem.eql(u8, value, part)) {
+            if (index_value) |wanted| {
+                const raw = node.getAttribute("data-action-index") orelse node.getAttribute("data-button-index");
+                if (raw) |text| {
+                    if ((std.fmt.parseInt(usize, text, 10) catch return null) == wanted) return node;
+                }
+            } else return node;
+        }
+    }
+    var child = node.firstChild();
+    while (child) |current| : (child = current.nextSibling()) {
+        if (findQuickPart(current, part, index_value)) |found| return found;
+    }
+    return null;
+}
+
+fn clickQuickPart(workbench: *Workbench, out: *std.Io.Writer.Allocating, quick: anytype, part: []const u8, index_value: ?usize) !ui.MouseEvent {
+    try renderFrame(workbench, &out.writer);
+    out.clearRetainingCapacity();
+    const layout = quick.widget.layout;
+    const root = quick.widget.dom_surface.?.document().root.?;
+    const node = findQuickPart(root, part, index_value) orelse return error.MissingQuickPart;
+    const rect = node.asElement().rect;
+    // Mouse coordinates are cells: a one-cell-high box's top row is its cell,
+    // and a 3-cell action's middle cell is x + 1.
+    return .{
+        .kind = .down,
+        .button = .left,
+        .x = layout.x + ui.cell.snap(rect.x + (rect.w - 1) / 2),
+        .y = layout.y + ui.cell.snap(rect.y),
+    };
+}
+
 test "Workbench: quick access row buttons open to the side, configure shortcuts and remove history" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -2831,19 +2866,15 @@ test "Workbench: quick access row buttons open to the side, configure shortcuts 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try quick.showFilePicker();
-    try renderFrame(workbench, &out.writer);
-    const layout = quick.widget.layout;
-    const right = layout.x + layout.width - layout.inset - 1;
-    var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = right - 5, .y = layout.y + layout.inset + 1 };
-    try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &click));
+    var open_click = try clickQuickPart(workbench, &out, quick, "action", 0);
+    try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &open_click));
     try std.testing.expect(!quick.isOpen());
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
     try std.testing.expectEqualStrings("CPU.hs", workbench.activeTab().?.input.getName());
 
     try quick.showFilePicker();
-    try renderFrame(workbench, &out.writer);
-    click.x = right - 2;
-    try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &click));
+    var remove_click = try clickQuickPart(workbench, &out, quick, "action", 1);
+    try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &remove_click));
     try std.testing.expect(quick.isOpen());
     try std.testing.expectEqual(@as(usize, 0), workbench.history.getHistory().len);
     try std.testing.expectEqual(@as(usize, 0), quick.controller.pickerRef().rows.items.len);
@@ -2853,13 +2884,14 @@ test "Workbench: quick access row buttons open to the side, configure shortcuts 
     try quick.showCommandPicker();
     const picker = quick.controller.pickerRef();
     try picker.setValue(">" ++ command);
+    var configure_click = try clickQuickPart(workbench, &out, quick, "action", 1);
     try renderFrame(workbench, &out.writer);
     const keys = picker.activeItem().?.keycaps;
     try std.testing.expectEqual(@as(usize, 3), keys.len);
     try std.testing.expectEqualStrings("Ctrl", keys[0]);
     try std.testing.expectEqualStrings("Alt", keys[1]);
     try std.testing.expectEqualStrings("B", keys[2]);
-    try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &click));
+    try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &configure_click));
     try std.testing.expect(quick.isOpen());
     try std.testing.expectEqual(@as(?usize, null), quick.commands_provider.base.history.rank(command));
     try renderFrame(workbench, &out.writer);
