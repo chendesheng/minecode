@@ -97,6 +97,7 @@ const workspace_watcher_mod = @import("../vs/workbench/contrib/files/browser/wor
 const WorkspaceWatcher = workspace_watcher_mod.WorkspaceWatcher;
 const working_copy_service_mod = @import("../vs/workbench/services/workingCopy/common/workingCopyService.zig");
 const WorkingCopyService = working_copy_service_mod.WorkingCopyService;
+const WorkingCopyBackupTracker = @import("../vs/workbench/services/workingCopy/electron-browser/workingCopyBackupTracker.zig").WorkingCopyBackupTracker;
 const keybinding_service = @import("../vs/workbench/services/keybinding/browser/keybindingService.zig");
 const key_codes = @import("../vs/base/common/keyCodes.zig");
 const keybinding_registry = @import("../vs/platform/keybinding/common/keybindingsRegistry.zig");
@@ -436,6 +437,8 @@ pub const TerminalWorkbench = struct {
     sidebar_action_anchor: ?MenuAnchor = null,
     commands: CommandRegistry,
     working_copy_service: WorkingCopyService,
+    /// Port of the native working-copy backup tracker's shutdown veto.
+    shutdown_tracker: ?*WorkingCopyBackupTracker = null,
     tab_service: ?*keybinding_service.KeybindingService,
     tab_command_result: ?TabKeyResult = null,
     global_service: ?*keybinding_service.KeybindingService,
@@ -522,8 +525,6 @@ pub const TerminalWorkbench = struct {
     github_publish: @import("../extensions/github/src/commands.zig").PublishCommand,
     git_commands: @import("../extensions/git/src/commands.zig").CommandContribution,
     scm: SCMContribution,
-    /// Set when the quit confirmation commits to closing the window.
-    quit_requested: bool = false,
     /// The modal save confirmation, if one is open.
     dialog_service: @import("../vs/workbench/services/dialogs/common/dialogService.zig").DialogService,
     dialog_handler: *@import("../vs/workbench/browser/parts/dialogs/dialog.web.contribution.zig").DialogHandlerContribution,
@@ -599,7 +600,7 @@ pub const TerminalWorkbench = struct {
         self.suppress_global_command = false;
         self.git_model = git_model_mod.Model.init(allocator);
         self.scm = SCMContribution.init(allocator);
-        self.quit_requested = false;
+        self.shutdown_tracker = null;
         self.images = ui.image.Runtime.init(allocator);
         self.pointer = .default;
         self.pointer_state = .{};
@@ -1450,6 +1451,11 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../vs/workbench/services/preferences/common/preferences.zig").preferences_service_id, &self.preferences_api);
         self.dialog_api = self.dialog_service.interface();
         _ = try self.services.set(dialogs.dialog_service_id, &self.dialog_api);
+        self.shutdown_tracker = try WorkingCopyBackupTracker.init(self.allocator, &self.working_copy_service, &self.lifecycle, self.dialog_api);
+        errdefer if (self.shutdown_tracker) |tracker| {
+            tracker.deinit();
+            self.shutdown_tracker = null;
+        };
         self.environment_api = .{};
         _ = try self.services.set(@import("../vs/workbench/services/environment/common/environmentService.zig").workbench_environment_service_id, &self.environment_api);
         self.configuration_api = self.configuration_binding.interface();
@@ -1933,12 +1939,6 @@ pub const TerminalWorkbench = struct {
         return self.dialog_service.hasDialog();
     }
 
-    /// True once the quit confirmation saved or discarded every dirty tab and
-    /// the host should leave the event loop.
-    pub fn shouldQuit(self: *const TerminalWorkbench) bool {
-        return self.quit_requested;
-    }
-
     pub fn isQuickAccessOpen(self: *const TerminalWorkbench) bool {
         return self.quick_access.isOpen();
     }
@@ -1975,6 +1975,13 @@ pub const TerminalWorkbench = struct {
         if (self.language_status_contribution) |contribution| contribution.deinit();
         self.language_status_contribution = null;
         self.cancelJsonActivation();
+        // The tracker owns a lifecycle shutdown listener (and, while a save
+        // confirmation is open, a veto handle). Detach it before the shell
+        // models and working copies it refers to are destroyed.
+        if (self.shutdown_tracker) |tracker| {
+            tracker.deinit();
+            self.shutdown_tracker = null;
+        }
         if (self.json_client) |client| {
             client.attachWindow(null);
             for (self.part.group_views.items) |pane| {
@@ -4711,19 +4718,12 @@ pub const TerminalWorkbench = struct {
         return null;
     }
 
-    pub fn requestQuit(self: *TerminalWorkbench) bool {
-        if (self.isDialogOpen()) return false;
-        const CloseAllEditors = @import("../vs/workbench/browser/parts/editor/editorActions.zig").CloseAllEditorsForWindow;
-        if (!CloseAllEditors.hasDirtyEditors(self.part)) return true;
-        CloseAllEditors.run(self.part, self.dialog_api, self.closeEditorHost(), onQuitAccepted) catch |err| {
-            if (self.activeTab()) |tab| tab.editor.setMessage("Unable to open quit confirmation: {s}", .{@errorName(err)});
-        };
-        return false;
-    }
-
-    fn onQuitAccepted(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.quit_requested = true;
+    /// Port of the window close request: start the lifecycle shutdown. The
+    /// host leaves only after `onDidShutdown`; a before-shutdown veto (for
+    /// example the working-copy save confirmation) leaves the window open.
+    pub fn requestQuit(self: *TerminalWorkbench) void {
+        if (self.isDialogOpen()) return;
+        self.lifecycle.shutdown(.quit);
     }
 
     pub fn cancelSashDrag(self: *TerminalWorkbench) bool {

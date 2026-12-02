@@ -29,6 +29,7 @@ pub const IWorkingCopy = struct {
     is_modified: *const fn (context: *anyopaque) bool,
     request_save_fn: ?*const fn (*anyopaque, ?SaveCompletion) anyerror!void = null,
     save_fn: ?*const fn (context: *anyopaque) anyerror!void = null,
+    revert_fn: ?*const fn (context: *anyopaque, soft: bool) anyerror!void = null,
     add_dirty_listener: *const fn (context: *anyopaque, listener: WorkingCopyListener) void,
     remove_dirty_listener: *const fn (context: *anyopaque, listener: WorkingCopyListener) void,
     add_content_listener: *const fn (context: *anyopaque, listener: WorkingCopyListener) void,
@@ -60,6 +61,12 @@ pub const IWorkingCopy = struct {
     pub fn save(self: IWorkingCopy) !void {
         const callback = self.save_fn orelse return error.SaveUnsupported;
         try callback(self.context);
+    }
+    /// Port of `IWorkingCopy.revert(options)`. `soft` mirrors upstream's
+    /// shutdown revert: clear the modified state without re-reading the file.
+    pub fn revert(self: IWorkingCopy, soft: bool) !void {
+        const callback = self.revert_fn orelse return error.RevertUnsupported;
+        try callback(self.context, soft);
     }
     pub fn getModified(self: IWorkingCopy) bool {
         return self.is_modified(self.context);

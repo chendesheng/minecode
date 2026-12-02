@@ -131,7 +131,7 @@ const Capabilities = @import("../../../common/editor.zig").EditorInputCapabiliti
 /// dispose mounted panes and restore focus. Autosave-on-focus and custom
 /// async-confirm buckets are not yet ported.
 pub const AbstractCloseAllAction = struct {
-    const Mode = enum { all, others, window };
+    const Mode = enum { all, others };
     const Target = struct { pane: *GroupView, tab: *Tab, confirm: bool };
 
     allocator: std.mem.Allocator,
@@ -164,10 +164,10 @@ pub const AbstractCloseAllAction = struct {
             index -= 1;
             const pane = ordered[index];
             if (mode == .others and pane != active) continue;
-            const editors = try pane.group.model.getEditors(part.allocator, .SEQUENTIAL, mode != .window);
+            const editors = try pane.group.model.getEditors(part.allocator, .SEQUENTIAL, true);
             defer part.allocator.free(editors);
             for (editors) |input| {
-                if (mode != .window and input.hasCapability(Capabilities.CannotClose)) continue;
+                if (input.hasCapability(Capabilities.CannotClose)) continue;
                 const tab = pane.tabForInput(input) orelse continue;
                 if (tab == except) continue;
                 const confirm = if (input.close_handler) |handler|
@@ -306,21 +306,6 @@ pub const AbstractCloseAllAction = struct {
         }
         self.host.focus_editor(self.host.context, null);
         if (self.on_exit) |on_exit| on_exit(self.host.context);
-    }
-};
-
-/// Terminal-specific window quit uses the same confirmation flow but includes
-/// sticky editors. The host owns the actual decision to leave the input loop.
-pub const CloseAllEditorsForWindow = struct {
-    pub fn hasDirtyEditors(part: *const EditorPart) bool {
-        for (part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| if (tab.input.isDirty()) return true;
-        }
-        return false;
-    }
-
-    pub fn run(part: *EditorPart, dialog_service: dialogs.IDialogService, host: GroupView.CloseHost, on_exit: *const fn (*anyopaque) void) !void {
-        try AbstractCloseAllAction.run(part, dialog_service, host, .window, null, on_exit);
     }
 };
 

@@ -867,13 +867,15 @@ host implementation, including gallery overlay routing through
 `common.Example.overlay`.
 
 `Ctrl-Q` is the terminal equivalent of the window close button and follows
-upstream `AbstractCloseAllAction` plus `doCloseAll`: it collects every dirty
-tab, reveals one dirty editor per group, and shows one save confirmation for
-the whole set. The message names the files (up to ten, then a summary), the
-primary action is `Save All`, and `Don't Save` reverts every dirty editor
-before closing. A failed save vetoes the quit and leaves the failing tab
-active with its error message. Success closes every tab and lets the host
-leave the event loop.
+upstream's lifecycle shutdown: the workbench runs the `onBeforeShutdown`
+vetoes, then `onWillShutdown` joiners, then `onDidShutdown`, and only then
+does the host leave the event loop. The ported `WorkingCopyBackupTracker`
+registers upstream's final before-shutdown veto: if any working copy is
+modified it shows one save confirmation for the whole set. `Save All` saves
+every modified copy, `Don't Save` soft-reverts them, and `Cancel` vetoes the
+shutdown. A failed save or a copy that remains modified vetoes the shutdown
+and leaves the window open. Closing the window does not close the editors;
+they are still mounted while `onWillShutdown` persists the session and layout.
 
 The breadcrumb row is the cell adaptation of `breadcrumbsWidget.ts` and
 `breadcrumbsControl.ts`. Items are painted left to right with a dim `>` between

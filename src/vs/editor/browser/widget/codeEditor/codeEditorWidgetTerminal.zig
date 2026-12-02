@@ -505,6 +505,7 @@ pub const EditorDocument = struct {
             .is_modified = wcIsModified,
             .save_fn = wcSave,
             .request_save_fn = wcRequestSave,
+            .revert_fn = wcRevert,
             .add_dirty_listener = wcAddDirty,
             .remove_dirty_listener = wcRemoveDirty,
             .add_content_listener = wcAddContent,
@@ -7946,6 +7947,18 @@ fn wcSave(context: *anyopaque) !void {
 }
 fn wcIsModified(context: *anyopaque) bool {
     return wcIsDirty(context);
+}
+/// `soft` is the working-copy shutdown path: upstream clears the modified
+/// state without reloading the model. A hard revert reloads from disk through
+/// the first view, matching the existing file-editor revert.
+fn wcRevert(context: *anyopaque, soft: bool) !void {
+    const document: *EditorDocument = @ptrCast(@alignCast(context));
+    if (soft) {
+        document.setFileDirty(false);
+        return;
+    }
+    if (document.editors.items.len == 0) return error.NoEditors;
+    try document.editors.items[0].reloadFromDisk();
 }
 
 fn wcAddDirty(context: *anyopaque, listener: WorkingCopyListener) void {

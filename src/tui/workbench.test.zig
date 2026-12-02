@@ -1879,7 +1879,7 @@ fn waitForSaveCompletion(workbench: *Workbench, completion: enum { closed, next_
         const done = switch (completion) {
             .closed => workbench.tabCount() == 0,
             .next_dialog => workbench.isDialogOpen(),
-            .quit => workbench.shouldQuit(),
+            .quit => workbench.lifecycle.will_shutdown,
         };
         if (done) return;
         _ = workbench.window_events.dispatch(clock.milliTimestamp(std.testing.io));
@@ -4991,7 +4991,38 @@ test "Workbench: Ctrl-W on a dirty tab opens the save confirmation" {
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 }
 
-test "Workbench: Ctrl-Q quits clean and confirms one dirty tab" {
+test "Workbench: Ctrl-Q quits clean through the lifecycle" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try seedFile(allocator, io, &tmp, "clean.txt", "alpha");
+    defer allocator.free(path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 9);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.activeTab().?.ensureControllers();
+
+    var did_shutdown = false;
+    const Listener = struct {
+        fn onDidShutdown(_: void, value: *bool) !void {
+            value.* = true;
+        }
+    };
+    _ = try workbench.core.on_did_shutdown.listen(&did_shutdown, Listener.onDidShutdown);
+
+    // A clean workbench completes the lifecycle without a dialog.
+    workbench.requestQuit();
+    try std.testing.expect(!workbench.isDialogOpen());
+    try std.testing.expect(workbench.lifecycle.will_shutdown);
+    try std.testing.expect(did_shutdown);
+    // The window closes; upstream never closes the open editors itself.
+    try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+}
+
+test "Workbench: Ctrl-Q confirms one dirty tab and saves on shutdown" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -5005,12 +5036,8 @@ test "Workbench: Ctrl-Q quits clean and confirms one dirty tab" {
     defer workbench_window.deinit();
     try workbench.activeTab().?.ensureControllers();
 
-    // A clean workbench closes the window immediately.
-    try std.testing.expect(workbench.requestQuit());
-    try std.testing.expect(!workbench.isDialogOpen());
-
     try workbench.activeTab().?.editor.insertText("x");
-    try std.testing.expect(!workbench.requestQuit());
+    workbench.requestQuit();
     try std.testing.expect(workbench.isDialogOpen());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -5021,29 +5048,30 @@ test "Workbench: Ctrl-Q quits clean and confirms one dirty tab" {
     try std.testing.expect(std.mem.indexOf(u8, dialog_text, "Do you want to save the changes") != null);
     try std.testing.expect(std.mem.indexOf(u8, dialog_text, "quit_one.txt?") != null);
 
-    // Cancel keeps the window and the dirty tab.
+    // Cancel vetoes the shutdown and keeps the dirty tab.
     var escape = ui.KeyEvent{ .key = .escape };
     try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &escape));
-    try std.testing.expect(!workbench.shouldQuit());
+    try std.testing.expect(!workbench.lifecycle.will_shutdown);
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expect(workbench.activeTab().?.editor.isDirty());
 
-    // Save All saves the dirty tab, closes the window and lets the host exit.
-    try std.testing.expect(!workbench.requestQuit());
+    // Save All resolves the lifecycle's final before-shutdown veto.
+    workbench.requestQuit();
     try std.testing.expect(workbench.isDialogOpen());
     var enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
     try waitForSaveCompletion(workbench, .quit);
     try std.testing.expect(!workbench.isDialogOpen());
-    try std.testing.expect(workbench.shouldQuit());
-    try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+    try std.testing.expect(workbench.lifecycle.will_shutdown);
+    try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+    try std.testing.expect(!workbench.activeTab().?.editor.isDirty());
 
     const saved = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024));
     defer allocator.free(saved);
     try std.testing.expectEqualStrings("xalpha", saved);
 }
 
-test "Workbench: Ctrl-Q lists every dirty tab and don't save closes all" {
+test "Workbench: Ctrl-Q lists every dirty tab and Don't Save reverts on shutdown" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -5062,10 +5090,8 @@ test "Workbench: Ctrl-Q lists every dirty tab and don't save closes all" {
     try workbench.activateIndex(1);
     try workbench.activeTab().?.editor.insertText("b");
 
-    try std.testing.expect(!workbench.requestQuit());
+    workbench.requestQuit();
     try std.testing.expect(workbench.isDialogOpen());
-    // Upstream revealEditorsToConfirm opens the first dirty editor per group.
-    try std.testing.expectEqualStrings("quit_a.txt", workbench.activeTab().?.input.getName());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
@@ -5077,13 +5103,15 @@ test "Workbench: Ctrl-Q lists every dirty tab and don't save closes all" {
     try std.testing.expect(std.mem.indexOf(u8, dialog_text, "quit_b.txt") != null);
     try std.testing.expect(std.mem.indexOf(u8, dialog_text, "Save All") != null);
 
-    // Down moves focus to Don't Save; Enter discards both tabs and quits.
+    // Down moves focus to Don't Save; Enter reverts both copies and allows the
+    // shutdown. Upstream does not close the editors as part of the window close.
     var down = ui.KeyEvent{ .key = .down };
     try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &down));
     var enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
-    try std.testing.expect(workbench.shouldQuit());
-    try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+    try std.testing.expect(workbench.lifecycle.will_shutdown);
+    try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
+    try std.testing.expectEqual(@as(usize, 0), workbench.workingCopyService().modifiedCount());
 
     const saved_a = try Io.Dir.cwd().readFileAlloc(io, path_a, allocator, .limited(1024));
     defer allocator.free(saved_a);
@@ -9951,7 +9979,7 @@ test "workbench restores scoped layout and honors zenMode.restore on reopening" 
         var storage = try LayoutStorage.init(wb.allocator, wb.io, wb.layout, wb.workspace.getWorkspace().folders.items, root, null);
         defer storage.deinit();
         _ = try wb.core.on_will_shutdown.listen(&storage, LayoutStorage.save);
-        try wb.lifecycle.shutdown(.quit);
+        wb.lifecycle.shutdown(.quit);
     }
 
     for ([_]bool{ true, false }) |restore_zen| {
@@ -10074,7 +10102,7 @@ test "workbench shutdown cancels outstanding restore and idle callbacks" {
         try wb.core.provideRestoreState(&timer, null);
         now_ms = 2500;
         if (!restoring) try timer.dispatch(false);
-        try wb.lifecycle.shutdown(.quit);
+        wb.lifecycle.shutdown(.quit);
         try wb.part.when_restored.open(allocator);
         now_ms = 5000;
         try timer.dispatch(true);
@@ -10699,7 +10727,7 @@ test "Close All Editors confirms all dirty editors together and records one reop
     wb.dialog_service.model.close(1); // Don't Save
     try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
     try std.testing.expect(!wb.isDialogOpen());
-    try std.testing.expect(!wb.quit_requested);
+    try std.testing.expect(!wb.lifecycle.will_shutdown);
     try std.testing.expect(wb.reopenLastClosedEditor());
     try std.testing.expectEqual(@as(usize, 2), wb.tabCount());
 }
@@ -12103,7 +12131,14 @@ test "Workbench: restore remembers hidden composites without opening their views
         try wb.layout.setPartHidden(true, .panel);
         var storage = try LayoutStorage.init(allocator, io, wb.layout, wb.workspace.getWorkspace().folders.items, root, null);
         defer storage.deinit();
-        try LayoutStorage.save(.{ .reason = .quit }, &storage);
+        const lifecycle = @import("../vs/workbench/services/lifecycle/common/lifecycle.zig");
+        const Dummy = struct {
+            fn join(_: *anyopaque, _: lifecycle.WillShutdownJoiner) ?*lifecycle.WillShutdownJoin {
+                return null;
+            }
+            fn force(_: *anyopaque) void {}
+        };
+        try LayoutStorage.save(.{ .reason = .quit, .context = undefined, .join_fn = Dummy.join, .force_fn = Dummy.force }, &storage);
     }
     const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
     defer window.deinit();

@@ -34,6 +34,7 @@ comptime {
     _ = @import("./vs/base/test/common/labels.test.zig");
     _ = @import("./vs/base/test/common/resourceTree.test.zig");
     _ = @import("./vs/base/parts/storage/test/node/storage.test.zig");
+    _ = @import("./vs/workbench/services/lifecycle/test/electron-browser/lifecycleService.test.zig");
     _ = @import("./watcher_tests.zig");
     _ = @import("./vs/base/common/glob.zig");
     _ = @import("./vs/base/common/comparers.zig");

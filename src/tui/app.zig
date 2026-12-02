@@ -113,6 +113,17 @@ pub fn startWorkbenchWithOptions(allocator: std.mem.Allocator, io: std.Io, surfa
     return workbench;
 }
 
+/// The native host leaves the input loop when the lifecycle reports that the
+/// shutdown sequence finished. Closing is asynchronous: the save confirmation
+/// resolves its last save on the worker after the dialog is gone.
+const ShutdownExit = struct {
+    requested: bool = false,
+
+    fn onDidShutdown(_: void, self: *ShutdownExit) !void {
+        self.requested = true;
+    }
+};
+
 const SessionOnShutdown = struct {
     workbench: *Workbench,
     registry: *EditorFactoryRegistry,
@@ -967,12 +978,17 @@ pub fn main(init: std.process.Init) !u8 {
         if (workbench.activeTab()) |active| active.editor.view_lines.rebuildAllCount() else 0,
     });
 
-    defer workbench.lifecycle.shutdown(.quit) catch |err| report(log_service, "shutdown failed: {s}", .{@errorName(err)});
     const outline_models = try workbench.instantiation.invokeFunction(@import("../vs/editor/contrib/documentSymbols/browser/outlineModel.zig").getOutlineModelService, .{});
     outline_models.attachWindow(&workbench.window_events);
+    // The native host closes only after the lifecycle reports that every
+    // veto and will-shutdown joiner is done, exactly like Electron closes the
+    // window after the renderer acknowledges `onWillUnload`.
+    var shutdown_exit = ShutdownExit{};
+    _ = try workbench.core.on_did_shutdown.listen(&shutdown_exit, ShutdownExit.onDidShutdown);
     while (true) {
         const now_ms = time_compat.milliTimestamp(workbench.async_io);
         if (workbench.window_events.dispatch(now_ms)) needs_render = true;
+        if (shutdown_exit.requested) return 0;
         var timeout = workbench.window_events.nextTimeout(time_compat.milliTimestamp(workbench.async_io), 250);
 
         timeout = restore_timer.nextTimeout(timeout);
@@ -1038,10 +1054,7 @@ pub fn main(init: std.process.Init) !u8 {
                     }
                     // The save confirmation is modal: it owns every key,
                     // including the global quit shortcut.
-                    if (terminal_workbench.handleDialogKey(workbench, event)) {
-                        if (workbench.shouldQuit()) return 0;
-                        continue;
-                    }
+                    if (terminal_workbench.handleDialogKey(workbench, event)) continue;
                     if (workbench.context_menu_service.handleKey(event)) continue;
                     if (terminal_workbench.handleBreadcrumbPopupKey(workbench, event)) continue;
                     if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) {
@@ -1049,7 +1062,7 @@ pub fn main(init: std.process.Init) !u8 {
                         if (try workbench.accessible_view.handleKey(event)) continue;
                     }
                     if (isCtrlQ(event.*)) {
-                        if (workbench.requestQuit()) return 0;
+                        workbench.requestQuit();
                         continue;
                     }
                     workbench.statusbar.main_part.clearHover();
@@ -1166,10 +1179,7 @@ pub fn main(init: std.process.Init) !u8 {
                     // release keeps the shape the last move established, so a
                     // click on a row does not flicker back to the arrow.
                     if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
-                    if (terminal_workbench.handleDialogMouse(workbench, event)) {
-                        if (workbench.shouldQuit()) return 0;
-                        continue;
-                    }
+                    if (terminal_workbench.handleDialogMouse(workbench, event)) continue;
                     if (workbench.context_menu_service.handleMouse(event, &workbench.pointer)) continue;
                     if (terminal_workbench.handleBreadcrumbPopupMouse(workbench, event)) continue;
                     if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.pointer)) continue;
@@ -2638,7 +2648,46 @@ test "app: shutdown writes the current editor groups before didShutdown" {
     _ = try workbench.core.on_did_shutdown.listen(&did, DidShutdown.check);
     try workbench.openPath(two);
     try std.testing.expect((try session.loadPart(allocator, io, path)) == null);
-    try workbench.lifecycle.shutdown(.quit);
-    try workbench.lifecycle.shutdown(.quit);
+    workbench.lifecycle.shutdown(.quit);
+    workbench.lifecycle.shutdown(.quit);
     try std.testing.expectEqual(@as(u8, 1), did.calls);
+}
+
+test "app: shutdown completion exits the host after Save All" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "quit.txt", .data = "alpha" });
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buffer);
+    const path = try std.fs.path.join(allocator, &.{ root_buffer[0..root_len], "quit.txt" });
+    defer allocator.free(path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 9);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.activeTab().?.ensureControllers();
+    try workbench.activeTab().?.editor.insertText("x");
+
+    var exit = ShutdownExit{};
+    _ = try workbench.core.on_did_shutdown.listen(&exit, ShutdownExit.onDidShutdown);
+
+    // The lifecycle veto accepts Save All; the dialog closes before the save
+    // completes on the worker, so the host only sees the shutdown after the
+    // completion is dispatched.
+    workbench.requestQuit();
+    try std.testing.expect(workbench.isDialogOpen());
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+
+    const deadline = time_compat.milliTimestamp(io) + 5000;
+    while (!exit.requested) {
+        if (time_compat.milliTimestamp(io) >= deadline) return error.QuitTimeout;
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        std.testing.io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    // Upstream closes the window, not the editors.
+    try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+    try std.testing.expect(!workbench.activeTab().?.editor.isDirty());
 }

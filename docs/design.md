@@ -923,9 +923,13 @@ in [terminal-ui.md](terminal-ui.md).
   Explorer single clicks open a preview editor, while Enter, quick open, CLI
   paths and session restore open pinned; editing a preview pins it.
   `Ctrl-W` closes the active tab, `Ctrl-PgUp`/`Ctrl-PgDn` switch tabs, `Alt-1..9`
-  activates a tab by position, `Ctrl-S` saves and `Ctrl-Q` quits. With dirty
-  tabs, `Ctrl-Q` opens the same save confirmation for all of them (Save All /
-  Don't Save / Cancel) and exits after saving or discarding. Empty groups
+  activates a tab by position, `Ctrl-S` saves and `Ctrl-Q` starts the lifecycle
+  shutdown. The ported native `WorkingCopyBackupTracker` registers upstream's
+  final before-shutdown veto and shows the save confirmation for all modified
+  copies (Save All / Don't Save / Cancel); Cancel or a failed save vetoes the
+  shutdown, otherwise `onWillShutdown` persists the window state and the host
+  closes after `onDidShutdown`. Closing the window does not close the editors.
+  Empty groups
   collapse out of the split tree when their last tab closes. Pane dividers are
   draggable sashes. Editor drags preview the destination side of a split or the
   insertion position in a tab strip.
@@ -1712,8 +1716,14 @@ in [terminal-ui.md](terminal-ui.md).
 
 - The terminal host supplies the window document and initial services, calls
   `Workbench.startup()`, then opens command-line files. Startup mounts the editor
-  part before the first frame. On shutdown, the window saves its session, history
-  and layout before it delivers the did-shutdown event and releases the terminal.
+  part before the first frame. Shutdown follows upstream's
+  `ILifecycleService` sequence: `onBeforeShutdown` vetoes (the ported native
+  working-copy tracker contributes the final veto and save confirmation), then
+  `onWillShutdown` joiners, then `onDidShutdown`; the host leaves its input loop
+  only after that sequence completes. The window saves its session, history and
+  layout before it delivers the did-shutdown event and releases the terminal.
+  Hot-exit backups, backup restore and auto-save-on-shutdown are not ported, so
+  modified working copies always take the confirmation branch.
   Editor groups mount their active panes beneath the editor part’s grid. Directional
   focus chooses the most recently active group sharing the requested edge. At the
   outside edge, focus wraps within the same row or column. The group focus actions
