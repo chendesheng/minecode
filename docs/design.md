@@ -2968,12 +2968,62 @@ hand-written in the terminal shell:
   adapter. List/install/uninstall/update precedence, messages, exact versions,
   prerelease channels, force behavior and partial outcomes follow upstream.
 
+## Observable library
+
+`src/vs/base/common/observable.zig` is the public facade for the ported VS Code
+observable library; `observableInternal/` mirrors the upstream file layout
+(`base`, `transaction`, `changeTracker`, `observables/`, `reactions/`, `utils/`,
+`experimental/`, `logging/`). The dependency-tracking protocol preserves the
+untracked `get()`/tracked `read(reader)` split, dynamic dependency changes,
+lazy derived values, equality suppression, typed change reasons, nested
+transactions and upstream event ordering. Zig has no JavaScript object
+identity, so the implementation separates typed `Observable(T)` handles from
+the type-erased graph used by transactions, observers and the debugger.
+
+Ownership is explicit: observables, derived values and reactions are heap
+objects with `destroy`, and values that own memory take an optional disposer.
+Feature code must dispose reactions before destroying the observables they
+reference; the merge editor does this in dependency order. The port keeps
+upstream debug names where callers provide them, dependency-graph inspection,
+the console logger and the transport-independent debugger RPC. JavaScript
+function-source debug names and stack-based source locations are host-specific
+and fall back to explicit names/`(unknown)`. The Debug Value Editor's
+`globalThis` channel hook has no Zig equivalent; the debugger integration uses
+an explicit `DebugChannelRegistry` instead.
+
+Promise and async integration use the existing Zig runtime rather than a
+JavaScript microtask interpreter. `promise.zig` is a shared, exactly-once
+result with multiple disposable subscribers; callbacks are always deferred
+through the owner `windowDispatch.Queue`, even for already-settled promises.
+`ObservablePromise`, `ObservableLazyPromise`, `ObservableResolvedPromise`,
+`waitForState` and `observableFromPromise` publish settlement in a transaction
+on the owner loop. `waitForState` detaches its autorun and cancellation
+subscription on success, error or cancellation. Debounce, throttle and
+"triggered recently" observables use `DeadlineTimer` and an owner `Clock`, so
+tests advance controlled time and production delivers on the window queue.
+`std.Io.Future`/`std.Io.concurrent` remain the task executor; the promise type
+is a completion result, not a second executor. `recordChanges` requires one
+change type per tracker; callers with heterogeneous changes compose explicit
+`IChangeTracker`s. `ObservableLazyPromise` starts work through `Io.async`; a host
+that destroys it while work is pending must cancel/join its adapter and drain
+the owner queue first. The `DevToolsLogger` transport and the JavaScript global
+channel registry remain host-specific gaps.
+
 The merge editor is a model-first port: `browser/model/` contains the upstream
 diff computation, mappings, modified base ranges, conflict state and result
-editing, with the observable framework replaced by synchronous recomputation
-and explicit diff listeners. `mergeEditorSession.zig` adapts the browser input
-model to the terminal by driving the already-open result editor. The three-pane
-merge view, pane alignment, gutter, conflict-action widgets, merge commands
-palette registration and serializer are not ported; the result document stays
-editable and `Ctrl+S` (a TUI-added binding) writes the result operand. The three
-source files are read-only. See `docs/usage.md#command-line` for the key map.
+editing. `TextModelDiffs` now owns the upstream recompute signal, state/diffs
+observables and autorun; `MergeEditorModel` is built from derived observables
+for modified base ranges, per-range accepted/handled state, document mappings,
+diff-computing state and conflict counters, with an `autorunHandleChanges`
+restoring accepted state from the result diff. State and diffs are published
+in one transaction and programmatic diff edits keep the `other` reason. The
+diff backend stays synchronous, so initialization completes during
+construction; a future async backend can publish the latest computation on the
+owner loop through the same graph. Old range/state generations are reclaimed
+after the replacing transaction's reactions detach. `mergeEditorSession.zig`
+adapts the browser input model to the terminal by driving the already-open
+result editor. The three-pane merge view, pane alignment, gutter, conflict-action
+widgets, merge commands palette registration and serializer are not ported; the
+result document stays editable and `Ctrl+S` (a TUI-added binding) writes the
+result operand. The three source files are read-only. See
+`docs/usage.md#command-line` for the key map.
