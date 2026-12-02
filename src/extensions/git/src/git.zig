@@ -789,6 +789,21 @@ pub const Git = struct {
         }
     }
 
+    /// Upstream `checkIfMaybeRebased` probe: `git log --oneline --cherry
+    /// <branch>...<branch>@{upstream} --`. A first line starting with "="
+    /// means the branch contains commits whose patches are already upstream,
+    /// so it may have been rebased.
+    pub fn maybeRebased(self: *Git, allocator: Allocator, root: []const u8, branch: []const u8) !bool {
+        if (branch.len == 0 or std.mem.startsWith(u8, branch, "-")) return false;
+        const range = try std.fmt.allocPrint(allocator, "{s}...{s}@{{upstream}}", .{ branch, branch });
+        defer allocator.free(range);
+        const result = self.run(&.{ self.exe, "log", "--oneline", "--cherry", range, "--" }, root, status_output_limit) catch return false;
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) return false;
+        return std.mem.startsWith(u8, result.stdout, "=");
+    }
+
     pub const PullOptions = struct {
         remote: ?[]const u8 = null,
         branch: ?[]const u8 = null,
@@ -1368,6 +1383,8 @@ pub const Git = struct {
             try argv.appendSlice(&.{ "-m", message });
         }
         if (options.no_verify orelse false) try argv.append("--no-verify");
+        if (options.sign_off) try argv.append("--signoff");
+        if (options.allow_empty) try argv.append("--allow-empty");
         if (options.sign_commit) |sign| {
             if (sign) try argv.append("-S") else try argv.append("--no-gpg-sign");
         }

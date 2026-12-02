@@ -1,7 +1,8 @@
 // Port of the native commit, resource, checkout, sync and publish command subset
-// of vscode/extensions/git/src/commands.ts. The terminal accepts the smart-commit
-// prompt automatically when the index is empty; signing/branch-protection,
-// empty-commit dialogs and async operation progress are not ported. Commands own their captured paths and report results
+// of vscode/extensions/git/src/commands.ts. The smart-commit, empty-commit and
+// signing settings follow upstream; branch protection and async operation
+// progress are not ported (they depend on the Git extension API and an
+// asynchronous operation manager). Commands own their captured paths and report results
 // to the status and repository-refresh boundary; there is no Workbench
 // dependency.
 const std = @import("std");
@@ -328,12 +329,32 @@ pub const Commands = struct {
         const repository = self.repository;
         const git = repository.git orelse return error.NoGit;
         const head = repository.repository.stateRef().head orelse return;
-        const config = self.configuration;
-        const fetch_on_pull = if (config) |service| service.getBool("git.fetchOnPull", false) else false;
         defer self.host.did_run_operation(self.host.context);
+        if (self.configBool("git.fetchOnPull", false)) try git.runRemoteAction(repository.root, .fetch, null);
+
+        // Upstream checkIfMaybeRebased runs after the optional fetch and before
+        // the pull. The caller resumes through `resumeSync` after the warning.
+        if (head.upstream != null and !self.configBool("git.ignoreRebaseWarning", false)) {
+            if (head.ref.name) |branch_name| {
+                if (try git.maybeRebased(self.allocator, repository.root, branch_name)) return error.MaybeRebased;
+            }
+        }
+        try self.pullAndPush(rebase);
+    }
+
+    /// Upstream `Repository.sync` after the maybe-rebased warning was accepted.
+    pub fn resumeSync(self: Commands, rebase: bool) !void {
+        defer self.host.did_run_operation(self.host.context);
+        try self.pullAndPush(rebase);
+    }
+
+    fn pullAndPush(self: Commands, rebase: bool) !void {
+        const repository = self.repository;
+        const git = repository.git orelse return error.NoGit;
+        const head = repository.repository.stateRef().head orelse return;
+        const config = self.configuration;
 
         if (head.upstream) |upstream| {
-            if (fetch_on_pull) try git.runRemoteAction(repository.root, .fetch, null);
             try git.pull(repository.root, .{
                 .remote = upstream.remote,
                 .branch = upstream.name,
@@ -376,7 +397,18 @@ pub const Commands = struct {
         self.status("Committed", .{});
     }
 
-    pub fn commit(self: Commands, message: []const u8, action: CommitAction) !void {
+    /// Upstream `CommitOptions` subset applied by `Repository.commit`.
+    pub const CommitRequest = struct {
+        action: CommitAction = .commit,
+        /// Smart commit: stage all working-tree and untracked changes.
+        all: bool = false,
+        sign_commit: ?bool = null,
+        sign_off: bool = false,
+        empty: bool = false,
+    };
+
+    pub fn commit(self: Commands, message: []const u8, request: CommitRequest) !void {
+        const action = request.action;
         const provider = self.repository;
         const state = provider.repository.stateRef();
         if (message.len == 0 and action != .amend) {
@@ -390,7 +422,7 @@ pub const Commands = struct {
         const total = state.index_changes.len +
             state.working_tree_changes.len +
             state.untracked_changes.len;
-        if (total == 0 and action != .amend) {
+        if (total == 0 and action != .amend and !request.empty) {
             self.status("No changes to commit", .{});
             return error.NoChanges;
         }
@@ -400,16 +432,28 @@ pub const Commands = struct {
             return error.NoGit;
         };
 
-        const options = git_mod.GitCommitOptions{ .amend = action == .amend };
+        const options = git_mod.GitCommitOptions{
+            .amend = action == .amend,
+            .sign_commit = request.sign_commit,
+            .sign_off = request.sign_off,
+            .allow_empty = request.empty,
+        };
         if (state.index_changes.len > 0 or total == 0) {
             git.commitFiles(provider.root, &.{}, message, options) catch |err| {
                 self.status("Commit failed: {s}", .{@errorName(err)});
                 return err;
             };
+            self.host.did_run_operation(self.host.context);
             self.finishCommit(action);
             return;
         }
 
+        // Smart commit: stage all working-tree (and, unless
+        // `git.smartCommitChanges=tracked`, untracked) changes first.
+        if (!request.all) {
+            self.status("No staged changes to commit", .{});
+            return error.NothingStaged;
+        }
         var tracked_only = false;
         if (self.configuration) |configuration| {
             if (configuration.getValue("git.smartCommitChanges")) |value| {
@@ -439,6 +483,7 @@ pub const Commands = struct {
             self.status("Commit failed: {s}", .{@errorName(err)});
             return err;
         };
+        self.host.did_run_operation(self.host.context);
         self.finishCommit(action);
     }
 
@@ -663,8 +708,74 @@ pub const CommandContribution = struct {
     }
 
     fn syncRepository(self: *CommandContribution, repository: *repository_mod.Repository, rebase: bool) void {
-        self.commandsFor(repository).sync(rebase) catch |err| self.status("Sync failed: {s}", .{@errorName(err)});
+        self.commandsFor(repository).sync(rebase) catch |err| switch (err) {
+            error.MaybeRebased => self.promptMaybeRebased(repository, rebase),
+            else => self.status("Sync failed: {s}", .{@errorName(err)}),
+        };
     }
+
+    /// Upstream `checkIfMaybeRebased` warning: Always Pull persists
+    /// `git.ignoreRebaseWarning`, Pull continues once and Don't Pull aborts.
+    fn promptMaybeRebased(self: *CommandContribution, repository: *repository_mod.Repository, rebase: bool) void {
+        if (self.dialogs.hasDialog()) return;
+        const state = self.allocator.create(MaybeRebasedPrompt) catch return;
+        const root = self.allocator.dupe(u8, repository.root) catch {
+            self.allocator.destroy(state);
+            return;
+        };
+        const head = repository.repository.stateRef().head;
+        const message = if (head) |value| blk: {
+            if (value.ref.name) |branch_name| {
+                break :blk std.fmt.allocPrint(self.allocator, "It looks like the current branch \"{s}\" might have been rebased. Are you sure you still want to pull into it?", .{branch_name}) catch null;
+            }
+            break :blk null;
+        } else null;
+        const owned_message = message orelse self.allocator.dupe(u8, "It looks like the current branch might have been rebased. Are you sure you still want to pull into it?") catch {
+            self.allocator.free(root);
+            self.allocator.destroy(state);
+            return;
+        };
+        state.* = .{ .contribution = self, .root = root, .message = owned_message, .rebase = rebase };
+        _ = self.dialogs.prompt(.{
+            .message = owned_message,
+            .buttons = &.{ "Always Pull", "Pull", "Don't Pull" },
+            .severity = .Warning,
+        }, .{
+            .context = state,
+            .complete = MaybeRebasedPrompt.complete,
+            .dispose = MaybeRebasedPrompt.dispose,
+        }) catch |err| {
+            MaybeRebasedPrompt.dispose(state);
+            self.status("Sync failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    const MaybeRebasedPrompt = struct {
+        contribution: *CommandContribution,
+        root: []u8,
+        message: []u8,
+        rebase: bool,
+
+        fn complete(context: *anyopaque, selected: ?usize) void {
+            const self: *MaybeRebasedPrompt = @ptrCast(@alignCast(context));
+            const choice = selected orelse return;
+            if (choice == 2) return;
+            if (choice == 0) {
+                self.contribution.configuration.updateValue("git.ignoreRebaseWarning", .{ .bool = true }, .USER) catch |err| {
+                    self.contribution.status("Could not update git.ignoreRebaseWarning: {s}", .{@errorName(err)});
+                };
+            }
+            const repository = self.contribution.model.repositoryForRoot(self.root) orelse return;
+            self.contribution.commandsFor(repository).resumeSync(self.rebase) catch |err| self.contribution.status("Sync failed: {s}", .{@errorName(err)});
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *MaybeRebasedPrompt = @ptrCast(@alignCast(context));
+            self.contribution.allocator.free(self.root);
+            self.contribution.allocator.free(self.message);
+            self.contribution.allocator.destroy(self);
+        }
+    };
 
     fn configBool(self: *const CommandContribution, key: []const u8, default: bool) bool {
         return self.configuration.getBool(key, default);
@@ -680,6 +791,137 @@ pub const CommandContribution = struct {
 
     fn configString(self: *const CommandContribution, key: []const u8) ?[]const u8 {
         return self.configuration.getString(key);
+    }
+
+    /// Entry point for the SCM input box (upstream `CommandCenter.commit` and
+    /// `smartCommit`). Dialogs continue asynchronously; the commit itself runs
+    /// from the prompt result.
+    pub fn commitMessage(self: *CommandContribution, message: []const u8, action: CommitAction) !void {
+        const repository = self.model.repository orelse return error.NoRepository;
+        const state = repository.repository.stateRef();
+        const total = state.index_changes.len + state.working_tree_changes.len + state.untracked_changes.len;
+        const no_staged = state.index_changes.len == 0;
+        var request = Commands.CommitRequest{
+            .action = action,
+            .sign_commit = if (self.configBool("git.enableCommitSigning", false)) true else null,
+            .sign_off = self.configBool("git.alwaysSignOff", false),
+        };
+        const smart_enabled = self.configBool("git.enableSmartCommit", false);
+        if (action != .amend and total == 0) {
+            self.promptEmptyCommit(repository, message, request);
+            return;
+        }
+        if (no_staged and total > 0 and !smart_enabled and action != .amend) {
+            if (!self.configBool("git.suggestSmartCommit", true)) return;
+            self.promptSmartCommit(repository, message, request);
+            return;
+        }
+        if (smart_enabled and no_staged) request.all = true;
+        try self.commitNow(repository, message, request);
+    }
+
+    fn commitNow(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) !void {
+        try self.commandsFor(repository).commit(message, request);
+    }
+
+    const CommitPromptKind = enum { empty, smart };
+
+    /// Owned by a dialog; `complete` runs the commit and `dispose` frees it.
+    const CommitPrompt = struct {
+        contribution: *CommandContribution,
+        root: []u8,
+        message: []u8,
+        request: Commands.CommitRequest,
+        kind: CommitPromptKind,
+
+        fn complete(context: *anyopaque, selected: ?usize) void {
+            const self: *CommitPrompt = @ptrCast(@alignCast(context));
+            const choice = selected orelse return;
+            const contribution = self.contribution;
+            switch (self.kind) {
+                .empty => {
+                    if (choice != 0) return;
+                    var next = self.request;
+                    next.empty = true;
+                    const repository = contribution.model.repositoryForRoot(self.root) orelse return;
+                    contribution.commitNow(repository, self.message, next) catch |err| contribution.status("Commit failed: {s}", .{@errorName(err)});
+                },
+                .smart => {
+                    if (choice == 2) {
+                        contribution.configuration.updateValue("git.suggestSmartCommit", .{ .bool = false }, .USER) catch |err| {
+                            contribution.status("Could not update git.suggestSmartCommit: {s}", .{@errorName(err)});
+                        };
+                        return;
+                    }
+                    if (choice == 0) {
+                        // Yes: stage all changes for this commit only.
+                    } else if (choice == 1) {
+                        // Always: persist smart commit.
+                        contribution.configuration.updateValue("git.enableSmartCommit", .{ .bool = true }, .USER) catch |err| {
+                            contribution.status("Could not update git.enableSmartCommit: {s}", .{@errorName(err)});
+                        };
+                    } else return;
+                    var next = self.request;
+                    next.all = true;
+                    const repository = contribution.model.repositoryForRoot(self.root) orelse return;
+                    contribution.commitNow(repository, self.message, next) catch |err| contribution.status("Commit failed: {s}", .{@errorName(err)});
+                },
+            }
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *CommitPrompt = @ptrCast(@alignCast(context));
+            self.contribution.allocator.free(self.root);
+            self.contribution.allocator.free(self.message);
+            self.contribution.allocator.destroy(self);
+        }
+    };
+
+    fn newCommitPrompt(self: *CommandContribution, kind: CommitPromptKind, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) ?*CommitPrompt {
+        const state = self.allocator.create(CommitPrompt) catch return null;
+        const root = self.allocator.dupe(u8, repository.root) catch {
+            self.allocator.destroy(state);
+            return null;
+        };
+        const message_copy = self.allocator.dupe(u8, message) catch {
+            self.allocator.free(root);
+            self.allocator.destroy(state);
+            return null;
+        };
+        state.* = .{ .contribution = self, .root = root, .message = message_copy, .request = request, .kind = kind };
+        return state;
+    }
+
+    fn promptEmptyCommit(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) void {
+        if (self.dialogs.hasDialog()) return;
+        const state = self.newCommitPrompt(.empty, repository, message, request) orelse {
+            self.status("Commit failed: out of memory", .{});
+            return;
+        };
+        _ = self.dialogs.prompt(.{
+            .message = "There are no changes to commit.",
+            .buttons = &.{"Create Empty Commit"},
+            .severity = .Info,
+        }, .{ .context = state, .complete = CommitPrompt.complete, .dispose = CommitPrompt.dispose }) catch |err| {
+            CommitPrompt.dispose(state);
+            self.status("Commit failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    fn promptSmartCommit(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) void {
+        if (self.dialogs.hasDialog()) return;
+        const state = self.newCommitPrompt(.smart, repository, message, request) orelse {
+            self.status("Commit failed: out of memory", .{});
+            return;
+        };
+        _ = self.dialogs.prompt(.{
+            .message = "There are no staged changes to commit.\n\nWould you like to stage all your changes and commit them directly?",
+            .buttons = &.{ "Yes", "Always", "Never" },
+            .severity = .Warning,
+        }, .{ .context = state, .complete = CommitPrompt.complete, .dispose = CommitPrompt.dispose }) catch |err| {
+            CommitPrompt.dispose(state);
+            self.status("Commit failed: {s}", .{@errorName(err)});
+        };
     }
 
     const SyncConfirmation = struct {
@@ -793,7 +1035,7 @@ pub const CommandContribution = struct {
         }
         for (self.checkoutKinds(detached)) |kind| {
             const typed = kind orelse continue;
-            try self.appendCheckoutGroup(arena, &items, refs, typed, short_length, detached);
+            try self.appendCheckoutGroup(arena, &items, refs, typed, short_length, detached, repository);
         }
         const picks = try items.toOwnedSlice();
         try self.quick_input.showPick(picks, .{
@@ -860,6 +1102,7 @@ pub const CommandContribution = struct {
         kind: CheckoutKind,
         short_length: usize,
         detached: bool,
+        protected_repository: ?*const repository_mod.Repository,
     ) !void {
         var first = true;
         for (refs) |ref| {
@@ -879,7 +1122,9 @@ pub const CommandContribution = struct {
                 } } });
                 first = false;
             }
-            const glyph = switch (kind) {
+            const glyph = if (kind == .local and protected_repository != null and protected_repository.?.isBranchNameProtected(name))
+                statusbar_mod.glyph_lock
+            else switch (kind) {
                 .local => statusbar_mod.glyph_branch,
                 .remote => statusbar_mod.glyph_remote,
                 .tag => statusbar_mod.glyph_tag,
@@ -1060,7 +1305,7 @@ pub const CommandContribution = struct {
         } });
         for (self.checkoutKinds(false)) |kind| {
             const typed = kind orelse continue;
-            try self.appendCheckoutGroup(arena, &items, refs, typed, short_length, false);
+            try self.appendCheckoutGroup(arena, &items, refs, typed, short_length, false, null);
         }
         const picks = try items.toOwnedSlice();
         try self.quick_input.showPick(picks, .{

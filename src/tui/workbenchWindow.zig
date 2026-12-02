@@ -3860,7 +3860,7 @@ pub const TerminalWorkbench = struct {
 
     fn scmViewCommit(context: *anyopaque, message: []const u8, action: scm_view_mod.CommitAction) anyerror!void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        try (try self.git_commands.commands()).commit(message, action);
+        try self.git_commands.commitMessage(message, action);
     }
 
     fn scmViewStatus(context: *anyopaque, message: []const u8) void {

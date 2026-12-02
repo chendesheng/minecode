@@ -532,10 +532,8 @@ pub const SCMViewPane = struct {
         const repository = self.activeRepository() orelse return false;
         const input = repository.input;
         if (!input.enabled()) return false;
-        if (action != .amend and !repositoryHasChanges(repository)) {
-            self.host.status(self.host.context, "No changes to commit");
-            return false;
-        }
+        // Upstream executes the provider's accept command; the Git command owns
+        // the no-changes/empty-commit prompt instead of the view.
         const message = std.mem.trim(u8, input.value(), " \t\r\n");
         if (action != .amend and message.len == 0) {
             self.host.status(self.host.context, "Commit message is required");
@@ -3205,7 +3203,7 @@ test "scmView: commit message input and commit button" {
     try testing.expect(std.mem.indexOf(u8, first_row, "Changes") != null);
 }
 
-test "scmView: commit without changes reports and does not call the host" {
+test "scmView: commit without changes asks the host" {
     const allocator = testing.allocator;
     var fixture: Fixture = undefined;
     try fixture.init(allocator, &.{
@@ -3216,10 +3214,10 @@ test "scmView: commit without changes reports and does not call the host" {
     input.setVisible(true);
     input.setValue("message", false);
     fixture.view.refresh();
-    try testing.expect(!fixture.view.commitInput());
-    try testing.expectEqualStrings("No changes to commit", fixture.host.last_status.?);
-    try testing.expectEqual(@as(usize, 0), fixture.host.committed);
-    try testing.expectEqualStrings("message", input.value());
+    try testing.expect(fixture.view.commitInput());
+    try testing.expectEqual(@as(usize, 1), fixture.host.committed);
+    try testing.expectEqualStrings("message", fixture.host.last_commit.?);
+    try testing.expectEqualStrings("", input.value());
 }
 
 // Port the upstream ViewMode/SortKey actions here. Their existing terminal

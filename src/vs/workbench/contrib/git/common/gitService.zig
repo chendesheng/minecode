@@ -225,6 +225,10 @@ pub const GitCommitOptions = struct {
     /// Overrides whether the commit is signed. Leaves the user's signing
     /// configuration in effect when null.
     sign_commit: ?bool = null,
+    /// Adds `--signoff` (upstream `CommitOptions.signoff`).
+    sign_off: bool = false,
+    /// Adds `--allow-empty` (upstream `CommitOptions.empty`).
+    allow_empty: bool = false,
 };
 
 /// Mirror of the Git extension's Submodule descriptor. The native Git

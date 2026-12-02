@@ -10035,11 +10035,16 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         try std.testing.expect(subject != null);
         try std.testing.expect(std.mem.indexOf(u8, subject.?, "scm commit message") != null);
 
-        // With an empty index the terminal's smart-commit path stages the
-        // changed files before committing.
+        // With an empty index the smart-commit prompt stages the changed
+        // files before committing.
         input.setValue("smart commit", false);
         workbench.scm.changes.?.refresh();
         _ = try workbench.commands.execute("git.commit");
+        try std.testing.expect(workbench.isDialogOpen());
+        const smart_prompt = workbench.dialog_handler.current orelse return error.TestExpectedDialog;
+        try std.testing.expect(std.mem.indexOf(u8, smart_prompt.message, "There are no staged changes to commit.") != null);
+        var accept_smart = ui.KeyEvent{ .key = .enter };
+        try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &accept_smart));
         const after_smart = provider.repository.stateRef();
         try std.testing.expectEqual(@as(usize, 0), after_smart.index_changes.len);
         try std.testing.expectEqual(@as(usize, 0), after_smart.working_tree_changes.len);
@@ -15987,6 +15992,30 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     const refreshed = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
     try std.testing.expect(std.mem.indexOf(u8, refreshed.item.text(), "feature") != null);
 
+    // git.branchProtection marks the protected branch with the lock glyph in
+    // the status entry and the checkout picker.
+    var protected_branches = std.json.Array.init(allocator);
+    defer protected_branches.deinit();
+    try protected_branches.append(.{ .string = "feature" });
+    try workbench.setUserConfigurationValue("git.branchProtection", .{ .array = protected_branches });
+    const protected_entry = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
+    try std.testing.expect(std.mem.startsWith(u8, protected_entry.item.text(), "\u{26BF}"));
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
+    var protected_index: ?usize = null;
+    for (picker.items.items, 0..) |item, index| {
+        if (item == .item and std.mem.eql(u8, item.item.id, "ref:local:feature")) {
+            protected_index = index;
+            break;
+        }
+    }
+    try std.testing.expect(protected_index != null);
+    try std.testing.expect(std.mem.startsWith(u8, picker.items.items[protected_index.?].item.label, "\u{26BF}"));
+    try closeQuickAccess(workbench);
+    var no_protected_branches = std.json.Array.init(allocator);
+    defer no_protected_branches.deinit();
+    try workbench.setUserConfigurationValue("git.branchProtection", .{ .array = no_protected_branches });
+
     // A dirty worktree asks for the upstream recovery choice; "Stash &
     // Checkout" stores the changes, switches branches and keeps them in the
     // stash.
@@ -16143,4 +16172,160 @@ test "Workbench: git status bar sync pulls the upstream and clears behind count"
     try std.testing.expect(head != null and upstream != null);
     try std.testing.expectEqualStrings(std.mem.trim(u8, upstream.?, " \t\r\n"), std.mem.trim(u8, head.?, " \t\r\n"));
     try std.testing.expect(provider.repository.stateRef().head.?.behind.? == 0);
+}
+
+test "Workbench: git sync warns when the branch might have been rebased" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buffer);
+    const root = root_buffer[0..root_len];
+
+    const remote_root = try std.fs.path.join(allocator, &.{ root, "origin.git" });
+    defer allocator.free(remote_root);
+    const local_root = try std.fs.path.join(allocator, &.{ root, "local" });
+    defer allocator.free(local_root);
+    if (!try runGitTest(allocator, root, &.{ "init", "--bare", remote_root })) return error.SkipZigTest;
+    _ = try runGitTest(allocator, remote_root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+    if (!try runGitTest(allocator, root, &.{ "init", local_root })) return error.SkipZigTest;
+    _ = try runGitTest(allocator, local_root, &.{ "config", "core.autocrlf", "false" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "user.name", "Test User" });
+    _ = try runGitTest(allocator, local_root, &.{ "config", "user.email", "test@example.com" });
+    _ = try runGitTest(allocator, local_root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "local\n" });
+    if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+    const remote_url = try gitFileUrl(allocator, remote_root);
+    defer allocator.free(remote_url);
+    if (!try runGitTest(allocator, local_root, &.{ "remote", "add", "origin", remote_url })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, local_root, &.{ "push", "-u", "origin", "main" })) return error.SkipZigTest;
+    // Amending leaves a commit whose patch is already upstream, which is what
+    // `git log --cherry` reports as a possibly rebased branch.
+    if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "--amend", "-m", "amended" })) return error.SkipZigTest;
+    const amended_head = try captureGitTest(allocator, local_root, &.{ "rev-parse", "HEAD" });
+    defer if (amended_head) |value| allocator.free(value);
+    try std.testing.expect(amended_head != null);
+
+    const path = try std.fs.path.join(allocator, &.{ local_root, "a.txt" });
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const settings = try std.fs.path.join(allocator, &.{ local_root, ".git", "test-settings.json" });
+    defer allocator.free(settings);
+    try workbench.setUserSettingsPaths(&.{settings});
+    try workbench.initSidebar(local_root);
+    pumpSidebarForTests(workbench);
+    try workbench.initGit();
+    try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
+
+    var frame: std.Io.Writer.Allocating = .init(allocator);
+    defer frame.deinit();
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expect(try clickStatusEntry(workbench, "status.scm.1"));
+    try std.testing.expect(workbench.isDialogOpen());
+    const dialog = workbench.dialog_handler.current orelse return error.TestExpectedDialog;
+    try std.testing.expectEqualStrings("It looks like the current branch \"main\" might have been rebased. Are you sure you still want to pull into it?", dialog.message);
+    try std.testing.expectEqualStrings("Always Pull", dialog.buttons[0]);
+    try std.testing.expectEqualStrings("Pull", dialog.buttons[1]);
+    try std.testing.expectEqualStrings("Don't Pull", dialog.buttons[2]);
+
+    // Don't Pull aborts without moving HEAD.
+    var move_right = ui.KeyEvent{ .key = .right };
+    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &move_right));
+    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &move_right));
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    try std.testing.expect(!workbench.isDialogOpen());
+    const head_after = try captureGitTest(allocator, local_root, &.{ "rev-parse", "HEAD" });
+    defer if (head_after) |value| allocator.free(value);
+    try std.testing.expect(head_after != null);
+    try std.testing.expectEqualStrings(std.mem.trim(u8, amended_head.?, " \t\r\n"), std.mem.trim(u8, head_after.?, " \t\r\n"));
+
+    // git.ignoreRebaseWarning skips the warning entirely.
+    try workbench.setUserConfigurationValue("git.ignoreRebaseWarning", .{ .bool = true });
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expect(try clickStatusEntry(workbench, "status.scm.1"));
+    try std.testing.expect(!workbench.isDialogOpen());
+}
+
+test "Workbench: git commit dialogs cover smart commit, empty commit and signoff" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buffer);
+    const root = root_buffer[0..root_len];
+    if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+    _ = try runGitTest(allocator, root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+    _ = try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" });
+    _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
+    _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "one\n" });
+    if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+    if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+
+    const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const settings = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
+    defer allocator.free(settings);
+    try workbench.setUserSettingsPaths(&.{settings});
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+    try workbench.initGit();
+
+    const scm_repository = workbench.scm.service_api.?.repositories()[0];
+
+    // An unstaged change with no staged changes asks for smart commit.
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "changed\n" });
+    workbench.refreshGitStatus();
+    scm_repository.input.setValue("smart", false);
+    try std.testing.expect(workbench.scm.changes.?.commitInput());
+    try std.testing.expect(workbench.isDialogOpen());
+    const smart_dialog = workbench.dialog_handler.current orelse return error.TestExpectedDialog;
+    try std.testing.expect(std.mem.indexOf(u8, smart_dialog.message, "There are no staged changes to commit.") != null);
+    try std.testing.expectEqualStrings("Yes", smart_dialog.buttons[0]);
+    try std.testing.expectEqualStrings("Always", smart_dialog.buttons[1]);
+    try std.testing.expectEqualStrings("Never", smart_dialog.buttons[2]);
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    try std.testing.expect(!workbench.isDialogOpen());
+    const smart_subject = try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%s" });
+    defer if (smart_subject) |value| allocator.free(value);
+    try std.testing.expectEqualStrings("smart", std.mem.trim(u8, smart_subject.?, " \t\r\n"));
+    const smart_status = try captureGitTest(allocator, root, &.{ "status", "--porcelain" });
+    defer if (smart_status) |value| allocator.free(value);
+    try std.testing.expectEqualStrings("", std.mem.trim(u8, smart_status.?, " \t\r\n"));
+
+    // A clean worktree offers the Create Empty Commit prompt.
+    workbench.refreshGitStatus();
+    scm_repository.input.setValue("empty", false);
+    try std.testing.expect(workbench.scm.changes.?.commitInput());
+    try std.testing.expect(workbench.isDialogOpen());
+    const empty_dialog = workbench.dialog_handler.current orelse return error.TestExpectedDialog;
+    try std.testing.expectEqualStrings("There are no changes to commit.", empty_dialog.message);
+    try std.testing.expectEqualStrings("Create Empty Commit", empty_dialog.buttons[0]);
+    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    try std.testing.expect(!workbench.isDialogOpen());
+    const empty_subject = try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%s" });
+    defer if (empty_subject) |value| allocator.free(value);
+    try std.testing.expectEqualStrings("empty", std.mem.trim(u8, empty_subject.?, " \t\r\n"));
+
+    // git.alwaysSignOff appends the trailer without a prompt.
+    try workbench.setUserConfigurationValue("git.enableSmartCommit", .{ .bool = true });
+    try workbench.setUserConfigurationValue("git.alwaysSignOff", .{ .bool = true });
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "signed\n" });
+    workbench.refreshGitStatus();
+    scm_repository.input.setValue("signed", false);
+    try std.testing.expect(workbench.scm.changes.?.commitInput());
+    try std.testing.expect(!workbench.isDialogOpen());
+    const signed_body = try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%B" });
+    defer if (signed_body) |value| allocator.free(value);
+    try std.testing.expect(std.mem.indexOf(u8, signed_body.?, "Signed-off-by: Test User <test@example.com>") != null);
 }
