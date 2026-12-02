@@ -76,9 +76,9 @@ Implemented in the terminal tree:
   normalization, augment detection) and
   `browser/model/inlineCompletionIsVisible.zig` (cursor/prefix/subsequence
   visibility) are ported with tests; `computeGhostText.zig` now covers prefix,
-  subword and smart-mode bracket-aware diffing (preview-suffix splitting is
-  deferred). The session applies the visibility rule before showing a
-  completion. The inline-edit view kinds and the
+  subword and smart-mode bracket-aware diffing, including preview-suffix
+  parts (the upstream diff cache is deferred). The session applies the
+  visibility rule before showing a completion. The inline-edit view kinds and the
   jump/accept tab decision are ported in
   `browser/view/inlineEdits/inlineEditsViewInterface.zig`.
 - Inline completions and next edits: `ghostText.zig` now supports

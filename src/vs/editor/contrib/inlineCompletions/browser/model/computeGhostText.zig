@@ -3,7 +3,8 @@
 //
 // Prefix, subword and smart modes use the shared LCS diff and produce the
 // same insertion-only parts as upstream; smart mode encodes parentheses by
-// nesting level/group. The preview-suffix split remains deferred.
+// nesting level/group and the preview suffix is split into italic parts.
+// The upstream last-request diff cache is not ported.
 const std = @import("std");
 const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const TextReplacement = @import("../../../../common/core/edits/textEdit.zig").TextReplacement;
@@ -17,6 +18,8 @@ pub const Mode = enum { prefix, subword, subword_smart };
 pub const Part = struct {
     column: usize,
     text: []u8,
+    /// The italic preview suffix shown after the non-preview insertion.
+    preview: bool = false,
 };
 
 pub const GhostText = struct {
@@ -90,10 +93,7 @@ pub fn computeGhostText(allocator: std.mem.Allocator, edit: TextReplacement, mod
     const value = try model.getValueInRange(e.range, .LF);
     defer value.deinit();
     if (value.items.len > 5000 or e.text.len > 5000) return null;
-    if (preview_suffix_length > 0) {
-        // The non-preview split is only consumed by the subword modes.
-        return null;
-    }
+    const preview_start = if (preview_suffix_length >= e.text.len) 0 else e.text.len - preview_suffix_length;
     const changes = if (mode == .subword_smart)
         (try smartStringDiff(allocator, value.items, e.text)) orelse return null
     else
@@ -119,7 +119,13 @@ pub fn computeGhostText(allocator: std.mem.Allocator, edit: TextReplacement, mod
         }
         const start: usize = @intCast(change.modifiedStart);
         const end: usize = @intCast(change.modifiedStart + change.modifiedLength);
-        try parts.append(allocator, .{ .column = insert_column, .text = try allocator.dupe(u8, e.text[start..end]) });
+        const non_preview_end = @max(start, @min(end, preview_start));
+        if (non_preview_end > start) {
+            try parts.append(allocator, .{ .column = insert_column, .text = try allocator.dupe(u8, e.text[start..non_preview_end]) });
+        }
+        if (end > non_preview_end) {
+            try parts.append(allocator, .{ .column = insert_column, .text = try allocator.dupe(u8, e.text[non_preview_end..end]), .preview = true });
+        }
     }
     return .{ .allocator = allocator, .line_number = e.range.startLineNumber, .parts = try parts.toOwnedSlice(allocator) };
 }
@@ -263,4 +269,33 @@ test "computeGhostText smart mode keeps a closing parenthesis match" {
     const rendered = try ghost.render(std.testing.allocator, ")");
     defer std.testing.allocator.free(rendered);
     try std.testing.expectEqualStrings("())", rendered);
+}
+
+test "computeGhostText splits the preview suffix" {
+    const test_support = @import("../../../../test/common/port/testSupport.zig");
+    var ctx = try test_support.TestModel.init(std.testing.allocator, "foo", "nullLanguage");
+    defer ctx.deinit();
+    const edit = TextReplacement.init(Range.init(1, 1, 1, 4), "foobar");
+    var ghost = (try computeGhostText(std.testing.allocator, edit, ctx.model, .prefix, null, 2)).?;
+    defer ghost.deinit();
+    try std.testing.expectEqual(@as(usize, 2), ghost.parts.len);
+    try std.testing.expectEqualStrings("b", ghost.parts[0].text);
+    try std.testing.expect(!ghost.parts[0].preview);
+    try std.testing.expectEqualStrings("ar", ghost.parts[1].text);
+    try std.testing.expect(ghost.parts[1].preview);
+    const rendered = try ghost.render(std.testing.allocator, "foo");
+    defer std.testing.allocator.free(rendered);
+    try std.testing.expectEqualStrings("foobar", rendered);
+}
+
+test "computeGhostText clamps an oversized preview suffix" {
+    const test_support = @import("../../../../test/common/port/testSupport.zig");
+    var ctx = try test_support.TestModel.init(std.testing.allocator, "foo", "nullLanguage");
+    defer ctx.deinit();
+    const edit = TextReplacement.init(Range.init(1, 1, 1, 4), "foobar");
+    var ghost = (try computeGhostText(std.testing.allocator, edit, ctx.model, .prefix, null, 20)).?;
+    defer ghost.deinit();
+    try std.testing.expectEqual(@as(usize, 1), ghost.parts.len);
+    try std.testing.expect(ghost.parts[0].preview);
+    try std.testing.expectEqualStrings("bar", ghost.parts[0].text);
 }
