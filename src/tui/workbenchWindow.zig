@@ -982,7 +982,6 @@ pub const TerminalWorkbench = struct {
             .editors = &self.editor_api,
             .dialogs = &self.dialog_api,
             .publish_arena = std.heap.ArenaAllocator.init(allocator),
-            .checkout_arena = std.heap.ArenaAllocator.init(allocator),
             .host = .{
                 .context = self,
                 .focus_editor = scmFocusEditor,

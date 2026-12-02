@@ -94,6 +94,7 @@ comptime {
     _ = @import("./vs/workbench/test/browser/parts/editor/multiEditorTabsControl.test.zig");
     _ = @import("./extensions/git/src/git.zig");
     _ = @import("./extensions/git/src/statusbar.zig");
+    _ = @import("./extensions/git/src/commands.zig");
     _ = @import("./extensions/git/src/uri.zig");
     _ = @import("./vs/workbench/services/editor/common/editorService.zig");
     _ = @import("./vs/workbench/contrib/scm/browser/scm.contribution.zig");

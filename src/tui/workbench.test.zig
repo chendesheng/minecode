@@ -15982,6 +15982,54 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     const refreshed = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
     try std.testing.expect(std.mem.indexOf(u8, refreshed.item.text(), "feature") != null);
 
+    // Typing a name and picking "Create new branch..." creates and checks out
+    // the branch named by the typed filter text.
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
+    try picker.setValue("created");
+    var create_index: ?usize = null;
+    for (picker.items.items, 0..) |item, index| {
+        if (item == .item and std.mem.eql(u8, item.item.id, "command:create-branch")) {
+            create_index = index;
+            break;
+        }
+    }
+    picker.setActiveIndex(create_index orelse return error.TestExpectedCreateBranchItem);
+    picker.accept();
+    try std.testing.expectEqualStrings("created", provider.repository.stateRef().head.?.ref.name.?);
+
+    // "Checkout detached..." reopens the picker without command items and
+    // without tags, then checks out the selected ref's commit detached.
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
+    var detached_index: ?usize = null;
+    for (picker.items.items, 0..) |item, index| {
+        if (item == .item and std.mem.eql(u8, item.item.id, "command:checkout-detached")) {
+            detached_index = index;
+            break;
+        }
+    }
+    picker.setActiveIndex(detached_index orelse return error.TestExpectedDetachedItem);
+    picker.accept();
+    try std.testing.expect(picker.visible);
+    var detached_ref_index: ?usize = null;
+    var detached_commit: ?[]const u8 = null;
+    for (picker.items.items, 0..) |item, index| {
+        if (item != .item) continue;
+        try std.testing.expect(!std.mem.startsWith(u8, item.item.id, "command:"));
+        if (!std.mem.startsWith(u8, item.item.id, "ref:detached:")) continue;
+        detached_ref_index = index;
+        detached_commit = item.item.id["ref:detached:".len..];
+        break;
+    }
+    const expected_commit = try allocator.dupe(u8, detached_commit orelse return error.TestExpectedDetachedRef);
+    defer allocator.free(expected_commit);
+    picker.setActiveIndex(detached_ref_index.?);
+    picker.accept();
+    const detached_head = provider.repository.stateRef().head orelse return error.TestExpectedHead;
+    try std.testing.expect(detached_head.ref.name == null);
+    try std.testing.expectEqualStrings(expected_commit, detached_head.ref.commit.?);
+
     try workbench.setUserConfigurationValue("git.enableStatusBarSync", .{ .bool = false });
     try std.testing.expect(workbench.statusbar.main_part.model.findEntry("status.scm.1") == null);
     try workbench.setUserConfigurationValue("git.enableStatusBarSync", .{ .bool = true });

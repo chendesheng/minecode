@@ -689,6 +689,28 @@ pub const Git = struct {
         if (!result.term.success()) return error.GitFailed;
     }
 
+    /// Upstream `Git.branch` (renamed to avoid shadowing locals): `git branch
+    /// -q <name> [ref]`, or `git checkout -q -b <name> --no-track [ref]` when
+    /// checking out.
+    pub fn createBranch(self: *Git, root: []const u8, name: []const u8, check_out: bool, ref: ?[]const u8) !void {
+        if (name.len == 0 or std.mem.startsWith(u8, name, "-") or std.mem.indexOfScalar(u8, name, 0) != null) return error.InvalidBranchName;
+        var argv = std.array_list.Managed([]const u8).init(self.allocator);
+        defer argv.deinit();
+        if (check_out) {
+            try argv.appendSlice(&.{ self.exe, "checkout", "-q", "-b", name, "--no-track" });
+        } else {
+            try argv.appendSlice(&.{ self.exe, "branch", "-q", name });
+        }
+        if (ref) |value| {
+            if (value.len == 0 or std.mem.startsWith(u8, value, "-")) return error.InvalidRef;
+            try argv.append(value);
+        }
+        const result = try self.run(argv.items, root, status_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) return error.GitFailed;
+    }
+
     /// Upstream `Repository.findTrackingBranches`: local branches whose
     /// configured upstream is `upstream_ref`, in `for-each-ref` order.
     pub fn findTrackingBranch(self: *Git, allocator: Allocator, root: []const u8, upstream_ref: []const u8) !?[]u8 {

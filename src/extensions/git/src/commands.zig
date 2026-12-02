@@ -1,10 +1,10 @@
 // Port of the native commit, resource, checkout, sync and publish command subset
 // of vscode/extensions/git/src/commands.ts. The terminal accepts the smart-commit
 // prompt automatically when the index is empty; signing/branch-protection,
-// checkout dirty-worktree recovery, branch creation, empty-commit dialogs and
-// async operation progress are not ported. Commands own their captured paths
-// and report results to the status and repository-refresh boundary; there is no
-// Workbench dependency.
+// checkout dirty-worktree recovery, empty-commit dialogs and async operation
+// progress are not ported. Commands own their captured paths and report results
+// to the status and repository-refresh boundary; there is no Workbench
+// dependency.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const repository_mod = @import("repository.zig");
@@ -233,6 +233,21 @@ pub const Commands = struct {
         self.host.did_run_operation(self.host.context);
     }
 
+    /// Upstream `Repository.branch`: create a branch and optionally check it
+    /// out (`git checkout -q -b <name> --no-track [ref]`).
+    pub fn createBranch(self: Commands, name: []const u8, check_out: bool, ref: ?[]const u8) !void {
+        const git = self.repository.git orelse return error.NoGit;
+        try git.createBranch(self.repository.root, name, check_out, ref);
+        self.host.did_run_operation(self.host.context);
+    }
+
+    /// Upstream `git.checkoutDetached`: `git checkout --detach <treeish>`.
+    pub fn checkoutDetached(self: Commands, treeish: []const u8) !void {
+        const git = self.repository.git orelse return error.NoGit;
+        try git.checkout(self.repository.root, treeish, .{ .detached = true });
+        self.host.did_run_operation(self.host.context);
+    }
+
     /// Upstream `CommandCenter._sync`: pull the configured upstream and push
     /// local commits. Commands are synchronous in the terminal, so progress
     /// and cancellation are not represented.
@@ -408,8 +423,6 @@ pub const CommandContribution = struct {
     dialogs: *const dialogs.IDialogService,
     publish_arena: std.heap.ArenaAllocator,
     publish_root: ?[]const u8 = null,
-    checkout_arena: std.heap.ArenaAllocator,
-    checkout_root: ?[]const u8 = null,
     host: struct {
         context: *anyopaque,
         focus_editor: *const fn (*anyopaque) void,
@@ -531,12 +544,6 @@ pub const CommandContribution = struct {
         }
     }
 
-    /// `git.checkout`: no treeish argument means the interactive branch/tag
-    /// picker. Always targets the active repository.
-    pub fn checkout(self: *CommandContribution) void {
-        self.openCheckoutPicker() catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
-    }
-
     /// `git.sync`: reproduce the upstream confirmation before pulling and
     /// pushing. `OK, Don't Show Again` persists `git.confirmSync=false`.
     pub fn sync(self: *CommandContribution) void {
@@ -631,43 +638,111 @@ pub const CommandContribution = struct {
 
     const CheckoutKind = enum { local, remote, tag };
 
-    fn openCheckoutPicker(self: *CommandContribution) !void {
+    /// Per-picker state: the ref item labels live in this arena until the
+    /// picker hides, so opening another picker from an accepted item cannot
+    /// invalidate the items of either picker.
+    const CheckoutPresentation = struct {
+        contribution: *CommandContribution,
+        arena: std.heap.ArenaAllocator,
+        root: []const u8,
+        detached: bool,
+    };
+
+    const BranchFromPresentation = struct {
+        contribution: *CommandContribution,
+        arena: std.heap.ArenaAllocator,
+        root: []const u8,
+    };
+
+    /// Owned by `quick_input.input`; the result handler frees it.
+    const CreateBranchPrompt = struct {
+        contribution: *CommandContribution,
+        root: []u8,
+        target: ?[]u8,
+        prefix: []u8,
+    };
+
+    fn branchSortOrder(self: *const CommandContribution) git_mod.GitRefSort {
+        const value = self.configString("git.branchSortOrder") orelse return .alphabetically;
+        return std.meta.stringToEnum(git_mod.GitRefSort, value) orelse .alphabetically;
+    }
+
+    /// `git.checkout`: no treeish argument means the interactive branch/tag
+    /// picker. Always targets the active repository.
+    pub fn checkout(self: *CommandContribution) void {
+        self.openCheckoutPicker(false) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+    }
+
+    /// `git.checkoutDetached`: the branch picker in detached mode.
+    pub fn checkoutDetached(self: *CommandContribution) void {
+        self.openCheckoutPicker(true) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+    }
+
+    /// `git.branch`: prompt for a branch name and create it from HEAD.
+    pub fn branch(self: *CommandContribution) void {
+        const repository = self.model.repository orelse return;
+        self.promptCreateBranchName(repository.root, null, "");
+    }
+
+    /// `git.branchFrom`: pick a ref, then prompt for the branch name.
+    pub fn branchFrom(self: *CommandContribution) void {
+        const repository = self.model.repository orelse return;
+        self.openBranchFromPicker(repository.root) catch |err| self.status("Create branch failed: {s}", .{@errorName(err)});
+    }
+
+    fn openCheckoutPicker(self: *CommandContribution, detached: bool) !void {
         const repository = self.model.repository orelse return error.NoRepository;
         const git = repository.git orelse return error.NoGit;
         if (self.quick_input.isVisible()) self.quick_input.hide();
-        _ = self.checkout_arena.reset(.retain_capacity);
-        self.checkout_root = null;
-        const arena = self.checkout_arena.allocator();
-        const root = try arena.dupe(u8, repository.root);
-        errdefer {
-            self.checkout_root = null;
-            _ = self.checkout_arena.reset(.retain_capacity);
-        }
-        self.checkout_root = root;
 
-        const sort: git_mod.GitRefSort = if (self.configString("git.branchSortOrder")) |value|
-            std.meta.stringToEnum(git_mod.GitRefSort, value) orelse .alphabetically
-        else
-            .alphabetically;
-        const refs = try git.getRefs(arena, root, .{ .sort = sort }, git_mod.CancellationToken.None);
+        const state = try self.allocator.create(CheckoutPresentation);
+        state.* = .{
+            .contribution = self,
+            .arena = std.heap.ArenaAllocator.init(self.allocator),
+            .root = "",
+            .detached = detached,
+        };
+        errdefer destroyCheckoutPresentation(state);
+        const arena = state.arena.allocator();
+        state.root = try arena.dupe(u8, repository.root);
+
+        const refs = try git.getRefs(arena, state.root, .{ .sort = self.branchSortOrder() }, git_mod.CancellationToken.None);
         const short_length = self.configInteger("git.commitShortHashLength", 7);
 
         var items = std.array_list.Managed(QuickPickItem).init(arena);
-        for (self.checkoutKinds()) |kind| {
+        if (!detached) {
+            // Upstream CheckoutCommandItem labels (ThemeIcons become plain
+            // glyphs). `alwaysShow` keeps the commands visible while a branch
+            // name is typed so it can become the new branch name.
+            try items.append(.{ .item = .{ .id = "command:create-branch", .label = "+ Create new branch...", .always_show = true } });
+            try items.append(.{ .item = .{ .id = "command:create-branch-from", .label = "+ Create new branch from...", .always_show = true } });
+            try items.append(.{ .item = .{ .id = "command:checkout-detached", .label = "\u{23CF} Checkout detached...", .always_show = true } });
+        }
+        for (self.checkoutKinds(detached)) |kind| {
             const typed = kind orelse continue;
-            try self.appendCheckoutGroup(&items, refs, typed, short_length);
+            try self.appendCheckoutGroup(arena, &items, refs, typed, short_length, detached);
         }
         const picks = try items.toOwnedSlice();
         try self.quick_input.showPick(picks, .{
-            .placeholder = "Select a branch or tag to checkout",
-            .cleanup = cleanupCheckout,
-            .cleanup_context = self,
-        }, onCheckoutPick, self);
+            .placeholder = if (detached) "Select a branch to checkout in detached mode" else "Select a branch or tag to checkout",
+            .cleanup = cleanupCheckoutPresentation,
+            .cleanup_context = state,
+        }, onCheckoutPick, state);
     }
 
-    fn checkoutKinds(self: *const CommandContribution) [3]?CheckoutKind {
+    fn destroyCheckoutPresentation(state: *CheckoutPresentation) void {
+        const allocator = state.contribution.allocator;
+        state.arena.deinit();
+        allocator.destroy(state);
+    }
+
+    fn cleanupCheckoutPresentation(context: *anyopaque) void {
+        destroyCheckoutPresentation(@ptrCast(@alignCast(context)));
+    }
+
+    fn checkoutKinds(self: *const CommandContribution, detached: bool) [3]?CheckoutKind {
         var result = [_]?CheckoutKind{ null, null, null };
-        const value = self.configuration.getValue("git.checkoutType") orelse return .{ .local, .remote, .tag };
+        const value = self.configuration.getValue("git.checkoutType") orelse return defaultCheckoutKinds(detached);
         var index: usize = 0;
         switch (value.*) {
             .string => |text| appendCheckoutKind(&result, &index, text),
@@ -676,8 +751,16 @@ pub const CommandContribution = struct {
             },
             else => {},
         }
-        if (index == 0) return .{ .local, .remote, .tag };
+        if (index == 0) return defaultCheckoutKinds(detached);
+        // Upstream removes tags from the detached-mode picker.
+        if (detached) for (&result) |*kind| {
+            if (kind.* == .tag) kind.* = null;
+        };
         return result;
+    }
+
+    fn defaultCheckoutKinds(detached: bool) [3]?CheckoutKind {
+        return if (detached) .{ .local, .remote, null } else .{ .local, .remote, .tag };
     }
 
     fn appendCheckoutKind(result: *[3]?CheckoutKind, index: *usize, value: []const u8) void {
@@ -696,8 +779,15 @@ pub const CommandContribution = struct {
         index.* += 1;
     }
 
-    fn appendCheckoutGroup(self: *CommandContribution, items: *std.array_list.Managed(QuickPickItem), refs: []const git_mod.GitRef, kind: CheckoutKind, short_length: usize) !void {
-        const arena = self.checkout_arena.allocator();
+    fn appendCheckoutGroup(
+        _: *CommandContribution,
+        arena: Allocator,
+        items: *std.array_list.Managed(QuickPickItem),
+        refs: []const git_mod.GitRef,
+        kind: CheckoutKind,
+        short_length: usize,
+        detached: bool,
+    ) !void {
         var first = true;
         for (refs) |ref| {
             const matches = switch (kind) {
@@ -726,8 +816,12 @@ pub const CommandContribution = struct {
                 .remote => try std.fmt.allocPrint(arena, "Remote branch at {s}", .{shortCommit(ref.commit, short_length)}),
                 .tag => try std.fmt.allocPrint(arena, "Tag at {s}", .{shortCommit(ref.commit, short_length)}),
             };
+            const id = if (detached)
+                try std.fmt.allocPrint(arena, "ref:detached:{s}", .{ref.commit orelse name})
+            else
+                try std.fmt.allocPrint(arena, "ref:{s}:{s}", .{ @tagName(kind), name });
             try items.append(.{ .item = .{
-                .id = try std.fmt.allocPrint(arena, "ref:{s}:{s}", .{ @tagName(kind), name }),
+                .id = id,
                 .label = try std.fmt.allocPrint(arena, "{s} {s}", .{ glyph, name }),
                 .description = description,
             } });
@@ -739,34 +833,171 @@ pub const CommandContribution = struct {
         return value[0..@min(value.len, @max(length, 1))];
     }
 
-    fn cleanupCheckout(context: *anyopaque) void {
-        const self: *CommandContribution = @ptrCast(@alignCast(context));
-        self.checkout_root = null;
-        _ = self.checkout_arena.reset(.retain_capacity);
-    }
-
     fn onCheckoutPick(context: *anyopaque, picker: *QuickPick) !void {
-        const self: *CommandContribution = @ptrCast(@alignCast(context));
-        const root = self.checkout_root orelse return;
+        const state: *CheckoutPresentation = @ptrCast(@alignCast(context));
+        const self = state.contribution;
         const item = picker.selectedItem() orelse picker.activeItem() orelse return;
-        const repository = self.model.repositoryForRoot(root) orelse {
+        const id = item.id;
+        if (std.mem.eql(u8, id, "command:create-branch")) {
+            self.promptCreateBranchName(state.root, null, picker.value.items);
+            return;
+        }
+        if (std.mem.eql(u8, id, "command:create-branch-from")) {
+            self.openBranchFromPicker(state.root) catch |err| self.status("Create branch failed: {s}", .{@errorName(err)});
+            return;
+        }
+        if (std.mem.eql(u8, id, "command:checkout-detached")) {
+            self.openCheckoutPicker(true) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+            return;
+        }
+        const repository = self.model.repositoryForRoot(state.root) orelse {
             self.status("Checkout failed: repository changed", .{});
             return;
         };
-        const id = item.id;
-        if (std.mem.startsWith(u8, id, "ref:local:")) {
-            self.commandsFor(repository).checkout(id["ref:local:".len..], .{}) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+        const repository_commands = self.commandsFor(repository);
+        if (std.mem.startsWith(u8, id, "ref:detached:")) {
+            repository_commands.checkoutDetached(id["ref:detached:".len..]) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+        } else if (std.mem.startsWith(u8, id, "ref:local:")) {
+            repository_commands.checkout(id["ref:local:".len..], .{}) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
         } else if (std.mem.startsWith(u8, id, "ref:remote:")) {
-            self.commandsFor(repository).checkoutRemote(id["ref:remote:".len..]) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+            repository_commands.checkoutRemote(id["ref:remote:".len..]) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
         } else if (std.mem.startsWith(u8, id, "ref:tag:")) {
-            self.commandsFor(repository).checkout(id["ref:tag:".len..], .{}) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
+            repository_commands.checkout(id["ref:tag:".len..], .{}) catch |err| self.status("Checkout failed: {s}", .{@errorName(err)});
         }
+    }
+
+    fn openBranchFromPicker(self: *CommandContribution, root: []const u8) !void {
+        const repository = self.model.repositoryForRoot(root) orelse return error.RepositoryChanged;
+        const git = repository.git orelse return error.NoGit;
+        if (self.quick_input.isVisible()) self.quick_input.hide();
+
+        const state = try self.allocator.create(BranchFromPresentation);
+        state.* = .{
+            .contribution = self,
+            .arena = std.heap.ArenaAllocator.init(self.allocator),
+            .root = "",
+        };
+        errdefer destroyBranchFromPresentation(state);
+        const arena = state.arena.allocator();
+        state.root = try arena.dupe(u8, root);
+
+        const refs = try git.getRefs(arena, state.root, .{ .sort = self.branchSortOrder() }, git_mod.CancellationToken.None);
+        const short_length = self.configInteger("git.commitShortHashLength", 7);
+        var items = std.array_list.Managed(QuickPickItem).init(arena);
+        const head_commit = if (repository.repository.stateRef().head) |head| head.ref.commit else null;
+        try items.append(.{ .item = .{
+            .id = "ref:head",
+            .label = "HEAD",
+            .description = try arena.dupe(u8, shortCommit(head_commit, short_length)),
+            .always_show = true,
+        } });
+        for (self.checkoutKinds(false)) |kind| {
+            const typed = kind orelse continue;
+            try self.appendCheckoutGroup(arena, &items, refs, typed, short_length, false);
+        }
+        const picks = try items.toOwnedSlice();
+        try self.quick_input.showPick(picks, .{
+            .placeholder = "Select a ref to create the branch from",
+            .cleanup = cleanupBranchFromPresentation,
+            .cleanup_context = state,
+        }, onBranchFromPick, state);
+    }
+
+    fn destroyBranchFromPresentation(state: *BranchFromPresentation) void {
+        const allocator = state.contribution.allocator;
+        state.arena.deinit();
+        allocator.destroy(state);
+    }
+
+    fn cleanupBranchFromPresentation(context: *anyopaque) void {
+        destroyBranchFromPresentation(@ptrCast(@alignCast(context)));
+    }
+
+    fn onBranchFromPick(context: *anyopaque, picker: *QuickPick) !void {
+        const state: *BranchFromPresentation = @ptrCast(@alignCast(context));
+        const self = state.contribution;
+        const item = picker.selectedItem() orelse picker.activeItem() orelse return;
+        const id = item.id;
+        var target: ?[]const u8 = null;
+        if (std.mem.startsWith(u8, id, "ref:local:")) {
+            target = id["ref:local:".len..];
+        } else if (std.mem.startsWith(u8, id, "ref:remote:")) {
+            target = id["ref:remote:".len..];
+        } else if (std.mem.startsWith(u8, id, "ref:tag:")) {
+            target = id["ref:tag:".len..];
+        }
+        self.promptCreateBranchName(state.root, target, "");
+    }
+
+    fn promptCreateBranchName(self: *CommandContribution, root: []const u8, target: ?[]const u8, default_name: []const u8) void {
+        const trimmed = std.mem.trim(u8, default_name, " \t\r\n");
+        if (trimmed.len > 0) {
+            self.createBranchFromName(root, target, trimmed) catch |err| self.status("Create branch failed: {s}", .{@errorName(err)});
+            return;
+        }
+        const prefix = self.configString("git.branchPrefix") orelse "";
+        const state = self.createBranchPrompt(root, target, prefix) catch {
+            self.status("Create branch failed: out of memory", .{});
+            return;
+        };
+        self.quick_input.input("Branch name", completeCreateBranchName, state) catch |err| {
+            freeCreateBranchPrompt(state);
+            self.status("Create branch failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    fn createBranchPrompt(self: *CommandContribution, root: []const u8, target: ?[]const u8, prefix: []const u8) !*CreateBranchPrompt {
+        const state = try self.allocator.create(CreateBranchPrompt);
+        errdefer self.allocator.destroy(state);
+        const root_copy = try self.allocator.dupe(u8, root);
+        errdefer self.allocator.free(root_copy);
+        const prefix_copy = try self.allocator.dupe(u8, prefix);
+        errdefer self.allocator.free(prefix_copy);
+        var target_copy: ?[]u8 = null;
+        errdefer if (target_copy) |value| self.allocator.free(value);
+        if (target) |value| target_copy = try self.allocator.dupe(u8, value);
+        state.* = .{ .contribution = self, .root = root_copy, .target = target_copy, .prefix = prefix_copy };
+        return state;
+    }
+
+    fn freeCreateBranchPrompt(state: *CreateBranchPrompt) void {
+        const allocator = state.contribution.allocator;
+        allocator.free(state.root);
+        if (state.target) |value| allocator.free(value);
+        allocator.free(state.prefix);
+        allocator.destroy(state);
+    }
+
+    fn completeCreateBranchName(context: *anyopaque, value: ?[]const u8) !void {
+        const state: *CreateBranchPrompt = @ptrCast(@alignCast(context));
+        defer freeCreateBranchPrompt(state);
+        const typed = value orelse return;
+        const self = state.contribution;
+        var combined = std.array_list.Managed(u8).init(self.allocator);
+        defer combined.deinit();
+        try combined.appendSlice(state.prefix);
+        try combined.appendSlice(typed);
+        const trimmed = std.mem.trim(u8, combined.items, " \t\r\n");
+        if (trimmed.len == 0) {
+            self.status("Branch name is required", .{});
+            return;
+        }
+        self.createBranchFromName(state.root, state.target, trimmed) catch |err| self.status("Create branch failed: {s}", .{@errorName(err)});
+    }
+
+    fn createBranchFromName(self: *CommandContribution, root: []const u8, target: ?[]const u8, raw: []const u8) !void {
+        const repository = self.model.repositoryForRoot(root) orelse return error.RepositoryChanged;
+        const whitespace_char = self.configString("git.branchWhitespaceChar") orelse "-";
+        const name = try sanitizeBranchName(self.allocator, raw, whitespace_char);
+        defer self.allocator.free(name);
+        if (name.len == 0) return error.EmptyBranchName;
+        const repository_commands = self.commandsFor(repository);
+        try repository_commands.createBranch(name, true, target);
     }
 
     pub fn deinit(self: *CommandContribution) void {
         if (self.quick_input.handler_context == @as(*anyopaque, self)) self.quick_input.hide();
         self.publish_arena.deinit();
-        self.checkout_arena.deinit();
     }
 
     fn status(self: *CommandContribution, comptime fmt: []const u8, args: anytype) void {
@@ -1143,12 +1374,29 @@ pub const CommandContribution = struct {
         self.checkout();
     }
 
+    fn checkoutDetachedAction(self: *CommandContribution) !void {
+        self.checkoutDetached();
+    }
+
+    fn branchAction(self: *CommandContribution) !void {
+        self.branch();
+    }
+
+    fn branchFromAction(self: *CommandContribution) !void {
+        self.branchFrom();
+    }
+
     fn syncAction(self: *CommandContribution) !void {
         self.sync();
     }
 
-    pub fn checkoutActions(self: *CommandContribution) [1]platform_actions.Action2 {
-        return .{self.visibleActionDescriptor("git.checkout", "Checkout to...", checkoutAction)};
+    pub fn checkoutActions(self: *CommandContribution) [4]platform_actions.Action2 {
+        return .{
+            self.visibleActionDescriptor("git.checkout", "Checkout to...", checkoutAction),
+            self.visibleActionDescriptor("git.checkoutDetached", "Checkout to (Detached)...", checkoutDetachedAction),
+            self.visibleActionDescriptor("git.branch", "Create Branch...", branchAction),
+            self.visibleActionDescriptor("git.branchFrom", "Create Branch From...", branchFromAction),
+        };
     }
 
     pub fn refreshActions(self: *CommandContribution) [2]platform_actions.Action2 {
@@ -1175,3 +1423,71 @@ pub const CommandContribution = struct {
         };
     }
 };
+
+/// Port of `sanitizeBranchName` from commands.ts. Upstream runs a global
+/// JavaScript regular expression that replaces each match with
+/// `whitespaceChar`; this port applies the same replacements in one pass.
+pub fn sanitizeBranchName(allocator: Allocator, name: []const u8, whitespace_char: []const u8) ![]u8 {
+    const replacement: []const u8 = if (whitespace_char.len > 0) whitespace_char else "-";
+    var trimmed = std.mem.trim(u8, name, " \t\r\n");
+    while (trimmed.len > 0 and trimmed[0] == '-') trimmed = trimmed[1..];
+    var out = std.array_list.Managed(u8).init(allocator);
+    errdefer out.deinit();
+    var index: usize = 0;
+    while (index < trimmed.len) {
+        const rest = trimmed[index..];
+        if (std.mem.startsWith(u8, rest, "/.")) {
+            try out.appendSlice(replacement);
+            index += 2;
+        } else if (std.mem.startsWith(u8, rest, "..")) {
+            try out.appendSlice(replacement);
+            index += 2;
+        } else if (std.mem.startsWith(u8, rest, ".lock/")) {
+            try out.appendSlice(replacement);
+            index += ".lock/".len;
+        } else if (std.mem.eql(u8, rest, ".lock")) {
+            try out.appendSlice(replacement);
+            index += ".lock".len;
+        } else if (rest.len == 1 and (rest[0] == '/' or rest[0] == '.' or rest[0] == ']')) {
+            try out.appendSlice(replacement);
+            index += 1;
+        } else if (index == 0 and rest[0] == '.') {
+            try out.appendSlice(replacement);
+            index += 1;
+        } else if (std.ascii.isWhitespace(rest[0]) or rest[0] == '~' or rest[0] == '^' or rest[0] == ':' or rest[0] == '\\' or rest[0] == '*' or rest[0] == '[') {
+            try out.appendSlice(replacement);
+            index += 1;
+        } else {
+            try out.append(rest[0]);
+            index += 1;
+        }
+    }
+    return out.toOwnedSlice();
+}
+
+test "sanitizeBranchName: upstream replacements" {
+    const allocator = std.testing.allocator;
+    const cases = [_]struct { input: []const u8, expected: []const u8 }{
+        .{ .input = "feature/x", .expected = "feature/x" },
+        .{ .input = "my branch", .expected = "my-branch" },
+        .{ .input = "-bad", .expected = "bad" },
+        .{ .input = "a..b", .expected = "a-b" },
+        .{ .input = "a/.b", .expected = "a-b" },
+        .{ .input = "a/b/", .expected = "a/b-" },
+        .{ .input = "x.lock", .expected = "x-" },
+        .{ .input = "x.lock/y", .expected = "x-y" },
+        .{ .input = "a.", .expected = "a-" },
+        .{ .input = "a[", .expected = "a-" },
+        .{ .input = "a]", .expected = "a-" },
+        .{ .input = "a[b", .expected = "a-b" },
+        .{ .input = "a]b", .expected = "a]b" },
+        .{ .input = ".hidden", .expected = "-hidden" },
+        .{ .input = "a~b^c:d", .expected = "a-b-c-d" },
+        .{ .input = "", .expected = "" },
+    };
+    for (cases) |case| {
+        const result = try sanitizeBranchName(allocator, case.input, "-");
+        defer allocator.free(result);
+        try std.testing.expectEqualStrings(case.expected, result);
+    }
+}
