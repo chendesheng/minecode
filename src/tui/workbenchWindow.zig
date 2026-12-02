@@ -4671,6 +4671,7 @@ pub const TerminalWorkbench = struct {
         if (self.problems_view) |*view| view.setIconPresenter(icon_presenter);
         if (self.markers_status) |status| status.setIconPresenter(icon_presenter);
         if (self.language_status_contribution) |contribution| contribution.setIconPresenter(icon_presenter);
+        self.testing_contribution.view.setIconPresenter(icon_presenter);
         self.quick_access.setThemeColors(palette);
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
