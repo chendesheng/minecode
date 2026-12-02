@@ -16012,16 +16012,28 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     try std.testing.expect(protected_index != null);
     try std.testing.expect(std.mem.startsWith(u8, picker.items.items[protected_index.?].item.label, "\u{26BF}"));
     try closeQuickAccess(workbench);
+    try std.testing.expect(!workbench.quick_access.inputService().pickerRef().visible);
     var no_protected_branches = std.json.Array.init(allocator);
     defer no_protected_branches.deinit();
     try workbench.setUserConfigurationValue("git.branchProtection", .{ .array = no_protected_branches });
 
     // A dirty worktree asks for the upstream recovery choice; "Stash &
     // Checkout" stores the changes, switches branches and keeps them in the
-    // stash.
-    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "changed\n" });
+    // stash. Keep the content length different from the checked-out file so
+    // the index cannot treat the write as racily clean.
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "local change\n" });
+    // Let git refresh the index stat cache and prove the worktree is dirty
+    // before asking for the checkout that must fail.
+    const dirty_status = try captureGitTest(allocator, root, &.{ "status", "--porcelain" });
+    defer if (dirty_status) |value| allocator.free(value);
+    try std.testing.expect(dirty_status != null);
+    try std.testing.expect(std.mem.indexOf(u8, dirty_status.?, "a.txt") != null);
+    // The same checkout must be refused by the CLI before the UI command runs;
+    // a non-zero exit leaves HEAD on the feature branch.
+    try std.testing.expect((try captureGitTest(allocator, root, &.{ "checkout", "-q", "main" })) == null);
     try renderFrame(workbench, &frame.writer);
     try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
+    try std.testing.expect(picker.visible);
     var main_index: ?usize = null;
     for (picker.items.items, 0..) |item, index| {
         if (item == .item and std.mem.eql(u8, item.item.id, "ref:local:main")) {
