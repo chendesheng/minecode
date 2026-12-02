@@ -3,7 +3,6 @@
 const std = @import("std");
 const undo = @import("../../common/undoRedo.zig");
 const UndoRedoService = @import("../../common/undoRedoService.zig").UndoRedoService;
-const EditStackElement = @import("../../../../editor/common/model/editStack.zig").EditStackElement;
 
 const Probe = struct {
     undoes: usize = 0,
@@ -23,13 +22,10 @@ const Probe = struct {
         self.disposals += 1;
     }
     fn interface(self: *Probe, resources: []const std.Uri) undo.IWorkspaceUndoRedoElement {
-        return .{ .allocator = std.testing.allocator, .context = self, .resources = resources, .label = "Workspace edit", .code = "test", .undo_fn = onUndo, .redo_fn = onRedo, .dispose_fn = dispose };
+        return .{ .context = self, .resources = resources, .label = "Workspace edit", .code = "test", .undo_fn = onUndo, .redo_fn = onRedo, .dispose_fn = dispose };
     }
     fn push(self: *Probe, service: *UndoRedoService, resources: []const std.Uri, group: ?*undo.UndoRedoGroup) !void {
-        const element = try std.testing.allocator.create(EditStackElement);
-        errdefer std.testing.allocator.destroy(element);
-        element.* = .{ .workspace = self.interface(resources) };
-        try service.pushElement(element, group, null);
+        try service.pushElement(.{ .workspace = self.interface(resources) }, group, null);
     }
 };
 

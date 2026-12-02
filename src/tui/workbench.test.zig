@@ -11474,7 +11474,8 @@ test "Diff editor commands: multi-resource text edit installs one labeled worksp
     try std.testing.expect(probe.result.?.is_applied);
     const service = left.getUndoRedoService();
     const entry = (try service.getLastElement(left.uri())).?;
-    try std.testing.expect(entry.* == .multiModel);
+    const edit_stack = @import("../vs/editor/common/model/editStack.zig");
+    try std.testing.expect(edit_stack.EditStackElement.fromPlatform(entry).? == .multi_model);
     try std.testing.expectEqual(entry, (try service.getLastElement(right.uri())).?);
     try std.testing.expectEqualStrings("Refactor Both", entry.label());
     try expectLine(left, 1, "replaced first");
@@ -11557,10 +11558,7 @@ test "Diff editor commands: workspace undo and redo asynchronously reopen a clos
         fn invoke(_: *anyopaque) !void {}
         fn dispose(_: *anyopaque) void {}
     };
-    const EditStackElement = @import("../vs/editor/common/model/editStack.zig").EditStackElement;
-    const unrelated_element = try a.create(EditStackElement);
-    unrelated_element.* = .{ .workspace = .{ .allocator = a, .context = @constCast(&{}), .resources = unrelated, .label = "Unrelated history", .code = "test", .undo_fn = NoOp.invoke, .redo_fn = NoOp.invoke, .dispose_fn = NoOp.dispose } };
-    try undo_service.pushElement(unrelated_element, null, null);
+    try undo_service.pushElement(.{ .workspace = .{ .context = @constCast(&{}), .resources = unrelated, .label = "Unrelated history", .code = "test", .undo_fn = NoOp.invoke, .redo_fn = NoOp.invoke, .dispose_fn = NoOp.dispose } }, null, null);
     for (0..5000) |_| {
         if (undo_service.pending_workspace_preparations.count() == 0) break;
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -11705,7 +11703,8 @@ test "Diff editor commands: active workspace snippet edits preserve tabstops and
     try std.testing.expectEqual(Selection.init(1, 1, 1, 5), editor.modelSelection());
     const service = first.getUndoRedoService();
     const entry = (try service.getLastElement(first.uri())).?;
-    try std.testing.expect(entry.* == .multiModel);
+    const edit_stack = @import("../vs/editor/common/model/editStack.zig");
+    try std.testing.expect(edit_stack.EditStackElement.fromPlatform(entry).? == .multi_model);
     try std.testing.expectEqual(entry, (try service.getLastElement(second.uri())).?);
     try std.testing.expectEqualStrings("Snippet refactor", entry.label());
     try first.undo();

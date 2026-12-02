@@ -58,8 +58,3 @@ src/vs/editor/contrib/snippet/test/browser/snippetVariables.test.zig -> src/vs/w
 src/vs/platform/quickinput/browser/quickInputList.zig -> src/vs/workbench/browser/themeColors.zig
 src/vs/platform/quickinput/browser/quickInputList.zig -> src/vs/workbench/services/themes/browser/fileIconThemeData.zig
 
-# platform -> editor: opener and undo/redo.
-src/vs/platform/undoRedo/common/undoRedo.zig -> src/vs/editor/common/model/editStack.zig
-src/vs/platform/undoRedo/common/undoRedoService.zig -> src/vs/editor/common/core/selection.zig
-src/vs/platform/undoRedo/common/undoRedoService.zig -> src/vs/editor/common/model/editStack.zig
-src/vs/platform/undoRedo/test/common/undoRedoService.test.zig -> src/vs/editor/common/model/editStack.zig

@@ -34,198 +34,168 @@ const fromIndexedPair = utils.fromIndexedPair;
 const pair = utils.pair;
 
 pub const EditStackElement = union(enum) {
-    singleModel: SingleModelEditStackElement,
-    multiModel: MultiModelEditStackElement,
-    workspace: @import("../../../platform/undoRedo/common/undoRedo.zig").IWorkspaceUndoRedoElement,
+    single_model: *SingleModelEditStackElement,
+    multi_model: *MultiModelEditStackElement,
 
-    pub fn deinit(self: *EditStackElement) void {
-        switch (self.*) {
-            .singleModel => |*singleModel| singleModel.deinit(),
-            .multiModel => |*multiModel| multiModel.deinit(),
-            .workspace => |element| element.dispose(),
-        }
-    }
-
-    pub fn close(self: *EditStackElement) !void {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                try singleModel.close();
-            },
-            .multiModel => |*multiModel| {
-                multiModel.close();
-            },
-            .workspace => {},
-        }
-    }
-
-    pub fn open(self: *EditStackElement) !void {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                try singleModel.open();
-            },
-            .multiModel, .workspace => {},
-        }
-    }
-
-    pub fn canAppend(self: *const EditStackElement, model: *const TextModel) bool {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                return singleModel.canAppend(model);
-            },
-            .multiModel => |*multiModel| {
-                return multiModel.canAppend(model);
-            },
-            .workspace => return false,
-        }
-    }
-
-    pub fn append(self: *EditStackElement, model: *const TextModel, textChanges: []const TextChange, afterEOL: EOL, afterVersionId: u32, afterCursorState: ?[]Selection) !void {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                try singleModel.append(textChanges, afterEOL, afterVersionId, afterCursorState);
-            },
-            .multiModel => |*multiModel| {
-                try multiModel.append(model, textChanges, afterEOL, afterVersionId, afterCursorState);
-            },
-            .workspace => return error.InvalidEditStackElement,
-        }
-    }
-
-    pub fn matchesResource(self: *const EditStackElement, resource_uri: Uri) bool {
-        return switch (self.*) {
-            .singleModel => |*element| element.matchesResource(resource_uri),
-            .multiModel => |*element| element.matchesResource(resource_uri),
-            .workspace => false,
+    /// Recognizes the editor's own elements inside the platform service,
+    /// mirroring upstream `isEditStackElement`'s `instanceof` checks.
+    pub fn fromPlatform(element: *const undo_redo.IUndoRedoElement) ?EditStackElement {
+        return switch (element.*) {
+            .resource => |resource_element| if (resource_element.undo_fn == SingleModelEditStackElement.undoCallback)
+                .{ .single_model = @ptrCast(@alignCast(resource_element.context)) }
+            else
+                null,
+            .workspace => |workspace_element| if (workspace_element.split_fn == MultiModelEditStackElement.splitCallback)
+                .{ .multi_model = @ptrCast(@alignCast(workspace_element.context)) }
+            else
+                null,
         };
     }
 
-    pub fn heapSize(self: *const EditStackElement, resource_uri: Uri) !usize {
-        return switch (self.*) {
-            .singleModel => |*element| try element.heapSize(),
-            .multiModel => |*element| try element.heapSize(resource_uri),
-            .workspace => 0,
+    pub fn isEditStackElement(element: *const undo_redo.IUndoRedoElement) bool {
+        return fromPlatform(element) != null;
+    }
+
+    /// A transferable handle. Pushing it transfers ownership to the service.
+    pub fn platform(self: EditStackElement) undo_redo.IUndoRedoElement {
+        return switch (self) {
+            .single_model => |element| .{ .resource = element.interface() },
+            .multi_model => |element| .{ .workspace = element.interface() },
         };
     }
 
-    pub fn setModel(self: *EditStackElement, model: TextModelOrUri) void {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                singleModel.setModel(model);
-            },
-            .multiModel => |*multiModel| {
-                multiModel.setModel(model);
-            },
-            .workspace => {},
+    /// Frees an element that was not transferred to the service.
+    pub fn deinit(self: EditStackElement) void {
+        switch (self) {
+            .single_model => |element| element.destroy(),
+            .multi_model => |element| element.destroy(),
         }
     }
 
-    pub fn undo(self: *EditStackElement) !void {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                try singleModel.undo();
-            },
-            .multiModel => |*multiModel| {
-                try multiModel.undo();
-            },
-            .workspace => |element| try element.undo(),
+    pub fn close(self: EditStackElement) !void {
+        switch (self) {
+            .single_model => |element| try element.close(),
+            .multi_model => |element| element.close(),
         }
     }
 
-    pub fn redo(self: *EditStackElement) !void {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                try singleModel.redo();
-            },
-            .multiModel => |*multiModel| {
-                try multiModel.redo();
-            },
-            .workspace => |element| try element.redo(),
+    pub fn open(self: EditStackElement) !void {
+        switch (self) {
+            .single_model => |element| try element.open(),
+            .multi_model => {},
         }
     }
 
-    pub fn toString(self: *EditStackElement) !ArrayList(u8) {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                return try singleModel.toString();
-            },
-            .multiModel => |*multiModel| {
-                return try multiModel.toString();
-            },
-            .workspace => |element| {
-                var result = ArrayList(u8).init(element.allocator);
-                errdefer result.deinit();
-                try result.appendSlice(element.label);
-                return result;
-            },
-        }
-    }
-
-    pub fn label(self: *const EditStackElement) []const u8 {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                return singleModel.label;
-            },
-            .multiModel => |*multiModel| {
-                return multiModel.label;
-            },
-            .workspace => |element| return element.label,
-        }
-    }
-
-    pub fn confirmBeforeUndo(self: *const EditStackElement) bool {
-        return switch (self.*) {
-            .singleModel => |element| element.confirmBeforeUndo orelse false,
-            .multiModel => false,
-            .workspace => |element| element.confirmBeforeUndo,
+    pub fn canAppend(self: EditStackElement, model: *const TextModel) bool {
+        return switch (self) {
+            .single_model => |element| element.canAppend(model),
+            .multi_model => |element| element.canAppend(model),
         };
     }
 
-    pub fn getAllocator(self: *const EditStackElement) Allocator {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                return singleModel.allocator;
-            },
-            .multiModel => |*multiModel| {
-                return multiModel.allocator;
-            },
-            .workspace => |element| return element.allocator,
+    pub fn append(self: EditStackElement, model: *const TextModel, textChanges: []const TextChange, afterEOL: EOL, afterVersionId: u32, afterCursorState: ?[]Selection) !void {
+        switch (self) {
+            .single_model => |element| try element.append(textChanges, afterEOL, afterVersionId, afterCursorState),
+            .multi_model => |element| try element.append(model, textChanges, afterEOL, afterVersionId, afterCursorState),
         }
     }
 
-    /// Returns independent copies of the element(s). Upstream returns the
-    /// referenced elements (GC); the port's caller owns the returned list and
-    /// must `deinit()` every element and the list.
-    pub fn split(self: *const EditStackElement) !ArrayList(EditStackElement) {
-        const allocator = self.getAllocator();
+    pub fn matchesResource(self: EditStackElement, resource_uri: Uri) bool {
+        return switch (self) {
+            .single_model => |element| element.matchesResource(resource_uri),
+            .multi_model => |element| element.matchesResource(resource_uri),
+        };
+    }
+
+    pub fn heapSize(self: EditStackElement, resource_uri: Uri) !usize {
+        return switch (self) {
+            .single_model => |element| try element.heapSize(),
+            .multi_model => |element| try element.heapSize(resource_uri),
+        };
+    }
+
+    pub fn setModel(self: EditStackElement, model: TextModelOrUri) void {
+        switch (self) {
+            .single_model => |element| element.setModel(model),
+            .multi_model => |element| element.setModel(model),
+        }
+    }
+
+    pub fn undo(self: EditStackElement) !void {
+        switch (self) {
+            .single_model => |element| try element.undo(),
+            .multi_model => |element| try element.undo(),
+        }
+    }
+
+    pub fn redo(self: EditStackElement) !void {
+        switch (self) {
+            .single_model => |element| try element.redo(),
+            .multi_model => |element| try element.redo(),
+        }
+    }
+
+    pub fn toString(self: EditStackElement) !ArrayList(u8) {
+        return switch (self) {
+            .single_model => |element| try element.toString(),
+            .multi_model => |element| try element.toString(),
+        };
+    }
+
+    pub fn label(self: EditStackElement) []const u8 {
+        return switch (self) {
+            .single_model => |element| element.label,
+            .multi_model => |element| element.label,
+        };
+    }
+
+    pub fn confirmBeforeUndo(self: EditStackElement) bool {
+        return switch (self) {
+            .single_model => |element| element.confirmBeforeUndo orelse false,
+            .multi_model => false,
+        };
+    }
+
+    pub fn getAllocator(self: EditStackElement) Allocator {
+        return switch (self) {
+            .single_model => |element| element.allocator,
+            .multi_model => |element| element.allocator,
+        };
+    }
+
+    /// Returns independent heap copies. The caller owns the returned elements
+    /// and must `deinit()` every one; mirrors upstream's `split()` contract
+    /// while making the ownership explicit.
+    pub fn split(self: EditStackElement, allocator: Allocator) ![]EditStackElement {
         var result = ArrayList(EditStackElement).init(allocator);
         errdefer {
-            for (result.items) |*element| element.deinit();
+            for (result.items) |element| element.deinit();
             result.deinit();
         }
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                try result.append(.{ .singleModel = try singleModel.clone() });
+        switch (self) {
+            .single_model => |element| {
+                const clone = try allocator.create(SingleModelEditStackElement);
+                errdefer allocator.destroy(clone);
+                clone.* = try element.clone();
+                try result.append(.{ .single_model = clone });
             },
-            .multiModel => |*multiModel| {
-                for (multiModel.split()) |*element| {
-                    try result.append(.{ .singleModel = try element.clone() });
+            .multi_model => |element| {
+                for (element._editStackElementsArr.items) |*single| {
+                    const clone = try allocator.create(SingleModelEditStackElement);
+                    errdefer allocator.destroy(clone);
+                    clone.* = try single.clone();
+                    try result.append(.{ .single_model = clone });
                 }
             },
-            .workspace => return error.WorkspaceElementCannotSplit,
         }
-        return result;
+        return result.toOwnedSlice();
     }
 
-    pub fn resource(self: *const EditStackElement) Uri {
-        switch (self.*) {
-            .singleModel => |*singleModel| {
-                return singleModel.resource();
-            },
-            .multiModel => |*multiModel| {
-                return multiModel.resource();
-            },
-            .workspace => |element| return element.resources[0],
-        }
+    pub fn resource(self: EditStackElement) Uri {
+        return switch (self) {
+            .single_model => |element| element.resource(),
+            .multi_model => |element| element.resource(),
+        };
     }
 };
 
@@ -702,6 +672,40 @@ pub const SingleModelEditStackElement = struct {
             },
         }
     }
+
+    pub fn destroy(self: *SingleModelEditStackElement) void {
+        const allocator = self.allocator;
+        self.deinit();
+        allocator.destroy(self);
+    }
+
+    pub fn interface(self: *SingleModelEditStackElement) undo_redo.IResourceUndoRedoElement {
+        return .{
+            .context = self,
+            .resource = self.resource(),
+            .label = self.label,
+            .code = self.code,
+            .confirm_before_undo = self.confirmBeforeUndo orelse false,
+            .undo_fn = undoCallback,
+            .redo_fn = redoCallback,
+            .dispose_fn = disposeCallback,
+        };
+    }
+
+    fn undoCallback(context: *anyopaque) anyerror!void {
+        const self: *SingleModelEditStackElement = @ptrCast(@alignCast(context));
+        try self.undo();
+    }
+
+    fn redoCallback(context: *anyopaque) anyerror!void {
+        const self: *SingleModelEditStackElement = @ptrCast(@alignCast(context));
+        try self.redo();
+    }
+
+    fn disposeCallback(context: *anyopaque) void {
+        const self: *SingleModelEditStackElement = @ptrCast(@alignCast(context));
+        self.destroy();
+    }
 };
 
 test "SingleModelEditStackElement" {
@@ -755,6 +759,7 @@ pub const MultiModelEditStackElement = struct {
 
     _isOpen: bool,
     _editStackElementsArr: ArrayList(SingleModelEditStackElement),
+    _resources: ArrayList(Uri),
     // Points into `_editStackElementsArr`, mirroring upstream's map of the
     // same objects. The array is fixed after `init`.
     _editStackElementsMap: UriHashMap(*SingleModelEditStackElement),
@@ -770,8 +775,12 @@ pub const MultiModelEditStackElement = struct {
         var arr = ArrayList(SingleModelEditStackElement).init(allocator);
         errdefer arr.deinit();
         try arr.appendSlice(editStackElements);
+        var resource_list = ArrayList(Uri).init(allocator);
+        errdefer resource_list.deinit();
+        try resource_list.ensureTotalCapacity(arr.items.len);
         for (arr.items) |*item| {
             try editStackElementsMap.put(item.resource(), item);
+            resource_list.appendAssumeCapacity(item.resource());
         }
         return MultiModelEditStackElement{
             .allocator = allocator,
@@ -780,12 +789,14 @@ pub const MultiModelEditStackElement = struct {
             .metadata_arena = metadata,
             ._isOpen = true,
             ._editStackElementsArr = arr,
+            ._resources = resource_list,
             ._editStackElementsMap = editStackElementsMap,
             ._delegate = null,
         };
     }
 
     pub fn deinit(self: *MultiModelEditStackElement) void {
+        self._resources.deinit();
         self._editStackElementsMap.deinit();
         for (self._editStackElementsArr.items) |*element| {
             element.deinit();
@@ -828,12 +839,8 @@ pub const MultiModelEditStackElement = struct {
         return result;
     }
 
-    pub fn resources(self: *const MultiModelEditStackElement) !ArrayList(Uri) {
-        var result = ArrayList(Uri).init(self.allocator);
-        for (self._editStackElementsArr.items) |*item| {
-            try result.append(item.resource());
-        }
-        return result;
+    pub fn resources(self: *const MultiModelEditStackElement) []const Uri {
+        return self._resources.items;
     }
 
     pub fn matchesResource(self: *const MultiModelEditStackElement, resourceUri: Uri) bool {
@@ -926,6 +933,71 @@ pub const MultiModelEditStackElement = struct {
     pub fn resource(self: *const MultiModelEditStackElement) Uri {
         return self._editStackElementsArr.items[0].resource();
     }
+
+    pub fn destroy(self: *MultiModelEditStackElement) void {
+        const allocator = self.allocator;
+        self.deinit();
+        allocator.destroy(self);
+    }
+
+    pub fn interface(self: *MultiModelEditStackElement) undo_redo.IWorkspaceUndoRedoElement {
+        return .{
+            .context = self,
+            .resources = self._resources.items,
+            .label = self.label,
+            .code = self.code,
+            .confirm_before_undo = false,
+            .undo_fn = undoCallback,
+            .redo_fn = redoCallback,
+            .dispose_fn = disposeCallback,
+            .split_fn = splitCallback,
+            .prepare_fn = prepareCallback,
+            .detach_prepare_fn = detachCallback,
+        };
+    }
+
+    fn undoCallback(context: *anyopaque) anyerror!void {
+        const self: *MultiModelEditStackElement = @ptrCast(@alignCast(context));
+        try self.undo();
+    }
+
+    fn redoCallback(context: *anyopaque) anyerror!void {
+        const self: *MultiModelEditStackElement = @ptrCast(@alignCast(context));
+        try self.redo();
+    }
+
+    fn disposeCallback(context: *anyopaque) void {
+        const self: *MultiModelEditStackElement = @ptrCast(@alignCast(context));
+        self.destroy();
+    }
+
+    fn prepareCallback(context: *anyopaque, listener: undo_redo.PrepareUndoRedoListener) anyerror!?Disposable {
+        const self: *MultiModelEditStackElement = @ptrCast(@alignCast(context));
+        return self.prepareUndoRedo(listener);
+    }
+
+    fn detachCallback(context: *anyopaque, delegate: *anyopaque) void {
+        const self: *MultiModelEditStackElement = @ptrCast(@alignCast(context));
+        self.clearDelegate(delegate);
+    }
+
+    /// Clones every per-model element into independently owned resource
+    /// elements for the platform service's workspace split.
+    fn splitCallback(context: *anyopaque, allocator: Allocator) anyerror![]undo_redo.IResourceUndoRedoElement {
+        const self: *MultiModelEditStackElement = @ptrCast(@alignCast(context));
+        const result = try allocator.alloc(undo_redo.IResourceUndoRedoElement, self._editStackElementsArr.items.len);
+        errdefer allocator.free(result);
+        var created: usize = 0;
+        errdefer for (result[0..created]) |element| element.dispose();
+        for (self._editStackElementsArr.items, result) |*single, *slot| {
+            const clone = try allocator.create(SingleModelEditStackElement);
+            errdefer allocator.destroy(clone);
+            clone.* = try single.clone();
+            slot.* = clone.interface();
+            created += 1;
+        }
+        return result;
+    }
 };
 
 pub const EditStack = struct {
@@ -944,14 +1016,16 @@ pub const EditStack = struct {
     }
 
     pub fn pushStackElement(self: *EditStack) void {
-        if (self._undoRedoService.getLastElement(self.textModel().uri()) catch null) |lastElement| {
-            lastElement.close() catch {};
+        const lastElement = self._undoRedoService.getLastElement(self.textModel().uri()) catch null;
+        if (lastElement) |element| {
+            if (EditStackElement.fromPlatform(element)) |edit_element| edit_element.close() catch {};
         }
     }
 
     pub fn popStackElement(self: *EditStack) void {
-        if (self._undoRedoService.getLastElement(self.textModel().uri()) catch null) |lastElement| {
-            lastElement.open() catch {};
+        const lastElement = self._undoRedoService.getLastElement(self.textModel().uri()) catch null;
+        if (lastElement) |element| {
+            if (EditStackElement.fromPlatform(element)) |edit_element| edit_element.open() catch {};
         }
     }
 
@@ -959,18 +1033,21 @@ pub const EditStack = struct {
         self._undoRedoService.removeElements(self.textModel().uri()) catch {};
     }
 
-    fn _getOrCreateEditStackElement(self: *EditStack, beforeCursorState: ?[]Selection, group: ?*UndoRedoGroup) !*EditStackElement {
+    fn _getOrCreateEditStackElement(self: *EditStack, beforeCursorState: ?[]Selection, group: ?*UndoRedoGroup) !EditStackElement {
         if (try self._undoRedoService.getLastElement(self.textModel().uri())) |lastElement| {
-            if (lastElement.canAppend(self.textModel())) {
-                return lastElement;
+            if (EditStackElement.fromPlatform(lastElement)) |element| {
+                if (element.canAppend(self.textModel())) {
+                    return element;
+                }
             }
         }
         const allocator = self.textModel().getAllocator();
-        const newElement = try SingleModelEditStackElement.init(allocator, "Typing", "undoredo.textBufferEdit", self.textModel(), beforeCursorState);
-        const newEditStackElement = try allocator.create(EditStackElement);
-        newEditStackElement.* = EditStackElement{ .singleModel = newElement };
-        try self._undoRedoService.pushElement(newEditStackElement, group, null);
-        return newEditStackElement;
+        const newElement = try allocator.create(SingleModelEditStackElement);
+        errdefer allocator.destroy(newElement);
+        newElement.* = try SingleModelEditStackElement.init(allocator, "Typing", "undoredo.textBufferEdit", self.textModel(), beforeCursorState);
+        const element = EditStackElement{ .single_model = newElement };
+        try self._undoRedoService.pushElement(element.platform(), group, null);
+        return element;
     }
 
     pub fn pushEOL(self: *EditStack, eol: EOL, group: ?*UndoRedoGroup) !void {

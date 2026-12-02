@@ -2,10 +2,10 @@ const std = @import("std");
 const Uri = std.Uri;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
-const EditStackElement = @import("../../../editor/common/model/editStack.zig").EditStackElement;
 const UndoRedoGroup = @import("./undoRedo.zig").UndoRedoGroup;
 const UndoRedoSource = @import("./undoRedo.zig").UndoRedoSource;
-const UriContext = @import("../../../editor/common/model/editStack.zig").UriContext;
+const IUndoRedoElement = @import("./undoRedo.zig").IUndoRedoElement;
+const IResourceUndoRedoElement = @import("./undoRedo.zig").IResourceUndoRedoElement;
 const PastFutureElements = @import("./undoRedo.zig").PastFutureElements;
 const ResourceEditStackSnapshot = @import("./undoRedo.zig").ResourceEditStackSnapshot;
 const UriComparisonKeyComputer = @import("./undoRedo.zig").UriComparisonKeyComputer;
@@ -14,8 +14,6 @@ const uri_util = @import("../../../base/common/stdUri.zig");
 const UndoRedoSourceOrUri = @import("./undoRedo.zig").UndoRedoSourceOrUri;
 const Pair = @import("../../../base/common/utils.zig").Pair;
 const pair = @import("../../../base/common/utils.zig").pair;
-const SingleModelEditStackElement = @import("../../../editor/common/model/editStack.zig").SingleModelEditStackElement;
-const Selection = @import("../../../editor/common/core/selection.zig").Selection;
 const String = @import("../../../base/common/strings.zig").String;
 const INotificationService = @import("../../notification/common/notification.zig").INotificationService;
 
@@ -34,7 +32,7 @@ const StackElement = union(enum) {
     resourceStackElement: ResourceStackElement,
     workspaceStackElement: *WorkspaceStackElement,
 
-    pub fn initResourceStackElement(actual_: *EditStackElement, resourceLabel: []const u8, strResource: String, groupId_: u64, groupOrder_: u64, sourceId_: u64, sourceOrder_: u64) StackElement {
+    pub fn initResourceStackElement(actual_: *IUndoRedoElement, resourceLabel: []const u8, strResource: String, groupId_: u64, groupOrder_: u64, sourceId_: u64, sourceOrder_: u64) StackElement {
         return .{ .resourceStackElement = ResourceStackElement.init(actual_, resourceLabel, strResource, groupId_, groupOrder_, sourceId_, sourceOrder_) };
     }
 
@@ -97,7 +95,7 @@ const StackElement = union(enum) {
         };
     }
 
-    pub fn actual(self: *const StackElement) *EditStackElement {
+    pub fn actual(self: *const StackElement) *IUndoRedoElement {
         return switch (self.*) {
             .resourceStackElement => |resourceStackElement| resourceStackElement.actual,
             .workspaceStackElement => |workspaceStackElement| workspaceStackElement.actual,
@@ -121,7 +119,7 @@ const WorkspaceVerificationError = struct {
 
 const ResourceStackElement = struct {
     id: u64,
-    actual: *EditStackElement,
+    actual: *IUndoRedoElement,
     label: []const u8,
     confirmBeforeUndo: bool,
 
@@ -133,7 +131,7 @@ const ResourceStackElement = struct {
     sourceOrder: u64,
     isValid: bool,
 
-    pub fn init(actual: *EditStackElement, resourceLabel: []const u8, strResource: String, groupId: u64, groupOrder: u64, sourceId: u64, sourceOrder: u64) ResourceStackElement {
+    pub fn init(actual: *IUndoRedoElement, resourceLabel: []const u8, strResource: String, groupId: u64, groupOrder: u64, sourceId: u64, sourceOrder: u64) ResourceStackElement {
         stackElementCount += 1;
         return ResourceStackElement{
             .id = stackElementCount,
@@ -151,9 +149,9 @@ const ResourceStackElement = struct {
     }
 
     pub fn deinit(self: *ResourceStackElement) void {
+        const allocator = self.strResource.allocator orelse std.heap.page_allocator;
         self.strResource.deinit();
-        self.actual.deinit();
-        const allocator = self.actual.getAllocator();
+        self.actual.dispose();
         allocator.destroy(self.actual);
     }
 
@@ -162,7 +160,8 @@ const ResourceStackElement = struct {
     }
 
     pub fn toString(self: *const ResourceStackElement) ![]u8 {
-        return try std.fmt.allocPrint(self.actual.getAllocator(), "[id:{}][group:{}] [{}]{}", .{ self.id, self.groupId, if (self.isValid) "  VALID" else "INVALID", self.actual });
+        const allocator = self.strResource.allocator orelse std.heap.page_allocator;
+        return try std.fmt.allocPrint(allocator, "[id:{}][group:{}] [{}]{}", .{ self.id, self.groupId, if (self.isValid) "  VALID" else "INVALID", self.label });
     }
 };
 
@@ -231,7 +230,7 @@ const RemovedResources = struct {
 const WorkspaceStackElement = struct {
     refs: usize = 1,
     id: u64,
-    actual: *EditStackElement,
+    actual: *IUndoRedoElement,
     label: []const u8,
     confirmBeforeUndo: bool,
 
@@ -244,7 +243,7 @@ const WorkspaceStackElement = struct {
     removedResources: ?RemovedResources,
     invalidatedResources: ?RemovedResources,
 
-    pub fn init(actual: *EditStackElement, resourceLabels: ArrayList([]const u8), strResources: ArrayList(String), groupId: u64, groupOrder: u64, sourceId: u64, sourceOrder: u64) WorkspaceStackElement {
+    pub fn init(actual: *IUndoRedoElement, resourceLabels: ArrayList([]const u8), strResources: ArrayList(String), groupId: u64, groupOrder: u64, sourceId: u64, sourceOrder: u64) WorkspaceStackElement {
         stackElementCount += 1;
         return WorkspaceStackElement{
             .id = stackElementCount,
@@ -283,16 +282,13 @@ const WorkspaceStackElement = struct {
         self.strResources.deinit();
         for (self.resourceLabels.items) |label| self.resourceLabels.allocator.free(label);
         self.resourceLabels.deinit();
-        const allocator = self.actual.getAllocator();
-        self.actual.deinit();
+        const allocator = self.strResources.allocator;
+        self.actual.dispose();
         allocator.destroy(self.actual);
     }
 
     pub fn canSplit(self: *const WorkspaceStackElement) bool {
-        return switch (self.actual.*) {
-            .singleModel, .workspace => false,
-            .multiModel => true,
-        };
+        return self.actual.canSplit();
     }
 
     fn stableResource(self: *const WorkspaceStackElement, strResource: []const u8) ?struct { key: []const u8, label: []const u8 } {
@@ -305,7 +301,7 @@ const WorkspaceStackElement = struct {
     pub fn removeResource(self: *WorkspaceStackElement, _: []const u8, strResource: []const u8, reason: RemovedResourceReason) !void {
         const stable = self.stableResource(strResource) orelse return;
         if (self.removedResources == null) {
-            const allocator = self.actual.getAllocator();
+            const allocator = self.strResources.allocator;
             self.removedResources = RemovedResources{ .elements = std.StringHashMap(ResourceReasonPair).init(allocator) };
         }
         if (self.removedResources) |*removedResources| {
@@ -326,7 +322,7 @@ const WorkspaceStackElement = struct {
         }
         if (!isValid) {
             if (self.invalidatedResources == null) {
-                const allocator = self.actual.getAllocator();
+                const allocator = self.strResources.allocator;
                 self.invalidatedResources = RemovedResources{ .elements = std.StringHashMap(ResourceReasonPair).init(allocator) };
             }
             if (self.invalidatedResources) |*invalidatedResources| {
@@ -338,7 +334,7 @@ const WorkspaceStackElement = struct {
     }
 
     pub fn toString(self: *const WorkspaceStackElement) ![]u8 {
-        return try std.fmt.allocPrint(self.actual.getAllocator(), "[id:{}] [group:{}] [{}]{}", .{ self.id, self.groupId, if (self.invalidatedResources) |_| "INVALID" else "  VALID", self.actual });
+        return try std.fmt.allocPrint(self.strResources.allocator, "[id:{}] [group:{}] [{}]{}", .{ self.id, self.groupId, if (self.invalidatedResources) |_| "INVALID" else "  VALID", self.label });
     }
 };
 
@@ -468,7 +464,7 @@ const ResourceEditStack = struct {
         }
     }
 
-    pub fn setElementsValidFlag(self: *ResourceEditStack, isValid: bool, filter: *const fn (element: *const EditStackElement) bool) void {
+    pub fn setElementsValidFlag(self: *ResourceEditStack, isValid: bool, filter: *const fn (element: *const IUndoRedoElement) bool) void {
         for (self._past.items) |*element| {
             if (filter(element.actual())) {
                 self._setElementValidFlag(element, isValid);
@@ -574,9 +570,9 @@ const ResourceEditStack = struct {
     }
 
     pub fn getElements(self: *const ResourceEditStack) !PastFutureElements {
-        var past = ArrayList(*const EditStackElement).init(self.getAllocator());
+        var past = ArrayList(*const IUndoRedoElement).init(self.getAllocator());
         errdefer past.deinit();
-        var future = ArrayList(*const EditStackElement).init(self.getAllocator());
+        var future = ArrayList(*const IUndoRedoElement).init(self.getAllocator());
         errdefer future.deinit();
 
         for (self._past.items) |element| {
@@ -787,28 +783,42 @@ pub const UndoRedoService = struct {
         std.debug.print("{s}", .{str.items});
     }
 
-    pub fn pushElement(self: *UndoRedoService, element: *EditStackElement, _group: ?*UndoRedoGroup, _source: ?*UndoRedoSource) !void {
+    /// Takes ownership of `element`; on failure the element is disposed.
+    pub fn pushElement(self: *UndoRedoService, element: IUndoRedoElement, _group: ?*UndoRedoGroup, _source: ?*UndoRedoSource) !void {
         var none_group = UndoRedoGroup.None;
         var none_source = UndoRedoSource.None;
         const group = _group orelse &none_group;
         const source = _source orelse &none_source;
 
-        switch (element.*) {
-            .singleModel => |singleModel| {
-                const resourceLabel = getResourceLabel(singleModel.resource());
-                const strResource = try self.getUriComparisonKey(singleModel.resource());
-                try self._pushElement(.{ .resourceStackElement = ResourceStackElement.init(element, resourceLabel, strResource, group.id, group.nextOrder(), source.id, source.nextOrder()) });
+        const allocator = self._editStacks.allocator;
+        const handle = allocator.create(IUndoRedoElement) catch |err| {
+            element.dispose();
+            return err;
+        };
+        handle.* = element;
+        var owned = true;
+        errdefer if (owned) {
+            handle.dispose();
+            allocator.destroy(handle);
+        };
+
+        switch (element) {
+            .resource => {
+                const resourceLabel = getResourceLabel(element.resource.resource);
+                const strResource = try self.getUriComparisonKey(element.resource.resource);
+                try self._pushElement(.{ .resourceStackElement = ResourceStackElement.init(handle, resourceLabel, strResource, group.id, group.nextOrder(), source.id, source.nextOrder()) });
+                owned = false;
             },
-            .multiModel => |multiModel| {
-                var resources = try multiModel.resources();
-                defer resources.deinit();
-                try self.pushWorkspaceElement(element, resources.items, group, source);
+            .workspace => {
+                var resources_buffer: [1]Uri = undefined;
+                const resources = element.resources(&resources_buffer);
+                try self.pushWorkspaceElement(handle, resources, group, source);
+                owned = false;
             },
-            .workspace => |workspace| try self.pushWorkspaceElement(element, workspace.resources, group, source),
         }
     }
 
-    fn pushWorkspaceElement(self: *UndoRedoService, element: *EditStackElement, resources: []const Uri, group: *UndoRedoGroup, source: *UndoRedoSource) !void {
+    fn pushWorkspaceElement(self: *UndoRedoService, element: *IUndoRedoElement, resources: []const Uri, group: *UndoRedoGroup, source: *UndoRedoSource) !void {
         const allocator = self._uriComparisonKeyComputers.allocator;
         var seen = std.StringHashMap(void).init(allocator);
         defer seen.deinit();
@@ -833,9 +843,8 @@ pub const UndoRedoService = struct {
         if (resourceLabels.items.len == 0) {
             resourceLabels.deinit();
             strResources.deinit();
-            const a = element.getAllocator();
-            element.deinit();
-            a.destroy(element);
+            element.dispose();
+            allocator.destroy(element);
         } else if (resourceLabels.items.len == 1) {
             try self._pushElement(.{ .resourceStackElement = ResourceStackElement.init(element, resourceLabels.items[0], strResources.items[0], group.id, group.nextOrder(), source.id, source.nextOrder()) });
             resourceLabels.deinit();
@@ -891,7 +900,7 @@ pub const UndoRedoService = struct {
         }
     }
 
-    pub fn getLastElement(self: *UndoRedoService, resource: Uri) !?*EditStackElement {
+    pub fn getLastElement(self: *UndoRedoService, resource: Uri) !?*IUndoRedoElement {
         var strResource = try self.getUriComparisonKey(resource);
         defer strResource.deinit();
         if (self._editStacks.contains(strResource.items)) {
@@ -905,23 +914,39 @@ pub const UndoRedoService = struct {
         return null;
     }
 
-    fn _splitPastWorkspaceElement(self: *UndoRedoService, toRemove: *WorkspaceStackElement, ignoreResources: ?RemovedResources) !void {
-        var individualArr = try toRemove.actual.split();
-        defer individualArr.deinit();
-
-        var individualMap = std.StringHashMap(ResourceStackElement).init(self._uriComparisonKeyComputers.allocator);
-        defer {
+    fn _makeIndividualMap(self: *UndoRedoService, individual: []const IResourceUndoRedoElement) !std.StringHashMap(ResourceStackElement) {
+        const allocator = self._uriComparisonKeyComputers.allocator;
+        var individualMap = std.StringHashMap(ResourceStackElement).init(allocator);
+        errdefer {
             var iter = individualMap.valueIterator();
             while (iter.next()) |item| item.deinit();
             individualMap.deinit();
         }
-        for (individualArr.items) |*_element| {
-            const resourceLabel = getResourceLabel(_element.resource());
-            const strResource = try self.getUriComparisonKey(_element.resource());
-            const owned = try _element.getAllocator().create(EditStackElement);
-            owned.* = _element.*;
-            const element = ResourceStackElement.init(owned, resourceLabel, strResource, 0, 0, 0, 0);
+        var consumed: usize = 0;
+        errdefer for (individual[consumed..]) |element| element.dispose();
+        for (individual) |item| {
+            const owned = try allocator.create(IUndoRedoElement);
+            errdefer allocator.destroy(owned);
+            owned.* = .{ .resource = item };
+            const strResource = try self.getUriComparisonKey(item.resource);
+            var element = ResourceStackElement.init(owned, getResourceLabel(item.resource), strResource, 0, 0, 0, 0);
+            errdefer element.deinit();
+            consumed += 1;
             try individualMap.put(element.strResource.items, element);
+        }
+        return individualMap;
+    }
+
+    fn _splitPastWorkspaceElement(self: *UndoRedoService, toRemove: *WorkspaceStackElement, ignoreResources: ?RemovedResources) !void {
+        const allocator = self._uriComparisonKeyComputers.allocator;
+        const individualArr = try toRemove.actual.splitWorkspace(allocator);
+        defer allocator.free(individualArr);
+
+        var individualMap = try self._makeIndividualMap(individualArr);
+        defer {
+            var iter = individualMap.valueIterator();
+            while (iter.next()) |item| item.deinit();
+            individualMap.deinit();
         }
 
         for (toRemove.strResources.items) |strResource| {
@@ -935,21 +960,15 @@ pub const UndoRedoService = struct {
     }
 
     fn _splitFutureWorkspaceElement(self: *UndoRedoService, toRemove: *const WorkspaceStackElement, ignoreResources: ?RemovedResources) !void {
-        var individualArr = try toRemove.actual.split();
-        defer individualArr.deinit();
-        var individualMap = std.StringHashMap(ResourceStackElement).init(self._uriComparisonKeyComputers.allocator);
+        const allocator = self._uriComparisonKeyComputers.allocator;
+        const individualArr = try toRemove.actual.splitWorkspace(allocator);
+        defer allocator.free(individualArr);
+
+        var individualMap = try self._makeIndividualMap(individualArr);
         defer {
             var iter = individualMap.valueIterator();
             while (iter.next()) |item| item.deinit();
             individualMap.deinit();
-        }
-        for (individualArr.items) |*_element| {
-            const resourceLabel = getResourceLabel(_element.resource());
-            const strResource = try self.getUriComparisonKey(_element.resource());
-            const owned = try _element.getAllocator().create(EditStackElement);
-            owned.* = _element.*;
-            const element = ResourceStackElement.init(owned, resourceLabel, strResource, 0, 0, 0, 0);
-            try individualMap.put(element.strResource.items, element);
         }
 
         for (toRemove.strResources.items) |strResource| {
@@ -979,7 +998,7 @@ pub const UndoRedoService = struct {
         try self.removeElementsStr(strResource.items);
     }
 
-    pub fn setElementsValidFlag(self: *UndoRedoService, resource: Uri, isValid: bool, filter: *const fn (element: *const EditStackElement) bool) !void {
+    pub fn setElementsValidFlag(self: *UndoRedoService, resource: Uri, isValid: bool, filter: *const fn (element: *const IUndoRedoElement) bool) !void {
         var strResource = try self.getUriComparisonKey(resource);
         defer strResource.deinit();
         if (self._editStacks.getPtr(strResource.items)) |editStack| {
@@ -1035,8 +1054,8 @@ pub const UndoRedoService = struct {
             return try editStack.getElements();
         }
         return PastFutureElements{
-            .past = try self._editStacks.allocator.alloc(*const EditStackElement, 0),
-            .future = try self._editStacks.allocator.alloc(*const EditStackElement, 0),
+            .past = try self._editStacks.allocator.alloc(*const IUndoRedoElement, 0),
+            .future = try self._editStacks.allocator.alloc(*const IUndoRedoElement, 0),
         };
     }
 
@@ -1206,7 +1225,7 @@ pub const UndoRedoService = struct {
     };
 
     fn _invokeWorkspacePrepare(self: *UndoRedoService, strResource: []const u8, element: *WorkspaceStackElement, editStackSnapshot: EditStackSnapshot, direction: @FieldType(WorkspacePreparation, "direction"), undo_confirmed: bool) !bool {
-        if (element.actual.* != .multiModel or !element.actual.multiModel.hasPrepareDelegate()) return false;
+        if (!element.actual.canPrepareUndoRedo()) return false;
         const a = self._editStacks.allocator;
         const preparation = try a.create(WorkspacePreparation);
         errdefer a.destroy(preparation);
@@ -1220,7 +1239,7 @@ pub const UndoRedoService = struct {
         element.retain();
         errdefer element.release();
 
-        const pending = try element.actual.multiModel.prepareUndoRedo(.{ .context = preparation, .complete = WorkspacePreparation.prepared });
+        const pending = try element.actual.prepareUndoRedo(.{ .context = preparation, .complete = WorkspacePreparation.prepared });
         preparation.starting = false;
         if (preparation.cleanup != null) {
             // finish owns the preparation even if verification or undo fails.
@@ -1247,8 +1266,7 @@ pub const UndoRedoService = struct {
         while (iterator.next()) |stack| {
             for ([_][]const StackElement{ stack._past.items, stack._future.items }) |items| {
                 for (items) |item| {
-                    const actual = item.actual();
-                    if (actual.* == .multiModel) actual.multiModel.clearDelegate(context);
+                    item.actual().detachPrepareDelegate(context);
                 }
             }
         }
@@ -1876,7 +1894,7 @@ test "UndoRedoService: empty-resource queries" {
     try std.testing.expectEqual(@as(usize, 0), elements.future.len);
 
     const filter = struct {
-        fn keep(_: *const EditStackElement) bool {
+        fn keep(_: *const IUndoRedoElement) bool {
             return true;
         }
     }.keep;

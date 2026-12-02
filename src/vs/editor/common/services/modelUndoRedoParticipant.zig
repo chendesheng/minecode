@@ -45,10 +45,12 @@ pub const ModelUndoRedoParticipant = struct {
     fn onModelRemoved(removed: resolver.IResolvedTextEditorModel, self: *ModelUndoRedoParticipant) !void {
         var elements = try self.undo_service.getElements(removed.textEditorModel.uri());
         defer elements.deinit(self.allocator);
-        for ([_][]const *const edit_stack.EditStackElement{ elements.past, elements.future }) |stack| {
+        for ([_][]const *const undo.IUndoRedoElement{ elements.past, elements.future }) |stack| {
             for (stack) |element| {
-                const mutable = @constCast(element);
-                if (mutable.* == .multiModel) mutable.multiModel.setDelegate(self.interface());
+                if (edit_stack.EditStackElement.fromPlatform(element)) |edit_element| switch (edit_element) {
+                    .single_model => {},
+                    .multi_model => |multi| multi.setDelegate(self.interface()),
+                };
             }
         }
     }

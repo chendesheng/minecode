@@ -277,20 +277,20 @@ pub const BulkTextEdits = struct {
             try model.ensureInitialUndoRedoSnapshot();
             singles.appendAssumeCapacity(try edit_stack.SingleModelEditStackElement.init(a, self.label, self.code, model, task.getBeforeCursorState()));
         }
-        const element = try a.create(edit_stack.EditStackElement);
-        var stack_owned = false;
-        errdefer if (!stack_owned) a.destroy(element);
-        if (singles.items.len == 1) {
-            element.* = .{ .singleModel = singles.items[0] };
-        } else {
-            element.* = .{ .multiModel = try edit_stack.MultiModelEditStackElement.init(a, self.label, self.code, singles.items) };
-        }
-        singles_owned = false;
-        self.undo_service.pushElement(element, self.undo_group, self.undo_source) catch |err| {
-            element.deinit();
-            return err;
+        const element: edit_stack.EditStackElement = if (singles.items.len == 1) blk: {
+            const single = try a.create(edit_stack.SingleModelEditStackElement);
+            errdefer a.destroy(single);
+            single.* = singles.items[0];
+            break :blk .{ .single_model = single };
+        } else blk: {
+            const multi = try a.create(edit_stack.MultiModelEditStackElement);
+            errdefer a.destroy(multi);
+            multi.* = try edit_stack.MultiModelEditStackElement.init(a, self.label, self.code, singles.items);
+            break :blk .{ .multi_model = multi };
         };
-        stack_owned = true;
+        singles_owned = false;
+        // The service takes ownership of the element, including on failure.
+        try self.undo_service.pushElement(element.platform(), self.undo_group, self.undo_source);
         // ModelEditTask appends to the pre-installed shared undo element;
         // close it only after every model belongs to the same operation.
         defer element.close() catch {};

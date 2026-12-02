@@ -29,6 +29,7 @@ pub const model_service_id = ServiceIdentifier(IModelService, "modelService");
 const Allocator = std.mem.Allocator;
 const TextModel = @import("../model/textModel.zig").TextModel;
 const edit_stack = @import("../model/editStack.zig");
+const undo = @import("../../../platform/undoRedo/common/undoRedo.zig");
 const UndoRedoService = @import("../../../platform/undoRedo/common/undoRedoService.zig").UndoRedoService;
 const UndoSnapshot = @import("../../../platform/undoRedo/common/undoRedo.zig").ResourceEditStackSnapshot;
 const uri_util = @import("../../../base/common/stdUri.zig");
@@ -128,8 +129,8 @@ pub const ModelUndoRedoStore = struct {
         }
     }
 
-    fn isModelElement(element: *const edit_stack.EditStackElement) bool {
-        return element.* != .workspace;
+    fn isModelElement(element: *const undo.IUndoRedoElement) bool {
+        return edit_stack.EditStackElement.isEditStackElement(element);
     }
 
     /// Called while the model and its URI still exist. On a failed retention
@@ -152,10 +153,12 @@ pub const ModelUndoRedoStore = struct {
         defer elements.deinit(self.allocator);
         var maintain = false;
         var heap_size: usize = 0;
-        for ([_][]const *const edit_stack.EditStackElement{ elements.past, elements.future }) |list| {
-            for (list) |element| if (element.matchesResource(uri)) {
-                maintain = true;
-                heap_size +|= try element.heapSize(uri);
+        for ([_][]const *const undo.IUndoRedoElement{ elements.past, elements.future }) |list| {
+            for (list) |element| if (edit_stack.EditStackElement.fromPlatform(element)) |edit_element| {
+                if (edit_element.matchesResource(uri)) {
+                    maintain = true;
+                    heap_size +|= try edit_element.heapSize(uri);
+                }
             };
         }
         if (!maintain) return;
@@ -173,8 +176,10 @@ pub const ModelUndoRedoStore = struct {
         record.* = .{ .arena = arena, .key = key, .uri = owned_uri, .initial_snapshot = model.getInitialUndoRedoSnapshot(), .time = time.milliTimestamp(model.clockIo()), .heap_size = heap_size, .sha1 = digest, .version_id = model.getVersionId(), .alternative_version_id = model.getAlternativeVersionId() };
         if (record.initial_snapshot) |*snapshot| snapshot.resource = owned_uri;
         model._initialUndoRedoSnapshot = null; // transfer ownership to the retained record
-        for ([_][]const *const edit_stack.EditStackElement{ elements.past, elements.future }) |list| {
-            for (list) |element| if (element.matchesResource(uri)) @constCast(element).setModel(.{ .uri = owned_uri });
+        for ([_][]const *const undo.IUndoRedoElement{ elements.past, elements.future }) |list| {
+            for (list) |element| if (edit_stack.EditStackElement.fromPlatform(element)) |edit_element| {
+                if (edit_element.matchesResource(uri)) edit_element.setModel(.{ .uri = owned_uri });
+            };
         }
         // `setElementsValidFlag` is scoped to this resource stack; workspace
         // file operations remain valid even while their text model is closed.
@@ -193,8 +198,10 @@ pub const ModelUndoRedoStore = struct {
         if (hash != null and std.mem.eql(u8, &hash.?, &record.sha1)) {
             var elements = try self.service.getElements(model.uri());
             defer elements.deinit(self.allocator);
-            for ([_][]const *const edit_stack.EditStackElement{ elements.past, elements.future }) |list| {
-                for (list) |element| if (element.matchesResource(model.uri())) @constCast(element).setModel(.{ .model = model });
+            for ([_][]const *const undo.IUndoRedoElement{ elements.past, elements.future }) |list| {
+                for (list) |element| if (edit_stack.EditStackElement.fromPlatform(element)) |edit_element| {
+                    if (edit_element.matchesResource(model.uri())) edit_element.setModel(.{ .model = model });
+                };
             }
             self.service.setElementsValidFlag(model.uri(), true, isModelElement) catch {};
             model._overwriteVersionId(record.version_id);

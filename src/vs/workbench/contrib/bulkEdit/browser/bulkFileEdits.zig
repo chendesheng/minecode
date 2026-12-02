@@ -11,7 +11,6 @@ const uri_util = @import("../../../../base/common/stdUri.zig");
 const files = @import("../../../../platform/files/common/files.zig");
 const undo = @import("../../../../platform/undoRedo/common/undoRedo.zig");
 const UndoRedoService = @import("../../../../platform/undoRedo/common/undoRedoService.zig").UndoRedoService;
-const EditStackElement = @import("../../../../editor/common/model/editStack.zig").EditStackElement;
 const working = @import("../../../services/workingCopy/common/workingCopyFileService.zig");
 const text_file = @import("../../../services/textfile/common/textFileService.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
@@ -209,7 +208,7 @@ const FileUndoRedoElement = struct {
         try self.operations.append(self.allocator, op);
     }
     fn interface(self: *FileUndoRedoElement) undo.IWorkspaceUndoRedoElement {
-        return .{ .allocator = self.allocator, .context = self, .resources = self.resources.items, .label = self.label, .code = self.code, .confirmBeforeUndo = self.confirm_before_undo, .undo_fn = reverse, .redo_fn = reverse, .dispose_fn = dispose };
+        return .{ .context = self, .resources = self.resources.items, .label = self.label, .code = self.code, .confirm_before_undo = self.confirm_before_undo, .undo_fn = reverse, .redo_fn = reverse, .dispose_fn = dispose };
     }
 };
 
@@ -233,7 +232,8 @@ pub const BulkFileEdits = struct {
         }
         if (file_edits.items.len == 0) return .{ .is_applied = false };
         const element = try FileUndoRedoElement.create(allocator, services, options);
-        errdefer FileUndoRedoElement.dispose(element);
+        var transferred = false;
+        errdefer if (!transferred) FileUndoRedoElement.dispose(element);
         var count: usize = 0;
         var start: usize = 0;
         while (start < file_edits.items.len) {
@@ -247,11 +247,9 @@ pub const BulkFileEdits = struct {
             count += result.count;
             start = end;
         }
-        const stack_entry = try allocator.create(EditStackElement);
-        errdefer allocator.destroy(stack_entry);
-        stack_entry.* = .{ .workspace = element.interface() };
         const resource_count = element.resources.items.len;
-        try services.undo_redo.pushElement(stack_entry, group, options.undo_redo_source);
+        transferred = true;
+        try services.undo_redo.pushElement(.{ .workspace = element.interface() }, group, options.undo_redo_source);
         if (resource_count != 0) if (reporter) |value| value.report(value.context, element.resources.items);
         return .{ .is_applied = count != 0, .edited_resources = resource_count, .edit_count = count };
     }

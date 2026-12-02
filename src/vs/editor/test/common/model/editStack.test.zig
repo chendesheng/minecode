@@ -89,26 +89,28 @@ test "EditStack: split returns independent elements" {
         .afterCursorState = null,
         .changes = changes,
     };
-    var element = editStack.EditStackElement{ .singleModel = .{
+    const single = try allocator.create(editStack.SingleModelEditStackElement);
+    single.* = .{
         .allocator = allocator,
         .model = .{ .uri = uri },
         ._data = .{ .unserialized = data },
         .label = "test",
         .code = "test",
         .confirmBeforeUndo = null,
-    } };
+    };
+    var element = editStack.EditStackElement{ .single_model = single };
     defer element.deinit();
 
-    var split = try element.split();
+    const split = try element.split(allocator);
     defer {
-        for (split.items) |*item| item.deinit();
-        split.deinit();
+        for (split) |item| item.deinit();
+        allocator.free(split);
     }
-    try std.testing.expectEqual(@as(usize, 1), split.items.len);
+    try std.testing.expectEqual(@as(usize, 1), split.len);
 
     var serialized = try element.toString();
     defer serialized.deinit();
-    var split_serialized = try split.items[0].toString();
+    var split_serialized = try split[0].toString();
     defer split_serialized.deinit();
     try std.testing.expectEqualStrings(serialized.items, split_serialized.items);
 }
