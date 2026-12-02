@@ -136,6 +136,10 @@ pub const Options = struct {
     /// PATH lookup and the child environment). Ignored when `io` is provided.
     /// `std.process.Init.Minimal.environ` can be passed here by `main`.
     environ: std.process.Environ = .empty,
+    /// Optional cooperative cancellation for one operation. The owning
+    /// operation registers its running child so a window-thread cancel can
+    /// terminate it directly on every platform.
+    cancellation: ?*ProcessCancellation = null,
     /// Called at most once for a hard disable and at most once when a scan
     /// finds a directory that is not a git repository.
     on_disabled: ?*const fn (context: ?*anyopaque, reason: []const u8) void = null,
@@ -194,6 +198,59 @@ const RunFailure = error{
     OutputTooLarge,
 } || Allocator.Error;
 
+/// Cancellation shared between the window thread and one operation's Git
+/// reader. The operation registers the child process while it reads its pipes;
+/// `cancel` terminates that child directly, which makes the blocked pipe read
+/// finish without cancelling the WorkerIo future itself.
+pub const ProcessCancellation = struct {
+    /// The critical sections only publish a pointer or signal one process, so
+    /// a small spin lock avoids pulling a window Io into the Git reader.
+    locked: std.atomic.Value(bool) = .init(false),
+    child: ?*std.process.Child = null,
+    canceled: bool = false,
+
+    fn acquire(self: *ProcessCancellation) void {
+        while (self.locked.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
+    }
+
+    fn release(self: *ProcessCancellation) void {
+        self.locked.store(false, .release);
+    }
+
+    pub fn cancel(self: *ProcessCancellation) void {
+        self.acquire();
+        defer self.release();
+        self.canceled = true;
+        const child = self.child orelse return;
+        const id = child.id orelse return;
+        if (builtin.os.tag == .windows) {
+            _ = std.os.windows.ntdll.NtTerminateProcess(id, 1);
+        } else {
+            std.posix.kill(id, std.posix.SIG.TERM) catch {};
+        }
+    }
+
+    pub fn isCanceled(self: *ProcessCancellation) bool {
+        self.acquire();
+        defer self.release();
+        return self.canceled;
+    }
+
+    fn register(self: *ProcessCancellation, child: *std.process.Child) bool {
+        self.acquire();
+        defer self.release();
+        if (self.canceled) return false;
+        self.child = child;
+        return true;
+    }
+
+    fn unregister(self: *ProcessCancellation) void {
+        self.acquire();
+        self.child = null;
+        self.release();
+    }
+};
+
 /// Terminal command-line git adapter. One instance owns the repository list,
 /// the delegate vtable and the blob cache.
 pub const Git = struct {
@@ -205,6 +262,7 @@ pub const Git = struct {
     owns_io: bool,
     timeout: std.Io.Timeout,
     max_file_size: usize,
+    cancellation: ?*ProcessCancellation,
 
     cache: Cache,
     repo_list: std.array_list.Managed(*git_browser.GitRepository),
@@ -251,6 +309,7 @@ pub const Git = struct {
             .allocator = allocator,
             .exe = exe,
             .io = io,
+            .cancellation = options.cancellation,
             .threaded = threaded,
             .owns_io = owns_io,
             .timeout = .{ .duration = .{
@@ -369,6 +428,10 @@ pub const Git = struct {
         stdout_limit: usize,
     ) RunFailure!std.process.RunResult {
         if (self.disabled) return error.NoGit;
+        if (self.cancellation) |cancellation| {
+            if (cancellation.isCanceled()) return error.GitFailed;
+            return self.runCancelable(cancellation, argv, cwd, stdout_limit) catch |err| self.mapRunFailure(err);
+        }
         return std.process.run(self.allocator, self.io, .{
             .argv = argv,
             .cwd = .{ .path = cwd },
@@ -376,7 +439,11 @@ pub const Git = struct {
             .stderr_limit = .limited(stderr_limit),
             .timeout = self.timeout,
             .reserve_amount = 4096,
-        }) catch |err| switch (err) {
+        }) catch |err| self.mapRunFailure(err);
+    }
+
+    fn mapRunFailure(self: *Git, err: anyerror) RunFailure {
+        return switch (err) {
             error.FileNotFound => {
                 self.disable("git executable not found");
                 return error.NoGit;
@@ -385,11 +452,58 @@ pub const Git = struct {
                 self.disable("git executable is not accessible");
                 return error.NoGit;
             },
-            error.Timeout => return error.Timeout,
-            error.StreamTooLong => return error.OutputTooLarge,
-            error.OutOfMemory => return error.OutOfMemory,
-            else => return error.GitFailed,
+            error.Timeout => error.Timeout,
+            error.StreamTooLong => error.OutputTooLarge,
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.GitFailed,
         };
+    }
+
+    /// Same contract as `std.process.run`, with the child registered so a
+    /// window-thread cancellation can terminate it directly.
+    fn runCancelable(
+        self: *Git,
+        cancellation: *ProcessCancellation,
+        argv: []const []const u8,
+        cwd: []const u8,
+        stdout_limit: usize,
+    ) !std.process.RunResult {
+        var child = try std.process.spawn(self.io, .{
+            .argv = argv,
+            .cwd = .{ .path = cwd },
+            .progress_node = std.Progress.Node.none,
+            .create_no_window = true,
+            .stdin = .ignore,
+            .stdout = .pipe,
+            .stderr = .pipe,
+        });
+        defer child.kill(self.io);
+        if (!cancellation.register(&child)) return error.Canceled;
+        defer cancellation.unregister();
+        var multi_reader_buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
+        var multi_reader: std.Io.File.MultiReader = undefined;
+        multi_reader.init(self.allocator, self.io, multi_reader_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
+        defer multi_reader.deinit();
+        const stdout_reader = multi_reader.reader(0);
+        const stderr_reader = multi_reader.reader(1);
+
+        while (multi_reader.fill(4096, self.timeout)) |_| {
+            if (stdout_reader.buffered().len > stdout_limit) return error.StreamTooLong;
+            if (stderr_reader.buffered().len > stderr_limit) return error.StreamTooLong;
+        } else |err| switch (err) {
+            error.EndOfStream => {},
+            else => |e| return e,
+        }
+        // The process closed both pipes; stop allowing a kill before wait
+        // clears the child id and reuses its memory.
+        cancellation.unregister();
+        try multi_reader.checkAnyError();
+        const term = try child.wait(self.io);
+        if (cancellation.isCanceled()) return error.GitFailed;
+        const stdout_slice = try multi_reader.toOwnedSlice(0);
+        errdefer self.allocator.free(stdout_slice);
+        const stderr_slice = try multi_reader.toOwnedSlice(1);
+        return .{ .term = term, .stdout = stdout_slice, .stderr = stderr_slice };
     }
 
     fn runRevParse(self: *Git, start: []const u8, argument: []const u8, stdout_limit: usize) !?[]u8 {

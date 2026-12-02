@@ -261,6 +261,7 @@ const OperationJob = struct {
     future: std.Io.Future(void) = undefined,
     result: ?anyerror = null,
     canceled: bool = false,
+    cancellation: git_mod.ProcessCancellation = .{},
 
     fn create(owner: *Repository, queued: *QueuedOperation, window: *dispatch.Queue) !*OperationJob {
         const git = owner.git orelse return error.NoGit;
@@ -281,7 +282,11 @@ const OperationJob = struct {
         defer job.completion.post();
         var arena = std.heap.ArenaAllocator.init(job.owner.allocator);
         defer arena.deinit();
-        var git = git_mod.Git.init(arena.allocator(), .{ .git_path = job.exe, .io = job.io }) catch |err| {
+        var git = git_mod.Git.init(arena.allocator(), .{
+            .git_path = job.exe,
+            .io = job.io,
+            .cancellation = &job.cancellation,
+        }) catch |err| {
             job.result = err;
             return;
         };
@@ -755,9 +760,10 @@ pub const Repository = struct {
     /// this through `git.cancelOperation`.
     pub fn cancelOperation(self: *Repository) bool {
         const job = self.operation_job orelse return false;
-        const window = self.status_timer.queue orelse return false;
         job.canceled = true;
-        job.future.cancel(window.io);
+        // Terminate the running child directly. This does not cancel the
+        // WorkerIo future, so the window thread never waits on backing I/O.
+        job.cancellation.cancel();
         return true;
     }
 
@@ -946,10 +952,8 @@ pub const Repository = struct {
         for (&self.status_bar_arenas) |*arena| arena.deinit();
         if (self.operation_job) |job| {
             job.canceled = true;
-            if (self.status_timer.queue) |window| {
-                job.future.cancel(window.io);
-                job.future.await(window.io);
-            }
+            job.cancellation.cancel();
+            if (self.status_timer.queue) |window| job.future.await(window.io);
             job.queued.handler.dispose(job.queued.handler.context);
             job.queued.destroy(self.allocator);
             std.heap.page_allocator.destroy(job);
