@@ -1,10 +1,26 @@
-# Restore the editor and platform dependency boundaries with the workbench
+# Match the dependency boundaries of VS Code’s top-level folders
 
-The editor should run with editor and platform services supplied by its host. The workbench may import the editor, implement its contracts, and register providers. The target is zero direct imports into `src/vs/workbench/**` from either `src/vs/editor/**` or `src/vs/platform/**`, including tests. Workbench code may consume both layers. This plan covers source ownership and behavior. A separate editor build artifact can be evaluated after the boundary holds.
+For each ported feature, place the consumer and the contract in the same layers as the pinned VS Code implementation. The editor can use platform services, and the workbench can supply implementations of editor and platform contracts. Even when an import direction exists upstream, check which component actually needs it. A separate editor build artifact can be evaluated after these source boundaries hold.
 
-## Baseline
+## Top-level folder comparison
 
-At port revision `c01640a0`, a scan of literal Zig imports found 30 workbench references in 16 editor files outside test and fixture paths. That count includes inline test blocks in those files. Five additional test and harness files contain ten references, for 40 references across 21 files in total. The corresponding production TypeScript scan at VS Code revision `e31c2e52` found zero direct references.
+Production imports between different top-level folders at port revision `26b69d07` and upstream revision `e31c2e52` are listed below. The scan resolves literal imports, including upstream type imports and re-exports. It excludes test and fixture paths and inline Zig test blocks.
+
+| Importing folder | Zig destinations | Upstream destinations |
+| --- | --- | --- |
+| `base` | None | None |
+| `platform` | `base`, `editor`, `workbench` | `base`, `editor` (agent-host diff worker only) |
+| `editor` | `base`, `platform`, `workbench` | `base`, `platform` |
+| `workbench` | `base`, `platform`, `editor` | `base`, `platform`, `editor` |
+| `code` | `platform` | `base`, `platform`, `workbench` |
+| `server` | Folder absent | `base`, `platform`, `workbench` |
+| `sessions` | Folder absent | `base`, `platform`, `editor`, `workbench` |
+
+The Zig `code` folder currently contains the CLI. Upstream’s `code → workbench` imports belong to browser and Electron entry points. Compare dependencies as their corresponding features are ported. Audit test edges separately: upstream’s base action-bar test imports a platform quick-input helper, and workbench component fixtures import sessions. [Upstream browser entry point](../vscode/src/vs/code/browser/workbench/workbench.ts) · [Action-bar test](../vscode/src/vs/base/test/browser/actionbar.test.ts) · [Workbench fixture](../vscode/src/vs/workbench/test/browser/componentFixtures/sessions/accountMenu.fixture.ts)
+
+## Editor baseline
+
+At port revision `c01640a0`, a scan of literal Zig imports found 30 workbench references in 16 editor files outside test and fixture paths. Of those references, 28 are in production code and two are in inline test blocks. Five additional test and harness files contain ten references, for 40 references across 21 files in total. The corresponding production TypeScript scan at VS Code revision `e31c2e52` found zero direct references.
 
 | Area | Editor files with direct imports at baseline | Workbench responsibility currently reached from the editor |
 | --- | --- | --- |
@@ -13,6 +29,18 @@ At port revision `c01640a0`, a scan of literal Zig imports found 30 workbench re
 | Editor and language integration | `codeEditorWidgetTerminal.zig`, `terminalHoverProvider.zig`, `diffProviderFactoryService.zig` | File encoding, saving and working copies, status, keybindings, extension contributions, JSON document lifecycle and language features |
 | Modal editing | `vimEngine.zig`, `helixEngine.zig` | Workbench extension-host editor, window, command and key-event contracts |
 | Dedicated test paths | `vimEngine.test.zig`, `vimTestHarness.zig`, `helixEngine.test.zig`, `helixTestHarness.zig`, `snippetVariables.test.zig` | Built-in extension host, label and workspace implementations |
+
+## Platform opener and undo/redo
+
+All six Zig production imports from `platform` into `editor` come from the opener and undo/redo. Upstream’s three imports in this direction all come from `platform/agentHost/node/diffWorkerMain.ts`: the worker calls `DefaultLinesDiffComputer` and imports the types `ILinesDiffComputerOptions` and `RangeMapping`. Neither the upstream opener nor its undo/redo service needs an editor import. [Upstream diff worker](../vscode/src/vs/platform/agentHost/node/diffWorkerMain.ts)
+
+| Zig importer | Direct editor imports | Migration |
+| --- | --- | --- |
+| [opener.zig](../src/vs/platform/opener/common/opener.zig) | 1 — `Position` | Port `ITextEditorSelection` under `vs/platform/editor/common/editor.zig` with start line/column and optional end line/column. Use it in the opener contract and convert to editor coordinates at the consumer. Verify opening with no selection, a point, and a range, preserving one-based UTF-16 coordinates. [Upstream opener](../vscode/src/vs/platform/opener/common/opener.ts) · [Selection contract](../vscode/src/vs/platform/editor/common/editor.ts) |
+| [undoRedo.zig](../src/vs/platform/undoRedo/common/undoRedo.zig) | 1 — `EditStackElement` | Define the resource and workspace element contracts in platform, reusing the existing Zig `IWorkspaceUndoRedoElement`. Return platform element handles from the service API. The single-model and multi-model implementations belong in the editor. [Upstream contracts](../vscode/src/vs/platform/undoRedo/common/undoRedo.ts) · [Editor implementations](../vscode/src/vs/editor/common/model/editStack.ts) |
+| [undoRedoService.zig](../src/vs/platform/undoRedo/common/undoRedoService.zig) | 4 — `EditStackElement`, `UriContext`, `SingleModelEditStackElement`, `Selection` | Drop the three aliases with no live use. Migrate stack storage, push/get, grouping, and workspace splitting to the platform element contracts. Keep ownership explicit when an element is shared across resource stacks or split into independently owned elements. [Upstream service](../vscode/src/vs/platform/undoRedo/common/undoRedoService.ts) |
+
+The dedicated [Zig undo/redo service test](../src/vs/platform/undoRedo/test/common/undoRedoService.test.zig) adds a seventh import for its probe. Have the probe implement the platform contract directly. Cover single-resource undo/redo, grouped operations, multi-resource splitting, non-text workspace edits, and exactly-once disposal. Exercise actual edit-stack elements and selection restoration from editor tests.
 
 ## Platform quick input
 
@@ -39,6 +67,6 @@ This change can land independently of the editor migration. Exercise an open pic
 
 ## Verification and completion
 
-- Extend the existing token-aware [workbench checker](../scripts/check-workbench.zig) to resolve each literal `@import` relative to its source file and report the importer, line, and normalized destination. Include inline imports and tests. Report editor and platform counts separately. Completion requires zero direct workbench imports in each tree. Review named module imports and re-exports so that a platform facade cannot silently reintroduce a concrete workbench dependency.
+- Extend the existing token-aware [workbench checker](../scripts/check-workbench.zig) to resolve each literal `@import` relative to its source file and report the importer, line, and normalized destination. Include inline imports and tests. Report the full folder matrix with production and test edges counted separately. Completion requires zero direct workbench imports from editor or platform, and zero editor imports from platform opener and undo/redo, including their tests. For any other platform-to-editor import, verify the specific upstream importer and target; the agent-host diff worker is the sole production precedent at this pin. Review named module imports and re-exports so that a platform facade cannot silently reintroduce a concrete workbench dependency.
 - Land each ownership change with its producer, consumer, and relevant tests. Use `test-core` and `test-markdown` for tokenization, `test-json` for JSON integration, `test-view` and `test-diff` for editor behavior, and `test-vim`, `test-helix`, and `test-window-cassettes` for modal integration. Register any relocated tests in their owning test roots.
 - Finish with `zig build`, `zig build check-workbench`, and `zig build test`. Run the extension-host E2E suite for changes to real host adapters. Confirm both standalone editor operation and workbench-provided behavior. Record build-time measurements separately if the editor later becomes its own compiled artifact.
