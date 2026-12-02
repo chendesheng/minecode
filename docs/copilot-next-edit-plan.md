@@ -76,7 +76,8 @@ Implemented in the terminal tree:
   normalization, augment detection) and
   `browser/model/inlineCompletionIsVisible.zig` (cursor/prefix/subsequence
   visibility), `textModelValueReference.zig` (version snapshots, targets and
-  length), `typingSpeed.zig` (session thresholds and average interval) and
+  length), `typingSpeed.zig` (session thresholds and average interval),
+  `graph.zig` (directed graph and cycle removal) and
   `computeGhostText.zig` are ported with tests; the latter covers prefix,
   subword and smart-mode bracket-aware diffing, including preview-suffix
   parts (the upstream diff cache is deferred). The session applies the
