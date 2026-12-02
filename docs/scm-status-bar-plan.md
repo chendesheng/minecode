@@ -234,8 +234,8 @@ zig fmt --check src/extensions/git/src/statusbar.zig \
 git diff --check
 ```
 
-`zig build test --summary all` passes 94/94 build steps with 4435 tests
-(4327 passed, 108 skipped). The cancellation test terminates a running
+`zig build test --summary all` passes 94/94 build steps with 4517 tests
+(4409 passed, 108 skipped). The cancellation test terminates a running
 hook-backed commit on POSIX; on Windows it cancels before the Git child
 starts, because terminating Git does not deterministically close the
 hook's inherited pipes in this harness. The palette snapshot test
