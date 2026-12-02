@@ -186,6 +186,22 @@ pub const Session = struct {
         return self.is_edit or self.list_id != null or self.pending != null;
     }
 
+    /// The command-palette trigger runs the provider immediately instead of
+    /// waiting for the next typing/cursor deadline.
+    pub fn trigger(self: *Session) !void {
+        const tab = self.tab orelse return;
+        if (!self.eligible(tab)) return;
+        self.request_edits = false;
+        self.dismiss();
+        self.version = tab.editor.model.getVersionId();
+        self.position = tab.editor.modelCursorPosition();
+        try self.requestNext(time.milliTimestamp(self.window.io));
+    }
+
+    pub fn hide(self: *Session) void {
+        self.dismiss();
+    }
+
     pub fn dismiss(self: *Session) void {
         self.edit_task.schedule(null);
         self.request_task.schedule(null);

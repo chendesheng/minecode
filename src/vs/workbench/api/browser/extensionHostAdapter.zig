@@ -164,6 +164,8 @@ pub const Extensions = struct {
     /// The active editor whose scroll events are mirrored to the host.
     scroll_listener_editor: ?*Editor = null,
     inline_completions: @import("inlineCompletionSession.zig").Session = undefined,
+    inline_trigger_command: ?@import("../../../platform/commands/common/commands.zig").Command = null,
+    inline_hide_command: ?@import("../../../platform/commands/common/commands.zig").Command = null,
     language_features_actor: ?MainThreadLanguageFeatures = null,
     progress_actor: ?@import("mainThreadProgress.zig").MainThreadProgress = null,
     file_events_actor: ?@import("mainThreadFileSystemEventService.zig").MainThreadFileSystemEventService = null,
@@ -701,6 +703,12 @@ pub const Extensions = struct {
             .arena = .init(allocator),
         };
         errdefer self.inline_completions.deinit();
+        self.inline_trigger_command = .{ .id = "editor.action.inlineSuggest.trigger", .context = self, .run = inlineSuggestTrigger };
+        try services.common.commands.registerCommand(self.inline_trigger_command.?, .{ .id = "editor.action.inlineSuggest.trigger", .title = "Trigger Inline Suggestion", .category = "Editor" }, .{});
+        errdefer services.common.commands.unregister("editor.action.inlineSuggest.trigger");
+        self.inline_hide_command = .{ .id = "editor.action.inlineSuggest.hide", .context = self, .run = inlineSuggestHide };
+        try services.common.commands.registerCommand(self.inline_hide_command.?, .{ .id = "editor.action.inlineSuggest.hide", .title = "Hide Inline Suggestion", .category = "Editor" }, .{});
+        errdefer services.common.commands.unregister("editor.action.inlineSuggest.hide");
 
         self.message_service = .{ .allocator = allocator, .notification_service = services.notification, .dialog_service = services.dialog };
         errdefer self.message_service.deinit();
@@ -869,6 +877,8 @@ pub const Extensions = struct {
         self.task_service.cancelPending();
         self.task_actor.deinit();
         self.task_service.deinit();
+        if (self.inline_trigger_command != null) self.services.common.commands.unregister("editor.action.inlineSuggest.trigger");
+        if (self.inline_hide_command != null) self.services.common.commands.unregister("editor.action.inlineSuggest.hide");
         self.inline_completions.deinit();
         if (self.quick_diff_actor) |*actor| actor.deinit();
         if (self.quick_open_actor) |*actor| actor.deinit();
@@ -1261,6 +1271,18 @@ pub const Extensions = struct {
     fn findTerminal(context: *anyopaque, id: usize) ?*TerminalInstance {
         const self: *Extensions = @ptrCast(@alignCast(context));
         return self.services.common.terminal_instance(self.services.common.context, id);
+    }
+
+    fn inlineSuggestTrigger(context: *anyopaque) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.inline_completions.trigger();
+        requestTerminalFrame(self);
+    }
+
+    fn inlineSuggestHide(context: *anyopaque) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        self.inline_completions.hide();
+        requestTerminalFrame(self);
     }
 
     fn requestTerminalFrame(context: *anyopaque) void {
