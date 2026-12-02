@@ -34,6 +34,9 @@ const MergeEditorModel = @import("../../browser/model/mergeEditorModel.zig").Mer
 const InputData = @import("../../browser/model/mergeEditorModel.zig").InputData;
 const MergeEditorTelemetry = @import("../../browser/model/mergeEditorModel.zig").MergeEditorTelemetry;
 const ModifiedBaseRange = @import("../../browser/model/modifiedBaseRange.zig").ModifiedBaseRange;
+const ModifiedBaseRangeState = @import("../../browser/model/modifiedBaseRange.zig").ModifiedBaseRangeState;
+const observable = @import("../../../../../base/common/observable.zig");
+const MAX_SAFE_INTEGER = @import("../../browser/model/lineRange.zig").MAX_SAFE_INTEGER;
 const InputNumber = @import("../../browser/model/modifiedBaseRange.zig").InputNumber;
 
 const Services = struct {
@@ -906,4 +909,93 @@ test "merge editor model auxiliary API" {
         (try model.merge_model.getState(base_range)).kind,
     );
     try expectResult(model, "line1\nline2");
+}
+
+test "merge editor model batches multiple conflict edits in one transaction" {
+    const allocator = std.testing.allocator;
+    const model = try ModelInterface.init(allocator, .{
+        .language_id = "plaintext",
+        .base = "a\nb\nc\nd\ne\nf",
+        .input1 = "A1\nb\nc\nD1\ne\nf",
+        .input2 = "A2\nb\nc\nD2\ne\nf",
+        .result = "",
+    });
+    defer model.deinit();
+
+    var conflicts = ArrayList(*ModifiedBaseRange).init(allocator);
+    defer conflicts.deinit();
+    for (model.merge_model.modifiedBaseRangesMutable()) |*range| {
+        if (range.isConflicting()) try conflicts.append(range);
+    }
+    try std.testing.expectEqual(@as(usize, 2), conflicts.items.len);
+
+    const Tx = struct {
+        model: *MergeEditorModel,
+        ranges: []const *ModifiedBaseRange,
+        fn run(self: *@This(), tx: observable.ITransaction) anyerror!void {
+            for (self.ranges) |range| {
+                try self.model.setState(range, ModifiedBaseRangeState{ .kind = .input1 }, true, false, tx);
+            }
+        }
+    };
+    var tx_ctx = Tx{ .model = model.merge_model, .ranges = conflicts.items };
+    try observable.transaction(allocator, &tx_ctx, "batched conflict edit", Tx.run);
+
+    for (conflicts.items) |range| {
+        try std.testing.expectEqual(
+            @import("../../browser/model/modifiedBaseRange.zig").ModifiedBaseRangeStateKind.input1,
+            (try model.merge_model.getState(range)).kind,
+        );
+        try std.testing.expect(try model.merge_model.isHandled(range));
+    }
+    try expectResult(model, "A1\nb\nc\nD1\ne\nf");
+}
+
+test "merge editor model preserves handled flags for result-only edits" {
+    const allocator = std.testing.allocator;
+    const model = try ModelInterface.init(allocator, .{
+        .language_id = "plaintext",
+        .base = "a\nb",
+        .input1 = "a\nb\nc",
+        .input2 = "a\nb\nd",
+        .result = "",
+    });
+    defer model.deinit();
+
+    const conflict = &model.merge_model.modifiedBaseRangesMutable()[0];
+    try model.merge_model.setState(conflict, ModifiedBaseRangeState{ .kind = .input1 }, true, false, null);
+    try std.testing.expect(try model.merge_model.isHandled(conflict));
+
+    var value = try model.result_text_model.getValue(null, false);
+    defer value.deinit();
+    var text = std.array_list.Managed(u8).init(allocator);
+    defer text.deinit();
+    try text.appendSlice(value.items);
+    try text.appendSlice("\nextra");
+    var operations = [_]IdentifiedSingleEditOperation{.init(
+        Range.init(1, 1, MAX_SAFE_INTEGER, 1),
+        String.initOwnedSlice(allocator, try text.toOwnedSlice()),
+    )};
+    _ = try model.result_text_model.pushEditOperations(null, &operations, null, null);
+
+    // A programmatic result edit changes the accepted-state computation; the
+    // regression guarded here is that the handled flag survives.
+    try std.testing.expect(try model.merge_model.isHandled(conflict));
+}
+
+test "merge editor model can close while its text models stay alive" {
+    const allocator = std.testing.allocator;
+    const model = try ModelInterface.init(allocator, .{
+        .language_id = "plaintext",
+        .base = "a\nb",
+        .input1 = "a\nb\nc",
+        .input2 = "a\nb\nd",
+        .result = "",
+    });
+    model.merge_model.deinit();
+    var input1_value = try model.input1_text_model.getValue(null, false);
+    defer input1_value.deinit();
+    try std.testing.expectEqualStrings("a\nb\nc", input1_value.items);
+    model.deinitPartial(4);
+    allocator.destroy(model);
 }

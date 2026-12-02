@@ -917,6 +917,11 @@ comptime {
     _ = @import("./vs/platform/request/test/node/requestService.test.zig");
 }
 comptime {
+    _ = @import("./vs/base/test/common/observables/observable.test.zig");
+    _ = @import("./vs/base/test/common/observables/debug.test.zig");
+    _ = @import("./vs/base/test/common/observables/debouncedObservable.test.zig");
+    _ = @import("./vs/base/test/common/observables/throttledObservable.test.zig");
+    _ = @import("./vs/base/test/common/observableInternal/logging/debugger/rpc.test.zig");
     _ = @import("./vs/workbench/contrib/mergeEditor/test/browser/mapping.test.zig");
     _ = @import("./vs/workbench/contrib/mergeEditor/test/browser/model.test.zig");
     _ = @import("./vs/workbench/contrib/mergeEditor/test/browser/mergeEditorSession.test.zig");
