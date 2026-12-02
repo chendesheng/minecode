@@ -13,6 +13,8 @@
 //   the window executor; ref resolution and cursor reveal remain synchronous.
 // - the tree mode compresses single-child folders like `scm.compactFolders`.
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const Allocator = std.mem.Allocator;
 const actions = @import("../../../../platform/actions/common/actions.zig");
@@ -308,6 +310,10 @@ pub const SCMHistoryViewPane = struct {
             self.rebuildRows() catch {};
         }
         self.revision += 1;
+    }
+
+    fn iconText(self: *const SCMHistoryViewPane, value: icon_presentation.Icon) []const u8 {
+        return if (self.theme) |palette| palette.icon(value) else value.fallback;
     }
 
     pub fn setThemeColors(self: *SCMHistoryViewPane, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -921,17 +927,16 @@ pub const SCMHistoryViewPane = struct {
         const provider = self.provider orelse return &.{};
         const has_remote = provider.history_item_remote_ref != null;
         self.actions = .{
-            // The terminal uses the Nerd Font git-branch glyph.
-            .{ .id = PICK_HISTORY_ITEM_REFS_ACTION_ID, .label = self.filterLabel(), .glyph = 0xf418, .show_label = true },
-            .{ .id = REVEAL_CURRENT_HISTORY_ITEM_ACTION_ID, .label = "Go to Current History Item", .glyph = 0xebf8, .enabled = self.hasCurrentHistoryItem() },
-            .{ .id = "git.fetchAll", .label = "Fetch From All Remotes", .glyph = fetch_glyph },
-            .{ .id = "git.pullRef", .label = "Pull", .glyph = '↓', .enabled = has_remote },
+            .{ .id = PICK_HISTORY_ITEM_REFS_ACTION_ID, .label = self.filterLabel(), .icon = icon_presentation.codicon(codicons.Codicon.gitBranch, "B"), .show_label = true },
+            .{ .id = REVEAL_CURRENT_HISTORY_ITEM_ACTION_ID, .label = "Go to Current History Item", .icon = icon_presentation.codicon(codicons.Codicon.target, "H"), .enabled = self.hasCurrentHistoryItem() },
+            .{ .id = "git.fetchAll", .label = "Fetch From All Remotes", .icon = icon_presentation.codicon(codicons.Codicon.gitFetch, "⇣") },
+            .{ .id = "git.pullRef", .label = "Pull", .icon = icon_presentation.codicon(codicons.Codicon.repoPull, "↓"), .enabled = has_remote },
             if (has_remote)
-                .{ .id = "git.pushRef", .label = "Push", .glyph = '↑' }
+                .{ .id = "git.pushRef", .label = "Push", .icon = icon_presentation.codicon(codicons.Codicon.repoPush, "↑") }
             else
-                .{ .id = "git.publish", .label = "Publish Branch", .glyph = 0xeac3 },
-            .{ .id = REFRESH_GRAPH_ACTION_ID, .label = "Refresh", .glyph = '↻' },
-            .{ .id = GRAPH_MENU_ACTION_ID, .label = "More Actions", .glyph = '…' },
+                .{ .id = "git.publish", .label = "Publish Branch", .icon = icon_presentation.codicon(codicons.Codicon.cloudUpload, "⇧") },
+            .{ .id = REFRESH_GRAPH_ACTION_ID, .label = "Refresh", .icon = icon_presentation.codicon(codicons.Codicon.refresh, "↻") },
+            .{ .id = GRAPH_MENU_ACTION_ID, .label = "More Actions", .icon = icon_presentation.codicon(codicons.Codicon.ellipsis, "…") },
         };
         return &self.actions;
     }
@@ -1661,12 +1666,13 @@ pub const SCMHistoryViewPane = struct {
                 }
             }
 
-            const glyph: []const u8 = switch (icon) {
-                .head => "\u{ebf8}",
-                .branch => "\u{ec6f}",
-                .remote => "\u{ebaa}",
-                .tag => "\u{ea66}",
+            const badge_icon: icon_presentation.Icon = switch (icon) {
+                .head => icon_presentation.codicon(codicons.Codicon.target, "H"),
+                .branch => icon_presentation.codicon(codicons.Codicon.gitBranch, "B"),
+                .remote => icon_presentation.codicon(codicons.Codicon.cloud, "R"),
+                .tag => icon_presentation.codicon(codicons.Codicon.tag, "T"),
             };
+            const glyph = self.iconText(badge_icon);
             const text = if (show_name)
                 try std.fmt.allocPrint(self.allocator, "{s} {s}", .{ glyph, reference.name })
             else if (count > 1)
