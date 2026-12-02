@@ -275,7 +275,10 @@ pub fn baseTabInfo(tab: *const Tab, palette: ?*const theme_colors_mod.ThemeColor
         info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.extensions, "X"));
         info.icon_fg = if (palette) |colors| colors.color("icon.foreground", .{ 197, 197, 197 }) else .{ .r = 197, .g = 197, .b = 197 };
     } else if (tab.markdown_panel != null) {
+        // Upstream's webview tab uses the markdown preview icon asset.
         info.file_name = "";
+        info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.openPreview, "◫"));
+        info.icon_fg = if (palette) |colors| colors.color("tab.activeForeground", .{ 204, 204, 204 }) else .{ .r = 204, .g = 204, .b = 204 };
     } else if (tab.terminal_input != null) {
         info.file_name = "";
         info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.terminal, "❯"));
