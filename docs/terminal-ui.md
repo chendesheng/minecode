@@ -1677,7 +1677,12 @@ Library constraints:
   undo/redo, caret-follow horizontal scrolling with wheel and drag-edge
   scrolling, enable/disable, and the upstream
   `select`/`getSelection`/`isSelectionAtEnd`/`insertAtCursor` shape.
-  The focused caret is a `│` glyph that occupies one cell between characters.
+  The focused caret is a reverse-video block: it inverts the character under
+  the caret instead of taking a cell between characters, and a reverse-video
+  space is the block at the end of the value.
+  The default structural style is the dense one-row field; `borderless = false`
+  draws a framed three-row form control with a one-cell border ring, horizontal
+  padding and a focus border color, mirroring the select control's two styles.
   Up/Down and Tab stay host-owned; the find widget owns its search
   history, other input validation/history stays host-owned, and action bars
   remain host concerns. Terminal limits: no double-click word

@@ -130,7 +130,11 @@ pub const Example = struct {
     wants_keys: bool = false,
     /// Rebuild the gallery after each handled key or mouse action, for scenes
     /// whose listeners mutate state instead of updating node styles in place.
+    /// The standalone interactive runner follows the same rule.
     rebuild_after_event: bool = false,
+    /// Whether a plain `q` quits the standalone interactive runner. Text
+    /// scenes that type `q` set this to false and quit with Ctrl-Q only.
+    quit_on_q: bool = true,
     /// Optional native overlay painted after the scene and answered before the
     /// document gets the event.
     overlay: ?Overlay = null,
@@ -567,17 +571,23 @@ const Runner = struct {
             defer items.deinit(self.allocator);
 
             const doc = self.surface.document();
+            var needs_rebuild = false;
             for (items.items) |*item| {
                 switch (item.*) {
                     .focus => {},
                     .key => |*key| {
-                        if (isQuitKey(key.*)) return;
+                        if (self.example.quit_on_q) {
+                            if (isQuitKey(key.*)) return;
+                        } else if (isCtrlQ(key.*)) {
+                            return;
+                        }
                         if (self.example.overlay) |overlay| {
                             if (overlay.key_down) |handler| {
                                 if (handler(overlay.context, key)) continue;
                             }
                         }
                         _ = doc.dispatchKey(key.key, key.mods);
+                        needs_rebuild = needs_rebuild or self.example.rebuild_after_event;
                     },
                     .mouse => |*mouse| {
                         if (self.example.overlay) |overlay| {
@@ -591,15 +601,26 @@ const Runner = struct {
                             }
                         }
                         try router.dispatch(&self.surface, mouse);
+                        if (mouse.kind != .move) {
+                            needs_rebuild = needs_rebuild or self.example.rebuild_after_event;
+                        }
                     },
                 }
             }
 
+            if (needs_rebuild) try self.rebuildScene();
             try self.present(out);
             try out.flush();
         }
     }
 };
+
+fn isCtrlQ(event: ui.KeyEvent) bool {
+    return event.mods.ctrl and switch (event.key) {
+        .char => |ch| ch == 'q',
+        else => false,
+    };
+}
 
 fn isQuitKey(event: ui.KeyEvent) bool {
     if (event.mods.ctrl) {

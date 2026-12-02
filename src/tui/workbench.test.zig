@@ -2219,7 +2219,12 @@ test "Workbench: activity bar switches view containers" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "SEARCH") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), "No results") != null or std.mem.indexOf(u8, out.written(), "Search") != null);
+    // The focused placeholder is drawn with the block caret on its first
+    // character, so inspect the grid text rather than the ANSI run boundaries.
+    const search_frame = try frameText(allocator, &workbench.frame);
+    defer allocator.free(search_frame);
+    try std.testing.expect(std.mem.indexOf(u8, search_frame, "No results") != null or
+        std.mem.indexOf(u8, search_frame, "Search") != null);
 
     const scm_click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 3 };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &scm_click));
@@ -2928,7 +2933,11 @@ test "Workbench: quick open renders and an outside click only closes it" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), "Search files") != null);
+    // The focused placeholder is drawn with the block caret on its first
+    // character, so check the grid rather than the ANSI run boundaries.
+    const frame = try frameText(allocator, &workbench.frame);
+    defer allocator.free(frame);
+    try std.testing.expect(std.mem.indexOf(u8, frame, "Search files") != null);
 
     var click = ui.MouseEvent{ .kind = .down, .x = 0, .y = 9 };
     try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &click));

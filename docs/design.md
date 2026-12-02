@@ -1810,7 +1810,8 @@ in [terminal-ui.md](terminal-ui.md).
   find, search and quick-open inputs share the completed `InputBox` editing
   behavior: Shift selection, Ctrl-A, word-wise movement/deletion, undo/redo,
   mouse drag selection and caret-follow horizontal scrolling. The focused
-  input caret is drawn as `│`.
+  input caret is a reverse-video block over the character under the caret (a
+  block space at the end of the value), so moving it does not shift the text.
 
 ### Quick open
 

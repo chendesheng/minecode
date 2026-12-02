@@ -210,13 +210,15 @@ zig build example-mouse-events # interactive: hover/down/move/up/click/wheel log
 zig build example-todo     # interactive: TodoMVC input, wrapped list, filters and buttons
 zig build example-context-menu # interactive: native context menu, checks, submenu, keyboard
 zig build example-select    # interactive: select/option drop-downs, borderless row, disabled options, change events
+zig build example-inputbox # interactive: dense and framed input fields, focus border, Enter/Esc events
 zig build examples         # fullscreen gallery with a side navigation menu
 ```
 
 Every example fills the terminal (80x24 when stdout is not a TTY), draws on the
 alternate screen and reads input from stdin, so a pipe can drive an example
 too; EOF exits. Examples that use the shared presenter wait for `q` (or
-Ctrl-Q) to exit; `example-todo` owns its loop, so `q` is text and Ctrl-Q exits.
+Ctrl-Q) to exit; `example-todo` owns its loop and `example-inputbox` declares
+`quit_on_q = false`, so `q` is text there and Ctrl-Q exits.
 The examples install a `SIGWINCH` handler backed by a self-pipe: hiding a
 software keyboard or rotating the device wakes the loop, re-queries the
 terminal size, calls `Surface.resize` and rebuilds the scene at the new
@@ -249,8 +251,8 @@ terminal shows the alt-text fallback. The scene is also in the gallery.
 examples in sequence: a side navigation menu on the left and the selected
 example in the content area. Up/Down, PageUp/PageDown, Home/End and the wheel
 move the selection; hover/click selects a menu item; `q`/Ctrl-Q quits. Scenes
-that own keyboard focus (TodoMVC) receive keys in the gallery too; while one is
-selected, Alt+Up/Down switches scenes and Ctrl-Q quits. Mouse events over the
+that own keyboard focus (TodoMVC, inputbox) receive keys in the gallery too;
+while one is selected, Alt+Up/Down switches scenes and Ctrl-Q quits. Mouse events over the
 content go to the example, so the mouse demos remain interactive there; run an
 individual `example-*` step for a scene without the gallery chrome.
 
@@ -707,7 +709,21 @@ _ = input.handleKey(&event);              // true when the input consumed it
 ```
 
 It owns a UTF-8 buffer, a byte caret and an `(anchor, cursor)` selection. The
-focused box paints `│` in its own cell between characters.
+focused box paints the caret as a reverse-video block: the cell of the
+character under the caret keeps its position and is inverted, and a
+reverse-video space is the block at the end of the value, so moving the caret
+never shifts the text.
+The default `borderless = true` style is the dense one-row field: no frame and
+all of `width` is text. Set `borderless = false` for the framed form control:
+`width` then includes a one-cell border ring and one cell of horizontal padding
+on each side (four cells in total), the control is three rows tall, and
+`border_color`/`focus_border_color` draw the frame. `background` and
+`focus_background` paint the field; the dense style uses the focus background
+as its focus cue.
+`placeholder` is shown while the value is empty. With
+`placeholder_when_focused`, a focused empty box paints the block caret over the
+placeholder's first character in the placeholder color instead of shifting the
+placeholder right.
 `build` installs focus/blur listeners, so focusing the built node sets
 `input.focused` and blurring it clears the caret and drag state. Hosts that
 paint before focusing may still seed `focused` directly; the document state wins

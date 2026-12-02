@@ -1523,7 +1523,12 @@ test "QuickPickWidget: a busy picker keeps the input row clear around the placeh
     try std.testing.expect(std.mem.indexOf(u8, row, "Type a file") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "…") == null);
     const grid = frame.next;
-    try std.testing.expectEqual(@as(u21, '│'), grid.cluster[grid.index(layout.content().x, layout.content().y)]);
+    // The focused empty input paints the block caret over the placeholder's
+    // first character; the placeholder is not shifted.
+    try std.testing.expectEqual(@as(u21, 'T'), grid.cluster[grid.index(layout.content().x, layout.content().y)]);
+    try std.testing.expect(
+        grid.attrs[grid.index(layout.content().x, layout.content().y)] & ui.cell.Attr.inverse != 0,
+    );
     try std.testing.expectEqual(
         @as(u16, 0),
         grid.attrs[grid.index(layout.content().x + 1, layout.content().y)] & ui.cell.Attr.inverse,

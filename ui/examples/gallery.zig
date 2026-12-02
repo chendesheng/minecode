@@ -32,6 +32,7 @@ const focus = @import("focus.zig");
 const mouse = @import("mouse.zig");
 const mouse_events = @import("mouse_events.zig");
 const todo = @import("todo.zig");
+const inputbox = @import("inputbox.zig");
 const context_menu = @import("context_menu.zig");
 const select = @import("select.zig");
 
@@ -68,6 +69,7 @@ const entries = [_]Entry{
     .{ .title = "mouse", .open = mouse.mouseExample },
     .{ .title = "mouse events", .open = mouse_events.mouseEventsExample },
     .{ .title = "todo", .open = todo.todoGalleryExample },
+    .{ .title = "inputbox", .open = inputbox.inputboxExample },
     .{ .title = "context menu", .open = context_menu.contextMenuExample },
     .{ .title = "select", .open = select.selectExample },
 };

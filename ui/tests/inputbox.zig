@@ -258,7 +258,7 @@ test "InputBox: selection covers both cells of a wide character" {
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(3, 0)] & cell.Attr.inverse);
 }
 
-test "InputBox: build paints the caret glyph at and within the value" {
+test "InputBox: the caret is a reverse-video block at the character" {
     const allocator = std.testing.allocator;
     var surface = try Surface.init(allocator, .{ .cols = 10, .rows = 1 });
     defer surface.deinit();
@@ -268,30 +268,239 @@ test "InputBox: build paints the caret glyph at and within the value" {
     input.focused = true;
     try input.setValue("hi");
 
-    try expectRow(&surface, &input, allocator, 10, "hi│");
+    // At the end of the value the block is a trailing cell of its own.
+    try expectRow(&surface, &input, allocator, 10, "hi ");
+    var grid = surface.grid();
+    try std.testing.expect(grid.attrs[grid.index(2, 0)] & cell.Attr.inverse != 0);
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(1, 0)] & cell.Attr.inverse);
+
+    // Moving left inverts the character under the caret instead of inserting
+    // a cell, so the text keeps its columns.
     var left = keyEvent(.left, .{});
     try std.testing.expect(input.handleKey(&left));
-    try expectRow(&surface, &input, allocator, 10, "h│i");
+    try expectRow(&surface, &input, allocator, 10, "hi");
+    grid = surface.grid();
+    try std.testing.expect(grid.attrs[grid.index(1, 0)] & cell.Attr.inverse != 0);
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 0)] & cell.Attr.inverse);
+
+    try std.testing.expect(input.handleKey(&left));
+    try expectRow(&surface, &input, allocator, 10, "hi");
+    grid = surface.grid();
+    try std.testing.expect(grid.attrs[grid.index(0, 0)] & cell.Attr.inverse != 0);
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(1, 0)] & cell.Attr.inverse);
     try std.testing.expectEqualStrings("hi", input.getValue());
 
     // The input text keeps the browser's I-beam cursor.
     try std.testing.expectEqual(style_mod.Pointer.text, (try surface.pointerAt(0, 0)).?);
 }
 
-test "InputBox: placeholder can show while focused" {
+test "InputBox: the block caret covers both cells of a wide character" {
     const allocator = std.testing.allocator;
-    var surface = try Surface.init(allocator, .{ .cols = 16, .rows = 1 });
+    var surface = try Surface.init(allocator, .{
+        .cols = 10,
+        .rows = 1,
+        .measure_width = testWideWidth,
+    });
     defer surface.deinit();
 
     var input = InputBox.init(allocator);
     defer input.deinit();
+    input.focused = true;
+    try input.setValue("a何b");
+    input.select(.{ .start = 1, .end = 1 });
+
+    try expectRow(&surface, &input, allocator, 10, "a何b");
+    const grid = surface.grid();
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 0)] & cell.Attr.inverse);
+    try std.testing.expect(grid.attrs[grid.index(1, 0)] & cell.Attr.inverse != 0);
+    try std.testing.expect(grid.attrs[grid.index(2, 0)] & cell.Attr.inverse != 0);
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(3, 0)] & cell.Attr.inverse);
+}
+
+test "InputBox: a zero-width caret gets a block of its own" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 10, .rows = 1 });
+    defer surface.deinit();
+
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    input.focused = true;
+    try input.setValue("e\u{0301}X");
+    input.select(.{ .start = 1, .end = 1 });
+
+    // The combining mark has no cell to invert, so the block follows it
+    // instead of hiding the character after it.
+    try expectRow(&surface, &input, allocator, 10, "e\u{0301} X");
+    const grid = surface.grid();
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 0)] & cell.Attr.inverse);
+    try std.testing.expect(grid.attrs[grid.index(1, 0)] & cell.Attr.inverse != 0);
+    try std.testing.expectEqual(@as(u32, 'X'), grid.cluster[grid.index(2, 0)]);
+}
+
+test "InputBox: framed style draws a border and insets the text" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 12, .rows = 3 });
+    defer surface.deinit();
+
+    const unfocused_background = Color{ .r = 24, .g = 24, .b = 32 };
+    const focused_background = Color{ .r = 30, .g = 30, .b = 42 };
+    const unfocused_border = Color{ .r = 70, .g = 70, .b = 90 };
+    const focused_border = Color{ .r = 120, .g = 160, .b = 245 };
+
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    input.borderless = false;
+    input.focused = true;
+    input.background = unfocused_background;
+    input.focus_background = focused_background;
+    input.border_color = unfocused_border;
+    input.focus_border_color = focused_border;
+    try input.setValue("hi");
+
+    const root = try input.build(surface.document(), 12);
+    surface.document().setRoot(root);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try std.testing.expect(surface.document().focus(root));
+    try surface.render(&out.writer, .{});
+
+    // `width` is the outer width: border, padding and eight content cells.
+    try std.testing.expectEqual(@as(f64, 12), root.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 3), root.asElement().rect.h);
+    const grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, '┌'), grid.cluster[grid.index(0, 0)]);
+    try std.testing.expectEqual(@as(u32, '┐'), grid.cluster[grid.index(11, 0)]);
+    try std.testing.expectEqual(@as(u32, '└'), grid.cluster[grid.index(0, 2)]);
+    try std.testing.expectEqual(@as(u32, '┘'), grid.cluster[grid.index(11, 2)]);
+    // The text starts after the border and the one-cell padding.
+    try std.testing.expectEqual(@as(u32, 'h'), grid.cluster[grid.index(2, 1)]);
+    try std.testing.expectEqual(@as(u32, 'i'), grid.cluster[grid.index(3, 1)]);
+    // The block caret at the end of the value follows the text.
+    try std.testing.expect(grid.attrs[grid.index(4, 1)] & cell.Attr.inverse != 0);
+    // Focus paints the border color and the focused background.
+    try std.testing.expectEqual(cell.packColor(focused_border), grid.fg[grid.index(5, 0)]);
+    try std.testing.expectEqual(cell.packColor(focused_background), grid.bg[grid.index(2, 1)]);
+
+    // Blurring repaints the chrome without a rebuild.
+    surface.document().blur();
+    try surface.render(&out.writer, .{});
+    const blurred = surface.grid();
+    try std.testing.expectEqual(cell.packColor(unfocused_border), blurred.fg[blurred.index(5, 0)]);
+    try std.testing.expectEqual(cell.packColor(unfocused_background), blurred.bg[blurred.index(2, 1)]);
+}
+
+test "InputBox: dense style stays one row with a focus background" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 6, .rows = 1 });
+    defer surface.deinit();
+
+    const background = Color{ .r = 24, .g = 24, .b = 32 };
+    const focus_background = Color{ .r = 46, .g = 52, .b = 76 };
+
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    // The borderless one-row field is the default; the focus background is
+    // its focus cue.
+    try std.testing.expect(input.borderless);
+    input.focused = true;
+    input.background = background;
+    input.focus_background = focus_background;
+    input.border_color = Color{ .r = 70, .g = 70, .b = 90 };
+    try input.setValue("hi");
+
+    const root = try input.build(surface.document(), 6);
+    surface.document().setRoot(root);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try surface.render(&out.writer, .{});
+
+    try std.testing.expectEqual(@as(f64, 1), root.asElement().rect.h);
+    const grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, 'h'), grid.cluster[grid.index(0, 0)]);
+    try std.testing.expectEqual(@as(u32, 'i'), grid.cluster[grid.index(1, 0)]);
+    try std.testing.expect(grid.attrs[grid.index(2, 0)] & cell.Attr.inverse != 0);
+    try std.testing.expectEqual(cell.packColor(focus_background), grid.bg[grid.index(0, 0)]);
+}
+
+test "InputBox: framed mouse hit testing accounts for the inset" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 12, .rows = 3 });
+    defer surface.deinit();
+
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    input.borderless = false;
+    input.focused = true;
+    try input.setValue("abcd");
+
+    const root = try input.build(surface.document(), 12);
+    surface.document().setRoot(root);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try surface.render(&out.writer, .{});
+
+    // Text cells are 2..5; clicking 'c' places the caret before it.
+    var click = MouseEvent{ .kind = .down, .x = 4, .y = 1, .button = .left };
+    try std.testing.expect(input.handleMouse(&click));
+    try std.testing.expectEqual(@as(usize, 2), input.cursor);
+
+    // The left border/padding still maps to the start of the value.
+    click.x = 0;
+    _ = input.handleMouse(&click);
+    try std.testing.expectEqual(@as(usize, 0), input.cursor);
+}
+
+test "InputBox: the placeholder caret covers its first character" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 16, .rows = 1 });
+    defer surface.deinit();
+
+    const placeholder_color = Color{ .r = 140, .g = 140, .b = 160 };
+
+    var input = InputBox.init(allocator);
+    defer input.deinit();
     input.placeholder = "Search files";
+    input.placeholder_color = placeholder_color;
     input.placeholder_when_focused = true;
     input.focused = true;
 
+    // The block sits on the first placeholder character instead of pushing
+    // the placeholder one cell right.
     const row = try renderRow(&surface, &input, allocator, 16);
     defer allocator.free(row);
-    try std.testing.expectEqualStrings("│Search files", row);
+    try std.testing.expectEqualStrings("Search files", row);
+    const grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, 'S'), grid.cluster[grid.index(0, 0)]);
+    try std.testing.expect(grid.attrs[grid.index(0, 0)] & cell.Attr.inverse != 0);
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(1, 0)] & cell.Attr.inverse);
+    // Both the caret character and the rest of the placeholder keep the
+    // placeholder color, so the caret does not turn it into input text.
+    try std.testing.expectEqual(cell.packColor(placeholder_color), grid.fg[grid.index(0, 0)]);
+    try std.testing.expectEqual(cell.packColor(placeholder_color), grid.fg[grid.index(1, 0)]);
+    try std.testing.expect(grid.attrs[grid.index(0, 0)] & cell.Attr.dim != 0);
+    try std.testing.expect(grid.attrs[grid.index(1, 0)] & cell.Attr.dim != 0);
+}
+
+test "InputBox: the placeholder caret covers a wide first character" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{
+        .cols = 10,
+        .rows = 1,
+        .measure_width = testWideWidth,
+    });
+    defer surface.deinit();
+
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    input.placeholder = "何ok";
+    input.placeholder_when_focused = true;
+    input.focused = true;
+
+    try expectRow(&surface, &input, allocator, 10, "何ok");
+    const grid = surface.grid();
+    try std.testing.expect(grid.attrs[grid.index(0, 0)] & cell.Attr.inverse != 0);
+    try std.testing.expect(grid.attrs[grid.index(1, 0)] & cell.Attr.inverse != 0);
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(2, 0)] & cell.Attr.inverse);
 }
 
 test "InputBox: placeholder shows while empty and unfocused" {
@@ -307,8 +516,11 @@ test "InputBox: placeholder shows while empty and unfocused" {
     defer allocator.free(row);
     try std.testing.expectEqualStrings("Find", row);
 
+    // A focused empty box paints only the block.
     input.focused = true;
-    try expectRow(&surface, &input, allocator, 12, "│");
+    try expectRow(&surface, &input, allocator, 12, " ");
+    const grid = surface.grid();
+    try std.testing.expect(grid.attrs[grid.index(0, 0)] & cell.Attr.inverse != 0);
 }
 
 test "InputBox: a long value scrolls to keep the caret visible" {
@@ -321,9 +533,9 @@ test "InputBox: a long value scrolls to keep the caret visible" {
     input.focused = true;
     try input.setValue("abcdefghij");
 
-    const row = try renderRow(&surface, &input, allocator, 5);
-    defer allocator.free(row);
-    try std.testing.expectEqualStrings("ghij│", row);
+    try expectRow(&surface, &input, allocator, 5, "ghij ");
+    const grid = surface.grid();
+    try std.testing.expect(grid.attrs[grid.index(4, 0)] & cell.Attr.inverse != 0);
 }
 
 test "InputBox: caret-follow scrolls past a wide character when needed" {
@@ -336,7 +548,11 @@ test "InputBox: caret-follow scrolls past a wide character when needed" {
     input.focused = true;
     try input.setValue("何");
 
-    try expectRow(&surface, &input, allocator, 2, "│");
+    // The block after the wide character does not fit beside it, so the
+    // window starts after the character.
+    try expectRow(&surface, &input, allocator, 2, " ");
+    const grid = surface.grid();
+    try std.testing.expect(grid.attrs[grid.index(0, 0)] & cell.Attr.inverse != 0);
 }
 
 test "InputBox: horizontal scrolling and wheel input" {
@@ -349,7 +565,7 @@ test "InputBox: horizontal scrolling and wheel input" {
     input.focused = true;
     try input.setValue("abcdefghij");
 
-    try expectRow(&surface, &input, allocator, 5, "ghij│");
+    try expectRow(&surface, &input, allocator, 5, "ghij ");
 
     // Manual scrolling keeps the window where the host put it.
     try std.testing.expect(input.scrollBy(surface.document(), -3));
@@ -358,7 +574,7 @@ test "InputBox: horizontal scrolling and wheel input" {
     // A horizontal wheel moves it back to the caret end.
     var wheel = MouseEvent{ .kind = .wheel, .x = 1, .y = 0, .delta_x = 3 };
     try std.testing.expect(input.handleMouse(&wheel));
-    try expectRow(&surface, &input, allocator, 5, "ghij│");
+    try expectRow(&surface, &input, allocator, 5, "ghij ");
 
     // Clamping at both ends.
     try std.testing.expect(input.scrollBy(surface.document(), -100));
@@ -370,7 +586,7 @@ test "InputBox: horizontal scrolling and wheel input" {
     try std.testing.expect(input.scrollBy(surface.document(), -3));
     var event = KeyEvent{ .key = .{ .char = 'X' } };
     try std.testing.expect(input.handleKey(&event));
-    try expectRow(&surface, &input, allocator, 5, "hijX│");
+    try expectRow(&surface, &input, allocator, 5, "hijX ");
 }
 
 test "InputBox: clicking maps a cell to the byte caret" {
@@ -387,18 +603,19 @@ test "InputBox: clicking maps a cell to the byte caret" {
     input.focused = true;
     try input.setValue("a何b");
     input.select(.{ .start = 1, .end = 1 });
-    try expectRow(&surface, &input, allocator, 10, "a│何b");
+    try expectRow(&surface, &input, allocator, 10, "a何b");
 
+    // Cells map directly to characters now that the caret takes no cell.
     var click = MouseEvent{ .kind = .down, .x = 3, .y = 0, .button = .left };
     try std.testing.expect(input.handleMouse(&click));
-    // The second cell is the boundary after the wide character.
     try std.testing.expectEqual(@as(usize, 4), input.cursor);
 
+    // The right half of the wide character snaps to the boundary after it.
     click.x = 2;
     _ = input.handleMouse(&click);
-    // The left half of the wide character puts the caret before it.
-    try std.testing.expectEqual(@as(usize, 1), input.cursor);
+    try std.testing.expectEqual(@as(usize, 4), input.cursor);
 
+    // The left half puts the caret before it.
     click.x = 1;
     try std.testing.expect(input.handleMouse(&click));
     try std.testing.expectEqual(@as(usize, 1), input.cursor);
@@ -467,7 +684,9 @@ test "InputBox: dragging past the edge autoscrolls" {
     try input.setValue("abcdef");
     input.select(.{ .start = 0, .end = 0 });
 
-    try expectRow(&surface, &input, allocator, 3, "│ab");
+    try expectRow(&surface, &input, allocator, 3, "abc");
+    const grid = surface.grid();
+    try std.testing.expect(grid.attrs[grid.index(0, 0)] & cell.Attr.inverse != 0);
 
     var down = MouseEvent{ .kind = .down, .x = 0, .y = 0, .button = .left };
     try std.testing.expect(input.handleMouse(&down));

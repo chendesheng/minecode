@@ -130,6 +130,7 @@ pub fn build(b: *std.Build) void {
         .{ .step = "example-mouse", .path = "examples/mouse.zig", .description = "Run the interactive mouse example" },
         .{ .step = "example-mouse-events", .path = "examples/mouse_events.zig", .description = "Run the interactive mouse event log" },
         .{ .step = "example-todo", .path = "examples/todo.zig", .description = "Run the interactive TodoMVC example" },
+        .{ .step = "example-inputbox", .path = "examples/inputbox.zig", .description = "Run the interactive input box example" },
         .{ .step = "example-context-menu", .path = "examples/context_menu.zig", .description = "Run the native context menu example" },
         .{ .step = "example-select", .path = "examples/select.zig", .description = "Run the interactive select/option drop-down example" },
     };
