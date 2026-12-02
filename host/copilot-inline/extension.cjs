@@ -162,6 +162,26 @@ function activate(context) {
             if (vscode.window.activeTextEditor?.document === document) await focus(uri);
             if (token.isCancellationRequested || document.version !== version) return [];
             const options = vscode.window.activeTextEditor?.options;
+            if (context.triggerKind === vscode.InlineCompletionTriggerKind.Invoke) {
+                // The bridge asks for the next edit with an explicit trigger.
+                // Do not call the edit endpoint for ordinary typing requests.
+                const config = vscode.workspace.getConfiguration('github.copilot', document);
+                if (!config.get('nextEditSuggestions.enabled', true)) return [];
+                const result = await connection.sendRequest('textDocument/copilotInlineEdit', {
+                    textDocument: { uri, version },
+                    position: { line: position.line, character: position.character }
+                }, token);
+                if (token.isCancellationRequested || document.version !== version) return [];
+                return (result?.edits ?? []).filter(edit => typeof edit.text === 'string').map(edit => {
+                    const r = edit.range;
+                    const range = r ? new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character) : new vscode.Range(position, position);
+                    const command = edit.command && { command: acceptId, arguments: [edit.command], title: 'Accept next edit' };
+                    const completion = new vscode.InlineCompletionItem(edit.text.replace(/\r\n/g, '\n'), range, command);
+                    completion.isInlineEdit = true;
+                    serverItems.set(completion, { kind: 'edit', item: edit });
+                    return completion;
+                });
+            }
             const result = await connection.sendRequest('textDocument/inlineCompletion', {
                 textDocument: { uri, version }, position: { line: position.line, character: position.character },
                 context: { triggerKind: context.triggerKind === vscode.InlineCompletionTriggerKind.Automatic ? 2 : 1 },
@@ -173,13 +193,24 @@ function activate(context) {
                 const range = r ? new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character) : new vscode.Range(position, position);
                 const command = item.command && { command: acceptId, arguments: [item.command], title: 'Accept completion' };
                 const completion = new vscode.InlineCompletionItem(item.insertText.replace(/\r\n/g, '\n'), range, command);
-                serverItems.set(completion, item);
+                serverItems.set(completion, { kind: 'completion', item });
                 return completion;
             });
         },
         handleDidShowCompletionItem(completion) {
-            const item = serverItems.get(completion);
-            if (item) connection.sendNotification('textDocument/didShowCompletion', { item }).catch(failed);
+            const stored = serverItems.get(completion);
+            if (!stored) return;
+            const method = stored.kind === 'edit' ? 'textDocument/didShowInlineEdit' : 'textDocument/didShowCompletion';
+            const params = stored.kind === 'edit' ? { item: stored.item, viewKind: 'inlineDiff' } : { item: stored.item };
+            connection.sendNotification(method, params).catch(failed);
+        },
+        handleDidRejectCompletionItem(completion) {
+            const stored = serverItems.get(completion);
+            if (stored?.kind !== 'edit') return;
+            connection.sendRequest('workspace/executeCommand', {
+                command: 'github.copilot.didIgnoreNextEditSuggestionItem',
+                arguments: [stored.item]
+            }).catch(failed);
         }
     }));
 }

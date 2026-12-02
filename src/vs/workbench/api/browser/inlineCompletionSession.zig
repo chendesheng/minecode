@@ -52,6 +52,11 @@ pub const Session = struct {
     stale: bool = false,
     list_id: ?i64 = null,
     command: ?std.json.Value = null,
+    request_edits: bool = false,
+    is_edit: bool = false,
+    item_index: ?i64 = null,
+    jump_position: ?Position = null,
+    jumping: bool = false,
 
     pub fn start(self: *Session, actor: *features.MainThreadLanguageFeatures) !void {
         self.actor = actor;
@@ -112,6 +117,7 @@ pub const Session = struct {
 
     fn onContentChange(_: ModelChange, self: *Session) !void {
         if (self.accepting) return;
+        self.request_edits = false;
         self.dismiss();
         // The command runner updates the cursor after the model emits content
         // changes. Observe the final selection in the next window turn.
@@ -120,8 +126,14 @@ pub const Session = struct {
 
     fn onCursorChange(context: *anyopaque, event: *const view_events.ViewCursorStateChangedEvent) bool {
         const self: *Session = @ptrCast(@alignCast(context));
-        if (!self.accepting and self.edit_task.at == null and
-            (event.modelSelections.len != 1 or !event.modelSelections[0].isEmpty() or !event.modelSelections[0].getPosition().equals(self.position))) self.dismiss();
+        if (self.accepting or self.jumping or self.edit_task.at != null) return false;
+        const selection = if (event.modelSelections.len == 1) event.modelSelections[0] else null;
+        if (selection == null or !selection.?.isEmpty() or selection.?.getPosition().equals(self.position)) return false;
+        // A cursor move that did not come from typing starts a next-edit
+        // request. Content changes schedule the completion request instead.
+        self.dismiss();
+        self.request_edits = true;
+        self.edit_task.schedule(time.milliTimestamp(self.window.io) + 150);
         return false;
     }
 
@@ -165,6 +177,12 @@ pub const Session = struct {
         return true;
     }
 
+    /// True while the session still owns a shown edit or an in-flight list,
+    /// even when its view was invalidated by a model version change.
+    pub fn hasSuggestion(self: *Session) bool {
+        return self.is_edit or self.list_id != null or self.pending != null;
+    }
+
     pub fn dismiss(self: *Session) void {
         self.edit_task.schedule(null);
         self.request_task.schedule(null);
@@ -179,9 +197,17 @@ pub const Session = struct {
                 self.request_frame(self.host_context);
             }
         }
+        if (self.is_edit and !self.accepting and self.supports_events) {
+            if (self.list_id) |id| self.host.notify(endpoint, "$handleInlineCompletionRejection", &.{
+                .{ .json = .{ .integer = self.handle } }, .{ .json = .{ .integer = id } }, .{ .json = .{ .integer = self.item_index orelse 0 } },
+            }) catch {};
+        }
         if (self.list_id) |id| self.release(id);
         self.list_id = null;
         self.command = null;
+        self.is_edit = false;
+        self.item_index = null;
+        self.jump_position = null;
         _ = self.arena.reset(.retain_capacity);
     }
 
@@ -224,10 +250,10 @@ pub const Session = struct {
         const hex = std.fmt.bytesToHex(uuid, .lower);
         const request_uuid = try std.fmt.allocPrint(a, "{s}-{s}-{s}-{s}-{s}", .{ hex[0..8], hex[8..12], hex[12..16], hex[16..20], hex[20..] });
         var ctx: std.json.ObjectMap = .empty;
-        try ctx.put(a, "triggerKind", .{ .integer = 0 });
+        try ctx.put(a, "triggerKind", .{ .integer = if (self.request_edits) 1 else 0 });
         try ctx.put(a, "requestUuid", .{ .string = request_uuid });
-        try ctx.put(a, "includeInlineCompletions", .{ .bool = true });
-        try ctx.put(a, "includeInlineEdits", .{ .bool = false });
+        try ctx.put(a, "includeInlineCompletions", .{ .bool = !self.request_edits });
+        try ctx.put(a, "includeInlineEdits", .{ .bool = self.request_edits });
         try ctx.put(a, "requestIssuedDateTime", .{ .integer = now });
         try ctx.put(a, "earliestShownDateTime", .{ .integer = now });
         self.stale = false;
@@ -257,14 +283,25 @@ pub const Session = struct {
             if (item != .object) continue;
             const text = item.object.get("insertText") orelse continue;
             if (text != .string) continue;
-            if (item.object.get("isInlineEdit")) |edit| {
-                if (edit == .bool and edit.bool) continue;
-            }
+            const is_edit = if (item.object.get("isInlineEdit")) |edit| edit == .bool and edit.bool else false;
+            if (is_edit != self.request_edits) continue;
             const p = self.position;
             const range = if (item.object.get("range")) |raw| features.rangeFromJson(editor.model, raw) orelse continue else Range.init(p.lineNumber, p.column, p.lineNumber, p.column);
-            if (!(tab.view.ghost_text.show(range, text.string) catch false)) continue;
+            const shown = if (is_edit)
+                tab.view.ghost_text.showEdit(range, text.string) catch false
+            else
+                tab.view.ghost_text.show(range, text.string) catch false;
+            if (!shown) continue;
             self.remaining = &.{};
+            self.is_edit = is_edit;
             self.list_id = id.integer;
+            self.item_index = if (item.object.get("idx")) |index| if (index == .integer) index.integer else null else null;
+            if (is_edit) {
+                self.jump_position = if (item.object.get("jumpToPosition")) |raw| positionFromJson(editor.model, raw) else range.startPosition();
+                tab.view.ghost_text.jump_position = self.jump_position;
+            } else {
+                self.jump_position = null;
+            }
             if (self.supports_events) {
                 if (item.object.get("idx")) |index| self.host.notify(endpoint, "$handleInlineCompletionDidShow", &.{
                     .{ .json = .{ .integer = self.handle } }, .{ .json = id }, .{ .json = index }, .{ .json = text },
@@ -277,10 +314,32 @@ pub const Session = struct {
         }
     }
 
+    /// Tab accepts a completion, or jumps to an inline edit that is not under
+    /// the cursor. A second Tab accepts the edit.
+    pub fn handleTab(self: *Session) !bool {
+        const tab = self.tab orelse return false;
+        if (!tab.view.ghost_text.isVisible()) return false;
+        if (tab.view.ghost_text.mode == .edit) {
+            const cursor = tab.editor.modelCursorPosition();
+            const range = tab.view.ghost_text.range orelse return false;
+            if (!range.containsPosition(&cursor)) {
+                self.jumping = true;
+                defer self.jumping = false;
+                if (!try tab.view.ghost_text.jump()) return false;
+                if (tab.view.ghost_text.jump_position) |target| self.position = target;
+                self.version = tab.editor.model.getVersionId();
+                self.request_frame(self.host_context);
+                return true;
+            }
+        }
+        return self.accept();
+    }
+
     pub fn accept(self: *Session) !bool {
         const tab = self.tab orelse return false;
         self.accepting = true;
         defer self.accepting = false;
+        const was_edit = tab.view.ghost_text.mode == .edit;
         if (!self.eligible(tab) or !try tab.view.ghost_text.accept()) return false;
         if (self.command) |cmd| {
             if (cmd == .object) {
@@ -291,7 +350,25 @@ pub const Session = struct {
             }
         }
         self.dismiss();
+        if (was_edit) {
+            // Upstream asks for the next edit after an accepted edit.
+            self.request_edits = true;
+            self.edit_task.schedule(time.milliTimestamp(self.window.io) + 150);
+        }
         self.request_frame(self.host_context);
         return true;
+    }
+
+    fn positionFromJson(model: *@import("../../../editor/common/model/textModel.zig").TextModel, value: std.json.Value) ?Position {
+        if (value != .object) return null;
+        const line = value.object.get("lineNumber") orelse return null;
+        const column = value.object.get("column") orelse return null;
+        if (line != .integer or column != .integer or line.integer < 1) return null;
+        const line_number: usize = @intCast(line.integer);
+        const offset: usize = @intCast(column.integer);
+        if (line_number > model.getLineCount()) return null;
+        var content = model.getLineContent(line_number) catch return null;
+        defer content.deinit();
+        return Position.init(line_number, @import("../common/positionConverter.zig").columnForUtf16Offset(content.items, offset));
     }
 };
