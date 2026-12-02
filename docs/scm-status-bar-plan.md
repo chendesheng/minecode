@@ -57,12 +57,32 @@ operations through the native CLI delegate.
   branches and tags according to `git.checkoutType`; `origin/HEAD` is skipped,
   remote refs reuse a local branch that already tracks them, otherwise they are
   checked out with `--track`.
+- The picker's `+ Create new branch...`, `+ Create new branch from...` and
+  `⏏ Checkout detached...` rows run `git.branch`, `git.branchFrom` and
+  `git.checkoutDetached`. The typed filter text becomes the new branch name
+  (sanitized like upstream, with `git.branchPrefix`/`git.branchWhitespaceChar`);
+  "from" first picks HEAD or a ref; detached mode drops tags and checks out the
+  selected commit with `--detach`.
+- A checkout that git refuses because the worktree is dirty offers the upstream
+  Stash & Checkout, Migrate Changes and Force Checkout choices. Stash uses
+  `git stash push -u` (and pops for migrate); Force restores tracked changes and
+  deletes untracked files. `git.pullBeforeCheckout` fast-forwards the target
+  branch with `git fetch <remote> <upstream>:<branch>` before switching.
 - `git.sync` reproduces the upstream `git.confirmSync` prompt, including
-  "OK, Don't Show Again" (persists `git.confirmSync=false`), then pulls the
-  upstream and pushes local commits unless the remote is read-only.
+  "OK, Don't Show Again" (persists `git.confirmSync=false`), then fetches when
+  `git.fetchOnPull` is set, warns when `git log --cherry` suggests the branch
+  was rebased (Always Pull / Pull / Don't Pull, honoring
+  `git.ignoreRebaseWarning`), pulls the upstream and pushes local commits
+  unless the remote is read-only.
+- The SCM commit input now runs the upstream smart-commit flow: with no staged
+  changes it honors `git.enableSmartCommit` or prompts Yes/Always/Never
+  (`git.suggestSmartCommit`), offers "Create Empty Commit" when there is
+  nothing to commit, and applies `git.enableCommitSigning` (`-S`) and
+  `git.alwaysSignOff` (`--signoff`).
 - `git.publish` reuses the existing remote picker and publish flow.
-- `git.checkout` and `git.sync` are registered as visible command-palette
-  actions; `git.publish` remains in the remote action group.
+- `git.checkout`, `git.checkoutDetached`, `git.branch`, `git.branchFrom` and
+  `git.sync` are registered as visible command-palette actions; `git.publish`
+  remains in the remote action group.
 - `Command` carries an optional `tooltip`, populated from the extension API
   and from SCM provider commands.
 - `TerminalWorkbench` adds checkout actions and renames the shared refresh
@@ -84,6 +104,13 @@ operations through the native CLI delegate.
   successful update. A failed repository rebuild keeps the previous command
   list rather than publishing dangling slices; a failed activity-controller
   update clears the entries instead.
+- With more than one visible repository the controller also publishes
+  `status.scm.provider` (`▣ <provider>`, `▣*` while pinned) next to
+  `status.scm.0`; `scm.setActiveProvider` opens a quick pick with Auto plus the
+  visible repositories and pins the chosen one through `ISCMViewService`.
+- The default `git.branchProtection` provider (`branchProtection.zig`) is
+  ported: protected branch patterns show the `⚿` lock in the checkout status
+  entry and in the checkout picker's local-branch rows.
 
 ### Documented behavior
 
@@ -98,6 +125,7 @@ operations through the native CLI delegate.
 | `git.enableStatusBarSync` | Hides the sync/publish entry (default `true`). |
 | `git.checkoutType` | Local/remote/tags selection for the checkout picker (default `local, remote, tags`). |
 | `git.branchSortOrder` | Ref ordering in the checkout picker. |
+| `git.branchProtection` | Protected branch patterns render the `⚿` lock. |
 | `git.commitShortHashLength` | Short hash in the picker descriptions (default 7). |
 | `git.confirmSync` | Confirmation before sync (default `true`). |
 | `git.rebaseWhenSync` | Passes `-r` to `git pull`. |
@@ -105,6 +133,15 @@ operations through the native CLI delegate.
 | `git.pullTags` | Passes `--tags` to `git pull` (default `true`). |
 | `git.autoStash` | Passes `--autostash` to `git pull` when Git supports it. |
 | `git.followTagsWhenSync` | Passes `--follow-tags` to `git push`. |
+| `git.pullBeforeCheckout` | Fast-forwards the target branch before checkout. |
+| `git.ignoreRebaseWarning` | Skips the maybe-rebased sync prompt. |
+| `git.branchPrefix` | Prefixes the prompted new branch name. |
+| `git.branchWhitespaceChar` | Replacement for invalid branch-name characters. |
+| `git.enableCommitSigning` | Passes `-S` to `git commit`. |
+| `git.alwaysSignOff` | Passes `--signoff` to `git commit`. |
+| `git.enableSmartCommit` | Stages all changes without the Yes/Always/Never prompt. |
+| `git.suggestSmartCommit` | Shows the smart-commit prompt when enabled. |
+| `git.smartCommitChanges` | Restricts smart commit to tracked changes. |
 
 ## Data flow
 
@@ -127,10 +164,17 @@ the provider metadata event.
 
 - Codicons are single-cell glyphs: `⎇` branch (with `!`, `+`, `*` suffixes),
   `⌂` tag, `☁` remote, `●` commit, `↻` sync, `⇧` publish, `⚿` lock,
-  `◌` loading.
+  `◌` loading, `▣` repository (`▣*` pinned), `+` create, `⏏` detached.
 - Command arguments and SCM source-control handles are not carried by the
   terminal command contract; both status-bar commands always target the active
   repository.
+- The checkout picker keeps its command rows above the filtered refs and marks
+  them `alwaysShow`, so a typed branch name remains selectable; upstream moves
+  the command rows below the filtered refs instead.
+- "Force Checkout" restores tracked changes with `git restore` and deletes
+  untracked files without moving them to the OS trash.
+- The unsaved-document save prompts of the smart-commit and stash flows are not
+  ported: the terminal Git command owns no text documents.
 - Git operations are synchronous, so operation-progress states, spinners,
   disabled-during-operation states and cancellation are not represented.
 - There is no extension-host SCM actor; `vscode.git` is replaced by the CLI
@@ -138,17 +182,19 @@ the provider metadata event.
 
 ## Remaining gaps
 
-- Branch-protection providers: `is_branch_protected` is carried through the
-  snapshot but is always `false`.
+- Branch-protection providers contributed through the Git extension API
+  (`registerBranchProtectionProvider`): no bridge from the bundled JS Git
+  extension into the native workbench exists. Only the settings-driven
+  `git.branchProtection` provider and the checkout/status-bar lock are ported;
+  the `git.branchProtectionPrompt` commit flow is not.
 - Remote source publishers: a repository without remotes produces no
   sync/publish entry instead of the upstream "publish to provider" variant.
-- Multi-repository provider chooser (`status.scm.provider`,
-  `scm.setActiveProvider`); commands always target the active repository.
-- Checkout's "Create new branch" and "Checkout detached" picker items.
-- Dirty-worktree checkout recovery (stash/migrate/force), `git.pullBeforeCheckout`
-  and the maybe-rebased warning.
-- Queued operation manager, progress reporting and cancellation.
-- Branch protection prompts and the remaining smart-commit/signing dialogs.
+  `registerRemoteSourcePublisher` has the same extension-API dependency.
+- Queued operation manager, progress reporting and cancellation: the native
+  Git CLI runs synchronously on the window thread, so there is no operation
+  queue or cancellation token to project.
+- Unsaved-document save prompts in the smart-commit and stash flows (the
+  terminal Git command owns no text documents).
 
 ## Tests
 
@@ -159,9 +205,16 @@ the provider metadata event.
   integration test for remotes, read-only push URLs, merge/rebase state and
   detached tag resolution.
 - `src/tui/workbench.test.zig`: end-to-end status-bar checkout (renders the
-  frame, clicks `status.scm.0`, selects `feature`, verifies HEAD) and sync
-  (clicks `status.scm.1`, verifies the upstream commit is merged and `behind`
-  clears).
+  frame, clicks `status.scm.0`, selects `feature`, verifies HEAD), create
+  branch from the typed name, detached checkout, dirty-worktree Stash &
+  Checkout, sync (clicks `status.scm.1`, verifies the upstream commit is merged
+  and `behind` clears), the maybe-rebased prompt, the provider chooser
+  (`status.scm.provider` pins Auto or a repository), and the smart/empty
+  commit and signoff dialogs.
+- `src/vs/workbench/contrib/scm/browser/activity.zig`,
+  `src/extensions/git/src/commands.zig` and
+  `src/extensions/git/src/branchProtection.zig`: unit coverage for the provider
+  entry, `sanitizeBranchName` replacements and the protected-branch matcher.
 - `src/tests.zig` imports the new status-bar test module.
 
 ## Validation
@@ -179,8 +232,8 @@ zig fmt --check src/extensions/git/src/statusbar.zig \
 git diff --check
 ```
 
-`zig build test --summary all` passes 94/94 build steps with 4421 tests
-(4313 passed, 108 skipped). The palette snapshot test
+`zig build test --summary all` passes 94/94 build steps with 4425 tests
+(4317 passed, 108 skipped). The palette snapshot test
 (`src/tui/fixtures/workbench-palette.jsonl`) must list the new `git.checkout`
 and `git.sync` entries in registration order. CI must still pass on Linux,
 macOS and Windows.

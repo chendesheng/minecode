@@ -1449,10 +1449,11 @@ in [terminal-ui.md](terminal-ui.md).
   below it. Its dropdown opens Commit, Commit (Amend), Commit & Push, and
   Commit & Sync. A clean branch can show Publish Branch or Sync Changes.
   `Enter`, the primary button or `Ctrl-Enter` from the list commits. Staged
-  changes are committed
-  as-is, while an empty index uses the terminal's smart-commit substitution:
-  the working/untracked changes are staged (`git.smartCommitChanges`
-  `all`/`tracked`) and committed, replacing the browser's smart-commit prompt.
+  changes are committed as-is; otherwise `git.enableSmartCommit` or the
+  `git.suggestSmartCommit` Yes/Always/Never prompt stages the
+  working/untracked changes (`git.smartCommitChanges` `all`/`tracked`) and
+  commits them. With nothing to commit the input offers "Create Empty Commit",
+  and `git.enableCommitSigning`/`git.alwaysSignOff` are applied to the commit.
   `git.showCommitInput`, `scm.showActionButton`, and the terminal
   `scm.showInputActionButton` setting are honored.
   `Up`/`Down`/`Home`/`End`/`PageUp`/`PageDown` move the selection,
@@ -1473,23 +1474,37 @@ in [terminal-ui.md](terminal-ui.md).
   `git.publish`. Both commands are registered in the command palette.
   Checkout lists local/remote/tag refs per `git.checkoutType`, skips
   `origin/HEAD`, reuses a local tracking branch for a remote ref and otherwise
-  creates one with `--track`. Sync honors `git.confirmSync` (including
-  "OK, Don't Show Again"), `git.rebaseWhenSync`, `git.fetchOnPull`,
-  `git.pullTags`, `git.autoStash` and `git.followTagsWhenSync`;
-  `git.enableStatusBarSync` hides the second entry. The SCM activity
-  controller renders the commands as `status.scm.0`, `status.scm.1`, ... and
-  re-reads them when the active provider's metadata changes. Terminal
-  adaptations: codicons are single-cell glyphs, command arguments and
-  source-control handles are not carried (commands target the active
-  repository), and operation-progress states are not shown because the
-  terminal Git operations remain synchronous. Remaining gaps include branch
-  protection, remote source publishers, the multi-repository provider chooser
-  (`scm.setActiveProvider`), checkout's "Create new branch"/"Checkout
-  detached" items, dirty-worktree stash/migrate/force recovery,
-  `pullBeforeCheckout`, the maybe-rebased warning and cancellation. The
-  activity badge follows `scm.countBadge` (`all`/`focused`/`off`). There is no
-  extension-host SCM actor, so `vscode.git` is replaced by the CLI delegate and
-  the mirrored `src/extensions/git/src/historyProvider.zig`.
+  creates one with `--track`; its `+ Create new branch...`,
+  `+ Create new branch from...` and `⏏ Checkout detached...` rows run
+  `git.branch`/`git.branchFrom`/`git.checkoutDetached`, sanitizing the typed
+  branch name with `git.branchPrefix`/`git.branchWhitespaceChar` and dropping
+  tags in detached mode. A dirty worktree offers the upstream
+  Stash & Checkout / Migrate Changes / Force Checkout choices, and
+  `git.pullBeforeCheckout` fast-forwards the target first. `git.sync` honors
+  `git.confirmSync` (including "OK, Don't Show Again"),
+  `git.rebaseWhenSync`, `git.fetchOnPull`, `git.pullTags`, `git.autoStash`
+  and `git.followTagsWhenSync`; a branch whose patches are already upstream
+  (`git log --cherry`) asks Always Pull / Pull / Don't Pull and honors
+  `git.ignoreRebaseWarning`. `git.enableStatusBarSync` hides the second
+  entry. The SCM activity controller renders the commands as `status.scm.0`,
+  `status.scm.1`, ... and re-reads them when the active provider's metadata
+  changes; with more than one repository it also renders `▣ <provider>`
+  (`▣*` when pinned), whose `scm.setActiveProvider` picker pins Auto or a
+  repository. Terminal adaptations: codicons are single-cell glyphs, command
+  arguments and source-control handles are not carried (commands target the
+  active repository), the checkout picker keeps its command rows above the
+  filtered refs instead of moving them below, Force Checkout deletes
+  untracked files without a trash step, and operation-progress states are not
+  shown because the terminal Git operations remain synchronous. The
+  `git.branchProtection` settings provider (`branchProtection.zig`) is ported:
+  protected branches show the `⚿` lock in the status entry and the checkout
+  picker. Remaining gaps include branch-protection providers contributed
+  through the Git extension API (and their `git.branchProtectionPrompt`
+  commit flow), remote source publishers, the unsaved-document save prompts of
+  the smart-commit/stash flows, and operation progress/cancellation. The activity badge follows
+  `scm.countBadge` (`all`/`focused`/`off`). There is no extension-host SCM
+  actor, so `vscode.git` is replaced by the CLI delegate and the mirrored
+  `src/extensions/git/src/historyProvider.zig`.
 
 ### Source Control Graph
 
