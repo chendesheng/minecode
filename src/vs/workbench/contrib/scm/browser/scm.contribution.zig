@@ -485,3 +485,85 @@ pub const git_properties = [_]@import("../../../../platform/configuration/common
         .scope = .WINDOW,
     },
 };
+const quick_input_common = @import("../../../../platform/quickinput/common/quickInput.zig");
+const QuickPickItem = quick_input_common.QuickPickItem;
+
+/// Port of the `scm.setActiveProvider` command from `scm.contribution.ts`.
+/// The RepositoryPicker items use the provider name and root path; the
+/// terminal quick pick has no ThemeIcon slot for `getSCMRepositoryIcon`.
+pub fn setActiveProviderAction(self: *SCMContribution) Action2 {
+    return .{
+        .command = .{ .id = "scm.setActiveProvider", .title = "Select Active Repository", .category = "Source Control" },
+        .context = self,
+        .run_fn = pickActiveRepository,
+    };
+}
+
+const ProviderPickState = struct {
+    allocator: Allocator,
+    items: []QuickPickItem,
+    view_service: scm.ISCMViewService,
+    scm_service: scm.ISCMService,
+};
+
+fn pickActiveRepository(context: *anyopaque, accessor: Accessor) !void {
+    const self: *SCMContribution = @ptrCast(@alignCast(context));
+    const views = try accessor.get(scm.scm_view_service_id);
+    const service = try accessor.get(scm.scm_service_id);
+    const quick_input = try accessor.get(quick_input_common.quick_input_service_id);
+
+    var visible: usize = 0;
+    for (service.repositories()) |repository| {
+        if (!repository.provider.is_hidden) visible += 1;
+    }
+    if (visible == 0) return;
+
+    const items = try self.allocator.alloc(QuickPickItem, visible + 2);
+    items[0] = .{ .item = .{
+        .id = "auto",
+        .label = "Auto",
+        .description = "The active repository is updated based on active editor",
+    } };
+    items[1] = .{ .separator = .{ .label = "" } };
+    var index: usize = 2;
+    for (service.repositories()) |repository| {
+        if (repository.provider.is_hidden) continue;
+        items[index] = .{ .item = .{
+            .id = repository.id,
+            .label = repository.provider.name,
+            .description = repository.provider.root_path orelse "",
+        } };
+        index += 1;
+    }
+
+    const state = self.allocator.create(ProviderPickState) catch |err| {
+        self.allocator.free(items);
+        return err;
+    };
+    state.* = .{ .allocator = self.allocator, .items = items, .view_service = views.*, .scm_service = service.* };
+    const active = views.activeRepository();
+    const active_id: []const u8 = if (active) |value| (if (value.pinned) value.repository.id else "auto") else "auto";
+    quick_input.pick(items, .{
+        .placeholder = "Select the active repository, type to filter all repositories",
+        .active_id = active_id,
+    }, handleProviderPick, state) catch |err| {
+        self.allocator.free(items);
+        self.allocator.destroy(state);
+        return err;
+    };
+}
+
+fn handleProviderPick(context: *anyopaque, picked: ?*const quick_input_common.Item) !void {
+    const state: *ProviderPickState = @ptrCast(@alignCast(context));
+    defer {
+        state.allocator.free(state.items);
+        state.allocator.destroy(state);
+    }
+    const item = picked orelse return;
+    if (std.mem.eql(u8, item.id, "auto")) {
+        state.view_service.pinActiveRepository(null);
+        return;
+    }
+    const repository = state.scm_service.getRepository(item.id) orelse return;
+    state.view_service.pinActiveRepository(repository);
+}

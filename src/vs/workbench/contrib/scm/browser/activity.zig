@@ -7,7 +7,8 @@
 // Status-bar entries are reconciled in place (`status.scm.0`, `status.scm.1`,
 // ...) instead of being re-added on every observable run, so focus and the
 // compact location chain survive text updates. The multi-repository provider
-// chooser (`status.scm.provider` / `scm.setActiveProvider`) is not ported.
+// entry (`status.scm.provider` / `scm.setActiveProvider`) is ported with
+// terminal glyphs in place of the repository ThemeIcons.
 const std = @import("std");
 const scm = @import("../common/scm.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
@@ -22,6 +23,13 @@ const StatusEntry = struct {
     id: []u8,
 };
 
+/// Terminal glyphs for upstream `Codicon.repo` and `Codicon.repoPinned`. The
+/// terminal provider contract has no ThemeIcon, so `getSCMRepositoryIcon`
+/// always takes the generic-repository branch and only the pinned state
+/// changes the glyph.
+const glyph_repo = "\u{25A3}";
+const glyph_repo_pinned = "\u{25A3}*";
+
 pub const SCMActiveRepositoryController = struct {
     allocator: std.mem.Allocator,
     scm_service: scm.ISCMService,
@@ -29,6 +37,8 @@ pub const SCMActiveRepositoryController = struct {
     activity_service: *ActivityService,
     statusbar_service: *statusbar.StatusbarService,
     status_entries: std.array_list.Managed(StatusEntry),
+    /// Upstream `status.scm.provider` entry (multi-repository chooser).
+    provider_entry: ?statusbar.EntryAccessor = null,
     /// Two string generations keep already-published entry text/tooltips valid
     /// until the next successful update.
     status_arenas: [2]std.heap.ArenaAllocator,
@@ -145,21 +155,21 @@ pub const SCMActiveRepositoryController = struct {
     fn updateStatusBar(self: *SCMActiveRepositoryController) !void {
         const active = self.scm_view_service.activeRepository() orelse {
             self.clearStatusEntries();
+            self.clearProviderEntry();
             return;
         };
         const provider = active.repository.provider;
         const commands = provider.status_bar_commands;
-        if (commands.len == 0) {
-            self.clearStatusEntries();
-            return;
-        }
 
         const next = (self.status_generation + 1) % 2;
         const arena = &self.status_arenas[next];
         _ = arena.reset(.retain_capacity);
         const allocator = arena.allocator();
         const label = try repositoryLabel(provider, allocator);
-        errdefer self.clearStatusEntries();
+        errdefer {
+            self.clearStatusEntries();
+            self.clearProviderEntry();
+        }
 
         var index: usize = 0;
         while (index < commands.len) : (index += 1) {
@@ -202,7 +212,50 @@ pub const SCMActiveRepositoryController = struct {
             removed.accessor.dispose();
             self.allocator.free(removed.id);
         }
+        try self.updateProviderEntry(active, label, allocator);
         self.status_generation = next;
+    }
+
+    /// Port of the source-control provider entry in `_updateStatusBar`: shown
+    /// only when more than one repository is visible, next to `status.scm.0`.
+    fn updateProviderEntry(
+        self: *SCMActiveRepositoryController,
+        active: scm.ActiveRepository,
+        label: []const u8,
+        allocator: std.mem.Allocator,
+    ) !void {
+        var visible: usize = 0;
+        for (self.scm_service.repositories()) |repository| {
+            if (!repository.provider.is_hidden) visible += 1;
+        }
+        if (visible <= 1) {
+            self.clearProviderEntry();
+            return;
+        }
+        const provider = active.repository.provider;
+        const icon = if (active.pinned) glyph_repo_pinned else glyph_repo;
+        const text = try std.fmt.allocPrint(allocator, "{s} {s}", .{ icon, provider.name });
+        const entry = statusbar_api.StatusbarEntry{
+            .name = "Source Control Provider",
+            .text = text,
+            .aria_label = label,
+            .tooltip = label,
+            .command = .{ .id = "scm.setActiveProvider" },
+        };
+        if (self.provider_entry) |accessor| {
+            accessor.update(entry);
+        } else {
+            self.provider_entry = try self.statusbar_service.addEntry(entry, "status.scm.provider", .left, .{ .location = .{
+                .location = .{ .id = "status.scm.0", .priority = 10000 },
+                .alignment = .left,
+                .compact = true,
+            } });
+        }
+    }
+
+    fn clearProviderEntry(self: *SCMActiveRepositoryController) void {
+        if (self.provider_entry) |accessor| accessor.dispose();
+        self.provider_entry = null;
     }
 
     fn clearStatusEntries(self: *SCMActiveRepositoryController) void {
@@ -217,6 +270,7 @@ pub const SCMActiveRepositoryController = struct {
     pub fn destroy(self: *SCMActiveRepositoryController) void {
         self.detachConfiguration();
         self.clearStatusEntries();
+        self.clearProviderEntry();
         if (self.provider_listener) |listener| listener.dispose();
         self.provider_listener = null;
         self.active_provider = null;

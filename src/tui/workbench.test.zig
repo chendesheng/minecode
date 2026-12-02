@@ -14184,6 +14184,46 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         try std.testing.expectEqual(second_provider.interface().history_provider, wb.scm.history.?.provider);
         try wb.setUserConfigurationValue("scm.countBadge", .{ .string = "focused" });
         try std.testing.expectEqual(second_provider.count(), wb.scm.activity.?.count);
+
+        // Two visible repositories publish the provider chooser next to
+        // `status.scm.0`; picking a repository pins it and Auto unpins.
+        const provider_entry = wb.statusbar.main_part.model.findEntry("status.scm.provider") orelse return error.TestExpectedStatusEntry;
+        try std.testing.expectEqualStrings("scm.setActiveProvider", provider_entry.item.entry.command.?.id);
+        try std.testing.expect(std.mem.indexOf(u8, provider_entry.item.text(), second_provider.interface().name) != null);
+        var provider_frame: std.Io.Writer.Allocating = .init(a);
+        defer provider_frame.deinit();
+        try renderFrame(wb, &provider_frame.writer);
+        try std.testing.expect(try clickStatusEntry(wb, "status.scm.provider"));
+        const provider_picker = wb.quick_access.inputService().pickerRef();
+        try std.testing.expect(provider_picker.visible);
+        var repository_index: ?usize = null;
+        for (provider_picker.items.items, 0..) |item, index| {
+            if (item == .item and std.mem.eql(u8, item.item.id, second_provider.id)) {
+                repository_index = index;
+                break;
+            }
+        }
+        provider_picker.setActiveIndex(repository_index orelse return error.TestExpectedProviderPick);
+        provider_picker.accept();
+        try std.testing.expect(scm_view_service.activeRepository().?.pinned);
+        try std.testing.expect(scm_view_service.activeRepository().?.repository == second_scm);
+
+        try renderFrame(wb, &provider_frame.writer);
+        try std.testing.expect(try clickStatusEntry(wb, "status.scm.provider"));
+        const auto_picker = wb.quick_access.inputService().pickerRef();
+        try std.testing.expect(auto_picker.visible);
+        var auto_index: ?usize = null;
+        for (auto_picker.items.items, 0..) |item, index| {
+            if (item == .item and std.mem.eql(u8, item.item.id, "auto")) {
+                auto_index = index;
+                break;
+            }
+        }
+        auto_picker.setActiveIndex(auto_index orelse return error.TestExpectedAutoPick);
+        auto_picker.accept();
+        try std.testing.expect(!scm_view_service.activeRepository().?.pinned);
+        try std.testing.expect(scm_view_service.activeRepository().?.repository == second_scm);
+
         scm_view_service.focus(first_scm);
         try std.testing.expectEqual(first_provider, wb.git_model.repository.?);
         try std.testing.expectEqual(first_provider.interface().history_provider, wb.scm.history.?.provider);

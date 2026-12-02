@@ -225,6 +225,7 @@ pub const ISCMViewService = struct {
     }
 };
 
+pub const scm_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(ISCMService, "scmService");
 pub const scm_view_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(ISCMViewService, "scmView");
 
 /// Terminal port of `ISCMService`. `get_repository_by_path_fn` performs the
