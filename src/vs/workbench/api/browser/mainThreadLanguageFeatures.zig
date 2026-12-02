@@ -197,7 +197,7 @@ const CodeLensCommandRequest = struct {
     }
 };
 
-pub const InlineProvider = struct { handle: u32, supports_events: bool };
+pub const InlineProvider = @import("../../../editor/common/languages/inlineCompletions.zig").Provider;
 
 const hover_model = @import("../../../editor/contrib/hover/browser/getHover.zig");
 const occurrence_model = @import("../../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig");
@@ -672,20 +672,22 @@ pub const MainThreadLanguageFeatures = struct {
     code_lens_commands: std.ArrayList(*CodeLensCommandRequest) = .empty,
     model_position_commands: std.ArrayList(*ModelPositionCommandRequest) = .empty,
     code_action_commands: std.ArrayList(*CodeActionCommandRequest) = .empty,
-    inline_providers: @import("../../../editor/common/languageFeatureRegistry.zig").LanguageFeatureRegistry(InlineProvider),
 
     pub fn init(allocator: Allocator, features: *features_mod.LanguageFeaturesService, proxy: HostProxy) MainThreadLanguageFeatures {
         return .{
             .allocator = allocator,
             .features = features,
             .proxy = proxy,
-            .inline_providers = .init(allocator),
             .registrations = std.AutoHashMap(u32, *Registration).init(allocator),
             .code_lens_events = std.AutoHashMap(u32, *CodeLensState).init(allocator),
             .folding_events = .init(allocator),
             .semantic_events = .init(allocator),
             .inlay_events = .init(allocator),
         };
+    }
+
+    pub fn inlineProviders(self: *MainThreadLanguageFeatures) *@import("../../../editor/common/languageFeatureRegistry.zig").LanguageFeatureRegistry(InlineProvider) {
+        return &self.features.inline_completions_provider;
     }
 
     pub fn deinit(self: *MainThreadLanguageFeatures) void {
@@ -702,7 +704,6 @@ pub const MainThreadLanguageFeatures = struct {
         self.folding_events.deinit();
         self.semantic_events.deinit();
         self.inlay_events.deinit();
-        self.inline_providers.deinit();
     }
 
     pub fn executeCodeLensCommand(self: *MainThreadLanguageFeatures, document: *EditorDocument, resolve_count: ?usize, commands: *CommandRegistry, queue: *WindowDispatch.Queue) !rpc.HandlerReply {
@@ -824,7 +825,13 @@ pub const MainThreadLanguageFeatures = struct {
             const handle = handleArg(args) orelse return error.InvalidArguments;
             const selector = try parseSelector(arena, jsonArg(args, 1) orelse return error.InvalidArguments);
             const registration = try self.createRegistration(arena, handle);
-            registration.disposable = try self.inline_providers.register(selector, .{ .handle = handle, .supports_events = boolArg(args, 2) });
+            var provider = InlineProvider{ .handle = handle, .supports_events = boolArg(args, 2) };
+            const display_name = stringArg(args, 7);
+            if (display_name.len != 0) provider.display_name = try registration.arena.allocator().dupe(u8, display_name);
+            if (jsonArg(args, 8)) |delay| {
+                if (delay == .integer and delay.integer >= 0) provider.debounce_delay_ms = @intCast(@min(delay.integer, std.math.maxInt(u32)));
+            }
+            registration.disposable = try self.features.inline_completions_provider.register(selector, provider);
             return .empty;
         }
         if (std.mem.eql(u8, method, "$registerHoverProvider")) return self.registerHover(args, arena);

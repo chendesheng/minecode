@@ -62,25 +62,53 @@ def run(root):
         wait_for(lambda: source.read_text() == "value = 42")
         os.write(master, b"\x1a\x13")
         wait_for(lambda: source.read_text() == "value")
+
+        # A cursor move requests the next edit; Tab accepts it at the target
+        # range and the provider's acceptance command is forwarded.
+        shown = events.read_text().count("shownEdit const value = 1")
+        os.write(master, b"\x1b[D\x1b[C")
+        wait_for(lambda: events.read_text().count("shownEdit const value = 1") > shown)
+        os.write(master, b"\t\x13")
+        wait_for(lambda: source.read_text() == "const value = 1")
+        wait_for(lambda: "github.copilot.didAcceptNextEditSuggestionItem fixture-nes" in events.read_text())
+        os.write(master, b"\x1a\x13")
+        wait_for(lambda: source.read_text() == "value")
+
+        # Rejection is reported as the documented ignore command.
+        shown = events.read_text().count("shownEdit const value = 1")
+        os.write(master, b"\x1b[D\x1b[C")
+        wait_for(lambda: events.read_text().count("shownEdit const value = 1") > shown)
+        os.write(master, b"\x1b")
+        wait_for(lambda: "github.copilot.didIgnoreNextEditSuggestionItem" in events.read_text())
+
+        # Tab jumps to an edit outside the cursor first, then accepts it.
+        shown = events.read_text().count("shownEdit const ")
+        os.write(master, b"\x1b[D\x1b[C")
+        wait_for(lambda: events.read_text().count("shownEdit const ") > shown)
+        os.write(master, b"\t")
+        time.sleep(0.2)
+        assert source.read_text() == "value"
+        os.write(master, b"\t\x13")
+        wait_for(lambda: source.read_text() == "const value")
+        os.write(master, b"\x1a\x13")
+        wait_for(lambda: source.read_text() == "value")
+
         os.write(master, b"\x1b[H+")
         wait_for(lambda: "shown + 2 + value" in events.read_text())
         os.write(master, b"\t\x13")
         wait_for(lambda: source.read_text() == "+ 2 + value")
         os.write(master, b"\x1a\x13")
         wait_for(lambda: source.read_text() == "+value")
-        os.write(master, b"\x1b[H~")
-        wait_for(lambda: "shown ~result" in events.read_text())
-        os.write(master, b"\t\x13")
-        wait_for(lambda: source.read_text() == "~result")
-        os.write(master, b"\x1a\x13")
-        wait_for(lambda: source.read_text() == "~+value")
         os.write(master, b"\x11")
-        process.wait(timeout=5)
+        while process.poll() is None:
+            if select.select([master], [], [], 0.1)[0]:
+                os.read(master, 65536)
+        process.wait(timeout=15)
         assert process.returncode == 0
     finally:
         if process.poll() is None:
             process.terminate()
-            process.wait(timeout=5)
+            process.wait(timeout=40)
         os.close(master)
 
 

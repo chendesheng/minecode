@@ -11,6 +11,7 @@ const registry = @import("../languageFeatureRegistry.zig");
 const languages = @import("../languages.zig");
 const completion = @import("../languages/completion.zig");
 const features = @import("languageFeatures.zig");
+const inline_completions = @import("../languages/inlineCompletions.zig");
 
 pub const LanguageFeaturesService = struct {
     allocator: Allocator,
@@ -36,6 +37,7 @@ pub const LanguageFeaturesService = struct {
     document_formatting_edit_provider: registry.LanguageFeatureRegistry(languages.DocumentFormattingEditProvider),
     document_range_formatting_edit_provider: registry.LanguageFeatureRegistry(languages.DocumentRangeFormattingEditProvider),
     on_type_formatting_edit_provider: registry.LanguageFeatureRegistry(languages.OnTypeFormattingEditProvider),
+    inline_completions_provider: registry.LanguageFeatureRegistry(inline_completions.Provider),
 
     pub fn init(allocator: Allocator) LanguageFeaturesService {
         return .{
@@ -62,6 +64,7 @@ pub const LanguageFeaturesService = struct {
             .document_formatting_edit_provider = registry.LanguageFeatureRegistry(languages.DocumentFormattingEditProvider).init(allocator),
             .document_range_formatting_edit_provider = registry.LanguageFeatureRegistry(languages.DocumentRangeFormattingEditProvider).init(allocator),
             .on_type_formatting_edit_provider = registry.LanguageFeatureRegistry(languages.OnTypeFormattingEditProvider).init(allocator),
+            .inline_completions_provider = .init(allocator),
         };
     }
 
@@ -88,6 +91,7 @@ pub const LanguageFeaturesService = struct {
         self.document_formatting_edit_provider.deinit();
         self.document_range_formatting_edit_provider.deinit();
         self.on_type_formatting_edit_provider.deinit();
+        self.inline_completions_provider.deinit();
     }
 
     pub fn interface(self: *LanguageFeaturesService) features.ILanguageFeaturesService {
@@ -114,6 +118,7 @@ pub const LanguageFeaturesService = struct {
             .document_formatting_edit_provider = &self.document_formatting_edit_provider,
             .document_range_formatting_edit_provider = &self.document_range_formatting_edit_provider,
             .on_type_formatting_edit_provider = &self.on_type_formatting_edit_provider,
+            .inline_completions_provider = &self.inline_completions_provider,
         };
     }
 };

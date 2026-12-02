@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const rpc = require('vscode-jsonrpc/node');
 const connection = rpc.createMessageConnection(new rpc.StreamMessageReader(process.stdin), new rpc.StreamMessageWriter(process.stdout));
 const documents = new Map();
+let nextEditRequests = 0;
 const record = event => fs.appendFileSync(process.env.COPILOT_TEST_EVENTS, event + '\n');
 
 connection.onRequest('initialize', () => {
@@ -34,6 +35,25 @@ connection.onRequest('textDocument/inlineCompletion', ({ textDocument, position 
         command: { command: 'github.copilot.didAcceptCompletionItem', arguments: ['fixture'] }
     }] };
 });
+connection.onRequest('textDocument/copilotInlineEdit', ({ textDocument, position }) => {
+    record('nesRequest');
+    nextEditRequests += 1;
+    const text = documents.get(textDocument.uri);
+    if (text !== 'value' || position.line !== 0 || position.character !== 5) return { edits: [] };
+    if (nextEditRequests === 3) return { edits: [{
+        text: 'const ',
+        textDocument: { uri: textDocument.uri, version: textDocument.version },
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+        command: { command: 'github.copilot.didAcceptNextEditSuggestionItem', arguments: ['fixture-nes-jump'] }
+    }] };
+    return { edits: [{
+        text: 'const value = 1',
+        textDocument: { uri: textDocument.uri, version: textDocument.version },
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+        command: { command: 'github.copilot.didAcceptNextEditSuggestionItem', arguments: ['fixture-nes'] }
+    }] };
+});
 connection.onNotification('textDocument/didShowCompletion', ({ item }) => record('shown ' + item.insertText));
+connection.onNotification('textDocument/didShowInlineEdit', ({ item }) => record('shownEdit ' + item.text));
 connection.onRequest('workspace/executeCommand', ({ command, arguments: args }) => { record(command + ' ' + args.join(',')); return null; });
 connection.listen();

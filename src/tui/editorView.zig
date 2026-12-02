@@ -6983,6 +6983,34 @@ test "View: inline completion displays the projected suffix and accepts the prov
     try std.testing.expectEqualStrings("f(value) + 1", value.items);
 }
 
+test "View: inline edit shows its target range, jumps there and accepts the full proposal" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "one two", "test.txt", 30, 4);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try editor.setCursorPosition(Position.init(1, 1));
+    try std.testing.expect(try view.ghost_text.showEdit(Range.init(1, 5, 1, 8), "three"));
+    try std.testing.expect(view.ghost_text.isVisible());
+    try std.testing.expect(view.ghost_text.mode == .edit);
+    try view.refresh();
+    const entries = view.terminal_view_host.viewRef().contentWidgets().entries.items;
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    // The edit is anchored at the target range, not at the cursor.
+    try std.testing.expectEqual(@as(usize, 0), entries[0].top);
+    try std.testing.expectEqual(editor.gutterWidth() + 4, entries[0].left);
+
+    try std.testing.expect(try view.ghost_text.jump());
+    try std.testing.expectEqual(@as(usize, 5), editor.modelCursorPosition().column);
+    try std.testing.expect(try view.ghost_text.accept());
+    var line = try editor.model.getLineContent(1);
+    defer line.deinit();
+    try std.testing.expectEqualStrings("one three", line.items);
+}
+
 test "View: embedded editor releases its mounted document before view-zone clipping and reset" {
     const a = std.testing.allocator;
     const parent_editor = try Editor.createFromText(a, std.testing.io, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve", "parent.txt", 60, 5);

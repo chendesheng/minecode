@@ -1089,6 +1089,35 @@ pub fn main(init: std.process.Init) !u8 {
                         continue;
                     }
                     workbench.statusbar.main_part.clearHover();
+                    // A visible inline suggestion owns Tab/Escape before the
+                    // editor action pipeline, like the upstream commit action.
+                    if (!workbench.is_pasting and workbench.focus == .editor and !event.mods.ctrl and !event.mods.alt) {
+                        if (extension_host) |ext| {
+                            const tab = workbench.activeTab() orelse continue;
+                            const suggest_open = tab.editor.snippet_state.in_snippet_mode or (if (tab.controllers) |c| if (c.suggest) |suggest| suggest.isOpen() else false else false);
+                            if (!suggest_open and tab.view.ghost_text.isVisible()) {
+                                switch (event.key) {
+                                    .tab => if (try ext.inline_completions.handleTab()) {
+                                        needs_render = true;
+                                        continue;
+                                    },
+                                    .escape => {
+                                        ext.inline_completions.dismiss();
+                                        needs_render = true;
+                                        continue;
+                                    },
+                                    else => {},
+                                }
+                            } else if (!suggest_open and event.key == .escape and ext.inline_completions.hasSuggestion()) {
+                                // A model version change can invalidate the
+                                // painted edit before the user rejects it; the
+                                // provider must still receive the rejection.
+                                ext.inline_completions.dismiss();
+                                needs_render = true;
+                                continue;
+                            }
+                        }
+                    }
 
                     if (try terminal_workbench.handleQuickAccessKey(workbench, event)) continue;
                     if (workbench.core.notification_controller) |controller| if (controller.handleKey(event)) continue;
@@ -1155,25 +1184,6 @@ pub fn main(init: std.process.Init) !u8 {
                     if (current.isDiff() or current.isMultiDiff()) {
                         if (current.handleDiffKey(event)) needs_render = true;
                         continue;
-                    }
-                    if (!workbench.is_pasting and workbench.focus == .editor and !event.mods.ctrl and !event.mods.alt) {
-                        if (extension_host) |ext| {
-                            const suggest_open = current.editor.snippet_state.in_snippet_mode or (if (current.controllers) |c| if (c.suggest) |suggest| suggest.isOpen() else false else false);
-                            if (!suggest_open and current.view.ghost_text.isVisible()) {
-                                switch (event.key) {
-                                    .tab => if (try ext.inline_completions.accept()) {
-                                        needs_render = true;
-                                        continue;
-                                    },
-                                    .escape => {
-                                        ext.inline_completions.dismiss();
-                                        needs_render = true;
-                                        continue;
-                                    },
-                                    else => {},
-                                }
-                            }
-                        }
                     }
                     if (try current.handleEditorKey(event, &workbench.is_pasting, now_ms, null)) return 0;
                 },

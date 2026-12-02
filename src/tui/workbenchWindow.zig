@@ -222,6 +222,8 @@ const scm_common_history = @import("../vs/workbench/contrib/scm/common/history.z
 const view_container_model_mod = @import("../vs/workbench/services/views/common/viewContainerModel.zig");
 const view_pane_container_mod = @import("../vs/workbench/browser/parts/views/viewPaneContainer.zig");
 const storage_mod = @import("../vs/platform/storage/common/storage.zig");
+const secrets_mod = @import("../vs/platform/secrets/common/secrets.zig");
+const secret_backend_mod = @import("secretStorage.zig");
 const TerminalService = terminal_service_mod.TerminalService;
 
 pub const TabKeyResult = enum { unhandled, handled, quit };
@@ -392,6 +394,8 @@ pub const TerminalWorkbench = struct {
     language_status_contribution: ?*@import("../vs/workbench/contrib/languageStatus/browser/languageStatus.zig").LanguageStatusContribution,
     statusbar_api: statusbar_types.IStatusbarService,
     notification_storage: *storage_mod.StorageService,
+    secrets_service: *secrets_mod.SecretStorageService,
+    secret_backend: ?secret_backend_mod.FileSecretBackend = null,
     history_initialized: bool = false,
     notification_service: *@import("../vs/workbench/services/notification/common/notificationService.zig").NotificationService,
     notification_api: @import("../vs/platform/notification/common/notification.zig").INotificationService,
@@ -1654,6 +1658,15 @@ pub const TerminalWorkbench = struct {
         errdefer self.testing_service.deinit();
         self.notification_storage = try storage_mod.StorageService.init(self.allocator);
         errdefer self.notification_storage.deinit();
+        self.secret_backend = null;
+        if (options.application_storage_path) |path| if (std.fs.path.dirname(path)) |directory| {
+            const secret_path = try std.fs.path.join(self.allocator, &.{ directory, "secrets.json" });
+            defer self.allocator.free(secret_path);
+            self.secret_backend = try secret_backend_mod.FileSecretBackend.init(self.allocator, self.io, secret_path);
+        };
+        errdefer if (self.secret_backend) |*backend| backend.deinit();
+        self.secrets_service = try secrets_mod.SecretStorageService.init(self.allocator, if (self.secret_backend) |*backend| backend.backend() else null);
+        errdefer self.secrets_service.deinit();
         if (options.application_storage_path) |path| self.notification_storage.attachApplicationStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Application storage unavailable: {s}", .{@errorName(err)});
         if (options.profile_storage_path) |path| self.notification_storage.attachProfileStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Profile storage unavailable: {s}", .{@errorName(err)});
         if (options.workspace_storage_path) |path| self.notification_storage.attachWorkspaceStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Workspace storage unavailable: {s}", .{@errorName(err)});
@@ -1871,6 +1884,8 @@ pub const TerminalWorkbench = struct {
         self.statusbar.deinit();
         self.notification_service.deinit();
         self.notification_storage.deinit();
+        self.secrets_service.deinit();
+        if (self.secret_backend) |*backend| backend.deinit();
         self.testing_service.deinit();
         self.debug_service.deinit();
         self.panel_part.deinit();

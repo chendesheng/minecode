@@ -1372,9 +1372,11 @@ are the consumers; do not invent a parallel feature path.
 Cancellation, resolve (`CompletionItem.resolve`, code action resolve) and
 provider disposal (`$unregister`) are part of the contract. Semantic tokens,
 inlay hints, code lens, links, colors, folding, selection ranges, call/type
-hierarchy, inline completions, paste/drop edits and notebook-related features
-are deferred; the method manifest marks them unsupported so the host sees a
-clear rejection rather than a hang.
+hierarchy, paste/drop edits and notebook-related features are deferred; the
+method manifest marks them unsupported so the host sees a clear rejection
+rather than a hang. Inline completions use their own provider bridge:
+`$provideInlineCompletions` is consumed by the terminal ghost-text/inline-edit
+view, so an extension that registers an inline completion provider is invoked.
 
 ### 10.1 Registrations and provider calls
 
@@ -1657,8 +1659,8 @@ workspace, whether to run them. The minimum policy:
   `MainThreadWorkspace` trust methods.
 - `--extension-development-path` is trusted only when the user passes it on
   the command line; document that this runs unreviewed code.
-- Secrets are stored in a `0600` file under the data directory initially, not
-  an OS keychain; document this limitation.
+- Secrets are stored in a `0600` file under the profile's global storage
+  directory, not an OS keychain; this is deliberate and documented.
 
 This is a policy decision, not a sandbox. Nothing in this design isolates an
 extension from the editor's files or from the host process.
@@ -2016,7 +2018,9 @@ declaration, type definition, implementation and references use the ported
 Other provider registrations from the extension are accepted and retained for
 `$unregister`, but their providers are not invoked because the terminal has no
 renderer for semantic tokens, inlay hints, code lens, links, colors, call/type
-hierarchy, linked editing or inline completions. Code-action providers are
+hierarchy or linked editing. Inline completions are the exception: their
+provider calls reach `inlineCompletionSession.zig` and the terminal content
+widget. Code-action providers are
 transported but still have no TUI command surface. Interactive navigation,
 references and formatting await their replies on the window dispatcher;
 completion and symbols use cancellable deferred results. The first tsserver
@@ -2105,9 +2109,10 @@ It runs in `zig build test-e2e` without installed Zig extension/ZLS assets.
   editors, authentication, tests API, comments, timeline, speech, MCP,
   GitHub, file decoration providers.
 - Semantic tokens, inlay hints, code lens, document links/colors, folding,
-  selection ranges, call/type hierarchy, inline completions, paste/drop
-  edits: the real TypeScript extension registers them, but the terminal has no
-  renderer; provider calls are never made. Code-action providers are registered
+  selection ranges, call/type hierarchy, paste/drop edits: the real TypeScript
+  extension registers them, but the terminal has no renderer; provider calls
+  are never made. Inline completions are supported through the dedicated
+  provider bridge for extensions that opt in. Code-action providers are registered
   but have no TUI command surface; definition/declaration/type-definition/
   implementation/references and document symbols are wired to the terminal
   quick pick.

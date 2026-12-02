@@ -164,6 +164,10 @@ pub const Extensions = struct {
     /// The active editor whose scroll events are mirrored to the host.
     scroll_listener_editor: ?*Editor = null,
     inline_completions: @import("inlineCompletionSession.zig").Session = undefined,
+    inline_trigger_command: ?@import("../../../platform/commands/common/commands.zig").Command = null,
+    inline_hide_command: ?@import("../../../platform/commands/common/commands.zig").Command = null,
+    inline_commit_command: ?@import("../../../platform/commands/common/commands.zig").Command = null,
+    inline_jump_command: ?@import("../../../platform/commands/common/commands.zig").Command = null,
     language_features_actor: ?MainThreadLanguageFeatures = null,
     progress_actor: ?@import("mainThreadProgress.zig").MainThreadProgress = null,
     file_events_actor: ?@import("mainThreadFileSystemEventService.zig").MainThreadFileSystemEventService = null,
@@ -679,6 +683,7 @@ pub const Extensions = struct {
             .models = documents_and_editors.ModelCollection.init(allocator, .{ .context = self, .notify = notifyModelMirror }),
         };
 
+        self.secret_state.secrets = services.secrets;
         self.workspace_save_all = .{ .allocator = allocator, .window = services.window, .editors = self.editor_service.interface() };
         errdefer self.workspace_save_all.?.deinit();
         errdefer self.on_did_change_extensions_status.deinit();
@@ -696,10 +701,23 @@ pub const Extensions = struct {
             .host_context = self,
             .has_editor_focus = hasEditorFocus,
             .request_frame = requestTerminalFrame,
+            .status_hint = services.common.status_hint,
             .host = self.host,
             .arena = .init(allocator),
         };
         errdefer self.inline_completions.deinit();
+        self.inline_trigger_command = .{ .id = "editor.action.inlineSuggest.trigger", .context = self, .run = inlineSuggestTrigger };
+        try services.common.commands.registerCommand(self.inline_trigger_command.?, .{ .id = "editor.action.inlineSuggest.trigger", .title = "Trigger Inline Suggestion", .category = "Editor" }, .{});
+        errdefer services.common.commands.unregister("editor.action.inlineSuggest.trigger");
+        self.inline_hide_command = .{ .id = "editor.action.inlineSuggest.hide", .context = self, .run = inlineSuggestHide };
+        try services.common.commands.registerCommand(self.inline_hide_command.?, .{ .id = "editor.action.inlineSuggest.hide", .title = "Hide Inline Suggestion", .category = "Editor" }, .{});
+        errdefer services.common.commands.unregister("editor.action.inlineSuggest.hide");
+        self.inline_commit_command = .{ .id = "editor.action.inlineSuggest.commit", .context = self, .run = inlineSuggestCommit };
+        try services.common.commands.registerCommand(self.inline_commit_command.?, .{ .id = "editor.action.inlineSuggest.commit", .title = "Accept Inline Suggestion", .category = "Editor" }, .{});
+        errdefer services.common.commands.unregister("editor.action.inlineSuggest.commit");
+        self.inline_jump_command = .{ .id = "editor.action.inlineSuggest.jump", .context = self, .run = inlineSuggestJump };
+        try services.common.commands.registerCommand(self.inline_jump_command.?, .{ .id = "editor.action.inlineSuggest.jump", .title = "Jump to Next Edit Suggestion", .category = "Editor" }, .{});
+        errdefer services.common.commands.unregister("editor.action.inlineSuggest.jump");
 
         self.message_service = .{ .allocator = allocator, .notification_service = services.notification, .dialog_service = services.dialog };
         errdefer self.message_service.deinit();
@@ -750,7 +768,7 @@ pub const Extensions = struct {
             .on_did_activate = extensionServiceActivatedHost,
             .as_browser_uri = extensionServiceBrowserUriHost,
         } };
-        try self.accounts.init(allocator, services.common.commands, services.common.quick_input, .{ .context = services.common.context, .show = services.common.status_hint }, self.host, services.window, self.descriptions);
+        try self.accounts.init(allocator, services.common.commands, services.common.quick_input, .{ .context = services.common.context, .show = services.common.status_hint }, self.host, services.window, self.descriptions, services.storage, &.{});
         errdefer self.accounts.deinit();
         try self.task_service.init(allocator, services.common.commands, services.common.quick_input, self.descriptions, .{
             .context = self,
@@ -863,11 +881,15 @@ pub const Extensions = struct {
         if (self.services.quick_access.isOpen()) self.services.quick_access.inputService().hide();
         self.message_service.deinit();
         if (self.terminal_completions) |*session| session.deinit();
-        self.secret_state.deinit(self.allocator);
+        self.secret_state.deinit();
         self.accounts.deinit();
         self.task_service.cancelPending();
         self.task_actor.deinit();
         self.task_service.deinit();
+        if (self.inline_trigger_command != null) self.services.common.commands.unregister("editor.action.inlineSuggest.trigger");
+        if (self.inline_hide_command != null) self.services.common.commands.unregister("editor.action.inlineSuggest.hide");
+        if (self.inline_commit_command != null) self.services.common.commands.unregister("editor.action.inlineSuggest.commit");
+        if (self.inline_jump_command != null) self.services.common.commands.unregister("editor.action.inlineSuggest.jump");
         self.inline_completions.deinit();
         if (self.quick_diff_actor) |*actor| actor.deinit();
         if (self.quick_open_actor) |*actor| actor.deinit();
@@ -1262,6 +1284,30 @@ pub const Extensions = struct {
         return self.services.common.terminal_instance(self.services.common.context, id);
     }
 
+    fn inlineSuggestTrigger(context: *anyopaque) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.inline_completions.trigger();
+        requestTerminalFrame(self);
+    }
+
+    fn inlineSuggestHide(context: *anyopaque) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        self.inline_completions.hide();
+        requestTerminalFrame(self);
+    }
+
+    fn inlineSuggestCommit(context: *anyopaque) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        _ = try self.inline_completions.accept();
+        requestTerminalFrame(self);
+    }
+
+    fn inlineSuggestJump(context: *anyopaque) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        _ = try self.inline_completions.jump();
+        requestTerminalFrame(self);
+    }
+
     fn requestTerminalFrame(context: *anyopaque) void {
         const self: *Extensions = @ptrCast(@alignCast(context));
         self.requestRender();
@@ -1442,7 +1488,7 @@ pub const Extensions = struct {
 
     fn invokeSecretState(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.secret_state.invoke(self.allocator, self.host, method, args, arena);
+        return self.secret_state.invoke(self.host, method, args, arena);
     }
 
     fn invokeAuthentication(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
