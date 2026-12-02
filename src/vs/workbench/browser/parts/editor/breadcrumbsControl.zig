@@ -20,6 +20,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const theme_colors_mod = @import("../../themeColors.zig");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 
 const GroupIdentifier = @import("../../../common/editor.zig").GroupIdentifier;
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
@@ -331,6 +333,10 @@ pub const BreadcrumbsControl = struct {
             .focused_selected = if (active_group) focused_selected_style else inactive_background,
             .hovered = if (active_group) hovered_style else inactive_background,
             .separator = separator_style,
+            .separator_text = if (self.theme) |colors|
+                colors.icon(icon_presentation.codicon(codicons.Codicon.chevronRight, " > "))
+            else
+                " > ",
             .icon = icon_style,
         };
         if (self.dom_row == null or self.dom_row.?.parent != title) {
