@@ -53,6 +53,7 @@ pub const Session = struct {
     remaining: []const features.InlineProvider = &.{},
     handle: u32 = 0,
     supports_events: bool = false,
+    provider_name: ?[]const u8 = null,
     stale: bool = false,
     list_id: ?i64 = null,
     command: ?std.json.Value = null,
@@ -278,6 +279,7 @@ pub const Session = struct {
         self.remaining = self.remaining[1..];
         self.handle = provider.handle;
         self.supports_events = provider.supports_events;
+        self.provider_name = provider.display_name;
         var uuid: [16]u8 = undefined;
         self.io.random(&uuid);
         uuid[6] = (uuid[6] & 0x0f) | 0x40;
@@ -340,7 +342,9 @@ pub const Session = struct {
                 tab.view.ghost_text.jump_position = self.jump_position;
                 if (self.status_hint) |hint| {
                     var buffer: [160]u8 = undefined;
-                    const message = if (range.startLineNumber != tab.editor.modelCursorPosition().lineNumber)
+                    const message = if (self.provider_name) |name|
+                        std.fmt.bufPrint(&buffer, "{s} next edit suggestion on line {d}: Tab to jump/accept, Esc to reject", .{ name, range.startLineNumber }) catch "Next edit suggestion: Tab to jump/accept, Esc to reject"
+                    else if (range.startLineNumber != tab.editor.modelCursorPosition().lineNumber)
                         std.fmt.bufPrint(&buffer, "Next edit suggestion on line {d}: Tab to jump/accept, Esc to reject", .{range.startLineNumber}) catch "Next edit suggestion: Tab to jump/accept, Esc to reject"
                     else
                         "Next edit suggestion: Tab to accept, Esc to reject";

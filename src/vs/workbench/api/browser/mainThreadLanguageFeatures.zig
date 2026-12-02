@@ -825,7 +825,10 @@ pub const MainThreadLanguageFeatures = struct {
             const handle = handleArg(args) orelse return error.InvalidArguments;
             const selector = try parseSelector(arena, jsonArg(args, 1) orelse return error.InvalidArguments);
             const registration = try self.createRegistration(arena, handle);
-            registration.disposable = try self.features.inline_completions_provider.register(selector, .{ .handle = handle, .supports_events = boolArg(args, 2) });
+            var provider = InlineProvider{ .handle = handle, .supports_events = boolArg(args, 2) };
+            const display_name = stringArg(args, 7);
+            if (display_name.len != 0) provider.display_name = try registration.arena.allocator().dupe(u8, display_name);
+            registration.disposable = try self.features.inline_completions_provider.register(selector, provider);
             return .empty;
         }
         if (std.mem.eql(u8, method, "$registerHoverProvider")) return self.registerHover(args, arena);

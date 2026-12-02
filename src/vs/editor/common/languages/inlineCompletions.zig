@@ -17,6 +17,9 @@ pub const InlineCompletionTriggerKind = enum {
 pub const Provider = struct {
     handle: u32,
     supports_events: bool = false,
+    /// Optional provider label from the registration metadata. Borrowed from
+    /// the bridge registration for the provider's lifetime.
+    display_name: ?[]const u8 = null,
 };
 
 test "inline completion trigger kinds match the upstream automatic/explicit values" {
