@@ -525,12 +525,14 @@ fn buildActivityRows(
         );
     }
     if (gearVisible(part, rect) and height > 0) {
+        const gear_icon = terminal_icon.codicon(codicons.Codicon.gear, "⚙");
+        const gear_text = if (palette) |colors_palette| colors_palette.icon(gear_icon) else gear_icon.fallback;
         try appendGlyph(
             doc,
             root,
-            (width -| ui.dom.defaultMeasureWidth(0x2699)) / 2,
+            (width -| doc.measureText(gear_text)) / 2,
             height - 1,
-            0x2699,
+            gear_text,
             colors.foreground,
             colors.background,
             false,

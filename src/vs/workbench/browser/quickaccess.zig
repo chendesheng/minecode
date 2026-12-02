@@ -312,6 +312,7 @@ pub const QuickAccessService = struct {
 
     pub fn setThemeColors(self: *QuickAccessService, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.widget.setStyles(resolveStyles(palette));
+        self.widget.icon_presenter = if (palette) |value| value.icons else null;
     }
 
     /// Refresh the file-icon presentation used by the open picker.

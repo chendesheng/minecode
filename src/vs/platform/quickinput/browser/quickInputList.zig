@@ -107,6 +107,7 @@ pub const QuickPickWidget = struct {
     allocator: Allocator,
     styles: Styles = .{},
     colors: Styles = .{},
+    icon_presenter: ?icon_presentation.IIconPresenter = null,
     caps: ui.cell_border.Capabilities = .{},
     open_to_bottom: bool = false,
     focused_action: ?usize = null,
@@ -414,7 +415,8 @@ pub const QuickPickWidget = struct {
     }
 
     fn iconText(self: *const QuickPickWidget, value: icon_presentation.Icon) []const u8 {
-        return if (self.theme) |palette| palette.icon(value) else value.fallback;
+        const presenter = self.icon_presenter orelse return value.fallback;
+        return presenter.resolveIcon(value);
     }
 
     fn buttonText(self: *const QuickPickWidget, button: model.Button, raw: *[4]u8) []const u8 {

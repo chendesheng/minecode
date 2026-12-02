@@ -3,6 +3,7 @@ const Color = @import("../../../base/common/color.zig").Color;
 const theme = @import("./theme.zig");
 const ColorScheme = theme.ColorScheme;
 const ThemeTypeSelector = theme.ThemeTypeSelector;
+const icon_presentation = @import("./iconPresentation.zig");
 
 pub const ColorIdentifier = []const u8;
 
@@ -45,6 +46,7 @@ pub const IColorTheme = struct {
             modifiers: []const []const u8,
             modelLanguage: []const u8,
         ) ?ITokenStyle,
+        resolve_icon: ?*const fn (context: *anyopaque, value: icon_presentation.Icon) []const u8 = null,
     };
 
     pub fn init(
@@ -67,6 +69,13 @@ pub const IColorTheme = struct {
 
     pub fn defines(self: *const IColorTheme, color: ColorIdentifier) bool {
         return self.vtable.defines(self.context, color);
+    }
+
+    /// Resolves a terminal icon through the theme's optional presenter. Plain
+    /// presentation keeps the inventory fallback.
+    pub fn icon(self: *const IColorTheme, value: icon_presentation.Icon) []const u8 {
+        const resolve = self.vtable.resolve_icon orelse return value.fallback;
+        return resolve(self.context, value);
     }
 
     pub fn getTokenColor(self: *const IColorTheme, index: u32) ?Color {

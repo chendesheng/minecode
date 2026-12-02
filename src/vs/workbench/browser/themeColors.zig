@@ -86,6 +86,7 @@ pub const ThemeColors = struct {
         .getColor = interfaceGetColor,
         .defines = interfaceDefines,
         .getTokenStyleMetadata = interfaceGetTokenStyleMetadata,
+        .resolve_icon = interfaceResolveIcon,
     };
 
     fn interfaceGetColor(context: *anyopaque, id: []const u8, use_default: bool) ?base_color.Color {
@@ -104,6 +105,11 @@ pub const ThemeColors = struct {
     fn interfaceGetTokenStyleMetadata(context: *anyopaque, token_type: []const u8, modifiers: []const []const u8, model_language: []const u8) ?theme_service.ITokenStyle {
         const self: *ThemeColors = @ptrCast(@alignCast(context));
         return self.theme.getTokenStyleMetadata(token_type, modifiers, model_language);
+    }
+
+    fn interfaceResolveIcon(context: *anyopaque, value: icon_presentation.Icon) []const u8 {
+        const self: *ThemeColors = @ptrCast(@alignCast(context));
+        return self.icon(value);
     }
 
     pub fn sashHoverBorder(self: ThemeColors) ui.Color {
