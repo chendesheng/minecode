@@ -862,9 +862,15 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         "bench-file",
         "File opened by the benchmark tests (default src/tui/app.zig)",
     ) orelse "src/tui/app.zig";
+    const test_filter = b.option(
+        []const u8,
+        "test-filter",
+        "Only build and run tests whose name contains this string",
+    );
 
     const tests = b.addTest(.{
         .name = "tests",
+        .filters = if (test_filter) |f| &.{f} else &.{},
         .root_module = createTestRootModule(
             b,
             target,
