@@ -76,7 +76,9 @@ Implemented in the terminal tree:
   normalization, augment detection) and
   `browser/model/inlineCompletionIsVisible.zig` (cursor/prefix/subsequence
   visibility) are ported with tests. The session applies the visibility rule
-  before showing a completion.
+  before showing a completion. The inline-edit view kinds and the
+  jump/accept tab decision are ported in
+  `browser/view/inlineEdits/inlineEditsViewInterface.zig`.
 - Inline completions and next edits: `ghostText.zig` now supports
   range-anchored inline edits and Tab jump/accept; `inlineCompletionSession.zig`
   requests next edits after cursor moves (separate from the 200 ms completion

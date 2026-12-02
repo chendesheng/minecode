@@ -19,6 +19,7 @@ const protocol = @import("../common/extHost.protocol.zig");
 const proxy = @import("../../services/extensions/common/proxyIdentifier.zig").identifierFromEnum;
 const time = @import("../../../base/common/timeCompat.zig");
 const visibility = @import("../../../editor/contrib/inlineCompletions/browser/model/inlineCompletionIsVisible.zig");
+const inline_view = @import("../../../editor/contrib/inlineCompletions/browser/view/inlineEdits/inlineEditsViewInterface.zig");
 const TextReplacement = @import("../../../editor/common/core/edits/textEdit.zig").TextReplacement;
 const uri = @import("../../../base/common/stdUri.zig");
 const endpoint = proxy(protocol.ExtHostContext.ExtHostLanguageFeatures);
@@ -328,7 +329,7 @@ pub const Session = struct {
         if (tab.view.ghost_text.mode == .edit) {
             const cursor = tab.editor.modelCursorPosition();
             const range = tab.view.ghost_text.range orelse return false;
-            if (!range.containsPosition(&cursor)) {
+            if (inline_view.tabAction(range, cursor) == .jump) {
                 self.jumping = true;
                 defer self.jumping = false;
                 if (!try tab.view.ghost_text.jump()) return false;
