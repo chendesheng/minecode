@@ -8,6 +8,8 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const statusbar_mod = @import("../../../browser/parts/statusbar/statusbarPart.zig");
 const StatusbarService = statusbar_mod.StatusbarService;
 const EntryAccessor = statusbar_mod.EntryAccessor;
@@ -28,6 +30,7 @@ pub const MarkersStatusBar = struct {
     listener: ?@import("../../../../base/common/event.zig").Emitter(MarkerChangeEvent).ListenerId = null,
     text_buf: [128]u8 = undefined,
     tooltip_buf: [160]u8 = undefined,
+    icons: ?icon_presentation.IIconPresenter = null,
 
     pub fn init(allocator: Allocator, statusbar_service: *StatusbarService) !*MarkersStatusBar {
         const self = try allocator.create(MarkersStatusBar);
@@ -52,6 +55,11 @@ pub const MarkersStatusBar = struct {
         if (self.accessor) |accessor| accessor.dispose();
         self.accessor = null;
         self.allocator.destroy(self);
+    }
+
+    pub fn setIconPresenter(self: *MarkersStatusBar, icons: ?icon_presentation.IIconPresenter) void {
+        self.icons = icons;
+        self.update();
     }
 
     pub fn attach(self: *MarkersStatusBar, service: *MarkerService) void {
@@ -99,14 +107,22 @@ pub const MarkersStatusBar = struct {
         const errors = packNumber(&scratch[0], stats.errors);
         const warnings = packNumber(&scratch[1], stats.warnings);
         var length: usize = 0;
-        const base = std.fmt.bufPrint(self.text_buf[0..], "\u{2716} {s}  \u{26A0} {s}", .{ errors, warnings }) catch return "Problems";
+        const error_icon = self.iconText(codicons.Codicon.@"error", "✖");
+        const warning_icon = self.iconText(codicons.Codicon.warning, "⚠");
+        const base = std.fmt.bufPrint(self.text_buf[0..], "{s} {s}  {s} {s}", .{ error_icon, errors, warning_icon, warnings }) catch return "Problems";
         length = base.len;
         if (stats.infos > 0) {
             const infos = packNumber(&scratch[2], stats.infos);
-            const more = std.fmt.bufPrint(self.text_buf[length..], "  \u{2139} {s}", .{infos}) catch "";
+            const info_icon = self.iconText(codicons.Codicon.info, "ℹ");
+            const more = std.fmt.bufPrint(self.text_buf[length..], "  {s} {s}", .{ info_icon, infos }) catch "";
             length += more.len;
         }
         return self.text_buf[0..length];
+    }
+
+    fn iconText(self: *const MarkersStatusBar, value: @import("../../../../base/common/themables.zig").ThemeIcon, fallback: []const u8) []const u8 {
+        const icon = icon_presentation.codicon(value, fallback);
+        return if (self.icons) |presenter| presenter.resolveIcon(icon) else icon.fallback;
     }
 
     fn formatTooltip(self: *MarkersStatusBar, stats: MarkerStatistics) []const u8 {

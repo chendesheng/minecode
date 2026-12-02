@@ -20,6 +20,8 @@
 // overflow switcher and drag-and-drop move actions are not ported.
 
 const std = @import("std");
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const pane = @import("../paneCompositePart.zig");
@@ -550,14 +552,8 @@ pub fn renderTitle(
             .pointer = if (action.enabled()) .pointer else .default,
         });
         const icon = if (menus.MenuItemAction.from(action)) |item| item.item.icon orelse "" else "";
-        const label = if (std.mem.eql(u8, icon, "panel-maximize"))
-            if (action.checked() == true) "⊟" else "⊞"
-        else if (std.mem.eql(u8, icon, "panel-close"))
-            "×"
-        else if (std.mem.eql(u8, icon, "group-by-ref-type"))
-            "≣"
-        else if (std.mem.eql(u8, icon, "ungroup-by-ref-type"))
-            "≡"
+        const label = if (titleActionIcon(icon, action.checked())) |value|
+            (if (palette) |colors| colors.icon(value) else value.fallback)
         else
             action.label();
         _ = try button.appendText(label);
@@ -569,6 +565,21 @@ pub fn renderTitle(
     try surface.paintFrame();
     part.title_signature = signature;
     try grid.blit(surface.grid(), x, y, width, 1);
+}
+
+/// Terminal presentation of the panel title actions. The menu action keeps its
+/// upstream icon ID; the inventory supplies the matching codicon and fallback.
+fn titleActionIcon(icon: []const u8, checked: ?bool) ?icon_presentation.Icon {
+    if (std.mem.eql(u8, icon, "panel-maximize")) {
+        return if (checked == true)
+            icon_presentation.codicon(codicons.Codicon.screenNormal, "⊟")
+        else
+            icon_presentation.codicon(codicons.Codicon.screenFull, "⊞");
+    }
+    if (std.mem.eql(u8, icon, "panel-close")) return icon_presentation.codicon(codicons.Codicon.close, "×");
+    if (std.mem.eql(u8, icon, "group-by-ref-type")) return icon_presentation.codicon(codicons.Codicon.groupByRefType, "≣");
+    if (std.mem.eql(u8, icon, "ungroup-by-ref-type")) return icon_presentation.codicon(codicons.Codicon.ungroupByRefType, "≡");
+    return null;
 }
 
 /// First column after the composite titles and their badges.

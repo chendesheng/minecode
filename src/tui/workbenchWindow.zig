@@ -4667,6 +4667,10 @@ pub const TerminalWorkbench = struct {
         self.accessible_view.setThemeColors(palette);
         self.statusbar.main_part.setThemeColors(palette);
         if (self.core.notification_controller) |controller| controller.setIconPresenter(if (palette) |colors| colors.icons else null);
+        const icon_presenter = if (palette) |colors| colors.icons else null;
+        if (self.problems_view) |*view| view.setIconPresenter(icon_presenter);
+        if (self.markers_status) |status| status.setIconPresenter(icon_presenter);
+        if (self.language_status_contribution) |contribution| contribution.setIconPresenter(icon_presenter);
         self.quick_access.setThemeColors(palette);
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {

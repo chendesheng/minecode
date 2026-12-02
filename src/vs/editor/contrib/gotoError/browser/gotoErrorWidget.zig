@@ -4,6 +4,8 @@
 // live-region announcements are substituted by cell geometry and aria labels.
 const std = @import("std");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
+const codicons = @import("../../../../base/common/codicons.zig");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const browser = @import("../../../browser/editorBrowser.zig");
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
@@ -44,7 +46,8 @@ pub const MarkerNavigationWidget = struct {
         self.* = .{ .allocator = allocator, .view = view, .host = host };
         self.message = .{ .owner = self, .arena = .init(allocator) };
         errdefer self.message.arena.deinit();
-        self.actions = .{.{ .id = "closeMarkersNavigation", .label = "Close", .glyph = "×", .context = self, .run = close }};
+        self.actions = .{.{ .id = "closeMarkersNavigation", .label = "Close", .glyph = "", .context = self, .run = close }};
+        self.actions[0].glyph = self.iconText(icon_presentation.codicon(codicons.Codicon.close, "×"));
         try self.peek.init(allocator, view, &self.actions, .{ .context = self, .layout = layoutBody, .remove = removeBody });
         errdefer self.peek.deinit();
         var scoped = @import("../../../browser/editorExtensions.zig").EditorScopedContext{ .editor = view.editor, .parent = host.context_keys };
@@ -55,7 +58,13 @@ pub const MarkerNavigationWidget = struct {
         for (self.menu_actions.?.groups) |group| for (group.actions) |action| {
             if (menu_api.MenuItemAction.from(action) == null) continue;
             const id = action.id();
-            try entries.append(allocator, .{ .id = id, .label = action.label(), .glyph = if (std.mem.eql(u8, id, "editor.action.marker.next")) "↓" else if (std.mem.eql(u8, id, "editor.action.marker.prev")) "↑" else "•", .context = self, .run = noop, .run_with_id = titleAction, .enabled = action.enabled() });
+            const glyph = if (std.mem.eql(u8, id, "editor.action.marker.next"))
+                self.iconText(icon_presentation.codicon(codicons.Codicon.arrowDown, "↓"))
+            else if (std.mem.eql(u8, id, "editor.action.marker.prev"))
+                self.iconText(icon_presentation.codicon(codicons.Codicon.arrowUp, "↑"))
+            else
+                self.iconText(icon_presentation.codicon(codicons.Codicon.circleSmallFilled, "•"));
+            try entries.append(allocator, .{ .id = id, .label = action.label(), .glyph = glyph, .context = self, .run = noop, .run_with_id = titleAction, .enabled = action.enabled() });
         };
         try self.peek.setExtraActions(entries.items);
         // Marker navigation follows the marker rather than preserving a
@@ -78,6 +87,10 @@ pub const MarkerNavigationWidget = struct {
 
     fn color(self: *const MarkerNavigationWidget, id: []const u8, fallback: [3]u8) ui.Color {
         return if (self.view.themeColors()) |theme| theme.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+    }
+
+    fn iconText(self: *const MarkerNavigationWidget, value: icon_presentation.Icon) []const u8 {
+        return if (self.view.themeColors()) |theme| theme.icon(value) else value.fallback;
     }
 
     pub fn applyTheme(self: *MarkerNavigationWidget) void {
@@ -103,9 +116,9 @@ pub const MarkerNavigationWidget = struct {
         self.severity = marker.severity;
         self.applyTheme();
         const icon = switch (self.severity) {
-            markers.MarkerSeverity.Info => "ℹ",
-            markers.MarkerSeverity.Warning => "⚠",
-            else => "✖",
+            markers.MarkerSeverity.Info => self.iconText(icon_presentation.codicon(codicons.Codicon.info, "ℹ")),
+            markers.MarkerSeverity.Warning => self.iconText(icon_presentation.codicon(codicons.Codicon.warning, "⚠")),
+            else => self.iconText(icon_presentation.codicon(codicons.Codicon.@"error", "✖")),
         };
         const title = try std.fmt.allocPrint(self.allocator, "{s} {s}", .{ icon, std.fs.path.basename(self.view.editor.path) });
         defer self.allocator.free(title);
