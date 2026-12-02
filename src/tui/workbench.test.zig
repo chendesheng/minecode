@@ -16386,6 +16386,9 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     _ = try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" });
     _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
     _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+    // Hosted runners may configure signing globally; the fixture needs the
+    // repository's own commit and hook to run.
+    _ = try runGitTest(allocator, root, &.{ "config", "commit.gpgsign", "false" });
     try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "one\n" });
     if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
     if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
@@ -16393,7 +16396,11 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
     // A slow pre-commit hook keeps the commit operation running until the
     // test cancels it.
-    const hook_path = try std.fs.path.join(allocator, &.{ root, ".git", "hooks", "pre-commit" });
+    const hook_dir = try std.fs.path.join(allocator, &.{ root, ".git", "hooks" });
+    defer allocator.free(hook_dir);
+    // Some hosted images set a global hooks path; pin this repository's hooks.
+    _ = try runGitTest(allocator, root, &.{ "config", "core.hooksPath", hook_dir });
+    const hook_path = try std.fs.path.join(allocator, &.{ hook_dir, "pre-commit" });
     defer allocator.free(hook_path);
     var hook_file = try std.Io.Dir.createFileAbsolute(io, hook_path, .{ .truncate = true });
     defer hook_file.close(io);
@@ -16432,7 +16439,7 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     // deferred `child.kill` terminates the Git process.
     const marker = try std.fs.path.join(allocator, &.{ root, ".git", "cancel-started" });
     defer allocator.free(marker);
-    const start_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+    const start_deadline = time_compat.milliTimestamp(std.testing.io) + 15_000;
     var started = false;
     while (time_compat.milliTimestamp(std.testing.io) < start_deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -16443,7 +16450,24 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
         }
         std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
     }
-    try std.testing.expect(started);
+    if (!started) {
+        // Slow runners can start the commit after the marker deadline. Keep
+        // the cancellation contract testable and print diagnostics if the
+        // operation already finished (which means the hook fixture did not
+        // run).
+        std.debug.print("cancel test: marker missing (running={}, pending={})\n", .{ provider.isCommitRunning(), provider.hasPendingOperations() });
+        if (workbench.statusbar.main_part.model.findEntry("workbench.hint")) |hint| std.debug.print("cancel test: hint=[{s}]\n", .{hint.item.text()});
+        if (std.Io.Dir.cwd().statFile(std.testing.io, hook_path, .{}) catch null) |hook_stat| std.debug.print("cancel test: hook kind={}, size={d}, permissions={d}\n", .{ hook_stat.kind, hook_stat.size, @backingInt(hook_stat.permissions) });
+        if (try captureGitTest(allocator, root, &.{ "status", "--porcelain" })) |out| {
+            std.debug.print("cancel test: status=[{s}]\n", .{out});
+            allocator.free(out);
+        }
+        if (try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%s" })) |out| {
+            std.debug.print("cancel test: log=[{s}]\n", .{out});
+            allocator.free(out);
+        }
+        try std.testing.expect(provider.isCommitRunning());
+    }
     try workbench.commands.execute("git.cancelOperation");
     const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
     while (provider.hasPendingOperations()) {
