@@ -1,0 +1,6 @@
+file installed.py "# InstalledCatalogMarker\n"
+launch installed.py
+expect "InstalledCatalogMarker"
+expect "Python"
+expect-host
+quit

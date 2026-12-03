@@ -13,7 +13,8 @@ import termios
 import threading
 import time
 
-EDITOR = Path(__file__).resolve().parent.parent / "zig-out/bin/minecode"
+from smoke_install import arguments, isolated_environment
+
 
 
 class Site(BaseHTTPRequestHandler):
@@ -34,8 +35,7 @@ def run(root, url):
     source.touch()
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 140, 0, 0))
-    env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root), TERM='xterm-256color',
-               NO_PROXY='127.0.0.1', no_proxy='127.0.0.1')
+    env = isolated_environment(root, NO_PROXY='127.0.0.1', no_proxy='127.0.0.1')
     process = subprocess.Popen([EDITOR, '--user-data-dir', root / 'profile', source],
                                cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
@@ -72,6 +72,7 @@ def run(root, url):
 
 
 if __name__ == '__main__':
+    EDITOR = arguments().editor
     with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(('127.0.0.1', 0), Site) as site:
         threading.Thread(target=site.serve_forever, daemon=True).start()
         try:

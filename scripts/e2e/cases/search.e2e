@@ -1,0 +1,18 @@
+file first.txt "StartingFileText\n"
+file target.txt <<EOF_FILE
+Before
+SearchUniqueNeedle
+After
+EOF_FILE
+launch first.txt
+expect "StartingFileText"
+press Alt+F
+expect "SEARCH"
+type "SearchUniqueNeedle"
+press Enter
+expect "target.txt"
+expect "1 result in 1 file"
+# Click the matching result below the search input, inside the sidebar.
+click "SearchUniqueNeedle" --from-row 6 --max-col 30
+expect "Before"
+expect "After"

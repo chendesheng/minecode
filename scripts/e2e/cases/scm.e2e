@@ -1,0 +1,20 @@
+file tracked.txt "OriginalTrackedText\n"
+git-init
+git-add tracked.txt
+git-commit "fixture"
+file tracked.txt "ModifiedTrackedText\n"
+
+launch tracked.txt
+expect "ModifiedTrackedText"
+command "Show Source Control"
+expect "Source Control"
+expect "Changes"
+click "tracked.txt" --from-row 4 --max-col 30
+expect "OriginalTrackedText"
+expect "ModifiedTrackedText"
+expect-log vscode.git/Git.log "Initial repository scan completed - repositories (1)" "[OperationManager][end] Status"
+command "Git: Stage All Changes"
+expect-all
+    expect-git-staged tracked.txt
+    expect-git-status "M  tracked.txt\n"
+end

@@ -1,0 +1,19 @@
+file terminal-suggest.txt "SuggestionFixtureText\n"
+launch terminal-suggest.txt --cols 150 --rows 44
+expect "SuggestionFixtureText"
+expect-host
+command "New Terminal"
+expect "$"
+
+# Report cwd and bracket the command input with shell integration markers.
+type "PS1='\\[\\e]7;file://localhost$PWD\\a\\]\\[\\e]133;A\\a\\]Demo$ \\[\\e]133;B\\a\\]'"
+press Enter
+expect "Demo$ " --exclude-row "PS1="
+type "git --ver"
+expect "Demo$ git --ver"
+press Ctrl+Space
+expect "--version"
+press Enter
+expect "Demo$ git --version"
+press Enter
+expect "git version"

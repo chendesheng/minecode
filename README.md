@@ -57,6 +57,7 @@ git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguru
 zig build -Doptimize=ReleaseSmall
 zig build run -- ~/code/project
 scripts/install.sh --local                     # build ReleaseFast and install to ~/.local
+scripts/install.sh --local --output-dir /tmp/minecode-dev  # isolated installation
 ```
 
 JSON/JSONC intelligence and syntax highlighting are built in with vendored
@@ -89,6 +90,10 @@ zig build test-oracle         # Neovim/Helix conformance cassettes
 zig build test-e2e            # Node extension host interop
 zig build check-workbench     # Composition and import boundaries
 ```
+
+The installed TUI E2E suite exercises the actual ReleaseFast installer and
+launcher in a disposable directory on Linux and macOS. See
+[installed TUI tests](docs/usage.md#installed-tui-end-to-end-tests).
 
 See [docs/usage.md](docs/usage.md#building-and-testing) for full build,
 benchmark and watcher commands. Contributions following the upstream structure

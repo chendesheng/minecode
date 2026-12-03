@@ -1,19 +1,9 @@
-"""Exercise the installed grammars, editing and color themes in a POSIX PTY."""
-import fcntl
+"""Exercise installed grammar detection, colors, editing and themes in a POSIX PTY."""
 import json
-import os
-from pathlib import Path
-import pty
 import re
-import select
-import struct
-import subprocess
-import tempfile
-import termios
-import time
 
-INSTALL = Path(__file__).resolve().parents[1] / "zig-out"
-CATALOG = INSTALL / "share/minecode/extensions"
+from smoke_install import add_e2e_driver, arguments, run_workflow
+
 # One independently recognizable token and filename per language-basics package.
 # Empty initial lines keep the syntax probe off the highlighted cursor row.
 SAMPLES = (
@@ -66,56 +56,29 @@ SAMPLES = (
     ("example.xml", "XML", "<!-- Marker -->"),
     ("example.yaml", "YAML", "# Marker"),
 )
-CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
-# The renderer emits one foreground and background pair per styled run.
-RUN = re.compile(rb"\x1b\[38;2;(\d+;\d+;\d+)m\x1b\[48;2;(\d+;\d+;\d+)m(?:\x1b\[\d+m)*([^\x1b]*)")
 
 
-def check(filename, language, code, theme="Dark+", background=b"30;30;30"):
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        source = root / filename
-        original = "\n" + code + "\n"
-        source.write_text(original)
-        settings = root / "profile/User/settings.json"
-        settings.parent.mkdir(parents=True)
-        settings.write_text(json.dumps({"workbench.colorTheme": theme}))
-        master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 140, 0, 0))
-        env = {"HOME": directory, "XDG_CONFIG_HOME": directory, "PATH": os.environ["PATH"],
-               "TERM": "xterm-256color", "COLORTERM": "truecolor"}
-        process = subprocess.Popen([INSTALL / "bin/minecode", "--user-data-dir", settings.parent.parent, source],
-                                   cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
-        os.close(slave)
-        try:
-            output = bytearray()
-            token = b"TRACE" if filename.endswith(".log") else b"Marker"
-            edited = False
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                if select.select([master], [], [], 0.05)[0]:
-                    output.extend(os.read(master, 65536))
-                if process.poll() is not None:
-                    raise AssertionError(f"{filename} / {theme}: editor exited {process.returncode}")
-                if edited:
-                    if source.read_text() == "x" + original:
-                        return
-                elif (b"LF  " + language.encode() + b" ") in CSI.sub(b"", output):
-                    for fg, bg, run in RUN.findall(output):
-                        if token in run and bg == background and (theme != "Dark+" or fg != b"212;212;212"):
-                            os.write(master, b"x")
-                            time.sleep(0.1)
-                            os.write(master, b"\x13")
-                            edited = True
-                            break
-            colors = [(fg, bg) for fg, bg, run in RUN.findall(output) if token in run]
-            statuses = re.findall(rb"LF  ([^\r\n]{1,32})", CSI.sub(b"", output))
-            raise AssertionError(f"{filename} / {theme}: colors={colors}, status={statuses[-1:]}, edit_sent={edited}, file={source.read_text()!r}")
-        finally:
-            if process.poll() is None:
-                process.terminate()
-            process.wait(timeout=5)
-            os.close(master)
+def check(fixture, filename, language, code, theme="Dark+", background="1e1e1e"):
+    original = "\n" + code + "\n"
+    source = fixture.file(filename, original)
+    fixture.settings({"workbench.colorTheme": theme})
+    token = "TRACE" if filename.endswith(".log") else "Marker"
+    with fixture.launch(source, cols=140, rows=30) as app:
+        def highlighted():
+            if not re.search(r"\bLF\b.* " + re.escape(language) + r"( |$)", app.screen.display[-1]):
+                return False
+            for row, line in enumerate(app.screen.display[:-1]):
+                col = line.find(token)
+                if col < 0:
+                    continue
+                cell = app.screen.buffer[row][col]
+                if cell.bg.lower() == background and (theme != "Dark+" or cell.fg.lower() != "d4d4d4"):
+                    return True
+            return False
+
+        app.wait(highlighted, f"{filename}: {language} token color on {theme}", timeout=30)
+        app.send("x", b"\x13")
+        app.wait(lambda: source.read_text() == "x" + original, "typed edit saved")
 
 
 def editor_background(path, ui_theme):
@@ -123,19 +86,28 @@ def editor_background(path, ui_theme):
     source = path.read_text()
     match = re.search(r'^\s*"editor\.background"\s*:\s*"#([0-9a-f]{6})"', source, re.I | re.M)
     if match:
-        return b";".join(str(value).encode() for value in bytes.fromhex(match[1]))
+        return match[1].lower()
     base = re.search(r'"include"\s*:\s*"([^"]+)"', source)
     if base:
         return editor_background(path.parent / base[1], ui_theme)
-    return {"vs": b"255;255;255", "vs-dark": b"30;30;30", "hc-light": b"255;255;255",
-            "hc-black": b"0;0;0"}[ui_theme]
+    return {"vs": "ffffff", "vs-dark": "1e1e1e", "hc-light": "ffffff",
+            "hc-black": "000000"}[ui_theme]
 
 
 if __name__ == "__main__":
+    args = arguments()
+    add_e2e_driver()
+    from terminal import Installation
+
+    installation = Installation(args.install_dir)
+    catalog = installation.package / "share/minecode/extensions"
     for filename, language, code in SAMPLES:
-        check(filename, language, code)
+        run_workflow(installation, language,
+                     lambda fixture: check(fixture, filename, language, code))
         print(language, flush=True)
-    for manifest in sorted(CATALOG.glob("theme-*/package.json")):
+    for manifest in sorted(catalog.glob("theme-*/package.json")):
         for theme in json.loads(manifest.read_text())["contributes"].get("themes", []):
-            check("sample.py", "Python", "# Marker", theme["id"], editor_background(manifest.parent / theme["path"], theme["uiTheme"]))
+            background = editor_background(manifest.parent / theme["path"], theme["uiTheme"])
+            run_workflow(installation, theme["id"], lambda fixture: check(
+                fixture, "sample.py", "Python", "# Marker", theme["id"], background))
             print(theme["id"], flush=True)

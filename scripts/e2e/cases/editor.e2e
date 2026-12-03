@@ -1,0 +1,14 @@
+file edit.txt "OriginalText\n"
+launch edit.txt
+expect "OriginalText"
+press Home
+type "New"
+press Ctrl+S
+expect-file edit.txt "NewOriginalText\n"
+press Ctrl+Z Ctrl+S
+expect-file edit.txt "OriginalText\n"
+press Ctrl+Y Ctrl+S
+expect-file edit.txt "NewOriginalText\n"
+quit
+launch edit.txt
+expect "NewOriginalText"

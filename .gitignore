@@ -24,5 +24,7 @@ host/dist/
 # Developer-only recorder virtualenv
 scripts/oracle/.venv/
 scripts/oracle/__pycache__/
+scripts/e2e/__pycache__/
+host/__pycache__/
 .ref/
 .agents/

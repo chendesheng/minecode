@@ -183,6 +183,7 @@ zig build                                      # Debug build with vendored Onigu
 zig build -Donig-static=false                  # opt into a system Oniguruma library
 zig build -Doptimize=ReleaseSmall -Donig-static=true
 scripts/install.sh --local                     # build ReleaseFast and install to ~/.local
+scripts/install.sh --local --output-dir /tmp/minecode-dev  # isolated installation
 zig build run -- <folder> [<file>...]          # open a workspace folder and files
 zig build run -- <file>...                     # open files in an empty workspace
 zig build run -- --session <file> [<folder>] [<file>...]
@@ -202,6 +203,44 @@ scripts/bench-baseline.sh <file>               # record a candidate ui benchmark
 The Node host, JSON server and extension-host interoperability commands are in
 [Node extension host](#node-extension-host). Release builds and the CI matrix
 are described in [design.md](design.md#build-packaging-and-ci).
+
+### Installed TUI end-to-end tests
+
+Run the actual installed ReleaseFast application (not `zig-out/bin/minecode`)
+in a disposable POSIX terminal:
+
+```sh
+python3 -m venv /tmp/minecode-e2e-venv
+/tmp/minecode-e2e-venv/bin/python -m pip install -r scripts/e2e/requirements.txt
+zig build host
+scripts/install.sh --local --output-dir /tmp/minecode-e2e
+/tmp/minecode-e2e-venv/bin/python scripts/e2e/run.py --install-dir /tmp/minecode-e2e
+```
+
+`--output-dir` works in both installer modes and defaults to `~/.local`.
+The launcher is at `<output-dir>/bin/minecode`; runtime assets remain beside
+the installed executable under `<output-dir>/opt/minecode/`.
+The test runner requires the full installed Node host and TypeScript SDK.
+It creates a fresh workspace, HOME, profile, and extensions directory for
+each workflow; it never edits the normal installation or user configuration.
+
+Each installed TUI workflow is a plain-text `.e2e` script under
+`scripts/e2e/cases/`. See the [DSL command reference](../scripts/e2e/README.md)
+for writing new tests, selecting screen content, and running custom scripts.
+Use `--check` to validate syntax without launching the application.
+
+Use `--list` to enumerate workflows and `--test editor --test terminal`
+to select tests (glob patterns are also accepted). Use `--artifacts-dir DIR`
+to retain the last screen, raw terminal output, input sequence, and application
+logs for failures. The six standalone `host/test-*.py` smoke scripts also take
+`--install-dir /tmp/minecode-e2e`. Use the same Python virtual environment
+when running them; some have additional prerequisites (for example Lynx for
+the Simple Browser test).
+
+CI runs the installed TUI suite on Linux and macOS. Its PTY driver currently
+uses the POSIX terminal API, so Windows installed TUI coverage is not yet
+available; the complete native and extension-host suites continue to run on
+all three platforms.
 
 ## Key reference
 

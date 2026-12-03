@@ -776,7 +776,8 @@ Extension-host and installed-editor gates:
 ```sh
 zig build host
 zig build test-e2e
-python3 host/test-copilot-inline.py
+scripts/install.sh --local --output-dir /tmp/minecode-e2e
+python3 host/test-copilot-inline.py --install-dir /tmp/minecode-e2e
 ```
 
 Manual verification matrix:

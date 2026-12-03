@@ -1,0 +1,323 @@
+"""Black-box POSIX PTY driver for the installed Minecode launcher."""
+import errno
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import termios
+import time
+
+import pyte
+
+ENTER = b"\r"
+ESC = b"\x1b"
+CTRL_P = b"\x10"
+CTRL_S = b"\x13"
+CTRL_Q = b"\x11"
+UP = b"\x1b[A"
+DOWN = b"\x1b[B"
+LEFT = b"\x1b[D"
+RIGHT = b"\x1b[C"
+HOME = b"\x1b[H"
+END = b"\x1b[F"
+
+
+class TerminalScreen:
+    """Track the live terminal buffer, including split synchronized frames."""
+    marker = re.compile(rb"\x1b\[\?2026([hl])")
+    underline = re.compile(rb"\x1b\[4:[2-5]m")
+    underline_prefixes = {sequence[:n] for sequence in
+                          (b"\x1b[4:2m", b"\x1b[4:3m", b"\x1b[4:4m", b"\x1b[4:5m")
+                          for n in range(1, len(sequence))}
+
+    def __init__(self, cols, rows):
+        self.screen = pyte.Screen(cols, rows)
+        self.stream = pyte.ByteStream(self.screen)
+        self.pending = False
+        self.frames = 0
+        self.tail = b""
+        self.ansi_tail = b""
+
+    def feed(self, data):
+        # A PTY read can end in the middle of the synchronized-output marker.
+        combined = self.tail + data
+        for match in self.marker.finditer(combined):
+            self.pending = match[1] == b"h"
+            if not self.pending:
+                self.frames += 1
+        self.tail = combined[-7:]
+        # Pyte supports plain underline but not the ECMA-48 4:x variants.
+        # Normalize their style only; otherwise the trailing "3m" becomes
+        # visible text and changes the screen coordinates of later cells.
+        data = self.ansi_tail + data
+        self.ansi_tail = b""
+        for length in range(min(len(data), 5), 0, -1):
+            if data[-length:] in self.underline_prefixes:
+                self.ansi_tail, data = data[-length:], data[:-length]
+                break
+        self.stream.feed(self.underline.sub(b"\x1b[4m", data))
+
+
+class Installation:
+    def __init__(self, prefix):
+        self.prefix = Path(prefix).resolve(strict=True)
+        self.launcher = self.prefix / "bin/minecode"
+        self.package = self.launcher.resolve(strict=True).parent.parent
+        if not self.package.is_relative_to(self.prefix / "opt/minecode"):
+            raise ValueError(f"Launcher is not inside the requested installation: {self.launcher}")
+        for asset in ("share/minecode/extensions", "lib/minecode/extensionHost.mjs",
+                      "lib/minecode/extensions/node_modules/typescript/lib/tsserver.js"):
+            if not (self.package / asset).exists():
+                raise ValueError(f"Required installed asset missing: {self.package / asset}")
+        if not os.access(self.launcher, os.X_OK):
+            raise ValueError(f"Launcher is not executable: {self.launcher}")
+
+
+class Fixture:
+    def __init__(self, root, installation, artifacts):
+        self.root = root
+        self.installation = installation
+        self.artifacts = artifacts
+        self.workspace = root / "workspace"
+        self.profile = root / "profile"
+        self.home = root / "home"
+        self.extensions = root / "extensions"
+        for directory in (self.workspace, self.profile / "User", self.home, self.extensions):
+            directory.mkdir(parents=True)
+        self.settings({
+            "workbench.iconMode": "plain",
+            "files.autoSave": "off",
+            "editor.quickSuggestions": False,
+            "editor.wordBasedSuggestions": "off",
+            "terminal.integrated.defaultProfile.linux": "bash",
+            "terminal.integrated.defaultProfile.osx": "bash",
+        })
+        # Do not inherit user profiles, extension paths, credentials or Git
+        # settings; only explicitly required process/locale settings.
+        self.env = {
+            "PATH": os.environ["PATH"], "HOME": str(self.home),
+            "XDG_CONFIG_HOME": str(self.home / "config"),
+            "XDG_DATA_HOME": str(self.home / "data"),
+            "XDG_CACHE_HOME": str(self.home / "cache"),
+            "TERM": "xterm-256color", "COLORTERM": "truecolor",
+            "LANG": "en_US.UTF-8", "SHELL": "/bin/bash",
+            "BASH_SILENCE_DEPRECATION_WARNING": "1",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+        }
+        if "TMPDIR" in os.environ:
+            self.env["TMPDIR"] = os.environ["TMPDIR"]
+        self.session_count = 0
+
+    def settings(self, values):
+        path = self.profile / "User/settings.json"
+        settings = json.loads(path.read_text()) if path.exists() else {}
+        settings.update(values)
+        path.write_text(json.dumps(settings))
+
+    def file(self, name, text):
+        path = self.workspace / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.workspace,
+                                       env=self.env, text=True, stderr=subprocess.STDOUT)
+
+    def launch(self, *files, cols=140, rows=40, session=False):
+        self.session_count += 1
+        args = ["--session", self.root / "session.json"] if session else []
+        return Session(self, [*args, self.workspace, *files], cols, rows,
+                       self.artifacts / f"session-{self.session_count}")
+
+
+class Session:
+    def __init__(self, fixture, files, cols, rows, artifacts):
+        self.fixture = fixture
+        self.artifacts = artifacts
+        self.terminal = TerminalScreen(cols, rows)
+        self.screen = self.terminal.screen
+        self.transcript = bytearray()
+        self.inputs = []
+        self.master, slave = pty.openpty()
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+            self.process = subprocess.Popen(
+                [fixture.installation.launcher, "--user-data-dir", fixture.profile,
+                 "--extensions-dir", fixture.extensions, *files],
+                cwd=fixture.workspace, env=fixture.env, stdin=slave,
+                stdout=slave, stderr=slave, start_new_session=True)
+        except BaseException:
+            os.close(self.master)
+            raise
+        finally:
+            os.close(slave)
+
+    @property
+    def text(self):
+        return "\n".join(self.screen.display)
+
+    def pump(self, timeout=0.05):
+        if not select.select([self.master], [], [], timeout)[0]:
+            return
+        # Drain everything already available before evaluating a predicate.
+        # Bound each batch so a noisy child cannot starve the timeout.
+        for _ in range(32):
+            try:
+                data = os.read(self.master, 65536)
+            except OSError as error:
+                if error.errno == errno.EIO:  # PTY slave closed
+                    return
+                raise
+            if not data:
+                return
+            self.transcript.extend(data)
+            self.terminal.feed(data)
+            if not select.select([self.master], [], [], 0)[0]:
+                return
+
+    def wait(self, predicate, description, timeout=20):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.pump()
+            if self.process.poll() is not None:
+                raise AssertionError(f"Minecode exited {self.process.returncode}: {description}")
+            if not self.terminal.pending and predicate():
+                return
+        raise AssertionError(f"Timed out: {description}\n{self.text}")
+
+    def expect(self, text, timeout=20):
+        self.wait(lambda: text in self.text, f"visible {text!r}", timeout)
+
+    def absent(self, text, timeout=20):
+        self.wait(lambda: text not in self.text, f"not visible {text!r}", timeout)
+
+    def wait_host(self):
+        log = self.fixture.profile / "logs/main.log"
+        self.wait(lambda: log.exists() and "startup: extension-host-ready=" in log.read_text(),
+                  "installed Node extension host ready", timeout=45)
+
+    def send(self, *keys):
+        data = b"".join(key.encode() if isinstance(key, str) else key for key in keys)
+        self.inputs.append(repr(data))
+        view = memoryview(data)
+        while view:
+            view = view[os.write(self.master, view):]
+
+    def click(self, row, col):
+        # SGR mouse coordinates are 1-based; screen coordinates are 0-based.
+        self.send(f"\x1b[<0;{col + 1};{row + 1}M", f"\x1b[<0;{col + 1};{row + 1}m")
+
+    def locate(self, text):
+        self.expect(text)
+        for row, line in enumerate(self.screen.display):
+            col = line.find(text)
+            if col != -1:
+                return row, col
+        raise AssertionError(f"Missing {text!r}")
+
+    def quick_open(self, query):
+        self.send(CTRL_P)
+        self.expect("Search files by name")
+        self.send(query)
+
+    def picker_rows(self):
+        # Quick input is centered over the workbench; only inspect its result
+        # rows, not the query text, underlying editor, or Explorer.
+        top = self.screen.display[0]
+        center = self.screen.columns // 2
+        left, right = top.rfind("╭", 0, center), top.find("╮", center)
+        if left < 0 or right < 0:
+            return []
+        rows = []
+        for row in self.screen.display[2:]:
+            if row[left:right + 1].startswith("╰"):
+                return rows
+            rows.append(row[left:right + 1])
+        return []
+
+    def pick_result(self, label, timeout=20):
+        self.wait(lambda: any(label in row for row in self.picker_rows()),
+                  f"picker result {label!r}", timeout)
+
+    def command(self, title):
+        self.quick_open(">" + title)
+        self.pick_result(title)
+        self.send(ENTER)
+
+    def resize(self, cols, rows):
+        frames = self.terminal.frames
+        self.screen.resize(lines=rows, columns=cols)
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        os.kill(self.process.pid, signal.SIGWINCH)
+        self.wait(lambda: self.terminal.frames > frames, "repaint after terminal resize")
+
+    def quit(self, timeout=15):
+        self.send(CTRL_Q)
+        deadline = time.monotonic() + timeout
+        while self.process.poll() is None and time.monotonic() < deadline:
+            self.pump()
+        if self.process.poll() != 0:
+            raise AssertionError(f"Minecode did not quit cleanly: {self.process.poll()}")
+
+    def dump(self):
+        self.artifacts.mkdir(parents=True, exist_ok=True)
+        (self.artifacts / "screen.txt").write_text(self.text)
+        (self.artifacts / "terminal.ansi").write_bytes(self.transcript)
+        (self.artifacts / "input.txt").write_text("\n".join(self.inputs))
+        logs = self.fixture.profile / "logs"
+        if logs.exists():
+            shutil.copytree(logs, self.artifacts / "logs", dirs_exist_ok=True)
+
+    def close(self):
+        # The app normally owns and cleans up its Node and terminal children.
+        # A bounded forced shutdown also cleans its process group on failures.
+        try:
+            if self.process.poll() is None:
+                try:
+                    self.quit(timeout=3)
+                except (AssertionError, OSError):
+                    self.terminate_group(signal.SIGTERM)
+                    try:
+                        self.process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        self.terminate_group(signal.SIGKILL)
+                        self.process.wait()
+        finally:
+            os.close(self.master)
+
+    def terminate_group(self, sig):
+        # Never signal a PGID after the leader has been reaped: the OS can
+        # reuse that identifier for an unrelated process group.
+        if self.process.poll() is not None:
+            return
+        try:
+            os.killpg(self.process.pid, sig)
+        except ProcessLookupError:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            if exc_type is not None:
+                self.dump()
+            elif self.process.poll() is None:
+                try:
+                    self.quit()
+                except BaseException:
+                    self.dump()
+                    raise
+            elif self.process.returncode != 0:
+                self.dump()
+                raise AssertionError(f"Minecode exited {self.process.returncode}")
+        finally:
+            self.close()

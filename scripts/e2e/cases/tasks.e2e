@@ -1,0 +1,18 @@
+settings {"npm.autoDetect": "on", "npm.packageManager": "npm", "npm.scriptRunner": "npm"}
+file task.txt "TaskFixtureText\n"
+file package.json <<JSON
+{"scripts": {"e2e-check": "node -e \"require('node:fs').writeFileSync('task-output','done')\""}}
+JSON
+launch task.txt
+expect "TaskFixtureText"
+expect-host
+command "Tasks: Run Task"
+expect "Select a task type"
+type "npm"
+expect-pick "npm"
+press Enter
+expect-pick "e2e-check" --timeout 40
+type "e2e-check"
+expect-pick "e2e-check"
+press Enter
+expect-file task-output "done" --timeout 40

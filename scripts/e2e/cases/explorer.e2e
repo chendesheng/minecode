@@ -1,0 +1,15 @@
+settings {"explorer.compactFolders": false}
+file nested/deeper/leaf.txt "ExplorerTargetText\n"
+file root.txt "RootText\n"
+launch root.txt
+expect "RootText"
+expect "nested"
+click "▸" --on-row "nested"
+expect "deeper"
+expect-indent "deeper" "nested"
+click "▸" --on-row "deeper"
+expect "leaf.txt"
+expect-indent "leaf.txt" "deeper"
+click "leaf.txt"
+press Enter
+expect "ExplorerTargetText"

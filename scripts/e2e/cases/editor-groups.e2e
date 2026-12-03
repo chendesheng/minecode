@@ -1,0 +1,31 @@
+file groups.txt "SplitUniqueContents\n"
+file other.txt "OtherGroupContents\n"
+launch groups.txt
+expect "SplitUniqueContents"
+expect-host
+command "Split Editor Right"
+expect "SplitUniqueContents" --row 4 --count 2
+
+quick-open other.txt
+expect-pick other.txt
+press Enter
+expect-all
+    expect "SplitUniqueContents" --row 4
+    expect "OtherGroupContents" --row 4
+end
+
+command "Focus Next Editor Group"
+press Home
+type "Focused"
+press Ctrl+S
+expect-all
+    expect-file groups.txt "FocusedSplitUniqueContents\n"
+    expect-file other.txt "OtherGroupContents\n"
+end
+
+command "Close Editor Group"
+expect-all
+    expect "groups.txt" --row 2 --count 1
+    expect "OtherGroupContents" --row 4
+    expect-not "FocusedSplitUniqueContents" --row 4
+end

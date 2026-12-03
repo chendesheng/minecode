@@ -10,8 +10,9 @@ import tempfile
 import termios
 import time
 
+from smoke_install import arguments, isolated_environment
+
 HOST = Path(__file__).resolve().parent
-EDITOR = HOST.parent / "zig-out/bin/minecode"
 
 
 def run(root):
@@ -26,12 +27,9 @@ def run(root):
     events.touch()
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
-    env = {
-        "HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"),
-        "PATH": os.environ["PATH"], "TERM": "xterm-256color",
-        "MINECODE_COPILOT_SERVER": str(HOST / "test-fixtures/copilot-server.cjs"),
-        "COPILOT_TEST_EVENTS": str(events),
-    }
+    env = isolated_environment(root,
+        MINECODE_COPILOT_SERVER=str(HOST / "test-fixtures/copilot-server.cjs"),
+        COPILOT_TEST_EVENTS=str(events))
     process = subprocess.Popen([EDITOR, "--user-data-dir", profile, source],
                                cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
@@ -113,6 +111,7 @@ def run(root):
 
 
 if __name__ == "__main__":
+    EDITOR = arguments().editor
     with tempfile.TemporaryDirectory() as temp:
         run(Path(temp))
     print("Copilot inline completion, acceptance notification and undo passed")

@@ -1,0 +1,19 @@
+file first.txt "FirstUniqueContents\n"
+file second.txt "SecondUniqueContents\n"
+launch first.txt
+expect "FirstUniqueContents"
+quick-open second.txt
+expect-pick second.txt
+press Enter
+expect "SecondUniqueContents"
+
+quick-open not-a-real-file
+expect "not-a-real-file"
+press Escape
+expect-not "not-a-real-file"
+press Home
+type "Focus"
+press Ctrl+S
+expect-file second.txt "FocusSecondUniqueContents\n"
+command "Toggle Primary Side Bar Visibility"
+expect-not "EXPLORER"

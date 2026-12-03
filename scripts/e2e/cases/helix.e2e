@@ -1,0 +1,12 @@
+settings {"helix.enabled": true}
+file modal.txt "ModalText\n"
+launch modal.txt
+expect "ModalText"
+expect "NORMAL"
+type "iModalEdit"
+expect "ModalEditModalText"
+press Escape
+expect "NORMAL"
+type ":w"
+press Enter
+expect-file modal.txt "ModalEditModalText\n"

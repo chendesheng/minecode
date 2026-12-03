@@ -1,0 +1,51 @@
+"""Tests for observing current frames, independent of the Minecode process."""
+import unittest
+from unittest.mock import Mock, patch
+
+from terminal import Session, TerminalScreen
+
+
+class TerminalScreenTests(unittest.TestCase):
+    def test_incremental_frames_replace_previous_content(self):
+        terminal = TerminalScreen(20, 3)
+        terminal.feed(b"\x1b[?2026h\x1b[1;1Hfirst\x1b[2;1Hpreserved\x1b[?2026l")
+        self.assertEqual(terminal.frames, 1)
+        self.assertIn("first", terminal.screen.display[0])
+        terminal.feed(b"\x1b[?2026h\x1b[1;1H\x1b[2Knew\x1b[?2026l")
+        self.assertNotIn("first", terminal.screen.display[0])
+        self.assertIn("new", terminal.screen.display[0])
+        self.assertIn("preserved", terminal.screen.display[1])
+        self.assertEqual(terminal.frames, 2)
+
+    def test_split_frame_markers_and_utf8(self):
+        terminal = TerminalScreen(20, 3)
+        terminal.feed(b"\x1b[?202")
+        terminal.feed(b"6h\x1b[1;1H" + "界".encode()[:1])
+        self.assertTrue(terminal.pending)
+        terminal.feed("界".encode()[1:] + b"\x1b[?2026")
+        self.assertTrue(terminal.pending)
+        terminal.feed(b"l")
+        self.assertFalse(terminal.pending)
+        self.assertEqual(terminal.frames, 1)
+        self.assertIn("界", terminal.screen.display[0])
+
+    def test_extended_underline_is_not_printed_as_text(self):
+        terminal = TerminalScreen(20, 2)
+        terminal.feed(b"before \x1b[4:")
+        terminal.feed(b"3mvalue\x1b[0m")
+        self.assertEqual(terminal.screen.display[0].strip(), "before value")
+        self.assertTrue(terminal.screen.buffer[0][7].underscore)
+
+    def test_close_does_not_signal_a_reaped_process_group(self):
+        session = Session.__new__(Session)
+        session.process = Mock()
+        session.process.poll.return_value = 0
+        session.master = 123
+        with patch("terminal.os.killpg") as kill_group, patch("terminal.os.close") as close:
+            session.close()
+            kill_group.assert_not_called()
+            close.assert_called_once_with(123)
+
+
+if __name__ == "__main__":
+    unittest.main()
