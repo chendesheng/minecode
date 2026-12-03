@@ -518,7 +518,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 if (managed.binding()) |binding| try self.saveTemplateData(binding);
                 const key = try allocator.dupe(u8, item.key);
                 errdefer allocator.free(key);
-                const selections = if (item.lastTemplateData.selections) |values| try allocator.dupe(Selection, values) else null;
+                const selections = if (item.lastTemplateData().selections) |values| try allocator.dupe(Selection, values) else null;
                 state.* = .{ .key = key, .collapsed = item.collapsed(), .selections = selections };
                 initialized += 1;
             }
@@ -543,7 +543,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             for (state.docStates) |saved| {
                 if (!std.mem.eql(u8, saved.key, item.key)) continue;
                 try item.setCollapsed(saved.collapsed);
-                try item.setLastTemplateData(item.lastTemplateData.expandedContentHeight, saved.selections);
+                try item.setLastTemplateData(item.lastTemplateData().expandedContentHeight, saved.selections);
                 if (self.bindingFor(item)) |binding| if (binding.editor) |editor| if (saved.selections) |selections| try editor.modified_editor.setSelections(selections);
                 break;
             }

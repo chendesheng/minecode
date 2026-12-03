@@ -60,7 +60,7 @@ pub const Configuration = struct {
     pub fn unboundSize(self: *const Configuration, item: *model.DocumentDiffItemViewModel) usize {
         if (item.collapsed()) return self.variant.headerHeight;
         if (item.isBinary()) return self.outerHeight() + binaryFilePlaceholderContentHeight;
-        return @max(self.outerHeight() + 1, item.lastTemplateData.expandedContentHeight);
+        return @max(self.outerHeight() + 1, item.lastTemplateData().expandedContentHeight);
     }
     pub fn editorOptions(self: *const Configuration, item: *model.DocumentDiffItemViewModel) DiffOptions {
         var options = item.options;
@@ -923,7 +923,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
             if (event.target) |node| node.removeClass(css.Class.header_focused);
         }
         pub fn createBinding(self: *Self, item: *model.DocumentDiffItemViewModel, context: vm.IVirtualizedItemBindingContext) !*Binding {
-            const height = if (item.isBinary()) binaryFilePlaceholderContentHeight else @max(1, @max(context.initialSize, item.lastTemplateData.expandedContentHeight) -| self.config.outerHeight());
+            const height = if (item.isBinary()) binaryFilePlaceholderContentHeight else @max(1, @max(context.initialSize, item.lastTemplateData().expandedContentHeight) -| self.config.outerHeight());
             const binding = try self.allocator.create(Binding);
             binding.* = .{
                 .item = item,
@@ -953,7 +953,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                 editor.setScrollAnchors(.{ .context = binding, .run = Binding.runWithOriginalEditorScrollAnchor }, .{ .context = binding, .run = Binding.runWithModifiedEditorScrollAnchor });
                 editor.setThemeColors(self.config.theme);
                 if (self.host.configure_diff) |configure| try configure(self.host.context, editor);
-                if (item.lastTemplateData.selections) |selections| try editor.modified_editor.setSelections(selections);
+                if (item.lastTemplateData().selections) |selections| try editor.modified_editor.setSelections(selections);
                 binding.original_size_listener = try editor.original_editor.viewLayout().onDidContentSizeChange().listen(binding, Binding.onContentSizeChanged);
                 binding.modified_size_listener = try editor.modified_editor.viewLayout().onDidContentSizeChange().listen(binding, Binding.onContentSizeChanged);
                 binding.editor_focus_listener = try editor.on_did_change_focused_side.listenDisposable(binding, Binding.onFocusedSideChanged);

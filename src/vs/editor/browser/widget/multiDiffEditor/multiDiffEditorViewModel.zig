@@ -34,7 +34,7 @@ pub const DocumentDiffItemViewModel = struct {
     key: []u8,
     identity: usize,
     collapsed_observable: *observableModule.ObservableValue(bool, void),
-    lastTemplateData: LastTemplateData,
+    last_template_data_observable: *observableModule.ObservableValue(LastTemplateData, void),
     is_focused_observable: *observableModule.ObservableValue(bool, void),
     isReady: bool = false,
     change: Emitter(void),
@@ -101,6 +101,8 @@ pub const DocumentDiffItemViewModel = struct {
         errdefer collapsed_value.destroy();
         const focused = try observableModule.observableValue(bool, void, allocator, "DocumentDiffItemViewModel.isFocused", false, null);
         errdefer focused.destroy();
+        const template_data = try observableModule.observableValue(LastTemplateData, void, allocator, "DocumentDiffItemViewModel.lastTemplateData", .{}, null);
+        errdefer template_data.destroy();
         self.* = .{
             .allocator = allocator,
             .owner = owner,
@@ -113,7 +115,7 @@ pub const DocumentDiffItemViewModel = struct {
             .is_focused_observable = focused,
             .key = key,
             .identity = @intFromPtr(self),
-            .lastTemplateData = .{},
+            .last_template_data_observable = template_data,
             .change = .init(allocator),
             .on_did_change_options = options_changed,
             .ready_task = .{ .context = self, .queue = owner.queue, .run = onReadyDeadline },
@@ -128,6 +130,7 @@ pub const DocumentDiffItemViewModel = struct {
             self.on_did_change_options.destroy();
             self.collapsed_observable.destroy();
             self.is_focused_observable.destroy();
+            self.last_template_data_observable.destroy();
         }
         try self.diffEditorViewModel.setPersistentUnchangedRegionOptions(regionOptions(options));
         try self.diffEditorViewModel.startListening();
@@ -159,12 +162,13 @@ pub const DocumentDiffItemViewModel = struct {
         self.diffEditorViewModel.deinit();
         self.change.deinit();
         self.on_did_change_options.destroy();
+        if (self.lastTemplateData().selections) |selections| self.allocator.free(selections);
         self.collapsed_observable.destroy();
         self.is_focused_observable.destroy();
+        self.last_template_data_observable.destroy();
         self.original.release();
         self.modified.release();
         self.documentDiffItem.release();
-        if (self.lastTemplateData.selections) |selections| self.allocator.free(selections);
         self.allocator.free(self.key);
         self.allocator.destroy(self);
     }
@@ -216,10 +220,18 @@ pub const DocumentDiffItemViewModel = struct {
         self.collapsed_observable.set(next_collapsed, null, null);
         try self.change.fire({});
     }
+    pub fn lastTemplateData(self: *const DocumentDiffItemViewModel) LastTemplateData {
+        return self.last_template_data_observable.get();
+    }
+
+    pub fn lastTemplateDataObservable(self: *DocumentDiffItemViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable(LastTemplateData) {
+        return self.last_template_data_observable.observable();
+    }
+
     pub fn setLastTemplateData(self: *DocumentDiffItemViewModel, expanded_height: usize, selections: ?[]const Selection) !void {
         const owned = if (selections) |values| try self.allocator.dupe(Selection, values) else null;
-        if (self.lastTemplateData.selections) |old| self.allocator.free(old);
-        self.lastTemplateData = .{ .expandedContentHeight = expanded_height, .selections = owned };
+        if (self.lastTemplateData().selections) |old| self.allocator.free(old);
+        self.last_template_data_observable.set(.{ .expandedContentHeight = expanded_height, .selections = owned }, null, null);
     }
     fn onDiffChangedSignal(self: *DocumentDiffItemViewModel, _: void, _: void, _: []const void) !void {
         try onDiffChanged({}, self);

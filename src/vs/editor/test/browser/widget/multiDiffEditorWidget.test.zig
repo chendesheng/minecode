@@ -275,7 +275,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(c.original.?.textModel.?.model, third.originalModel());
             try testing.expectEqual(c.modified.?.textModel.?.model, third.modifiedModel());
             try testing.expectEqual(&f.vm.items[2].diffEditorViewModel, third.getViewModel().?);
-            try testing.expectEqual(Selection.init(3, 1, 3, 1), f.vm.items[0].lastTemplateData.selections.?[0]);
+            try testing.expectEqual(Selection.init(3, 1, 3, 1), f.vm.items[0].lastTemplateData().selections.?[0]);
             try testing.expect(third.modified_editor.modelCursorPosition().lineNumber != 3);
             try testing.expectEqual(@as(usize, 0), f.vm.items[0].diffEditorViewModel.mounted_view_count);
             try testing.expect(f.vm.items[0].diffEditorViewModel.isDiffUpToDate());
@@ -552,7 +552,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 2), f.widget.impl.manager.items[0].size());
             try f.scroll(@intCast(f.widget.impl.scroll_view.layout.scrollHeight));
             try testing.expect(f.widget.impl.bindingFor(first) == null);
-            try testing.expectEqual(expanded, first.lastTemplateData.expandedContentHeight);
+            try testing.expectEqual(expanded, first.lastTemplateData().expandedContentHeight);
             try f.scroll(0);
             try first.setCollapsed(false);
             try testing.expectEqual(expanded, f.widget.impl.bindingFor(first).?.getExpandedContentHeight());
