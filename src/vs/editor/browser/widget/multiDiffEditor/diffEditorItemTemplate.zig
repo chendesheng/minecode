@@ -141,7 +141,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
             toolbar_listener: ?SignalSubscription = null,
             item_context_listener: ?SignalSubscription = null,
             source_context_listener: ?SignalSubscription = null,
-            region_context_listener: ?SignalSubscription = null,
+            region_context_listener: ?*@import("../../../../base/common/observableInternal/utils/runOnChange.zig").RunOnChange(void, diff_vm.UnchangedRegionsChange) = null,
             toolbar_buttons: []ToolbarButton = &.{},
             pending_toolbar_index: ?usize = null,
             overflow_open: bool = false,
@@ -291,10 +291,10 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                 self.toolbar_listener = try self.toolbar_menu.?.onDidChange.listenDisposable(self, onToolbarChanged);
                 self.item_context_listener = try self.item.documentDiffItem.onContextKeysDidChange.listenDisposable(self, onToolbarContextChanged);
                 if (self.item.owner.model.on_did_change_context_keys) |changed| self.source_context_listener = try changed.listenDisposable(self, onToolbarContextChanged);
-                self.region_context_listener = try self.item.diffEditorViewModel.on_did_change_unchanged_regions.listenDisposable(self, onRegionsChanged);
+                self.region_context_listener = try @import("../../../../base/common/observableInternal/utils/runOnChange.zig").runOnChange(void, diff_vm.UnchangedRegionsChange, self.template.allocator, self.item.diffEditorViewModel.unchangedRegionsChangedObservable(), self, onRegionsChanged);
                 try self.rebuildToolbar();
             }
-            fn onRegionsChanged(_: diff_vm.UnchangedRegionsChange, self: *Binding) !void {
+            fn onRegionsChanged(self: *Binding, _: void, _: void, _: []const diff_vm.UnchangedRegionsChange) !void {
                 try onToolbarContextChanged({}, self);
             }
             fn onToolbarContextChanged(_: void, self: *Binding) !void {
@@ -505,7 +505,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                 if (self.toolbar_listener) |listener| listener.dispose();
                 if (self.item_context_listener) |listener| listener.dispose();
                 if (self.source_context_listener) |listener| listener.dispose();
-                if (self.region_context_listener) |listener| listener.dispose();
+                if (self.region_context_listener) |listener| listener.destroy();
                 if (self.toolbar_menu) |menu| {
                     self.template.actions.clearChildren();
                     self.template.allocator.free(self.toolbar_buttons);

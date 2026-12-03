@@ -12,6 +12,7 @@ const EditorDocument = @import("../codeEditor/codeEditorWidgetTerminal.zig").Edi
 const Selection = @import("../../../common/core/selection.zig").Selection;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 const time = @import("../../../../base/common/timeCompat.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const Worker = @import("../../services/editorWorkerService.zig").EditorWorkerService;
@@ -36,7 +37,7 @@ pub const DocumentDiffItemViewModel = struct {
     isReady: bool = false,
     change: Emitter(void),
     on_did_change_options: Emitter(void),
-    diff_listener: ?usize = null,
+    diff_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
     options_listener: ?usize = null,
     ready_task: dispatch.Task = .{},
     notify_task: dispatch.Task = .{},
@@ -126,8 +127,8 @@ pub const DocumentDiffItemViewModel = struct {
             try self.diffEditorViewModel.compute();
             self.isReady = true;
         }
-        self.diff_listener = try self.diffEditorViewModel.on_did_change.listen(self, onDiffChanged);
-        errdefer self.diffEditorViewModel.on_did_change.unlisten(self.diff_listener.?);
+        self.diff_listener = try runOnChangeModule.runOnChange(void, void, allocator, self.diffEditorViewModel.diffChangedObservable(), self, onDiffChangedSignal);
+        errdefer self.diff_listener.?.destroy();
         self.options_listener = try document.onOptionsDidChange.listen(self, onOptionsChanged);
         return self;
     }
@@ -141,7 +142,7 @@ pub const DocumentDiffItemViewModel = struct {
         if (self.refs != 0) return;
         self.ready_task.schedule(null);
         self.notify_task.schedule(null);
-        if (self.diff_listener) |listener| self.diffEditorViewModel.on_did_change.unlisten(listener);
+        if (self.diff_listener) |listener| listener.destroy();
         if (self.options_listener) |listener| self.documentDiffItem.onOptionsDidChange.unlisten(listener);
         self.diffEditorViewModel.deinit();
         self.change.deinit();
@@ -190,6 +191,10 @@ pub const DocumentDiffItemViewModel = struct {
         if (self.lastTemplateData.selections) |old| self.allocator.free(old);
         self.lastTemplateData = .{ .expandedContentHeight = expanded_height, .selections = owned };
     }
+    fn onDiffChangedSignal(self: *DocumentDiffItemViewModel, _: void, _: void, _: []const void) !void {
+        try onDiffChanged({}, self);
+    }
+
     fn onDiffChanged(_: void, self: *DocumentDiffItemViewModel) !void {
         // Complete on the window dispatcher, after the model emitter returns.
         // Publishing now could mount a new view and subscribe to that emitter

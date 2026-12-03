@@ -27,6 +27,7 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 const transactionModule = @import("../../../../base/common/observableInternal/transaction.zig");
 const derivedModule = @import("../../../../base/common/observableInternal/observables/derived.zig");
+const observableSignalModule = @import("../../../../base/common/observableInternal/observables/observableSignal.zig");
 const ITransaction = @import("../../../../base/common/observableInternal/base.zig").ITransaction;
 
 pub const DetailedLineRangeMapping = range_mapping.DetailedLineRangeMapping;
@@ -293,12 +294,12 @@ pub const DiffEditorViewModel = struct {
     options_observable: *observableModule.ObservableValue(Options, void),
     state_observable: *observableModule.ObservableValue(?*DiffState, void),
     state_retirement: *StateRetirement,
-    on_did_change: Emitter(void),
+    diff_changed: *observableSignalModule.ObservableSignal(void),
     regions_observable: *observableModule.ObservableValue(?*UnchangedRegionsState, void),
     regions_retirement: *RegionsRetirement,
     hide_unchanged_regions: bool = false,
     region_track_options: model_mod.ModelDecorationOptions = model_mod.ModelDecorationOptions.init("unchanged", .AlwaysGrowsWhenTypingAtEdges),
-    on_did_change_unchanged_regions: Emitter(UnchangedRegionsChange),
+    unchanged_regions_changed: *observableSignalModule.ObservableSignal(UnchangedRegionsChange),
     moved_text_to_compare_observable: *observableModule.ObservableValue(?usize, void),
     active_moved_text_from_cursor_observable: *observableModule.ObservableValue(?usize, void),
     hovered_moved_text_observable: *observableModule.ObservableValue(?usize, void),
@@ -326,6 +327,10 @@ pub const DiffEditorViewModel = struct {
     ) !DiffEditorViewModel {
         const options_observable = try observableModule.observableValue(Options, void, allocator, "DiffEditorViewModel.options", initial_options, null);
         errdefer options_observable.destroy();
+        const diff_changed = try observableSignalModule.observableSignal(void, allocator, "DiffEditorViewModel.diffChanged", null);
+        errdefer diff_changed.destroy();
+        const unchanged_regions_changed = try observableSignalModule.observableSignal(UnchangedRegionsChange, allocator, "DiffEditorViewModel.unchangedRegionsChanged", null);
+        errdefer unchanged_regions_changed.destroy();
         const is_up_to_date = try observableModule.observableValue(bool, void, allocator, "DiffEditorViewModel.isDiffUpToDate", false, null);
         errdefer is_up_to_date.destroy();
         const state = try observableModule.observableValue(?*DiffState, void, allocator, "DiffEditorViewModel.diff", null, null);
@@ -357,8 +362,8 @@ pub const DiffEditorViewModel = struct {
             .allocator = allocator,
             .model = .{ .original = original, .modified = modified },
             .options_observable = options_observable,
-            .on_did_change = Emitter(void).init(allocator),
-            .on_did_change_unchanged_regions = Emitter(UnchangedRegionsChange).init(allocator),
+            .diff_changed = diff_changed,
+            .unchanged_regions_changed = unchanged_regions_changed,
             .is_diff_up_to_date_observable = is_up_to_date,
             .state_observable = state,
             .state_retirement = retirement,
@@ -378,6 +383,14 @@ pub const DiffEditorViewModel = struct {
 
     pub fn setOptions(self: *DiffEditorViewModel, next_options: Options) void {
         self.options_observable.set(next_options, null, null);
+    }
+
+    pub fn diffChangedObservable(self: *DiffEditorViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable(void) {
+        return self.diff_changed.observable();
+    }
+
+    pub fn unchangedRegionsChangedObservable(self: *DiffEditorViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable(void) {
+        return self.unchanged_regions_changed.observable();
     }
 
     pub fn isDiffUpToDate(self: *const DiffEditorViewModel) bool {
@@ -401,8 +414,8 @@ pub const DiffEditorViewModel = struct {
         self.allocator.destroy(self.regions_retirement);
         self.state_retirement.deinit();
         self.allocator.destroy(self.state_retirement);
-        self.on_did_change.deinit();
-        self.on_did_change_unchanged_regions.deinit();
+        self.diff_changed.destroy();
+        self.unchanged_regions_changed.destroy();
         self.is_diff_up_to_date_observable.destroy();
         self.* = undefined;
     }
@@ -571,7 +584,7 @@ pub const DiffEditorViewModel = struct {
         }
         // Keep the old mapping allocation alive until the synchronous
         // derived consumers have installed the new state.
-        try self.on_did_change.fire({});
+        self.diff_changed.trigger(null, null);
     }
 
     pub fn movedTextToCompare(self: *const DiffEditorViewModel) ?usize {
@@ -650,7 +663,7 @@ pub const DiffEditorViewModel = struct {
         try self.trackRegions(new_regions);
         self.allocator.free(new_regions);
         _ = try self.collapseTouchingUnchangedRanges();
-        if (enabled or was_enabled) try self.on_did_change_unchanged_regions.fire(.replaced);
+        if (enabled or was_enabled) self.unchanged_regions_changed.trigger(null, .replaced);
     }
 
     fn previousVisibleRegions(self: *DiffEditorViewModel) ![]range_mapping.LineRangeMapping {
@@ -761,7 +774,7 @@ pub const DiffEditorViewModel = struct {
 
     pub fn notifyUnchangedRegions(self: *DiffEditorViewModel) !void {
         const replaced = try self.collapseTouchingUnchangedRanges();
-        if (self.hide_unchanged_regions) try self.on_did_change_unchanged_regions.fire(if (replaced) .replaced else .visibility);
+        if (self.hide_unchanged_regions) self.unchanged_regions_changed.trigger(null, if (replaced) .replaced else .visibility);
     }
 
     pub const SerializedState = struct {

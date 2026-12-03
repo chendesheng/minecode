@@ -200,7 +200,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         screen_y: usize = 0,
         move_listener: ?*runOnChangeModule.RunOnChange(?usize, void) = null,
         compare_listener: ?*runOnChangeModule.RunOnChange(?usize, void) = null,
-        diff_listener: ?usize = null,
+        diff_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
         context_state: ContextState = .{},
         on_did_change_model: Emitter(void),
         on_did_change_context: Emitter(void),
@@ -742,8 +742,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
             errdefer self.move_listener.?.destroy();
             self.compare_listener = try runOnChangeModule.runOnChange(?usize, void, allocator, self.view_model.movedTextToCompareObservable(), self, onCompareChanged);
             errdefer self.compare_listener.?.destroy();
-            self.diff_listener = try self.view_model.on_did_change.listen(self, onDiffStateChanged);
-            errdefer self.view_model.on_did_change.unlisten(self.diff_listener.?);
+            self.diff_listener = try runOnChangeModule.runOnChange(void, void, allocator, self.view_model.diffChangedObservable(), self, onDiffChanged);
+            errdefer self.diff_listener.?.destroy();
             try self.view_model.startListening();
             // Keep the line views alive for layout changes and recomputation.
             self.layout(width, height);
@@ -807,7 +807,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.revert_buttons.deinit();
             self.accessible_viewer.close();
             self.inline_margin_menu.deinit();
-            if (self.diff_listener) |id| self.view_model.on_did_change.unlisten(id);
+            if (self.diff_listener) |listener| listener.destroy();
             if (self.move_listener) |listener| listener.destroy();
             if (self.compare_listener) |listener| listener.destroy();
             self.diff_listener = null;
@@ -943,6 +943,10 @@ pub fn DiffEditorWidget(comptime View: type) type {
             try self.decorations.setConfigWithMoveState(config, self.state().?, show_moves, self.view_model.activeMovedText(), compare);
             self.original_view.invalidate();
             self.modified_view.invalidate();
+        }
+
+        fn onDiffChanged(self: *Self, _: void, _: void, _: []const void) anyerror!void {
+            try onDiffStateChanged({}, self);
         }
 
         fn onDiffStateChanged(_: void, self: *Self) anyerror!void {

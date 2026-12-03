@@ -6,6 +6,7 @@ const window_dispatch = @import("../../../../../base/common/windowDispatch.zig")
 const ui = @import("ui");
 const css = @import("../style_css.zig");
 const vm = @import("../diffEditorViewModel.zig");
+const runOnChangeModule = @import("../../../../../base/common/observableInternal/utils/runOnChange.zig");
 const Options = @import("../diffEditorOptions.zig").Options;
 const Alignment = @import("../components/diffEditorViewZones/diffEditorViewZones.zig").DiffEditorViewZones;
 const Editor = @import("../../codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -70,7 +71,7 @@ pub const HideUnchangedRegionsFeature = struct {
     original: Pane,
     modified: Pane,
     options: Options,
-    subscription: ?usize = null,
+    subscription: ?*runOnChangeModule.RunOnChange(void, vm.UnchangedRegionsChange) = null,
     initialized: bool = true,
     updating: bool = false,
     drag: ?Drag = null,
@@ -483,7 +484,7 @@ pub const HideUnchangedRegionsFeature = struct {
             pane.editor.addViewEventHandler(&pane.handler);
         }
         errdefer self.deinit();
-        self.subscription = try model.on_did_change_unchanged_regions.listen(self, onModelChanged);
+        self.subscription = try runOnChangeModule.runOnChange(void, vm.UnchangedRegionsChange, allocator, model.unchangedRegionsChangedObservable(), self, onRegionsChanged);
         try self.apply();
     }
 
@@ -493,7 +494,7 @@ pub const HideUnchangedRegionsFeature = struct {
         self.cancelDrag(true);
         self.capture_window = null;
         self.detachBreadcrumbs();
-        if (self.subscription) |id| self.model.on_did_change_unchanged_regions.unlisten(id);
+        if (self.subscription) |listener| listener.destroy();
         self.alignment.beginBatch();
         defer self.alignment.endBatch();
         for ([_]*Pane{ &self.original, &self.modified }) |pane| {
@@ -549,6 +550,11 @@ pub const HideUnchangedRegionsFeature = struct {
             if (binding.id) |id| try accessor.removeZone(id);
             binding.id = null;
         }
+    }
+
+    fn onRegionsChanged(self: *HideUnchangedRegionsFeature, _: void, _: void, deltas: []const vm.UnchangedRegionsChange) anyerror!void {
+        const change = if (deltas.len > 0) deltas[deltas.len - 1] else .visibility;
+        try onModelChanged(change, self);
     }
 
     fn onModelChanged(change: vm.UnchangedRegionsChange, self: *HideUnchangedRegionsFeature) anyerror!void {
