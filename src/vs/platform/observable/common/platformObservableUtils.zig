@@ -15,6 +15,9 @@ const debugName = @import("../../../base/common/observableInternal/debugName.zig
 const base = @import("../../../base/common/observableInternal/base.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const autorunModule = @import("../../../base/common/observableInternal/reactions/autorun.zig");
+const runOnChangeModule = @import("../../../base/common/observableInternal/utils/runOnChange.zig");
+const observableSignalFromEventModule = @import("../../../base/common/observableInternal/observables/observableSignalFromEvent.zig");
+const observableValueModule = @import("../../../base/common/observableInternal/observables/observableValue.zig");
 
 const Change = configuration.Change;
 const Observable = base.Observable;
@@ -108,6 +111,89 @@ fn readConfigValue(comptime T: type, service: configuration.IConfigurationServic
     };
 }
 
+/// String variant of `observableConfigValue`. Configuration strings borrow the
+/// model, so this observable owns a copy of the current value and releases it
+/// when replaced or destroyed.
+pub const StringConfigurationObservable = struct {
+    const Self = @This();
+
+    const Context = struct {
+        allocator: Allocator,
+        service: configuration.IConfigurationService,
+        key: []const u8,
+        default_value: []const u8,
+    };
+
+    allocator: Allocator,
+    context: *Context,
+    value: *observableValueModule.ObservableValue([]const u8, void),
+    source: *observableSignalFromEventModule.ObservableSignalFromEvent(Change),
+    reaction: *runOnChangeModule.RunOnChange(void, Change),
+
+    pub fn observable(self: *Self) Observable([]const u8) {
+        return self.value.observable();
+    }
+
+    pub fn get(self: *const Self) []const u8 {
+        return self.value.get();
+    }
+
+    pub fn destroy(self: *Self) void {
+        self.reaction.destroy();
+        self.source.destroy();
+        self.value.destroy();
+        self.allocator.destroy(self.context);
+        self.allocator.destroy(self);
+    }
+
+    fn freeValue(_: ?*anyopaque, allocator: Allocator, value: []const u8) void {
+        if (value.len > 0) allocator.free(value);
+    }
+
+    fn onChange(self: *Self, _: void, _: void, _: []const Change) anyerror!void {
+        try self.refresh();
+    }
+
+    fn refresh(self: *Self) !void {
+        const raw = self.context.service.getString(self.context.key) orelse self.context.default_value;
+        const copy = try self.allocator.dupe(u8, raw);
+        self.value.set(copy, null, null);
+    }
+};
+
+pub fn observableConfigValueString(
+    allocator: Allocator,
+    service: configuration.IConfigurationService,
+    key: []const u8,
+    default_value: []const u8,
+    owner: ?*const DebugOwner,
+) !*StringConfigurationObservable {
+    _ = owner;
+    const emitter = service.on_did_change_configuration orelse return error.ConfigurationNotificationsUnavailable;
+    const self = try allocator.create(StringConfigurationObservable);
+    errdefer allocator.destroy(self);
+    const context = try allocator.create(StringConfigurationObservable.Context);
+    errdefer allocator.destroy(context);
+    context.* = .{ .allocator = allocator, .service = service, .key = key, .default_value = default_value };
+    const initial = try allocator.dupe(u8, service.getString(key) orelse default_value);
+    errdefer allocator.free(initial);
+    const value = try observableValueModule.observableValue([]const u8, void, allocator, "String Configuration Key", initial, null);
+    errdefer value.destroy();
+    value.dispose_value = StringConfigurationObservable.freeValue;
+    const source = try observableSignalFromEventModule.observableSignalFromEvent(
+        Change,
+        allocator,
+        "String Configuration Key Source",
+        emitter,
+        null,
+    );
+    errdefer source.destroy();
+    const reaction = try runOnChangeModule.runOnChange(void, Change, allocator, source.observable(), self, StringConfigurationObservable.onChange);
+    errdefer reaction.destroy();
+    self.* = .{ .allocator = allocator, .context = context, .value = value, .source = source, .reaction = reaction };
+    return self;
+}
+
 /// Binds an observable computation to a context key. The reaction runs
 /// immediately and whenever a dependency changes, matching upstream's
 /// `bindContextKey` (`derivedOpts(...).recomputeInitiallyAndOnChange`).
@@ -159,7 +245,6 @@ pub fn bindContextKey(
 
 test "bindContextKey updates when its observable changes" {
     const contextkey_test = @import("../../contextkey/common/contextkey.zig");
-    const observableValueModule = @import("../../../base/common/observableInternal/observables/observableValue.zig");
     var service = contextkey_test.ContextKeyService.init(std.testing.allocator);
     defer service.deinit();
     const value = try observableValueModule.observableValue(i64, void, std.testing.allocator, "test.value", 1, null);
@@ -177,4 +262,27 @@ test "bindContextKey updates when its observable changes" {
     try std.testing.expectEqual(@as(f64, 1), service.interface().getContextKeyValue("test.bindContextKey").number);
     value.set(2, null, null);
     try std.testing.expectEqual(@as(f64, 2), service.interface().getContextKeyValue("test.bindContextKey").number);
+}
+
+test "observableConfigValueString owns and replaces the configured string" {
+    const Emitter = @import("../../../base/common/event.zig").Emitter;
+    const FakeConfig = struct {
+        value: configuration.Value = .{ .string = "cards" },
+        changed: Emitter(configuration.Change),
+        fn get(context: *anyopaque, _: []const u8) ?*const configuration.Value {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return &self.value;
+        }
+        fn interface(self: *@This()) configuration.IConfigurationService {
+            return .{ .context = self, .get_value = get, .on_did_change_configuration = &self.changed };
+        }
+    };
+    var config = FakeConfig{ .changed = .init(std.testing.allocator) };
+    defer config.changed.deinit();
+    const observable = try observableConfigValueString(std.testing.allocator, config.interface(), "multiDiffEditor.variant", "cards", null);
+    defer observable.destroy();
+    try std.testing.expectEqualStrings("cards", observable.get());
+    config.value = .{ .string = "sideBySide" };
+    try config.changed.fire(.{ .source = .USER, .keys = &.{"multiDiffEditor.variant"} });
+    try std.testing.expectEqualStrings("sideBySide", observable.get());
 }
