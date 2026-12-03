@@ -234,8 +234,9 @@ comparison at the pinned upstream commit classifies the files as follows:
   3. `diffEditorOptions.ts` derived option graph.
   4. `diffEditorDecorations.ts`, then `diffEditorWidget.ts`, gutter, revert
      buttons, overview ruler and accessible viewer.
-  5. `multiDiffEditorViewModel.ts`, widget/impl, item template and
-     virtualized item manager.
+  5. `multiDiffEditorViewModel.ts` items/active state, widget/impl and
+     virtualized item manager; item collapsed/focus/template data now publish
+     observables (landed).
   6. Workbench `multiDiffEditor.ts`; preferences, input resolving state and
      file-list visibility now publish observables (landed).
   7. Testing `testServiceImpl.ts` / `mainThreadTesting.ts` (provider count
