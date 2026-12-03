@@ -101,6 +101,8 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
             template: ?*Template = null,
             pool: ?*TemplatePool = null,
             is_hidden_observable: *observableModule.ObservableValue(bool, void),
+            size_observable: *observableModule.ObservableValue(usize, void),
+            max_scroll_observable: *observableModule.ObservableValue(usize, void),
             did_render_fail: bool = false,
             last_render: ?Render = null,
             clearing: bool = false,
@@ -127,7 +129,11 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 errdefer hidden.destroy();
                 const change = try observableSignalModule.observableSignal(void, manager.allocator, "ManagedVirtualizedItem.changed", null);
                 errdefer change.destroy();
-                self.* = .{ .manager = manager, .item = item, .change = change, .is_hidden_observable = hidden };
+                const size_value = try observableModule.observableValue(usize, void, manager.allocator, "ManagedVirtualizedItem.size", manager.delegate.get_unbound_size(manager.delegate.context, item), null);
+                errdefer size_value.destroy();
+                const max_scroll_value = try observableModule.observableValue(usize, void, manager.allocator, "ManagedVirtualizedItem.maxScroll", 0, null);
+                errdefer max_scroll_value.destroy();
+                self.* = .{ .manager = manager, .item = item, .change = change, .is_hidden_observable = hidden, .size_observable = size_value, .max_scroll_observable = max_scroll_value };
                 errdefer self.change.destroy();
                 const unbound = try manager.delegate.on_unbound_change(manager.delegate.context, item);
                 self.unbound_listener = try @import("../../../../base/common/observableInternal/utils/runOnChange.zig").runOnChange(void, void, manager.allocator, unbound.observable(), self, onUnboundChangedSignal);
@@ -138,19 +144,36 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 self.clearBinding() catch |err| self.manager.reportError(err);
                 self.change.destroy();
                 self.is_hidden_observable.destroy();
+                self.size_observable.destroy();
+                self.max_scroll_observable.destroy();
                 self.manager.allocator.destroy(self);
             }
             pub fn binding(self: *const @This()) ?*Binding {
                 return if (self.template) |template| template.virtualized_template.currentBinding() else null;
             }
             pub fn size(self: *const @This()) usize {
-                return if (self.binding()) |bound| bound.size() else self.manager.delegate.get_unbound_size(self.manager.delegate.context, self.item);
+                return self.size_observable.get();
             }
             pub fn maxScroll(self: *const @This()) usize {
-                return if (self.binding()) |bound| bound.maxScroll() else 0;
+                return self.max_scroll_observable.get();
+            }
+            pub fn sizeObservable(self: *@This()) @import("../../../../base/common/observableInternal/base.zig").Observable(usize) {
+                return self.size_observable.observable();
+            }
+            pub fn maxScrollObservable(self: *@This()) @import("../../../../base/common/observableInternal/base.zig").Observable(usize) {
+                return self.max_scroll_observable.observable();
+            }
+            fn refreshSize(self: *@This()) void {
+                const next_size = if (self.binding()) |bound| bound.size() else self.manager.delegate.get_unbound_size(self.manager.delegate.context, self.item);
+                const next_scroll = if (self.binding()) |bound| bound.maxScroll() else 0;
+                self.size_observable.set(next_size, null, null);
+                self.max_scroll_observable.set(next_scroll, null, null);
             }
             fn onUnboundChangedSignal(self: *@This(), _: void, _: void, _: []const void) !void {
-                if (!self.clearing) self.change.trigger(null, null);
+                if (!self.clearing) {
+                    self.refreshSize();
+                    self.change.trigger(null, null);
+                }
             }
             fn notifyBindingChanged(context: *anyopaque) !void {
                 const self: *@This() = @ptrCast(@alignCast(context));
@@ -160,6 +183,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                         if (!bound.shouldKeepAlive()) try self.clearBinding();
                     }
                 }
+                self.refreshSize();
                 self.change.trigger(null, null);
             }
             fn notifyControlChanged(context: *anyopaque) !void {
@@ -195,6 +219,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 }
                 const bound = self.binding() orelse return error.MissingBinding;
                 try bound.render(args.range, args.offset, args.width, args.viewport);
+                self.refreshSize();
                 if (old_size != self.size() or old_max_scroll != self.maxScroll()) self.change.trigger(null, null);
             }
             pub fn hide(self: *@This()) void {
@@ -226,6 +251,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 const result = template.virtualized_template.unbind(bound);
                 self.manager.release(pool, template);
                 try result;
+                self.refreshSize();
                 if (self.size() != old_size or old_max_scroll != 0) self.change.trigger(null, null);
             }
             pub fn interface(self: *@This()) scroll.ICompressedVirtualizedScrollItem {

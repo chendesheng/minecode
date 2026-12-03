@@ -159,6 +159,8 @@ test "VirtualizedItemManager: strictly transfers a pooled template between typed
     try testing.expectEqual(&b, vb.binding().?.item);
     try testing.expectEqual(@as(usize, 100), va.size());
     try testing.expectEqual(@as(usize, 200), vb.size());
+    try testing.expectEqual(@as(usize, 100), va.sizeObservable().get());
+    try testing.expectEqual(@as(usize, 200), vb.sizeObservable().get());
 }
 
 test "VirtualizedItemManager: uses separate pools for different template IDs" {
