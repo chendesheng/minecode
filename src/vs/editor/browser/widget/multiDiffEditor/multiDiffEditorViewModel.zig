@@ -37,7 +37,7 @@ pub const DocumentDiffItemViewModel = struct {
     last_template_data_observable: *observableModule.ObservableValue(LastTemplateData, void),
     is_focused_observable: *observableModule.ObservableValue(bool, void),
     isReady: bool = false,
-    change: Emitter(void),
+    change: *observableSignalModule.ObservableSignal(void),
     on_did_change_options: *observableSignalModule.ObservableSignal(void),
     diff_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
     options_listener: ?usize = null,
@@ -97,6 +97,8 @@ pub const DocumentDiffItemViewModel = struct {
         const options = effectiveOptions(document.options);
         const options_changed = try observableSignalModule.observableSignal(void, allocator, "DocumentDiffItemViewModel.optionsChanged", null);
         errdefer options_changed.destroy();
+        const change = try observableSignalModule.observableSignal(void, allocator, "DocumentDiffItemViewModel.changed", null);
+        errdefer change.destroy();
         const collapsed_value = try observableModule.observableValue(bool, void, allocator, "DocumentDiffItemViewModel.collapsed", false, null);
         errdefer collapsed_value.destroy();
         const focused = try observableModule.observableValue(bool, void, allocator, "DocumentDiffItemViewModel.isFocused", false, null);
@@ -116,7 +118,7 @@ pub const DocumentDiffItemViewModel = struct {
             .key = key,
             .identity = @intFromPtr(self),
             .last_template_data_observable = template_data,
-            .change = .init(allocator),
+            .change = change,
             .on_did_change_options = options_changed,
             .ready_task = .{ .context = self, .queue = owner.queue, .run = onReadyDeadline },
             .notify_task = .{ .context = self, .queue = owner.queue, .run = onNotifyDeadline },
@@ -126,7 +128,7 @@ pub const DocumentDiffItemViewModel = struct {
             self.notify_task.schedule(null);
             self.diffEditorViewModel.deinit();
             self.documentDiffItem.release();
-            self.change.deinit();
+            self.change.destroy();
             self.on_did_change_options.destroy();
             self.collapsed_observable.destroy();
             self.is_focused_observable.destroy();
@@ -160,7 +162,7 @@ pub const DocumentDiffItemViewModel = struct {
         if (self.diff_listener) |listener| listener.destroy();
         if (self.options_listener) |listener| self.documentDiffItem.onOptionsDidChange.unlisten(listener);
         self.diffEditorViewModel.deinit();
-        self.change.deinit();
+        self.change.destroy();
         self.on_did_change_options.destroy();
         if (self.lastTemplateData().selections) |selections| self.allocator.free(selections);
         self.collapsed_observable.destroy();
@@ -218,7 +220,7 @@ pub const DocumentDiffItemViewModel = struct {
     pub fn setCollapsed(self: *DocumentDiffItemViewModel, next_collapsed: bool) !void {
         if (self.collapsed() == next_collapsed) return;
         self.collapsed_observable.set(next_collapsed, null, null);
-        try self.change.fire({});
+        self.change.trigger(null, null);
     }
     pub fn lastTemplateData(self: *const DocumentDiffItemViewModel) LastTemplateData {
         return self.last_template_data_observable.get();
@@ -254,9 +256,7 @@ pub const DocumentDiffItemViewModel = struct {
     }
     fn onNotifyDeadline(context: *anyopaque, _: i64, _: bool) bool {
         const self: *DocumentDiffItemViewModel = @ptrCast(@alignCast(context));
-        self.change.fire({}) catch |err| {
-            self.owner.last_error = err;
-        };
+        self.change.trigger(null, null);
         return true;
     }
     fn onOptionsChanged(_: void, self: *DocumentDiffItemViewModel) !void {

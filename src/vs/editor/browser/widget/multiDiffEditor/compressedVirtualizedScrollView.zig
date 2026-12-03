@@ -6,6 +6,8 @@ const std = @import("std");
 const layout_mod = @import("compressedVirtualizedScrollLayout.zig");
 const OffsetRange = @import("../../../common/core/ranges/offsetRange.zig").OffsetRange;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const observableSignalModule = @import("../../../../base/common/observableInternal/observables/observableSignal.zig");
+const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const time = @import("../../../../base/common/timeCompat.zig");
 const Allocator = std.mem.Allocator;
@@ -14,7 +16,7 @@ pub const ICompressedVirtualizedScrollItem = struct {
     context: *anyopaque,
     size: *const fn (*anyopaque) usize,
     max_scroll: *const fn (*anyopaque) usize,
-    on_did_change: *Emitter(void),
+    on_did_change: *observableSignalModule.ObservableSignal(void),
     render: *const fn (*anyopaque, OffsetRange, usize, usize, OffsetRange, ICompressedVirtualizedScrollItemContext) anyerror!void,
     hide: *const fn (*anyopaque) void,
 };
@@ -79,7 +81,7 @@ pub const CompressedVirtualizedScrollView = struct {
     pending_anchor: ?PendingAnchor = null,
     on_did_change_layout: Emitter(void),
 
-    const Entry = struct { item: ICompressedVirtualizedScrollItem, listener: usize };
+    const Entry = struct { item: ICompressedVirtualizedScrollItem, listener: *runOnChangeModule.RunOnChange(void, void) };
     const PendingAnchor = struct { position: layout_mod.ILogicalPosition, viewport_offset: isize, item: ?*anyopaque = null, offset: ?ItemOffset = null };
 
     pub fn create(allocator: Allocator, queue: *dispatch.Queue, clock: ?Clock) !*CompressedVirtualizedScrollView {
@@ -104,7 +106,7 @@ pub const CompressedVirtualizedScrollView = struct {
     pub fn detachItems(self: *CompressedVirtualizedScrollView) void {
         const items = self.items;
         self.items = &.{};
-        for (items) |entry| entry.item.on_did_change.unlisten(entry.listener);
+        for (items) |entry| entry.listener.destroy();
         for (items) |entry| entry.item.hide(entry.item.context);
         self.allocator.free(items);
     }
@@ -114,13 +116,13 @@ pub const CompressedVirtualizedScrollView = struct {
         var adopted = false;
         errdefer if (!adopted) self.allocator.free(replacement);
         var initialized: usize = 0;
-        errdefer if (!adopted) for (replacement[0..initialized]) |entry| entry.item.on_did_change.unlisten(entry.listener);
+        errdefer if (!adopted) for (replacement[0..initialized]) |entry| entry.listener.destroy();
         for (items, 0..) |item, i| {
-            replacement[i] = .{ .item = item, .listener = try item.on_did_change.listen(self, onItemChanged) };
+            replacement[i] = .{ .item = item, .listener = try runOnChangeModule.runOnChange(void, void, self.allocator, item.on_did_change.observable(), self, onItemChangedSignal) };
             initialized += 1;
         }
         for (self.items) |entry| {
-            entry.item.on_did_change.unlisten(entry.listener);
+            entry.listener.destroy();
             for (items) |item| {
                 if (item.context == entry.item.context) break;
             } else entry.item.hide(entry.item.context);
@@ -147,6 +149,10 @@ pub const CompressedVirtualizedScrollView = struct {
         self.transaction_depth -= 1;
         if (self.update_pending) try self.requestUpdate();
     }
+    fn onItemChangedSignal(self: *CompressedVirtualizedScrollView, _: void, _: void, _: []const void) !void {
+        try onItemChanged({}, self);
+    }
+
     fn onItemChanged(_: void, self: *CompressedVirtualizedScrollView) !void {
         try self.requestUpdate();
     }

@@ -7,6 +7,7 @@ const scroll = @import("compressedVirtualizedScrollView.zig");
 const OffsetRange = @import("../../../common/core/ranges/offsetRange.zig").OffsetRange;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
+const observableSignalModule = @import("../../../../base/common/observableInternal/observables/observableSignal.zig");
 
 pub const IVirtualizedItemBindingContext = struct {
     initialSize: usize,
@@ -73,7 +74,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
             get_id: *const fn (*anyopaque, *Item) []const u8,
             get_template_id: *const fn (*anyopaque, *Item) []const u8,
             get_unbound_size: *const fn (*anyopaque, *Item) usize,
-            on_unbound_change: *const fn (*anyopaque, *Item) *Emitter(void),
+            on_unbound_change: *const fn (*anyopaque, *Item) anyerror!*observableSignalModule.ObservableSignal(void),
             create_template: *const fn (*anyopaque, []const u8) anyerror!*Template,
             on_did_bind: ?*const fn (*anyopaque, *Binding) anyerror!void = null,
             on_did_change_control: ?*const fn (*anyopaque, *Item) anyerror!void = null,
@@ -95,8 +96,8 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
         pub const ManagedVirtualizedItem = struct {
             manager: *Self,
             item: *Item,
-            change: Emitter(void),
-            unbound_listener: ?usize = null,
+            change: *observableSignalModule.ObservableSignal(void),
+            unbound_listener: ?*@import("../../../../base/common/observableInternal/utils/runOnChange.zig").RunOnChange(void, void) = null,
             template: ?*Template = null,
             pool: ?*TemplatePool = null,
             is_hidden_observable: *observableModule.ObservableValue(bool, void),
@@ -124,15 +125,18 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 errdefer manager.allocator.destroy(self);
                 const hidden = try observableModule.observableValue(bool, void, manager.allocator, "ManagedVirtualizedItem.isHidden", false, null);
                 errdefer hidden.destroy();
-                self.* = .{ .manager = manager, .item = item, .change = .init(manager.allocator), .is_hidden_observable = hidden };
-                errdefer self.change.deinit();
-                self.unbound_listener = try manager.delegate.on_unbound_change(manager.delegate.context, item).listen(self, onUnboundChanged);
+                const change = try observableSignalModule.observableSignal(void, manager.allocator, "ManagedVirtualizedItem.changed", null);
+                errdefer change.destroy();
+                self.* = .{ .manager = manager, .item = item, .change = change, .is_hidden_observable = hidden };
+                errdefer self.change.destroy();
+                const unbound = try manager.delegate.on_unbound_change(manager.delegate.context, item);
+                self.unbound_listener = try @import("../../../../base/common/observableInternal/utils/runOnChange.zig").runOnChange(void, void, manager.allocator, unbound.observable(), self, onUnboundChangedSignal);
                 return self;
             }
             fn destroy(self: *@This()) void {
-                if (self.unbound_listener) |listener| self.manager.delegate.on_unbound_change(self.manager.delegate.context, self.item).unlisten(listener);
+                if (self.unbound_listener) |listener| listener.destroy();
                 self.clearBinding() catch |err| self.manager.reportError(err);
-                self.change.deinit();
+                self.change.destroy();
                 self.is_hidden_observable.destroy();
                 self.manager.allocator.destroy(self);
             }
@@ -145,8 +149,8 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
             pub fn maxScroll(self: *const @This()) usize {
                 return if (self.binding()) |bound| bound.maxScroll() else 0;
             }
-            fn onUnboundChanged(_: void, self: *@This()) !void {
-                if (!self.clearing) try self.change.fire({});
+            fn onUnboundChangedSignal(self: *@This(), _: void, _: void, _: []const void) !void {
+                if (!self.clearing) self.change.trigger(null, null);
             }
             fn notifyBindingChanged(context: *anyopaque) !void {
                 const self: *@This() = @ptrCast(@alignCast(context));
@@ -156,7 +160,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                         if (!bound.shouldKeepAlive()) try self.clearBinding();
                     }
                 }
-                try self.change.fire({});
+                self.change.trigger(null, null);
             }
             fn notifyControlChanged(context: *anyopaque) !void {
                 const self: *@This() = @ptrCast(@alignCast(context));
@@ -191,7 +195,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 }
                 const bound = self.binding() orelse return error.MissingBinding;
                 try bound.render(args.range, args.offset, args.width, args.viewport);
-                if (old_size != self.size() or old_max_scroll != self.maxScroll()) try self.change.fire({});
+                if (old_size != self.size() or old_max_scroll != self.maxScroll()) self.change.trigger(null, null);
             }
             pub fn hide(self: *@This()) void {
                 self.is_hidden_observable.set(true, null, null);
@@ -222,7 +226,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 const result = template.virtualized_template.unbind(bound);
                 self.manager.release(pool, template);
                 try result;
-                if (self.size() != old_size or old_max_scroll != 0) try self.change.fire({});
+                if (self.size() != old_size or old_max_scroll != 0) self.change.trigger(null, null);
             }
             pub fn interface(self: *@This()) scroll.ICompressedVirtualizedScrollItem {
                 const Adapter = struct {
@@ -243,7 +247,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                         actual.hide();
                     }
                 };
-                return .{ .context = self, .size = Adapter.size, .max_scroll = Adapter.maxScroll, .on_did_change = &self.change, .render = Adapter.render, .hide = Adapter.hide };
+                return .{ .context = self, .size = Adapter.size, .max_scroll = Adapter.maxScroll, .on_did_change = self.change, .render = Adapter.render, .hide = Adapter.hide };
             }
         };
 

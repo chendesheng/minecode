@@ -22,6 +22,7 @@ const editor_theme = @import("../../../common/editorTheme.zig");
 const DiffWordWrap = @import("../diffEditor/diffEditorOptions.zig").DiffWordWrap;
 const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
+const observableSignalModule = @import("../../../../base/common/observableInternal/observables/observableSignal.zig");
 
 /// Upstream layout debug DTO. Allocated URI labels and item arrays belong
 /// to the caller's arena; the live scroll layout is never retained by a log.
@@ -105,9 +106,9 @@ pub const IMultiDiffEditorViewState = struct {
 
 const PaddingItem = struct {
     height: usize = 0,
-    change: Emitter(void),
+    change: *observableSignalModule.ObservableSignal(void),
     fn interface(self: *PaddingItem) scroll_mod.ICompressedVirtualizedScrollItem {
-        return .{ .context = self, .size = size, .max_scroll = maxScroll, .on_did_change = &self.change, .render = render, .hide = hide };
+        return .{ .context = self, .size = size, .max_scroll = maxScroll, .on_did_change = self.change, .render = render, .hide = hide };
     }
     fn size(context: *anyopaque) usize {
         const self: *PaddingItem = @ptrCast(@alignCast(context));
@@ -174,12 +175,12 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 .config = .{ .variant = variants.getMultiDiffEditorVariantConfiguration(variant) },
                 .scroll_view = scroll_view,
                 .manager = undefined,
-                .padding = .{ .change = .init(allocator) },
+                .padding = .{ .change = try observableSignalModule.observableSignal(void, allocator, "MultiDiffEditor.paddingChanged", null) },
                 .body_surface = dom_view_surface.BodySurface.init(allocator),
                 .on_did_change_layout = .init(allocator),
                 .on_did_change_active_control = .init(allocator),
             };
-            errdefer self.padding.change.deinit();
+            errdefer self.padding.change.destroy();
             errdefer self.on_did_change_layout.deinit();
             errdefer self.on_did_change_active_control.deinit();
             self.manager = try Manager.create(allocator, .{
@@ -208,7 +209,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             if (self.layout_listener) |id| self.scroll_view.on_did_change_layout.unlisten(id);
             self.manager.destroy();
             self.scroll_view.destroy();
-            self.padding.change.deinit();
+            self.padding.change.destroy();
             self.on_did_change_layout.deinit();
             self.on_did_change_active_control.deinit();
             self.clearPendingRestorationState();
@@ -332,8 +333,8 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             const self: *Self = @ptrCast(@alignCast(context));
             return self.config.unboundSize(item);
         }
-        fn getUnboundChange(_: *anyopaque, item: *model.DocumentDiffItemViewModel) *Emitter(void) {
-            return &item.change;
+        fn getUnboundChange(_: *anyopaque, item: *model.DocumentDiffItemViewModel) anyerror!*observableSignalModule.ObservableSignal(void) {
+            return item.change;
         }
         fn createTemplate(context: *anyopaque, _: []const u8) !*Template {
             const self: *Self = @ptrCast(@alignCast(context));
@@ -429,7 +430,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         pub fn setPaddingBottom(self: *Self, height: usize) !void {
             if (self.padding.height == height) return;
             self.padding.height = height;
-            try self.padding.change.fire({});
+            self.padding.change.trigger(null, null);
         }
         pub fn setThemeColors(self: *Self, theme: ?theme_service.IColorTheme) !void {
             self.config.theme = theme;

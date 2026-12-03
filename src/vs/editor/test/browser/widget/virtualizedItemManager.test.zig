@@ -13,13 +13,13 @@ const Item = struct {
     id: []const u8,
     height: usize,
     template_id: []const u8 = "test",
-    change: Emitter(void) = .init(testing.allocator),
+    change: ?*@import("../../../../base/common/observableInternal/observables/observableSignal.zig").ObservableSignal(void) = null,
     bindings: usize = 0,
     keep_alive: bool = false,
 
     fn deinit(self: *Item) void {
         std.debug.assert(self.bindings == 0);
-        self.change.deinit();
+        if (self.change) |change| change.destroy();
     }
 };
 
@@ -91,8 +91,9 @@ const Fixture = struct {
     fn unboundSize(_: *anyopaque, item: *Item) usize {
         return item.height;
     }
-    fn unboundChange(_: *anyopaque, item: *Item) *Emitter(void) {
-        return &item.change;
+    fn unboundChange(_: *anyopaque, item: *Item) !*@import("../../../../base/common/observableInternal/observables/observableSignal.zig").ObservableSignal(void) {
+        if (item.change == null) item.change = try @import("../../../../base/common/observableInternal/observables/observableSignal.zig").observableSignal(void, testing.allocator, "test.item.changed", null);
+        return item.change.?;
     }
     fn createTemplate(context: *anyopaque, template_id: []const u8) !*Template {
         const fixture = self(context);

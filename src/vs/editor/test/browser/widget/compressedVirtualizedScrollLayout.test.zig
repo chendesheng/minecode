@@ -78,16 +78,20 @@ test "CompressedVirtualizedScrollLayout: maps a revisioned viewport anchor throu
 
 const view_mod = @import("../../../browser/widget/multiDiffEditor/compressedVirtualizedScrollView.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const observableSignalModule = @import("../../../../base/common/observableInternal/observables/observableSignal.zig");
 
 const TestItem = struct {
     height: usize,
-    change: Emitter(void) = .init(testing.allocator),
+    change: *observableSignalModule.ObservableSignal(void),
     render_context: ?view_mod.ICompressedVirtualizedScrollItemContext = null,
     next_render_height: ?usize = null,
 
+    fn init(height: usize) !TestItem {
+        return .{ .height = height, .change = try observableSignalModule.observableSignal(void, testing.allocator, "test.compressedItem.changed", null) };
+    }
+
     fn interface(self: *TestItem) view_mod.ICompressedVirtualizedScrollItem {
-        return .{ .context = self, .size = size, .max_scroll = maxScroll, .on_did_change = &self.change, .render = render, .hide = hide };
+        return .{ .context = self, .size = size, .max_scroll = maxScroll, .on_did_change = self.change, .render = render, .hide = hide };
     }
     fn size(ctx: *anyopaque) usize {
         const self: *TestItem = @ptrCast(@alignCast(ctx));
@@ -108,10 +112,10 @@ const TestItem = struct {
     fn setSize(self: *TestItem, height: usize) !void {
         if (self.height == height) return;
         self.height = height;
-        try self.change.fire({});
+        self.change.trigger(null, null);
     }
     fn deinit(self: *TestItem) void {
-        self.change.deinit();
+        self.change.destroy();
     }
 };
 const Fixture = struct {
@@ -127,7 +131,7 @@ const Fixture = struct {
     fn init(self: *Fixture, heights: []const usize, viewport: usize, gap: usize) !void {
         self.items = try testing.allocator.alloc(TestItem, heights.len);
         errdefer testing.allocator.free(self.items);
-        for (self.items, heights) |*item, height| item.* = .{ .height = height };
+        for (self.items, heights) |*item, height| item.* = try TestItem.init(height);
         errdefer for (self.items) |*item| item.deinit();
         self.view = try .create(testing.allocator, &self.queue, .{ .context = self, .now = clock });
         errdefer self.view.destroy();
@@ -249,7 +253,7 @@ test "CompressedVirtualizedScrollView: uses leading slack for an operation ancho
 }
 
 test "CompressedVirtualizedScrollView: resets transient scroll state when equal-height items are replaced" {
-    var replacement = [_]TestItem{ .{ .height = 50 }, .{ .height = 500 } };
+    var replacement = [_]TestItem{ try TestItem.init(50), try TestItem.init(500) };
     defer for (&replacement) |*item| item.deinit();
     var fixture: Fixture = .{};
     try fixture.init(&.{ 100, 500 }, 400, 12);
