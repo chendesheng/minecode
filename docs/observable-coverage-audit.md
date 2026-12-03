@@ -73,10 +73,11 @@ moved-text and provider observables), then the widget and feature parts
 through `derivedDisposable`. `docs/diff-view-audit.md` already tracks the
 view-layer gaps; this migration should not change the cell rendering.
 
-Progress: `isDiffUpToDate` is now an `ObservableValue` with an
-`isDiffUpToDate()` accessor; the widget, multi-diff item template, workbench
-editor service and tests read it through the accessor. The diff state,
-options, unchanged-region and moved-text observables remain.
+Progress: `isDiffUpToDate`, the diff `DiffState` and the moved-text
+compare/cursor/hover state are now `ObservableValue`s. `DiffState` publishes
+through a retired-generation disposer and shares one transaction with
+`isDiffUpToDate`; moved-text consumers read `movedTextToCompare()`. The
+options, unchanged-region, view-part and widget observables remain.
 
 ## 2. Multi-diff editor (17 files)
 
