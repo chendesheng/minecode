@@ -78,8 +78,11 @@ options, unchanged-region state and moved-text compare/cursor/hover through
 `ObservableValue`s. `DiffState` and the unchanged-region arrays use
 retired-generation disposers; options derive the line-diff provider; the
 active moved text is a derived observable consumed by `runOnChange`
-reactions in the widget and moved-block feature. The widget/view-part
-option plumbing and remaining feature listeners are the next step.
+reactions in the widget and moved-block feature. `DiffEditorWidget` also
+publishes its normalized options through an observable with
+`currentOptions()`, and the diff/multi-diff change notifications are
+observable signals. The derived option graph and decoration/view-part
+pipelines are the next step.
 
 ## 2. Multi-diff editor (17 files)
 
@@ -225,6 +228,8 @@ comparison at the pinned upstream commit classifies the files as follows:
 - **Real architecture gaps (22)**: the upstream observable drives ported
   behavior and should be migrated. Infrastructure order:
   1. `platformObservableUtils.bindContextKey` (landed) — shared prerequisite.
+     `DiffEditorWidget` options are observable (landed); the derived option
+     graph remains.
   2. `diffEditor/utils.ts` decoration/style helpers.
   3. `diffEditorOptions.ts` derived option graph.
   4. `diffEditorDecorations.ts`, then `diffEditorWidget.ts`, gutter, revert
