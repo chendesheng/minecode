@@ -34,24 +34,28 @@ jobs:
             name: linux-x86_64
             package_target: linux-x86_64
             target_arg: '-Dcpu=baseline'
+            optimize: ReleaseFast
             target_platform: linux
             target_arch: x64
           - os: ubuntu-latest
             name: linux-aarch64-musl
             package_target: linux-aarch64-musl
             target_arg: '-Dtarget=aarch64-linux-musl'
+            optimize: ReleaseSmall
             target_platform: linux
             target_arch: arm64
           - os: macos-latest
             name: macos-arm64
             package_target: macos-arm64
             target_arg: '-Dcpu=baseline'
+            optimize: ReleaseFast
             target_platform: darwin
             target_arch: arm64
           - os: windows-latest
             name: windows-x86_64
             package_target: windows-x86_64
             target_arg: '-Dcpu=baseline'
+            optimize: ReleaseFast
             target_platform: win32
             target_arch: x64
     steps:
@@ -100,11 +104,11 @@ jobs:
       - name: Build minecode
         shell: bash
         run: |
-          zig build -Dgallery-extensions=true -Doptimize=ReleaseFast -Donig-static=true ${{ matrix.target_arg }}
+          zig build -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Donig-static=true ${{ matrix.target_arg }}
       - name: Install the Node host runtime
         shell: bash
         run: |
-          zig build host -Dgallery-extensions=true -Doptimize=ReleaseFast -Donig-static=true ${{ matrix.target_arg }}
+          zig build host -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Donig-static=true ${{ matrix.target_arg }}
       - name: Verify the binary and runtime assets
         shell: bash
         run: |

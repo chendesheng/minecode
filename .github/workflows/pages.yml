@@ -49,7 +49,7 @@ jobs:
         run: scripts/fetch-iosevka-nerd-font.sh "$PWD/.cache-nerd-font"
       - name: Build aarch64 binary
         run: |
-          zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseFast -Donig-static=true
+          zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
       - name: Prepare unkernel demo
         run: |
           set -euo pipefail
