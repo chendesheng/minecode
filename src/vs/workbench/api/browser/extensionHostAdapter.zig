@@ -3939,11 +3939,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 const available = for (picker.items.items) |item| {
                     if (item == .item and (std.ascii.findIgnoreCase(item.item.label, ".venv") != null or std.ascii.findIgnoreCase(item.item.description, ".venv") != null or std.ascii.findIgnoreCase(item.item.detail, ".venv") != null)) break true;
                 } else false;
-                if (picker.visible and available and !picker.busy) break;
-                if (selection.done and !picker.visible) break;
+                if (picker.isVisible() and available and !picker.busy) break;
+                if (selection.done and !picker.isVisible()) break;
                 time_compat.sleepMillis(io, 10);
             }
-            if (!picker.visible) {
+            if (!picker.isVisible()) {
                 for (host.services.output_service.channels.items) |channel| {
                     if (std.ascii.findIgnoreCase(channel.descriptor.id, "python") == null) continue;
                     channel.model.update(.Append, null) catch continue;
@@ -4414,8 +4414,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var lens_selected = false;
             while (time_compat.milliTimestamp(io) < lens_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (!picker.visible and lens.enabled and lens.model != null) try wb.commands.execute("codelens.showLensesInCurrentLine");
-                if (picker.visible) for (picker.items.items, 0..) |item, index| {
+                if (!picker.isVisible() and lens.enabled and lens.model != null) try wb.commands.execute("codelens.showLensesInCurrentLine");
+                if (picker.isVisible()) for (picker.items.items, 0..) |item, index| {
                     if (item == .item and std.ascii.findIgnoreCase(item.item.label, "run test") != null) {
                         picker.setActiveIndex(index);
                         picker.accept();
@@ -4427,7 +4427,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(io, 10);
             }
             if (!lens_selected) {
-                std.log.warn("Go CodeLens: enabled={}, registry={}, picker={}", .{ lens.enabled, wb.language_features.?.code_lens_provider.has(editor.model), picker.visible });
+                std.log.warn("Go CodeLens: enabled={}, registry={}, picker={}", .{ lens.enabled, wb.language_features.?.code_lens_provider.has(editor.model), picker.isVisible() });
                 if (lens.model) |loaded| for (loaded.lenses.items) |entry| {
                     std.log.warn("Go lens at line {d}: {s}", .{ entry.symbol.range.startLineNumber, if (entry.symbol.command) |command| command.title else "unresolved" });
                 };
@@ -4749,10 +4749,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const pick_deadline = time_compat.milliTimestamp(io) + 10_000;
             while (time_compat.milliTimestamp(io) < pick_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (picker.visible and picker.activeItem() != null) break;
+                if (picker.isVisible() and picker.activeItem() != null) break;
                 time_compat.sleepMillis(io, 5);
             }
-            try std.testing.expect(picker.visible);
+            try std.testing.expect(picker.isVisible());
             try std.testing.expectEqualStrings("gallery-probe", picker.activeItem().?.label);
             picker.accept();
             try waitForGalleryFile(host, wb, script_output);
@@ -4795,13 +4795,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const pick_deadline = time_compat.milliTimestamp(io) + 20_000;
             while (time_compat.milliTimestamp(io) < pick_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (picker.visible and picker.rows.items.len > 0) {
+                if (picker.isVisible() and picker.rows.items.len > 0) {
                     if (std.ascii.findIgnoreCase(picker.placeholder, "goal") != null) break;
                     if (picker.activeItem()) |_| picker.accept();
                 }
                 time_compat.sleepMillis(io, 10);
             }
-            try std.testing.expect(picker.visible);
+            try std.testing.expect(picker.isVisible());
             try picker.setValue("compile");
             try std.testing.expectEqualStrings("compile", picker.activeItem().?.label);
             picker.accept();
@@ -4898,11 +4898,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const task_deadline = time_compat.milliTimestamp(io) + 90_000;
             while (time_compat.milliTimestamp(io) < task_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (host.task_service.pending == null and picker.visible and picker.rows.items.len > 0) break;
+                if (host.task_service.pending == null and picker.isVisible() and picker.rows.items.len > 0) break;
                 time_compat.sleepMillis(io, 10);
             }
-            if (!picker.visible or picker.rows.items.len == 0) {
-                std.log.warn("Gradle task picker: visible {}, {d} providers, {d} tasks", .{ picker.visible, host.task_service.providers.count(), host.task_service.tasks.len });
+            if (!picker.isVisible() or picker.rows.items.len == 0) {
+                std.log.warn("Gradle task picker: visible {}, {d} providers, {d} tasks", .{ picker.isVisible(), host.task_service.providers.count(), host.task_service.tasks.len });
                 for (host.services.output_service.channels.items) |channel| {
                     if (std.ascii.findIgnoreCase(channel.descriptor.id, "gradle") == null) continue;
                     channel.model.update(.Append, null) catch continue;
@@ -4910,7 +4910,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     if (content.len > 0) std.log.warn("Gradle output ({s}): {s}", .{ channel.descriptor.id, content[content.len -| 16000..] });
                 }
             }
-            try std.testing.expect(picker.visible);
+            try std.testing.expect(picker.isVisible());
             try picker.setValue("galleryProbe");
             try std.testing.expect(picker.activeItem() != null);
             try std.testing.expect(std.ascii.findIgnoreCase(picker.activeItem().?.label, "galleryProbe") != null);
@@ -5231,8 +5231,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var lens_command: ?@import("../../../editor/common/languages.zig").Command = null;
             while (!selected_lens and time_compat.milliTimestamp(io) < lens_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (!lens_picker.visible and lens.enabled and lens.model != null) try wb.commands.execute("codelens.showLensesInCurrentLine");
-                if (lens_picker.visible) for (lens_picker.items.items, 0..) |item, index| {
+                if (!lens_picker.isVisible() and lens.enabled and lens.model != null) try wb.commands.execute("codelens.showLensesInCurrentLine");
+                if (lens_picker.isVisible()) for (lens_picker.items.items, 0..) |item, index| {
                     if (item == .item and std.mem.indexOf(u8, item.item.label, "reference") != null) {
                         const model_index = try std.fmt.parseInt(usize, item.item.id, 10);
                         if (lens.active_picker) |session| if (session.model) |original| {
@@ -5339,7 +5339,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var selected_solution = false;
             while (!selected_solution and time_compat.milliTimestamp(io) < picker_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (picker.visible and !picker.busy) for (picker.items.items, 0..) |item, index| {
+                if (picker.isVisible() and !picker.busy) for (picker.items.items, 0..) |item, index| {
                     if (item == .item and (std.mem.indexOf(u8, item.item.label, "Probe.sln") != null or std.mem.indexOf(u8, item.item.description, "Probe.sln") != null)) {
                         picker.setActiveIndex(index);
                         picker.accept();
@@ -5458,7 +5458,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var selected = false;
             while (!selected and time_compat.milliTimestamp(io) < context_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (picker.visible and !picker.busy) {
+                if (picker.isVisible() and !picker.busy) {
                     var have_app = false;
                     var library_index: ?usize = null;
                     for (picker.items.items, 0..) |item, index| {
@@ -5562,7 +5562,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var build_selected = false;
             while (!build_selected and time_compat.milliTimestamp(io) < task_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (picker.visible) for (picker.items.items, 0..) |item, index| {
+                if (picker.isVisible()) for (picker.items.items, 0..) |item, index| {
                     if (item == .item and std.mem.eql(u8, item.item.label, "build")) {
                         picker.setActiveIndex(index);
                         picker.accept();
@@ -10278,8 +10278,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     while (time_compat.milliTimestamp(std.testing.io) < deadline) {
                         _ = host.services.window.dispatch(time_compat.milliTimestamp(std.testing.io));
                         if (switch (condition) {
-                            .items => picker.visible and picker.rows.items.len > 0,
-                            .validation => picker.visible and picker.validation_message.len > 0,
+                            .items => picker.isVisible() and picker.rows.items.len > 0,
+                            .validation => picker.isVisible() and picker.validation_message.len > 0,
                             .done => self.done,
                         }) return;
                         time_compat.sleepMillis(std.testing.io, 5);
@@ -10328,7 +10328,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try result.request(ext, "fixture.cancelPick");
             try result.wait(ext, .done);
             try std.testing.expect(result.success);
-            try std.testing.expect(!picker.visible);
+            try std.testing.expect(!picker.isVisible());
         }
 
         test "Extensions: account sessions need a grant for the requesting extension and scopes" {

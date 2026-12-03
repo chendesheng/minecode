@@ -154,14 +154,14 @@ const PickerTestState = struct {
     }
     fn acceptItem(context: *anyopaque) anyerror!void {
         const self: *@This() = @ptrCast(@alignCast(context));
-        if (self.picker) |picker| self.hidden_first = !picker.visible;
+        if (self.picker) |picker| self.hidden_first = !picker.isVisible();
         self.accepted += 1;
     }
 };
 
 test "PickerQuickAccessProvider: no results, filtering and accept ordering" {
     var state = PickerTestState{};
-    var picker = QuickPick.init(std.testing.allocator, std.testing.io);
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
     defer picker.deinit();
     state.picker = &picker;
 

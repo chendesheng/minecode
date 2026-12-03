@@ -9872,7 +9872,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         const switch_action = multi.peek.picker_action.?;
         switch_action.run(switch_action.context);
         const picker = workbench.quick_access.inputService().pickerRef();
-        try std.testing.expect(picker.visible);
+        try std.testing.expect(picker.isVisible());
         for (picker.items.items, 0..) |item, index| if (std.mem.eql(u8, item.id(), "alternate")) {
             picker.setActiveIndex(index);
             break;
@@ -14456,7 +14456,7 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         try std.testing.expect(std.mem.indexOf(u8, provider_row, "\u{25a3} ") != null);
         try std.testing.expect(try clickStatusEntry(wb, "status.scm.provider"));
         const provider_picker = wb.quick_access.inputService().pickerRef();
-        try std.testing.expect(provider_picker.visible);
+        try std.testing.expect(provider_picker.isVisible());
         var repository_index: ?usize = null;
         for (provider_picker.items.items, 0..) |item, index| {
             if (item == .item and std.mem.eql(u8, item.item.id, second_provider.id)) {
@@ -14475,7 +14475,7 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         try std.testing.expect(std.mem.indexOf(u8, pinned_row, "\u{25a3}* ") != null);
         try std.testing.expect(try clickStatusEntry(wb, "status.scm.provider"));
         const auto_picker = wb.quick_access.inputService().pickerRef();
-        try std.testing.expect(auto_picker.visible);
+        try std.testing.expect(auto_picker.isVisible());
         var auto_index: ?usize = null;
         for (auto_picker.items.items, 0..) |item, index| {
             if (item == .item and std.mem.eql(u8, item.item.id, "auto")) {
@@ -16309,7 +16309,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     try std.testing.expect(std.mem.indexOf(u8, initial_status_row, "\u{21e7}") != null);
     try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
     const picker = workbench.quick_access.inputService().pickerRef();
-    try std.testing.expect(picker.visible);
+    try std.testing.expect(picker.isVisible());
     var feature_index: ?usize = null;
     for (picker.items.items, 0..) |item, index| {
         if (item == .item and std.mem.eql(u8, item.item.id, "ref:local:feature")) {
@@ -16349,7 +16349,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     try std.testing.expect(protected_index != null);
     try std.testing.expect(std.mem.startsWith(u8, picker.items.items[protected_index.?].item.label, "\u{26BF}"));
     try closeQuickAccess(workbench);
-    try std.testing.expect(!workbench.quick_access.inputService().pickerRef().visible);
+    try std.testing.expect(!workbench.quick_access.inputService().pickerRef().isVisible());
     var no_protected_branches = std.json.Array.init(allocator);
     defer no_protected_branches.deinit();
     try workbench.setUserConfigurationValue("git.branchProtection", .{ .array = no_protected_branches });
@@ -16371,7 +16371,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     try std.testing.expectError(error.DirtyWorkTree, if (provider.git) |git| git.checkout(provider.root, "main", .{}) else error.NoGit);
     try renderFrame(workbench, &frame.writer);
     try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
-    try std.testing.expect(picker.visible);
+    try std.testing.expect(picker.isVisible());
     var main_index: ?usize = null;
     for (picker.items.items, 0..) |item, index| {
         if (item == .item and std.mem.eql(u8, item.item.id, "ref:local:main")) {
@@ -16432,7 +16432,7 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     }
     picker.setActiveIndex(detached_index orelse return error.TestExpectedDetachedItem);
     picker.accept();
-    try std.testing.expect(picker.visible);
+    try std.testing.expect(picker.isVisible());
     var detached_ref_index: ?usize = null;
     var detached_commit: ?[]const u8 = null;
     for (picker.items.items, 0..) |item, index| {

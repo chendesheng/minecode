@@ -18,6 +18,7 @@ const quick_input = @import("../common/quickInput.zig");
 const QuickPickItem = quick_input.QuickPickItem;
 const Item = quick_input.Item;
 const ItemActivation = quick_input.ItemActivation;
+const observableModule = @import("../../../base/common/observableInternal/observables/observableValue.zig");
 
 pub const QuickPick = struct {
     io: std.Io,
@@ -50,7 +51,7 @@ pub const QuickPick = struct {
     page_size: usize = 10,
     busy: bool = false,
     busy_since_ms: i64 = 0,
-    visible: bool = false,
+    visible_observable: *observableModule.ObservableValue(bool, void),
     item_activation: ItemActivation = .first,
 
     on_change_context: ?*anyopaque = null,
@@ -60,7 +61,9 @@ pub const QuickPick = struct {
     on_hide_context: ?*anyopaque = null,
     on_hide: ?*const fn (context: *anyopaque) void = null,
 
-    pub fn init(allocator: Allocator, io: std.Io) QuickPick {
+    pub fn init(allocator: Allocator, io: std.Io) !QuickPick {
+        const visible = try observableModule.observableValue(bool, void, allocator, "QuickPick.isVisible()", false, null);
+        errdefer visible.destroy();
         return .{
             .allocator = allocator,
             .io = io,
@@ -68,10 +71,12 @@ pub const QuickPick = struct {
             .items = std.array_list.Managed(QuickPickItem).init(allocator),
             .rows = std.array_list.Managed(usize).init(allocator),
             .checked_ids = std.array_list.Managed([]u8).init(allocator),
+            .visible_observable = visible,
         };
     }
 
     pub fn deinit(self: *QuickPick) void {
+        self.visible_observable.destroy();
         self.clearChecked();
         self.checked_ids.deinit();
         self.rows.deinit();
@@ -298,12 +303,20 @@ pub const QuickPick = struct {
     }
 
     pub fn show(self: *QuickPick) void {
-        self.visible = true;
+        self.visible_observable.set(true, null, null);
+    }
+
+    pub fn isVisible(self: *const QuickPick) bool {
+        return self.visible_observable.get();
+    }
+
+    pub fn visibleObservable(self: *QuickPick) @import("../../../base/common/observableInternal/base.zig").Observable(bool) {
+        return self.visible_observable.observable();
     }
 
     pub fn hide(self: *QuickPick) void {
-        if (!self.visible) return;
-        self.visible = false;
+        if (!self.isVisible()) return;
+        self.visible_observable.set(false, null, null);
         self.busy = false;
         if (self.on_hide) |callback| callback(self.on_hide_context.?);
     }
@@ -348,7 +361,7 @@ pub const QuickPick = struct {
 };
 
 test "QuickPick: items, separator skipping and wrapping" {
-    var picker = QuickPick.init(std.testing.allocator, std.testing.io);
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
     defer picker.deinit();
 
     try picker.setItems(&.{
@@ -390,7 +403,7 @@ test "QuickPick: activation modes and accept" {
     };
 
     var state = State{};
-    var picker = QuickPick.init(std.testing.allocator, std.testing.io);
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
     defer picker.deinit();
     picker.on_change_context = &state;
     picker.on_change = State.onChange;

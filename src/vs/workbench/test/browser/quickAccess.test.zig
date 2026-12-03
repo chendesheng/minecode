@@ -143,7 +143,7 @@ test "quickAccess: picker provider adds the no-results pick and preserves the ac
         }
     };
     var state = State{};
-    var picker = QuickPick.init(std.testing.allocator, std.testing.io);
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
     defer picker.deinit();
 
     var source = try cancellation.CancellationTokenSource.init(std.testing.allocator);

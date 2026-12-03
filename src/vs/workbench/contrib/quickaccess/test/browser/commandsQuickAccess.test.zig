@@ -44,7 +44,7 @@ test "commandsQuickAccess: filter, duplicate labels, recent separator and execut
         if (provider.interface().dispose) |dispose| dispose(provider);
     }
 
-    var picker = QuickPick.init(std.testing.allocator, std.testing.io);
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
     defer picker.deinit();
     var source = try cancellation.CancellationTokenSource.init(std.testing.allocator);
     defer source.deinit();
@@ -77,7 +77,7 @@ test "commandsQuickAccess: filter, duplicate labels, recent separator and execut
     try interface.accept(interface.context, &picker);
     try std.testing.expectEqual(@as(usize, 1), state.executions);
     try std.testing.expectEqualStrings("actions.find", state.executed[0..state.executed_len]);
-    try std.testing.expect(!picker.visible);
+    try std.testing.expect(!picker.isVisible());
 
     // Reopening with the empty query puts the just-used command first under a
     // "recently used" separator.

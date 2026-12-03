@@ -85,7 +85,7 @@ test "anythingQuickAccess: recent files on empty filter and file results while t
         if (provider.interface().dispose) |dispose| dispose(provider);
     }
 
-    var picker = QuickPick.init(std.testing.allocator, std.testing.io);
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
     defer picker.deinit();
     var source = try cancellation.CancellationTokenSource.init(std.testing.allocator);
     defer source.deinit();
@@ -112,7 +112,7 @@ test "anythingQuickAccess: recent files on empty filter and file results while t
     picker.accept();
     try interface.accept(interface.context, &picker);
     try std.testing.expectEqualStrings("/ws/src/alpha.zig", state.opened[0..state.opened_len]);
-    try std.testing.expect(!picker.visible);
+    try std.testing.expect(!picker.isVisible());
 
     try picker.setValue("zzz");
     try interface.refresh(interface.context, &picker);

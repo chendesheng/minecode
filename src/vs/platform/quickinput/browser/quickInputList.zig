@@ -1527,7 +1527,7 @@ fn countPart(node: *ui.Node, part: []const u8) usize {
 }
 
 test "QuickPickWidget: a full results page leaves room for the input and frame" {
-    var picker = QuickPick.init(std.testing.allocator, std.testing.io);
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
     defer picker.deinit();
     const items: [16]model.QuickPickItem = @splat(.{ .item = .{ .label = "file" } });
     try picker.setItems(&items);
@@ -1543,7 +1543,7 @@ test "QuickPickWidget: a full results page leaves room for the input and frame" 
 
 test "QuickPickWidget: a busy picker keeps the input row clear around the placeholder and caret" {
     const allocator = std.testing.allocator;
-    var picker = QuickPick.init(allocator, std.testing.io);
+    var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
     picker.setPlaceholder("Type a file");
     picker.setBusy(true);
@@ -1576,7 +1576,7 @@ test "QuickPickWidget: a busy picker keeps the input row clear around the placeh
 
 test "QuickPickWidget: renders input, items, separators and active row" {
     const allocator = std.testing.allocator;
-    var picker = QuickPick.init(allocator, std.testing.io);
+    var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
 
     try picker.setItems(&.{
@@ -1625,7 +1625,7 @@ test "QuickPickWidget: renders input, items, separators and active row" {
 
 test "QuickPickWidget: supplied styles drive background, focus and highlight colors" {
     const allocator = std.testing.allocator;
-    var picker = QuickPick.init(allocator, std.testing.io);
+    var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
     try picker.setItems(&.{
         .{ .item = .{ .id = "a", .label = "alpha.txt" } },
@@ -1661,7 +1661,7 @@ test "QuickPickWidget: progress starts at 800 ms, advances and clears on complet
     const allocator = std.testing.allocator;
     const widget = try QuickPickWidget.init(allocator);
     defer widget.deinit();
-    var picker = QuickPick.init(allocator, std.testing.io);
+    var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
     var frame = try ui.Frame.init(allocator, 80, 20);
     defer frame.deinit();
@@ -1690,7 +1690,7 @@ test "QuickPickWidget: overflow scrollbar reveals on hover, pages by track and d
     const allocator = std.testing.allocator;
     const widget = try QuickPickWidget.init(allocator);
     defer widget.deinit();
-    var picker = QuickPick.init(allocator, std.testing.io);
+    var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
     const items: [60]model.QuickPickItem = @splat(.{ .item = .{ .label = "file" } });
     try picker.setItems(&items);
@@ -1728,7 +1728,7 @@ test "QuickPickWidget: overflow scrollbar reveals on hover, pages by track and d
     event = .{ .kind = .click, .x = x, .y = y, .button = .left };
     _ = widget.handleMouse(&picker, &event);
     try std.testing.expectEqual(@as(usize, 0), picker.scroll_top);
-    try std.testing.expect(picker.visible);
+    try std.testing.expect(picker.isVisible());
     try std.testing.expect(picker.selected_index == null);
     try picker.setItems(items[0..2]);
     _ = try widget.renderAt(&picker, &frame.next, 1100);
@@ -1737,7 +1737,7 @@ test "QuickPickWidget: overflow scrollbar reveals on hover, pages by track and d
 
 test "QuickPickWidget: session title, password and validation render without exposing value" {
     const a = std.testing.allocator;
-    var picker = QuickPick.init(a, std.testing.io);
+    var picker = try QuickPick.init(a, std.testing.io);
     defer picker.deinit();
     picker.title = "Credential";
     picker.prompt = "Prompt";
@@ -1764,7 +1764,7 @@ test "QuickPickWidget: session title, password and validation render without exp
 
 test "QuickPickWidget: multi-select and extension buttons are reachable by keyboard" {
     const a = std.testing.allocator;
-    var picker = QuickPick.init(a, std.testing.io);
+    var picker = try QuickPick.init(a, std.testing.io);
     defer picker.deinit();
     const Receiver = struct {
         handle: ?i64 = null,
@@ -1817,7 +1817,7 @@ test "QuickPickWidget: multi-select and extension buttons are reachable by keybo
 
 test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     const allocator = std.testing.allocator;
-    var picker = QuickPick.init(allocator, std.testing.io);
+    var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
     const keys = [_][]const u8{"Ctrl+P"};
     var items: [20]model.QuickPickItem = undefined;
@@ -1927,7 +1927,7 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
 
 test "QuickPickWidget: file rows use the supplied icon presentation and full labels" {
     const allocator = std.testing.allocator;
-    var picker = QuickPick.init(allocator, std.testing.io);
+    var picker = try QuickPick.init(allocator, std.testing.io);
     defer picker.deinit();
     const items = [_]model.QuickPickItem{
         .{ .item = .{

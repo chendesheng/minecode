@@ -57,7 +57,7 @@ pub const QuickAccessController = struct {
             .allocator = allocator,
             .registry = registry,
             .presenter = presenter,
-            .picker = QuickPick.init(allocator, io),
+            .picker = try QuickPick.init(allocator, io),
         };
         self.picker.on_change_context = self;
         self.picker.on_change = onPickerChanged;
@@ -79,7 +79,7 @@ pub const QuickAccessController = struct {
     }
 
     pub fn isVisible(self: *const QuickAccessController) bool {
-        return self.picker.visible;
+        return self.picker.isVisible();
     }
 
     pub fn show(self: *QuickAccessController, value: []const u8, options: ShowOptions) !void {
@@ -88,7 +88,7 @@ pub const QuickAccessController = struct {
 
         // Same provider already showing: only update the value, as upstream
         // does. The provider receives the change through the picker callback.
-        if (self.picker.visible) {
+        if (self.picker.isVisible()) {
             if (sameProvider(self.visible_provider, provider)) {
                 if (!options.preserve_value and
                     !std.mem.eql(u8, self.picker.value.items, value))
@@ -138,14 +138,14 @@ pub const QuickAccessController = struct {
     }
 
     pub fn hide(self: *QuickAccessController) void {
-        if (!self.picker.visible) return;
+        if (!self.picker.isVisible()) return;
         self.picker.hide();
     }
 
     /// Re-runs the visible provider for the current value. Used when the file
     /// index makes progress while the picker is open.
     pub fn refresh(self: *QuickAccessController) !void {
-        if (!self.picker.visible) return;
+        if (!self.picker.isVisible()) return;
         if (self.visible_provider) |provider| {
             try provider.refresh(provider.context, &self.picker);
         }

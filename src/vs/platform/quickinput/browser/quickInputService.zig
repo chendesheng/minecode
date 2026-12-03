@@ -65,7 +65,7 @@ pub const QuickInputService = struct {
         self.* = .{
             .allocator = allocator,
             .presenter = presenter,
-            .picker = QuickPick.init(allocator, io),
+            .picker = try QuickPick.init(allocator, io),
             .master = std.array_list.Managed(QuickPickItem).init(allocator),
             .filtered = std.array_list.Managed(QuickPickItem).init(allocator),
         };
@@ -93,7 +93,7 @@ pub const QuickInputService = struct {
     }
 
     pub fn isVisible(self: *const QuickInputService) bool {
-        return self.picker.visible;
+        return self.picker.isVisible();
     }
 
     pub fn pickerRef(self: *QuickInputService) *QuickPick {
@@ -170,7 +170,7 @@ pub const QuickInputService = struct {
 
     pub fn updateSession(self: *QuickInputService, owner: *anyopaque, update: quick_input.SessionUpdate) !bool {
         const callbacks = self.session_callbacks orelse return false;
-        if (!self.picker.visible or callbacks.context != owner) return false;
+        if (!self.picker.isVisible() or callbacks.context != owner) return false;
         self.updating_session = true;
         defer self.updating_session = false;
         var refresh_items = false;
@@ -244,7 +244,7 @@ pub const QuickInputService = struct {
         handler: PickHandler,
         context: *anyopaque,
     ) !void {
-        if (self.picker.visible) self.hide();
+        if (self.picker.isVisible()) self.hide();
         self.picker.reset();
         self.session_callbacks = options.callbacks;
         self.updating_session = true;
@@ -314,7 +314,7 @@ pub const QuickInputService = struct {
     }
 
     pub fn hide(self: *QuickInputService) void {
-        if (!self.picker.visible) return;
+        if (!self.picker.isVisible()) return;
         self.picker.hide();
     }
 
@@ -382,7 +382,7 @@ pub const QuickInputService = struct {
         defer if (cleanup) |callback| {
             if (cleanup_context) |value| callback(value);
         };
-        if (self.picker.visible) self.hide();
+        if (self.picker.isVisible()) self.hide();
         handler(handler_context, &self.picker) catch |err| self.report(err);
     }
 
