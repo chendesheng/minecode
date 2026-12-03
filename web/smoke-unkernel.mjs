@@ -1,15 +1,36 @@
 // Exercise the staged native executable in the same guest as the browser.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
 const [sdk, pages] = process.argv.slice(2);
 if (!sdk || !pages) throw new Error("Usage: node web/smoke-unkernel.mjs <unkernel/node.mjs> <pages-dir>");
-const { createKernel } = await import(pathToFileURL(resolve(sdk)).href);
+const { BaseDisk, createKernel } = await import(pathToFileURL(resolve(sdk)).href);
+const { fetchDistroBase } = await import(pathToFileURL(resolve(pages, "distro.mjs")).href);
+// Model a server that returns a complete 200 response even for a Range
+// request, as GitHub Pages does when a previous ETag no longer matches.
+const image = await readFile(resolve(pages, "alpine.erofs"));
+const requests = [];
+const server = createServer((request, response) => {
+  requests.push(request.headers);
+  response.writeHead(200, { "Content-Length": image.length, ETag: '"new-release"' });
+  response.end(image);
+});
+await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+let distro;
+try {
+  distro = new BaseDisk(await fetchDistroBase(`http://127.0.0.1:${server.address().port}/alpine.erofs`));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].range, undefined);
+  assert.equal(distro.size, image.length);
+} finally {
+  await new Promise((done) => server.close(done));
+}
 const vm = await createKernel({
-  distro: resolve(pages, "alpine.erofs"),
+  distro,
   worker: false,
   memoryMiB: 1024,
   mounts: {

@@ -1,7 +1,8 @@
 // minecode on unkernel: a real wasm Linux kernel runs the native aarch64 TUI,
 // and Ghostty (ghostty-web) is the terminal frontend.
 import { Ghostty, Terminal } from "./vendor/ghostty-web/ghostty-web.js";
-import { createKernel, checkSupport } from "./vendor/unkernel/web.mjs";
+import { BaseDisk, createKernel, checkSupport } from "./vendor/unkernel/web.mjs";
+import { fetchDistroBase } from "./distro.mjs";
 
 const statusElement = document.getElementById("status");
 const terminalElement = document.getElementById("terminal");
@@ -346,10 +347,13 @@ async function start() {
   fitGrid();
 
   showStatus("Booting Linux…");
-  const binary = await fetchBytes("./minecode");
+  const [binary, distro] = await Promise.all([
+    fetchBytes("./minecode"),
+    fetchDistroBase("./alpine.erofs"),
+  ]);
   const vm = await createKernel({
     kernel: "./vendor/unkernel/unkernel.wasm",
-    distro: "./alpine.erofs",
+    distro: new BaseDisk(distro),
     worker: false,
     memoryMiB: 1024,
     mounts: {

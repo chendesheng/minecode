@@ -27,6 +27,10 @@ pinned npm tarball and every extracted file against
 [`ghostty-web.lock.json`](ghostty-web.lock.json). All page URLs are relative,
 so the same assets work under a GitHub Pages project path.
 
+The small Alpine image is fetched as a complete, revalidated HTTP response
+and exposed to unkernel as a read-only in-memory disk. This avoids depending
+on partial responses or stale Range-request ETags across Pages deployments.
+
 The demo includes the native workbench shell, tabs, quick open, file watcher,
 threading and integrated terminal. Git and the Node extension host are not
 included in the browser image. The former `/unkernel/` URL redirects to the
