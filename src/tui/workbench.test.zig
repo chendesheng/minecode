@@ -11708,7 +11708,7 @@ test "Diff editor commands: CodeLens action uses the active provider context and
     const Lens = @import("../vs/editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
     try std.testing.expect(widget.original_editor.getInstantiatedContribution(Lens) == null);
     try std.testing.expect(widget.modified_editor.getInstantiatedContribution(Lens) == null);
-    var options = widget.options;
+    var options = widget.currentOptions();
     options.diff_code_lens = true;
     _ = try widget.updateOptions(options);
     var provider: Provider = .{ .changed = .init(a) };
@@ -11809,7 +11809,7 @@ test "Diff editor commands: Quick Fix queries the focused real model and execute
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "old", "new", "Original", "Modified");
     const tab = wb.activeTab().?;
     const widget = tab.diff.?.widget;
-    var options = widget.options;
+    var options = widget.currentOptions();
     options.original_editable = true;
     options.read_only = false;
     _ = try widget.updateOptions(options);
@@ -14982,7 +14982,7 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "old line\nsecond line", "new line\nsecond line", "Original", "Modified");
     const tab = wb.activeTab().?;
     const diff = tab.diff.?.widget;
-    var options = diff.options;
+    var options = diff.currentOptions();
     options.read_only = false;
     _ = try diff.updateOptions(options);
     var provider: Provider = .{};
@@ -15202,7 +15202,7 @@ test "Diff editor commands: marker hover menu actions inherit workbench context 
     try wb.enableLanguageFeatures();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "original", "modified", "Original", "Modified");
     const diff = wb.activeTab().?.diff.?.widget;
-    var options = diff.options;
+    var options = diff.currentOptions();
     options.read_only = false;
     _ = try diff.updateOptions(options);
     var probe: Probe = .{};

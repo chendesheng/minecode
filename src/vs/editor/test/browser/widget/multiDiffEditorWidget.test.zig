@@ -530,8 +530,8 @@ pub fn Tests(comptime View: type) type {
             const control = f.widget.activeControl().?;
             try testing.expectEqual(&f.vm.items[0].diffEditorViewModel, control.view_model);
             try testing.expect(!control.original_editor.isReadOnly());
-            try testing.expectEqual(@as(?bool, false), control.options.sticky_scroll_enabled);
-            try testing.expect(control.options.render_side_by_side and control.options.use_inline_view_when_space_is_limited);
+            try testing.expectEqual(@as(?bool, false), control.currentOptions().sticky_scroll_enabled);
+            try testing.expect(control.currentOptions().render_side_by_side and control.currentOptions().use_inline_view_when_space_is_limited);
             try testing.expect(!control.sideBySide());
             try f.widget.layout(80, 10);
             try testing.expect(control.sideBySide());
