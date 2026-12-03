@@ -216,3 +216,39 @@ observable library are the reference consumers.
 - Replacing the observable library itself or adding a JavaScript microtask
   runtime.
 - Adding observables without a consumer.
+
+## Triage of the remaining files
+
+The import-based count above overstates the remaining work. A consumer-level
+comparison at the pinned upstream commit classifies the files as follows:
+
+- **Real architecture gaps (22)**: the upstream observable drives ported
+  behavior and should be migrated. Infrastructure order:
+  1. `platformObservableUtils.bindContextKey` (landed) — shared prerequisite.
+  2. `diffEditor/utils.ts` decoration/style helpers.
+  3. `diffEditorOptions.ts` derived option graph.
+  4. `diffEditorDecorations.ts`, then `diffEditorWidget.ts`, gutter, revert
+     buttons, overview ruler and accessible viewer.
+  5. `multiDiffEditorViewModel.ts`, widget/impl, item template and
+     virtualized item manager.
+  6. `multiDiffEditorInput.ts`, `common/multiDiffEditor.ts`,
+     `multiDiffEditorWithFileListWidget.ts` and workbench
+     `multiDiffEditor.ts`.
+  7. Testing `testServiceImpl.ts` / `mainThreadTesting.ts` (uses
+     `bindContextKey`), code-action light bulb, and merge-editor
+     `diffComputer.ts`.
+- **Event-shaped contracts (22)**: the port's public/internal contract is an
+  `Event` or the observable is an opt-in optimization with no terminal
+  consumer. These should stay event-based and be documented, not rewritten:
+  editor gutter/sash/view-zone presentation, diff breadcrumbs, compressed
+  virtualized scroll batching, tokenization attached-view/config bridges,
+  quick-input alignment/counts, testing explorer/result-view events, Quick
+  Diff and code-editor helper.
+- **Unported features (7)**: coverage UI, testing peek, inline-edit view,
+  inline-completion wait, chat quick-diff sessions, layout-debug consumer.
+  These are feature ports, not observable adoption.
+- **Test support (8)**: fixtures only.
+
+The target is therefore the 22 real gaps in the order above, not mechanical
+rewrites of the 22 event-shaped contracts. Each landing step keeps the full
+suite green and updates this section.
