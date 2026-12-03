@@ -220,9 +220,9 @@ pub const DocumentDiffItemViewModel = struct {
         }
         self.options = options;
         const next = computationOptions(options);
-        const changed = !std.meta.eql(next, self.diffEditorViewModel.options);
+        const changed = !std.meta.eql(next, self.diffEditorViewModel.options());
         if (self.diffEditorViewModel.mounted_view_count == 0) {
-            self.diffEditorViewModel.options = next;
+            self.diffEditorViewModel.setOptions(next);
             self.diffEditorViewModel.provider = @import("../../../common/diff/documentDiffProvider.zig").LineDiffProvider.init(next.diff_algorithm);
             if (changed) self.diffEditorViewModel.requestRecompute(0);
         }

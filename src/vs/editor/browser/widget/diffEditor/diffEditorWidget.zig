@@ -880,7 +880,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 return true;
             }
             const next_base = computationOptions(options);
-            const needs_compute = !std.meta.eql(self.view_model.options, next_base);
+            const needs_compute = !std.meta.eql(self.view_model.options(), next_base);
             var result: ?IDocumentDiff = null;
             defer if (result) |*diff| @import("../../../common/diff/documentDiffProvider.zig").deinitDiff(self.allocator, diff);
             if (needs_compute and computed == null and self.view_model.worker == null) {
@@ -900,7 +900,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.original_editor.setReadOnly(!options.original_editable);
             self.modified_editor.setReadOnly(options.read_only);
             if (old.read_only != options.read_only) try self.gutter_toolbar.refreshMenus();
-            self.view_model.options = next_base;
+            self.view_model.setOptions(next_base);
             self.view_model.provider = @import("../../../common/diff/documentDiffProvider.zig").LineDiffProvider.init(next_base.diff_algorithm);
             self.original_editor.setLineDecorationsWidth(if (options.render_indicators) 1 else 0);
             self.modified_editor.setLineDecorationsWidth(if (options.render_indicators) 1 else 0);

@@ -91,7 +91,7 @@ test "MultiDiffEditorWidget: binary sources and option updates are distinct from
     options.render_side_by_side = false;
     try text.updateOptions(options);
     try testing.expect(!item.options.render_side_by_side);
-    try testing.expect(!item.diffEditorViewModel.options.ignore_trim_whitespace);
+    try testing.expect(!item.diffEditorViewModel.options().ignore_trim_whitespace);
     try testing.expect(item.diffEditorViewModel.isDiffUpToDate());
     try testing.expect(item.options.hide_unchanged_regions);
 }

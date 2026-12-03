@@ -277,7 +277,7 @@ const PublishDiff = struct {
 pub const DiffEditorViewModel = struct {
     allocator: Allocator,
     model: struct { original: *doc_diff.TextModel, modified: *doc_diff.TextModel },
-    options: Options,
+    options_observable: *observableModule.ObservableValue(Options, void),
     provider: doc_diff.LineDiffProvider,
     state_observable: *observableModule.ObservableValue(?*DiffState, void),
     state_retirement: *StateRetirement,
@@ -309,8 +309,10 @@ pub const DiffEditorViewModel = struct {
         allocator: Allocator,
         original: *doc_diff.TextModel,
         modified: *doc_diff.TextModel,
-        options: Options,
+        initial_options: Options,
     ) !DiffEditorViewModel {
+        const options_observable = try observableModule.observableValue(Options, void, allocator, "DiffEditorViewModel.options", initial_options, null);
+        errdefer options_observable.destroy();
         const is_up_to_date = try observableModule.observableValue(bool, void, allocator, "DiffEditorViewModel.isDiffUpToDate", false, null);
         errdefer is_up_to_date.destroy();
         const state = try observableModule.observableValue(?*DiffState, void, allocator, "DiffEditorViewModel.diff", null, null);
@@ -336,8 +338,8 @@ pub const DiffEditorViewModel = struct {
         return .{
             .allocator = allocator,
             .model = .{ .original = original, .modified = modified },
-            .options = options,
-            .provider = doc_diff.LineDiffProvider.init(options.diff_algorithm),
+            .options_observable = options_observable,
+            .provider = doc_diff.LineDiffProvider.init(initial_options.diff_algorithm),
             .on_did_change = Emitter(void).init(allocator),
             .on_did_change_unchanged_regions = Emitter(UnchangedRegionsChange).init(allocator),
             .on_did_change_active_move = Emitter(void).init(allocator),
@@ -352,6 +354,14 @@ pub const DiffEditorViewModel = struct {
         };
     }
 
+    pub fn options(self: *const DiffEditorViewModel) Options {
+        return self.options_observable.get();
+    }
+
+    pub fn setOptions(self: *DiffEditorViewModel, next_options: Options) void {
+        self.options_observable.set(next_options, null, null);
+    }
+
     pub fn isDiffUpToDate(self: *const DiffEditorViewModel) bool {
         return self.is_diff_up_to_date_observable.get();
     }
@@ -361,6 +371,7 @@ pub const DiffEditorViewModel = struct {
         if (self.original_content_listener) |id| self.model.original.removeDidChangeContentListener(id);
         if (self.modified_content_listener) |id| self.model.modified.removeDidChangeContentListener(id);
         self.clearRegionDecorations();
+        self.options_observable.destroy();
         self.state_observable.destroy();
         self.moved_text_to_compare_observable.destroy();
         self.active_moved_text_from_cursor_observable.destroy();
@@ -442,10 +453,10 @@ pub const DiffEditorViewModel = struct {
             original.items,
             modified.items,
             .{
-                .ignore_trim_whitespace = self.options.ignore_trim_whitespace,
-                .max_computation_time_ms = self.options.max_computation_time_ms,
-                .diff_algorithm = self.options.diff_algorithm,
-                .show_moves = self.options.show_moves,
+                .ignore_trim_whitespace = self.options().ignore_trim_whitespace,
+                .max_computation_time_ms = self.options().max_computation_time_ms,
+                .diff_algorithm = self.options().diff_algorithm,
+                .show_moves = self.options().show_moves,
             },
             .{ .context = self, .run = completeWorkerComputation },
             now,
@@ -478,10 +489,10 @@ pub const DiffEditorViewModel = struct {
             self.model.original,
             self.model.modified,
             .{
-                .ignoreTrimWhitespace = self.options.ignore_trim_whitespace,
+                .ignoreTrimWhitespace = self.options().ignore_trim_whitespace,
                 .io = self.model.modified.clockIo(),
-                .maxComputationTimeMs = self.options.max_computation_time_ms,
-                .computeMoves = self.options.show_moves,
+                .maxComputationTimeMs = self.options().max_computation_time_ms,
+                .computeMoves = self.options().show_moves,
             },
             doc_diff.CancellationToken.None,
         );
@@ -499,10 +510,10 @@ pub const DiffEditorViewModel = struct {
         self.state_observable.set(state, null, null);
     }
 
-    pub fn setPersistentUnchangedRegionOptions(self: *DiffEditorViewModel, options: UnchangedRegionOptions) !void {
-        const changed = self.persistent_region_options == null or !std.meta.eql(self.persistent_region_options.?, options);
-        self.persistent_region_options = options;
-        if (changed and self.mounted_view_count == 0) try self.initializeUnchangedRegions(options.enabled, options.minimum, options.context);
+    pub fn setPersistentUnchangedRegionOptions(self: *DiffEditorViewModel, region_options: UnchangedRegionOptions) !void {
+        const changed = self.persistent_region_options == null or !std.meta.eql(self.persistent_region_options.?, region_options);
+        self.persistent_region_options = region_options;
+        if (changed and self.mounted_view_count == 0) try self.initializeUnchangedRegions(region_options.enabled, region_options.minimum, region_options.context);
     }
 
     pub fn applyComputedDiff(self: *DiffEditorViewModel, result: IDocumentDiff) !void {
@@ -536,7 +547,7 @@ pub const DiffEditorViewModel = struct {
             }
         }
         if (self.mounted_view_count == 0) {
-            if (self.persistent_region_options) |options| try self.initializeUnchangedRegions(options.enabled, options.minimum, options.context);
+            if (self.persistent_region_options) |persistent_options| try self.initializeUnchangedRegions(persistent_options.enabled, persistent_options.minimum, persistent_options.context);
         }
         // Keep the old mapping allocation alive until the synchronous
         // derived consumers have installed the new state.
