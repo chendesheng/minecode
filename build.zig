@@ -1152,6 +1152,33 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const json_test_step = b.step("test-json", "Run native JSON language service tests");
     json_test_step.dependOn(&run_json_tests.step);
 
+    const json_bench_module = b.createModule(.{
+        .root_source_file = b.path("src/json_bench_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    json_bench_module.addImport("oniguruma", onig);
+    json_bench_module.addImport("ui", ui);
+    if (!onig_static) {
+        addOnigLibraryPath(b, json_bench_module, onig_paths);
+        json_bench_module.linkSystemLibrary("onig", .{});
+    }
+    const json_bench_options = b.addOptions();
+    json_bench_options.addOption(bool, "bench", true);
+    json_bench_module.addOptions("build_options", json_bench_options);
+    const json_bench_tests = b.addTest(.{
+        .name = "json_bench",
+        .root_module = json_bench_module,
+        .filters = &.{b.option([]const u8, "json-bench-filter", "Filter native JSON language service benchmarks") orelse "benchmark: JSON"},
+    });
+    const run_json_bench = std.Build.Step.Run.create(b, "run JSON language service benchmarks");
+    run_json_bench.addArtifactArg(json_bench_tests);
+    run_json_bench.stdio = .inherit;
+    const json_bench_step = b.step("bench-json", "Run the native JSON language service allocation and performance benchmarks");
+    json_bench_step.dependOn(&run_json_bench.step);
+    test_step.dependOn(&json_bench_tests.step);
+
     // Debug-build performance harness for the file-open/edit hot paths. The
     // tests are skipped in the normal suite unless this step enables them.
     const bench_tests = b.addTest(.{
