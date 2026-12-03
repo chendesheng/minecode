@@ -99,8 +99,9 @@ JavaScript microtask runtime.
   text edit.
 - Wire the graph through the existing merge session. Preserve its synchronous
   diff backend and caller-facing operations, and dispose reactions before
-  releasing the models and mapping storage they reference. Git and SCM migrations
-  remain separate work.
+  releasing the models and mapping storage they reference. Git and SCM
+  migrations are separate work; see the
+  [SCM and Git observable adoption plan](scm-git-observable-plan.md).
 - Adapt upstream asynchronous initialization, reset, and diff readiness checks
   to the synchronous backend without introducing unnecessary background work or
   changing existing caller-facing operations. Keep the shared observable
@@ -135,3 +136,10 @@ when restoring the reactive graph.
   `zig build check-workbench`. Check the Zig implementation against every
   pinned facade export and record any host-specific adaptation before calling
   the portable library complete.
+
+## Follow-up
+
+The [SCM and Git observable adoption plan](scm-git-observable-plan.md) covers
+the Git repository state, SCM provider/view-service/activity branches and the
+Graph consumers. The merge editor model remains the reference Zig consumer;
+its unported three-pane view is a view-port task, not an observable adoption.
