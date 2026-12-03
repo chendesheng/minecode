@@ -14,6 +14,7 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const Allocator = std.mem.Allocator;
 const cancellation = @import("../../../../base/common/cancellation.zig");
 const Value = types.Value;
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 
 pub const TestService = struct {
     allocator: Allocator,
@@ -21,6 +22,7 @@ pub const TestService = struct {
     profiles: Profiles,
     results: Results,
     controllers: std.StringArrayHashMapUnmanaged(Controller) = .empty,
+    controller_count_observable: ?*observableModule.ObservableValue(usize, void) = null,
     on_did_change: Emitter(void),
     host: ?Host = null,
     run_requests: std.Io.Group = .init,
@@ -63,12 +65,25 @@ pub const TestService = struct {
         self.cancelRefreshTests();
         self.ui_running_tests.deinit(self.allocator);
         self.on_did_change_refreshing.deinit();
+        if (self.controller_count_observable) |count| count.destroy();
         for (self.controllers.values()) |*controller| controller.arena.deinit();
         self.controllers.deinit(self.allocator);
         self.on_did_change.deinit();
         self.results.deinit();
         self.profiles.deinit();
         self.collection.deinit();
+    }
+
+    fn publishControllerCount(self: *TestService) void {
+        if (self.controller_count_observable) |count| count.set(self.controllers.count(), null, null);
+    }
+
+    /// Lazily created so the service constructor stays infallible.
+    pub fn controllerCountObservable(self: *TestService) !@import("../../../../base/common/observableInternal/base.zig").Observable(usize) {
+        if (self.controller_count_observable == null) {
+            self.controller_count_observable = try observableModule.observableValue(usize, void, self.allocator, "TestService.controllerCount", self.controllers.count(), null);
+        }
+        return self.controller_count_observable.?.observable();
     }
 
     pub fn interface(self: *TestService) contracts.ITestService {
@@ -87,6 +102,7 @@ pub const TestService = struct {
         if (entry.found_existing) entry.value_ptr.arena.deinit();
         entry.key_ptr.* = controller.id;
         entry.value_ptr.* = controller;
+        self.publishControllerCount();
         self.on_did_change.fire({}) catch {};
     }
 
@@ -94,11 +110,13 @@ pub const TestService = struct {
         const self: *TestService = @ptrCast(@alignCast(context));
         const controller = self.controllers.get(id) orelse return;
         try registerController(self, id, types.string(patch, "label") orelse controller.label, types.integer(patch, "capabilities") orelse controller.capabilities);
+        self.publishControllerCount();
     }
 
     fn unregisterController(context: *anyopaque, id: []const u8) void {
         const self: *TestService = @ptrCast(@alignCast(context));
         const entry = self.controllers.fetchOrderedRemove(id) orelse return;
+        self.publishControllerCount();
         var controller = entry.value;
         defer controller.arena.deinit();
         self.profiles.remove(controller.id, null);
@@ -236,3 +254,14 @@ pub const TestService = struct {
         if (self.ui_running_tests.get(id)) |source| source.cancel();
     }
 };
+
+test "test service publishes the observable controller count" {
+    var service = TestService.init(std.testing.allocator, std.testing.io);
+    defer service.deinit();
+    const count = try service.controllerCountObservable();
+    try std.testing.expectEqual(@as(usize, 0), count.get());
+    try service.interface().registerTestController("controller", "Controller", 0);
+    try std.testing.expectEqual(@as(usize, 1), count.get());
+    service.interface().unregisterTestController("controller");
+    try std.testing.expectEqual(@as(usize, 0), count.get());
+}

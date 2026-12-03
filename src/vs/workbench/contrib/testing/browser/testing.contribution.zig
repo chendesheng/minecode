@@ -8,6 +8,7 @@ const terminal_icon = @import("../../../../platform/theme/common/iconPresentatio
 const ViewsService = @import("../../../services/views/browser/viewsService.zig").ViewsService;
 const views_api = @import("../../../services/views/common/viewsService.zig");
 const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
+const platformObservable = @import("../../../../platform/observable/common/platformObservableUtils.zig");
 const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
 const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
@@ -26,6 +27,14 @@ pub fn registerViews(registry: *views.ViewsRegistry) !void {
     try registry.registerViews(&.{.{ .id = TestResultsView.ID, .name = "Test Results", .available = false, .can_toggle_visibility = false, .can_move = false }}, TestResultsView.container_id);
 }
 
+const ProviderCountContext = struct {
+    service: *TestService,
+    fn compute(self: @This(), reader: *@import("../../../../base/common/observableInternal/base.zig").IReader) anyerror!keys.ContextKeyValue {
+        const observable = try self.service.controllerCountObservable();
+        return .{ .number = @floatFromInt(reader.read(usize, observable)) };
+    }
+};
+
 pub const TestingContribution = struct {
     allocator: std.mem.Allocator,
     service: *TestService,
@@ -37,7 +46,7 @@ pub const TestingContribution = struct {
     controller_listener: ?Subscription = null,
     result_listener: ?Subscription = null,
     refresh_listener: ?Subscription = null,
-    provider_count: ?keys.IContextKey = null,
+    provider_count_binding: ?*platformObservable.BoundContextKey(ProviderCountContext) = null,
     has_results: ?keys.IContextKey = null,
     running: ?keys.IContextKey = null,
     refreshing: ?keys.IContextKey = null,
@@ -62,7 +71,7 @@ pub const TestingContribution = struct {
         if (self.controller_listener) |listener| listener.dispose();
         if (self.result_listener) |listener| listener.dispose();
         if (self.refresh_listener) |listener| listener.dispose();
-        if (self.provider_count) |key| key.dispose();
+        if (self.provider_count_binding) |binding| binding.destroy();
         if (self.has_results) |key| key.dispose();
         if (self.running) |key| key.dispose();
         if (self.refreshing) |key| key.dispose();
@@ -74,18 +83,23 @@ pub const TestingContribution = struct {
     }
 
     pub fn bindContextKeys(self: *TestingContribution, service: keys.IContextKeyService) !void {
-        const count = try service.createKey("testing.providerCount", .{ .number = 0 });
-        errdefer count.dispose();
+        if (self.provider_count_binding) |binding| binding.destroy();
+        self.provider_count_binding = try platformObservable.bindContextKey(
+            self.allocator,
+            service,
+            "testing.providerCount",
+            .{ .number = 0 },
+            ProviderCountContext{ .service = self.service },
+            ProviderCountContext.compute,
+        );
         const results = try service.createKey("testing.hasAnyResults", .{ .boolean = false });
         errdefer results.dispose();
         const running = try service.createKey("testing.isRunning", .{ .boolean = false });
         errdefer running.dispose();
         const refreshing = try service.createKey("testing.isRefreshing", .{ .boolean = false });
         self.refreshing = refreshing;
-        self.provider_count = count;
         self.has_results = results;
         self.running = running;
-        count.set(.{ .number = @floatFromInt(self.service.controllers.count()) });
         try self.resultsChanged();
         try self.refreshChanged();
     }
@@ -98,7 +112,6 @@ pub const TestingContribution = struct {
 
     fn controllerChanged(self: *TestingContribution) !void {
         const count = self.service.controllers.count();
-        if (self.provider_count) |key| key.set(.{ .number = @floatFromInt(count) });
         const visible = count > 0;
         self.views_service.view_descriptor_service.setViewAvailable(explorer.TestingExplorerView.ID, visible);
         if (visible and !self.mounted) {
