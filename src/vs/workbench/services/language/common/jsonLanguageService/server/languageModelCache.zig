@@ -137,6 +137,11 @@ pub const LanguageModelCache = struct {
         return parsed;
     }
 
+    pub fn holdsSnapshot(self: *const LanguageModelCache, uri: []const u8, snap: *const DocumentSnapshot) bool {
+        const entry = self.entries.get(uri) orelse return false;
+        return entry.snapshot == snap;
+    }
+
     pub fn onDocumentRemoved(self: *LanguageModelCache, uri: []const u8) void {
         if (self.entries.fetchRemove(uri)) |removed| {
             self.allocator.free(removed.key);

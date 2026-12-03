@@ -11,12 +11,103 @@ const DocumentLink = types.DocumentLink;
 const Range = types.Range;
 
 pub fn findLinks(allocator: Allocator, document: *TextDocument, doc: *const parser.JSONDocument) Allocator.Error![]DocumentLink {
+    var index_arena = std.heap.ArenaAllocator.init(allocator);
+    defer index_arena.deinit();
+
+    const PropIndex = std.AutoHashMapUnmanaged(*const ASTNode, std.StringHashMapUnmanaged(?*const ASTNode));
+
     const State = struct {
         allocator: Allocator,
+        index_arena: Allocator,
+        prop_index: PropIndex = .empty,
         document: *TextDocument,
         doc: *const parser.JSONDocument,
         links: std.ArrayListUnmanaged(DocumentLink) = .empty,
         oom: bool = false,
+
+        fn lookupObjectProperty(self: *@This(), obj: *const ASTNode, key: []const u8) Allocator.Error!?*const ASTNode {
+            const props = obj.properties();
+            if (props.len <= 8) {
+                for (props) |prop| {
+                    if (std.mem.eql(u8, prop.keyNode().stringValue(), key)) {
+                        return prop.valueNode();
+                    }
+                }
+                return null;
+            }
+            const gop = try self.prop_index.getOrPut(self.index_arena, obj);
+            if (!gop.found_existing) {
+                var map: std.StringHashMapUnmanaged(?*const ASTNode) = .empty;
+                try map.ensureTotalCapacity(self.index_arena, @intCast(props.len));
+                for (props) |prop| {
+                    const k = prop.keyNode().stringValue();
+                    // First property wins (matches linear scan `for (node.properties())`).
+                    if (!map.contains(k)) {
+                        map.putAssumeCapacity(k, prop.valueNode());
+                    }
+                }
+                gop.value_ptr.* = map;
+            }
+            return gop.value_ptr.get(key) orelse null;
+        }
+
+        fn findNodeByPointer(self: *@This(), pointer_body: []const u8, root_opt: ?*const ASTNode) Allocator.Error!?*const ASTNode {
+            var current = root_opt orelse return null;
+            var it = std.mem.splitScalar(u8, pointer_body, '/');
+            var unescape_buf: [256]u8 = undefined;
+            while (it.next()) |raw_seg| {
+                const token = try unescapeSegmentFast(self.index_arena, &unescape_buf, raw_seg);
+                if (current.type == .object) {
+                    current = (try self.lookupObjectProperty(current, token)) orelse return null;
+                } else if (current.type == .array) {
+                    if (isArrayIndexToken(token)) {
+                        const idx = std.fmt.parseInt(usize, token, 10) catch return null;
+                        const items = current.items();
+                        if (idx < items.len) {
+                            current = items[idx];
+                        } else {
+                            return null;
+                        }
+                    } else {
+                        return null;
+                    }
+                } else {
+                    return null;
+                }
+            }
+            return current;
+        }
+
+        fn findTargetNode(self: *@This(), path: []const u8) Allocator.Error!?*const ASTNode {
+            if (std.mem.eql(u8, path, "#")) {
+                return self.doc.root;
+            }
+            if (path.len >= 2 and path[0] == '#' and path[1] == '/') {
+                return self.findNodeByPointer(path[2..], self.doc.root);
+            }
+
+            if (path.len > 0 and path[0] == '#') {
+                const anchor = path[1..];
+                if (anchor.len > 0) return findAnchorInSubtree(self.doc.root, anchor);
+                return null;
+            }
+
+            const hash_idx = std.mem.indexOfScalar(u8, path, '#');
+            const uri = if (hash_idx) |i| path[0..i] else path;
+            const fragment: ?[]const u8 = if (hash_idx) |i| path[i + 1 ..] else null;
+
+            if (uri.len > 0) {
+                if (findEmbeddedSchemaNode(self.doc, uri)) |embedded| {
+                    if (fragment == null or fragment.?.len == 0) return embedded;
+                    const frag = fragment.?;
+                    if (frag[0] == '/') {
+                        return self.findNodeByPointer(frag[1..], embedded);
+                    }
+                    return findAnchorInSubtree(embedded, frag);
+                }
+            }
+            return null;
+        }
 
         fn visit(ctx: *anyopaque, node: *const ASTNode) bool {
             const self: *@This() = @ptrCast(@alignCast(ctx));
@@ -25,7 +116,7 @@ pub fn findLinks(allocator: Allocator, document: *TextDocument, doc: *const pars
                 if (node.valueNode()) |vn| {
                     if (vn.type == .string) {
                         const path = vn.stringValue();
-                        const target_node = findTargetNode(self.allocator, self.doc, path) catch {
+                        const target_node = self.findTargetNode(path) catch {
                             self.oom = true;
                             return false;
                         };
@@ -57,6 +148,7 @@ pub fn findLinks(allocator: Allocator, document: *TextDocument, doc: *const pars
 
     var state = State{
         .allocator = allocator,
+        .index_arena = index_arena.allocator(),
         .document = document,
         .doc = doc,
     };
@@ -75,64 +167,50 @@ fn createRange(document: *TextDocument, node: *const ASTNode) Range {
     return Range.create(document.positionAt(start), document.positionAt(end));
 }
 
-fn findTargetNode(allocator: Allocator, doc: *const parser.JSONDocument, path: []const u8) Allocator.Error!?*const ASTNode {
-    if (try parseJsonPointer(allocator, path)) |tokens| {
-        defer {
-            for (tokens) |t| allocator.free(t);
-            allocator.free(tokens);
-        }
-        return findNode(tokens, doc.root);
-    }
-
-    if (path.len > 0 and path[0] == '#') {
-        const anchor = path[1..];
-        if (anchor.len > 0) return findAnchorInSubtree(doc.root, anchor);
-        return null;
-    }
-
-    const hash_idx = std.mem.indexOfScalar(u8, path, '#');
-    const uri = if (hash_idx) |i| path[0..i] else path;
-    const fragment: ?[]const u8 = if (hash_idx) |i| path[i + 1 ..] else null;
-
-    if (uri.len > 0) {
-        if (findEmbeddedSchemaNode(doc, uri)) |embedded| {
-            if (fragment == null or fragment.?.len == 0) return embedded;
-            const frag = fragment.?;
-            if (frag[0] == '/') {
-                const ptr_tokens = try splitAndUnescape(allocator, frag[1..]);
-                defer {
-                    for (ptr_tokens) |t| allocator.free(t);
-                    allocator.free(ptr_tokens);
+fn unescapeSegmentFast(arena: Allocator, stack_buf: []u8, seg: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.indexOfScalar(u8, seg, '~') == null) return seg;
+    if (seg.len <= stack_buf.len) {
+        var out_len: usize = 0;
+        var i: usize = 0;
+        while (i < seg.len) {
+            if (seg[i] == '~' and i + 1 < seg.len) {
+                if (seg[i + 1] == '1') {
+                    stack_buf[out_len] = '/';
+                    out_len += 1;
+                    i += 2;
+                    continue;
+                } else if (seg[i + 1] == '0') {
+                    stack_buf[out_len] = '~';
+                    out_len += 1;
+                    i += 2;
+                    continue;
                 }
-                return findNode(ptr_tokens, embedded);
             }
-            return findAnchorInSubtree(embedded, frag);
+            stack_buf[out_len] = seg[i];
+            out_len += 1;
+            i += 1;
         }
+        return stack_buf[0..out_len];
     }
-    return null;
-}
-
-fn findNode(pointer: []const []u8, node_opt: ?*const ASTNode) ?*const ASTNode {
-    const node = node_opt orelse return null;
-    if (pointer.len == 0) return node;
-    const token = pointer[0];
-    const rest = pointer[1..];
-
-    if (node.type == .object) {
-        for (node.properties()) |prop| {
-            if (std.mem.eql(u8, prop.keyNode().stringValue(), token)) {
-                return findNode(rest, prop.valueNode());
+    var out: std.ArrayListUnmanaged(u8) = .empty;
+    try out.ensureTotalCapacity(arena, seg.len);
+    var i: usize = 0;
+    while (i < seg.len) {
+        if (seg[i] == '~' and i + 1 < seg.len) {
+            if (seg[i + 1] == '1') {
+                out.appendAssumeCapacity('/');
+                i += 2;
+                continue;
+            } else if (seg[i + 1] == '0') {
+                out.appendAssumeCapacity('~');
+                i += 2;
+                continue;
             }
         }
-        return null;
-    } else if (node.type == .array) {
-        if (isArrayIndexToken(token)) {
-            const idx = std.fmt.parseInt(usize, token, 10) catch return null;
-            const items = node.items();
-            if (idx < items.len) return findNode(rest, items[idx]);
-        }
+        out.appendAssumeCapacity(seg[i]);
+        i += 1;
     }
-    return null;
+    return out.items;
 }
 
 fn isArrayIndexToken(token: []const u8) bool {
@@ -193,47 +271,4 @@ fn findEmbeddedRecursive(node: *const ASTNode, uri: []const u8, is_root: bool) ?
         if (findEmbeddedRecursive(node.childAt(i), uri, false)) |found| return found;
     }
     return null;
-}
-
-fn parseJsonPointer(allocator: Allocator, path: []const u8) Allocator.Error!?[][]u8 {
-    if (std.mem.eql(u8, path, "#")) {
-        return try allocator.alloc([]u8, 0);
-    }
-    if (path.len < 2 or path[0] != '#' or path[1] != '/') return null;
-    return try splitAndUnescape(allocator, path[2..]);
-}
-
-fn splitAndUnescape(allocator: Allocator, s: []const u8) Allocator.Error![][]u8 {
-    var out: std.ArrayListUnmanaged([]u8) = .empty;
-    errdefer {
-        for (out.items) |item| allocator.free(item);
-        out.deinit(allocator);
-    }
-    var it = std.mem.splitScalar(u8, s, '/');
-    while (it.next()) |seg| {
-        try out.append(allocator, try unescapeSegment(allocator, seg));
-    }
-    return out.toOwnedSlice(allocator);
-}
-
-fn unescapeSegment(allocator: Allocator, seg: []const u8) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(allocator);
-    var i: usize = 0;
-    while (i < seg.len) {
-        if (seg[i] == '~' and i + 1 < seg.len) {
-            if (seg[i + 1] == '1') {
-                try out.append(allocator, '/');
-                i += 2;
-                continue;
-            } else if (seg[i + 1] == '0') {
-                try out.append(allocator, '~');
-                i += 2;
-                continue;
-            }
-        }
-        try out.append(allocator, seg[i]);
-        i += 1;
-    }
-    return out.toOwnedSlice(allocator);
 }

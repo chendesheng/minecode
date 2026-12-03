@@ -225,7 +225,314 @@ pub const EvaluationContext = struct {
     schema_draft: SchemaDraft,
     explicit_schema_draft: ?SchemaDraft = null,
     active_vocabularies: ?*const Vocabularies = null,
+    regex_cache: ?*strings.RegexCache = null,
+    track_unevaluated_props: bool = false,
+
+    fn forChild(self: EvaluationContext) EvaluationContext {
+        var c = self;
+        c.track_unevaluated_props = false;
+        return c;
+    }
 };
+
+/// Single-pass keyword view over a `SchemaObject`'s flat key/value slices.
+/// Most schema objects have 1–5 properties; scanning the flat arrays once
+/// avoids 15–25 hash-table lookups per validated AST node.
+const SchemaKeywords = struct {
+    recursive_ref: ?[]const u8 = null,
+    type_val: ?SchemaValue = null,
+    all_of: ?[]const SchemaValue = null,
+    not_val: ?SchemaValue = null,
+    any_of: ?[]const SchemaValue = null,
+    one_of: ?[]const SchemaValue = null,
+    if_val: ?SchemaValue = null,
+    then_val: ?SchemaValue = null,
+    else_val: ?SchemaValue = null,
+    enum_arr: ?[]const SchemaValue = null,
+    const_val: ?SchemaValue = null,
+    deprecation_message: ?[]const u8 = null,
+    deprecated: bool = false,
+    error_message: ?[]const u8 = null,
+    pattern_error_message: ?[]const u8 = null,
+    // String keywords
+    min_length: ?f64 = null,
+    max_length: ?f64 = null,
+    pattern: ?[]const u8 = null,
+    format: ?[]const u8 = null,
+    // Number keywords
+    multiple_of: ?f64 = null,
+    minimum: ?f64 = null,
+    maximum: ?f64 = null,
+    exclusive_minimum: ?SchemaValue = null,
+    exclusive_maximum: ?SchemaValue = null,
+    // Array keywords
+    items: ?SchemaValue = null,
+    prefix_items: ?[]const SchemaValue = null,
+    additional_items: ?SchemaValue = null,
+    contains: ?SchemaValue = null,
+    min_contains: ?f64 = null,
+    max_contains: ?f64 = null,
+    unevaluated_items: ?SchemaValue = null,
+    min_items: ?f64 = null,
+    max_items: ?f64 = null,
+    unique_items: bool = false,
+    // Object keywords
+    required: ?[]const SchemaValue = null,
+    properties: ?*SchemaObject = null,
+    pattern_properties: ?*SchemaObject = null,
+    additional_properties: ?SchemaValue = null,
+    dependent_required: ?*SchemaObject = null,
+    dependent_schemas: ?*SchemaObject = null,
+    unevaluated_properties: ?SchemaValue = null,
+    max_properties: ?f64 = null,
+    min_properties: ?f64 = null,
+    dependencies: ?*SchemaObject = null,
+    property_names: ?SchemaValue = null,
+
+    fn extract(schema: *const SchemaObject) SchemaKeywords {
+        var kw = SchemaKeywords{};
+        const keys = schema.props.keys();
+        const vals = schema.props.values();
+        for (keys, vals) |k, v| {
+            if (k.len == 0) continue;
+            switch (k[0]) {
+                '$' => {
+                    if (std.mem.eql(u8, k, "$recursiveRef") and v == .string) kw.recursive_ref = v.string;
+                },
+                'a' => {
+                    if (std.mem.eql(u8, k, "allOf") and v == .array) {
+                        kw.all_of = v.array.items;
+                    } else if (std.mem.eql(u8, k, "anyOf") and v == .array) {
+                        kw.any_of = v.array.items;
+                    } else if (std.mem.eql(u8, k, "additionalProperties")) {
+                        kw.additional_properties = v;
+                    } else if (std.mem.eql(u8, k, "additionalItems")) {
+                        kw.additional_items = v;
+                    }
+                },
+                'c' => {
+                    if (std.mem.eql(u8, k, "const")) {
+                        kw.const_val = v;
+                    } else if (std.mem.eql(u8, k, "contains")) {
+                        kw.contains = v;
+                    }
+                },
+                'd' => {
+                    if (std.mem.eql(u8, k, "deprecationMessage") and v == .string) {
+                        kw.deprecation_message = v.string;
+                    } else if (std.mem.eql(u8, k, "deprecated") and v == .bool) {
+                        kw.deprecated = v.bool;
+                    } else if (std.mem.eql(u8, k, "dependentRequired") and v == .object) {
+                        kw.dependent_required = v.object;
+                    } else if (std.mem.eql(u8, k, "dependentSchemas") and v == .object) {
+                        kw.dependent_schemas = v.object;
+                    } else if (std.mem.eql(u8, k, "dependencies") and v == .object) {
+                        kw.dependencies = v.object;
+                    }
+                },
+                'e' => {
+                    if (std.mem.eql(u8, k, "enum") and v == .array) {
+                        kw.enum_arr = v.array.items;
+                    } else if (std.mem.eql(u8, k, "else")) {
+                        kw.else_val = v;
+                    } else if (std.mem.eql(u8, k, "errorMessage") and v == .string) {
+                        kw.error_message = v.string;
+                    } else if (std.mem.eql(u8, k, "exclusiveMinimum")) {
+                        kw.exclusive_minimum = v;
+                    } else if (std.mem.eql(u8, k, "exclusiveMaximum")) {
+                        kw.exclusive_maximum = v;
+                    }
+                },
+                'f' => {
+                    if (std.mem.eql(u8, k, "format") and v == .string) kw.format = v.string;
+                },
+                'i' => {
+                    if (std.mem.eql(u8, k, "items")) {
+                        kw.items = v;
+                    } else if (std.mem.eql(u8, k, "if")) {
+                        kw.if_val = v;
+                    }
+                },
+                'm' => {
+                    if (v == .number) {
+                        if (std.mem.eql(u8, k, "minimum")) {
+                            kw.minimum = v.number;
+                        } else if (std.mem.eql(u8, k, "maximum")) {
+                            kw.maximum = v.number;
+                        } else if (std.mem.eql(u8, k, "multipleOf")) {
+                            kw.multiple_of = v.number;
+                        } else if (std.mem.eql(u8, k, "minLength")) {
+                            kw.min_length = v.number;
+                        } else if (std.mem.eql(u8, k, "maxLength")) {
+                            kw.max_length = v.number;
+                        } else if (std.mem.eql(u8, k, "minItems")) {
+                            kw.min_items = v.number;
+                        } else if (std.mem.eql(u8, k, "maxItems")) {
+                            kw.max_items = v.number;
+                        } else if (std.mem.eql(u8, k, "minContains")) {
+                            kw.min_contains = v.number;
+                        } else if (std.mem.eql(u8, k, "maxContains")) {
+                            kw.max_contains = v.number;
+                        } else if (std.mem.eql(u8, k, "minProperties")) {
+                            kw.min_properties = v.number;
+                        } else if (std.mem.eql(u8, k, "maxProperties")) {
+                            kw.max_properties = v.number;
+                        }
+                    }
+                },
+                'n' => {
+                    if (std.mem.eql(u8, k, "not")) kw.not_val = v;
+                },
+                'o' => {
+                    if (std.mem.eql(u8, k, "oneOf") and v == .array) kw.one_of = v.array.items;
+                },
+                'p' => {
+                    if (std.mem.eql(u8, k, "properties") and v == .object) {
+                        kw.properties = v.object;
+                    } else if (std.mem.eql(u8, k, "pattern") and v == .string) {
+                        kw.pattern = v.string;
+                    } else if (std.mem.eql(u8, k, "patternProperties") and v == .object) {
+                        kw.pattern_properties = v.object;
+                    } else if (std.mem.eql(u8, k, "prefixItems") and v == .array) {
+                        kw.prefix_items = v.array.items;
+                    } else if (std.mem.eql(u8, k, "propertyNames")) {
+                        kw.property_names = v;
+                    } else if (std.mem.eql(u8, k, "patternErrorMessage") and v == .string) {
+                        kw.pattern_error_message = v.string;
+                    }
+                },
+                'r' => {
+                    if (std.mem.eql(u8, k, "required") and v == .array) kw.required = v.array.items;
+                },
+                't' => {
+                    if (std.mem.eql(u8, k, "type")) {
+                        kw.type_val = v;
+                    } else if (std.mem.eql(u8, k, "then")) {
+                        kw.then_val = v;
+                    }
+                },
+                'u' => {
+                    if (std.mem.eql(u8, k, "unevaluatedProperties")) {
+                        kw.unevaluated_properties = v;
+                    } else if (std.mem.eql(u8, k, "unevaluatedItems")) {
+                        kw.unevaluated_items = v;
+                    } else if (std.mem.eql(u8, k, "uniqueItems") and v == .bool) {
+                        kw.unique_items = v.bool;
+                    }
+                },
+                else => {},
+            }
+        }
+        return kw;
+    }
+};
+
+pub fn schemaValueEqlAstNode(sv: SchemaValue, node: *const ASTNode) bool {
+    return switch (sv) {
+        .null => node.type == .null,
+        .bool => |b| node.type == .boolean and node.boolValue() == b,
+        .number => |n| node.type == .number and node.numberValue() == n,
+        .string => |s| node.type == .string and std.mem.eql(u8, s, node.stringValue()),
+        .array => |arr| blk: {
+            if (node.type != .array) break :blk false;
+            const items = node.items();
+            if (arr.items.len != items.len) break :blk false;
+            for (arr.items, items) |x, y| {
+                if (!schemaValueEqlAstNode(x, y)) break :blk false;
+            }
+            break :blk true;
+        },
+        .object => |obj| blk: {
+            if (node.type != .object) break :blk false;
+            const props = node.properties();
+            // Deduplicate node keys (last wins, matching JS/getNodeValue semantics) when checking equality.
+            // Fast path: most schema const/enum objects have distinct keys.
+            var unique_count: usize = 0;
+            for (props, 0..) |p, idx| {
+                if (p.valueNode() == null) continue;
+                const k = p.keyNode().stringValue();
+                // Check if superseded by a later property with the same key.
+                var later = false;
+                for (props[idx + 1 ..]) |q| {
+                    if (q.valueNode() != null and std.mem.eql(u8, q.keyNode().stringValue(), k)) {
+                        later = true;
+                        break;
+                    }
+                }
+                if (later) continue;
+                unique_count += 1;
+                const sv_val = obj.props.get(k) orelse break :blk false;
+                if (!schemaValueEqlAstNode(sv_val, p.valueNode().?)) break :blk false;
+            }
+            break :blk unique_count == obj.props.count();
+        },
+    };
+}
+
+fn astNodeEql(a: *const ASTNode, b: *const ASTNode) bool {
+    if (a.type != b.type) return false;
+    return switch (a.type) {
+        .null => true,
+        .boolean => a.boolValue() == b.boolValue(),
+        .number => a.numberValue() == b.numberValue(),
+        .string => std.mem.eql(u8, a.stringValue(), b.stringValue()),
+        .array => blk: {
+            const ai = a.items();
+            const bi = b.items();
+            if (ai.len != bi.len) break :blk false;
+            for (ai, bi) |x, y| {
+                if (!astNodeEql(x, y)) break :blk false;
+            }
+            break :blk true;
+        },
+        .object => blk: {
+            const ap = a.properties();
+            const bp = b.properties();
+            // Count unique valid keys in a and verify each matches b's last value for that key.
+            var a_unique: usize = 0;
+            for (ap, 0..) |p, idx| {
+                const av = p.valueNode() orelse continue;
+                const k = p.keyNode().stringValue();
+                var later = false;
+                for (ap[idx + 1 ..]) |q| {
+                    if (q.valueNode() != null and std.mem.eql(u8, q.keyNode().stringValue(), k)) {
+                        later = true;
+                        break;
+                    }
+                }
+                if (later) continue;
+                a_unique += 1;
+                var bv: ?*const ASTNode = null;
+                var j = bp.len;
+                while (j > 0) {
+                    j -= 1;
+                    if (bp[j].valueNode()) |v| {
+                        if (std.mem.eql(u8, bp[j].keyNode().stringValue(), k)) {
+                            bv = v;
+                            break;
+                        }
+                    }
+                }
+                if (bv == null or !astNodeEql(av, bv.?)) break :blk false;
+            }
+            var b_unique: usize = 0;
+            for (bp, 0..) |p, idx| {
+                if (p.valueNode() == null) continue;
+                const k = p.keyNode().stringValue();
+                var later = false;
+                for (bp[idx + 1 ..]) |q| {
+                    if (q.valueNode() != null and std.mem.eql(u8, q.keyNode().stringValue(), k)) {
+                        later = true;
+                        break;
+                    }
+                }
+                if (!later) b_unique += 1;
+            }
+            break :blk a_unique == b_unique;
+        },
+        .property => true,
+    };
+}
 
 pub const SchemaCollector = struct {
     arena: Allocator,
@@ -266,6 +573,8 @@ pub const ValidationResult = struct {
     problems: std.ArrayListUnmanaged(IProblem) = .empty,
     properties_matches: usize = 0,
     processed_properties: std.StringHashMapUnmanaged(void) = .empty,
+    evaluated_array_prefix: usize = 0,
+    processed_indices: std.AutoHashMapUnmanaged(usize, void) = .empty,
     properties_value_matches: usize = 0,
     primary_value_matches: usize = 0,
     enum_value_match: bool = false,
@@ -283,7 +592,9 @@ pub const ValidationResult = struct {
     }
 
     pub fn merge(self: *ValidationResult, other: *const ValidationResult) Allocator.Error!void {
-        try self.problems.appendSlice(self.arena, other.problems.items);
+        if (other.problems.items.len > 0) {
+            try self.problems.appendSlice(self.arena, other.problems.items);
+        }
         self.properties_matches += other.properties_matches;
         self.properties_value_matches += other.properties_value_matches;
         try self.mergeProcessedProperties(other);
@@ -308,7 +619,9 @@ pub const ValidationResult = struct {
     }
 
     pub fn mergePropertyMatch(self: *ValidationResult, prop_result: *const ValidationResult) Allocator.Error!void {
-        try self.problems.appendSlice(self.arena, prop_result.problems.items);
+        if (prop_result.problems.items.len > 0) {
+            try self.problems.appendSlice(self.arena, prop_result.problems.items);
+        }
         self.properties_matches += 1;
         if (prop_result.enum_value_match or (!prop_result.hasProblems() and prop_result.properties_matches > 0)) {
             self.properties_value_matches += 1;
@@ -319,10 +632,27 @@ pub const ValidationResult = struct {
     }
 
     pub fn mergeProcessedProperties(self: *ValidationResult, other: *const ValidationResult) Allocator.Error!void {
-        var it = other.processed_properties.keyIterator();
-        while (it.next()) |key| {
-            try self.processed_properties.put(self.arena, key.*, {});
+        if (other.evaluated_array_prefix > self.evaluated_array_prefix) {
+            self.evaluated_array_prefix = other.evaluated_array_prefix;
         }
+        if (other.processed_indices.count() > 0) {
+            var idx_it = other.processed_indices.keyIterator();
+            while (idx_it.next()) |idx| {
+                if (idx.* >= self.evaluated_array_prefix) {
+                    try self.processed_indices.put(self.arena, idx.*, {});
+                }
+            }
+        }
+        if (other.processed_properties.count() > 0) {
+            var it = other.processed_properties.keyIterator();
+            while (it.next()) |key| {
+                try self.processed_properties.put(self.arena, key.*, {});
+            }
+        }
+    }
+
+    pub fn isIndexProcessed(self: *const ValidationResult, idx: usize) bool {
+        return idx < self.evaluated_array_prefix or self.processed_indices.contains(idx);
     }
 
     pub fn compare(self: *const ValidationResult, other: *const ValidationResult) i32 {
@@ -396,6 +726,21 @@ pub const JSONDocument = struct {
         schema_draft: ?SchemaDraft,
         active_vocabularies: ?*const Vocabularies,
     ) Allocator.Error!?[]Diagnostic {
+        var local_cache = strings.RegexCache.init(allocator);
+        defer local_cache.deinit();
+        return self.validateWithCache(allocator, text_document, schema_opt, severity, schema_draft, active_vocabularies, &local_cache);
+    }
+
+    pub fn validateWithCache(
+        self: *const JSONDocument,
+        allocator: Allocator,
+        text_document: *TextDocument,
+        schema_opt: ?*SchemaObject,
+        severity: DiagnosticSeverity,
+        schema_draft: ?SchemaDraft,
+        active_vocabularies: ?*const Vocabularies,
+        regex_cache: ?*strings.RegexCache,
+    ) Allocator.Error!?[]Diagnostic {
         const root = self.root orelse return null;
         const schema = schema_opt orelse return null;
 
@@ -409,6 +754,7 @@ pub const JSONDocument = struct {
             .schema_draft = drafts.effective_draft,
             .explicit_schema_draft = drafts.explicit_draft,
             .active_vocabularies = active_vocabularies,
+            .regex_cache = regex_cache,
         };
         var collector = SchemaCollector{ .arena = a, .noop = true };
         var schema_stack: std.ArrayListUnmanaged(*SchemaObject) = .empty;
@@ -447,6 +793,20 @@ pub const JSONDocument = struct {
         exclude: ?*const ASTNode,
         active_vocabularies: ?*const Vocabularies,
     ) Allocator.Error![]IApplicableSchema {
+        var local_cache = strings.RegexCache.init(allocator);
+        defer local_cache.deinit();
+        return self.getMatchingSchemasWithCache(allocator, schema_opt, focus_offset, exclude, active_vocabularies, &local_cache);
+    }
+
+    pub fn getMatchingSchemasWithCache(
+        self: *const JSONDocument,
+        allocator: Allocator,
+        schema_opt: ?*SchemaObject,
+        focus_offset: ?usize,
+        exclude: ?*const ASTNode,
+        active_vocabularies: ?*const Vocabularies,
+        regex_cache: ?*strings.RegexCache,
+    ) Allocator.Error![]IApplicableSchema {
         const root = self.root orelse return try allocator.alloc(IApplicableSchema, 0);
         const schema = schema_opt orelse return try allocator.alloc(IApplicableSchema, 0);
 
@@ -460,6 +820,7 @@ pub const JSONDocument = struct {
             .schema_draft = drafts.effective_draft,
             .explicit_schema_draft = drafts.explicit_draft,
             .active_vocabularies = active_vocabularies,
+            .regex_cache = regex_cache,
         };
         var collector = SchemaCollector{
             .arena = a,
@@ -539,7 +900,11 @@ fn validateNode(
     }
     const node = n;
 
-    if (schema.getString("$recursiveRef") != null) {
+    const kw = SchemaKeywords.extract(schema);
+    var eff_ctx = context;
+    if (kw.unevaluated_properties != null) eff_ctx.track_unevaluated_props = true;
+
+    if (kw.recursive_ref != null) {
         var current_resource_root: ?*SchemaObject = null;
         var idx = schema_stack.items.len;
         while (idx > 0) {
@@ -562,7 +927,7 @@ fn validateNode(
         }
         if (target_schema) |ts| {
             if (ts != schema) {
-                try validateNode(arena, node, ts, validation_result, matching_schemas, context, schema_stack, schema_roots);
+                try validateNode(arena, node, ts, validation_result, matching_schemas, eff_ctx, schema_stack, schema_roots);
             }
         }
     }
@@ -595,18 +960,18 @@ fn validateNode(
                 }
             }
             if (target_schema != schema) {
-                try validateNode(arena, node, target_schema, validation_result, matching_schemas, context, schema_stack, schema_roots);
+                try validateNode(arena, node, target_schema, validation_result, matching_schemas, eff_ctx, schema_stack, schema_roots);
             }
         }
     }
 
-    try validateGenericNode(arena, node, schema, validation_result, matching_schemas, context, schema_stack, schema_roots);
+    try validateGenericNode(arena, node, &kw, validation_result, matching_schemas, eff_ctx, schema_stack, schema_roots);
 
     switch (node.type) {
-        .object => try validateObjectNode(arena, node, schema, validation_result, matching_schemas, context, schema_stack, schema_roots),
-        .array => try validateArrayNode(arena, node, schema, validation_result, matching_schemas, context, schema_stack, schema_roots),
-        .string => try validateStringNode(arena, node, schema, validation_result, context),
-        .number => try validateNumberNode(arena, node, schema, validation_result, context),
+        .object => try validateObjectNode(arena, node, &kw, validation_result, matching_schemas, eff_ctx, schema_stack, schema_roots),
+        .array => try validateArrayNode(arena, node, &kw, validation_result, matching_schemas, eff_ctx, schema_stack, schema_roots),
+        .string => try validateStringNode(arena, node, &kw, validation_result, eff_ctx),
+        .number => try validateNumberNode(arena, node, &kw, validation_result, eff_ctx),
         else => {},
     }
 
@@ -630,14 +995,14 @@ fn matchesType(node: *const ASTNode, type_name: []const u8) bool {
 fn validateGenericNode(
     arena: Allocator,
     node: *const ASTNode,
-    schema: *SchemaObject,
+    kw: *const SchemaKeywords,
     validation_result: *ValidationResult,
     matching_schemas: *SchemaCollector,
     context: EvaluationContext,
     schema_stack: *std.ArrayListUnmanaged(*SchemaObject),
     schema_roots: *std.ArrayListUnmanaged(*SchemaObject),
 ) Allocator.Error!void {
-    if (schema.get("type")) |type_val| {
+    if (kw.type_val) |type_val| {
         if (isKeywordEnabledInContext("type", context)) {
             switch (type_val) {
                 .array => |arr| {
@@ -649,7 +1014,7 @@ fn validateGenericNode(
                         }
                     }
                     if (!matched) {
-                        const msg = if (schema.getString("errorMessage")) |em|
+                        const msg = if (kw.error_message) |em|
                             em
                         else blk: {
                             var buf: std.ArrayListUnmanaged(u8) = .empty;
@@ -673,7 +1038,7 @@ fn validateGenericNode(
                 },
                 .string => |t| {
                     if (!matchesType(node, t)) {
-                        const msg = schema.getString("errorMessage") orelse
+                        const msg = kw.error_message orelse
                             try std.fmt.allocPrint(arena, "Incorrect type. Expected \"{s}\".", .{t});
                         try validation_result.problems.append(arena, .{
                             .location = .{ .offset = node.offset, .length = node.length },
@@ -686,7 +1051,7 @@ fn validateGenericNode(
         }
     }
 
-    if (schema.getArray("allOf")) |all_of| {
+    if (kw.all_of) |all_of| {
         if (isKeywordEnabledInContext("allOf", context)) {
             for (all_of) |sub_ref| {
                 const sub_schema = (try asSchema(arena, sub_ref)) orelse continue;
@@ -699,7 +1064,7 @@ fn validateGenericNode(
         }
     }
 
-    if (try asSchema(arena, schema.get("not"))) |not_schema| {
+    if (try asSchema(arena, kw.not_val)) |not_schema| {
         if (isKeywordEnabledInContext("not", context)) {
             var sub_res = ValidationResult.init(arena);
             var sub_match = matching_schemas.newSub();
@@ -707,7 +1072,7 @@ fn validateGenericNode(
             if (!sub_res.hasProblems()) {
                 try validation_result.problems.append(arena, .{
                     .location = .{ .offset = node.offset, .length = node.length },
-                    .message = schema.getString("errorMessage") orelse "Matches a schema that is not allowed.",
+                    .message = kw.error_message orelse "Matches a schema that is not allowed.",
                 });
             }
             for (sub_match.schemas.items) |*ms| {
@@ -717,18 +1082,18 @@ fn validateGenericNode(
         }
     }
 
-    if (schema.getArray("anyOf")) |any_of| {
+    if (kw.any_of) |any_of| {
         if (isKeywordEnabledInContext("anyOf", context)) {
             try testAlternatives(arena, node, any_of, false, validation_result, matching_schemas, context, schema_stack, schema_roots);
         }
     }
-    if (schema.getArray("oneOf")) |one_of| {
+    if (kw.one_of) |one_of| {
         if (isKeywordEnabledInContext("oneOf", context)) {
             try testAlternatives(arena, node, one_of, true, validation_result, matching_schemas, context, schema_stack, schema_roots);
         }
     }
 
-    if (try asSchema(arena, schema.get("if"))) |if_schema| {
+    if (try asSchema(arena, kw.if_val)) |if_schema| {
         if (isKeywordEnabledInContext("if", context)) {
             var sub_res = ValidationResult.init(arena);
             var sub_match = matching_schemas.newSub();
@@ -736,14 +1101,14 @@ fn validateGenericNode(
             try matching_schemas.merge(&sub_match);
             if (!sub_res.hasProblems()) {
                 try validation_result.mergeProcessedProperties(&sub_res);
-                if (try asSchema(arena, schema.get("then"))) |then_schema| {
+                if (try asSchema(arena, kw.then_val)) |then_schema| {
                     var branch_res = ValidationResult.init(arena);
                     var branch_match = matching_schemas.newSub();
                     try validateNode(arena, node, then_schema, &branch_res, &branch_match, context, schema_stack, schema_roots);
                     try validation_result.merge(&branch_res);
                     try matching_schemas.merge(&branch_match);
                 }
-            } else if (try asSchema(arena, schema.get("else"))) |else_schema| {
+            } else if (try asSchema(arena, kw.else_val)) |else_schema| {
                 var branch_res = ValidationResult.init(arena);
                 var branch_match = matching_schemas.newSub();
                 try validateNode(arena, node, else_schema, &branch_res, &branch_match, context, schema_stack, schema_roots);
@@ -753,13 +1118,11 @@ fn validateGenericNode(
         }
     }
 
-    if (schema.getArray("enum")) |enum_arr| {
+    if (kw.enum_arr) |enum_arr| {
         if (isKeywordEnabledInContext("enum", context)) {
-            var val = try getNodeValue(arena, node);
-            _ = &val;
             var enum_match = false;
             for (enum_arr) |e| {
-                if (e.eqlJsonValue(val)) {
+                if (schemaValueEqlAstNode(e, node)) {
                     enum_match = true;
                     break;
                 }
@@ -772,17 +1135,16 @@ fn validateGenericNode(
                 try validation_result.problems.append(arena, .{
                     .location = .{ .offset = node.offset, .length = node.length },
                     .code = .EnumValueMismatch,
-                    .message = schema.getString("errorMessage") orelse try formatEnumMismatchMessage(arena, enum_arr),
+                    .message = kw.error_message orelse try formatEnumMismatchMessage(arena, enum_arr),
                 });
             }
         }
     }
 
-    if (schema.get("const")) |const_val| {
+    if (kw.const_val) |const_val| {
         if (isKeywordEnabledInContext("const", context)) {
-            const val = try getNodeValue(arena, node);
-            if (!const_val.eqlJsonValue(val)) {
-                const msg = schema.getString("errorMessage") orelse blk: {
+            if (!schemaValueEqlAstNode(const_val, node)) {
+                const msg = kw.error_message orelse blk: {
                     const s = try schema_mod.stringifySchemaValue(arena, const_val);
                     break :blk try std.fmt.allocPrint(arena, "Value must be {s}.", .{s});
                 };
@@ -801,10 +1163,8 @@ fn validateGenericNode(
         }
     }
 
-    const dep_msg = schema.getString("deprecationMessage");
-    const is_deprecated = schema.getBool("deprecated") == true;
-    if (dep_msg != null or is_deprecated) {
-        const msg = dep_msg orelse "Value is deprecated";
+    if (kw.deprecation_message != null or kw.deprecated) {
+        const msg = kw.deprecation_message orelse "Value is deprecated";
         const target_node = if (node.parent != null and node.parent.?.type == .property) node.parent.? else node;
         try validation_result.problems.append(arena, .{
             .location = .{ .offset = target_node.offset, .length = target_node.length },
@@ -880,62 +1240,85 @@ fn testAlternatives(
 }
 
 fn tryDiscriminatorOptimization(arena: Allocator, node: *const ASTNode, alternatives: []const SchemaValue) Allocator.Error!?[]const SchemaValue {
-    if (alternatives.len < 2) return null;
+    if (alternatives.len < 2 or node.type != .object) return null;
+    const node_props = node.properties();
+    if (node_props.len == 0) return null;
 
-    if (node.type == .object and node.properties().len > 0) {
-        // key -> (discriminator_string_value -> list of alternative indices)
-        var const_map: std.StringHashMapUnmanaged(std.StringHashMapUnmanaged(std.ArrayListUnmanaged(usize))) = .empty;
-        for (alternatives, 0..) |alt_ref, alt_idx| {
-            const alt = (try asSchema(arena, alt_ref)) orelse return null;
-            const props = alt.getObject("properties") orelse return null;
-            var it = props.props.iterator();
-            while (it.next()) |entry| {
-                const prop_schema = (try asSchema(arena, entry.value_ptr.*)) orelse continue;
-                if (prop_schema.get("const")) |c| {
-                    if (c == .string) {
-                        const gop = try const_map.getOrPut(arena, entry.key_ptr.*);
-                        if (!gop.found_existing) gop.value_ptr.* = .empty;
-                        const vgop = try gop.value_ptr.getOrPut(arena, c.string);
-                        if (!vgop.found_existing) vgop.value_ptr.* = .empty;
-                        try vgop.value_ptr.append(arena, alt_idx);
-                    }
-                } else if (prop_schema.getArray("enum")) |enum_arr| {
-                    for (enum_arr) |ev| {
-                        if (ev == .string) {
-                            const gop = try const_map.getOrPut(arena, entry.key_ptr.*);
-                            if (!gop.found_existing) gop.value_ptr.* = .empty;
-                            const vgop = try gop.value_ptr.getOrPut(arena, ev.string);
-                            if (!vgop.found_existing) vgop.value_ptr.* = .empty;
-                            try vgop.value_ptr.append(arena, alt_idx);
-                        }
-                    }
-                }
-            }
-        }
-        var it = const_map.iterator();
-        while (it.next()) |entry| {
-            var covered: std.AutoHashMapUnmanaged(usize, void) = .empty;
-            var vit = entry.value_ptr.valueIterator();
-            while (vit.next()) |indices| {
-                for (indices.items) |idx| try covered.put(arena, idx, {});
-            }
-            if (covered.count() == alternatives.len) {
-                for (node.properties()) |prop| {
-                    if (std.mem.eql(u8, prop.keyNode().stringValue(), entry.key_ptr.*)) {
-                        if (prop.valueNode()) |vn| {
-                            if (vn.type == .string) {
-                                if (entry.value_ptr.get(vn.stringValue())) |matching| {
-                                    var out = try arena.alloc(SchemaValue, matching.items.len);
-                                    for (matching.items, 0..) |idx, j| out[j] = alternatives[idx];
-                                    return out;
-                                }
-                            }
-                        }
-                        break;
-                    }
-                }
+    // Quick check: every alternative must be an object schema with a `properties` map.
+    for (alternatives) |alt_ref| {
+        if (alt_ref != .object) return null;
+        if (alt_ref.object.getObject("properties") == null) return null;
+    }
+
+    // Probe each string property on `node` directly instead of building nested
+    // hash maps over all properties of all alternatives on every validation.
+    for (node_props) |prop| {
+        const vn = prop.valueNode() orelse continue;
+        if (vn.type != .string) continue;
+        const key = prop.keyNode().stringValue();
+        const val = vn.stringValue();
+
+        var all_have_disc = true;
+        var match_count: usize = 0;
+        for (alternatives) |alt_ref| {
+            const props = alt_ref.object.getObject("properties").?;
+            const prop_val = props.get(key) orelse {
+                all_have_disc = false;
+                break;
+            };
+            if (prop_val != .object) {
+                all_have_disc = false;
                 break;
             }
+            const ps = prop_val.object;
+            if (ps.get("const")) |c| {
+                if (c != .string) {
+                    all_have_disc = false;
+                    break;
+                }
+                if (std.mem.eql(u8, c.string, val)) match_count += 1;
+            } else if (ps.getArray("enum")) |enum_arr| {
+                var has_str = false;
+                var matched_alt = false;
+                for (enum_arr) |ev| {
+                    if (ev == .string) {
+                        has_str = true;
+                        if (std.mem.eql(u8, ev.string, val)) matched_alt = true;
+                    }
+                }
+                if (!has_str) {
+                    all_have_disc = false;
+                    break;
+                }
+                if (matched_alt) match_count += 1;
+            } else {
+                all_have_disc = false;
+                break;
+            }
+        }
+        if (all_have_disc) {
+            if (match_count == 0) return null;
+            var out = try arena.alloc(SchemaValue, match_count);
+            var j: usize = 0;
+            for (alternatives) |alt_ref| {
+                const ps = alt_ref.object.getObject("properties").?.get(key).?.object;
+                var matched_alt = false;
+                if (ps.get("const")) |c| {
+                    matched_alt = std.mem.eql(u8, c.string, val);
+                } else if (ps.getArray("enum")) |enum_arr| {
+                    for (enum_arr) |ev| {
+                        if (ev == .string and std.mem.eql(u8, ev.string, val)) {
+                            matched_alt = true;
+                            break;
+                        }
+                    }
+                }
+                if (matched_alt) {
+                    out[j] = alt_ref;
+                    j += 1;
+                }
+            }
+            return out;
         }
     }
     return null;
@@ -984,13 +1367,13 @@ fn normalizeFloat(float_val: f64) ?NormalizedFloat {
 fn validateNumberNode(
     arena: Allocator,
     node: *const ASTNode,
-    schema: *SchemaObject,
+    kw: *const SchemaKeywords,
     validation_result: *ValidationResult,
     context: EvaluationContext,
 ) Allocator.Error!void {
     const val = node.numberValue();
 
-    if (schema.getNumber("multipleOf")) |mult| {
+    if (kw.multiple_of) |mult| {
         if (isKeywordEnabledInContext("multipleOf", context)) {
             var remainder: f64 = -1;
             if (!std.math.isNan(mult) and !std.math.isInf(mult) and @trunc(mult) == mult) {
@@ -1025,10 +1408,10 @@ fn validateNumberNode(
         }
     }
 
-    const min_val = schema.getNumber("minimum");
-    const max_val = schema.getNumber("maximum");
-    const excl_min_raw = schema.get("exclusiveMinimum");
-    const excl_max_raw = schema.get("exclusiveMaximum");
+    const min_val = kw.minimum;
+    const max_val = kw.maximum;
+    const excl_min_raw = kw.exclusive_minimum;
+    const excl_max_raw = kw.exclusive_maximum;
 
     const excl_min: ?f64 = if (excl_min_raw) |em| switch (em) {
         .number => |n| n,
@@ -1085,16 +1468,124 @@ fn validateNumberNode(
     }
 }
 
+fn isHexDigit(ch: u8) bool {
+    return (ch >= '0' and ch <= '9') or (ch >= 'a' and ch <= 'f') or (ch >= 'A' and ch <= 'F');
+}
+
+fn isAsciiDigit(ch: u8) bool {
+    return ch >= '0' and ch <= '9';
+}
+
+fn isValidColorHex(val: []const u8) bool {
+    if (val.len != 4 and val.len != 5 and val.len != 7 and val.len != 9) return false;
+    if (val[0] != '#') return false;
+    for (val[1..]) |ch| {
+        if (!isHexDigit(ch)) return false;
+    }
+    return true;
+}
+
+fn isValidUuid(val: []const u8) bool {
+    if (val.len != 36) return false;
+    if (val[8] != '-' or val[13] != '-' or val[18] != '-' or val[23] != '-') return false;
+    for (val, 0..) |ch, i| {
+        if (i == 8 or i == 13 or i == 18 or i == 23) continue;
+        if (!isHexDigit(ch)) return false;
+    }
+    return true;
+}
+
+fn isValidIpv4(val: []const u8) bool {
+    var parts: usize = 0;
+    var i: usize = 0;
+    while (true) {
+        const start = i;
+        var octet: u16 = 0;
+        while (i < val.len and isAsciiDigit(val[i])) : (i += 1) {
+            octet = octet * 10 + (val[i] - '0');
+            if (octet > 255) return false;
+        }
+        const seg_len = i - start;
+        if (seg_len == 0 or seg_len > 3) return false;
+        if (seg_len > 1 and val[start] == '0') return false;
+        parts += 1;
+        if (parts == 4) return i == val.len;
+        if (i >= val.len or val[i] != '.') return false;
+        i += 1;
+    }
+}
+
+fn isValidRfc3339Date(val: []const u8) bool {
+    if (val.len != 10) return false;
+    if (val[4] != '-' or val[7] != '-') return false;
+    if (!isAsciiDigit(val[0]) or !isAsciiDigit(val[1]) or !isAsciiDigit(val[2]) or !isAsciiDigit(val[3])) return false;
+    if (!isAsciiDigit(val[5]) or !isAsciiDigit(val[6])) return false;
+    if (!isAsciiDigit(val[8]) or !isAsciiDigit(val[9])) return false;
+    const month = (val[5] - '0') * 10 + (val[6] - '0');
+    const day = (val[8] - '0') * 10 + (val[9] - '0');
+    return month >= 1 and month <= 12 and day >= 1 and day <= 31;
+}
+
+fn isValidRfc3339Time(val: []const u8) bool {
+    if (val.len < 9) return false;
+    if (val[2] != ':' or val[5] != ':') return false;
+    if (!isAsciiDigit(val[0]) or !isAsciiDigit(val[1]) or
+        !isAsciiDigit(val[3]) or !isAsciiDigit(val[4]) or
+        !isAsciiDigit(val[6]) or !isAsciiDigit(val[7])) return false;
+    const hour = (val[0] - '0') * 10 + (val[1] - '0');
+    const min = (val[3] - '0') * 10 + (val[4] - '0');
+    const sec = (val[6] - '0') * 10 + (val[7] - '0');
+    if (hour > 23 or min > 59 or sec > 60) return false;
+    var i: usize = 8;
+    if (i < val.len and val[i] == '.') {
+        i += 1;
+        const frac_start = i;
+        while (i < val.len and isAsciiDigit(val[i])) : (i += 1) {}
+        if (i == frac_start) return false;
+    }
+    if (i >= val.len) return false;
+    if (val[i] == 'Z' or val[i] == 'z') {
+        return i + 1 == val.len;
+    }
+    if (val[i] == '+' or val[i] == '-') {
+        if (i + 6 != val.len) return false;
+        if (val[i + 3] != ':') return false;
+        if (!isAsciiDigit(val[i + 1]) or !isAsciiDigit(val[i + 2]) or
+            !isAsciiDigit(val[i + 4]) or !isAsciiDigit(val[i + 5])) return false;
+        const tz_h = (val[i + 1] - '0') * 10 + (val[i + 2] - '0');
+        const tz_m = (val[i + 4] - '0') * 10 + (val[i + 5] - '0');
+        return tz_h <= 23 and tz_m <= 59;
+    }
+    return false;
+}
+
+fn isValidRfc3339DateTime(val: []const u8) bool {
+    if (val.len < 20) return false;
+    if (val[10] != 'T' and val[10] != 't') return false;
+    return isValidRfc3339Date(val[0..10]) and isValidRfc3339Time(val[11..]);
+}
+
+fn validateFastFormat(fmt: []const u8, val: []const u8) ?bool {
+    if (std.mem.eql(u8, fmt, "color-hex")) return isValidColorHex(val);
+    if (std.mem.eql(u8, fmt, "uuid")) return isValidUuid(val);
+    if (std.mem.eql(u8, fmt, "ipv4")) return isValidIpv4(val);
+    if (std.mem.eql(u8, fmt, "date")) return isValidRfc3339Date(val);
+    if (std.mem.eql(u8, fmt, "time")) return isValidRfc3339Time(val);
+    if (std.mem.eql(u8, fmt, "date-time")) return isValidRfc3339DateTime(val);
+    return null;
+}
+
 fn validateStringNode(
     arena: Allocator,
     node: *const ASTNode,
-    schema: *SchemaObject,
+    kw: *const SchemaKeywords,
     validation_result: *ValidationResult,
     context: EvaluationContext,
 ) Allocator.Error!void {
+    if (kw.min_length == null and kw.max_length == null and kw.pattern == null and kw.format == null) return;
     const val = node.stringValue();
 
-    if (schema.getNumber("minLength")) |min_len| {
+    if (kw.min_length) |min_len| {
         if (@as(f64, @floatFromInt(strings.stringLength(val))) < min_len and isKeywordEnabledInContext("minLength", context)) {
             var buf: [64]u8 = undefined;
             try validation_result.problems.append(arena, .{
@@ -1104,7 +1595,7 @@ fn validateStringNode(
         }
     }
 
-    if (schema.getNumber("maxLength")) |max_len| {
+    if (kw.max_length) |max_len| {
         if (@as(f64, @floatFromInt(strings.stringLength(val))) > max_len and isKeywordEnabledInContext("maxLength", context)) {
             var buf: [64]u8 = undefined;
             try validation_result.problems.append(arena, .{
@@ -1114,24 +1605,30 @@ fn validateStringNode(
         }
     }
 
-    if (schema.getString("pattern")) |pattern| {
+    if (kw.pattern) |pattern| {
         if (isKeywordEnabledInContext("pattern", context)) {
-            if (strings.extendedRegExp(arena, pattern)) |re| {
-                defer re.deinit();
-                if (!re.testMatch(val)) {
-                    const msg = schema.getString("patternErrorMessage") orelse
-                        schema.getString("errorMessage") orelse
-                        try std.fmt.allocPrint(arena, "String does not match the pattern of \"{s}\".", .{pattern});
-                    try validation_result.problems.append(arena, .{
-                        .location = .{ .offset = node.offset, .length = node.length },
-                        .message = msg,
-                    });
+            var matched: ?bool = null;
+            if (context.regex_cache) |cache| {
+                if (cache.getExtended(pattern)) |re| {
+                    matched = re.testMatch(val);
                 }
+            } else if (strings.extendedRegExp(arena, pattern)) |re| {
+                defer re.deinit();
+                matched = re.testMatch(val);
+            }
+            if (matched == false) {
+                const msg = kw.pattern_error_message orelse
+                    kw.error_message orelse
+                    try std.fmt.allocPrint(arena, "String does not match the pattern of \"{s}\".", .{pattern});
+                try validation_result.problems.append(arena, .{
+                    .location = .{ .offset = node.offset, .length = node.length },
+                    .message = msg,
+                });
             }
         }
     }
 
-    if (schema.getString("format")) |fmt| {
+    if (kw.format) |fmt| {
         if (isKeywordEnabledInContext("format", context) and vocabularies.isFormatAssertionEnabled(context.active_vocabularies, context.explicit_schema_draft)) {
             if (std.mem.eql(u8, fmt, "uri") or std.mem.eql(u8, fmt, "uri-reference")) {
                 var err_msg: ?[]const u8 = null;
@@ -1147,8 +1644,8 @@ fn validateStringNode(
                     }
                 }
                 if (err_msg) |em| {
-                    const msg = schema.getString("patternErrorMessage") orelse
-                        schema.getString("errorMessage") orelse
+                    const msg = kw.pattern_error_message orelse
+                        kw.error_message orelse
                         try std.fmt.allocPrint(arena, "String is not a URI: {s}", .{em});
                     try validation_result.problems.append(arena, .{
                         .location = .{ .offset = node.offset, .length = node.length },
@@ -1158,14 +1655,20 @@ fn validateStringNode(
             } else if (getFormatSpec(fmt)) |spec| {
                 var valid = false;
                 if (val.len > 0) {
-                    if (strings.compileJsRegExp(arena, spec.pattern, .{ .ignore_case = spec.ignore_case })) |re| {
+                    if (validateFastFormat(fmt, val)) |fast_ok| {
+                        valid = fast_ok;
+                    } else if (context.regex_cache) |cache| {
+                        if (cache.getFormat(fmt, spec.pattern, .{ .ignore_case = spec.ignore_case })) |re| {
+                            valid = re.testMatch(val);
+                        }
+                    } else if (strings.compileJsRegExp(arena, spec.pattern, .{ .ignore_case = spec.ignore_case })) |re| {
                         defer re.deinit();
                         valid = re.testMatch(val);
                     }
                 }
                 if (!valid) {
-                    const msg = schema.getString("patternErrorMessage") orelse
-                        schema.getString("errorMessage") orelse
+                    const msg = kw.pattern_error_message orelse
+                        kw.error_message orelse
                         spec.error_message;
                     try validation_result.problems.append(arena, .{
                         .location = .{ .offset = node.offset, .length = node.length },
@@ -1180,7 +1683,7 @@ fn validateStringNode(
 fn validateArrayNode(
     arena: Allocator,
     node: *const ASTNode,
-    schema: *SchemaObject,
+    kw: *const SchemaKeywords,
     validation_result: *ValidationResult,
     matching_schemas: *SchemaCollector,
     context: EvaluationContext,
@@ -1188,12 +1691,13 @@ fn validateArrayNode(
     schema_roots: *std.ArrayListUnmanaged(*SchemaObject),
 ) Allocator.Error!void {
     const items = node.items();
+    const child_ctx = context.forChild();
     var prefix_items_schemas: ?[]const SchemaValue = null;
     var additional_item_schema: ?SchemaValue = null;
-    const raw_items = schema.get("items");
+    const raw_items = kw.items;
 
     if (@backingInt(context.schema_draft) >= @backingInt(SchemaDraft.v2020_12)) {
-        prefix_items_schemas = schema.getArray("prefixItems");
+        prefix_items_schemas = kw.prefix_items;
         if (raw_items) |ri| {
             if (ri != .array) additional_item_schema = ri;
         }
@@ -1201,7 +1705,7 @@ fn validateArrayNode(
         if (raw_items) |ri| {
             if (ri == .array) {
                 prefix_items_schemas = ri.array.items;
-                additional_item_schema = schema.get("additionalItems");
+                additional_item_schema = kw.additional_items;
             } else {
                 additional_item_schema = ri;
             }
@@ -1214,11 +1718,12 @@ fn validateArrayNode(
         while (index < max) : (index += 1) {
             if (try asSchema(arena, prefix_arr[index])) |sub_schema| {
                 var item_res = ValidationResult.init(arena);
-                try validateNode(arena, items[index], sub_schema, &item_res, matching_schemas, context, schema_stack, schema_roots);
+                try validateNode(arena, items[index], sub_schema, &item_res, matching_schemas, child_ctx, schema_stack, schema_roots);
                 try validation_result.mergePropertyMatch(&item_res);
             }
-            const idx_key = try std.fmt.allocPrint(arena, "{d}", .{index});
-            try validation_result.processed_properties.put(arena, idx_key, {});
+        }
+        if (max > validation_result.evaluated_array_prefix) {
+            validation_result.evaluated_array_prefix = max;
         }
     }
 
@@ -1232,19 +1737,20 @@ fn validateArrayNode(
                             .message = try std.fmt.allocPrint(arena, "Array has too many items according to schema. Expected {d} or fewer.", .{index}),
                         });
                     }
-                    while (index < items.len) : (index += 1) {
-                        const idx_key = try std.fmt.allocPrint(arena, "{d}", .{index});
-                        try validation_result.processed_properties.put(arena, idx_key, {});
-                        validation_result.properties_value_matches += 1;
+                    validation_result.properties_value_matches += items.len - index;
+                    index = items.len;
+                    if (items.len > validation_result.evaluated_array_prefix) {
+                        validation_result.evaluated_array_prefix = items.len;
                     }
                 },
                 .object => |obj_schema| {
                     while (index < items.len) : (index += 1) {
                         var item_res = ValidationResult.init(arena);
-                        try validateNode(arena, items[index], obj_schema, &item_res, matching_schemas, context, schema_stack, schema_roots);
+                        try validateNode(arena, items[index], obj_schema, &item_res, matching_schemas, child_ctx, schema_stack, schema_roots);
                         try validation_result.mergePropertyMatch(&item_res);
-                        const idx_key = try std.fmt.allocPrint(arena, "{d}", .{index});
-                        try validation_result.processed_properties.put(arena, idx_key, {});
+                    }
+                    if (items.len > validation_result.evaluated_array_prefix) {
+                        validation_result.evaluated_array_prefix = items.len;
                     }
                 },
                 else => {},
@@ -1252,26 +1758,27 @@ fn validateArrayNode(
         }
     }
 
-    if (try asSchema(arena, schema.get("contains"))) |contains_schema| {
+    if (try asSchema(arena, kw.contains)) |contains_schema| {
         if (isKeywordEnabledInContext("contains", context)) {
             var contains_count: usize = 0;
             var noop_collector = SchemaCollector{ .arena = arena, .noop = true };
             for (items, 0..) |item, idx| {
                 var item_res = ValidationResult.init(arena);
-                try validateNode(arena, item, contains_schema, &item_res, &noop_collector, context, schema_stack, schema_roots);
+                try validateNode(arena, item, contains_schema, &item_res, &noop_collector, child_ctx, schema_stack, schema_roots);
                 if (!item_res.hasProblems()) {
                     contains_count += 1;
                     if (@backingInt(context.schema_draft) >= @backingInt(SchemaDraft.v2020_12)) {
-                        const idx_key = try std.fmt.allocPrint(arena, "{d}", .{idx});
-                        try validation_result.processed_properties.put(arena, idx_key, {});
+                        if (idx >= validation_result.evaluated_array_prefix) {
+                            try validation_result.processed_indices.put(arena, idx, {});
+                        }
                     }
                 }
             }
-            const min_contains = schema.getNumber("minContains");
+            const min_contains = kw.min_contains;
             if (contains_count == 0 and min_contains == null) {
                 try validation_result.problems.append(arena, .{
                     .location = .{ .offset = node.offset, .length = node.length },
-                    .message = schema.getString("errorMessage") orelse "Array does not contain required item.",
+                    .message = kw.error_message orelse "Array does not contain required item.",
                 });
             }
             if (min_contains) |mc| {
@@ -1279,27 +1786,26 @@ fn validateArrayNode(
                     var buf: [64]u8 = undefined;
                     try validation_result.problems.append(arena, .{
                         .location = .{ .offset = node.offset, .length = node.length },
-                        .message = schema.getString("errorMessage") orelse try std.fmt.allocPrint(arena, "Array has too few items that match the contains contraint. Expected {s} or more.", .{jsonc.formatJsNumber(&buf, mc)}),
+                        .message = kw.error_message orelse try std.fmt.allocPrint(arena, "Array has too few items that match the contains contraint. Expected {s} or more.", .{jsonc.formatJsNumber(&buf, mc)}),
                     });
                 }
             }
-            if (schema.getNumber("maxContains")) |mxc| {
+            if (kw.max_contains) |mxc| {
                 if (@as(f64, @floatFromInt(contains_count)) > mxc and isKeywordEnabledInContext("maxContains", context)) {
                     var buf: [64]u8 = undefined;
                     try validation_result.problems.append(arena, .{
                         .location = .{ .offset = node.offset, .length = node.length },
-                        .message = schema.getString("errorMessage") orelse try std.fmt.allocPrint(arena, "Array has too many items that match the contains contraint. Expected {s} or less.", .{jsonc.formatJsNumber(&buf, mxc)}),
+                        .message = kw.error_message orelse try std.fmt.allocPrint(arena, "Array has too many items that match the contains contraint. Expected {s} or less.", .{jsonc.formatJsNumber(&buf, mxc)}),
                     });
                 }
             }
         }
     }
 
-    if (schema.get("unevaluatedItems")) |uneval_items| {
+    if (kw.unevaluated_items) |uneval_items| {
         if (isKeywordEnabledInContext("unevaluatedItems", context)) {
             for (items, 0..) |item, idx| {
-                const idx_key = try std.fmt.allocPrint(arena, "{d}", .{idx});
-                if (!validation_result.processed_properties.contains(idx_key)) {
+                if (!validation_result.isIndexProcessed(idx)) {
                     switch (uneval_items) {
                         .bool => |b| {
                             if (!b) {
@@ -1311,19 +1817,21 @@ fn validateArrayNode(
                         },
                         .object => |obj_schema| {
                             var item_res = ValidationResult.init(arena);
-                            try validateNode(arena, item, obj_schema, &item_res, matching_schemas, context, schema_stack, schema_roots);
+                            try validateNode(arena, item, obj_schema, &item_res, matching_schemas, child_ctx, schema_stack, schema_roots);
                             try validation_result.mergePropertyMatch(&item_res);
                         },
                         else => {},
                     }
                 }
-                try validation_result.processed_properties.put(arena, idx_key, {});
                 validation_result.properties_value_matches += 1;
+            }
+            if (items.len > validation_result.evaluated_array_prefix) {
+                validation_result.evaluated_array_prefix = items.len;
             }
         }
     }
 
-    if (schema.getNumber("minItems")) |min_items| {
+    if (kw.min_items) |min_items| {
         if (@as(f64, @floatFromInt(items.len)) < min_items and isKeywordEnabledInContext("minItems", context)) {
             var buf: [64]u8 = undefined;
             try validation_result.problems.append(arena, .{
@@ -1333,7 +1841,7 @@ fn validateArrayNode(
         }
     }
 
-    if (schema.getNumber("maxItems")) |max_items| {
+    if (kw.max_items) |max_items| {
         if (@as(f64, @floatFromInt(items.len)) > max_items and isKeywordEnabledInContext("maxItems", context)) {
             var buf: [64]u8 = undefined;
             try validation_result.problems.append(arena, .{
@@ -1343,27 +1851,23 @@ fn validateArrayNode(
         }
     }
 
-    if (schema.getBool("uniqueItems") == true and isKeywordEnabledInContext("uniqueItems", context)) {
-        const val = try getNodeValue(arena, node);
-        if (val == .array) {
-            var has_dups = false;
-            const arr = val.array;
-            if (arr.len > 1) {
-                outer: for (0..arr.len - 1) |i| {
-                    for (i + 1..arr.len) |j| {
-                        if (arr[i].eql(arr[j])) {
-                            has_dups = true;
-                            break :outer;
-                        }
+    if (kw.unique_items and isKeywordEnabledInContext("uniqueItems", context)) {
+        var has_dups = false;
+        if (items.len > 1) {
+            outer: for (0..items.len - 1) |i| {
+                for (i + 1..items.len) |j| {
+                    if (astNodeEql(items[i], items[j])) {
+                        has_dups = true;
+                        break :outer;
                     }
                 }
             }
-            if (has_dups) {
-                try validation_result.problems.append(arena, .{
-                    .location = .{ .offset = node.offset, .length = node.length },
-                    .message = "Array has duplicate items.",
-                });
-            }
+        }
+        if (has_dups) {
+            try validation_result.problems.append(arena, .{
+                .location = .{ .offset = node.offset, .length = node.length },
+                .message = "Array has duplicate items.",
+            });
         }
     }
 }
@@ -1371,22 +1875,37 @@ fn validateArrayNode(
 fn validateObjectNode(
     arena: Allocator,
     node: *const ASTNode,
-    schema: *SchemaObject,
+    kw: *const SchemaKeywords,
     validation_result: *ValidationResult,
     matching_schemas: *SchemaCollector,
     context: EvaluationContext,
     schema_stack: *std.ArrayListUnmanaged(*SchemaObject),
     schema_roots: *std.ArrayListUnmanaged(*SchemaObject),
 ) Allocator.Error!void {
+    const has_obj_rules = kw.required != null or kw.properties != null or kw.pattern_properties != null or
+        kw.additional_properties != null or kw.dependent_required != null or kw.dependent_schemas != null or
+        kw.unevaluated_properties != null or kw.max_properties != null or kw.min_properties != null or
+        kw.dependencies != null or kw.property_names != null;
+    if (!has_obj_rules) return;
+
+    const child_ctx = context.forChild();
+    const track_uneval = context.track_unevaluated_props;
+    const node_props = node.properties();
     var seen_keys: std.StringArrayHashMapUnmanaged(?*const ASTNode) = .empty;
-    var unprocessed: std.StringArrayHashMapUnmanaged(void) = .empty;
-    for (node.properties()) |prop| {
-        const key = prop.keyNode().stringValue();
-        try seen_keys.put(arena, key, prop.valueNode());
-        try unprocessed.put(arena, key, {});
+    var unprocessed: []bool = &.{};
+    if (node_props.len > 0) {
+        try seen_keys.ensureTotalCapacity(arena, node_props.len);
+        for (node_props) |prop| {
+            const key = prop.keyNode().stringValue();
+            seen_keys.putAssumeCapacity(key, prop.valueNode());
+        }
+        if (kw.additional_properties != null or kw.unevaluated_properties != null or kw.pattern_properties != null) {
+            unprocessed = try arena.alloc(bool, seen_keys.count());
+            @memset(unprocessed, true);
+        }
     }
 
-    if (schema.getArray("required")) |req| {
+    if (kw.required) |req| {
         if (isKeywordEnabledInContext("required", context)) {
             for (req) |item| {
                 if (item != .string) continue;
@@ -1402,61 +1921,99 @@ fn validateObjectNode(
         }
     }
 
-    if (schema.getObject("properties")) |props_schema| {
-        if (isKeywordEnabledInContext("properties", context)) {
-            var it = props_schema.props.iterator();
-            while (it.next()) |entry| {
-                const prop_name = entry.key_ptr.*;
-                _ = unprocessed.orderedRemove(prop_name);
-                try validation_result.processed_properties.put(arena, prop_name, {});
-                const child_opt = seen_keys.get(prop_name) orelse continue;
-                const child = child_opt orelse continue;
-                switch (entry.value_ptr.*) {
-                    .bool => |b| {
-                        if (!b) {
-                            const prop_node = child.parent.?;
-                            try validation_result.problems.append(arena, .{
-                                .location = .{ .offset = prop_node.keyNode().offset, .length = prop_node.keyNode().length },
-                                .message = schema.getString("errorMessage") orelse try std.fmt.allocPrint(arena, "Property {s} is not allowed.", .{prop_name}),
-                            });
-                        } else {
-                            validation_result.properties_matches += 1;
-                            validation_result.properties_value_matches += 1;
-                        }
-                    },
-                    .object => |prop_schema| {
-                        var prop_res = ValidationResult.init(arena);
-                        try validateNode(arena, child, prop_schema, &prop_res, matching_schemas, context, schema_stack, schema_roots);
-                        try validation_result.mergePropertyMatch(&prop_res);
-                    },
-                    else => {},
+    if (kw.properties) |props_schema| {
+        if (isKeywordEnabledInContext("properties", context) and seen_keys.count() > 0) {
+            const keys = seen_keys.keys();
+            const vals = seen_keys.values();
+            if (keys.len <= props_schema.props.count()) {
+                for (keys, vals, 0..) |prop_name, child_opt, idx| {
+                    const schema_entry = props_schema.props.get(prop_name) orelse continue;
+                    if (unprocessed.len > 0) unprocessed[idx] = false;
+                    if (track_uneval) try validation_result.processed_properties.put(arena, prop_name, {});
+                    const child = child_opt orelse continue;
+                    switch (schema_entry) {
+                        .bool => |b| {
+                            if (!b) {
+                                const prop_node = child.parent.?;
+                                try validation_result.problems.append(arena, .{
+                                    .location = .{ .offset = prop_node.keyNode().offset, .length = prop_node.keyNode().length },
+                                    .message = kw.error_message orelse try std.fmt.allocPrint(arena, "Property {s} is not allowed.", .{prop_name}),
+                                });
+                            } else {
+                                validation_result.properties_matches += 1;
+                                validation_result.properties_value_matches += 1;
+                            }
+                        },
+                        .object => |prop_schema| {
+                            var prop_res = ValidationResult.init(arena);
+                            try validateNode(arena, child, prop_schema, &prop_res, matching_schemas, child_ctx, schema_stack, schema_roots);
+                            try validation_result.mergePropertyMatch(&prop_res);
+                        },
+                        else => {},
+                    }
+                }
+            } else {
+                var it = props_schema.props.iterator();
+                while (it.next()) |entry| {
+                    const prop_name = entry.key_ptr.*;
+                    const idx = seen_keys.getIndex(prop_name) orelse continue;
+                    if (unprocessed.len > 0) unprocessed[idx] = false;
+                    if (track_uneval) try validation_result.processed_properties.put(arena, prop_name, {});
+                    const child = vals[idx] orelse continue;
+                    switch (entry.value_ptr.*) {
+                        .bool => |b| {
+                            if (!b) {
+                                const prop_node = child.parent.?;
+                                try validation_result.problems.append(arena, .{
+                                    .location = .{ .offset = prop_node.keyNode().offset, .length = prop_node.keyNode().length },
+                                    .message = kw.error_message orelse try std.fmt.allocPrint(arena, "Property {s} is not allowed.", .{prop_name}),
+                                });
+                            } else {
+                                validation_result.properties_matches += 1;
+                                validation_result.properties_value_matches += 1;
+                            }
+                        },
+                        .object => |prop_schema| {
+                            var prop_res = ValidationResult.init(arena);
+                            try validateNode(arena, child, prop_schema, &prop_res, matching_schemas, child_ctx, schema_stack, schema_roots);
+                            try validation_result.mergePropertyMatch(&prop_res);
+                        },
+                        else => {},
+                    }
                 }
             }
         }
     }
 
-    if (schema.getObject("patternProperties")) |pat_props| {
-        if (isKeywordEnabledInContext("patternProperties", context)) {
-            var pat_matches: std.ArrayListUnmanaged([]const u8) = .empty;
+    if (kw.pattern_properties) |pat_props| {
+        if (isKeywordEnabledInContext("patternProperties", context) and seen_keys.count() > 0) {
+            const keys = seen_keys.keys();
+            const vals = seen_keys.values();
             var pat_it = pat_props.props.iterator();
             while (pat_it.next()) |pat_entry| {
-                const re = strings.extendedRegExp(arena, pat_entry.key_ptr.*) orelse continue;
-                defer re.deinit();
-                var key_it = seen_keys.iterator();
-                while (key_it.next()) |key_entry| {
-                    const prop_name = key_entry.key_ptr.*;
-                    if (re.testMatch(prop_name)) {
-                        if (unprocessed.contains(prop_name)) {
-                            try pat_matches.append(arena, prop_name);
+                var owned_re: ?strings.JsRegExp = null;
+                defer if (owned_re) |re| re.deinit();
+                const re_ptr: *const strings.JsRegExp = if (context.regex_cache) |cache|
+                    cache.getExtended(pat_entry.key_ptr.*) orelse continue
+                else blk: {
+                    owned_re = strings.extendedRegExp(arena, pat_entry.key_ptr.*) orelse continue;
+                    break :blk &owned_re.?;
+                };
+
+                for (keys, vals, 0..) |prop_name, child_opt, idx| {
+                    if (re_ptr.testMatch(prop_name)) {
+                        if (unprocessed[idx]) {
+                            unprocessed[idx] = false;
+                            if (track_uneval) try validation_result.processed_properties.put(arena, prop_name, {});
                         }
-                        const child = key_entry.value_ptr.* orelse continue;
+                        const child = child_opt orelse continue;
                         switch (pat_entry.value_ptr.*) {
                             .bool => |b| {
                                 if (!b) {
                                     const prop_node = child.parent.?;
                                     try validation_result.problems.append(arena, .{
                                         .location = .{ .offset = prop_node.keyNode().offset, .length = prop_node.keyNode().length },
-                                        .message = schema.getString("errorMessage") orelse try std.fmt.allocPrint(arena, "Property {s} is not allowed.", .{prop_name}),
+                                        .message = kw.error_message orelse try std.fmt.allocPrint(arena, "Property {s} is not allowed.", .{prop_name}),
                                     });
                                 } else {
                                     validation_result.properties_matches += 1;
@@ -1465,7 +2022,7 @@ fn validateObjectNode(
                             },
                             .object => |prop_schema| {
                                 var prop_res = ValidationResult.init(arena);
-                                try validateNode(arena, child, prop_schema, &prop_res, matching_schemas, context, schema_stack, schema_roots);
+                                try validateNode(arena, child, prop_schema, &prop_res, matching_schemas, child_ctx, schema_stack, schema_roots);
                                 try validation_result.mergePropertyMatch(&prop_res);
                             },
                             else => {},
@@ -1473,22 +2030,17 @@ fn validateObjectNode(
                     }
                 }
             }
-            for (pat_matches.items) |prop_name| {
-                _ = unprocessed.orderedRemove(prop_name);
-                try validation_result.processed_properties.put(arena, prop_name, {});
-            }
         }
     }
 
-    if (schema.get("additionalProperties")) |add_props| {
-        if (isKeywordEnabledInContext("additionalProperties", context)) {
-            var to_process: std.ArrayListUnmanaged([]const u8) = .empty;
-            for (unprocessed.keys()) |k| try to_process.append(arena, k);
-
-            for (to_process.items) |prop_name| {
-                _ = unprocessed.orderedRemove(prop_name);
-                try validation_result.processed_properties.put(arena, prop_name, {});
-                const child_opt = seen_keys.get(prop_name) orelse continue;
+    if (kw.additional_properties) |add_props| {
+        if (isKeywordEnabledInContext("additionalProperties", context) and seen_keys.count() > 0) {
+            const keys = seen_keys.keys();
+            const vals = seen_keys.values();
+            for (keys, vals, 0..) |prop_name, child_opt, idx| {
+                if (!unprocessed[idx]) continue;
+                unprocessed[idx] = false;
+                if (track_uneval) try validation_result.processed_properties.put(arena, prop_name, {});
                 const child = child_opt orelse continue;
                 switch (add_props) {
                     .bool => |b| {
@@ -1496,13 +2048,13 @@ fn validateObjectNode(
                             const prop_node = child.parent.?;
                             try validation_result.problems.append(arena, .{
                                 .location = .{ .offset = prop_node.keyNode().offset, .length = prop_node.keyNode().length },
-                                .message = schema.getString("errorMessage") orelse try std.fmt.allocPrint(arena, "Property {s} is not allowed.", .{prop_name}),
+                                .message = kw.error_message orelse try std.fmt.allocPrint(arena, "Property {s} is not allowed.", .{prop_name}),
                             });
                         }
                     },
                     .object => |add_schema| {
                         var prop_res = ValidationResult.init(arena);
-                        try validateNode(arena, child, add_schema, &prop_res, matching_schemas, context, schema_stack, schema_roots);
+                        try validateNode(arena, child, add_schema, &prop_res, matching_schemas, child_ctx, schema_stack, schema_roots);
                         try validation_result.mergePropertyMatch(&prop_res);
                     },
                     else => {},
@@ -1511,8 +2063,8 @@ fn validateObjectNode(
         }
     }
 
-    if (schema.getObject("dependentRequired")) |dep_req| {
-        if (isKeywordEnabledInContext("dependentRequired", context)) {
+    if (kw.dependent_required) |dep_req| {
+        if (isKeywordEnabledInContext("dependentRequired", context) and seen_keys.count() > 0) {
             var it = dep_req.props.iterator();
             while (it.next()) |entry| {
                 const found = seen_keys.get(entry.key_ptr.*);
@@ -1523,8 +2075,8 @@ fn validateObjectNode(
         }
     }
 
-    if (schema.getObject("dependentSchemas")) |dep_schemas| {
-        if (isKeywordEnabledInContext("dependentSchemas", context)) {
+    if (kw.dependent_schemas) |dep_schemas| {
+        if (isKeywordEnabledInContext("dependentSchemas", context) and seen_keys.count() > 0) {
             var it = dep_schemas.props.iterator();
             while (it.next()) |entry| {
                 const found = seen_keys.get(entry.key_ptr.*);
@@ -1535,13 +2087,15 @@ fn validateObjectNode(
         }
     }
 
-    if (schema.get("unevaluatedProperties")) |uneval_props| {
-        if (isKeywordEnabledInContext("unevaluatedProperties", context)) {
-            var processed: std.ArrayListUnmanaged([]const u8) = .empty;
-            for (unprocessed.keys()) |prop_name| {
+    if (kw.unevaluated_properties) |uneval_props| {
+        if (isKeywordEnabledInContext("unevaluatedProperties", context) and seen_keys.count() > 0) {
+            const keys = seen_keys.keys();
+            const vals = seen_keys.values();
+            for (keys, vals, 0..) |prop_name, child_opt, idx| {
+                if (!unprocessed[idx]) continue;
                 if (!validation_result.processed_properties.contains(prop_name)) {
-                    try processed.append(arena, prop_name);
-                    const child_opt = seen_keys.get(prop_name) orelse continue;
+                    unprocessed[idx] = false;
+                    try validation_result.processed_properties.put(arena, prop_name, {});
                     const child = child_opt orelse continue;
                     switch (uneval_props) {
                         .bool => |b| {
@@ -1549,28 +2103,24 @@ fn validateObjectNode(
                                 const prop_node = child.parent.?;
                                 try validation_result.problems.append(arena, .{
                                     .location = .{ .offset = prop_node.keyNode().offset, .length = prop_node.keyNode().length },
-                                    .message = schema.getString("errorMessage") orelse try std.fmt.allocPrint(arena, "Property {s} is not allowed.", .{prop_name}),
+                                    .message = kw.error_message orelse try std.fmt.allocPrint(arena, "Property {s} is not allowed.", .{prop_name}),
                                 });
                             }
                         },
                         .object => |uneval_schema| {
                             var prop_res = ValidationResult.init(arena);
-                            try validateNode(arena, child, uneval_schema, &prop_res, matching_schemas, context, schema_stack, schema_roots);
+                            try validateNode(arena, child, uneval_schema, &prop_res, matching_schemas, child_ctx, schema_stack, schema_roots);
                             try validation_result.mergePropertyMatch(&prop_res);
                         },
                         else => {},
                     }
                 }
             }
-            for (processed.items) |prop_name| {
-                _ = unprocessed.orderedRemove(prop_name);
-                try validation_result.processed_properties.put(arena, prop_name, {});
-            }
         }
     }
 
-    if (schema.getNumber("maxProperties")) |max_props| {
-        if (isKeywordEnabledInContext("maxProperties", context) and @as(f64, @floatFromInt(node.properties().len)) > max_props) {
+    if (kw.max_properties) |max_props| {
+        if (isKeywordEnabledInContext("maxProperties", context) and @as(f64, @floatFromInt(node_props.len)) > max_props) {
             var buf: [64]u8 = undefined;
             try validation_result.problems.append(arena, .{
                 .location = .{ .offset = node.offset, .length = node.length },
@@ -1579,8 +2129,8 @@ fn validateObjectNode(
         }
     }
 
-    if (schema.getNumber("minProperties")) |min_props| {
-        if (isKeywordEnabledInContext("minProperties", context) and @as(f64, @floatFromInt(node.properties().len)) < min_props) {
+    if (kw.min_properties) |min_props| {
+        if (isKeywordEnabledInContext("minProperties", context) and @as(f64, @floatFromInt(node_props.len)) < min_props) {
             var buf: [64]u8 = undefined;
             try validation_result.problems.append(arena, .{
                 .location = .{ .offset = node.offset, .length = node.length },
@@ -1589,8 +2139,8 @@ fn validateObjectNode(
         }
     }
 
-    if (schema.getObject("dependencies")) |deps| {
-        if (isKeywordEnabledInContext("dependencies", context)) {
+    if (kw.dependencies) |deps| {
+        if (isKeywordEnabledInContext("dependencies", context) and seen_keys.count() > 0) {
             var it = deps.props.iterator();
             while (it.next()) |entry| {
                 const found = seen_keys.get(entry.key_ptr.*);
@@ -1601,10 +2151,10 @@ fn validateObjectNode(
         }
     }
 
-    if (try asSchema(arena, schema.get("propertyNames"))) |prop_names_schema| {
+    if (try asSchema(arena, kw.property_names)) |prop_names_schema| {
         if (isKeywordEnabledInContext("propertyNames", context)) {
-            for (node.properties()) |prop| {
-                try validateNode(arena, prop.keyNode(), prop_names_schema, validation_result, matching_schemas, context, schema_stack, schema_roots);
+            for (node_props) |prop| {
+                try validateNode(arena, prop.keyNode(), prop_names_schema, validation_result, matching_schemas, child_ctx, schema_stack, schema_roots);
             }
         }
     }
@@ -1652,14 +2202,31 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
     const a = doc.arena.allocator();
 
     const text = text_document.getText();
-    var sc = jsonc.createScanner(a, text, false);
+    var sc = jsonc.createScanner(allocator, text, false);
     defer sc.deinit();
+
+    const SeenEntry = union(enum) {
+        first: *ASTNode,
+        duplicate_reported,
+    };
+    const SeenMap = std.StringHashMapUnmanaged(SeenEntry);
+
+    var node_scratch: std.ArrayListUnmanaged(*ASTNode) = .empty;
+    defer node_scratch.deinit(allocator);
+    var map_pool: std.ArrayListUnmanaged(SeenMap) = .empty;
+    defer {
+        for (map_pool.items) |*m| m.deinit(allocator);
+        map_pool.deinit(allocator);
+    }
 
     var problems: std.ArrayListUnmanaged(Diagnostic) = .empty;
     var comment_ranges: std.ArrayListUnmanaged(Range) = .empty;
 
     const ParserState = struct {
         arena: Allocator,
+        scratch_alloc: Allocator,
+        node_scratch: *std.ArrayListUnmanaged(*ASTNode),
+        map_pool: *std.ArrayListUnmanaged(SeenMap),
         text_document: *TextDocument,
         text: []const u8,
         sc: *jsonc.JSONScanner,
@@ -1667,11 +2234,81 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
         comment_ranges: *std.ArrayListUnmanaged(Range),
         collect_comments: bool,
         last_problem_offset: ?usize = null,
+        node_slab: []ASTNode = &.{},
+        node_idx: usize = 0,
+        str_slab: []u8 = &.{},
+        str_idx: usize = 0,
+        ptr_slab: []*ASTNode = &.{},
+        ptr_idx: usize = 0,
+
+        inline fn allocNode(self: *@This()) Allocator.Error!*ASTNode {
+            if (self.node_idx < self.node_slab.len) {
+                const ptr = &self.node_slab[self.node_idx];
+                self.node_idx += 1;
+                return ptr;
+            }
+            return self.allocNodeSlow();
+        }
+
+        noinline fn allocNodeSlow(self: *@This()) Allocator.Error!*ASTNode {
+            const cap = @min(@max(self.text.len / 64, 8), 4096);
+            self.node_slab = try self.arena.alloc(ASTNode, cap);
+            self.node_idx = 1;
+            return &self.node_slab[0];
+        }
+
+        inline fn dupeString(self: *@This(), s: []const u8) Allocator.Error![]const u8 {
+            if (s.len == 0) return "";
+            if (self.str_idx + s.len <= self.str_slab.len) {
+                const dst = self.str_slab[self.str_idx .. self.str_idx + s.len];
+                @memcpy(dst, s);
+                self.str_idx += s.len;
+                return dst;
+            }
+            return self.dupeStringSlow(s);
+        }
+
+        noinline fn dupeStringSlow(self: *@This(), s: []const u8) Allocator.Error![]const u8 {
+            const base = @min(@max(self.text.len / 2, 64), 65536);
+            const cap = @max(s.len, base);
+            const buf = try self.arena.alloc(u8, cap);
+            @memcpy(buf[0..s.len], s);
+            if (cap - s.len > self.str_slab.len - self.str_idx) {
+                self.str_slab = buf;
+                self.str_idx = s.len;
+            }
+            return buf[0..s.len];
+        }
+
+        inline fn dupeChildren(self: *@This(), slice: []const *ASTNode) Allocator.Error![]*ASTNode {
+            if (slice.len == 0) return &.{};
+            if (self.ptr_idx + slice.len <= self.ptr_slab.len) {
+                const dst = self.ptr_slab[self.ptr_idx .. self.ptr_idx + slice.len];
+                @memcpy(dst, slice);
+                self.ptr_idx += slice.len;
+                return dst;
+            }
+            return self.dupeChildrenSlow(slice);
+        }
+
+        noinline fn dupeChildrenSlow(self: *@This(), slice: []const *ASTNode) Allocator.Error![]*ASTNode {
+            const base = @min(@max(self.text.len / 64, 8), 4096);
+            const cap = @max(slice.len, base);
+            const buf = try self.arena.alloc(*ASTNode, cap);
+            @memcpy(buf[0..slice.len], slice);
+            if (cap - slice.len > self.ptr_slab.len - self.ptr_idx) {
+                self.ptr_slab = buf;
+                self.ptr_idx = slice.len;
+            }
+            return buf[0..slice.len];
+        }
 
         fn scanNext(self: *@This()) Allocator.Error!jsonc.SyntaxKind {
             while (true) {
-                const token = self.sc.scan();
-                _ = try self.checkScanError();
+                const token = self.sc.scanSkipWhitespace();
+                if (self.sc.getTokenError() != .None) {
+                    _ = try self.checkScanError();
+                }
                 switch (token) {
                     .LineCommentTrivia, .BlockCommentTrivia => {
                         if (self.collect_comments) {
@@ -1681,7 +2318,6 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
                             ));
                         }
                     },
-                    .Trivia, .LineBreakTrivia => {},
                     else => return token,
                 }
             }
@@ -1778,7 +2414,7 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
 
         fn parseArray(self: *@This(), parent: ?*ASTNode) Allocator.Error!?*ASTNode {
             if (self.sc.getToken() != .OpenBracketToken) return null;
-            const node = try self.arena.create(ASTNode);
+            const node = try self.allocNode();
             node.* = .{
                 .type = .array,
                 .parent = parent,
@@ -1787,7 +2423,8 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
             };
             _ = try self.scanNext();
 
-            var items_list: std.ArrayListUnmanaged(*ASTNode) = .empty;
+            const base_len = self.node_scratch.items.len;
+            defer self.node_scratch.shrinkRetainingCapacity(base_len);
             var needs_comma = false;
             while (self.sc.getToken() != .CloseBracketToken and self.sc.getToken() != .EOF) {
                 if (self.sc.getToken() == .CommaToken) {
@@ -1807,26 +2444,26 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
                 }
                 const item = try self.parseValue(node);
                 if (item) |it| {
-                    try items_list.append(self.arena, it);
+                    try self.node_scratch.append(self.scratch_alloc, it);
                 } else {
                     _ = try self.reportError("Value expected", .ValueExpected, null, &.{}, &.{ .CloseBracketToken, .CommaToken });
                 }
                 needs_comma = true;
             }
-            node.data.array.items = try items_list.toOwnedSlice(self.arena);
+            node.data.array.items = try self.dupeChildren(self.node_scratch.items[base_len..]);
             if (self.sc.getToken() != .CloseBracketToken) {
                 return try self.reportError("Expected comma or closing bracket", .CommaOrCloseBacketExpected, node, &.{}, &.{});
             }
             return try self.finalize(node, true);
         }
 
-        const SeenEntry = union(enum) {
-            first: *ASTNode,
-            duplicate_reported,
-        };
-
-        fn parseProperty(self: *@This(), parent: *ASTNode, keys_seen: *std.StringHashMapUnmanaged(SeenEntry)) Allocator.Error!?*ASTNode {
-            const node = try self.arena.create(ASTNode);
+        fn parseProperty(
+            self: *@This(),
+            parent: *ASTNode,
+            base_len: usize,
+            keys_seen: *?SeenMap,
+        ) Allocator.Error!?*ASTNode {
+            const node = try self.allocNode();
             node.* = .{
                 .type = .property,
                 .parent = parent,
@@ -1838,13 +2475,13 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
             if (key == null) {
                 if (self.sc.getToken() == .Unknown) {
                     _ = try self.reportError("Property keys must be doublequoted", .PropertyKeysMustBeDoublequoted, null, &.{}, &.{});
-                    const key_node = try self.arena.create(ASTNode);
+                    const key_node = try self.allocNode();
                     key_node.* = .{
                         .type = .string,
                         .parent = node,
                         .offset = self.sc.getTokenOffset(),
                         .length = self.sc.getTokenLength(),
-                        .data = .{ .string = .{ .value = try self.arena.dupe(u8, self.sc.getTokenValue()) } },
+                        .data = .{ .string = .{ .value = try self.dupeString(self.sc.getTokenValue()) } },
                     };
                     key = key_node;
                     _ = try self.scanNext();
@@ -1855,24 +2492,67 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
             const key_node = key.?;
             node.data.property.key_node = key_node;
 
-            if (!std.mem.eql(u8, key_node.stringValue(), "//")) {
-                if (keys_seen.get(key_node.stringValue())) |seen| {
-                    try self.errorAtRange("Duplicate object key", .DuplicateKey, key_node.offset, key_node.offset + key_node.length, .Warning);
-                    switch (seen) {
-                        .first => |first_prop| {
-                            const fk = first_prop.keyNode();
-                            try self.errorAtRange("Duplicate object key", .DuplicateKey, fk.offset, fk.offset + fk.length, .Warning);
-                        },
-                        .duplicate_reported => {},
+            const key_str = key_node.stringValue();
+            if (!std.mem.eql(u8, key_str, "//")) {
+                const existing_props = self.node_scratch.items[base_len..];
+                if (keys_seen.* == null and existing_props.len < 8) {
+                    // Small-object fast path: linear scan avoids allocating a hash map for objects with <= 8 properties.
+                    var first_match: ?*ASTNode = null;
+                    var dup_count: usize = 0;
+                    for (existing_props) |prev_prop| {
+                        if (std.mem.eql(u8, prev_prop.keyNode().stringValue(), key_str)) {
+                            if (first_match == null) first_match = prev_prop;
+                            dup_count += 1;
+                        }
                     }
-                    try keys_seen.put(self.arena, key_node.stringValue(), .duplicate_reported);
+                    if (first_match) |fp| {
+                        try self.errorAtRange("Duplicate object key", .DuplicateKey, key_node.offset, key_node.offset + key_node.length, .Warning);
+                        if (dup_count == 1) {
+                            const fk = fp.keyNode();
+                            try self.errorAtRange("Duplicate object key", .DuplicateKey, fk.offset, fk.offset + fk.length, .Warning);
+                        }
+                    }
                 } else {
-                    try keys_seen.put(self.arena, key_node.stringValue(), .{ .first = node });
+                    if (keys_seen.* == null) {
+                        var map: SeenMap = self.map_pool.pop() orelse .empty;
+                        map.clearRetainingCapacity();
+                        errdefer map.deinit(self.scratch_alloc);
+                        try map.ensureTotalCapacity(self.scratch_alloc, 16);
+                        for (existing_props) |prev_prop| {
+                            const pk = prev_prop.keyNode().stringValue();
+                            if (std.mem.eql(u8, pk, "//")) continue;
+                            if (map.getPtr(pk)) |slot| {
+                                slot.* = .duplicate_reported;
+                            } else {
+                                map.putAssumeCapacity(pk, .{ .first = prev_prop });
+                            }
+                        }
+                        keys_seen.* = map;
+                    }
+                    const map = &keys_seen.*.?;
+                    const gop = try map.getOrPut(self.scratch_alloc, key_str);
+                    if (gop.found_existing) {
+                        try self.errorAtRange("Duplicate object key", .DuplicateKey, key_node.offset, key_node.offset + key_node.length, .Warning);
+                        switch (gop.value_ptr.*) {
+                            .first => |first_prop| {
+                                const fk = first_prop.keyNode();
+                                try self.errorAtRange("Duplicate object key", .DuplicateKey, fk.offset, fk.offset + fk.length, .Warning);
+                                gop.value_ptr.* = .duplicate_reported;
+                            },
+                            .duplicate_reported => {},
+                        }
+                    } else {
+                        gop.value_ptr.* = .{ .first = node };
+                    }
                 }
             }
 
             if (self.sc.getToken() == .ColonToken) {
-                node.data.property.colon_offset = self.sc.getTokenOffset();
+                const delta = self.sc.getTokenOffset() - node.offset;
+                if (delta <= std.math.maxInt(u32)) {
+                    node.flags.has_colon = true;
+                    node.colon_delta = @intCast(delta);
+                }
                 _ = try self.scanNext();
             } else {
                 _ = try self.reportError("Colon expected", .ColonExpected, null, &.{}, &.{});
@@ -1895,15 +2575,19 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
 
         fn parseObject(self: *@This(), parent: ?*ASTNode) Allocator.Error!?*ASTNode {
             if (self.sc.getToken() != .OpenBraceToken) return null;
-            const node = try self.arena.create(ASTNode);
+            const node = try self.allocNode();
             node.* = .{
                 .type = .object,
                 .parent = parent,
                 .offset = self.sc.getTokenOffset(),
                 .data = .{ .object = .{} },
             };
-            var keys_seen: std.StringHashMapUnmanaged(SeenEntry) = .empty;
-            var props_list: std.ArrayListUnmanaged(*ASTNode) = .empty;
+            var keys_seen: ?SeenMap = null;
+            defer if (keys_seen) |*m| {
+                self.map_pool.append(self.scratch_alloc, m.*) catch m.deinit(self.scratch_alloc);
+            };
+            const base_len = self.node_scratch.items.len;
+            defer self.node_scratch.shrinkRetainingCapacity(base_len);
             _ = try self.scanNext();
 
             var needs_comma = false;
@@ -1923,15 +2607,15 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
                 } else if (needs_comma) {
                     _ = try self.reportError("Expected comma", .CommaExpected, null, &.{}, &.{});
                 }
-                const prop = try self.parseProperty(node, &keys_seen);
+                const prop = try self.parseProperty(node, base_len, &keys_seen);
                 if (prop) |p| {
-                    try props_list.append(self.arena, p);
+                    try self.node_scratch.append(self.scratch_alloc, p);
                 } else {
                     _ = try self.reportError("Property expected", .PropertyExpected, null, &.{}, &.{ .CloseBraceToken, .CommaToken });
                 }
                 needs_comma = true;
             }
-            node.data.object.properties = try props_list.toOwnedSlice(self.arena);
+            node.data.object.properties = try self.dupeChildren(self.node_scratch.items[base_len..]);
             if (self.sc.getToken() != .CloseBraceToken) {
                 return try self.reportError("Expected comma or closing brace", .CommaOrCloseBraceExpected, node, &.{}, &.{});
             }
@@ -1940,74 +2624,74 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
 
         fn parseString(self: *@This(), parent: ?*ASTNode) Allocator.Error!?*ASTNode {
             if (self.sc.getToken() != .StringLiteral) return null;
-            const node = try self.arena.create(ASTNode);
+            const node = try self.allocNode();
             node.* = .{
                 .type = .string,
                 .parent = parent,
                 .offset = self.sc.getTokenOffset(),
-                .data = .{ .string = .{ .value = try self.arena.dupe(u8, self.sc.getTokenValue()) } },
+                .data = .{ .string = .{ .value = try self.dupeString(self.sc.getTokenValue()) } },
             };
             return try self.finalize(node, true);
         }
 
         fn parseNumber(self: *@This(), parent: ?*ASTNode) Allocator.Error!?*ASTNode {
             if (self.sc.getToken() != .NumericLiteral) return null;
-            const node = try self.arena.create(ASTNode);
+            const node = try self.allocNode();
             node.* = .{
                 .type = .number,
+                .flags = .{ .is_integer = true },
                 .parent = parent,
                 .offset = self.sc.getTokenOffset(),
-                .data = .{ .number = .{ .value = std.math.nan(f64), .is_integer = true } },
+                .data = .{ .number = .{ .value = std.math.nan(f64) } },
             };
             if (self.sc.getTokenError() == .None) {
                 const token_val = self.sc.getTokenValue();
-                const parsed = std.fmt.parseFloat(f64, token_val) catch {
+                const parsed = jsonc.parseJsonNumber(token_val) orelse {
                     return try self.reportError("Invalid number format.", .Undefined, node, &.{}, &.{});
                 };
-                if (std.math.isNan(parsed)) {
-                    return try self.reportError("Invalid number format.", .Undefined, node, &.{}, &.{});
-                }
                 node.data.number.value = parsed;
                 // Preserve JS/JSON Schema integer semantics: `1.0` satisfies `type: integer`,
                 // while `1e-1` does not.
-                node.data.number.is_integer = !std.math.isInf(parsed) and @trunc(parsed) == parsed;
+                node.flags.is_integer = !std.math.isInf(parsed) and @trunc(parsed) == parsed;
             }
             return try self.finalize(node, true);
         }
 
         fn parseLiteral(self: *@This(), parent: ?*ASTNode) Allocator.Error!?*ASTNode {
-            const node = switch (self.sc.getToken()) {
-                .NullKeyword => blk: {
-                    const n = try self.arena.create(ASTNode);
-                    n.* = .{ .type = .null, .parent = parent, .offset = self.sc.getTokenOffset(), .data = .{ .null = {} } };
-                    break :blk n;
+            const tok = self.sc.getToken();
+            const node = try self.allocNode();
+            switch (tok) {
+                .NullKeyword => {
+                    node.* = .{ .type = .null, .parent = parent, .offset = self.sc.getTokenOffset(), .data = .{ .null = {} } };
                 },
-                .TrueKeyword => blk: {
-                    const n = try self.arena.create(ASTNode);
-                    n.* = .{ .type = .boolean, .parent = parent, .offset = self.sc.getTokenOffset(), .data = .{ .boolean = .{ .value = true } } };
-                    break :blk n;
+                .TrueKeyword => {
+                    node.* = .{ .type = .boolean, .parent = parent, .offset = self.sc.getTokenOffset(), .data = .{ .boolean = .{ .value = true } } };
                 },
-                .FalseKeyword => blk: {
-                    const n = try self.arena.create(ASTNode);
-                    n.* = .{ .type = .boolean, .parent = parent, .offset = self.sc.getTokenOffset(), .data = .{ .boolean = .{ .value = false } } };
-                    break :blk n;
+                .FalseKeyword => {
+                    node.* = .{ .type = .boolean, .parent = parent, .offset = self.sc.getTokenOffset(), .data = .{ .boolean = .{ .value = false } } };
                 },
-                else => return null,
-            };
+                else => unreachable,
+            }
             return try self.finalize(node, true);
         }
 
         fn parseValue(self: *@This(), parent: ?*ASTNode) Allocator.Error!?*ASTNode {
-            if (try self.parseArray(parent)) |n| return n;
-            if (try self.parseObject(parent)) |n| return n;
-            if (try self.parseString(parent)) |n| return n;
-            if (try self.parseNumber(parent)) |n| return n;
-            return try self.parseLiteral(parent);
+            return switch (self.sc.getToken()) {
+                .OpenBracketToken => self.parseArray(parent),
+                .OpenBraceToken => self.parseObject(parent),
+                .StringLiteral => self.parseString(parent),
+                .NumericLiteral => self.parseNumber(parent),
+                .NullKeyword, .TrueKeyword, .FalseKeyword => self.parseLiteral(parent),
+                else => null,
+            };
         }
     };
 
     var p = ParserState{
         .arena = a,
+        .scratch_alloc = allocator,
+        .node_scratch = &node_scratch,
+        .map_pool = &map_pool,
         .text_document = text_document,
         .text = text,
         .sc = &sc,

@@ -68,6 +68,10 @@ pub const JSONScanner = struct {
         return if (self.use_buf) self.value_buf.items else self.value_slice;
     }
 
+    pub fn isTokenValueBorrowed(self: *const JSONScanner) bool {
+        return !self.use_buf;
+    }
+
     pub fn getTokenOffset(self: *const JSONScanner) usize {
         return self.token_offset;
     }
@@ -92,10 +96,16 @@ pub const JSONScanner = struct {
         return if (self.ignore_trivia) self.scanNextNonTrivia() else self.scanNext();
     }
 
+    /// Scans the next token while skipping horizontal whitespace and line breaks
+    /// inline (still returning comment tokens and updating line/column state).
+    pub fn scanSkipWhitespace(self: *JSONScanner) SyntaxKind {
+        return self.scanCore(true);
+    }
+
     fn scanNextNonTrivia(self: *JSONScanner) SyntaxKind {
         while (true) {
-            const result = self.scanNext();
-            if (@backingInt(result) < @backingInt(SyntaxKind.LineCommentTrivia) or @backingInt(result) > @backingInt(SyntaxKind.Trivia)) {
+            const result = self.scanCore(true);
+            if (result != .LineCommentTrivia and result != .BlockCommentTrivia) {
                 return result;
             }
         }
@@ -126,44 +136,49 @@ pub const JSONScanner = struct {
     }
 
     fn scanNumber(self: *JSONScanner) []const u8 {
+        const text = self.text;
+        const len = text.len;
         const start = self.pos;
-        if (self.text[self.pos] == '0') {
-            self.pos += 1;
+        var pos = start;
+        if (text[pos] == '0') {
+            pos += 1;
         } else {
-            self.pos += 1;
-            while (self.pos < self.text.len and isDigit(self.text[self.pos])) {
-                self.pos += 1;
+            pos += 1;
+            while (pos < len and isDigit(text[pos])) {
+                pos += 1;
             }
         }
-        if (self.pos < self.text.len and self.text[self.pos] == '.') {
-            self.pos += 1;
-            if (self.pos < self.text.len and isDigit(self.text[self.pos])) {
-                self.pos += 1;
-                while (self.pos < self.text.len and isDigit(self.text[self.pos])) {
-                    self.pos += 1;
+        if (pos < len and text[pos] == '.') {
+            pos += 1;
+            if (pos < len and isDigit(text[pos])) {
+                pos += 1;
+                while (pos < len and isDigit(text[pos])) {
+                    pos += 1;
                 }
             } else {
+                self.pos = pos;
                 self.scan_error = .UnexpectedEndOfNumber;
-                return self.text[start..self.pos];
+                return text[start..pos];
             }
         }
-        var end = self.pos;
-        if (self.pos < self.text.len and (self.text[self.pos] == 'E' or self.text[self.pos] == 'e')) {
-            self.pos += 1;
-            if (self.pos < self.text.len and (self.text[self.pos] == '+' or self.text[self.pos] == '-')) {
-                self.pos += 1;
+        var end = pos;
+        if (pos < len and (text[pos] == 'E' or text[pos] == 'e')) {
+            pos += 1;
+            if (pos < len and (text[pos] == '+' or text[pos] == '-')) {
+                pos += 1;
             }
-            if (self.pos < self.text.len and isDigit(self.text[self.pos])) {
-                self.pos += 1;
-                while (self.pos < self.text.len and isDigit(self.text[self.pos])) {
-                    self.pos += 1;
+            if (pos < len and isDigit(text[pos])) {
+                pos += 1;
+                while (pos < len and isDigit(text[pos])) {
+                    pos += 1;
                 }
-                end = self.pos;
+                end = pos;
             } else {
                 self.scan_error = .UnexpectedEndOfNumber;
             }
         }
-        return self.text[start..end];
+        self.pos = pos;
+        return text[start..end];
     }
 
     fn appendCodepoint(self: *JSONScanner, cp: u21) void {
@@ -176,40 +191,103 @@ pub const JSONScanner = struct {
     }
 
     fn scanString(self: *JSONScanner) void {
-        const len = self.text.len;
-        var start = self.pos;
-        self.value_buf.clearRetainingCapacity();
-        self.use_buf = false;
+        const text = self.text;
+        const len = text.len;
+        const start = self.pos;
+        var pos = start;
+
+        const Vec = @Vector(16, u8);
+        const v_quote: Vec = @splat('"');
+        const v_backslash: Vec = @splat('\\');
+        const v_sub20: Vec = @splat(0x20);
+        const v_limit60: Vec = @splat(0x60);
+
+        // Fast path for unescaped plain ASCII strings (overwhelmingly common).
+        while (pos + 16 <= len) {
+            const chunk: Vec = text[pos..][0..16].*;
+            const is_special = (chunk == v_quote) | (chunk == v_backslash) | ((chunk -% v_sub20) >= v_limit60);
+            const mask: u16 = @bitCast(is_special);
+            if (mask != 0) {
+                pos += @ctz(mask);
+                if (text[pos] == '"') {
+                    self.value_slice = text[start..pos];
+                    self.pos = pos + 1;
+                    return;
+                }
+                self.pos = pos;
+                self.scanStringSlow(start);
+                return;
+            }
+            pos += 16;
+        }
+        while (pos < len) {
+            const ch = text[pos];
+            if (ch == '"') {
+                self.value_slice = text[start..pos];
+                self.pos = pos + 1;
+                return;
+            }
+            if (ch == '\\' or (ch -% 0x20) >= 0x60) break;
+            pos += 1;
+        }
+        self.pos = pos;
+        self.scanStringSlow(start);
+    }
+
+    noinline fn scanStringSlow(self: *JSONScanner, initial_start: usize) void {
+        const text = self.text;
+        const len = text.len;
+        var start = initial_start;
+
+        const Vec = @Vector(16, u8);
+        const v_quote: Vec = @splat('"');
+        const v_backslash: Vec = @splat('\\');
+        const v_sub20: Vec = @splat(0x20);
+        const v_limit60: Vec = @splat(0x60);
 
         while (true) {
+            while (self.pos + 16 <= len) {
+                const chunk: Vec = text[self.pos..][0..16].*;
+                const is_special = (chunk == v_quote) | (chunk == v_backslash) | ((chunk -% v_sub20) >= v_limit60);
+                const mask: u16 = @bitCast(is_special);
+                if (mask != 0) {
+                    self.pos += @ctz(mask);
+                    break;
+                }
+                self.pos += 16;
+            }
             if (self.pos >= len) {
                 if (self.use_buf) {
-                    self.value_buf.appendSlice(self.allocator, self.text[start..self.pos]) catch {};
+                    self.value_buf.appendSlice(self.allocator, text[start..self.pos]) catch {};
                 } else {
-                    self.value_slice = self.text[start..self.pos];
+                    self.value_slice = text[start..self.pos];
                 }
                 self.scan_error = .UnexpectedEndOfString;
                 break;
             }
-            const ch = self.text[self.pos];
+            const ch = text[self.pos];
+            if (ch >= 0x20 and ch < 0x80 and ch != '"' and ch != '\\') {
+                self.pos += 1;
+                continue;
+            }
             if (ch == '"') {
                 if (self.use_buf) {
-                    self.value_buf.appendSlice(self.allocator, self.text[start..self.pos]) catch {};
+                    self.value_buf.appendSlice(self.allocator, text[start..self.pos]) catch {};
                 } else {
-                    self.value_slice = self.text[start..self.pos];
+                    self.value_slice = text[start..self.pos];
                 }
                 self.pos += 1;
                 break;
             }
             if (ch == '\\') {
                 self.use_buf = true;
-                self.value_buf.appendSlice(self.allocator, self.text[start..self.pos]) catch {};
+                self.value_buf.appendSlice(self.allocator, text[start..self.pos]) catch {};
                 self.pos += 1;
                 if (self.pos >= len) {
                     self.scan_error = .UnexpectedEndOfString;
                     break;
                 }
-                const ch2 = self.text[self.pos];
+                const ch2 = text[self.pos];
                 self.pos += 1;
                 switch (ch2) {
                     '"' => self.value_buf.append(self.allocator, '"') catch {},
@@ -228,7 +306,7 @@ pub const JSONScanner = struct {
                                 // High surrogate: look ahead for a paired low surrogate `\uXXXX`.
                                 const saved_pos = self.pos;
                                 var paired = false;
-                                if (self.pos + 6 <= len and self.text[self.pos] == '\\' and self.text[self.pos + 1] == 'u') {
+                                if (self.pos + 6 <= len and text[self.pos] == '\\' and text[self.pos + 1] == 'u') {
                                     self.pos += 2;
                                     const low = self.scanHexDigits(4, true);
                                     if (low >= 0xDC00 and low <= 0xDFFF) {
@@ -262,9 +340,9 @@ pub const JSONScanner = struct {
             if (ch <= 0x1F) {
                 if (isLineBreak(ch)) {
                     if (self.use_buf) {
-                        self.value_buf.appendSlice(self.allocator, self.text[start..self.pos]) catch {};
+                        self.value_buf.appendSlice(self.allocator, text[start..self.pos]) catch {};
                     } else {
-                        self.value_slice = self.text[start..self.pos];
+                        self.value_slice = text[start..self.pos];
                     }
                     self.scan_error = .UnexpectedEndOfString;
                     break;
@@ -277,9 +355,11 @@ pub const JSONScanner = struct {
             }
             if (ch >= 0x80) {
                 const seq_len = std.unicode.utf8ByteSequenceLength(ch) catch 0;
-                if (seq_len == 0 or self.pos + seq_len > len or std.unicode.utf8Decode(self.text[self.pos .. self.pos + seq_len]) == error.Utf8InvalidStartByte or (std.unicode.utf8Decode(self.text[self.pos .. self.pos + seq_len]) catch null) == null) {
+                const valid_utf8 = seq_len > 0 and self.pos + seq_len <= len and
+                    (std.unicode.utf8Decode(text[self.pos .. self.pos + seq_len]) catch null) != null;
+                if (!valid_utf8) {
                     self.use_buf = true;
-                    self.value_buf.appendSlice(self.allocator, self.text[start..self.pos]) catch {};
+                    self.value_buf.appendSlice(self.allocator, text[start..self.pos]) catch {};
                     self.value_buf.appendSlice(self.allocator, replacement_utf8) catch {};
                     self.scan_error = .InvalidCharacter;
                     self.pos += 1;
@@ -294,169 +374,145 @@ pub const JSONScanner = struct {
     }
 
     fn scanNext(self: *JSONScanner) SyntaxKind {
+        return self.scanCore(false);
+    }
+
+    inline fn scanCore(self: *JSONScanner, comptime skip_ws: bool) SyntaxKind {
         self.value_slice = "";
-        self.value_buf.clearRetainingCapacity();
-        self.use_buf = false;
+        if (self.use_buf) {
+            self.value_buf.clearRetainingCapacity();
+            self.use_buf = false;
+        }
         self.scan_error = .None;
 
-        self.token_offset = self.pos;
+        const text = self.text;
+        const len = text.len;
+        var pos = self.pos;
+
+        if (skip_ws) {
+            const Vec = @Vector(16, u8);
+            const v_space: Vec = @splat(' ');
+            while (pos < len) {
+                const c = text[pos];
+                if (c == ' ') {
+                    pos += 1;
+                    if (pos + 16 <= len and text[pos] == ' ') {
+                        while (pos + 16 <= len) {
+                            const chunk: Vec = text[pos..][0..16].*;
+                            const mask: u16 = @bitCast(chunk != v_space);
+                            if (mask != 0) {
+                                pos += @ctz(mask);
+                                break;
+                            }
+                            pos += 16;
+                        }
+                    }
+                    while (pos < len and text[pos] == ' ') : (pos += 1) {}
+                } else if (c == '\n') {
+                    pos += 1;
+                    self.line_number += 1;
+                    self.token_line_start_offset = pos;
+                } else if (c == '\t') {
+                    pos += 1;
+                } else if (c == '\r') {
+                    pos += 1;
+                    if (pos < len and text[pos] == '\n') pos += 1;
+                    self.line_number += 1;
+                    self.token_line_start_offset = pos;
+                } else {
+                    break;
+                }
+            }
+            self.pos = pos;
+        }
+
+        self.token_offset = pos;
         self.line_start_offset = self.line_number;
         self.prev_token_line_start_offset = self.token_line_start_offset;
 
-        const len = self.text.len;
-        if (self.pos >= len) {
+        if (pos >= len) {
             self.token_offset = len;
             self.token = .EOF;
             return .EOF;
         }
 
-        const code = self.text[self.pos];
-        // trivia: whitespace
-        if (isWhiteSpace(code)) {
-            const start = self.pos;
-            self.pos += 1;
-            while (self.pos < len and isWhiteSpace(self.text[self.pos])) {
-                self.pos += 1;
+        const code = text[pos];
+        if (!skip_ws) {
+            // trivia: whitespace
+            if (isWhiteSpace(code)) {
+                var cur = pos + 1;
+                while (cur < len and isWhiteSpace(text[cur])) {
+                    cur += 1;
+                }
+                self.pos = cur;
+                self.value_slice = text[pos..cur];
+                self.token = .Trivia;
+                return .Trivia;
             }
-            self.value_slice = self.text[start..self.pos];
-            self.token = .Trivia;
-            return .Trivia;
-        }
 
-        // trivia: newlines
-        if (isLineBreak(code)) {
-            const start = self.pos;
-            self.pos += 1;
-            if (code == '\r' and self.pos < len and self.text[self.pos] == '\n') {
-                self.pos += 1;
+            // trivia: newlines
+            if (isLineBreak(code)) {
+                var cur = pos + 1;
+                if (code == '\r' and cur < len and text[cur] == '\n') {
+                    cur += 1;
+                }
+                self.pos = cur;
+                self.value_slice = text[pos..cur];
+                self.line_number += 1;
+                self.token_line_start_offset = cur;
+                self.token = .LineBreakTrivia;
+                return .LineBreakTrivia;
             }
-            self.value_slice = self.text[start..self.pos];
-            self.line_number += 1;
-            self.token_line_start_offset = self.pos;
-            self.token = .LineBreakTrivia;
-            return .LineBreakTrivia;
         }
 
         switch (code) {
             '{' => {
-                self.pos += 1;
+                self.pos = pos + 1;
                 self.token = .OpenBraceToken;
                 return .OpenBraceToken;
             },
             '}' => {
-                self.pos += 1;
+                self.pos = pos + 1;
                 self.token = .CloseBraceToken;
                 return .CloseBraceToken;
             },
             '[' => {
-                self.pos += 1;
+                self.pos = pos + 1;
                 self.token = .OpenBracketToken;
                 return .OpenBracketToken;
             },
             ']' => {
-                self.pos += 1;
+                self.pos = pos + 1;
                 self.token = .CloseBracketToken;
                 return .CloseBracketToken;
             },
             ':' => {
-                self.pos += 1;
+                self.pos = pos + 1;
                 self.token = .ColonToken;
                 return .ColonToken;
             },
             ',' => {
-                self.pos += 1;
+                self.pos = pos + 1;
                 self.token = .CommaToken;
                 return .CommaToken;
             },
             '"' => {
-                self.pos += 1;
+                self.pos = pos + 1;
                 self.scanString();
                 self.token = .StringLiteral;
                 return .StringLiteral;
             },
-            '/' => {
-                const start = self.pos;
-                // Single-line comment
-                if (self.pos + 1 < len and self.text[self.pos + 1] == '/') {
-                    self.pos += 2;
-                    while (self.pos < len) {
-                        const ch = self.text[self.pos];
-                        if (isLineBreak(ch)) break;
-                        if (ch >= 0x80) {
-                            const seq_len = std.unicode.utf8ByteSequenceLength(ch) catch 0;
-                            if (seq_len == 0 or self.pos + seq_len > len or (std.unicode.utf8Decode(self.text[self.pos .. self.pos + seq_len]) catch null) == null) {
-                                self.scan_error = .InvalidCharacter;
-                                self.pos += 1;
-                                continue;
-                            }
-                            self.pos += seq_len;
-                            continue;
-                        }
-                        self.pos += 1;
-                    }
-                    self.value_slice = self.text[start..self.pos];
-                    self.token = .LineCommentTrivia;
-                    return .LineCommentTrivia;
-                }
-                // Multi-line comment
-                if (self.pos + 1 < len and self.text[self.pos + 1] == '*') {
-                    self.pos += 2;
-                    var comment_closed = false;
-                    while (self.pos + 1 < len) {
-                        const ch = self.text[self.pos];
-                        if (ch == '*' and self.text[self.pos + 1] == '/') {
-                            self.pos += 2;
-                            comment_closed = true;
-                            break;
-                        }
-                        if (ch >= 0x80) {
-                            const seq_len = std.unicode.utf8ByteSequenceLength(ch) catch 0;
-                            if (seq_len == 0 or self.pos + seq_len > len or (std.unicode.utf8Decode(self.text[self.pos .. self.pos + seq_len]) catch null) == null) {
-                                self.scan_error = .InvalidCharacter;
-                                self.pos += 1;
-                                continue;
-                            }
-                            self.pos += seq_len;
-                            continue;
-                        }
-                        self.pos += 1;
-                        if (isLineBreak(ch)) {
-                            if (ch == '\r' and self.pos < len and self.text[self.pos] == '\n') {
-                                self.pos += 1;
-                            }
-                            self.line_number += 1;
-                            self.token_line_start_offset = self.pos;
-                        }
-                    }
-                    if (!comment_closed) {
-                        if (self.pos < len) {
-                            const tail = self.text[self.pos];
-                            if (tail >= 0x80) self.scan_error = .InvalidCharacter;
-                            self.pos = len;
-                        }
-                        self.scan_error = .UnexpectedEndOfComment;
-                    }
-                    self.value_slice = self.text[start..self.pos];
-                    self.token = .BlockCommentTrivia;
-                    return .BlockCommentTrivia;
-                }
-                // just a single slash
-                self.value_slice = self.text[start .. start + 1];
-                self.pos += 1;
-                self.token = .Unknown;
-                return .Unknown;
-            },
+            '/' => return self.scanCommentOrSlash(),
             '-' => {
-                const start = self.pos;
-                self.pos += 1;
-                if (self.pos == len or !isDigit(self.text[self.pos])) {
-                    self.value_slice = self.text[start..self.pos];
+                self.pos = pos + 1;
+                if (pos + 1 == len or !isDigit(text[pos + 1])) {
+                    self.value_slice = text[pos .. pos + 1];
                     self.token = .Unknown;
                     return .Unknown;
                 }
                 const num = self.scanNumber();
-                // num starts at start + 1 and is contiguous with '-'
-                self.value_slice = self.text[start .. start + 1 + num.len];
+                // num starts at pos + 1 and is contiguous with '-'
+                self.value_slice = text[pos .. pos + 1 + num.len];
                 self.token = .NumericLiteral;
                 return .NumericLiteral;
             },
@@ -465,33 +521,143 @@ pub const JSONScanner = struct {
                 self.token = .NumericLiteral;
                 return .NumericLiteral;
             },
-            else => {
-                while (self.pos < len and isUnknownContentCharacter(self.text[self.pos])) {
-                    self.pos += 1;
+            't' => {
+                if (pos + 4 <= len and std.mem.eql(u8, text[pos .. pos + 4], "true") and
+                    (pos + 4 == len or !isUnknownContentCharacter(text[pos + 4])))
+                {
+                    self.value_slice = text[pos .. pos + 4];
+                    self.pos = pos + 4;
+                    self.token = .TrueKeyword;
+                    return .TrueKeyword;
                 }
-                if (self.token_offset != self.pos) {
-                    self.value_slice = self.text[self.token_offset..self.pos];
-                    if (std.mem.eql(u8, self.value_slice, "true")) {
-                        self.token = .TrueKeyword;
-                        return .TrueKeyword;
-                    }
-                    if (std.mem.eql(u8, self.value_slice, "false")) {
-                        self.token = .FalseKeyword;
-                        return .FalseKeyword;
-                    }
-                    if (std.mem.eql(u8, self.value_slice, "null")) {
-                        self.token = .NullKeyword;
-                        return .NullKeyword;
-                    }
-                    self.token = .Unknown;
-                    return .Unknown;
-                }
-                self.value_slice = self.text[self.pos .. self.pos + 1];
-                self.pos += 1;
-                self.token = .Unknown;
-                return .Unknown;
+                return self.scanUnknownOrKeyword(len);
             },
+            'f' => {
+                if (pos + 5 <= len and std.mem.eql(u8, text[pos .. pos + 5], "false") and
+                    (pos + 5 == len or !isUnknownContentCharacter(text[pos + 5])))
+                {
+                    self.value_slice = text[pos .. pos + 5];
+                    self.pos = pos + 5;
+                    self.token = .FalseKeyword;
+                    return .FalseKeyword;
+                }
+                return self.scanUnknownOrKeyword(len);
+            },
+            'n' => {
+                if (pos + 4 <= len and std.mem.eql(u8, text[pos .. pos + 4], "null") and
+                    (pos + 4 == len or !isUnknownContentCharacter(text[pos + 4])))
+                {
+                    self.value_slice = text[pos .. pos + 4];
+                    self.pos = pos + 4;
+                    self.token = .NullKeyword;
+                    return .NullKeyword;
+                }
+                return self.scanUnknownOrKeyword(len);
+            },
+            else => return self.scanUnknownOrKeyword(len),
         }
+    }
+
+    fn scanCommentOrSlash(self: *JSONScanner) SyntaxKind {
+        const text = self.text;
+        const len = text.len;
+        const start = self.pos;
+        // Single-line comment
+        if (self.pos + 1 < len and text[self.pos + 1] == '/') {
+            self.pos += 2;
+            while (self.pos < len) {
+                const ch = text[self.pos];
+                if (isLineBreak(ch)) break;
+                if (ch >= 0x80) {
+                    const seq_len = std.unicode.utf8ByteSequenceLength(ch) catch 0;
+                    if (seq_len == 0 or self.pos + seq_len > len or (std.unicode.utf8Decode(text[self.pos .. self.pos + seq_len]) catch null) == null) {
+                        self.scan_error = .InvalidCharacter;
+                        self.pos += 1;
+                        continue;
+                    }
+                    self.pos += seq_len;
+                    continue;
+                }
+                self.pos += 1;
+            }
+            self.value_slice = text[start..self.pos];
+            self.token = .LineCommentTrivia;
+            return .LineCommentTrivia;
+        }
+        // Multi-line comment
+        if (self.pos + 1 < len and text[self.pos + 1] == '*') {
+            self.pos += 2;
+            var comment_closed = false;
+            while (self.pos + 1 < len) {
+                const ch = text[self.pos];
+                if (ch == '*' and text[self.pos + 1] == '/') {
+                    self.pos += 2;
+                    comment_closed = true;
+                    break;
+                }
+                if (ch >= 0x80) {
+                    const seq_len = std.unicode.utf8ByteSequenceLength(ch) catch 0;
+                    if (seq_len == 0 or self.pos + seq_len > len or (std.unicode.utf8Decode(text[self.pos .. self.pos + seq_len]) catch null) == null) {
+                        self.scan_error = .InvalidCharacter;
+                        self.pos += 1;
+                        continue;
+                    }
+                    self.pos += seq_len;
+                    continue;
+                }
+                self.pos += 1;
+                if (isLineBreak(ch)) {
+                    if (ch == '\r' and self.pos < len and text[self.pos] == '\n') {
+                        self.pos += 1;
+                    }
+                    self.line_number += 1;
+                    self.token_line_start_offset = self.pos;
+                }
+            }
+            if (!comment_closed) {
+                if (self.pos < len) {
+                    const tail = text[self.pos];
+                    if (tail >= 0x80) self.scan_error = .InvalidCharacter;
+                    self.pos = len;
+                }
+                self.scan_error = .UnexpectedEndOfComment;
+            }
+            self.value_slice = text[start..self.pos];
+            self.token = .BlockCommentTrivia;
+            return .BlockCommentTrivia;
+        }
+        // just a single slash
+        self.value_slice = text[start .. start + 1];
+        self.pos += 1;
+        self.token = .Unknown;
+        return .Unknown;
+    }
+
+    fn scanUnknownOrKeyword(self: *JSONScanner, len: usize) SyntaxKind {
+        while (self.pos < len and isUnknownContentCharacter(self.text[self.pos])) {
+            self.pos += 1;
+        }
+        if (self.token_offset != self.pos) {
+            self.value_slice = self.text[self.token_offset..self.pos];
+            if (std.mem.eql(u8, self.value_slice, "true")) {
+                self.token = .TrueKeyword;
+                return .TrueKeyword;
+            }
+            if (std.mem.eql(u8, self.value_slice, "false")) {
+                self.token = .FalseKeyword;
+                return .FalseKeyword;
+            }
+            if (std.mem.eql(u8, self.value_slice, "null")) {
+                self.token = .NullKeyword;
+                return .NullKeyword;
+            }
+            self.token = .Unknown;
+            return .Unknown;
+        }
+        self.value_slice = self.text[self.pos .. self.pos + 1];
+        self.pos += 1;
+        self.token = .Unknown;
+        return .Unknown;
     }
 };
 

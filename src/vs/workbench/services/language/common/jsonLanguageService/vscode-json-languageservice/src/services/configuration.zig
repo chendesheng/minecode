@@ -182,6 +182,10 @@ pub const MetaSchemaEntry = struct {
 };
 
 pub fn buildBuiltInMetaSchemas(arena: Allocator) ![]MetaSchemaEntry {
+    return buildBuiltInMetaSchemasWithScratch(arena, arena);
+}
+
+pub fn buildBuiltInMetaSchemasWithScratch(arena: Allocator, scratch: Allocator) ![]MetaSchemaEntry {
     const raw = [_]struct { uri: []const u8, json: []const u8 }{
         .{ .uri = "https://json-schema.org/draft-04/schema", .json = draft_04_json },
         .{ .uri = "https://json-schema.org/draft-07/schema", .json = draft_07_json },
@@ -191,9 +195,7 @@ pub fn buildBuiltInMetaSchemas(arena: Allocator) ![]MetaSchemaEntry {
 
     var out = try arena.alloc(MetaSchemaEntry, raw.len);
     for (raw, 0..) |entry, i| {
-        var parsed = (try jsonc.parse(arena, entry.json, null, .{})).?;
-        const sv = try schema_mod.SchemaValue.fromJsonValue(arena, parsed);
-        parsed.deinit(arena);
+        const sv = (try schema_mod.SchemaValue.parseJson(arena, scratch, entry.json, null, .{})).?;
         const obj = sv.object;
         // Inject upstream descriptions into schema.properties[prop]
         if (obj.getObject("properties")) |props| {

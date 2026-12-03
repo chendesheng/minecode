@@ -76,16 +76,17 @@ pub const JSONDocumentSymbols = struct {
             return result.toOwnedSlice(allocator);
         }
 
+        var scratch = std.heap.ArenaAllocator.init(allocator);
+        defer scratch.deinit();
+        const sa = scratch.allocator();
+
         const Entry = struct {
             node: *const ASTNode,
-            container_name: []u8,
+            container_name: []const u8,
         };
         var to_visit: std.ArrayListUnmanaged(Entry) = .empty;
-        defer {
-            for (to_visit.items) |e| allocator.free(e.container_name);
-            to_visit.deinit(allocator);
-        }
-        try to_visit.append(allocator, .{ .node = root, .container_name = try allocator.dupe(u8, "") });
+        defer to_visit.deinit(allocator);
+        try to_visit.append(allocator, .{ .node = root, .container_name = "" });
 
         var next_to_visit: usize = 0;
         var limit_exceeded = false;
@@ -96,22 +97,18 @@ pub const JSONDocumentSymbols = struct {
 
             if (next.node.type == .array) {
                 for (next.node.items()) |item| {
-                    try to_visit.append(allocator, .{
-                        .node = item,
-                        .container_name = try allocator.dupe(u8, next.container_name),
-                    });
+                    if (item.type == .object or item.type == .array) {
+                        try to_visit.append(allocator, .{
+                            .node = item,
+                            .container_name = next.container_name,
+                        });
+                    }
                 }
             } else if (next.node.type == .object) {
                 for (next.node.properties()) |prop| {
                     const value_node = prop.valueNode() orelse continue;
                     if (limit > 0) {
                         limit -= 1;
-                        const child_container = if (next.container_name.len > 0)
-                            try std.fmt.allocPrint(allocator, "{s}.{s}", .{ next.container_name, prop.keyNode().stringValue() })
-                        else
-                            try allocator.dupe(u8, prop.keyNode().stringValue());
-                        errdefer allocator.free(child_container);
-
                         const key_label = try getKeyLabel(allocator, prop);
                         errdefer allocator.free(key_label);
                         const uri_copy = try allocator.dupe(u8, document.uri);
@@ -125,7 +122,14 @@ pub const JSONDocumentSymbols = struct {
                             .location = .{ .uri = uri_copy, .range = getRange(document, prop) },
                             .container_name = cont_copy,
                         });
-                        try to_visit.append(allocator, .{ .node = value_node, .container_name = child_container });
+                        if (value_node.type == .object or value_node.type == .array) {
+                            const key_raw = prop.keyNode().stringValue();
+                            const child_container: []const u8 = if (next.container_name.len > 0)
+                                try std.fmt.allocPrint(sa, "{s}.{s}", .{ next.container_name, key_raw })
+                            else
+                                key_raw;
+                            try to_visit.append(allocator, .{ .node = value_node, .container_name = child_container });
+                        }
                     } else {
                         limit_exceeded = true;
                     }
@@ -181,7 +185,11 @@ pub const JSONDocumentSymbols = struct {
             return result.toOwnedSlice(allocator);
         }
 
-        // BFS building a tree of builder nodes, then materializing DocumentSymbol slices
+        // BFS building a tree of builder nodes in a local arena, then materializing DocumentSymbol slices
+        var builder_arena = std.heap.ArenaAllocator.init(allocator);
+        defer builder_arena.deinit();
+        const ba = builder_arena.allocator();
+
         const Builder = struct {
             name: []u8 = &.{},
             detail: ?[]u8 = null,
@@ -190,20 +198,24 @@ pub const JSONDocumentSymbols = struct {
             selection_range: Range = Range.createCoords(0, 0, 0, 0),
             children: std.ArrayListUnmanaged(*@This()) = .empty,
 
-            fn deinitAll(b: *@This(), alloc: Allocator) void {
-                if (b.name.len > 0) alloc.free(b.name);
-                if (b.detail) |d| alloc.free(d);
-                for (b.children.items) |c| c.deinitAll(alloc);
-                b.children.deinit(alloc);
-                alloc.destroy(b);
+            fn freeOwnedStrings(b: *@This(), alloc: Allocator) void {
+                if (b.name.len > 0) {
+                    alloc.free(b.name);
+                    b.name = &.{};
+                }
+                if (b.detail) |d| {
+                    alloc.free(d);
+                    b.detail = null;
+                }
+                for (b.children.items) |c| c.freeOwnedStrings(alloc);
             }
 
             fn materialize(b: *@This(), alloc: Allocator) Allocator.Error!DocumentSymbol {
-                const kids = try alloc.alloc(DocumentSymbol, b.children.items.len);
+                const kids: []DocumentSymbol = if (b.children.items.len > 0) try alloc.alloc(DocumentSymbol, b.children.items.len) else &.{};
                 var built: usize = 0;
                 errdefer {
                     for (kids[0..built]) |*k| k.deinit(alloc);
-                    alloc.free(kids);
+                    if (kids.len > 0) alloc.free(kids);
                 }
                 for (b.children.items, 0..) |c, i| {
                     kids[i] = try c.materialize(alloc);
@@ -223,17 +235,16 @@ pub const JSONDocumentSymbols = struct {
             }
         };
 
-        const root_builder = try allocator.create(Builder);
+        const root_builder = try ba.create(Builder);
         root_builder.* = .{};
-        defer root_builder.deinitAll(allocator);
+        defer root_builder.freeOwnedStrings(allocator);
 
         const VisitItem = struct {
             node: *const ASTNode,
             parent_builder: *Builder,
         };
         var to_visit: std.ArrayListUnmanaged(VisitItem) = .empty;
-        defer to_visit.deinit(allocator);
-        try to_visit.append(allocator, .{ .node = root, .parent_builder = root_builder });
+        try to_visit.append(ba, .{ .node = root, .parent_builder = root_builder });
 
         var next_to_visit: usize = 0;
         var limit_exceeded = false;
@@ -247,16 +258,18 @@ pub const JSONDocumentSymbols = struct {
                     if (limit > 0) {
                         limit -= 1;
                         const range = getRange(document, item);
-                        const child_b = try allocator.create(Builder);
+                        const child_b = try ba.create(Builder);
                         child_b.* = .{
                             .name = try std.fmt.allocPrint(allocator, "{d}", .{idx}),
                             .kind = getSymbolKind(item.type),
                             .range = range,
                             .selection_range = range,
                         };
-                        errdefer child_b.deinitAll(allocator);
-                        try next.parent_builder.children.append(allocator, child_b);
-                        try to_visit.append(allocator, .{ .node = item, .parent_builder = child_b });
+                        errdefer child_b.freeOwnedStrings(allocator);
+                        try next.parent_builder.children.append(ba, child_b);
+                        if (item.type == .object or item.type == .array) {
+                            try to_visit.append(ba, .{ .node = item, .parent_builder = child_b });
+                        }
                     } else {
                         limit_exceeded = true;
                     }
@@ -266,17 +279,22 @@ pub const JSONDocumentSymbols = struct {
                     const value_node = prop.valueNode() orelse continue;
                     if (limit > 0) {
                         limit -= 1;
-                        const child_b = try allocator.create(Builder);
+                        const child_b = try ba.create(Builder);
+                        const name = try getKeyLabel(allocator, prop);
+                        errdefer allocator.free(name);
+                        const detail = try getDetail(allocator, value_node);
+                        errdefer if (detail) |d| allocator.free(d);
                         child_b.* = .{
-                            .name = try getKeyLabel(allocator, prop),
-                            .detail = try getDetail(allocator, value_node),
+                            .name = name,
+                            .detail = detail,
                             .kind = getSymbolKind(value_node.type),
                             .range = getRange(document, prop),
                             .selection_range = getRange(document, prop.keyNode()),
                         };
-                        errdefer child_b.deinitAll(allocator);
-                        try next.parent_builder.children.append(allocator, child_b);
-                        try to_visit.append(allocator, .{ .node = value_node, .parent_builder = child_b });
+                        try next.parent_builder.children.append(ba, child_b);
+                        if (value_node.type == .object or value_node.type == .array) {
+                            try to_visit.append(ba, .{ .node = value_node, .parent_builder = child_b });
+                        }
                     } else {
                         limit_exceeded = true;
                     }
@@ -311,12 +329,13 @@ pub const JSONDocumentSymbols = struct {
         const resolved = (try self.schema_service.getSchemaForResource(document.uri, doc)) orelse return allocator.alloc(ColorInformation, 0);
         var limit: usize = context.result_limit orelse std.math.maxInt(usize);
 
-        const matching = try doc.getMatchingSchemas(
+        const matching = try doc.getMatchingSchemasWithCache(
             allocator,
             resolved.schema,
             null,
             null,
             if (resolved.active_vocabularies) |*v| v else null,
+            &self.schema_service.regex_cache,
         );
         defer allocator.free(matching);
 
@@ -392,8 +411,15 @@ fn getSymbolKind(node_type: ASTNodeType) SymbolKind {
 
 fn getKeyLabel(allocator: Allocator, prop: *const ASTNode) Allocator.Error![]u8 {
     const raw = prop.keyNode().stringValue();
+    if (std.mem.indexOfScalar(u8, raw, '\n') == null) {
+        if (raw.len > 0 and std.mem.trim(u8, raw, " \t\r\n").len > 0) {
+            return allocator.dupe(u8, raw);
+        }
+        return std.fmt.allocPrint(allocator, "\"{s}\"", .{raw});
+    }
     var replaced: std.ArrayListUnmanaged(u8) = .empty;
     errdefer replaced.deinit(allocator);
+    try replaced.ensureTotalCapacity(allocator, raw.len + 8);
     for (raw) |ch| {
         if (ch == '\n') {
             try replaced.appendSlice(allocator, "↵");

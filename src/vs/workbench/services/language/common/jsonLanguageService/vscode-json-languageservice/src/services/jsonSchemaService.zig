@@ -277,6 +277,8 @@ pub const JSONSchemaService = struct {
     cached_resource: ?[]u8 = null,
     cached_schema: ?*ResolvedSchema = null,
 
+    regex_cache: strings.RegexCache,
+
     id_counter: u64 = 0,
 
     pub fn init(allocator: Allocator, request_service: ?SchemaRequestService, context_service: ?WorkspaceContextService) JSONSchemaService {
@@ -286,10 +288,12 @@ pub const JSONSchemaService = struct {
             .external_arena = std.heap.ArenaAllocator.init(allocator),
             .request_service = request_service,
             .context_service = context_service,
+            .regex_cache = strings.RegexCache.init(allocator),
         };
     }
 
     pub fn deinit(self: *JSONSchemaService) void {
+        self.regex_cache.deinit();
         if (self.cached_resource) |r| self.allocator.free(r);
         self.freeExternalAssociations();
         for (self.contribution_associations.items) |fpa| {
@@ -354,6 +358,29 @@ pub const JSONSchemaService = struct {
             try self.schemas_by_id.put(self.allocator, norm, handle);
             try self.registered_schema_ids.put(self.allocator, norm, {});
         }
+        try self.addContributionAssociations(associations);
+    }
+
+    /// Registers contribution schemas that were already constructed directly in
+    /// `self.contribution_arena`, avoiding a redundant `deepClone`.
+    pub fn setSchemaContributionsOwned(self: *JSONSchemaService, schemas: []const SchemaContributionEntry, associations: []const SchemaAssociationInput) !void {
+        const ca = self.contribution_arena.allocator();
+        for (schemas) |entry| {
+            const norm = try uri_util.normalizeId(ca, entry.uri);
+            const handle = try ca.create(SchemaHandle);
+            handle.* = .{
+                .uri = norm,
+                .is_contribution = true,
+                .contribution_source = entry.schema,
+            };
+            try self.contribution_schemas.put(self.allocator, norm, handle);
+            try self.schemas_by_id.put(self.allocator, norm, handle);
+            try self.registered_schema_ids.put(self.allocator, norm, {});
+        }
+        try self.addContributionAssociations(associations);
+    }
+
+    fn addContributionAssociations(self: *JSONSchemaService, associations: []const SchemaAssociationInput) !void {
         for (associations) |assoc| {
             var norm_uris = try self.allocator.alloc([]u8, assoc.uris.len);
             defer {
@@ -484,6 +511,7 @@ pub const JSONSchemaService = struct {
 
     pub fn clearExternalSchemas(self: *JSONSchemaService) void {
         self.clearCache();
+        self.regex_cache.clear();
         self.freeExternalAssociations();
 
         for (self.schemas_by_id.values()) |h| {
@@ -567,8 +595,7 @@ pub const JSONSchemaService = struct {
 
                 var json_errors: std.ArrayListUnmanaged(jsonc.ParseError) = .empty;
                 defer json_errors.deinit(self.allocator);
-                var parsed_opt = jsonc.parse(self.allocator, content, &json_errors, .{}) catch null;
-                defer if (parsed_opt) |*p| p.deinit(self.allocator);
+                const parsed_opt = try SchemaValue.parseJson(ea, self.allocator, content, &json_errors, .{});
 
                 if (json_errors.items.len > 0) {
                     const msg = try std.fmt.allocPrint(ea, "Unable to parse content from '{s}': Parse error at offset {d}.", .{ display, json_errors.items[0].offset });
@@ -576,8 +603,7 @@ pub const JSONSchemaService = struct {
                 }
 
                 var schema_obj: *SchemaObject = undefined;
-                if (parsed_opt) |p| {
-                    const sv = try SchemaValue.fromJsonValue(ea, p);
+                if (parsed_opt) |sv| {
                     schema_obj = (try schema_mod.asSchema(ea, sv)) orelse try SchemaObject.create(ea);
                 } else {
                     schema_obj = try SchemaObject.create(ea);
@@ -794,7 +820,7 @@ pub const JSONSchemaService = struct {
             resolved_opt = try self.getSchemaForResource(document.uri, json_doc);
         }
         const resolved = resolved_opt orelse return try allocator.alloc(MatchingSchema, 0);
-        const raw = try json_doc.getMatchingSchemas(allocator, resolved.schema, null, null, if (resolved.active_vocabularies) |*v| v else null);
+        const raw = try json_doc.getMatchingSchemasWithCache(allocator, resolved.schema, null, null, if (resolved.active_vocabularies) |*v| v else null, &self.regex_cache);
         defer allocator.free(raw);
 
         var out: std.ArrayListUnmanaged(MatchingSchema) = .empty;
@@ -841,27 +867,88 @@ const Resolver = struct {
         }
     }
 
-    fn traverseSchemaProperties(node: *SchemaObject, ctx: anytype, comptime cb: anytype) Allocator.Error!void {
-        const map_props = [_][]const u8{ "definitions", "$defs", "properties", "patternProperties", "dependencies", "dependentSchemas" };
-        const single_props = [_][]const u8{ "additionalItems", "additionalProperties", "not", "contains", "propertyNames", "if", "then", "else", "unevaluatedItems", "unevaluatedProperties", "items" };
-        const array_props = [_][]const u8{ "anyOf", "allOf", "oneOf", "prefixItems" };
+    fn isDefsProp(key: []const u8) bool {
+        return std.mem.eql(u8, key, "definitions") or std.mem.eql(u8, key, "$defs");
+    }
 
-        for (map_props) |prop| {
-            if (node.getObject(prop)) |map_obj| {
-                var it = map_obj.props.iterator();
-                while (it.next()) |entry| {
-                    try visitSchemaValue(entry.value_ptr.*, ctx, cb);
+    fn isOtherMapSchemaProp(key: []const u8) bool {
+        return std.mem.eql(u8, key, "properties") or
+            std.mem.eql(u8, key, "patternProperties") or
+            std.mem.eql(u8, key, "dependencies") or
+            std.mem.eql(u8, key, "dependentSchemas");
+    }
+
+    fn isDirectSchemaProp(key: []const u8) bool {
+        return std.mem.eql(u8, key, "additionalItems") or
+            std.mem.eql(u8, key, "additionalProperties") or
+            std.mem.eql(u8, key, "not") or
+            std.mem.eql(u8, key, "contains") or
+            std.mem.eql(u8, key, "propertyNames") or
+            std.mem.eql(u8, key, "if") or
+            std.mem.eql(u8, key, "then") or
+            std.mem.eql(u8, key, "else") or
+            std.mem.eql(u8, key, "unevaluatedItems") or
+            std.mem.eql(u8, key, "unevaluatedProperties") or
+            std.mem.eql(u8, key, "items") or
+            std.mem.eql(u8, key, "anyOf") or
+            std.mem.eql(u8, key, "allOf") or
+            std.mem.eql(u8, key, "oneOf") or
+            std.mem.eql(u8, key, "prefixItems");
+    }
+
+    fn traverseSchemaProperties(node: *SchemaObject, ctx: anytype, comptime cb: anytype) Allocator.Error!void {
+        const keys = node.props.keys();
+        const vals = node.props.values();
+        // Preserve upstream priority: `definitions`/`$defs` first, then other map
+        // properties (`properties`, `patternProperties`, `dependencies`,
+        // `dependentSchemas`), then single/array schema properties.
+        var has_other_map = false;
+        var has_direct = false;
+        for (keys, vals) |key, val| {
+            switch (val) {
+                .object => |obj| {
+                    if (isDefsProp(key)) {
+                        for (obj.props.values()) |mv| {
+                            try visitSchemaValue(mv, ctx, cb);
+                        }
+                    } else if (isOtherMapSchemaProp(key)) {
+                        has_other_map = true;
+                    } else if (isDirectSchemaProp(key)) {
+                        has_direct = true;
+                    }
+                },
+                .array => {
+                    if (isDirectSchemaProp(key)) {
+                        has_direct = true;
+                    }
+                },
+                else => {},
+            }
+        }
+        if (has_other_map) {
+            for (keys, vals) |key, val| {
+                if (val == .object and isOtherMapSchemaProp(key)) {
+                    for (val.object.props.values()) |mv| {
+                        try visitSchemaValue(mv, ctx, cb);
+                    }
                 }
             }
         }
-        for (single_props) |prop| {
-            if (node.get(prop)) |val| {
-                try visitSchemaValue(val, ctx, cb);
-            }
-        }
-        for (array_props) |prop| {
-            if (node.get(prop)) |val| {
-                try visitSchemaValue(val, ctx, cb);
+        if (has_direct) {
+            for (keys, vals) |key, val| {
+                switch (val) {
+                    .object => |obj| {
+                        if (isDirectSchemaProp(key)) {
+                            try cb(ctx, obj);
+                        }
+                    },
+                    .array => |arr| {
+                        if (isDirectSchemaProp(key)) {
+                            for (arr.items) |item| try visitSchemaValue(item, ctx, cb);
+                        }
+                    },
+                    else => {},
+                }
             }
         }
     }
@@ -888,12 +975,13 @@ const Resolver = struct {
 
     fn registerEmbeddedSchemas(self: *Resolver, root: *SchemaObject, base_uri: []const u8) Allocator.Error!void {
         var seen: std.AutoHashMapUnmanaged(*SchemaObject, void) = .empty;
+        defer seen.deinit(self.service.allocator);
         try self.visitEmbedded(root, base_uri, true, &seen);
     }
 
     fn visitEmbedded(self: *Resolver, node: *SchemaObject, current_base_uri: []const u8, is_document_root: bool, seen: *std.AutoHashMapUnmanaged(*SchemaObject, void)) Allocator.Error!void {
-        if (seen.contains(node)) return;
-        try seen.put(self.ea, node, {});
+        const gop = try seen.getOrPut(self.service.allocator, node);
+        if (gop.found_existing) return;
 
         var new_base_uri = current_base_uri;
         if (node.getSchemaId()) |id| {
@@ -927,6 +1015,7 @@ const Resolver = struct {
     fn collectAnchors(self: *Resolver, root: *SchemaObject) Allocator.Error!std.StringHashMapUnmanaged(*SchemaObject) {
         var result: std.StringHashMapUnmanaged(*SchemaObject) = .empty;
         var seen: std.AutoHashMapUnmanaged(*SchemaObject, void) = .empty;
+        defer seen.deinit(self.service.allocator);
         const draft: ?SchemaDraft = if (root.getString("$schema")) |s| parser.getSchemaDraftFromId(self.ea, s) else self.schema_draft;
         try self.traverseForAnchors(root, true, draft, &result, &seen);
         return result;
@@ -940,8 +1029,8 @@ const Resolver = struct {
         result: *std.StringHashMapUnmanaged(*SchemaObject),
         seen: *std.AutoHashMapUnmanaged(*SchemaObject, void),
     ) Allocator.Error!void {
-        if (seen.contains(node)) return;
-        try seen.put(self.ea, node, {});
+        const gop = try seen.getOrPut(self.service.allocator, node);
+        if (gop.found_existing) return;
 
         const id = node.getSchemaId();
         if (!is_root and id != null and id.?.len > 0 and id.?[0] != '#') {
@@ -991,12 +1080,13 @@ const Resolver = struct {
         const draft: ?SchemaDraft = if (root.getString("$schema")) |s| parser.getSchemaDraftFromId(self.ea, s) else self.schema_draft;
         if (!(draft == null or @backingInt(draft.?) >= @backingInt(SchemaDraft.v2020_12))) return;
         var seen: std.AutoHashMapUnmanaged(*SchemaObject, void) = .empty;
+        defer seen.deinit(self.service.allocator);
         try self.visitDynamicAnchors(root, root, root, &seen);
     }
 
     fn visitDynamicAnchors(self: *Resolver, root: *SchemaObject, node: *SchemaObject, resource_root: *SchemaObject, seen: *std.AutoHashMapUnmanaged(*SchemaObject, void)) Allocator.Error!void {
-        if (seen.contains(node)) return;
-        try seen.put(self.ea, node, {});
+        const gop = try seen.getOrPut(self.service.allocator, node);
+        if (gop.found_existing) return;
 
         var current_root = resource_root;
         const id = node.getSchemaId();
@@ -1035,7 +1125,10 @@ const Resolver = struct {
     }
 
     fn findSectionAndBase(self: *Resolver, root: *SchemaObject, raw_path: []const u8, base_handle: *SchemaHandle) Allocator.Error!struct { section: ?SchemaValue, base_handle: *SchemaHandle } {
-        const decoded = try uri_util.percentDecode(self.ea, raw_path);
+        const decoded: []const u8 = if (std.mem.indexOfScalar(u8, raw_path, '%') != null)
+            try uri_util.percentDecode(self.ea, raw_path)
+        else
+            raw_path;
         var path: []const u8 = decoded;
         if (path.len > 0 and path[0] == '/') path = path[1..];
 
@@ -1302,7 +1395,7 @@ const Resolver = struct {
         try parent_handle.dependencies.put(self.service.allocator, uri, {});
 
         const already_followed = followed_redirects.contains(uri);
-        try followed_redirects.put(self.ea, uri, {});
+        try followed_redirects.put(self.service.allocator, uri, {});
         if (!already_followed and ref_segment != null and unresolved.schema.props.count() == 1) {
             if (unresolved.schema.getString("$ref")) |root_ref| {
                 const split = splitHash(root_ref);
@@ -1350,6 +1443,7 @@ const Resolver = struct {
             info.target = target;
             const ref_base = if (new_base == schema) current_base_handle else new_base_handle;
             var redirects: std.StringHashMapUnmanaged(void) = .empty;
+            defer redirects.deinit(self.service.allocator);
             try self.resolveExternalLink(target, split.doc, split.frag, ref_base, null, null, &redirects);
             return;
         }
@@ -1372,6 +1466,7 @@ const Resolver = struct {
 
     fn resolveRefs(self: *Resolver, node: *SchemaObject, parent_schema: *SchemaObject, parent_handle: *SchemaHandle) Allocator.Error!void {
         var seen: std.AutoHashMapUnmanaged(*SchemaObject, void) = .empty;
+        defer seen.deinit(self.service.allocator);
         try self.traverseWithBaseTracking(node, parent_schema, parent_handle, &seen);
     }
 
@@ -1382,8 +1477,8 @@ const Resolver = struct {
         current_base_handle: *SchemaHandle,
         seen: *std.AutoHashMapUnmanaged(*SchemaObject, void),
     ) Allocator.Error!void {
-        if (seen.contains(schema)) return;
-        try seen.put(self.ea, schema, {});
+        const gop = try seen.getOrPut(self.service.allocator, schema);
+        if (gop.found_existing) return;
 
         var new_base = current_base;
         var new_base_handle = current_base_handle;
@@ -1395,7 +1490,9 @@ const Resolver = struct {
             }
         }
 
-        var seen_refs: std.StringHashMapUnmanaged(void) = .empty;
+        var first_ref: ?[]const u8 = null;
+        var seen_refs: ?std.StringHashMapUnmanaged(void) = null;
+        defer if (seen_refs) |*sr| sr.deinit(self.service.allocator);
         while (schema.getString("$ref")) |ref| {
             const split = splitHash(ref);
             const is_pre_2019_09 = self.schema_draft != null and @backingInt(self.schema_draft.?) < @backingInt(SchemaDraft.v2019_09);
@@ -1407,6 +1504,7 @@ const Resolver = struct {
                 const ref_base_handle = if (is_pre_2019_09 and new_base == schema) current_base_handle else new_base_handle;
                 const cont_handle = if (new_base == schema) current_base_handle else new_base_handle;
                 var redirects: std.StringHashMapUnmanaged(void) = .empty;
+                defer redirects.deinit(self.service.allocator);
                 try self.resolveExternalLink(
                     schema,
                     split.doc,
@@ -1418,9 +1516,22 @@ const Resolver = struct {
                 );
                 return;
             } else {
-                if (!seen_refs.contains(ref)) {
+                if (first_ref == null) {
+                    first_ref = ref;
                     try self.mergeRef(schema, new_base, new_base_handle, split.frag, false);
-                    try seen_refs.put(self.ea, ref, {});
+                } else if (seen_refs == null and std.mem.eql(u8, first_ref.?, ref)) {
+                    // Self-loop on first ref: already resolved.
+                } else {
+                    if (seen_refs == null) {
+                        var map: std.StringHashMapUnmanaged(void) = .empty;
+                        errdefer map.deinit(self.service.allocator);
+                        try map.put(self.service.allocator, first_ref.?, {});
+                        seen_refs = map;
+                    }
+                    const ref_gop = try seen_refs.?.getOrPut(self.service.allocator, ref);
+                    if (!ref_gop.found_existing) {
+                        try self.mergeRef(schema, new_base, new_base_handle, split.frag, false);
+                    }
                 }
             }
         }
@@ -1449,22 +1560,24 @@ fn splitHash(ref: []const u8) struct { doc: []const u8, frag: ?[]const u8 } {
     return .{ .doc = ref, .frag = null };
 }
 
-fn unescapeJsonPointerSegment(arena: Allocator, seg: []const u8) Allocator.Error![]u8 {
+fn unescapeJsonPointerSegment(arena: Allocator, seg: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.indexOfScalar(u8, seg, '~') == null) return seg;
     var out: std.ArrayListUnmanaged(u8) = .empty;
+    try out.ensureTotalCapacity(arena, seg.len);
     var i: usize = 0;
     while (i < seg.len) {
         if (seg[i] == '~' and i + 1 < seg.len) {
             if (seg[i + 1] == '1') {
-                try out.append(arena, '/');
+                out.appendAssumeCapacity('/');
                 i += 2;
                 continue;
             } else if (seg[i + 1] == '0') {
-                try out.append(arena, '~');
+                out.appendAssumeCapacity('~');
                 i += 2;
                 continue;
             }
         }
-        try out.append(arena, seg[i]);
+        out.appendAssumeCapacity(seg[i]);
         i += 1;
     }
     return out.toOwnedSlice(arena);

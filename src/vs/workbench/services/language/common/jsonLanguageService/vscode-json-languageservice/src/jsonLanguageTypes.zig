@@ -422,6 +422,12 @@ pub const ASTNodeType = enum {
 
 pub const ASTNode = struct {
     type: ASTNodeType,
+    flags: packed struct(u8) {
+        is_integer: bool = false,
+        has_colon: bool = false,
+        _pad: u6 = 0,
+    } = .{},
+    colon_delta: u32 = 0,
     parent: ?*ASTNode = null,
     offset: usize,
     length: usize = 0,
@@ -434,7 +440,6 @@ pub const ASTNode = struct {
         property: struct {
             key_node: *ASTNode,
             value_node: ?*ASTNode = null,
-            colon_offset: ?usize = null,
         },
         array: struct {
             items: []*ASTNode = &.{},
@@ -444,7 +449,6 @@ pub const ASTNode = struct {
         },
         number: struct {
             value: f64,
-            is_integer: bool,
         },
         boolean: struct {
             value: bool,
@@ -464,7 +468,7 @@ pub const ASTNode = struct {
 
     pub fn isInteger(self: *const ASTNode) bool {
         std.debug.assert(self.type == .number);
-        return self.data.number.is_integer;
+        return self.flags.is_integer;
     }
 
     pub fn boolValue(self: *const ASTNode) bool {
@@ -494,7 +498,7 @@ pub const ASTNode = struct {
 
     pub fn colonOffset(self: *const ASTNode) ?usize {
         std.debug.assert(self.type == .property);
-        return self.data.property.colon_offset;
+        return if (self.flags.has_colon) self.offset + self.colon_delta else null;
     }
 
     pub fn childCount(self: *const ASTNode) usize {

@@ -74,7 +74,6 @@ pub const LanguageServiceParams = struct {
 
 pub const LanguageService = struct {
     allocator: Allocator,
-    meta_arena: std.heap.ArenaAllocator,
     json_schema_service: *schema_service.JSONSchemaService,
     json_completion: completion.JSONCompletion,
     json_hover: hover.JSONHover,
@@ -82,24 +81,21 @@ pub const LanguageService = struct {
     json_validation: validation.JSONValidation,
 
     pub fn init(allocator: Allocator, params: LanguageServiceParams) !LanguageService {
-        var meta_arena = std.heap.ArenaAllocator.init(allocator);
-        errdefer meta_arena.deinit();
-
         const jss = try allocator.create(schema_service.JSONSchemaService);
         errdefer allocator.destroy(jss);
         jss.* = schema_service.JSONSchemaService.init(allocator, params.schema_request_service, params.workspace_context);
         errdefer jss.deinit();
 
-        const meta_entries = try configuration.buildBuiltInMetaSchemas(meta_arena.allocator());
-        const contrib_entries = try meta_arena.allocator().alloc(schema_service.SchemaContributionEntry, meta_entries.len);
+        const ca = jss.contribution_arena.allocator();
+        const meta_entries = try configuration.buildBuiltInMetaSchemasWithScratch(ca, allocator);
+        const contrib_entries = try ca.alloc(schema_service.SchemaContributionEntry, meta_entries.len);
         for (meta_entries, 0..) |e, i| {
             contrib_entries[i] = .{ .uri = e.uri, .schema = e.schema };
         }
-        try jss.setSchemaContributions(contrib_entries, &.{});
+        try jss.setSchemaContributionsOwned(contrib_entries, &.{});
 
         return .{
             .allocator = allocator,
-            .meta_arena = meta_arena,
             .json_schema_service = jss,
             .json_completion = completion.JSONCompletion.init(jss, params.contributions, params.client_capabilities),
             .json_hover = hover.JSONHover.init(jss, params.contributions),
@@ -111,7 +107,6 @@ pub const LanguageService = struct {
     pub fn deinit(self: *LanguageService) void {
         self.json_schema_service.deinit();
         self.allocator.destroy(self.json_schema_service);
-        self.meta_arena.deinit();
         self.* = undefined;
     }
 

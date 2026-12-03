@@ -264,6 +264,9 @@ fn sortJsoncDocument(allocator: Allocator, arena: Allocator, json_doc: *TextDocu
     var queue: std.ArrayListUnmanaged(SortingRange) = .empty;
     try updateSortingQueue(arena, &queue, property_tree, property_tree.beginning_line_number orelse 0);
 
+    var scratch: std.ArrayListUnmanaged(u8) = .empty;
+    defer scratch.deinit(allocator);
+
     var head: usize = 0;
     while (head < queue.items.len) : (head += 1) {
         const data_to_sort = queue.items[head];
@@ -273,35 +276,39 @@ fn sortJsoncDocument(allocator: Allocator, arena: Allocator, json_doc: *TextDocu
         for (arr, 0..) |prop, i| {
             const prop_begin = prop.beginning_line_number orelse continue;
             const prop_end = prop.end_line_number orelse continue;
-            const range = types.Range.create(types.Position.create(prop_begin, 0), types.Position.create(prop_end + 1, 0));
-            const content_to_replace = json_doc.getTextRange(range);
-            var doc_to_replace = try TextDocument.create(allocator, "test://test.json", "json", 0, content_to_replace);
-            defer doc_to_replace.deinit();
+            const prop_start_off = json_doc.offsetAt(types.Position.create(prop_begin, 0));
+            const prop_end_off = json_doc.offsetAt(types.Position.create(prop_end + 1, 0));
+            const content_to_replace = json_doc.getText()[prop_start_off..prop_end_off];
+            var replacement: []const u8 = content_to_replace;
 
             if (prop.last_property and i + 1 != arr.len) {
                 if (prop.line_where_to_add_comma != null and prop.index_where_to_add_comma != null) {
-                    const line_to_add = prop.line_where_to_add_comma.? - prop_begin;
-                    const idx_to_add = prop.index_where_to_add_comma.?;
-                    try doc_to_replace.update(&.{.{
-                        .range = types.Range.create(types.Position.create(line_to_add, idx_to_add), types.Position.create(line_to_add, idx_to_add)),
-                        .text = ",",
-                    }}, 1);
+                    const abs_off = json_doc.offsetAt(types.Position.create(prop.line_where_to_add_comma.?, prop.index_where_to_add_comma.?));
+                    const rel = @min(abs_off -| prop_start_off, content_to_replace.len);
+                    scratch.clearRetainingCapacity();
+                    try scratch.ensureUnusedCapacity(allocator, content_to_replace.len + 1);
+                    scratch.appendSliceAssumeCapacity(content_to_replace[0..rel]);
+                    scratch.appendAssumeCapacity(',');
+                    scratch.appendSliceAssumeCapacity(content_to_replace[rel..]);
+                    replacement = scratch.items;
                 }
             } else if (!prop.last_property and i + 1 == arr.len) {
                 if (prop.comma_line != null and prop.comma_index != null) {
-                    const line_to_rem = prop.comma_line.? - prop_begin;
-                    const idx_to_rem = prop.comma_index.?;
-                    try doc_to_replace.update(&.{.{
-                        .range = types.Range.create(types.Position.create(line_to_rem, idx_to_rem), types.Position.create(line_to_rem, idx_to_rem + 1)),
-                        .text = "",
-                    }}, 1);
+                    const abs_off = json_doc.offsetAt(types.Position.create(prop.comma_line.?, prop.comma_index.?));
+                    const rel = @min(abs_off -| prop_start_off, content_to_replace.len);
+                    const rel_end = @min(rel + 1, content_to_replace.len);
+                    scratch.clearRetainingCapacity();
+                    try scratch.ensureUnusedCapacity(allocator, content_to_replace.len);
+                    scratch.appendSliceAssumeCapacity(content_to_replace[0..rel]);
+                    scratch.appendSliceAssumeCapacity(content_to_replace[rel_end..]);
+                    replacement = scratch.items;
                 }
             }
 
             const length = prop_end - prop_begin + 1;
             try sorted_doc.update(&.{.{
                 .range = types.Range.create(types.Position.create(beginning_line, 0), types.Position.create(beginning_line + length, 0)),
-                .text = doc_to_replace.getText(),
+                .text = replacement,
             }}, 1);
             try updateSortingQueue(arena, &queue, prop, beginning_line);
             beginning_line += length;

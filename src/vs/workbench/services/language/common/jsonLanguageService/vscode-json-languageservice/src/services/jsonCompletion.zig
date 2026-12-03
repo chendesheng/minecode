@@ -131,24 +131,30 @@ const CollectorState = struct {
             return;
         }
 
-        // Replace `\n` with `↵` and shorten if > 60 bytes (respecting UTF-8 boundary)
-        var label = try replaceNewlinesWithReturnArrow(self.allocator, suggestion.label);
-        errdefer self.allocator.free(label);
+        // Fast path: keep `suggestion.label` in place when it has no `\n` and fits <= 60 bytes.
+        const has_nl = std.mem.indexOfScalar(u8, suggestion.label, '\n') != null;
+        if (has_nl or suggestion.label.len > 60) {
+            var label: []u8 = if (has_nl)
+                try replaceNewlinesWithReturnArrow(self.allocator, suggestion.label)
+            else
+                try self.allocator.dupe(u8, suggestion.label);
+            errdefer self.allocator.free(label);
 
-        if (label.len > 60) {
-            const cut = utf8FloorBoundary(label, 57);
-            const trimmed = std.mem.trim(u8, label[0..cut], " \t\r\n");
-            const shortened = try std.mem.concat(self.allocator, u8, &.{ trimmed, "..." });
-            if (!self.proposed.contains(shortened)) {
-                self.allocator.free(label);
-                label = shortened;
-            } else {
-                self.allocator.free(shortened);
+            if (label.len > 60) {
+                const cut = utf8FloorBoundary(label, 57);
+                const trimmed = std.mem.trim(u8, label[0..cut], " \t\r\n");
+                const shortened = try std.mem.concat(self.allocator, u8, &.{ trimmed, "..." });
+                if (!self.proposed.contains(shortened)) {
+                    self.allocator.free(label);
+                    label = shortened;
+                } else {
+                    self.allocator.free(shortened);
+                }
             }
-        }
 
-        self.allocator.free(suggestion.label);
-        suggestion.label = label;
+            self.allocator.free(suggestion.label);
+            suggestion.label = label;
+        }
 
         const insert_str = suggestion.insert_text orelse "";
         const edit_text = try self.allocator.dupe(u8, insert_str);
@@ -393,12 +399,13 @@ pub const JSONCompletion = struct {
         separator_after: []const u8,
         collector: CompletionsCollector,
     ) Allocator.Error!void {
-        const matching = try doc.getMatchingSchemas(
+        const matching = try doc.getMatchingSchemasWithCache(
             allocator,
             resolved.schema,
             node.offset,
             null,
             if (resolved.active_vocabularies) |*v| v else null,
+            &self.schema_service.regex_cache,
         );
         defer allocator.free(matching);
 
@@ -824,12 +831,13 @@ pub const JSONCompletion = struct {
         if (node) |n| {
             if (parent_key != null or n.type == .array) {
                 const separator_after = try evaluateSeparatorAfter(allocator, document, offset_for_separator);
-                const matching = try doc.getMatchingSchemas(
+                const matching = try doc.getMatchingSchemasWithCache(
                     allocator,
                     resolved.schema,
                     n.offset,
                     value_node,
                     if (resolved.active_vocabularies) |*v| v else null,
+                    &self.schema_service.regex_cache,
                 );
                 defer allocator.free(matching);
 
@@ -887,8 +895,7 @@ pub const JSONCompletion = struct {
                             if (s.schema.getObject("patternProperties")) |pat_props| {
                                 var it = pat_props.props.iterator();
                                 while (it.next()) |entry| {
-                                    if (strings.extendedRegExp(allocator, entry.key_ptr.*)) |re| {
-                                        defer re.deinit();
+                                    if (self.schema_service.regex_cache.getExtended(entry.key_ptr.*)) |re| {
                                         if (re.testMatch(pk)) {
                                             prop_matched = true;
                                             try self.addSchemaValueCompletions(allocator, entry.value_ptr.*, separator_after, collector, types_set);
@@ -1350,7 +1357,29 @@ fn getLabelForValue(allocator: Allocator, value: SchemaValue) Allocator.Error![]
     return schema_mod.stringifySchemaValue(allocator, value);
 }
 
+fn isPlainJsonKey(s: []const u8) bool {
+    for (s) |ch| {
+        if (ch < 0x20 or ch == '"' or ch == '\\') return false;
+    }
+    return true;
+}
+
+fn isPlainSnippetText(s: []const u8) bool {
+    for (s) |ch| {
+        if (ch == '\\' or ch == '$' or ch == '}') return false;
+    }
+    return true;
+}
+
 fn getFilterTextForValue(allocator: Allocator, value: SchemaValue) Allocator.Error![]u8 {
+    if (value == .string and isPlainJsonKey(value.string)) {
+        const s = value.string;
+        const out = try allocator.alloc(u8, s.len + 2);
+        out[0] = '"';
+        @memcpy(out[1 .. 1 + s.len], s);
+        out[1 + s.len] = '"';
+        return out;
+    }
     return schema_mod.stringifySchemaValue(allocator, value);
 }
 
@@ -1402,8 +1431,10 @@ fn getLabelForSnippetValue(allocator: Allocator, value: SchemaValue) Allocator.E
 }
 
 fn getInsertTextForPlainText(allocator: Allocator, text: []const u8) Allocator.Error![]u8 {
+    if (isPlainSnippetText(text)) return allocator.dupe(u8, text);
     var out: std.ArrayListUnmanaged(u8) = .empty;
     errdefer out.deinit(allocator);
+    try out.ensureTotalCapacity(allocator, text.len + 4);
     for (text) |ch| {
         if (ch == '\\' or ch == '$' or ch == '}') {
             try out.append(allocator, '\\');
@@ -1414,6 +1445,15 @@ fn getInsertTextForPlainText(allocator: Allocator, text: []const u8) Allocator.E
 }
 
 fn getInsertTextForValue(allocator: Allocator, value: SchemaValue, separator_after: []const u8) Allocator.Error![]u8 {
+    if (value == .string and isPlainJsonKey(value.string) and isPlainSnippetText(value.string) and isPlainSnippetText(separator_after)) {
+        const s = value.string;
+        const out = try allocator.alloc(u8, s.len + 2 + separator_after.len);
+        out[0] = '"';
+        @memcpy(out[1 .. 1 + s.len], s);
+        out[1 + s.len] = '"';
+        if (separator_after.len > 0) @memcpy(out[2 + s.len ..], separator_after);
+        return out;
+    }
     const text = try json_util.stringifyObject(allocator, value, "", .{
         .stringifyFn = json_util.defaultLiteralStringifier,
     });
@@ -1423,6 +1463,9 @@ fn getInsertTextForValue(allocator: Allocator, value: SchemaValue, separator_aft
     }
     if (std.mem.eql(u8, text, "[]")) {
         return std.mem.concat(allocator, u8, &.{ "[$1]", separator_after });
+    }
+    if (separator_after.len == 0) {
+        return getInsertTextForPlainText(allocator, text);
     }
     const combined = try std.mem.concat(allocator, u8, &.{ text, separator_after });
     defer allocator.free(combined);
@@ -1521,47 +1564,49 @@ fn getInsertTextForProperty(
     add_value: bool,
     separator_after: []const u8,
 ) Allocator.Error![]u8 {
-    const property_text = try getInsertTextForValue(allocator, .{ .string = key }, "");
-    if (!add_value) return property_text;
-    defer allocator.free(property_text);
+    const plain_key = isPlainJsonKey(key) and isPlainSnippetText(key);
+    if (!add_value) {
+        return getInsertTextForValue(allocator, .{ .string = key }, "");
+    }
 
-    var value: ?[]u8 = null;
-    defer if (value) |v| allocator.free(v);
+    var value_owned: ?[]u8 = null;
+    defer if (value_owned) |v| allocator.free(v);
+    var value_static: ?[]const u8 = null;
     var n_value_proposals: usize = 0;
 
     if (property_schema) |ps| {
         if (ps.getArray("defaultSnippets")) |snippets| {
-            if (snippets.len == 1 and snippets[0] == .object) {
+            n_value_proposals += snippets.len;
+            if (snippets.len == 1 and n_value_proposals == 1 and snippets[0] == .object) {
                 if (snippets[0].object.get("body")) |body| {
-                    value = try getInsertTextForSnippetValue(allocator, body, "");
+                    value_owned = try getInsertTextForSnippetValue(allocator, body, "");
                 }
             }
-            n_value_proposals += snippets.len;
         }
         if (ps.getArray("enum")) |enum_arr| {
-            if (value == null and enum_arr.len == 1) {
-                value = try getInsertTextForGuessedValue(allocator, enum_arr[0], "");
-            }
             n_value_proposals += enum_arr.len;
+            if (value_owned == null and n_value_proposals == 1 and enum_arr.len == 1) {
+                value_owned = try getInsertTextForGuessedValue(allocator, enum_arr[0], "");
+            }
         }
         if (ps.get("const")) |cval| {
-            if (value == null) {
-                value = try getInsertTextForGuessedValue(allocator, cval, "");
-            }
             n_value_proposals += 1;
+            if (value_owned == null and n_value_proposals == 1) {
+                value_owned = try getInsertTextForGuessedValue(allocator, cval, "");
+            }
         }
         if (ps.get("default")) |def_val| {
-            if (value == null) {
-                value = try getInsertTextForGuessedValue(allocator, def_val, "");
-            }
             n_value_proposals += 1;
+            if (value_owned == null and n_value_proposals == 1) {
+                value_owned = try getInsertTextForGuessedValue(allocator, def_val, "");
+            }
         }
         if (ps.getArray("examples")) |examples| {
             if (examples.len > 0) {
-                if (value == null) {
-                    value = try getInsertTextForGuessedValue(allocator, examples[0], "");
-                }
                 n_value_proposals += examples.len;
+                if (value_owned == null and n_value_proposals == 1) {
+                    value_owned = try getInsertTextForGuessedValue(allocator, examples[0], "");
+                }
             }
         }
         if (n_value_proposals == 0) {
@@ -1582,27 +1627,47 @@ fn getInsertTextForProperty(
             }
             if (schema_type) |t| {
                 if (std.mem.eql(u8, t, "boolean")) {
-                    value = try allocator.dupe(u8, "$1");
+                    value_static = "$1";
                 } else if (std.mem.eql(u8, t, "string")) {
-                    value = try allocator.dupe(u8, "\"$1\"");
+                    value_static = "\"$1\"";
                 } else if (std.mem.eql(u8, t, "object")) {
-                    value = try allocator.dupe(u8, "{$1}");
+                    value_static = "{$1}";
                 } else if (std.mem.eql(u8, t, "array")) {
-                    value = try allocator.dupe(u8, "[$1]");
+                    value_static = "[$1]";
                 } else if (std.mem.eql(u8, t, "number") or std.mem.eql(u8, t, "integer")) {
-                    value = try allocator.dupe(u8, "${1:0}");
+                    value_static = "${1:0}";
                 } else if (std.mem.eql(u8, t, "null")) {
-                    value = try allocator.dupe(u8, "${1:null}");
+                    value_static = "${1:null}";
                 } else {
-                    return allocator.dupe(u8, property_text);
+                    return getInsertTextForValue(allocator, .{ .string = key }, "");
                 }
             } else {
-                return allocator.dupe(u8, property_text);
+                return getInsertTextForValue(allocator, .{ .string = key }, "");
             }
         }
     }
 
-    const final_val: []const u8 = if (value == null or n_value_proposals > 1) "$1" else value.?;
+    const final_val: []const u8 = if (n_value_proposals > 1)
+        "$1"
+    else
+        value_owned orelse value_static orelse "$1";
+
+    if (plain_key) {
+        const total = key.len + 4 + final_val.len + separator_after.len;
+        const out = try allocator.alloc(u8, total);
+        out[0] = '"';
+        @memcpy(out[1 .. 1 + key.len], key);
+        out[1 + key.len] = '"';
+        out[2 + key.len] = ':';
+        out[3 + key.len] = ' ';
+        @memcpy(out[4 + key.len .. 4 + key.len + final_val.len], final_val);
+        if (separator_after.len > 0) {
+            @memcpy(out[4 + key.len + final_val.len ..], separator_after);
+        }
+        return out;
+    }
+    const property_text = try getInsertTextForValue(allocator, .{ .string = key }, "");
+    defer allocator.free(property_text);
     return std.mem.concat(allocator, u8, &.{ property_text, ": ", final_val, separator_after });
 }
 

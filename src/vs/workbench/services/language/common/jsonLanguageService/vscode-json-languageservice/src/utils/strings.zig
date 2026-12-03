@@ -117,6 +117,70 @@ pub fn extendedRegExp(allocator: Allocator, pattern_in: []const u8) ?JsRegExp {
     return compileJsRegExp(allocator, pattern, flags);
 }
 
+/// Service-owned cache of compiled `JsRegExp` patterns to avoid recompiling
+/// Oniguruma regexes on every validated string or object property.
+pub const RegexCache = struct {
+    allocator: Allocator,
+    extended: std.StringHashMapUnmanaged(?JsRegExp) = .empty,
+    formats: std.StringHashMapUnmanaged(?JsRegExp) = .empty,
+
+    pub fn init(allocator: Allocator) RegexCache {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn clear(self: *RegexCache) void {
+        var eit = self.extended.iterator();
+        while (eit.next()) |e| {
+            self.allocator.free(e.key_ptr.*);
+            if (e.value_ptr.*) |re| re.deinit();
+        }
+        self.extended.clearRetainingCapacity();
+
+        var fit = self.formats.iterator();
+        while (fit.next()) |e| {
+            self.allocator.free(e.key_ptr.*);
+            if (e.value_ptr.*) |re| re.deinit();
+        }
+        self.formats.clearRetainingCapacity();
+    }
+
+    pub fn deinit(self: *RegexCache) void {
+        self.clear();
+        self.extended.deinit(self.allocator);
+        self.formats.deinit(self.allocator);
+    }
+
+    pub fn getExtended(self: *RegexCache, pattern: []const u8) ?*const JsRegExp {
+        if (self.extended.getPtr(pattern)) |slot| {
+            return if (slot.*) |*re| re else null;
+        }
+        const key_copy = self.allocator.dupe(u8, pattern) catch return null;
+        const compiled = extendedRegExp(self.allocator, pattern);
+        self.extended.put(self.allocator, key_copy, compiled) catch {
+            self.allocator.free(key_copy);
+            if (compiled) |re| re.deinit();
+            return null;
+        };
+        const slot = self.extended.getPtr(key_copy).?;
+        return if (slot.*) |*re| re else null;
+    }
+
+    pub fn getFormat(self: *RegexCache, name: []const u8, pattern: []const u8, flags: JsRegExpFlags) ?*const JsRegExp {
+        if (self.formats.getPtr(name)) |slot| {
+            return if (slot.*) |*re| re else null;
+        }
+        const key_copy = self.allocator.dupe(u8, name) catch return null;
+        const compiled = compileJsRegExp(self.allocator, pattern, flags);
+        self.formats.put(self.allocator, key_copy, compiled) catch {
+            self.allocator.free(key_copy);
+            if (compiled) |re| re.deinit();
+            return null;
+        };
+        const slot = self.formats.getPtr(key_copy).?;
+        return if (slot.*) |*re| re else null;
+    }
+};
+
 /// Translates an ECMAScript regular expression pattern to Oniguruma syntax:
 /// - Unescaped `^` outside `[...]` -> `\A` (when `!multiline`)
 /// - Unescaped `$` outside `[...]` -> `\z` (when `!multiline`)

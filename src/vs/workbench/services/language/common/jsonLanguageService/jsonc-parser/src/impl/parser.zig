@@ -202,109 +202,45 @@ pub fn getLocation(allocator: Allocator, text: []const u8, position: usize) !Loc
     };
 }
 
+pub fn parseJsonNumber(token_value: []const u8) ?f64 {
+    if (token_value.len == 0) return null;
+    var i: usize = 0;
+    const neg = token_value[0] == '-';
+    if (neg) i = 1;
+    const digits = token_value.len - i;
+    if (digits >= 1 and digits <= 15) {
+        var acc: u64 = 0;
+        var all_digits = true;
+        for (token_value[i..]) |c| {
+            if (c < '0' or c > '9') {
+                all_digits = false;
+                break;
+            }
+            acc = acc * 10 + (c - '0');
+        }
+        if (all_digits) {
+            const f: f64 = @floatFromInt(acc);
+            return if (neg) -f else f;
+        }
+    }
+    const val = std.fmt.parseFloat(f64, token_value) catch return null;
+    if (std.math.isNan(val)) return null;
+    return val;
+}
+
 pub fn parse(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnmanaged(ParseError), options: ParseOptions) !?JsonValue {
     const Frame = union(enum) {
-        array: std.ArrayListUnmanaged(JsonValue),
+        array: usize,
         object: std.StringArrayHashMapUnmanaged(JsonValue),
     };
 
-    const State = struct {
-        allocator: Allocator,
-        errors: ?*std.ArrayListUnmanaged(ParseError),
-        current_property: ?[]u8 = null,
-        stack: std.ArrayListUnmanaged(Frame) = .empty,
-
-        fn deinit(self: *@This()) void {
-            if (self.current_property) |p| self.allocator.free(p);
-            for (self.stack.items) |*frame| {
-                switch (frame.*) {
-                    .array => |*arr| {
-                        for (arr.items) |*item| item.deinit(self.allocator);
-                        arr.deinit(self.allocator);
-                    },
-                    .object => |*obj| {
-                        var it = obj.iterator();
-                        while (it.next()) |entry| {
-                            self.allocator.free(entry.key_ptr.*);
-                            entry.value_ptr.deinit(self.allocator);
-                        }
-                        obj.deinit(self.allocator);
-                    },
-                }
-            }
-            self.stack.deinit(self.allocator);
-        }
-
-        fn pushValue(self: *@This(), owned_value: JsonValue) !void {
-            var val = owned_value;
-            errdefer val.deinit(self.allocator);
-            const top = &self.stack.items[self.stack.items.len - 1];
-            switch (top.*) {
-                .array => |*arr| {
-                    try arr.append(self.allocator, val);
-                },
-                .object => |*obj| {
-                    if (self.current_property) |prop| {
-                        self.current_property = null;
-                        if (obj.fetchSwapRemove(prop)) |old| {
-                            // Overwrite existing property, keeping insertion order if updating in place.
-                            // Re-insert? Actually `getPtr` updates in place!
-                            self.allocator.free(old.key);
-                            var old_val = old.value;
-                            old_val.deinit(self.allocator);
-                        }
-                        try obj.put(self.allocator, prop, val);
-                    } else {
-                        val.deinit(self.allocator);
-                    }
-                },
-            }
-        }
-
-        fn pushValuePreservingOrder(self: *@This(), owned_value: JsonValue) !void {
-            var val = owned_value;
-            errdefer val.deinit(self.allocator);
-            const top = &self.stack.items[self.stack.items.len - 1];
-            switch (top.*) {
-                .array => |*arr| {
-                    try arr.append(self.allocator, val);
-                },
-                .object => |*obj| {
-                    if (self.current_property) |prop| {
-                        self.current_property = null;
-                        if (obj.getPtr(prop)) |existing| {
-                            existing.deinit(self.allocator);
-                            existing.* = val;
-                            self.allocator.free(prop);
-                        } else {
-                            errdefer self.allocator.free(prop);
-                            try obj.put(self.allocator, prop, val);
-                        }
-                    } else {
-                        val.deinit(self.allocator);
-                    }
-                },
-            }
-        }
-
-        fn onObjectBegin(ctx: *anyopaque, _: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!bool {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            // Reserve property on parent before pushing frame: we store pending property in a separate stack or attach on end.
-            // Wait: in JS, `onValue(object)` attaches the empty object immediately (consuming currentProperty) and pushes previousParent.
-            // In Zig we can attach on end if we keep a property stack!
-            try self.stack.append(self.allocator, .{ .object = .empty });
-            return true;
-        }
-    };
-    _ = State;
-
-    // Cleaner: mirror JS by maintaining a parallel pending_keys stack for object/array frames.
     const ParseState = struct {
         allocator: Allocator,
         errors: ?*std.ArrayListUnmanaged(ParseError),
         current_property: ?[]u8 = null,
         frames: std.ArrayListUnmanaged(Frame) = .empty,
         pending_keys: std.ArrayListUnmanaged(?[]u8) = .empty,
+        value_stack: std.ArrayListUnmanaged(JsonValue) = .empty,
 
         fn deinit(self: *@This()) void {
             if (self.current_property) |p| self.allocator.free(p);
@@ -312,12 +248,11 @@ pub fn parse(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnma
                 if (pk) |k| self.allocator.free(k);
             }
             self.pending_keys.deinit(self.allocator);
+            for (self.value_stack.items) |*item| item.deinit(self.allocator);
+            self.value_stack.deinit(self.allocator);
             for (self.frames.items) |*frame| {
                 switch (frame.*) {
-                    .array => |*arr| {
-                        for (arr.items) |*item| item.deinit(self.allocator);
-                        arr.deinit(self.allocator);
-                    },
+                    .array => {},
                     .object => |*obj| {
                         var it = obj.iterator();
                         while (it.next()) |entry| {
@@ -336,19 +271,22 @@ pub fn parse(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnma
             errdefer val.deinit(self.allocator);
             const parent = &self.frames.items[parent_idx];
             switch (parent.*) {
-                .array => |*arr| {
+                .array => {
                     if (key) |k| self.allocator.free(k);
-                    try arr.append(self.allocator, val);
+                    try self.value_stack.append(self.allocator, val);
                 },
                 .object => |*obj| {
                     if (key) |prop| {
-                        if (obj.getPtr(prop)) |existing| {
-                            existing.deinit(self.allocator);
-                            existing.* = val;
+                        const gop = blk: {
+                            errdefer self.allocator.free(prop);
+                            break :blk try obj.getOrPut(self.allocator, prop);
+                        };
+                        if (gop.found_existing) {
+                            gop.value_ptr.deinit(self.allocator);
+                            gop.value_ptr.* = val;
                             self.allocator.free(prop);
                         } else {
-                            errdefer self.allocator.free(prop);
-                            try obj.put(self.allocator, prop, val);
+                            gop.value_ptr.* = val;
                         }
                     } else {
                         val.deinit(self.allocator);
@@ -357,24 +295,20 @@ pub fn parse(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnma
             }
         }
 
-        fn onObjectBegin(ctx: *anyopaque, _: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!bool {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
+        pub fn onObjectBegin(self: *@This(), _: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
             const key = self.current_property;
             self.current_property = null;
             errdefer if (key) |k| self.allocator.free(k);
             try self.pending_keys.append(self.allocator, key);
             try self.frames.append(self.allocator, .{ .object = .empty });
-            return true;
         }
 
-        fn onObjectProperty(ctx: *anyopaque, name: []const u8, _: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
+        pub fn onObjectProperty(self: *@This(), name: []const u8, _: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
             if (self.current_property) |old| self.allocator.free(old);
             self.current_property = try self.allocator.dupe(u8, name);
         }
 
-        fn onObjectEnd(ctx: *anyopaque, _: usize, _: usize, _: usize, _: usize) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
+        pub fn onObjectEnd(self: *@This(), _: usize, _: usize, _: usize, _: usize) anyerror!void {
             if (self.current_property) |old| {
                 self.allocator.free(old);
                 self.current_property = null;
@@ -384,39 +318,46 @@ pub fn parse(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnma
             try self.attachToParent(self.frames.items.len - 1, key, .{ .object = frame.object });
         }
 
-        fn onArrayBegin(ctx: *anyopaque, _: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!bool {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
+        pub fn onArrayBegin(self: *@This(), _: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
             const key = self.current_property;
             self.current_property = null;
             errdefer if (key) |k| self.allocator.free(k);
             try self.pending_keys.append(self.allocator, key);
-            try self.frames.append(self.allocator, .{ .array = .empty });
-            return true;
+            try self.frames.append(self.allocator, .{ .array = self.value_stack.items.len });
         }
 
-        fn onArrayEnd(ctx: *anyopaque, _: usize, _: usize, _: usize, _: usize) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
+        pub fn onArrayEnd(self: *@This(), _: usize, _: usize, _: usize, _: usize) anyerror!void {
             if (self.current_property) |old| {
                 self.allocator.free(old);
                 self.current_property = null;
             }
-            var frame = self.frames.pop().?;
+            const frame = self.frames.pop().?;
             const key = self.pending_keys.pop().?;
-            const items = try frame.array.toOwnedSlice(self.allocator);
+            const start = frame.array;
+            const slice = self.value_stack.items[start..];
+            const items: []JsonValue = blk: {
+                errdefer if (key) |k| self.allocator.free(k);
+                break :blk if (slice.len > 0) try self.allocator.dupe(JsonValue, slice) else &.{};
+            };
+            self.value_stack.shrinkRetainingCapacity(start);
             try self.attachToParent(self.frames.items.len - 1, key, .{ .array = items });
         }
 
-        fn onLiteralValue(ctx: *anyopaque, val: JsonValue, _: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
+        pub fn onLiteralValue(self: *@This(), val: JsonValue, _: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
             const key = self.current_property;
             self.current_property = null;
             errdefer if (key) |k| self.allocator.free(k);
-            const cloned = try val.clone(self.allocator);
+            const cloned: JsonValue = switch (val) {
+                .null => .null,
+                .bool => |b| .{ .bool = b },
+                .number => |n| .{ .number = n },
+                .string => |s| .{ .string = try self.allocator.dupe(u8, s) },
+                else => try val.clone(self.allocator),
+            };
             try self.attachToParent(self.frames.items.len - 1, key, cloned);
         }
 
-        fn onError(ctx: *anyopaque, err_code: ParseErrorCode, offset: usize, length: usize, start_line: usize, start_character: usize) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
+        pub fn onError(self: *@This(), err_code: ParseErrorCode, offset: usize, length: usize, start_line: usize, start_character: usize) anyerror!void {
             if (self.errors) |errs| {
                 try errs.append(self.allocator, .{
                     .@"error" = err_code,
@@ -434,158 +375,172 @@ pub fn parse(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnma
         .errors = errors,
     };
     defer state.deinit();
-    try state.frames.append(allocator, .{ .array = .empty });
+    try state.frames.append(allocator, .{ .array = 0 });
 
-    _ = try visit(allocator, text, .{
-        .context = &state,
-        .onObjectBegin = ParseState.onObjectBegin,
-        .onObjectProperty = ParseState.onObjectProperty,
-        .onObjectEnd = ParseState.onObjectEnd,
-        .onArrayBegin = ParseState.onArrayBegin,
-        .onArrayEnd = ParseState.onArrayEnd,
-        .onLiteralValue = ParseState.onLiteralValue,
-        .onError = ParseState.onError,
-    }, options);
+    _ = try visitWith(allocator, text, &state, options, false);
 
-    const root_arr = &state.frames.items[0].array;
-    if (root_arr.items.len == 0) return null;
-    const result = root_arr.items[0];
-    // Move ownership out of root_arr[0]
-    root_arr.items[0] = .null;
+    if (state.value_stack.items.len == 0) return null;
+    const result = state.value_stack.items[0];
+    // Move ownership out of value_stack[0]
+    state.value_stack.items[0] = .null;
     return result;
 }
 
 pub fn parseTree(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnmanaged(ParseError), options: ParseOptions) !?*Node {
-    const TreeNodeBuilder = struct {
+    const ContainerFrame = struct {
         node: *Node,
-        children: std.ArrayListUnmanaged(*Node) = .empty,
-        parent: ?*@This() = null,
+        child_start: usize,
     };
 
     const State = struct {
         allocator: Allocator,
         errors: ?*std.ArrayListUnmanaged(ParseError),
-        current: *TreeNodeBuilder,
-        all_builders: std.ArrayListUnmanaged(*TreeNodeBuilder) = .empty,
+        frames: std.ArrayListUnmanaged(ContainerFrame) = .empty,
+        child_stack: std.ArrayListUnmanaged(*Node) = .empty,
 
-        fn deinitBuilders(self: *@This(), free_nodes: bool) void {
-            for (self.all_builders.items) |b| {
-                if (free_nodes) {
-                    if (b.node.value) |*v| v.deinit(self.allocator);
-                    if (b.node.children) |ch| self.allocator.free(ch);
-                    self.allocator.destroy(b.node);
+        fn deinitOnError(self: *@This()) void {
+            // Finalize any still-open frames so root_node.deinit cleans up every created Node.
+            var i = self.frames.items.len;
+            while (i > 0) {
+                i -= 1;
+                const frame = self.frames.items[i];
+                const children = self.child_stack.items[frame.child_start..];
+                for (children) |child| child.deinit(self.allocator);
+                self.child_stack.shrinkRetainingCapacity(frame.child_start);
+                if (i == 0) {
+                    if (frame.node.children) |ch| {
+                        if (ch.len > 0) self.allocator.free(ch);
+                    }
+                    self.allocator.destroy(frame.node);
                 }
-                b.children.deinit(self.allocator);
-                self.allocator.destroy(b);
             }
-            self.all_builders.deinit(self.allocator);
+            self.frames.deinit(self.allocator);
+            self.child_stack.deinit(self.allocator);
         }
 
-        fn createNode(self: *@This(), node_data: Node, has_children: bool) !*TreeNodeBuilder {
+        fn currentNode(self: *const @This()) *Node {
+            return self.frames.items[self.frames.items.len - 1].node;
+        }
+
+        fn pushLeaf(self: *@This(), node_data: Node) !*Node {
             const node = try self.allocator.create(Node);
             errdefer self.allocator.destroy(node);
             node.* = node_data;
-            const b = try self.allocator.create(TreeNodeBuilder);
-            errdefer self.allocator.destroy(b);
-            b.* = .{ .node = node, .parent = if (has_children) self.current else null };
-            try self.all_builders.append(self.allocator, b);
-            try self.current.children.append(self.allocator, node);
-            return b;
+            try self.child_stack.append(self.allocator, node);
+            return node;
         }
 
-        fn ensurePropertyComplete(self: *@This(), end_offset: usize) void {
-            if (self.current.node.type == .property) {
-                self.current.node.length = end_offset - self.current.node.offset;
-                self.current = self.current.parent.?;
+        fn pushContainer(self: *@This(), node_data: Node) !void {
+            const node = try self.allocator.create(Node);
+            errdefer self.allocator.destroy(node);
+            node.* = node_data;
+            try self.child_stack.append(self.allocator, node);
+            try self.frames.append(self.allocator, .{
+                .node = node,
+                .child_start = self.child_stack.items.len,
+            });
+        }
+
+        fn popContainer(self: *@This()) !void {
+            const frame = self.frames.pop().?;
+            const children = self.child_stack.items[frame.child_start..];
+            if (children.len > 0) {
+                frame.node.children = try self.allocator.dupe(*Node, children);
+            } else {
+                frame.node.children = &.{};
+            }
+            self.child_stack.shrinkRetainingCapacity(frame.child_start);
+        }
+
+        fn ensurePropertyComplete(self: *@This(), end_offset: usize) !void {
+            if (self.currentNode().type == .property) {
+                self.currentNode().length = end_offset - self.currentNode().offset;
+                try self.popContainer();
             }
         }
 
-        fn onObjectBegin(ctx: *anyopaque, offset: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!bool {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            self.current = try self.createNode(.{
+        pub fn onObjectBegin(self: *@This(), offset: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
+            try self.pushContainer(.{
                 .type = .object,
                 .offset = offset,
                 .length = 0,
-                .parent = self.current.node,
+                .parent = self.currentNode(),
                 .children = &.{},
-            }, true);
-            return true;
+            });
         }
 
-        fn onObjectProperty(ctx: *anyopaque, name: []const u8, offset: usize, length: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            self.current = try self.createNode(.{
+        pub fn onObjectProperty(self: *@This(), name: []const u8, offset: usize, length: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
+            try self.pushContainer(.{
                 .type = .property,
                 .offset = offset,
                 .length = 0,
-                .parent = self.current.node,
+                .parent = self.currentNode(),
                 .children = &.{},
-            }, true);
+            });
             const dup_name = try self.allocator.dupe(u8, name);
             errdefer self.allocator.free(dup_name);
-            _ = try self.createNode(.{
+            _ = try self.pushLeaf(.{
                 .type = .string,
                 .value = .{ .string = dup_name },
                 .offset = offset,
                 .length = length,
-                .parent = self.current.node,
-            }, false);
+                .parent = self.currentNode(),
+            });
         }
 
-        fn onObjectEnd(ctx: *anyopaque, offset: usize, length: usize, _: usize, _: usize) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            self.ensurePropertyComplete(offset + length);
-            self.current.node.length = offset + length - self.current.node.offset;
-            self.current = self.current.parent.?;
-            self.ensurePropertyComplete(offset + length);
+        pub fn onObjectEnd(self: *@This(), offset: usize, length: usize, _: usize, _: usize) anyerror!void {
+            try self.ensurePropertyComplete(offset + length);
+            self.currentNode().length = offset + length - self.currentNode().offset;
+            try self.popContainer();
+            try self.ensurePropertyComplete(offset + length);
         }
 
-        fn onArrayBegin(ctx: *anyopaque, offset: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!bool {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            self.current = try self.createNode(.{
+        pub fn onArrayBegin(self: *@This(), offset: usize, _: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
+            try self.pushContainer(.{
                 .type = .array,
                 .offset = offset,
                 .length = 0,
-                .parent = self.current.node,
+                .parent = self.currentNode(),
                 .children = &.{},
-            }, true);
-            return true;
+            });
         }
 
-        fn onArrayEnd(ctx: *anyopaque, offset: usize, length: usize, _: usize, _: usize) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            self.current.node.length = offset + length - self.current.node.offset;
-            self.current = self.current.parent.?;
-            self.ensurePropertyComplete(offset + length);
+        pub fn onArrayEnd(self: *@This(), offset: usize, length: usize, _: usize, _: usize) anyerror!void {
+            self.currentNode().length = offset + length - self.currentNode().offset;
+            try self.popContainer();
+            try self.ensurePropertyComplete(offset + length);
         }
 
-        fn onLiteralValue(ctx: *anyopaque, val: JsonValue, offset: usize, length: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            var cloned = try val.clone(self.allocator);
+        pub fn onLiteralValue(self: *@This(), val: JsonValue, offset: usize, length: usize, _: usize, _: usize, _: []const Segment) anyerror!void {
+            var cloned: JsonValue = switch (val) {
+                .null => .null,
+                .bool => |b| .{ .bool = b },
+                .number => |n| .{ .number = n },
+                .string => |s| .{ .string = try self.allocator.dupe(u8, s) },
+                else => try val.clone(self.allocator),
+            };
             errdefer cloned.deinit(self.allocator);
-            _ = try self.createNode(.{
+            _ = try self.pushLeaf(.{
                 .type = getNodeType(cloned),
                 .value = cloned,
                 .offset = offset,
                 .length = length,
-                .parent = self.current.node,
-            }, false);
-            self.ensurePropertyComplete(offset + length);
+                .parent = self.currentNode(),
+            });
+            try self.ensurePropertyComplete(offset + length);
         }
 
-        fn onSeparator(ctx: *anyopaque, sep: u8, offset: usize, _: usize, _: usize, _: usize) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            if (self.current.node.type == .property) {
+        pub fn onSeparator(self: *@This(), sep: u8, offset: usize, _: usize, _: usize, _: usize) anyerror!void {
+            if (self.currentNode().type == .property) {
                 if (sep == ':') {
-                    self.current.node.colon_offset = offset;
+                    self.currentNode().colon_offset = offset;
                 } else if (sep == ',') {
-                    self.ensurePropertyComplete(offset);
+                    try self.ensurePropertyComplete(offset);
                 }
             }
         }
 
-        fn onError(ctx: *anyopaque, err_code: ParseErrorCode, offset: usize, length: usize, start_line: usize, start_character: usize) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
+        pub fn onError(self: *@This(), err_code: ParseErrorCode, offset: usize, length: usize, start_line: usize, start_character: usize) anyerror!void {
             if (self.errors) |errs| {
                 try errs.append(self.allocator, .{
                     .@"error" = err_code,
@@ -600,58 +555,30 @@ pub fn parseTree(allocator: Allocator, text: []const u8, errors: ?*std.ArrayList
 
     const root_node = try allocator.create(Node);
     root_node.* = .{ .type = .array, .offset = 0, .length = 0, .children = &.{} };
-    const root_builder = try allocator.create(TreeNodeBuilder);
-    root_builder.* = .{ .node = root_node };
 
     var state = State{
         .allocator = allocator,
         .errors = errors,
-        .current = root_builder,
     };
-    try state.all_builders.append(allocator, root_builder);
-    errdefer state.deinitBuilders(true);
+    errdefer state.deinitOnError();
+    try state.frames.append(allocator, .{ .node = root_node, .child_start = 0 });
 
-    _ = try visit(allocator, text, .{
-        .context = &state,
-        .onObjectBegin = State.onObjectBegin,
-        .onObjectProperty = State.onObjectProperty,
-        .onObjectEnd = State.onObjectEnd,
-        .onArrayBegin = State.onArrayBegin,
-        .onArrayEnd = State.onArrayEnd,
-        .onLiteralValue = State.onLiteralValue,
-        .onSeparator = State.onSeparator,
-        .onError = State.onError,
-    }, options);
+    _ = try visitWith(allocator, text, &state, options, false);
 
-    // Finalize children slices on every container node.
-    for (state.all_builders.items) |b| {
-        if (b.node.children != null) {
-            if (b.children.items.len > 0) {
-                b.node.children = try b.children.toOwnedSlice(allocator);
-            } else {
-                b.node.children = &.{};
-            }
-        }
+    // Finalize any unclosed frames (on malformed JSON) back down to the artificial root.
+    while (state.frames.items.len > 1) {
+        try state.popContainer();
     }
 
-    const result: ?*Node = if (root_node.children) |ch| (if (ch.len > 0) ch[0] else null) else null;
+    const root_children = state.child_stack.items;
+    const result: ?*Node = if (root_children.len > 0) root_children[0] else null;
     if (result) |r| {
         r.parent = null;
-        // Free any extra sibling nodes attached to the artificial root (if malformed trailing tokens happened).
-        if (root_node.children) |ch| {
-            for (ch[1..]) |extra| extra.deinit(allocator);
-        }
-    }
-    if (root_node.children) |ch| {
-        if (ch.len > 0) allocator.free(ch);
+        for (root_children[1..]) |extra| extra.deinit(allocator);
     }
     allocator.destroy(root_node);
-    // Free builder wrappers without freeing the returned tree nodes.
-    for (state.all_builders.items) |b| {
-        b.children.deinit(allocator);
-        allocator.destroy(b);
-    }
-    state.all_builders.deinit(allocator);
+    state.frames.deinit(allocator);
+    state.child_stack.deinit(allocator);
 
     return result;
 }
@@ -798,120 +725,214 @@ pub fn findNodeAtOffset(node: *const Node, offset: usize, include_right_bound: b
 }
 
 pub fn visit(allocator: Allocator, text: []const u8, visitor: JSONVisitor, options: ParseOptions) !bool {
+    const DynamicAdapter = struct {
+        v: JSONVisitor,
+
+        pub fn onObjectBegin(self: *@This(), offset: usize, length: usize, start_line: usize, start_character: usize, path: []const Segment) anyerror!bool {
+            if (self.v.onObjectBegin) |cb| {
+                return cb(self.v.context, offset, length, start_line, start_character, path);
+            }
+            return true;
+        }
+        pub fn onObjectProperty(self: *@This(), name: []const u8, offset: usize, length: usize, start_line: usize, start_character: usize, path: []const Segment) anyerror!void {
+            if (self.v.onObjectProperty) |cb| {
+                try cb(self.v.context, name, offset, length, start_line, start_character, path);
+            }
+        }
+        pub fn onObjectEnd(self: *@This(), offset: usize, length: usize, start_line: usize, start_character: usize) anyerror!void {
+            if (self.v.onObjectEnd) |cb| {
+                try cb(self.v.context, offset, length, start_line, start_character);
+            }
+        }
+        pub fn onArrayBegin(self: *@This(), offset: usize, length: usize, start_line: usize, start_character: usize, path: []const Segment) anyerror!bool {
+            if (self.v.onArrayBegin) |cb| {
+                return cb(self.v.context, offset, length, start_line, start_character, path);
+            }
+            return true;
+        }
+        pub fn onArrayEnd(self: *@This(), offset: usize, length: usize, start_line: usize, start_character: usize) anyerror!void {
+            if (self.v.onArrayEnd) |cb| {
+                try cb(self.v.context, offset, length, start_line, start_character);
+            }
+        }
+        pub fn onLiteralValue(self: *@This(), val: JsonValue, offset: usize, length: usize, start_line: usize, start_character: usize, path: []const Segment) anyerror!void {
+            if (self.v.onLiteralValue) |cb| {
+                try cb(self.v.context, val, offset, length, start_line, start_character, path);
+            }
+        }
+        pub fn onSeparator(self: *@This(), sep: u8, offset: usize, length: usize, start_line: usize, start_character: usize) anyerror!void {
+            if (self.v.onSeparator) |cb| {
+                try cb(self.v.context, sep, offset, length, start_line, start_character);
+            }
+        }
+        pub fn onComment(self: *@This(), offset: usize, length: usize, start_line: usize, start_character: usize) anyerror!void {
+            if (self.v.onComment) |cb| {
+                try cb(self.v.context, offset, length, start_line, start_character);
+            }
+        }
+        pub fn onError(self: *@This(), code: ParseErrorCode, offset: usize, length: usize, start_line: usize, start_character: usize) anyerror!void {
+            if (self.v.onError) |cb| {
+                try cb(self.v.context, code, offset, length, start_line, start_character);
+            }
+        }
+    };
+
+    var adapter = DynamicAdapter{ .v = visitor };
+    return visitWith(allocator, text, &adapter, options, true);
+}
+
+fn callbackReturnsBool(comptime V: type, comptime name: []const u8) bool {
+    if (!@hasDecl(V, name)) return false;
+    const fn_info = @typeInfo(@TypeOf(@field(V, name))).@"fn";
+    const ret = fn_info.return_type orelse return false;
+    return switch (@typeInfo(ret)) {
+        .error_union => |eu| eu.payload == bool,
+        .bool => true,
+        else => false,
+    };
+}
+
+/// Comptime-specialized visitor driver. Avoids indirect function calls, unused
+/// callback dispatch, and `json_path` tracking when `track_path == false`.
+pub fn visitWith(
+    allocator: Allocator,
+    text: []const u8,
+    visitor: anytype,
+    options: ParseOptions,
+    comptime track_path: bool,
+) !bool {
+    const V = @typeInfo(@TypeOf(visitor)).pointer.child;
+    const obj_can_suppress = comptime callbackReturnsBool(V, "onObjectBegin");
+    const arr_can_suppress = comptime callbackReturnsBool(V, "onArrayBegin");
+    const can_suppress = comptime (obj_can_suppress or arr_can_suppress);
+
     var sc = scanner_mod.createScanner(allocator, text, false);
     defer sc.deinit();
 
     var json_path: std.ArrayListUnmanaged(Segment) = .empty;
-    defer {
-        for (json_path.items) |seg| {
-            if (seg == .property) allocator.free(seg.property);
+    var path_owned: std.ArrayListUnmanaged(bool) = .empty;
+    defer if (track_path) {
+        for (json_path.items, path_owned.items) |seg, owned| {
+            if (owned and seg == .property) allocator.free(seg.property);
         }
         json_path.deinit(allocator);
-    }
+        path_owned.deinit(allocator);
+    };
 
     const Parser = struct {
         allocator: Allocator,
         sc: *scanner_mod.JSONScanner,
-        visitor: JSONVisitor,
+        visitor: *V,
         options: ParseOptions,
         json_path: *std.ArrayListUnmanaged(Segment),
+        path_owned: *std.ArrayListUnmanaged(bool),
         suppressed_callbacks: usize = 0,
 
-        fn emitComment(self: *@This()) !void {
-            if (self.suppressed_callbacks == 0) {
-                if (self.visitor.onComment) |cb| {
-                    try cb(self.visitor.context, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter());
+        inline fn currentPath(self: *const @This()) []const Segment {
+            return if (track_path) self.json_path.items else &.{};
+        }
+
+        inline fn emitComment(self: *@This()) !void {
+            if (comptime @hasDecl(V, "onComment")) {
+                if (!can_suppress or self.suppressed_callbacks == 0) {
+                    try self.visitor.onComment(self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter());
                 }
             }
         }
 
-        fn emitError(self: *@This(), code: ParseErrorCode) !void {
-            if (self.suppressed_callbacks == 0) {
-                if (self.visitor.onError) |cb| {
-                    try cb(self.visitor.context, code, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter());
+        inline fn emitError(self: *@This(), code: ParseErrorCode) !void {
+            if (comptime @hasDecl(V, "onError")) {
+                if (!can_suppress or self.suppressed_callbacks == 0) {
+                    try self.visitor.onError(code, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter());
                 }
             }
         }
 
-        fn emitSeparator(self: *@This(), sep: u8) !void {
-            if (self.suppressed_callbacks == 0) {
-                if (self.visitor.onSeparator) |cb| {
-                    try cb(self.visitor.context, sep, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter());
+        inline fn emitSeparator(self: *@This(), sep: u8) !void {
+            if (comptime @hasDecl(V, "onSeparator")) {
+                if (!can_suppress or self.suppressed_callbacks == 0) {
+                    try self.visitor.onSeparator(sep, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter());
                 }
             }
         }
 
-        fn emitObjectBegin(self: *@This()) !void {
-            if (self.visitor.onObjectBegin) |cb| {
-                if (self.suppressed_callbacks > 0) {
+        inline fn emitObjectBegin(self: *@This()) !void {
+            if (comptime @hasDecl(V, "onObjectBegin")) {
+                if (can_suppress and self.suppressed_callbacks > 0) {
                     self.suppressed_callbacks += 1;
-                } else {
-                    const cont = try cb(self.visitor.context, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter(), self.json_path.items);
+                } else if (comptime obj_can_suppress) {
+                    const cont = try self.visitor.onObjectBegin(self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter(), self.currentPath());
                     if (!cont) self.suppressed_callbacks = 1;
+                } else {
+                    try self.visitor.onObjectBegin(self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter(), self.currentPath());
                 }
             }
         }
 
-        fn emitObjectEnd(self: *@This()) !void {
-            if (self.visitor.onObjectEnd) |cb| {
-                if (self.suppressed_callbacks > 0) self.suppressed_callbacks -= 1;
-                if (self.suppressed_callbacks == 0) {
-                    try cb(self.visitor.context, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter());
+        inline fn emitObjectEnd(self: *@This()) !void {
+            if (comptime @hasDecl(V, "onObjectEnd")) {
+                if (can_suppress and self.suppressed_callbacks > 0) self.suppressed_callbacks -= 1;
+                if (!can_suppress or self.suppressed_callbacks == 0) {
+                    try self.visitor.onObjectEnd(self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter());
                 }
             }
         }
 
-        fn emitArrayBegin(self: *@This()) !void {
-            if (self.visitor.onArrayBegin) |cb| {
-                if (self.suppressed_callbacks > 0) {
+        inline fn emitArrayBegin(self: *@This()) !void {
+            if (comptime @hasDecl(V, "onArrayBegin")) {
+                if (can_suppress and self.suppressed_callbacks > 0) {
                     self.suppressed_callbacks += 1;
-                } else {
-                    const cont = try cb(self.visitor.context, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter(), self.json_path.items);
+                } else if (comptime arr_can_suppress) {
+                    const cont = try self.visitor.onArrayBegin(self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter(), self.currentPath());
                     if (!cont) self.suppressed_callbacks = 1;
+                } else {
+                    try self.visitor.onArrayBegin(self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter(), self.currentPath());
                 }
             }
         }
 
-        fn emitArrayEnd(self: *@This()) !void {
-            if (self.visitor.onArrayEnd) |cb| {
-                if (self.suppressed_callbacks > 0) self.suppressed_callbacks -= 1;
-                if (self.suppressed_callbacks == 0) {
-                    try cb(self.visitor.context, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter());
+        inline fn emitArrayEnd(self: *@This()) !void {
+            if (comptime @hasDecl(V, "onArrayEnd")) {
+                if (can_suppress and self.suppressed_callbacks > 0) self.suppressed_callbacks -= 1;
+                if (!can_suppress or self.suppressed_callbacks == 0) {
+                    try self.visitor.onArrayEnd(self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter());
                 }
             }
         }
 
-        fn emitObjectProperty(self: *@This(), prop: []const u8) !void {
-            if (self.suppressed_callbacks == 0) {
-                if (self.visitor.onObjectProperty) |cb| {
-                    try cb(self.visitor.context, prop, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter(), self.json_path.items);
+        inline fn emitObjectProperty(self: *@This(), prop: []const u8) !void {
+            if (comptime @hasDecl(V, "onObjectProperty")) {
+                if (!can_suppress or self.suppressed_callbacks == 0) {
+                    try self.visitor.onObjectProperty(prop, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter(), self.currentPath());
                 }
             }
         }
 
-        fn emitLiteralValue(self: *@This(), val: JsonValue) !void {
-            if (self.suppressed_callbacks == 0) {
-                if (self.visitor.onLiteralValue) |cb| {
-                    try cb(self.visitor.context, val, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter(), self.json_path.items);
+        inline fn emitLiteralValue(self: *@This(), val: JsonValue) !void {
+            if (comptime @hasDecl(V, "onLiteralValue")) {
+                if (!can_suppress or self.suppressed_callbacks == 0) {
+                    try self.visitor.onLiteralValue(val, self.sc.getTokenOffset(), self.sc.getTokenLength(), self.sc.getTokenStartLine(), self.sc.getTokenStartCharacter(), self.currentPath());
                 }
             }
         }
 
         fn scanNext(self: *@This()) !SyntaxKind {
             while (true) {
-                const token = self.sc.scan();
-                switch (self.sc.getTokenError()) {
-                    .InvalidUnicode => try self.handleError(.InvalidUnicode, &.{}, &.{}),
-                    .InvalidEscapeCharacter => try self.handleError(.InvalidEscapeCharacter, &.{}, &.{}),
-                    .UnexpectedEndOfNumber => try self.handleError(.UnexpectedEndOfNumber, &.{}, &.{}),
-                    .UnexpectedEndOfComment => {
-                        if (!self.options.disallow_comments) {
-                            try self.handleError(.UnexpectedEndOfComment, &.{}, &.{});
-                        }
-                    },
-                    .UnexpectedEndOfString => try self.handleError(.UnexpectedEndOfString, &.{}, &.{}),
-                    .InvalidCharacter => try self.handleError(.InvalidCharacter, &.{}, &.{}),
-                    .None => {},
+                const token = self.sc.scanSkipWhitespace();
+                if (self.sc.getTokenError() != .None) {
+                    switch (self.sc.getTokenError()) {
+                        .InvalidUnicode => try self.handleError(.InvalidUnicode, &.{}, &.{}),
+                        .InvalidEscapeCharacter => try self.handleError(.InvalidEscapeCharacter, &.{}, &.{}),
+                        .UnexpectedEndOfNumber => try self.handleError(.UnexpectedEndOfNumber, &.{}, &.{}),
+                        .UnexpectedEndOfComment => {
+                            if (!self.options.disallow_comments) {
+                                try self.handleError(.UnexpectedEndOfComment, &.{}, &.{});
+                            }
+                        },
+                        .UnexpectedEndOfString => try self.handleError(.UnexpectedEndOfString, &.{}, &.{}),
+                        .InvalidCharacter => try self.handleError(.InvalidCharacter, &.{}, &.{}),
+                        .None => {},
+                    }
                 }
                 switch (token) {
                     .LineCommentTrivia, .BlockCommentTrivia => {
@@ -950,7 +971,17 @@ pub fn visit(allocator: Allocator, text: []const u8, visitor: JSONVisitor, optio
                 try self.emitLiteralValue(.{ .string = value });
             } else {
                 try self.emitObjectProperty(value);
-                try self.json_path.append(self.allocator, .{ .property = try self.allocator.dupe(u8, value) });
+                if (track_path) {
+                    if (self.sc.isTokenValueBorrowed()) {
+                        try self.json_path.append(self.allocator, .{ .property = value });
+                        try self.path_owned.append(self.allocator, false);
+                    } else {
+                        const owned_copy = try self.allocator.dupe(u8, value);
+                        errdefer self.allocator.free(owned_copy);
+                        try self.json_path.append(self.allocator, .{ .property = owned_copy });
+                        try self.path_owned.append(self.allocator, true);
+                    }
+                }
             }
             _ = try self.scanNext();
             return true;
@@ -960,11 +991,11 @@ pub fn visit(allocator: Allocator, text: []const u8, visitor: JSONVisitor, optio
             switch (self.sc.getToken()) {
                 .NumericLiteral => {
                     const token_value = self.sc.getTokenValue();
-                    var val: f64 = std.fmt.parseFloat(f64, token_value) catch std.math.nan(f64);
-                    if (std.math.isNan(val)) {
+                    var val: f64 = parseJsonNumber(token_value) orelse blk: {
                         try self.handleError(.InvalidNumberFormat, &.{}, &.{});
-                        val = 0;
-                    }
+                        break :blk 0;
+                    };
+                    _ = &val;
                     try self.emitLiteralValue(.{ .number = val });
                 },
                 .NullKeyword => try self.emitLiteralValue(.null),
@@ -991,8 +1022,11 @@ pub fn visit(allocator: Allocator, text: []const u8, visitor: JSONVisitor, optio
             } else {
                 try self.handleError(.ColonExpected, &.{}, &.{ .CloseBraceToken, .CommaToken });
             }
-            if (self.json_path.pop()) |seg| {
-                if (seg == .property) self.allocator.free(seg.property);
+            if (track_path) {
+                if (self.json_path.pop()) |seg| {
+                    const owned = self.path_owned.pop() orelse false;
+                    if (owned and seg == .property) self.allocator.free(seg.property);
+                }
             }
             return true;
         }
@@ -1048,11 +1082,14 @@ pub fn visit(allocator: Allocator, text: []const u8, visitor: JSONVisitor, optio
                 } else if (needs_comma) {
                     try self.handleError(.CommaExpected, &.{}, &.{});
                 }
-                if (is_first_element) {
-                    try self.json_path.append(self.allocator, .{ .index = 0 });
-                    is_first_element = false;
-                } else {
-                    self.json_path.items[self.json_path.items.len - 1].index += 1;
+                if (track_path) {
+                    if (is_first_element) {
+                        try self.json_path.append(self.allocator, .{ .index = 0 });
+                        try self.path_owned.append(self.allocator, false);
+                        is_first_element = false;
+                    } else {
+                        self.json_path.items[self.json_path.items.len - 1].index += 1;
+                    }
                 }
                 if (!try self.parseValue()) {
                     try self.handleError(.ValueExpected, &.{}, &.{ .CloseBracketToken, .CommaToken });
@@ -1060,8 +1097,11 @@ pub fn visit(allocator: Allocator, text: []const u8, visitor: JSONVisitor, optio
                 needs_comma = true;
             }
             try self.emitArrayEnd();
-            if (!is_first_element) {
-                _ = self.json_path.pop();
+            if (track_path) {
+                if (!is_first_element) {
+                    _ = self.json_path.pop();
+                    _ = self.path_owned.pop();
+                }
             }
             if (self.sc.getToken() != .CloseBracketToken) {
                 try self.handleError(.CloseBracketExpected, &.{.CloseBracketToken}, &.{});
@@ -1087,6 +1127,7 @@ pub fn visit(allocator: Allocator, text: []const u8, visitor: JSONVisitor, optio
         .visitor = visitor,
         .options = options,
         .json_path = &json_path,
+        .path_owned = &path_owned,
     };
 
     _ = try p.scanNext();
@@ -1108,11 +1149,15 @@ pub fn visit(allocator: Allocator, text: []const u8, visitor: JSONVisitor, optio
 }
 
 pub fn stripComments(allocator: Allocator, text: []const u8, replace_ch: ?[]const u8) ![]u8 {
+    if (std.mem.indexOfScalar(u8, text, '/') == null) {
+        return allocator.dupe(u8, text);
+    }
     var sc = scanner_mod.createScanner(allocator, text, false);
     defer sc.deinit();
 
     var out: std.ArrayListUnmanaged(u8) = .empty;
     errdefer out.deinit(allocator);
+    try out.ensureTotalCapacity(allocator, text.len);
 
     var offset: usize = 0;
     while (true) {

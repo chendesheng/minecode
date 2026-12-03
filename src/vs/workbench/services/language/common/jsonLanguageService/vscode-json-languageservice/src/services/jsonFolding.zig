@@ -34,12 +34,16 @@ pub fn getFoldingRanges(allocator: Allocator, document: *TextDocument, context: 
     const text = document.getText();
     var sc = jsonc.createScanner(allocator, text, false);
     defer sc.deinit();
+    var used_set_position = false;
 
     var token = sc.scan();
     while (token != .EOF) {
         switch (token) {
             .OpenBraceToken, .OpenBracketToken => {
-                const start_line = document.positionAt(sc.getTokenOffset()).line;
+                const start_line: u32 = if (!used_set_position)
+                    @intCast(sc.getTokenStartLine())
+                else
+                    document.positionAt(sc.getTokenOffset()).line;
                 try stack.append(allocator, .{
                     .start_line = start_line,
                     .kind = if (token == .OpenBraceToken) .object else .array,
@@ -49,7 +53,10 @@ pub fn getFoldingRanges(allocator: Allocator, document: *TextDocument, context: 
                 const kind: StackKind = if (token == .CloseBraceToken) .object else .array;
                 if (stack.items.len > 0 and stack.items[stack.items.len - 1].kind == kind) {
                     const entry = stack.pop().?;
-                    const line = document.positionAt(sc.getTokenOffset()).line;
+                    const line: u32 = if (!used_set_position)
+                        @intCast(sc.getTokenStartLine())
+                    else
+                        document.positionAt(sc.getTokenOffset()).line;
                     if (line > entry.start_line + 1 and (prev_start == null or prev_start.? != entry.start_line)) {
                         try ranges.append(allocator, .{
                             .start_line = entry.start_line,
@@ -62,10 +69,17 @@ pub fn getFoldingRanges(allocator: Allocator, document: *TextDocument, context: 
                 }
             },
             .BlockCommentTrivia => {
-                const start_line = document.positionAt(sc.getTokenOffset()).line;
-                const end_line = document.positionAt(sc.getTokenOffset() + sc.getTokenLength()).line;
+                const start_line: u32 = if (!used_set_position)
+                    @intCast(sc.getTokenStartLine())
+                else
+                    document.positionAt(sc.getTokenOffset()).line;
+                const end_line: u32 = if (!used_set_position)
+                    @intCast(sc.line_number)
+                else
+                    document.positionAt(sc.getTokenOffset() + sc.getTokenLength()).line;
                 if (sc.getTokenError() == .UnexpectedEndOfComment and start_line + 1 < document.lineCount()) {
                     sc.setPosition(document.offsetAt(Position.create(start_line + 1, 0)));
+                    used_set_position = true;
                 } else if (start_line < end_line) {
                     try ranges.append(allocator, .{
                         .start_line = start_line,
@@ -79,7 +93,10 @@ pub fn getFoldingRanges(allocator: Allocator, document: *TextDocument, context: 
             .LineCommentTrivia => {
                 const tok_text = text[sc.getTokenOffset() .. sc.getTokenOffset() + sc.getTokenLength()];
                 if (matchRegionComment(tok_text)) |is_start| {
-                    const line = document.positionAt(sc.getTokenOffset()).line;
+                    const line: u32 = if (!used_set_position)
+                        @intCast(sc.getTokenStartLine())
+                    else
+                        document.positionAt(sc.getTokenOffset()).line;
                     if (is_start) {
                         try stack.append(allocator, .{ .start_line = line, .kind = .region });
                     } else {

@@ -71,9 +71,13 @@ pub fn format(allocator: Allocator, document_text: []const u8, range: ?Range, op
         edit_operations.deinit(allocator);
     }
 
+    var scratch: std.ArrayListUnmanaged(u8) = .empty;
+    defer scratch.deinit(allocator);
+
     const Helper = struct {
         fn newLinesAndIndent(
             alloc: Allocator,
+            buf: *std.ArrayListUnmanaged(u8),
             n_breaks: usize,
             eol_str: []const u8,
             sup_eol: ?intern.SupportedEOL,
@@ -81,30 +85,30 @@ pub fn format(allocator: Allocator, document_text: []const u8, range: ?Range, op
             ind_val: []const u8,
             init_level: usize,
             cur_level: isize,
-        ) ![]u8 {
+        ) ![]const u8 {
             const total_level: usize = if (cur_level + @as(isize, @intCast(init_level)) > 0)
                 @intCast(cur_level + @as(isize, @intCast(init_level)))
             else
                 0;
             if (n_breaks > 1) {
-                var out: std.ArrayListUnmanaged(u8) = .empty;
-                errdefer out.deinit(alloc);
-                for (0..n_breaks) |_| try out.appendSlice(alloc, eol_str);
-                for (0..total_level) |_| try out.appendSlice(alloc, ind_val);
-                return out.toOwnedSlice(alloc);
+                buf.clearRetainingCapacity();
+                try buf.ensureUnusedCapacity(alloc, eol_str.len * n_breaks + ind_val.len * total_level);
+                for (0..n_breaks) |_| buf.appendSliceAssumeCapacity(eol_str);
+                for (0..total_level) |_| buf.appendSliceAssumeCapacity(ind_val);
+                return buf.items;
             }
             const amount = ind_val.len * total_level;
-            if (amount == 0) return alloc.dupe(u8, eol_str);
+            if (amount == 0) return eol_str;
             if (sup_eol) |se| {
                 if (intern.cached_break_lines_with_spaces.get(ind_type, se, amount)) |cached| {
-                    return alloc.dupe(u8, cached);
+                    return cached;
                 }
             }
-            var out: std.ArrayListUnmanaged(u8) = .empty;
-            errdefer out.deinit(alloc);
-            try out.appendSlice(alloc, eol_str);
-            for (0..total_level) |_| try out.appendSlice(alloc, ind_val);
-            return out.toOwnedSlice(alloc);
+            buf.clearRetainingCapacity();
+            try buf.ensureUnusedCapacity(alloc, eol_str.len + amount);
+            buf.appendSliceAssumeCapacity(eol_str);
+            for (0..total_level) |_| buf.appendSliceAssumeCapacity(ind_val);
+            return buf.items;
         }
 
         fn scanNext(sc_ptr: *scanner_mod.JSONScanner, keep_lines: bool, n_breaks: *usize, err_flag: *bool) SyntaxKind {
@@ -146,9 +150,10 @@ pub fn format(allocator: Allocator, document_text: []const u8, range: ?Range, op
 
     var first_token = Helper.scanNext(&sc, options.keep_lines, &number_line_breaks, &has_error);
     if (options.keep_lines and number_line_breaks > 0) {
-        const breaks = try repeat(allocator, eol, number_line_breaks);
-        defer allocator.free(breaks);
-        try Helper.addEdit(allocator, &edit_operations, document_text, has_error, range != null, range_start, range_end, breaks, 0, 0);
+        scratch.clearRetainingCapacity();
+        try scratch.ensureUnusedCapacity(allocator, eol.len * number_line_breaks);
+        for (0..number_line_breaks) |_| scratch.appendSliceAssumeCapacity(eol);
+        try Helper.addEdit(allocator, &edit_operations, document_text, has_error, range != null, range_start, range_end, scratch.items, 0, 0);
     }
 
     if (first_token != .EOF) {
@@ -156,17 +161,16 @@ pub fn format(allocator: Allocator, document_text: []const u8, range: ?Range, op
         if (options.insert_spaces and indent_value.len * initial_indent_level < intern.cached_spaces.len) {
             try Helper.addEdit(allocator, &edit_operations, document_text, has_error, range != null, range_start, range_end, intern.cached_spaces[indent_value.len * initial_indent_level], format_text_start, first_token_start);
         } else {
-            const initial_indent = try repeat(allocator, indent_value, initial_indent_level);
-            defer allocator.free(initial_indent);
-            try Helper.addEdit(allocator, &edit_operations, document_text, has_error, range != null, range_start, range_end, initial_indent, format_text_start, first_token_start);
+            scratch.clearRetainingCapacity();
+            try scratch.ensureUnusedCapacity(allocator, indent_value.len * initial_indent_level);
+            for (0..initial_indent_level) |_| scratch.appendSliceAssumeCapacity(indent_value);
+            try Helper.addEdit(allocator, &edit_operations, document_text, has_error, range != null, range_start, range_end, scratch.items, format_text_start, first_token_start);
         }
     }
 
     while (first_token != .EOF) {
         var first_token_end = sc.getTokenOffset() + sc.getTokenLength() + format_text_start;
         var second_token = Helper.scanNext(&sc, options.keep_lines, &number_line_breaks, &has_error);
-        var replace_owned: ?[]u8 = null;
-        defer if (replace_owned) |buf| allocator.free(buf);
         var replace_content: []const u8 = "";
         var needs_line_break = false;
 
@@ -175,13 +179,8 @@ pub fn format(allocator: Allocator, document_text: []const u8, range: ?Range, op
             try Helper.addEdit(allocator, &edit_operations, document_text, has_error, range != null, range_start, range_end, intern.cached_spaces[1], first_token_end, comment_token_start);
             first_token_end = sc.getTokenOffset() + sc.getTokenLength() + format_text_start;
             needs_line_break = second_token == .LineCommentTrivia;
-            if (replace_owned) |buf| {
-                allocator.free(buf);
-                replace_owned = null;
-            }
             if (needs_line_break) {
-                replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                replace_content = replace_owned.?;
+                replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
             } else {
                 replace_content = "";
             }
@@ -191,18 +190,14 @@ pub fn format(allocator: Allocator, document_text: []const u8, range: ?Range, op
         if (second_token == .CloseBraceToken) {
             if (first_token != .OpenBraceToken) indent_level -= 1;
             if ((options.keep_lines and number_line_breaks > 0) or (!options.keep_lines and first_token != .OpenBraceToken)) {
-                if (replace_owned) |buf| allocator.free(buf);
-                replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                replace_content = replace_owned.?;
+                replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
             } else if (options.keep_lines) {
                 replace_content = intern.cached_spaces[1];
             }
         } else if (second_token == .CloseBracketToken) {
             if (first_token != .OpenBracketToken) indent_level -= 1;
             if ((options.keep_lines and number_line_breaks > 0) or (!options.keep_lines and first_token != .OpenBracketToken)) {
-                if (replace_owned) |buf| allocator.free(buf);
-                replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                replace_content = replace_owned.?;
+                replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
             } else if (options.keep_lines) {
                 replace_content = intern.cached_spaces[1];
             }
@@ -211,59 +206,45 @@ pub fn format(allocator: Allocator, document_text: []const u8, range: ?Range, op
                 .OpenBracketToken, .OpenBraceToken => {
                     indent_level += 1;
                     if ((options.keep_lines and number_line_breaks > 0) or !options.keep_lines) {
-                        if (replace_owned) |buf| allocator.free(buf);
-                        replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                        replace_content = replace_owned.?;
+                        replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
                     } else {
                         replace_content = intern.cached_spaces[1];
                     }
                 },
                 .CommaToken => {
                     if ((options.keep_lines and number_line_breaks > 0) or !options.keep_lines) {
-                        if (replace_owned) |buf| allocator.free(buf);
-                        replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                        replace_content = replace_owned.?;
+                        replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
                     } else {
                         replace_content = intern.cached_spaces[1];
                     }
                 },
                 .LineCommentTrivia => {
-                    if (replace_owned) |buf| allocator.free(buf);
-                    replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                    replace_content = replace_owned.?;
+                    replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
                 },
                 .BlockCommentTrivia => {
                     if (number_line_breaks > 0) {
-                        if (replace_owned) |buf| allocator.free(buf);
-                        replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                        replace_content = replace_owned.?;
+                        replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
                     } else if (!needs_line_break) {
                         replace_content = intern.cached_spaces[1];
                     }
                 },
                 .ColonToken => {
                     if (options.keep_lines and number_line_breaks > 0) {
-                        if (replace_owned) |buf| allocator.free(buf);
-                        replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                        replace_content = replace_owned.?;
+                        replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
                     } else if (!needs_line_break) {
                         replace_content = intern.cached_spaces[1];
                     }
                 },
                 .StringLiteral => {
                     if (options.keep_lines and number_line_breaks > 0) {
-                        if (replace_owned) |buf| allocator.free(buf);
-                        replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                        replace_content = replace_owned.?;
+                        replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
                     } else if (second_token == .ColonToken and !needs_line_break) {
                         replace_content = "";
                     }
                 },
                 .NullKeyword, .TrueKeyword, .FalseKeyword, .NumericLiteral, .CloseBraceToken, .CloseBracketToken => {
                     if (options.keep_lines and number_line_breaks > 0) {
-                        if (replace_owned) |buf| allocator.free(buf);
-                        replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                        replace_content = replace_owned.?;
+                        replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
                     } else {
                         if ((second_token == .LineCommentTrivia or second_token == .BlockCommentTrivia) and !needs_line_break) {
                             replace_content = intern.cached_spaces[1];
@@ -278,16 +259,12 @@ pub fn format(allocator: Allocator, document_text: []const u8, range: ?Range, op
                 else => {},
             }
             if (number_line_breaks > 0 and (second_token == .LineCommentTrivia or second_token == .BlockCommentTrivia)) {
-                if (replace_owned) |buf| allocator.free(buf);
-                replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                replace_content = replace_owned.?;
+                replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
             }
         }
         if (second_token == .EOF) {
             if (options.keep_lines and number_line_breaks > 0) {
-                if (replace_owned) |buf| allocator.free(buf);
-                replace_owned = try Helper.newLinesAndIndent(allocator, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
-                replace_content = replace_owned.?;
+                replace_content = try Helper.newLinesAndIndent(allocator, &scratch, number_line_breaks, eol, supported_eol, indent_type, indent_value, initial_indent_level, indent_level);
             } else {
                 replace_content = if (options.insert_final_newline) eol else "";
             }

@@ -97,13 +97,14 @@ pub const JSONValidation = struct {
                 for (resolved.warnings) |w| {
                     try addSchemaProblem(allocator, text_document, json_document, schema_request, w.message, w.code, w.related_information, &diagnostics, &added);
                 }
-                const semantic_opt = try json_document.validate(
+                const semantic_opt = try json_document.validateWithCache(
                     allocator,
                     text_document,
                     resolved.schema,
                     sv_sev,
                     ds.schema_draft,
                     if (resolved.active_vocabularies) |*v| v else null,
+                    &self.json_schema_service.regex_cache,
                 );
                 if (semantic_opt) |semantic| {
                     defer allocator.free(semantic);

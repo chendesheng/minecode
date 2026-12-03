@@ -74,12 +74,13 @@ pub const JSONHover = struct {
 
         const resolved = (try self.schema_service.getSchemaForResource(document.uri, doc)) orelse return null;
 
-        const matching = try doc.getMatchingSchemas(
+        const matching = try doc.getMatchingSchemasWithCache(
             allocator,
             resolved.schema,
             node.offset,
             null,
             if (resolved.active_vocabularies) |*v| v else null,
+            &self.schema_service.regex_cache,
         );
         defer allocator.free(matching);
 
@@ -104,10 +105,9 @@ pub const JSONHover = struct {
                 }
             }
             if (s.getArray("enum")) |enum_arr| {
-                const node_val = try parser.getNodeValue(sa, node);
                 var found_idx: ?usize = null;
                 for (enum_arr, 0..) |ev, idx| {
-                    if (ev.eqlJsonValue(node_val)) {
+                    if (parser.schemaValueEqlAstNode(ev, node)) {
                         found_idx = idx;
                         break;
                     }

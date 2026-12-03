@@ -289,6 +289,12 @@ pub const JsonService = struct {
     pub fn changeDocument(self: *JsonService, uri: []const u8, version: i64, changes: []const ContentChange) !bool {
         const slot = self.documents.getPtr(uri) orelse return false;
         const current = slot.*;
+        // If the only other reference is the model cache entry for this URI, no
+        // in-flight fiber holds `current`; drop the about-to-be-stale cache entry
+        // so we can apply the incremental delta in place without cloning the buffer.
+        if (current.refs == 2 and self.model_cache.holdsSnapshot(uri, current)) {
+            self.model_cache.onDocumentRemoved(uri);
+        }
         if (current.refs == 1) {
             // Fast path: no in-flight fibers reference this snapshot.
             current.invalidateParsed();
@@ -318,6 +324,9 @@ pub const JsonService = struct {
             return false;
         };
         const current = slot.*;
+        if (current.refs == 2 and self.model_cache.holdsSnapshot(uri, current)) {
+            self.model_cache.onDocumentRemoved(uri);
+        }
         if (current.refs == 1) {
             current.invalidateParsed();
             current.text_doc.replaceOwnedBuffer(version, content_allocator, owned_buffer);

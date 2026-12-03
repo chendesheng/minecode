@@ -27,6 +27,132 @@ pub const SchemaValue = union(enum) {
     array: std.ArrayListUnmanaged(SchemaValue),
     object: *SchemaObject,
 
+    /// Parses JSON/JSONC text directly into `SchemaValue` / `SchemaObject` inside
+    /// `arena`, avoiding an intermediate `jsonc.JsonValue` heap tree and copy.
+    /// Temporary parser stacks use `scratch` and are freed before returning.
+    pub fn parseJson(
+        arena: Allocator,
+        scratch: Allocator,
+        text: []const u8,
+        errors: ?*std.ArrayListUnmanaged(jsonc.ParseError),
+        options: jsonc.ParseOptions,
+    ) Allocator.Error!?SchemaValue {
+        const Frame = union(enum) {
+            array: usize,
+            object: *SchemaObject,
+        };
+        const State = struct {
+            arena: Allocator,
+            scratch: Allocator,
+            errors: ?*std.ArrayListUnmanaged(jsonc.ParseError),
+            current_property: ?[]const u8 = null,
+            frames: std.ArrayListUnmanaged(Frame) = .empty,
+            pending_keys: std.ArrayListUnmanaged(?[]const u8) = .empty,
+            array_stack: std.ArrayListUnmanaged(SchemaValue) = .empty,
+
+            fn deinit(self: *@This()) void {
+                self.pending_keys.deinit(self.scratch);
+                self.frames.deinit(self.scratch);
+                self.array_stack.deinit(self.scratch);
+            }
+
+            fn attachToParent(self: *@This(), parent_idx: usize, key: ?[]const u8, val: SchemaValue) Allocator.Error!void {
+                const parent = &self.frames.items[parent_idx];
+                switch (parent.*) {
+                    .array => {
+                        try self.array_stack.append(self.scratch, val);
+                    },
+                    .object => |obj| {
+                        if (key) |prop| {
+                            try obj.props.put(self.arena, prop, val);
+                        }
+                    },
+                }
+            }
+
+            pub fn onObjectBegin(self: *@This(), _: usize, _: usize, _: usize, _: usize, _: []const jsonc.Segment) anyerror!void {
+                const key = self.current_property;
+                self.current_property = null;
+                try self.pending_keys.append(self.scratch, key);
+                const so = try SchemaObject.create(self.arena);
+                try self.frames.append(self.scratch, .{ .object = so });
+            }
+
+            pub fn onObjectProperty(self: *@This(), name: []const u8, _: usize, _: usize, _: usize, _: usize, _: []const jsonc.Segment) anyerror!void {
+                self.current_property = try self.arena.dupe(u8, name);
+            }
+
+            pub fn onObjectEnd(self: *@This(), _: usize, _: usize, _: usize, _: usize) anyerror!void {
+                self.current_property = null;
+                const frame = self.frames.pop().?;
+                const key = self.pending_keys.pop().?;
+                try self.attachToParent(self.frames.items.len - 1, key, .{ .object = frame.object });
+            }
+
+            pub fn onArrayBegin(self: *@This(), _: usize, _: usize, _: usize, _: usize, _: []const jsonc.Segment) anyerror!void {
+                const key = self.current_property;
+                self.current_property = null;
+                try self.pending_keys.append(self.scratch, key);
+                try self.frames.append(self.scratch, .{ .array = self.array_stack.items.len });
+            }
+
+            pub fn onArrayEnd(self: *@This(), _: usize, _: usize, _: usize, _: usize) anyerror!void {
+                self.current_property = null;
+                const frame = self.frames.pop().?;
+                const key = self.pending_keys.pop().?;
+                const start = frame.array;
+                const slice = self.array_stack.items[start..];
+                const list: std.ArrayListUnmanaged(SchemaValue) = if (slice.len > 0)
+                    std.ArrayListUnmanaged(SchemaValue).fromOwnedSlice(try self.arena.dupe(SchemaValue, slice))
+                else
+                    .empty;
+                self.array_stack.shrinkRetainingCapacity(start);
+                try self.attachToParent(self.frames.items.len - 1, key, .{ .array = list });
+            }
+
+            pub fn onLiteralValue(self: *@This(), val: jsonc.JsonValue, _: usize, _: usize, _: usize, _: usize, _: []const jsonc.Segment) anyerror!void {
+                const key = self.current_property;
+                self.current_property = null;
+                const sv: SchemaValue = switch (val) {
+                    .null => .null,
+                    .bool => |b| .{ .bool = b },
+                    .number => |n| .{ .number = n },
+                    .string => |s| .{ .string = try self.arena.dupe(u8, s) },
+                    else => .null,
+                };
+                try self.attachToParent(self.frames.items.len - 1, key, sv);
+            }
+
+            pub fn onError(self: *@This(), err_code: jsonc.ParseErrorCode, offset: usize, length: usize, start_line: usize, start_character: usize) anyerror!void {
+                if (self.errors) |errs| {
+                    try errs.append(self.scratch, .{
+                        .@"error" = err_code,
+                        .offset = offset,
+                        .length = length,
+                        .start_line = start_line,
+                        .start_character = start_character,
+                    });
+                }
+            }
+        };
+
+        var state = State{
+            .arena = arena,
+            .scratch = scratch,
+            .errors = errors,
+        };
+        defer state.deinit();
+        try state.frames.append(scratch, .{ .array = 0 });
+
+        _ = jsonc.visitWith(scratch, text, &state, options, false) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        };
+
+        if (state.array_stack.items.len == 0) return null;
+        return state.array_stack.items[0];
+    }
+
     pub fn fromJsonValue(arena: Allocator, val: jsonc.JsonValue) Allocator.Error!SchemaValue {
         return switch (val) {
             .null => .null,
