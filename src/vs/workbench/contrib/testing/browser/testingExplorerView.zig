@@ -184,32 +184,38 @@ pub const TestingExplorerView = struct {
         }
     }
 
+    // The container consumes these slices after the callback returns. Keep
+    // icon-bearing actions in static storage, not a temporary runtime array.
+    const refreshing_actions = [_]views.TitleAction{
+        .{ .id = "testing.runAll", .label = "Run All Tests", .icon = icon_presentation.codicon(codicons.Codicon.runAll, "▶") },
+        .{ .id = "testing.cancelTestRefresh", .label = "Cancel Test Refresh", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
+        .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
+        .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .icon = icon_presentation.codicon(codicons.Codicon.output, "O") },
+        .{ .id = "testing.collapseAll", .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟") },
+    };
+    const profile_actions = [_]views.TitleAction{
+        .{ .id = "testing.runAll", .label = "Run All Tests", .icon = icon_presentation.codicon(codicons.Codicon.runAll, "▶") },
+        .{ .id = "testing.runUsing", .label = "Execute Using Profile...", .icon = icon_presentation.codicon(codicons.Codicon.settingsGear, "P") },
+        .{ .id = "testing.refreshTests", .label = "Refresh Tests", .icon = icon_presentation.codicon(codicons.Codicon.refresh, "↻") },
+        .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
+        .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .icon = icon_presentation.codicon(codicons.Codicon.output, "O") },
+        .{ .id = "testing.collapseAll", .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟") },
+    };
+    const default_actions = [_]views.TitleAction{
+        .{ .id = "testing.runAll", .label = "Run All Tests", .icon = icon_presentation.codicon(codicons.Codicon.runAll, "▶") },
+        .{ .id = "testing.refreshTests", .label = "Refresh Tests", .icon = icon_presentation.codicon(codicons.Codicon.refresh, "↻") },
+        .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
+        .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .icon = icon_presentation.codicon(codicons.Codicon.output, "O") },
+        .{ .id = "testing.collapseAll", .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟") },
+    };
+
     fn titleActions(context: *anyopaque) []const views.TitleAction {
         const self: *TestingExplorerView = @ptrCast(@alignCast(context));
-        if (self.service.refreshing_count > 0) return &.{
-            .{ .id = "testing.runAll", .label = "Run All Tests", .icon = icon_presentation.codicon(codicons.Codicon.runAll, "▶") },
-            .{ .id = "testing.cancelTestRefresh", .label = "Cancel Test Refresh", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
-            .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
-            .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .icon = icon_presentation.codicon(codicons.Codicon.output, "O") },
-            .{ .id = "testing.collapseAll", .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟") },
-        };
+        if (self.service.refreshing_count > 0) return &refreshing_actions;
         for (self.service.profiles.profiles.items) |profile| {
-            if (profile.group == .run and !profile.is_default) return &.{
-                .{ .id = "testing.runAll", .label = "Run All Tests", .icon = icon_presentation.codicon(codicons.Codicon.runAll, "▶") },
-                .{ .id = "testing.runUsing", .label = "Execute Using Profile...", .icon = icon_presentation.codicon(codicons.Codicon.settingsGear, "P") },
-                .{ .id = "testing.refreshTests", .label = "Refresh Tests", .icon = icon_presentation.codicon(codicons.Codicon.refresh, "↻") },
-                .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
-                .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .icon = icon_presentation.codicon(codicons.Codicon.output, "O") },
-                .{ .id = "testing.collapseAll", .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟") },
-            };
+            if (profile.group == .run and !profile.is_default) return &profile_actions;
         }
-        return &.{
-            .{ .id = "testing.runAll", .label = "Run All Tests", .icon = icon_presentation.codicon(codicons.Codicon.runAll, "▶") },
-            .{ .id = "testing.refreshTests", .label = "Refresh Tests", .icon = icon_presentation.codicon(codicons.Codicon.refresh, "↻") },
-            .{ .id = "testing.cancelRun", .label = "Cancel Test Run", .icon = icon_presentation.codicon(codicons.Codicon.debugStop, "■") },
-            .{ .id = "testing.showMostRecentOutput", .label = "Show Output", .icon = icon_presentation.codicon(codicons.Codicon.output, "O") },
-            .{ .id = "testing.collapseAll", .label = "Collapse All", .icon = icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟") },
-        };
+        return &default_actions;
     }
 
     fn runTitleAction(context: *anyopaque, id: []const u8) void {
@@ -618,6 +624,58 @@ pub const TestingExplorerView = struct {
 fn testHostChanged(_: *anyopaque) void {}
 
 fn testOpenTest(_: *anyopaque, _: Value) anyerror!void {}
+
+test "View: test explorer sidebar toolbar retains valid actions in every state" {
+    const allocator = std.testing.allocator;
+    var service = TestService.init(allocator, std.testing.io);
+    defer service.deinit();
+    var window: Window = .{ .io = std.testing.io };
+    const view = try TestingExplorerView.create(allocator, &service, &window, .{
+        .context = undefined,
+        .changed = testHostChanged,
+        .open_test = testOpenTest,
+    });
+    defer view.deinit();
+
+    const sidebar = @import("../../../browser/parts/sidebar/sidebarPart.zig");
+    var part = sidebar.SidebarPart.init(allocator, std.testing.io);
+    defer part.deinit();
+    try part.pane.addPaneComposite(.{ .id = "testing", .name = "Testing", .order = 0 });
+    part.visible = true;
+    _ = try part.pane.openPaneComposite("testing", true);
+    var grid = try ui.CellGrid.init(allocator, 40, 3);
+    defer grid.deinit();
+
+    const pane = view.pane();
+    const check = struct {
+        fn toolbar(p: Pane, bar: *sidebar.SidebarPart, cells: *ui.CellGrid, expected: []const []const u8) !void {
+            const actions = p.title_actions(p.context);
+            try std.testing.expectEqual(expected.len, actions.len);
+            for (actions, expected) |action, id| {
+                try std.testing.expectEqual(id.len, action.id.len);
+                try std.testing.expectEqualStrings(id, action.id);
+                try std.testing.expect(action.icon != null);
+            }
+            try bar.pane.setTitleActions(actions, &.{});
+            try sidebar.renderTitle(bar, cells, .{ .x = 0, .y = 0, .w = 40, .h = 1 }, null);
+            for (bar.pane.primary_actions.items, expected) |action, id| {
+                try std.testing.expectEqualStrings(id, action.id);
+            }
+        }
+    }.toolbar;
+
+    try check(pane, &part, &grid, &.{ "testing.runAll", "testing.refreshTests", "testing.cancelRun", "testing.showMostRecentOutput", "testing.collapseAll" });
+    service.refreshing_count = 1;
+    defer service.refreshing_count = 0;
+    try check(pane, &part, &grid, &.{ "testing.runAll", "testing.cancelTestRefresh", "testing.cancelRun", "testing.showMostRecentOutput", "testing.collapseAll" });
+    service.refreshing_count = 0;
+    const profile = try std.json.parseFromSlice(Value, allocator,
+        \\{"controllerId":"fixture","profileId":1,"group":2,"label":"Run","isDefault":false}
+    , .{});
+    defer profile.deinit();
+    try service.profiles.upsert(profile.value);
+    try check(pane, &part, &grid, &.{ "testing.runAll", "testing.runUsing", "testing.refreshTests", "testing.cancelRun", "testing.showMostRecentOutput", "testing.collapseAll" });
+}
 
 test "View: test explorer paints DOM rows, selection, hover and guides" {
     const allocator = std.testing.allocator;
