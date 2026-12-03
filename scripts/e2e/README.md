@@ -82,7 +82,7 @@ expect "Python"
 |---|---|
 | `file path "content"` | Create or overwrite a fixture while the application is closed. |
 | `settings {JSON object}` | Merge settings into the test profile while closed. |
-| `launch [files...] [--cols N] [--rows N] [--session]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. |
+| `launch [files...] [--cols N] [--rows N] [--session] [--no-workspace]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. Use `--no-workspace` to omit the workspace directory argument and pass only the listed relative paths from the fixture's working directory. |
 | `quit` | Close the current app cleanly; required before launching again. |
 | `type "text"` | Send literal UTF-8 text. |
 | `press keys...` | Send named keys in order. Examples: `press Home Ctrl+S`, `press Ctrl+Z Ctrl+S`. |

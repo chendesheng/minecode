@@ -96,9 +96,16 @@ class DSLTests(unittest.TestCase):
                          '# literal comment\nprint("hi")\n\n')
         files, options = self.fixture.launches[0]
         self.assertEqual(files, (self.fixture.workspace / "folder/my file.txt",))
-        self.assertEqual(options, {"cols": 100, "rows": 30, "session": True})
+        self.assertEqual(options, {"cols": 100, "rows": 30, "session": True,
+                                   "no_workspace": False})
         self.assertTrue(self.fixture.sessions[0].closed)
         self.assertIn('"editor.tabSize": 2', (self.fixture.profile / "User/settings.json").read_text())
+
+    def test_no_workspace_launch(self):
+        self.run_script('file README.md "# Example\\n"\nlaunch README.md --no-workspace\n')
+        files, options = self.fixture.launches[0]
+        self.assertEqual(files, (self.fixture.workspace / "README.md",))
+        self.assertTrue(options["no_workspace"])
 
     def test_keys_quoted_option_like_text_and_screen_region(self):
         interpreter = self.run_script(

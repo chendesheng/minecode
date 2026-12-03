@@ -1,8 +1,10 @@
 """Tests for observing current frames, independent of the Minecode process."""
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from terminal import Session, TerminalScreen
+from terminal import Fixture, Session, TerminalScreen
 
 
 class TerminalScreenTests(unittest.TestCase):
@@ -45,6 +47,19 @@ class TerminalScreenTests(unittest.TestCase):
             session.close()
             kill_group.assert_not_called()
             close.assert_called_once_with(123)
+
+
+class FixtureLaunchTests(unittest.TestCase):
+    def test_workspace_and_file_only_arguments(self):
+        with TemporaryDirectory() as root:
+            root = Path(root).resolve()
+            fixture = Fixture(root, None, root / "artifacts")
+            readme = fixture.file("README.md", "# Example\n")
+            with patch("terminal.Session") as session:
+                fixture.launch(readme)
+                self.assertEqual(session.call_args.args[1], [fixture.workspace, readme])
+                fixture.launch(readme, no_workspace=True)
+                self.assertEqual(session.call_args.args[1], [Path("README.md")])
 
 
 if __name__ == "__main__":

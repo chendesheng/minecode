@@ -131,10 +131,14 @@ class Fixture:
         return subprocess.check_output(["git", *args], cwd=self.workspace,
                                        env=self.env, text=True, stderr=subprocess.STDOUT)
 
-    def launch(self, *files, cols=140, rows=40, session=False):
+    def launch(self, *files, cols=140, rows=40, session=False, no_workspace=False):
         self.session_count += 1
         args = ["--session", self.root / "session.json"] if session else []
-        return Session(self, [*args, self.workspace, *files], cols, rows,
+        # The process still runs in the fixture directory, but file-only CLI
+        # launches must not pass that directory as a workspace argument.
+        targets = ([path.relative_to(self.workspace) for path in files]
+                   if no_workspace else [self.workspace, *files])
+        return Session(self, [*args, *targets], cols, rows,
                        self.artifacts / f"session-{self.session_count}")
 
 

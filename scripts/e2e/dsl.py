@@ -124,7 +124,8 @@ SCREEN = {**TIMEOUT, **REGION, "count": lambda value: integer(value, 0)}
 SPECS = {
     "file": (2, 2, {}), "settings": (1, 1, {}),
     "launch": (0, None, {"cols": lambda v: integer(v, 1, 65535),
-                        "rows": lambda v: integer(v, 1, 65535), "session": None}),
+                        "rows": lambda v: integer(v, 1, 65535), "session": None,
+                        "no-workspace": None}),
     "quit": (0, 0, {}), "type": (1, 1, {}), "press": (1, None, {}),
     "command": (1, 1, {}), "quick-open": (1, 1, {}),
     "expect-pick": (1, 1, TIMEOUT), "click": (1, 1, {**TIMEOUT, **REGION}),
@@ -400,7 +401,8 @@ class Interpreter:
             self.app = stack.enter_context(self.fixture.launch(
                 *(self.workspace_path(name) for name in args),
                 cols=options.get("cols", 140), rows=options.get("rows", 40),
-                session=options.get("session", False)))
+                session=options.get("session", False),
+                no_workspace=options.get("no-workspace", False)))
         elif cmd == "quit":
             try:
                 stack.close()
