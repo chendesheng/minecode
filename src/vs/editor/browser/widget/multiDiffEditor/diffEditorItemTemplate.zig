@@ -58,7 +58,7 @@ pub const Configuration = struct {
         return self.variant.headerHeight + self.variant.contentBottomPadding;
     }
     pub fn unboundSize(self: *const Configuration, item: *model.DocumentDiffItemViewModel) usize {
-        if (item.collapsed) return self.variant.headerHeight;
+        if (item.collapsed()) return self.variant.headerHeight;
         if (item.isBinary()) return self.outerHeight() + binaryFilePlaceholderContentHeight;
         return @max(self.outerHeight() + 1, item.lastTemplateData.expandedContentHeight);
     }
@@ -155,7 +155,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
             const overflow_index = std.math.maxInt(usize);
 
             pub fn size(self: *Binding) usize {
-                return if (self.item.collapsed) self.template.config.variant.headerHeight else self.getExpandedContentHeight();
+                return if (self.item.collapsed()) self.template.config.variant.headerHeight else self.getExpandedContentHeight();
             }
             pub fn maxScroll(self: *Binding) usize {
                 return self.measured_max_scroll;
@@ -164,7 +164,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                 return self.measured_height + self.template.config.outerHeight();
             }
             pub fn shouldKeepAlive(self: *Binding) bool {
-                return self.item.isFocused;
+                return self.item.isFocused();
             }
             pub fn render(self: *Binding, range: OffsetRange, offset: usize, width: usize, viewport: OffsetRange) !void {
                 self.hidden = false;
@@ -179,7 +179,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                 try self.template.updateHeader(self.item);
                 try self.template.root.setClasses([_]css.Class{.header});
                 if (offset > 0 or self.headerRange().start > range.start) try self.template.root.addClass(css.Class.shadow);
-                if (self.item.collapsed) try self.template.root.addClass(css.Class.collapsed);
+                if (self.item.collapsed()) try self.template.root.addClass(css.Class.collapsed);
                 if (self.template.header.doc.focusedElement() == self.template.root) try self.template.root.addClass(css.Class.header_focused);
                 if (self.editor) |editor| {
                     self.setting_data = true;
@@ -584,7 +584,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
             pub fn paint(self: *Binding, frame: *ui.Frame, x: usize, y: usize) !void {
                 if (self.hidden or self.width == 0) return;
                 const template = self.template;
-                if (!self.item.collapsed) {
+                if (!self.item.collapsed()) {
                     const body = self.bodyRange();
                     const visible_start = @max(body.start, self.rendered_viewport.start);
                     const visible_end = @min(body.endExclusive, self.rendered_viewport.endExclusive);
@@ -672,7 +672,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
             /// The binary placeholder is focusable, but only its Open Diff
             /// button invokes the action on pointer input.
             pub fn binaryActionHit(self: *Binding, x: usize, absolute_row: usize) bool {
-                if (self.editor != null or self.item.collapsed or self.template.host.open_binary_diff == null or self.item.documentDiffItem.original == null or self.item.documentDiffItem.modified == null) return false;
+                if (self.editor != null or self.item.collapsed() or self.template.host.open_binary_diff == null or self.item.documentDiffItem.original == null or self.item.documentDiffItem.modified == null) return false;
                 const body = self.bodyRange();
                 if (!body.contains(absolute_row) or body.length() == 0) return false;
                 const insets = self.template.config.variant.horizontalInsets;
@@ -830,8 +830,8 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
             const original = if (value.original) |source| try std_uri.path(source.uri, arena.allocator()) else "";
             const modified = if (value.modified) |source| try std_uri.path(source.uri, arena.allocator()) else "";
             const renamed = value.original != null and value.modified != null and !std.mem.eql(u8, original, modified);
-            try self.collapse_button.setTextContent(if (item.collapsed) "›" else "⌄");
-            try self.root.setAttribute("aria-expanded", if (item.collapsed) "false" else "true");
+            try self.collapse_button.setTextContent(if (item.collapsed()) "›" else "⌄");
+            try self.root.setAttribute("aria-expanded", if (item.collapsed()) "false" else "true");
             try self.primary_path.setTextContent(if (value.modified != null) modified else original);
             try self.status.setTextContent(if (value.original == null) "A" else if (value.modified == null) "D" else if (renamed) "R" else "");
             try self.secondary_path.setTextContent(if (renamed) original else "");

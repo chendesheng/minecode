@@ -14,6 +14,7 @@ const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 const observableSignalModule = @import("../../../../base/common/observableInternal/observables/observableSignal.zig");
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 const time = @import("../../../../base/common/timeCompat.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const Worker = @import("../../services/editorWorkerService.zig").EditorWorkerService;
@@ -32,9 +33,9 @@ pub const DocumentDiffItemViewModel = struct {
     options: Options,
     key: []u8,
     identity: usize,
-    collapsed: bool = false,
+    collapsed_observable: *observableModule.ObservableValue(bool, void),
     lastTemplateData: LastTemplateData,
-    isFocused: bool = false,
+    is_focused_observable: *observableModule.ObservableValue(bool, void),
     isReady: bool = false,
     change: Emitter(void),
     on_did_change_options: *observableSignalModule.ObservableSignal(void),
@@ -96,6 +97,10 @@ pub const DocumentDiffItemViewModel = struct {
         const options = effectiveOptions(document.options);
         const options_changed = try observableSignalModule.observableSignal(void, allocator, "DocumentDiffItemViewModel.optionsChanged", null);
         errdefer options_changed.destroy();
+        const collapsed_value = try observableModule.observableValue(bool, void, allocator, "DocumentDiffItemViewModel.collapsed", false, null);
+        errdefer collapsed_value.destroy();
+        const focused = try observableModule.observableValue(bool, void, allocator, "DocumentDiffItemViewModel.isFocused", false, null);
+        errdefer focused.destroy();
         self.* = .{
             .allocator = allocator,
             .owner = owner,
@@ -104,6 +109,8 @@ pub const DocumentDiffItemViewModel = struct {
             .modified = modified,
             .diffEditorViewModel = try diff.DiffEditorViewModel.init(allocator, original.model, modified.model, computationOptions(options)),
             .options = options,
+            .collapsed_observable = collapsed_value,
+            .is_focused_observable = focused,
             .key = key,
             .identity = @intFromPtr(self),
             .lastTemplateData = .{},
@@ -119,6 +126,8 @@ pub const DocumentDiffItemViewModel = struct {
             self.documentDiffItem.release();
             self.change.deinit();
             self.on_did_change_options.destroy();
+            self.collapsed_observable.destroy();
+            self.is_focused_observable.destroy();
         }
         try self.diffEditorViewModel.setPersistentUnchangedRegionOptions(regionOptions(options));
         try self.diffEditorViewModel.startListening();
@@ -150,6 +159,8 @@ pub const DocumentDiffItemViewModel = struct {
         self.diffEditorViewModel.deinit();
         self.change.deinit();
         self.on_did_change_options.destroy();
+        self.collapsed_observable.destroy();
+        self.is_focused_observable.destroy();
         self.original.release();
         self.modified.release();
         self.documentDiffItem.release();
@@ -172,11 +183,27 @@ pub const DocumentDiffItemViewModel = struct {
     pub fn setActive(self: *DocumentDiffItemViewModel) !void {
         try self.owner.setActive(self);
     }
+    pub fn collapsed(self: *const DocumentDiffItemViewModel) bool {
+        return self.collapsed_observable.get();
+    }
+
+    pub fn isFocused(self: *const DocumentDiffItemViewModel) bool {
+        return self.is_focused_observable.get();
+    }
+
+    pub fn collapsedObservable(self: *DocumentDiffItemViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable(bool) {
+        return self.collapsed_observable.observable();
+    }
+
+    pub fn focusedObservable(self: *DocumentDiffItemViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable(bool) {
+        return self.is_focused_observable.observable();
+    }
+
     pub fn setFocused(self: *DocumentDiffItemViewModel, focused: bool) !void {
-        if (self.isFocused == focused) return;
-        self.isFocused = focused;
+        if (self.isFocused() == focused) return;
+        self.is_focused_observable.set(focused, null, null);
         if (focused) {
-            if (self.owner.focusedDiffItem) |old| old.isFocused = false;
+            if (self.owner.focusedDiffItem) |old| old.is_focused_observable.set(false, null, null);
             self.owner.focusedDiffItem = self;
             try self.owner.setActive(self);
         } else if (self.owner.focusedDiffItem == self) {
@@ -184,9 +211,9 @@ pub const DocumentDiffItemViewModel = struct {
             self.owner.on_did_change_active_item.trigger(null, null);
         }
     }
-    pub fn setCollapsed(self: *DocumentDiffItemViewModel, collapsed: bool) !void {
-        if (self.collapsed == collapsed) return;
-        self.collapsed = collapsed;
+    pub fn setCollapsed(self: *DocumentDiffItemViewModel, next_collapsed: bool) !void {
+        if (self.collapsed() == next_collapsed) return;
+        self.collapsed_observable.set(next_collapsed, null, null);
         try self.change.fire({});
     }
     pub fn setLastTemplateData(self: *DocumentDiffItemViewModel, expanded_height: usize, selections: ?[]const Selection) !void {
@@ -336,7 +363,7 @@ pub const MultiDiffEditorViewModel = struct {
             defer self.releaseItems(previous);
             const active_removed = self.activeDiffItem != null and std.mem.indexOfScalar(*DocumentDiffItemViewModel, result, self.activeDiffItem.?) == null;
             if (self.focusedDiffItem) |item| if (std.mem.indexOfScalar(*DocumentDiffItemViewModel, result, item) == null) {
-                item.isFocused = false;
+                item.is_focused_observable.set(false, null, null);
                 self.focusedDiffItem = null;
             };
             if (active_removed) self.activeDiffItem = null;

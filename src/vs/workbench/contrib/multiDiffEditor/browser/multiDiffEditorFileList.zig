@@ -496,7 +496,7 @@ pub fn MultiDiffEditorFileList(comptime View: type) type {
         pub fn open(self: *Self, item: *model.DocumentDiffItemViewModel, preserve_focus: bool) !void {
             const vm = self.model_value orelse return;
             if (std.mem.indexOfScalar(*model.DocumentDiffItemViewModel, vm.items, item) == null) return;
-            if (!preserve_focus and item.collapsed) try item.setCollapsed(false);
+            if (!preserve_focus and item.collapsed()) try item.setCollapsed(false);
             const doc = item.documentDiffItem;
             try self.widget.reveal(.{ .original = if (doc.original) |side| side.uri else null, .modified = if (doc.modified) |side| side.uri else null }, null);
             if (!preserve_focus) self.host.focus_diff(self.host.context);

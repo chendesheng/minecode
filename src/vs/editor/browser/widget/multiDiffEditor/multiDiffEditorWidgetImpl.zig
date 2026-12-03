@@ -380,7 +380,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                     .label = try a.dupe(u8, label),
                     .originalUri = if (doc.original) |side| try std_uri.encodedResource(a, side.uri) else null,
                     .modifiedUri = if (doc.modified) |side| try std_uri.encodedResource(a, side.uri) else null,
-                    .collapsed = entry.item.collapsed,
+                    .collapsed = entry.item.collapsed(),
                     .hasTemplate = entry.binding() != null,
                     .verticalState = .{ .contentHeight = entry.size(), .itemViewportOffset = geometry.scrollOffset },
                     .maxScroll = entry.maxScroll(),
@@ -463,7 +463,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             try ended;
         }
         pub fn allCollapsed(self: *const Self) bool {
-            for (self.manager.items) |managed| if (!managed.item.collapsed) return false;
+            for (self.manager.items) |managed| if (!managed.item.collapsed()) return false;
             return true;
         }
         pub fn bindingFor(self: *const Self, item: *model.DocumentDiffItemViewModel) ?*Binding {
@@ -476,7 +476,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         pub fn collectVisibleTextResources(self: *const Self, allocator: Allocator, result: *std.ArrayList(std.Uri)) !void {
             for (self.manager.items, 0..) |managed, index| {
                 if (index >= self.scroll_view.layout.items.len) break;
-                if (self.scroll_view.layout.items[index].visibility != .visible or managed.item.collapsed) continue;
+                if (self.scroll_view.layout.items[index].visibility != .visible or managed.item.collapsed()) continue;
                 const binding = managed.binding() orelse continue;
                 const editor = binding.editor orelse continue;
                 try result.append(allocator, editor.original_editor.model.uri());
@@ -519,7 +519,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 const key = try allocator.dupe(u8, item.key);
                 errdefer allocator.free(key);
                 const selections = if (item.lastTemplateData.selections) |values| try allocator.dupe(Selection, values) else null;
-                state.* = .{ .key = key, .collapsed = item.collapsed, .selections = selections };
+                state.* = .{ .key = key, .collapsed = item.collapsed(), .selections = selections };
                 initialized += 1;
             }
             const active = if (self.model) |value| value.activeDiffItem else null;
@@ -615,7 +615,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 if (managed.item == value.activeDiffItem) break i;
             } else return self.goToFile(0, true, true);
             const item = self.manager.items[index].item;
-            if (item.collapsed) try item.setCollapsed(false);
+            if (item.collapsed()) try item.setCollapsed(false);
             if (self.bindingFor(item)) |binding| if (binding.editor) |editor| {
                 const pos = editor.modified_editor.modelCursorPosition().lineNumber;
                 for (editor.state().?.mappings) |mapping| {
@@ -632,7 +632,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         }
         fn goToFile(self: *Self, index: usize, first: bool, focus: bool) !void {
             const item = self.manager.items[index].item;
-            if (item.collapsed) try item.setCollapsed(false);
+            if (item.collapsed()) try item.setCollapsed(false);
             try self.revealIndex(index);
             if (self.bindingFor(item)) |binding| {
                 if (binding.editor) |editor| {
@@ -694,7 +694,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             try item.setFocused(true);
             self.focused = true;
             if (self.bindingFor(item)) |binding| {
-                if (header or item.collapsed) {
+                if (header or item.collapsed()) {
                     if (!binding.hasHeaderFocus()) _ = binding.focusHeader(false);
                     if (binding.editor) |editor| editor.setEditorFocused(false);
                 } else {
@@ -707,7 +707,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             }
         }
         fn moveHeaderTab(self: *Self, item: *model.DocumentDiffItemViewModel, direction: ui.dom.FocusDirection) !bool {
-            if (direction == .forward and !item.collapsed) {
+            if (direction == .forward and !item.collapsed()) {
                 try self.focusItem(item);
                 if (self.bindingFor(item)) |binding| if (binding.editor) |editor| editor.focusTabEdge(direction);
                 return true;
@@ -719,7 +719,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             if (next >= self.manager.items.len) return false;
             const adjacent = self.manager.items[next].item;
             try self.revealIndex(next);
-            if (direction == .backward and !adjacent.collapsed) {
+            if (direction == .backward and !adjacent.collapsed()) {
                 try self.focusItem(adjacent);
                 if (self.bindingFor(adjacent)) |binding| if (binding.editor) |editor| editor.focusTabEdge(direction);
             } else if (self.bindingFor(adjacent)) |binding| {
@@ -734,7 +734,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             const item = self.manager.items[index].item;
             try self.revealIndex(index);
             const binding = self.bindingFor(item) orelse return false;
-            if (direction == .backward and !item.collapsed) {
+            if (direction == .backward and !item.collapsed()) {
                 try self.focusItem(item);
                 if (binding.editor) |editor| editor.focusTabEdge(direction);
             } else {
@@ -749,7 +749,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             const item = value.activeDiffItem orelse return self.focusTabEdge(direction);
             const binding = self.bindingFor(item) orelse return self.focusTabEdge(direction);
             if (binding.hasHeaderFocus()) return self.dispatchKey(event);
-            if (!item.collapsed) if (binding.editor) |editor| {
+            if (!item.collapsed()) if (binding.editor) |editor| {
                 if (editor.dispatchTabFocus(event, direction)) return true;
             };
             if (direction == .backward) {
@@ -784,7 +784,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                     }
                     return result.handled;
                 }
-                if (item.collapsed) {
+                if (item.collapsed()) {
                     if (event.key == .enter or (event.key == .char and event.key.char == ' ')) {
                         try item.setCollapsed(false);
                         return true;
@@ -812,7 +812,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         fn runItemAction(self: *Self, item: *model.DocumentDiffItemViewModel, action: item_template.ItemAction) !void {
             const doc = item.documentDiffItem;
             switch (action) {
-                .collapse => try item.setCollapsed(!item.collapsed),
+                .collapse => try item.setCollapsed(!item.collapsed()),
                 .open_file => if (self.host.open_file) |callback| try callback(self.host.context, (doc.modified orelse doc.original.?).uri),
                 .open_binary_diff => if (self.host.open_binary_diff) |callback| if (doc.original != null and doc.modified != null) try callback(self.host.context, doc.original.?.uri, doc.modified.?.uri),
                 .toolbar_action => return error.MissingToolbarAnchor,
@@ -881,7 +881,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                     return event.default_prevented;
                 }
                 const body = binding.bodyRange();
-                if (!binding.item.collapsed and body.contains(row)) {
+                if (!binding.item.collapsed() and body.contains(row)) {
                     if (event.kind == .down) try self.focusItem(binding.item);
                     if (binding.editor) |editor| {
                         if (event.kind == .move) self.leaveEditorHoverExcept(binding.item);
@@ -917,7 +917,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             const item = value.focusedDiffItem orelse return null;
             const binding = self.bindingFor(item) orelse return null;
             const editor = binding.editor orelse return null;
-            if (item.collapsed or binding.hidden) return null;
+            if (item.collapsed() or binding.hidden) return null;
             const cell = editor.cursorCell() orelse return null;
             const absolute = binding.bodyRange().start + cell.row;
             if (!binding.rendered_viewport.contains(absolute) or binding.headerRange().contains(absolute)) return null;

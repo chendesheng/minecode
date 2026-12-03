@@ -236,7 +236,7 @@ pub fn Tests(comptime View: type) type {
             try f.click(2);
             try f.click(2);
             try testing.expectEqual(f.vm.items[1], f.list().currentSelection().?);
-            try testing.expect(!f.vm.items[1].collapsed and !f.composite.isFileListFocused());
+            try testing.expect(!f.vm.items[1].collapsed() and !f.composite.isFileListFocused());
         }
 
         test "View: MultiDiffEditorWithFileList accessibility name includes help shortcut only with verbosity" {

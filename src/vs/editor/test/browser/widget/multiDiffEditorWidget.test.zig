@@ -57,9 +57,9 @@ test "MultiDiffEditorWidget: model retains real document identities, synthetic m
     try testing.expect(vm.focusedDiffItem == null);
     try testing.expectEqual(va, vm.activeDiffItem.?);
     try vm.collapseAll();
-    try testing.expect(va.collapsed and vb.collapsed);
+    try testing.expect(va.collapsed() and vb.collapsed());
     try vm.expandAll();
-    try testing.expect(!va.collapsed and !vb.collapsed);
+    try testing.expect(!va.collapsed() and !vb.collapsed());
     try documents.setDocuments(.{ .items = &.{ b, a } });
     try testing.expectEqual(va, vm.items[1]);
     try testing.expectEqual(vb, vm.items[0]);
@@ -297,12 +297,12 @@ pub fn Tests(comptime View: type) type {
             const button = binding.template.collapse_button;
             var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = ui.cell.snap(button.asElement().rect.x) + 1, .y = header.start - binding.rendered_viewport.start + ui.cell.snap(button.asElement().rect.y) };
             try testing.expect(try f.widget.dispatchMouse(&click));
-            try testing.expect(vm_item.collapsed);
-            try testing.expect(vm_item.isFocused);
+            try testing.expect(vm_item.collapsed());
+            try testing.expect(vm_item.isFocused());
             try testing.expectEqual(button, binding.template.header.doc.focusedElement().?);
             var key: ui.KeyEvent = .{ .key = .enter };
             try testing.expect(try f.widget.dispatchKey(&key));
-            try testing.expect(!vm_item.collapsed);
+            try testing.expect(!vm_item.collapsed());
             key = .{ .key = .tab };
             try testing.expect(try f.widget.dispatchKey(&key));
             try testing.expectEqual(binding.template.actions, binding.template.header.doc.focusedElement().?);
@@ -487,7 +487,7 @@ pub fn Tests(comptime View: type) type {
             try f.widget.setVariant(.cards);
             try testing.expect(old_impl != @intFromPtr(f.widget.impl));
             try testing.expectEqual(.cards, f.widget.impl.variant);
-            try testing.expect(f.vm.items[1].collapsed);
+            try testing.expect(f.vm.items[1].collapsed());
             try testing.expect(f.widget.activeControl().?.modified_view.isFocused());
             var after = try f.widget.getViewState(testing.allocator);
             defer after.deinit();

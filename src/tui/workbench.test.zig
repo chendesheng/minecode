@@ -13627,7 +13627,7 @@ test "Workbench: serialize and restore multiple diff resources after the SCM pro
     const vm = multi.widget.getViewModel().?;
     try std.testing.expect(!vm.isLoading);
     try std.testing.expectEqual(@as(usize, 2), vm.items.len);
-    try std.testing.expect(vm.items[0].collapsed);
+    try std.testing.expect(vm.items[0].collapsed());
     try std.testing.expectEqual(vm.items[1], vm.activeDiffItem.?);
     try expectLine(vm.items[1].modified.model, 1, "restored new B");
     const control = multi.widget.activeControl() orelse return error.TestExpectedMultiDiffControl;
