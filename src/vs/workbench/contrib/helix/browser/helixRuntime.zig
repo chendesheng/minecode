@@ -82,9 +82,9 @@ pub const HelixRuntime = struct {
 
     fn registerCommands(self: *HelixRuntime) !void {
         const commands = self.parent.context.commands;
-        self.enable_command = try commands.register("helix.enable", "Helix: Enable", .{ .category = "Helix", .context = self, .run = enableCommand });
+        self.enable_command = try commands.register("helix.enable", "Enable", .{ .category = "Helix", .context = self, .run = enableCommand });
         errdefer self.enable_command.dispose();
-        self.disable_command = try commands.register("helix.disable", "Helix: Disable", .{ .category = "Helix", .context = self, .run = disableCommand });
+        self.disable_command = try commands.register("helix.disable", "Disable", .{ .category = "Helix", .context = self, .run = disableCommand });
     }
 
     fn enableCommand(context: *anyopaque) anyerror!void {

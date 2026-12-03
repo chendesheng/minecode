@@ -14,7 +14,7 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
 }
 
 pub const view_actions = [_]actions.Action2{
-    .{ .command = .{ .id = "workbench.action.output.toggleOutput", .title = "View: Toggle Output", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = toggle },
+    .{ .command = .{ .id = "workbench.action.output.toggleOutput", .title = "Toggle Output", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = toggle },
     .{ .command = .{ .id = "workbench.output.action.clearOutput", .title = "Clear Output" }, .f1 = true, .context = @constCast(&{}), .run_fn = clear },
 };
 fn toggle(_: *anyopaque, accessor: ServicesAccessor) !void {

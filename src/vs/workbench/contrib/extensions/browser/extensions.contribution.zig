@@ -31,7 +31,7 @@ pub fn registerViews(registry: *views.ViewsRegistry) !void {
 }
 
 pub const show_extensions_action: Action2 = .{
-    .command = .{ .id = model.VIEWLET_ID, .title = "View: Show Extensions", .category = "View" },
+    .command = .{ .id = model.VIEWLET_ID, .title = "Show Extensions", .category = "View" },
     .f1 = true,
     .context = @constCast(&{}),
     .run_fn = showExtensions,

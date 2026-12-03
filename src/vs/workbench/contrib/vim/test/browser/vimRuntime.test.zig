@@ -44,6 +44,23 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.commands.get("vim.toggle") == null);
             try std.testing.expect(!runtime.isEnabled());
 
+            try workbench.quick_access.interface().quick_access.show(">vim");
+            defer workbench.quick_access.controller.hide();
+            const picker = workbench.quick_access.controller.pickerRef();
+            var saw_enable = false;
+            var saw_disable = false;
+            for (picker.items.items) |entry| {
+                if (entry != .item) continue;
+                if (std.mem.eql(u8, entry.item.id, "vim.enable")) {
+                    try std.testing.expectEqualStrings("Vim: Enable", entry.item.label);
+                    saw_enable = true;
+                } else if (std.mem.eql(u8, entry.item.id, "vim.disable")) {
+                    try std.testing.expectEqualStrings("Vim: Disable", entry.item.label);
+                    saw_disable = true;
+                }
+            }
+            try std.testing.expect(saw_enable and saw_disable);
+
             try workbench.commands.execute("vim.enable");
             try std.testing.expect(runtime.isEnabled());
             try finishSettings(workbench);

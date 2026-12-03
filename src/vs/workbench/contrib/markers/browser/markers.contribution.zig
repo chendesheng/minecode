@@ -25,8 +25,8 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
 }
 
 pub const view_actions = [_]actions.Action2{
-    .{ .command = .{ .id = markers.Markers.SHOW_MARKERS_VIEW_ACTION_ID, .title = "View: Show Problems", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = showAction },
-    .{ .command = .{ .id = markers.Markers.TOGGLE_MARKERS_VIEW_ACTION_ID, .title = "View: Toggle Problems", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = toggleAction },
+    .{ .command = .{ .id = markers.Markers.SHOW_MARKERS_VIEW_ACTION_ID, .title = "Show Problems", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = showAction },
+    .{ .command = .{ .id = markers.Markers.TOGGLE_MARKERS_VIEW_ACTION_ID, .title = "Toggle Problems", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = toggleAction },
 };
 
 pub fn show(views_api: views_service.IViewsService) !void {

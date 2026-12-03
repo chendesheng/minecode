@@ -7,7 +7,7 @@ const layout = @import("../../../services/layout/browser/layoutService.zig");
 const SwitchCompositeViewAction = @import("../compositeBarActions.zig").SwitchCompositeViewAction;
 
 pub const toggle_panel_action: actions.Action2 = .{
-    .command = .{ .id = "workbench.action.togglePanel", .title = "View: Toggle Panel Visibility", .category = "View" },
+    .command = .{ .id = "workbench.action.togglePanel", .title = "Toggle Panel Visibility", .category = "View" },
     .f1 = true,
     .context = @constCast(&{}),
     .run_fn = togglePanel,
@@ -21,9 +21,9 @@ pub const close_panel_action: actions.Action2 = .{
 };
 
 pub const focus_and_switch_actions = [_]actions.Action2{
-    .{ .command = .{ .id = "workbench.action.focusPanel", .title = "View: Focus Panel", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = focusPanel },
-    .{ .command = .{ .id = "workbench.action.previousPanelView", .title = "View: Previous Panel View", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = previousPanel },
-    .{ .command = .{ .id = "workbench.action.nextPanelView", .title = "View: Next Panel View", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = nextPanel },
+    .{ .command = .{ .id = "workbench.action.focusPanel", .title = "Focus Panel", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = focusPanel },
+    .{ .command = .{ .id = "workbench.action.previousPanelView", .title = "Previous Panel View", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = previousPanel },
+    .{ .command = .{ .id = "workbench.action.nextPanelView", .title = "Next Panel View", .category = "View" }, .f1 = true, .context = @constCast(&{}), .run_fn = nextPanel },
 };
 
 fn togglePanel(_: *anyopaque, accessor: ServicesAccessor) !void {

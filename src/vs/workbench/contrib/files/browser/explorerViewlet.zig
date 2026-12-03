@@ -25,7 +25,7 @@ const Accessor = @import("../../../../platform/instantiation/common/instantiatio
 const pane_composite = @import("../../../services/panecomposite/browser/panecomposite.zig");
 
 pub const show_explorer_action: Action2 = .{
-    .command = .{ .id = "workbench.view.explorer", .title = "View: Show Explorer", .category = "View" },
+    .command = .{ .id = "workbench.view.explorer", .title = "Show Explorer", .category = "View" },
     .f1 = true,
     .context = @constCast(&{}),
     .run_fn = showExplorer,

@@ -82,9 +82,9 @@ pub const VimRuntime = struct {
 
     fn registerCommands(self: *VimRuntime) !void {
         const commands = self.parent.context.commands;
-        self.enable_command = try commands.register("vim.enable", "Vim: Enable", .{ .category = "Vim", .context = self, .run = enableCommand });
+        self.enable_command = try commands.register("vim.enable", "Enable", .{ .category = "Vim", .context = self, .run = enableCommand });
         errdefer self.enable_command.dispose();
-        self.disable_command = try commands.register("vim.disable", "Vim: Disable", .{ .category = "Vim", .context = self, .run = disableCommand });
+        self.disable_command = try commands.register("vim.disable", "Disable", .{ .category = "Vim", .context = self, .run = disableCommand });
     }
 
     fn enableCommand(context: *anyopaque) anyerror!void {

@@ -436,7 +436,7 @@ const pane_composite = @import("../../../services/panecomposite/browser/panecomp
 const views_service = @import("../../../services/views/common/viewsService.zig");
 
 pub const show_scm_action: Action2 = .{
-    .command = .{ .id = "workbench.view.scm", .title = "View: Show Source Control", .category = "View" },
+    .command = .{ .id = "workbench.view.scm", .title = "Show Source Control", .category = "View" },
     .f1 = true,
     .context = @constCast(&{}),
     .run_fn = showSourceControl,

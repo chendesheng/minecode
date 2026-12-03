@@ -55,6 +55,23 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.commands.get("helix.toggle") == null);
             try std.testing.expect(!runtime.isEnabled());
 
+            try workbench.quick_access.interface().quick_access.show(">helix");
+            defer workbench.quick_access.controller.hide();
+            const picker = workbench.quick_access.controller.pickerRef();
+            var saw_enable = false;
+            var saw_disable = false;
+            for (picker.items.items) |entry| {
+                if (entry != .item) continue;
+                if (std.mem.eql(u8, entry.item.id, "helix.enable")) {
+                    try std.testing.expectEqualStrings("Helix: Enable", entry.item.label);
+                    saw_enable = true;
+                } else if (std.mem.eql(u8, entry.item.id, "helix.disable")) {
+                    try std.testing.expectEqualStrings("Helix: Disable", entry.item.label);
+                    saw_disable = true;
+                }
+            }
+            try std.testing.expect(saw_enable and saw_disable);
+
             try workbench.commands.execute("helix.enable");
             try std.testing.expect(runtime.isEnabled());
             try finishSettings(workbench);

@@ -7360,6 +7360,11 @@ test "command palette preserves registration order, metadata and editor precondi
     for (workbench.commands.platform.commands.items) |command| {
         const registration = workbench.commands.getRegistration(command.id) orelse continue;
         const descriptor = registration.descriptor;
+        if (descriptor.category) |category| {
+            if (category.len > 0 and std.mem.startsWith(u8, descriptor.title, category)) {
+                try std.testing.expect(!std.mem.startsWith(u8, descriptor.title[category.len..], ":"));
+            }
+        }
         const in_empty = empty_index < empty.len and std.mem.eql(u8, empty[empty_index].command_id, command.id);
         const in_editing = editing_index < editing.len and std.mem.eql(u8, editing[editing_index].command_id, command.id);
         const menu_item = workbench.commands.menus.getMenuItemPtr(@import("../vs/platform/actions/common/actions.zig").menu_ids.CommandPalette, command.id);
