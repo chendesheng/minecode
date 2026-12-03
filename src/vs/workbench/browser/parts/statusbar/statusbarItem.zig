@@ -101,7 +101,8 @@ pub const ItemOptions = struct {
 
 pub const ItemState = struct {
     hovered: bool = false,
-    /// A compact-group partner of the hovered entry.
+    /// True when this entry belongs to the same compact group as the hovered
+    /// entry (both the hovered entry itself and its compact partners).
     compact_hovered: bool = false,
     focused: bool = false,
 };
@@ -209,10 +210,13 @@ pub const StatusbarItem = struct {
             else
                 .auto,
             .flex_shrink = 0,
-            .background = if (state.compact_hovered and !state.hovered)
-                self.theme.compact_hover_background
-            else if (self.entry.kind == .standard and !state.hovered)
-                null
+            .background = if (self.entry.kind == .standard)
+                (if (state.hovered and state.compact_hovered)
+                    self.theme.compact_hover_background
+                else if (state.hovered or state.compact_hovered)
+                    self.theme.standard_hover_background
+                else
+                    null)
             else
                 self.labelBackground(state.hovered),
             .color = if (self.entry.kind == .standard) null else self.foreground(state.hovered),
@@ -356,18 +360,15 @@ fn inlineIconPresentation(id: []const u8) icon_presentation.Icon {
     return .{ .theme_icon = .{ .id = id }, .fallback = "" };
 }
 
+/// Upstream `statusbarpart.css` keeps padding inside every item's hover
+/// surface (even for compact neighbors) and only collapses the outer margin
+/// at the far-left (`.left.first-visible-item`) and far-right
+/// (`.right.last-visible-item`) corners of the bar.
 fn labelPadding(options: ItemOptions) ui.Edges {
-    var left: f64 = 1;
-    var right: f64 = 1;
-    if (options.first_visible) left = 0;
-    if (options.last_visible) right = 0;
-    if (options.compact_left) right = 0;
-    if (options.compact_right) left = 0;
-    if (options.has_background) {
-        if (left > 0) left = 1;
-        if (right > 0) right = 1;
-    }
-    return .{ .left = left, .right = right };
+    return .{
+        .left = if (options.first_visible) 0 else 1,
+        .right = if (options.last_visible) 0 else 1,
+    };
 }
 
 fn prepareText(doc: *ui.Document, text: []const u8, budget: usize) ![]const u8 {
@@ -468,13 +469,22 @@ test "StatusbarItem: theme controls kind and hover colors" {
     try std.testing.expect(standard.labelBackground(true).eql(theme.standard_hover_background));
 }
 
-test "StatusbarItem: compact hover uses the compact background" {
+test "StatusbarItem: compact hover highlights hovered item brighter than partners" {
     const allocator = std.testing.allocator;
     var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 1 });
     defer doc.deinit();
 
     var item = StatusbarItem.init(.{ .name = "Ready", .text = "ready" });
-    item.setTheme(.{ .compact_hover_background = .{ .r = 9, .g = 8, .b = 7 } });
-    const nodes = try item.build(&doc, .{}, .{ .compact_hovered = true });
-    try std.testing.expect(nodes.container.style().background.?.eql(.{ .r = 9, .g = 8, .b = 7 }));
+    item.setTheme(.{
+        .standard_hover_background = .{ .r = 3, .g = 4, .b = 5 },
+        .compact_hover_background = .{ .r = 9, .g = 8, .b = 7 },
+    });
+    const hovered_nodes = try item.build(&doc, .{}, .{ .hovered = true, .compact_hovered = true });
+    try std.testing.expect(hovered_nodes.container.style().background.?.eql(.{ .r = 9, .g = 8, .b = 7 }));
+
+    const partner_nodes = try item.build(&doc, .{}, .{ .hovered = false, .compact_hovered = true });
+    try std.testing.expect(partner_nodes.container.style().background.?.eql(.{ .r = 3, .g = 4, .b = 5 }));
+
+    const standalone_nodes = try item.build(&doc, .{}, .{ .hovered = true, .compact_hovered = false });
+    try std.testing.expect(standalone_nodes.container.style().background.?.eql(.{ .r = 3, .g = 4, .b = 5 }));
 }

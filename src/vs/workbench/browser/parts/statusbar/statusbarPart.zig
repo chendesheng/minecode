@@ -117,6 +117,7 @@ const StyleOverrideEntry = struct {
 
 const NodeEntry = struct {
     handle: EntryHandle,
+    container_node: *ui.Node,
     text_node: *ui.Node,
     hit_x: usize = 0,
     hit_width: usize = 0,
@@ -553,7 +554,7 @@ pub const StatusbarPart = struct {
         for (self.model.entries_list.items) |*entry| {
             if (entry.alignment != .left) continue;
             if (self.model.isHidden(entry.id) or entry.item.text().len == 0) continue;
-            try self.appendItem(doc, left, entry, max_width_cells, &compact_left, &compact_right, self.isCompactHovered(entry.handle));
+            try self.appendItem(doc, left, entry, max_width_cells, &compact_left, &compact_right, self.isCompactHovered(entry.handle, &compact_left, &compact_right));
         }
 
         var index = self.model.entries_list.items.len;
@@ -562,7 +563,7 @@ pub const StatusbarPart = struct {
             const entry = &self.model.entries_list.items[index];
             if (entry.alignment != .right) continue;
             if (self.model.isHidden(entry.id) or entry.item.text().len == 0) continue;
-            try self.appendItem(doc, right, entry, max_width_cells, &compact_left, &compact_right, self.isCompactHovered(entry.handle));
+            try self.appendItem(doc, right, entry, max_width_cells, &compact_left, &compact_right, self.isCompactHovered(entry.handle, &compact_left, &compact_right));
         }
 
         doc.setRoot(root);
@@ -570,14 +571,17 @@ pub const StatusbarPart = struct {
         self.render_signature = signature;
         try grid.blit(self.surface.grid(), x, y, width, 1);
         for (self.nodes.items) |*node_entry| {
-            const text_box = self.surface.box_tree.find(node_entry.text_node) orelse continue;
-            const text_x = ui.cell.snap(text_box.rect.x);
-            const text_width = ui.cell.snap(text_box.rect.w);
-            if (text_width == 0) continue;
-            node_entry.text_x = text_x;
-            node_entry.hit_x = text_x -| 1;
-            const hit_right = @min(width, text_x + text_width + 1);
-            node_entry.hit_width = hit_right -| node_entry.hit_x;
+            const container_box = self.surface.box_tree.find(node_entry.container_node) orelse continue;
+            const hit_x = ui.cell.snap(container_box.rect.x);
+            const hit_width = ui.cell.snap(container_box.rect.w);
+            if (hit_width == 0) continue;
+            node_entry.hit_x = hit_x;
+            node_entry.hit_width = @min(width -| hit_x, hit_width);
+            if (self.surface.box_tree.find(node_entry.text_node)) |text_box| {
+                node_entry.text_x = ui.cell.snap(text_box.rect.x);
+            } else {
+                node_entry.text_x = hit_x;
+            }
         }
         try self.paintTooltip(grid);
     }
@@ -594,8 +598,8 @@ pub const StatusbarPart = struct {
     ) !void {
         const nodes = try entry.item.build(doc, .{
             .max_width_cells = max_width_cells,
-            .first_visible = entry.first_visible,
-            .last_visible = entry.last_visible,
+            .first_visible = entry.alignment == .left and entry.first_visible,
+            .last_visible = entry.alignment == .right and entry.last_visible,
             .compact_left = compact_left.contains(entry.handle),
             .compact_right = compact_right.contains(entry.handle),
             .has_background = entry.item.kind() != .standard,
@@ -605,7 +609,11 @@ pub const StatusbarPart = struct {
             .focused = self.model.focused_handle == entry.handle,
         });
         _ = try parent.appendChild(nodes.container);
-        try self.nodes.append(.{ .handle = entry.handle, .text_node = nodes.text });
+        try self.nodes.append(.{
+            .handle = entry.handle,
+            .container_node = nodes.container,
+            .text_node = nodes.text,
+        });
     }
 
     fn collectCompactFlags(
@@ -614,12 +622,13 @@ pub const StatusbarPart = struct {
         compact_right: *std.AutoHashMap(EntryHandle, void),
     ) !void {
         for (self.model.entries_list.items) |entry| {
+            if (self.model.isHidden(entry.id) or entry.item.text().len == 0) continue;
             const location = switch (entry.priority.primary) {
                 .location => |value| value,
                 .number => continue,
             };
             if (!location.compact) continue;
-            const referenced = self.model.findHandle(location.location.id) orelse continue;
+            const referenced = self.findVisibleHandle(location.location.id) orelse continue;
             if (location.alignment == .left) {
                 try compact_left.put(referenced, {});
                 try compact_right.put(entry.handle, {});
@@ -630,26 +639,47 @@ pub const StatusbarPart = struct {
         }
     }
 
-    /// Upstream `statusBarItem.compactHoverBackground`: hovering one half of a
-    /// compact group also lights the referenced entry.
-    fn isCompactHovered(self: *StatusbarPart, handle: EntryHandle) bool {
-        const hovered_handle = self.hovered orelse return false;
-        const hovered = self.model.findByHandle(hovered_handle) orelse return false;
-        const entry = self.model.findByHandle(handle) orelse return false;
+    fn findVisibleHandle(self: *const StatusbarPart, id: []const u8) ?EntryHandle {
+        for (self.model.entries_list.items) |entry| {
+            if (!std.mem.eql(u8, entry.id, id)) continue;
+            if (self.model.isHidden(entry.id) or entry.item.text().len == 0) continue;
+            return entry.handle;
+        }
+        return null;
+    }
 
-        switch (hovered.priority.primary) {
-            .location => |location| {
-                if (location.compact and std.mem.eql(u8, location.location.id, entry.id)) return true;
-            },
-            .number => {},
+    fn compactGroupRoot(self: *const StatusbarPart, handle: EntryHandle) EntryHandle {
+        var current = handle;
+        var steps: usize = 0;
+        while (steps < self.model.entries_list.items.len) : (steps += 1) {
+            const entry = for (self.model.entries_list.items) |*item| {
+                if (item.handle == current) break item;
+            } else return current;
+            const location = switch (entry.priority.primary) {
+                .location => |value| value,
+                .number => return current,
+            };
+            if (!location.compact) return current;
+            const parent = self.findVisibleHandle(location.location.id) orelse return current;
+            if (parent == current) return current;
+            current = parent;
         }
-        switch (entry.priority.primary) {
-            .location => |location| {
-                if (location.compact and std.mem.eql(u8, location.location.id, hovered.id)) return true;
-            },
-            .number => {},
-        }
-        return false;
+        return current;
+    }
+
+    /// Upstream `compactEntryGroups`: hovering any entry in a compact group
+    /// highlights the hovered entry with `statusBarItem.compactHoverBackground`
+    /// and every other member of that group with `statusBarItem.hoverBackground`.
+    fn isCompactHovered(
+        self: *const StatusbarPart,
+        handle: EntryHandle,
+        compact_left: *const std.AutoHashMap(EntryHandle, void),
+        compact_right: *const std.AutoHashMap(EntryHandle, void),
+    ) bool {
+        const hovered_handle = self.hovered orelse return false;
+        if (!compact_left.contains(hovered_handle) and !compact_right.contains(hovered_handle)) return false;
+        if (!compact_left.contains(handle) and !compact_right.contains(handle)) return false;
+        return self.compactGroupRoot(hovered_handle) == self.compactGroupRoot(handle);
     }
 
     /// Builds the hover tooltip as an absolutely positioned DOM box in `doc`.

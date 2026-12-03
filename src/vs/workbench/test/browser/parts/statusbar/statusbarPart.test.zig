@@ -209,3 +209,88 @@ test "StatusbarPart: hover background covers only the hovered item" {
         try std.testing.expectEqual(hover_bg, grid.bg[grid.index(column, 0)]);
     }
 }
+
+test "StatusbarPart: compact hover highlights hovered item brighter, partners subtler, and hit boxes do not overlap" {
+    var part = try StatusbarPart.init(std.testing.allocator);
+    defer part.deinit();
+
+    const branch = try part.addEntry(.{ .name = "Branch", .text = "main" }, "status.scm.0", .left, .{ .number = 10000 });
+    const provider = try part.addEntry(.{ .name = "Provider", .text = "repo" }, "status.scm.provider", .left, .{
+        .location = .{
+            .location = .{ .id = "status.scm.0", .priority = 10000 },
+            .alignment = .left,
+            .compact = true,
+        },
+    });
+    const sync = try part.addEntry(.{ .name = "Sync", .text = "S" }, "status.scm.1", .left, .{
+        .location = .{
+            .location = .{ .id = "status.scm.0", .priority = 10000 },
+            .alignment = .right,
+            .compact = true,
+        },
+    });
+    const problems = try part.addEntry(.{ .name = "Problems", .text = "0 0" }, "status.problems", .left, .{ .number = 50 });
+
+    const standard_hover = ui.cell.packColor(item_mod.Theme.dark().standard_hover_background);
+    const compact_hover = ui.cell.packColor(item_mod.Theme.dark().compact_hover_background);
+    const base_bg = ui.cell.packColor(.{ .r = 0, .g = 122, .b = 204 });
+
+    var grid = try ui.CellGrid.init(std.testing.allocator, 40, 1);
+    defer grid.deinit();
+
+    // Hovering "main" paints "main" with compact_hover_background and its
+    // partners ("repo" and "S") with standard_hover_background, leaving
+    // "Problems" at the base bar background.
+    part.setHovered(branch.handle);
+    try part.render(&grid, .{ .x = 0, .y = 0, .w = 40, .h = 1 }, .{});
+
+    const row = try rowText(&grid, 0);
+    defer std.testing.allocator.free(row);
+    const repo_col = std.mem.indexOf(u8, row, "repo").?;
+    const main_col = std.mem.indexOf(u8, row, "main").?;
+    const sync_col = std.mem.indexOfScalarPos(u8, row, main_col + 4, 'S').?;
+    const prob_col = std.mem.indexOf(u8, row, "0 0").?;
+
+    // The far-left item attaches to column 0; every internal seam keeps 1-cell
+    // padding on both sides so adjacent icons and hover boxes stay clean.
+    try std.testing.expectEqual(@as(usize, 0), repo_col);
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(repo_col, 0)]);
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(repo_col + 4, 0)]);
+
+    try std.testing.expectEqual(compact_hover, grid.bg[grid.index(main_col - 1, 0)]);
+    try std.testing.expectEqual(compact_hover, grid.bg[grid.index(main_col, 0)]);
+    try std.testing.expectEqual(compact_hover, grid.bg[grid.index(main_col + 4, 0)]);
+
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col - 1, 0)]);
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col, 0)]);
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col + 1, 0)]);
+
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col - 1, 0)]);
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col, 0)]);
+
+    // Hit testing matches each item's exact container box without overlap.
+    try std.testing.expectEqual(part_mod.Hit{ .entry = provider.handle }, (try part.hitAt(repo_col + 4, 0)).?);
+    try std.testing.expectEqual(part_mod.Hit{ .entry = branch.handle }, (try part.hitAt(main_col - 1, 0)).?);
+    try std.testing.expectEqual(part_mod.Hit{ .entry = branch.handle }, (try part.hitAt(main_col + 4, 0)).?);
+    try std.testing.expectEqual(part_mod.Hit{ .entry = sync.handle }, (try part.hitAt(sync_col - 1, 0)).?);
+    try std.testing.expectEqual(part_mod.Hit{ .entry = sync.handle }, (try part.hitAt(sync_col + 1, 0)).?);
+    try std.testing.expectEqual(part_mod.Hit{ .entry = problems.handle }, (try part.hitAt(prob_col - 1, 0)).?);
+
+    // Transitive compact group: hovering "repo" also lights "S".
+    part.setHovered(provider.handle);
+    try part.render(&grid, .{ .x = 0, .y = 0, .w = 40, .h = 1 }, .{});
+    try std.testing.expectEqual(compact_hover, grid.bg[grid.index(repo_col, 0)]);
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(main_col, 0)]);
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(sync_col, 0)]);
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col, 0)]);
+
+    // Hovering "Problems" (last left-aligned item) highlights symmetrically
+    // on both sides without bleeding into "S".
+    part.setHovered(problems.handle);
+    try part.render(&grid, .{ .x = 0, .y = 0, .w = 40, .h = 1 }, .{});
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(sync_col + 1, 0)]);
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col - 1, 0)]);
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col, 0)]);
+    try std.testing.expectEqual(standard_hover, grid.bg[grid.index(prob_col + 3, 0)]);
+    try std.testing.expectEqual(base_bg, grid.bg[grid.index(prob_col + 4, 0)]);
+}

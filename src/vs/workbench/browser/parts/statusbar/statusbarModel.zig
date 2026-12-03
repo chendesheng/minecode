@@ -127,10 +127,13 @@ pub const StatusbarModel = struct {
     pub fn update(self: *StatusbarModel, handle: EntryHandle, entry: StatusbarEntry) bool {
         self.revision +%= 1;
         const index = self.indexForHandle(handle) orelse return false;
+        const was_empty = self.entries_list.items[index].item.text().len == 0;
         self.entries_list.items[index].item.update(entry);
-        if (entry.text.len == 0 and self.focused_handle == handle) {
+        const is_empty = entry.text.len == 0;
+        if (is_empty and self.focused_handle == handle) {
             self.focused_handle = null;
         }
+        if (was_empty != is_empty) self.markFirstLastVisibleEntry();
         return true;
     }
 
@@ -500,7 +503,7 @@ pub const StatusbarModel = struct {
         var first: ?usize = null;
         var last: ?usize = null;
         for (self.entries_list.items, 0..) |entry, index| {
-            if (entry.alignment != alignment or self.isHidden(entry.id)) continue;
+            if (entry.alignment != alignment or self.isHidden(entry.id) or entry.item.text().len == 0) continue;
             if (first == null) first = index;
             last = index;
         }
