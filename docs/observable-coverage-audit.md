@@ -234,9 +234,9 @@ comparison at the pinned upstream commit classifies the files as follows:
   3. `diffEditorOptions.ts` derived option graph.
   4. `diffEditorDecorations.ts`, then `diffEditorWidget.ts`, gutter, revert
      buttons, overview ruler and accessible viewer.
-  5. Widget/impl and virtualized item manager; the multi-diff view model now
-     publishes items, active/focused/loading, collapsed/focus/template data
-     through observables (landed).
+  5. Widget/impl; the view model publishes items, active/focused/loading,
+     collapsed/focus/template data, and the virtualized manager publishes its
+     template binding and hidden state (landed).
   6. Workbench `multiDiffEditor.ts`: its context keys are already owned by
      `workbench/browser/contextkeys.zig` and updated from the active pane, so
      no per-pane bindContextKey is needed. Preferences, input resolving state
