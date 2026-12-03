@@ -9,8 +9,9 @@ split out of the README so the README can stay a short project page.
 Start with [Architecture and boundaries](#architecture-and-boundaries) for the
 layer model, then jump to the area you are changing. The porting rules
 themselves live in [AGENTS.md](../AGENTS.md), user-facing setup lives in
-[Using minecode](usage.md), and the file-by-file roadmap lives in
-[porting-inventory.md](porting-inventory.md).
+[Using minecode](usage.md), the file-by-file roadmap lives in
+[porting-inventory.md](porting-inventory.md), and the missing user-facing
+commands audit lives in [missing-commands.md](missing-commands.md).
 
 ## Contents
 
@@ -2810,7 +2811,9 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
 ## Porting status and roadmap
 
 - The remaining porting roadmap and its blockers live in
-  [`porting-inventory.md`](porting-inventory.md). The computed
+  [`porting-inventory.md`](porting-inventory.md), and the inventory of missing
+  user-facing commands vs. upstream VS Code lives in
+  [`missing-commands.md`](missing-commands.md). The computed
   editor-options substrate is now ported: `editor/common/config/editorOptions.zig`
   carries the option value types, the `IComputedEditorOptions` interface and
   `EditorLayoutInfoComputer` (minimap, glyph margin, line numbers, wrapping
