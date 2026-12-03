@@ -145,7 +145,7 @@ pub const MovedBlocksLinesFeature = struct {
             const other = if (self.pane.original) move.lineRangeMapping.modified else move.lineRangeMapping.original;
             const caption = root.first_child.?;
             const button = caption.next.?;
-            const comparing = self.pane.owner.model.moved_text_to_compare == self.index;
+            const comparing = self.pane.owner.model.movedTextToCompare() == self.index;
             const button_label = if (comparing) "[✓Compare]" else "[Compare]";
             const button_width = @min(info.width, @as(usize, 10));
             root.setStyle(.{ .position = .relative, .width = .{ .cells = @floatFromInt(info.width) }, .height = .{ .cells = 1 }, .white_space = .pre, .overflow = .hidden });

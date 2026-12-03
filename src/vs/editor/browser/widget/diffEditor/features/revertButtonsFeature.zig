@@ -74,7 +74,7 @@ pub const RevertButtonsFeature = struct {
         self.clear();
         if (!self.enabled) return;
         const state = self.model.stateRef() orelse return;
-        if (self.model.moved_text_to_compare != null) return;
+        if (self.model.movedTextToCompare() != null) return;
         const selections = try self.modified.getSelections();
         defer self.modified.allocator.free(selections);
         var selected = try gutter.selectedDiffs(self.allocator, state.mappings, selections);

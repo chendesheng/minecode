@@ -5595,7 +5595,7 @@ pub const TerminalWorkbench = struct {
             .diff_original_uri = if (active_diff_widget) |widget| widget.gutter_toolbar.original_uri else "",
             .diff_modified_uri = if (active_diff_widget) |widget| widget.gutter_toolbar.modified_uri else "",
             .visible_diff = visible_diff,
-            .comparing_moved_code = if (active_diff_widget) |widget| widget.view_model.moved_text_to_compare != null else false,
+            .comparing_moved_code = if (active_diff_widget) |widget| widget.view_model.movedTextToCompare() != null else false,
             .language_visible = text_editor,
             .language_id = if (target) |editor| editor.languageId() else "",
             .custom_editor_id = if (markdown_preview and active.?.file_input != null) "vscode.markdown.preview.editor" else "",

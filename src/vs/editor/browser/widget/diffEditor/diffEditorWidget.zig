@@ -934,7 +934,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             config.show_empty_decorations = self.options.show_empty_decorations;
             config.use_true_inline_view = self.options.use_true_inline_view and self.inline_mode;
             const show_moves = self.options.show_moves and self.sideBySide();
-            const compare = if (show_moves) self.view_model.moved_text_to_compare else null;
+            const compare = if (show_moves) self.view_model.movedTextToCompare() else null;
             self.zones.setCompareMove(if (compare) |index| &self.state().?.moved_texts[index] else null, self.focused == .original);
             try self.decorations.setConfigWithMoveState(config, self.state().?, show_moves, self.view_model.activeMovedText(), compare);
             self.original_view.invalidate();
@@ -949,7 +949,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             }
             const was_accessible = self.accessible_viewer.visible();
             self.accessible_viewer.close();
-            const compare = self.view_model.moved_text_to_compare;
+            const compare = self.view_model.movedTextToCompare();
             try self.zones.replaceMappings(self.state().?.mappings);
             try self.moved_blocks.setEnabled(false);
             try self.updateUnchangedRegions();
@@ -1805,12 +1805,12 @@ pub fn DiffEditorWidget(comptime View: type) type {
         fn onCompareMove(context: *anyopaque, original: bool, index: usize) void {
             const self: *Self = @ptrCast(@alignCast(context));
             self.setFocus(if (original) .original else .modified);
-            self.view_model.setMovedTextToCompare(if (self.view_model.moved_text_to_compare == index) null else index);
+            self.view_model.setMovedTextToCompare(if (self.view_model.movedTextToCompare() == index) null else index);
         }
 
         fn onMoveStateChanged(_: void, self: *Self) anyerror!void {
             const enabled = self.options.show_moves and self.sideBySide();
-            const compare = if (enabled) self.view_model.moved_text_to_compare else null;
+            const compare = if (enabled) self.view_model.movedTextToCompare() else null;
             self.zones.setCompareMove(if (compare) |index| &self.state().?.moved_texts[index] else null, self.focused == .original);
             try self.decorations.updateWithMoveState(self.state().?, enabled, self.view_model.activeMovedText(), compare);
             try self.revert_buttons.update();

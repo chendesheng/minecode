@@ -1167,12 +1167,12 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(compare.focus());
             var enter: ui.KeyEvent = .{ .key = .enter };
             try testing.expect(widget.dispatchKey(&enter));
-            try testing.expectEqual(@as(?usize, 0), widget.view_model.moved_text_to_compare);
+            try testing.expectEqual(@as(?usize, 0), widget.view_model.movedTextToCompare());
             const original_view_line = widget.original_editor.viewPositionOfModelPosition(.{ .lineNumber = move.lineRangeMapping.original.startLineNumber, .column = 1 }).lineNumber;
             const modified_view_line = widget.modified_editor.viewPositionOfModelPosition(.{ .lineNumber = move.lineRangeMapping.modified.startLineNumber, .column = 1 }).lineNumber;
             try testing.expectEqual(widget.original_editor.viewLayout().getVerticalOffsetForLineNumber(original_view_line, false), widget.modified_editor.viewLayout().getVerticalOffsetForLineNumber(modified_view_line, false));
             try widget.exitCompareMove();
-            try testing.expect(widget.view_model.moved_text_to_compare == null);
+            try testing.expect(widget.view_model.movedTextToCompare() == null);
             try testing.expectEqual(@as(usize, 0), widget.zones.original_top_padding);
             try testing.expectEqual(@as(usize, 0), widget.zones.modified_top_padding);
         }

@@ -255,9 +255,9 @@ pub const DiffEditorViewModel = struct {
     region_track_options: model_mod.ModelDecorationOptions = model_mod.ModelDecorationOptions.init("unchanged", .AlwaysGrowsWhenTypingAtEdges),
     on_did_change_unchanged_regions: Emitter(UnchangedRegionsChange),
     on_did_change_active_move: Emitter(void),
-    moved_text_to_compare: ?usize = null,
-    active_moved_text_from_cursor: ?usize = null,
-    hovered_moved_text: ?usize = null,
+    moved_text_to_compare_observable: *observableModule.ObservableValue(?usize, void),
+    active_moved_text_from_cursor_observable: *observableModule.ObservableValue(?usize, void),
+    hovered_moved_text_observable: *observableModule.ObservableValue(?usize, void),
     computed_once: bool = false,
     is_diff_up_to_date_observable: *observableModule.ObservableValue(bool, void),
     worker: ?*Worker = null,
@@ -282,6 +282,12 @@ pub const DiffEditorViewModel = struct {
         errdefer is_up_to_date.destroy();
         const state = try observableModule.observableValue(?*DiffState, void, allocator, "DiffEditorViewModel.diff", null, null);
         errdefer state.destroy();
+        const moved_to_compare = try observableModule.observableValue(?usize, void, allocator, "DiffEditorViewModel.movedTextToCompare", null, null);
+        errdefer moved_to_compare.destroy();
+        const moved_from_cursor = try observableModule.observableValue(?usize, void, allocator, "DiffEditorViewModel.activeMovedTextFromCursor", null, null);
+        errdefer moved_from_cursor.destroy();
+        const moved_hovered = try observableModule.observableValue(?usize, void, allocator, "DiffEditorViewModel.hoveredMovedText", null, null);
+        errdefer moved_hovered.destroy();
         const retirement = try allocator.create(StateRetirement);
         errdefer allocator.destroy(retirement);
         retirement.* = .{ .allocator = allocator };
@@ -298,6 +304,9 @@ pub const DiffEditorViewModel = struct {
             .is_diff_up_to_date_observable = is_up_to_date,
             .state_observable = state,
             .state_retirement = retirement,
+            .moved_text_to_compare_observable = moved_to_compare,
+            .active_moved_text_from_cursor_observable = moved_from_cursor,
+            .hovered_moved_text_observable = moved_hovered,
         };
     }
 
@@ -310,6 +319,9 @@ pub const DiffEditorViewModel = struct {
         if (self.original_content_listener) |id| self.model.original.removeDidChangeContentListener(id);
         if (self.modified_content_listener) |id| self.model.modified.removeDidChangeContentListener(id);
         self.state_observable.destroy();
+        self.moved_text_to_compare_observable.destroy();
+        self.active_moved_text_from_cursor_observable.destroy();
+        self.hovered_moved_text_observable.destroy();
         self.state_retirement.deinit();
         self.allocator.destroy(self.state_retirement);
         self.on_did_change.deinit();
@@ -452,7 +464,7 @@ pub const DiffEditorViewModel = struct {
     pub fn applyComputedDiff(self: *DiffEditorViewModel, result: IDocumentDiff) !void {
         const normalized = try self.normalizeDocumentDiff(result);
         const previous = self.state_observable.get();
-        const previous_compare = if (self.moved_text_to_compare) |index|
+        const previous_compare = if (self.moved_text_to_compare_observable.get()) |index|
             if (previous) |state| if (index < state.moved_texts.len) state.moved_texts[index].lineRangeMapping.modified else null else null
         else
             null;
@@ -468,13 +480,13 @@ pub const DiffEditorViewModel = struct {
             return err;
         };
         self.computed_once = true;
-        self.moved_text_to_compare = null;
-        self.active_moved_text_from_cursor = null;
-        self.hovered_moved_text = null;
+        self.moved_text_to_compare_observable.set(null, null, null);
+        self.active_moved_text_from_cursor_observable.set(null, null, null);
+        self.hovered_moved_text_observable.set(null, null, null);
         if (previous_compare) |range| {
             for (normalized.moved_texts, 0..) |move, index| {
                 if (move.lineRangeMapping.modified.intersect(range) != null) {
-                    self.moved_text_to_compare = index;
+                    self.moved_text_to_compare_observable.set(index, null, null);
                     break;
                 }
             }
@@ -487,27 +499,31 @@ pub const DiffEditorViewModel = struct {
         try self.on_did_change.fire({});
     }
 
+    pub fn movedTextToCompare(self: *const DiffEditorViewModel) ?usize {
+        return self.moved_text_to_compare_observable.get();
+    }
+
     pub fn activeMovedText(self: *const DiffEditorViewModel) ?usize {
-        return self.moved_text_to_compare orelse self.hovered_moved_text orelse self.active_moved_text_from_cursor;
+        return self.moved_text_to_compare_observable.get() orelse self.hovered_moved_text_observable.get() orelse self.active_moved_text_from_cursor_observable.get();
     }
 
     pub fn setMovedTextFromCursor(self: *DiffEditorViewModel, index: ?usize) void {
         const previous = self.activeMovedText();
-        const compare = self.moved_text_to_compare;
-        if (compare != index) self.moved_text_to_compare = null;
-        self.active_moved_text_from_cursor = index;
-        if (previous != self.activeMovedText() or compare != self.moved_text_to_compare) self.on_did_change_active_move.fire({}) catch {};
+        const compare = self.moved_text_to_compare_observable.get();
+        if (compare != index) self.moved_text_to_compare_observable.set(null, null, null);
+        self.active_moved_text_from_cursor_observable.set(index, null, null);
+        if (previous != self.activeMovedText() or compare != self.moved_text_to_compare_observable.get()) self.on_did_change_active_move.fire({}) catch {};
     }
 
     pub fn setHoveredMovedText(self: *DiffEditorViewModel, index: ?usize) void {
         const previous = self.activeMovedText();
-        self.hovered_moved_text = index;
+        self.hovered_moved_text_observable.set(index, null, null);
         if (previous != self.activeMovedText()) self.on_did_change_active_move.fire({}) catch {};
     }
 
     pub fn setMovedTextToCompare(self: *DiffEditorViewModel, index: ?usize) void {
-        if (self.moved_text_to_compare == index) return;
-        self.moved_text_to_compare = index;
+        if (self.moved_text_to_compare_observable.get() == index) return;
+        self.moved_text_to_compare_observable.set(index, null, null);
         self.on_did_change_active_move.fire({}) catch {};
     }
 
