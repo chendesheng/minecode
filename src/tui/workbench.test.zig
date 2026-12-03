@@ -7093,13 +7093,64 @@ test "Diff editor commands: each find overlay owns a real view zone on its model
     try std.testing.expectEqual(modified_model, widget.modifiedModel());
 }
 
+test "startup sidebar visibility follows workspace state and stored layout" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const WorkspaceState = @import("../vs/workbench/browser/layout.zig").Layout.WorkspaceState;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "README.md", "# Readme\n");
+    defer allocator.free(path);
+    const root = std.fs.path.dirname(path).?;
+    const cases = [_]struct {
+        folder: bool,
+        saved: ?WorkspaceState = null,
+        reset: bool = false,
+        visible: bool,
+    }{
+        .{ .folder = false, .visible = false },
+        .{ .folder = true, .visible = true },
+        .{ .folder = false, .saved = .{ .@"workbench.sideBar.hidden" = false, .@"workbench.sidebar.activeviewletid" = "search" }, .visible = true },
+        .{ .folder = true, .saved = .{ .@"workbench.sideBar.hidden" = true }, .visible = false },
+        .{ .folder = false, .saved = .{}, .visible = false },
+        .{ .folder = true, .saved = .{}, .visible = true },
+        .{ .folder = false, .saved = .{ .@"workbench.sideBar.hidden" = false }, .reset = true, .visible = false },
+        .{ .folder = true, .saved = .{ .@"workbench.sideBar.hidden" = true }, .reset = true, .visible = true },
+    };
+    for (cases) |case| {
+        const window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 24, .{
+            .initial_workspace_folders = if (case.folder) &.{root} else &.{},
+            .reset_layout = case.reset,
+        }, null);
+        defer window.deinit();
+        const wb = window.workbench;
+        try wb.prepareSidebarFromWorkspace();
+        // Native mounting must not open Explorer before Layout decides.
+        try std.testing.expect(wb.pane_composite_api.getActivePaneComposite(.sidebar) == null);
+        try wb.layout.initializeSidebarVisibility(case.saved);
+        try std.testing.expectEqual(case.visible, wb.geometry().sidebarShown());
+        try wb.openPath(path);
+        try wb.layout.restoreParts(case.saved, &wb.part.when_restored);
+        try std.testing.expectEqual(case.visible, wb.geometry().sidebarShown());
+        if (case.visible) {
+            const expected = if (!case.reset and case.saved != null) case.saved.?.@"workbench.sidebar.activeviewletid" orelse "explorer" else "explorer";
+            try std.testing.expectEqualStrings(expected, wb.pane_composite_api.getActivePaneComposite(.sidebar).?.id);
+        } else {
+            try std.testing.expect(wb.pane_composite_api.getActivePaneComposite(.sidebar) == null);
+        }
+        try std.testing.expectEqualStrings("README.md", wb.activeTab().?.input.getName());
+    }
+}
+
 test "startup opens files at the laid-out pane width with one wrapping pass" {
     const allocator = std.testing.allocator;
-    const wb_window = try TestWindow.init(allocator, std.testing.io, &.{}, 140, 44);
+    const wb_window = try TestWindow.initWithOptions(allocator, std.testing.io, &.{}, 140, 44, .{ .initial_workspace_folders = &.{"."} }, null);
     const wb = wb_window.workbench;
     defer wb_window.deinit();
-    try wb.initSidebarFromWorkspace();
+    try wb.prepareSidebarFromWorkspace();
+    try wb.layout.initializeSidebarVisibility(null);
     try wb.openPath("src/tui/workbenchWindow.zig");
+    try wb.layout.restoreParts(null, &wb.part.when_restored);
     const editor = wb.activeTab().?.editor;
     const pane = wb.activePane().?;
     try std.testing.expectEqual(pane.panes.page_position.?.width, editor.screen_width);

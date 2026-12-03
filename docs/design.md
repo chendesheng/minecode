@@ -1388,6 +1388,9 @@ in [terminal-ui.md](terminal-ui.md).
   window) and the auxiliary-bar branch (the terminal has no secondary side bar).
   `zenMode.silentNotifications` enables Do Not Disturb only if zen mode owns
   the filter transition, reacts to setting edits, and restores the pre-zen filter.
+  As in upstream `LayoutStateModel.load`, the primary side bar defaults to
+  hidden in an empty workspace and visible in a folder or workspace. Stored
+  workspace-level visibility overrides that default unless layout is reset.
   A workspace remembers zen mode, its exit state, panel and side bar visibility,
   the active sidebar/panel containers and editor centering. Setting
   `zenMode.restore` to false restores the layout

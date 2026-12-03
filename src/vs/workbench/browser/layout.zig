@@ -14,6 +14,7 @@ const split_view = @import("../../base/browser/ui/splitview/splitview.zig");
 const config_keys = @import("../../platform/configuration/common/configuration.zig");
 const zen = @import("workbench.zenMode.contribution.zig");
 const layout_service = @import("../services/layout/browser/layoutService.zig");
+const WorkspaceContextService = @import("../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 
 const EditorInput = @import("../common/editor/editorInput.zig").EditorInput;
 const SignalSubscription = @import("../../base/common/event.zig").SignalSubscription;
@@ -224,6 +225,7 @@ pub const Layout = struct {
     grid_ready: bool = false,
     pane_composite_service: ?@import("../services/panecomposite/browser/panecomposite.zig").IPaneCompositePartService = null,
     view_descriptor_service: ?*const @import("../services/views/browser/viewDescriptorService.zig").ViewDescriptorService = null,
+    workspace_context_service: ?*const WorkspaceContextService = null,
     reset_layout: bool = false,
     main_container: ?*ui.Node = null,
     on_did_change_part_visibility: Emitter(layout_service.IPartVisibilityChangeEvent),
@@ -277,7 +279,8 @@ pub const Layout = struct {
 
     /// Register group listeners before starting contributions. The active editor
     /// listener waits for restored groups, as in Layout.initLayout.
-    pub fn initLayout(self: *Layout, part: anytype) !void {
+    pub fn initLayout(self: *Layout, part: anytype, context_service: *const WorkspaceContextService) !void {
+        self.workspace_context_service = context_service;
         self.editor_listeners = .{ .restored = &part.when_restored, .active_editor_event = &part.service.on_did_active_editor_change };
         const listeners = &self.editor_listeners.?;
         errdefer {
@@ -896,6 +899,38 @@ pub const Layout = struct {
         };
     }
 
+    /// Port of LayoutStateModel.load's dynamic SIDEBAR_HIDDEN default. The terminal
+    /// has no maximized auxiliary bar, so only WorkbenchState.EMPTY applies.
+    fn sidebarHidden(self: *const Layout, state: WorkspaceState) bool {
+        const workbench_state = if (self.workspace_context_service) |context| context.getWorkbenchState() else .EMPTY;
+        return state.@"workbench.sideBar.hidden" orelse (workbench_state == .EMPTY);
+    }
+
+    /// Seed the grid's sidebar visibility before opening editors, like
+    /// initLayoutState/createGridDescriptor. The native storage adapter
+    /// supplies the stored state once its workspace/profile paths are ready.
+    pub fn initializeSidebarVisibility(self: *Layout, saved: ?WorkspaceState) !void {
+        const state: WorkspaceState = if (self.reset_layout) .{} else saved orelse .{};
+        try self.setPartVisibility(self.sidebarHidden(state), .sidebar);
+    }
+
+    /// Port of Layout.restoreParts' sidebar container restoration.
+    fn restoreSideBarState(self: *Layout, state: WorkspaceState) !void {
+        const hidden = self.sidebarHidden(state);
+        if (self.pane_composite_service) |panes| {
+            if (hidden) {
+                try self.setPartHidden(true, .sidebar);
+                panes.restoreLastActivePaneCompositeId(.sidebar, state.@"workbench.sidebar.activeviewletid");
+            } else {
+                try self.setPartVisibility(false, .sidebar);
+                try self.openViewContainer(.sidebar, state.@"workbench.sidebar.activeviewletid" orelse panes.getLastActivePaneCompositeId(.sidebar), false);
+                if (panes.getActivePaneComposite(.sidebar) == null) try self.setPartHidden(true, .sidebar);
+            }
+        } else {
+            try self.setPartHidden(hidden, .sidebar);
+        }
+    }
+
     /// Apply the stored visibility before zen mode so leaving a restored zen
     /// session can reopen the panes recorded in ZEN_MODE_EXIT_INFO.
     fn restorePartState(self: *Layout, state: WorkspaceState) !void {
@@ -907,16 +942,8 @@ pub const Layout = struct {
         // restoreParts: resolve the persisted container through the normal
         // requested/default/first-visible fallback before restoring zen mode.
         // Hidden parts retain the last-active ID without being opened.
+        try self.restoreSideBarState(state);
         if (self.pane_composite_service) |panes| {
-            const sidebar_hidden = state.@"workbench.sideBar.hidden" orelse !self.isVisible(.sidebar);
-            if (sidebar_hidden) {
-                try self.setPartHidden(true, .sidebar);
-                panes.restoreLastActivePaneCompositeId(.sidebar, state.@"workbench.sidebar.activeviewletid");
-            } else {
-                try self.setPartVisibility(false, .sidebar);
-                try self.openViewContainer(.sidebar, state.@"workbench.sidebar.activeviewletid" orelse panes.getLastActivePaneCompositeId(.sidebar), false);
-                if (panes.getActivePaneComposite(.sidebar) == null) try self.setPartHidden(true, .sidebar);
-            }
             const panel_hidden = state.@"workbench.panel.hidden" orelse !self.isVisible(.panel);
             self.panel_was_last_maximized = state.@"panel.wasLastMaximized";
             if (panel_hidden) {
@@ -929,7 +956,6 @@ pub const Layout = struct {
                 if (panes.getActivePaneComposite(.panel) == null) try self.setPartHidden(true, .panel) else try self.onPanelOpened();
             }
         } else {
-            if (state.@"workbench.sideBar.hidden") |hidden| try self.setPartHidden(hidden, .sidebar);
             if (state.@"workbench.panel.hidden") |hidden| try self.setPartHidden(hidden, .panel);
             self.panel_was_last_maximized = state.@"panel.wasLastMaximized";
         }
@@ -943,7 +969,7 @@ pub const Layout = struct {
     }
 
     pub fn restoreParts(self: *Layout, saved: ?WorkspaceState, editors_restored: *Barrier) !void {
-        const state_result = if (!self.reset_layout and saved != null) self.restorePartState(saved.?) else {};
+        const state_result = if (!self.reset_layout and saved != null) self.restorePartState(saved.?) else self.restoreSideBarState(.{});
         // The native layout builds group views and opens pane composites
         // synchronously. Editor resolution has its own completion boundary.
         const ready_result = self.when_ready.open(self.allocator);

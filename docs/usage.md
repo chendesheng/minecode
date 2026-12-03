@@ -49,8 +49,9 @@ minecode [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <dir>] [<f
 A directory argument opens a workspace folder; files open as tabs. With no
 path argument the current directory becomes the workspace folder, so a bare
 `minecode` starts in the directory it was launched from; upstream VS Code
-shows an empty window instead. Passing only files opens an empty workspace,
-matching upstream VS Code. `--session` restores the saved tab/group session
+shows an empty window instead. Passing only files opens an empty workspace
+with the primary sidebar hidden by default, matching upstream VS Code.
+`--session` restores the saved tab/group session
 and writes it back on exit; a missing session file falls back to the given
 paths, so `--session` still needs a restorable file or a path of its own and
 does not add the current directory. `--preview` opens a single file read-only.

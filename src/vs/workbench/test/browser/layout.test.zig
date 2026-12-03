@@ -137,13 +137,15 @@ test "Layout.initLayout observes the active editor after group restore and detac
     defer service.deinit();
     const part = try EditorPart.init(allocator, service);
     defer part.deinit();
+    const workspace = try @import("../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService.initEmpty(allocator, "empty");
+    defer workspace.deinit();
     const before = service.on_did_active_editor_change.listenerCount();
 
     // A window can be closed while its editor groups are still restoring.
     {
         var layout = LayoutModel.init(allocator);
         defer layout.deinit();
-        try layout.initLayout(part);
+        try layout.initLayout(part, workspace);
         try std.testing.expectEqual(before, service.on_did_active_editor_change.listenerCount());
         try std.testing.expectEqual(1, part.on_did_add_group.listenerCount());
     }
@@ -151,7 +153,7 @@ test "Layout.initLayout observes the active editor after group restore and detac
     {
         var layout = LayoutModel.init(allocator);
         defer layout.deinit();
-        try layout.initLayout(part);
+        try layout.initLayout(part, workspace);
         try part.when_restored.open(allocator);
         try std.testing.expectEqual(before + 1, service.on_did_active_editor_change.listenerCount());
         var changes: usize = 0;

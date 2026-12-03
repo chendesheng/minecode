@@ -1412,6 +1412,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn registerNativeServices(self: *TerminalWorkbench) !void {
+        _ = try self.services.set(workspace_context.workspace_context_service_id, self.workspace);
         _ = try self.services.set(@import("../vs/editor/browser/config/tabFocus.zig").tab_focus_id, &self.tab_focus);
         _ = try self.tab_focus.on_did_change_tab_focus.listen(self, onTabFocusChanged);
         self.context_menu_api = self.context_menu_service.interface();
@@ -2661,6 +2662,12 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn initSidebarFromWorkspace(self: *TerminalWorkbench) !void {
+        try self.openActivity(self.activity_bar_part.activities.items[0].id, false);
+    }
+
+    /// Mount native view adapters without choosing which pane is visible.
+    /// Layout restores the active pane and visibility after storage is loaded.
+    pub fn prepareSidebarFromWorkspace(self: *TerminalWorkbench) !void {
         try self.ensureConfiguration();
         if (self.sidebar == null) {
             self.sidebar = try Sidebar.initWithAsyncIo(
@@ -2678,11 +2685,7 @@ pub const TerminalWorkbench = struct {
         if (self.search_window.view == null) try self.search_window.initFromWorkspace();
         self.sidebar.?.theme_service = self.theme_service;
         self.sidebar.?.setOpenEditorQuery(.{ .context = self, .is_open = isPathOpen });
-        _ = try self.activity_bar_part.setActive(self.activity_bar_part.activities.items[0].id);
-        _ = try self.sidebar_part.openPaneComposite(self.activity_bar_part.activities.items[0].id);
         try extensions_view_host.attach(self);
-        try self.setSidebarVisible(true);
-        self.sidebar_part.setFocused(self.focus == .sidebar);
         self.layoutAll();
     }
 
@@ -2692,7 +2695,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn openActivity(self: *TerminalWorkbench, id: []const u8, focus: bool) !void {
-        if (self.sidebar == null or self.search_window.view == null) try self.initSidebarFromWorkspace();
+        if (self.sidebar == null or self.search_window.view == null) try self.prepareSidebarFromWorkspace();
         // Switching the visible view container invalidates the hover state
         // painted by the previous one.
         self.clearSidebarViewHover();
@@ -2714,11 +2717,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn toggleSidebar(self: *TerminalWorkbench) !void {
-        if (self.sidebar == null) {
-            try self.initSidebarFromWorkspace();
-            self.setFocus(.sidebar);
-            return;
-        }
+        if (self.sidebar == null) try self.prepareSidebarFromWorkspace();
         const visible = !self.layout.isVisible(.sidebar);
         try self.setSidebarVisible(visible);
         self.setFocus(if (visible) .sidebar else .editor);

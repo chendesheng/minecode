@@ -88,7 +88,7 @@ pub const Workbench = struct {
     fn startWorkbench(accessor: ServicesAccessor, self: *Workbench, parent: *ui.Node, options: IWorkbenchOptions, has_previous_state: bool) !void {
         const host = self.host;
         // Layout
-        try self.layout.initLayout(host.part);
+        try self.layout.initLayout(host.part, try accessor.get(@import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id));
         // Registries
         try host.register_commands(host.context);
         try @import("../workbench.common.main.zig").registerMenus(&host.commands.menus);

@@ -14,6 +14,8 @@ const WorkspaceFolder = workspace_mod.WorkspaceFolder;
 const WorkbenchState = workspace_mod.WorkbenchState;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
+pub const workspace_context_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(WorkspaceContextService, "contextService");
+
 /// IWorkspaceFoldersChangeEvent. Folder references are valid for the
 /// synchronous event delivery, including removed folders from the old model.
 pub const WorkspaceFoldersChangeEvent = struct {
