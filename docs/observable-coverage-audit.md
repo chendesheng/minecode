@@ -73,11 +73,13 @@ moved-text and provider observables), then the widget and feature parts
 through `derivedDisposable`. `docs/diff-view-audit.md` already tracks the
 view-layer gaps; this migration should not change the cell rendering.
 
-Progress: `isDiffUpToDate`, the diff `DiffState` and the moved-text
-compare/cursor/hover state are now `ObservableValue`s. `DiffState` publishes
-through a retired-generation disposer and shares one transaction with
-`isDiffUpToDate`; moved-text consumers read `movedTextToCompare()`. The
-options, unchanged-region, view-part and widget observables remain.
+Progress: the diff view model now publishes `isDiffUpToDate`, `DiffState`,
+options, unchanged-region state and moved-text compare/cursor/hover through
+`ObservableValue`s. `DiffState` and the unchanged-region arrays use
+retired-generation disposers; options derive the line-diff provider; the
+active moved text is a derived observable consumed by `runOnChange`
+reactions in the widget and moved-block feature. The widget/view-part
+option plumbing and remaining feature listeners are the next step.
 
 ## 2. Multi-diff editor (17 files)
 
