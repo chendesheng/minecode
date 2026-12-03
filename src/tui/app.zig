@@ -1091,37 +1091,8 @@ pub fn main(init: std.process.Init) !u8 {
                         continue;
                     }
                     workbench.statusbar.main_part.clearHover();
-                    // A visible inline suggestion owns Tab/Escape before the
-                    // editor action pipeline, like the upstream commit action.
-                    if (!workbench.is_pasting and workbench.focus == .editor and !event.mods.ctrl and !event.mods.alt) {
-                        if (extension_host) |ext| {
-                            const tab = workbench.activeTab() orelse continue;
-                            const suggest_open = tab.editor.snippet_state.in_snippet_mode or (if (tab.controllers) |c| if (c.suggest) |suggest| suggest.isOpen() else false else false);
-                            if (!suggest_open and tab.view.ghost_text.isVisible()) {
-                                switch (event.key) {
-                                    .tab => if (try ext.inline_completions.handleTab()) {
-                                        needs_render = true;
-                                        continue;
-                                    },
-                                    .escape => {
-                                        ext.inline_completions.dismiss();
-                                        needs_render = true;
-                                        continue;
-                                    },
-                                    else => {},
-                                }
-                            } else if (!suggest_open and event.key == .escape and ext.inline_completions.hasSuggestion()) {
-                                // A model version change can invalidate the
-                                // painted edit before the user rejects it; the
-                                // provider must still receive the rejection.
-                                ext.inline_completions.dismiss();
-                                needs_render = true;
-                                continue;
-                            }
-                        }
-                    }
-
-                    if (try terminal_workbench.handleQuickAccessKey(workbench, event)) continue;
+                    const inline_completions = if (extension_host) |ext| &ext.inline_completions else null;
+                    if (try handleQuickInputOrInlineCompletionKey(workbench, inline_completions, event, &needs_render)) continue;
                     if (workbench.core.notification_controller) |controller| if (controller.handleKey(event)) continue;
                     if (workbench.handleTabFocus(event)) continue;
                     if (try terminal_workbench.handleTerminalKey(workbench, event)) continue;
@@ -1331,6 +1302,33 @@ pub fn main(init: std.process.Init) !u8 {
         needs_render = false;
         try terminal_host.render();
     }
+}
+
+/// Quick Input owns keyboard focus while its overlay is visible. The
+/// remembered workbench part is only restored when it closes; in particular
+/// an empty editor group is not a focused code editor. Inline suggestions
+/// handle only editor-scoped Tab/Escape (as in the upstream keybindings).
+fn handleQuickInputOrInlineCompletionKey(workbench: *Workbench, inline_completions: anytype, event: *ui.KeyEvent, needs_render: *bool) !bool {
+    if (try terminal_workbench.handleQuickAccessKey(workbench, event)) return true;
+
+    const completions = inline_completions orelse return false;
+    if (workbench.is_pasting or event.mods.ctrl or event.mods.alt) return false;
+    if (event.key != .tab and event.key != .escape) return false;
+    const tab = workbench.activeTab() orelse return false;
+    if (!tab.view.isFocused() or !tab.view.hasEditorFocus()) return false;
+    const suggest_open = tab.editor.snippet_state.in_snippet_mode or (if (tab.controllers) |c| if (c.suggest) |suggest| suggest.isOpen() else false else false);
+    if (suggest_open) return false;
+
+    if (event.key == .tab) {
+        if (!tab.view.ghost_text.isVisible() or !try completions.handleTab()) return false;
+    } else {
+        // A model version change can invalidate the painted edit before the
+        // user rejects it; the provider must still receive the rejection.
+        if (!tab.view.ghost_text.isVisible() and !completions.hasSuggestion()) return false;
+        completions.dismiss();
+    }
+    needs_render.* = true;
+    return true;
 }
 
 /// Routes one editor keydown through the built-in extension key handler.
@@ -2122,6 +2120,87 @@ test "app: hovering a word shows the rendered markdown hover" {
     try std.testing.expect(hover.isVisible());
     _ = editor.setTopViewLine(3);
     try std.testing.expect(!hover.isVisible());
+}
+
+test "app: quick input owns keyboard focus with an empty editor and extension host" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const window = try TestWindow.init(allocator, io, &.{}, 90, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    workbench.focusEditor();
+    try std.testing.expectEqual(.editor, workbench.focus);
+    try std.testing.expect(workbench.activeTab() == null);
+
+    const InlineCompletions = struct {
+        dismissals: usize = 0,
+        accepts: usize = 0,
+
+        fn hasSuggestion(_: *@This()) bool {
+            return true;
+        }
+
+        fn handleTab(self: *@This()) !bool {
+            self.accepts += 1;
+            return true;
+        }
+
+        fn dismiss(self: *@This()) void {
+            self.dismissals += 1;
+        }
+    };
+    var completions = InlineCompletions{};
+    const host: ?*InlineCompletions = &completions;
+    var needs_render = false;
+
+    // A file picker is opened from the watermark/empty editor group. Merely
+    // having a live extension host must not swallow typed characters.
+    var open = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &open, &needs_render));
+    try std.testing.expect(workbench.isQuickAccessOpen());
+    for ("tests") |ch| {
+        var typed = ui.KeyEvent{ .key = .{ .char = ch } };
+        try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &typed, &needs_render));
+    }
+    try std.testing.expectEqualStrings("tests", workbench.quick_access.controller.pickerRef().value.items);
+
+    var tab = ui.KeyEvent{ .key = .tab };
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &tab, &needs_render));
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    try std.testing.expect(!workbench.isQuickAccessOpen());
+
+    // Without an editor, neither ordinary keys nor editor-only keys are
+    // consumed by the inline suggestion handler.
+    var typed = ui.KeyEvent{ .key = .{ .char = 'x' } };
+    try std.testing.expect(!try handleQuickInputOrInlineCompletionKey(workbench, host, &typed, &needs_render));
+    try std.testing.expect(!try handleQuickInputOrInlineCompletionKey(workbench, host, &tab, &needs_render));
+    try std.testing.expect(!try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    try std.testing.expectEqual(@as(usize, 0), completions.accepts);
+    try std.testing.expectEqual(@as(usize, 0), completions.dismissals);
+
+    // A real editor has focus again. While the picker owns focus, Escape
+    // closes it rather than rejecting a pending inline suggestion.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "inline.txt", .data = "sample" });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPathFile(io, "inline.txt", &path_buffer);
+    try workbench.openPath(path_buffer[0..path_len]);
+    workbench.focusEditor();
+    const editor_tab = workbench.activeTab().?;
+    try std.testing.expect(editor_tab.view.isFocused());
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &open, &needs_render));
+    try std.testing.expect(!editor_tab.view.isFocused());
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    try std.testing.expect(!workbench.isQuickAccessOpen());
+    try std.testing.expectEqual(@as(usize, 0), completions.dismissals);
+    try std.testing.expect(editor_tab.view.isFocused());
+
+    // With the editor focused and no overlay, the existing Escape behavior
+    // still rejects the session's pending inline suggestion.
+    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    try std.testing.expectEqual(@as(usize, 1), completions.dismissals);
 }
 
 test "app: vim motions reach the hover before the extension key handler" {
