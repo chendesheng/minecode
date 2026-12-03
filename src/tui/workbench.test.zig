@@ -10109,7 +10109,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     // The active diff exposes its modified control. An editor command uses
     // the focused side when the user moves focus to the original control.
     const widget = tab.diff.?.widget;
-    try std.testing.expect(!widget.options.ignore_trim_whitespace);
+    try std.testing.expect(!widget.currentOptions().ignore_trim_whitespace);
     try std.testing.expectEqual(@as(usize, 0), quick_diff.count());
     try std.testing.expectEqual(widget.modified_editor, workbench.code_editor_api.getActiveCodeEditor().?);
     widget.setFocus(.original);
@@ -11611,7 +11611,7 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     try std.testing.expect(tab.diff.?.widget.sideBySide());
     try wb.commands.execute("toggle.diff.ignoreTrimWhitespace");
     try finishConfigurationUpdates(wb);
-    try std.testing.expect(!tab.diff.?.widget.options.ignore_trim_whitespace);
+    try std.testing.expect(!tab.diff.?.widget.currentOptions().ignore_trim_whitespace);
     const current = tab.diff.?.widget;
     const diff_commands = @import("../vs/editor/browser/widget/diffEditor/commands.zig");
     const command_argument = @import("../vs/platform/commands/common/commands.zig").CommandArgument;
@@ -11638,7 +11638,7 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     try std.testing.expect(tab.handleDiffKey(&review_close));
     try std.testing.expect(!current.accessible_viewer.visible());
     try wb.commands.execute("diffEditor.toggleCollapseUnchangedRegions");
-    try std.testing.expect(tab.diff.?.widget.options.hide_unchanged_regions);
+    try std.testing.expect(tab.diff.?.widget.currentOptions().hide_unchanged_regions);
     try wb.commands.execute("diffEditor.showAllUnchangedRegions");
     try wb.commands.execute("diffEditor.collapseAllUnchangedRegions");
 
@@ -12578,7 +12578,7 @@ test "Diff editor commands: whitespace hint and timeout prompt use effective con
     var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = widget.paneWidths().modifiedLeft() + hint.left + 1, .y = hint.top };
     _ = try tab.handleDiffMouse(&click);
     try finishConfigurationUpdates(wb);
-    try std.testing.expect(!widget.options.ignore_trim_whitespace);
+    try std.testing.expect(!widget.currentOptions().ignore_trim_whitespace);
     try std.testing.expect(!wb.configuration.?.getBool("diffEditor.ignoreTrimWhitespace", true));
     for (0..5000) |_| {
         if (widget.view_model.isDiffUpToDate()) break;
@@ -12602,7 +12602,7 @@ test "Diff editor commands: whitespace hint and timeout prompt use effective con
     const action = notification_item.actions.primary[0];
     try action.run(action.context, null);
     try finishConfigurationUpdates(wb);
-    try std.testing.expectEqual(@as(i64, 0), widget.options.max_computation_time_ms);
+    try std.testing.expectEqual(@as(i64, 0), widget.currentOptions().max_computation_time_ms);
     try std.testing.expectEqual(@as(i64, 0), wb.configuration.?.getValue("diffEditor.maxComputationTime", .{}).?.integer);
 }
 
@@ -12638,7 +12638,7 @@ test "Diff editor commands: retained title menu exposes navigation, toggles and 
     click.x = pane.toolbar_hits.items[3].start + 1;
     try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
     try finishConfigurationUpdates(wb);
-    try std.testing.expect(!widget.options.ignore_trim_whitespace);
+    try std.testing.expect(!widget.currentOptions().ignore_trim_whitespace);
     try renderFrame(wb, &frame.writer);
     const overflow = pane.toolbar_hits.items[pane.toolbar_hits.items.len - 1];
     try std.testing.expectEqualStrings("editorTitle.overflow", overflow.id);
@@ -12664,7 +12664,7 @@ test "Diff editor commands: retained title menu exposes navigation, toggles and 
     click.x = pane.toolbar_hits.items[pane.toolbar_hits.items.len - 1].start + 1;
     try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
     try chooseContextMenuItem(wb, "Show Moved Code Blocks");
-    try std.testing.expect(widget.options.show_moves);
+    try std.testing.expect(widget.currentOptions().show_moves);
     try renderFrame(wb, &frame.writer);
     click.x = pane.toolbar_hits.items[pane.toolbar_hits.items.len - 1].start + 1;
     try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
@@ -13065,11 +13065,11 @@ test "Diff editor commands: legacy collapse configuration migrates at Eventually
     wb.ensureConfigurationReady();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\ntwo\nthree\n", "ONE\ntwo\nthree\n", "left", "right");
     const widget = wb.activeTab().?.diff.?.widget;
-    try std.testing.expect(!widget.options.hide_unchanged_regions);
+    try std.testing.expect(!widget.currentOptions().hide_unchanged_regions);
     try std.testing.expect(wb.configuration.?.getBool("diffEditor.experimental.collapseUnchangedRegions", false));
     try wb.lifecycle.setPhase(.Eventually);
     try std.testing.expect(wb.configuration_migrations.started);
-    try std.testing.expect(widget.options.hide_unchanged_regions);
+    try std.testing.expect(widget.currentOptions().hide_unchanged_regions);
     try std.testing.expect(wb.configuration.?.getValue("diffEditor.experimental.collapseUnchangedRegions", .{}) == null);
     const saved = try tmp.dir.readFileAlloc(io, "settings.json", a, .limited(1024));
     defer a.free(saved);
@@ -13097,7 +13097,7 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     var frame: std.Io.Writer.Allocating = .init(a);
     defer frame.deinit();
     try renderFrame(wb, &frame.writer);
-    try std.testing.expect(widget.options.accessibility_verbose);
+    try std.testing.expect(widget.currentOptions().accessibility_verbose);
     const native_view = @import("editorView.zig").View;
     const original_label = native_view.nativeView(widget.original_view).root_node.?.getAttribute("aria-label").?;
     const modified_label = native_view.nativeView(widget.modified_view).root_node.?.getAttribute("aria-label").?;
@@ -13130,7 +13130,7 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &.{ .key = .f6, .mods = .{ .alt = true } }));
     try finishConfigurationUpdates(wb);
     try std.testing.expect(!wb.configuration.?.getBool("accessibility.verbosity.diffEditor", true));
-    try std.testing.expect(!widget.options.accessibility_verbose);
+    try std.testing.expect(!widget.currentOptions().accessibility_verbose);
     try renderFrame(wb, &frame.writer);
     try std.testing.expectEqualStrings("Editor content", native_view.nativeView(widget.modified_view).root_node.?.getAttribute("aria-label").?);
     try std.testing.expect(!keys.getValue("accessibleViewVerbosityEnabled").boolean);
@@ -13239,7 +13239,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     try std.testing.expectEqual(multi.widget.activeControl().?.modified_editor, wb.code_editor_api.getActiveCodeEditor().?);
     const widget = multi.widget.activeControl().?;
     try std.testing.expect(widget.native_input_services != null);
-    try std.testing.expect(widget.options.diff_code_lens);
+    try std.testing.expect(widget.currentOptions().diff_code_lens);
     const Find = @import("../vs/editor/contrib/find/browser/findController.zig").FindController;
     const modified_find = widget.modified_editor.getContribution(Find).?;
     const original_find = widget.original_editor.getContribution(Find).?;
