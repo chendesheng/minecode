@@ -78,8 +78,9 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   border box and `overflow: hidden` clips to the padding box.
 - CSS-style text flow: UAX #14 line breaking (Unicode 17 data), the
   `white-space` family, `word-break`/`overflow-wrap`, per-line `text-align`,
-  hanging spaces, tabs, and display-cell-aware wide text and grapheme
-  clusters. Text boxes carry painted line fragments; non-atomic inline elements
+  `text-overflow: clip | ellipsis`, hanging spaces, tabs, and display-cell-aware
+  wide text and grapheme clusters. Text boxes carry painted line fragments;
+  non-atomic inline elements
   fragment across lines and paint their background and border per fragment.
   See “Text wrapping” below.
 - Flex containers support `flex_direction`, `flex_wrap`, `justify_content`,
@@ -195,7 +196,7 @@ zig build example-width-bounds # block min/max width, wrapping and auto margins
 zig build example-flex-bounds  # flex grow/shrink/basis and column-stretch bounds
 zig build example-overflow # visible vs hidden/clip for text and absolute children
 zig build example-cjk     # CJK/emoji wrapping, clipping and ui.text ellipsis
-zig build example-wrap    # normal/nowrap/pre text flow, alignment and overflow
+zig build example-wrap    # normal/nowrap/pre text flow, clipping vs ellipsis, alignment
 zig build example-borders  # margin, padding and border boxes, nested absolute child
 zig build example-table    # bordered table with aligned columns
 zig build example-markdown # rendered markdown with a scrollbar: headings, lists, code and a table
@@ -630,6 +631,7 @@ chrome.setStyle(.{
     .width = .{ .cells = 40 },
     .height = .{ .cells = 1 },
     .overflow = .hidden,
+    .text_overflow = .ellipsis, // indicate horizontal overflow with …
     .white_space = .nowrap,      // collapse spaces, do not wrap
 });
 _ = try chrome.appendChild(try doc.createText("single-line label"));
@@ -644,7 +646,15 @@ Supported values: `normal`, `nowrap`, `pre`, `pre_wrap`, `pre_line` and
 and `overflow_wrap` (`normal`, `break_word`, `anywhere`) control whether an
 unbreakable word may be split; the defaults let it overflow, matching CSS. A
 word with no break opportunity is never silently truncated by the layout pass;
-`overflow: hidden`/`clip` does the clipping.
+`overflow: hidden`/`clip` does the clipping. Set `text_overflow = .ellipsis`
+on a clipping block to paint a trailing `…` when an inline line exceeds its
+content width. The default is `.clip` and the property is not inherited.
+The marker is display-only: text content, its intrinsic width, hit testing and
+line wrapping are unchanged. Whole grapheme clusters and atomic inline items
+are hidden to make room; the first item clips if there is no room for both
+it and the marker. The terminal supports the right/end marker in its horizontal
+left-to-right layout; bidirectional placement and custom marker strings are not
+supported. `zig build example-wrap` compares clipping and ellipsis.
 
 ### Display width and grapheme clusters
 

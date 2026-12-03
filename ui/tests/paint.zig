@@ -1161,3 +1161,158 @@ test "paint: default measure does not split a wide glyph at the clip edge" {
     try std.testing.expectEqual(@as(usize, 2), grid.widthAt(0, 0));
     try std.testing.expectEqual(@as(u32, 0), grid.cluster[2]);
 }
+
+test "paint: text overflow ellipsis is a display-only inline line operation" {
+    const allocator = std.testing.allocator;
+    var surface = try ui.Surface.init(allocator, .{ .cols = 6, .rows = 4 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .width = .{ .percent = 100 },
+        .background = .{ .r = 20, .g = 30, .b = 40 },
+        .overflow = .hidden,
+        .text_overflow = .ellipsis,
+        .white_space = .pre,
+        .color = .{ .r = 180, .g = 190, .b = 200 },
+    });
+    doc.setRoot(root);
+    const first = try doc.createText("ab");
+    _ = try root.appendChild(first);
+    const span = try doc.createElement(.span);
+    span.setStyle(.{ .color = .{ .r = 210, .g = 50, .b = 60 } });
+    _ = try root.appendChild(span);
+    _ = try span.appendChild(try doc.createText("c👩‍💻def"));
+    _ = try root.appendChild(try doc.createText("\nshort\n0123456789"));
+
+    try surface.paintFrame();
+    var grid = surface.grid();
+    const row0 = try grid.rowText(allocator, 0);
+    defer allocator.free(row0);
+    try std.testing.expectEqualStrings("abc👩‍💻…", row0);
+    try std.testing.expectEqualStrings("👩‍💻", grid.graphemeAt(3, 0));
+    try std.testing.expectEqual(cell.packColor(.{ .r = 180, .g = 190, .b = 200 }), grid.fg[grid.index(5, 0)]);
+    try std.testing.expectEqual(cell.packColor(.{ .r = 20, .g = 30, .b = 40 }), grid.bg[grid.index(5, 0)]);
+    try std.testing.expectEqual(@as(u32, 't'), grid.cluster[grid.index(4, 1)]);
+    try std.testing.expectEqual(@as(u32, '…'), grid.cluster[grid.index(5, 2)]);
+    // The DOM still has every character and the next layout can reveal them.
+    const content = try root.textContentAlloc(allocator);
+    defer allocator.free(content);
+    try std.testing.expectEqualStrings("abc👩‍💻def\nshort\n0123456789", content);
+    try surface.resize(12, 4);
+    try surface.paintFrame();
+    grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, 'f'), grid.cluster[grid.index(7, 0)]);
+    try std.testing.expectEqual(@as(u32, '9'), grid.cluster[grid.index(9, 2)]);
+}
+
+test "paint: text overflow uses the content edge only for clipping blocks" {
+    const allocator = std.testing.allocator;
+    var surface = try ui.Surface.init(allocator, .{ .cols = 12, .rows = 6 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+
+    const label = try doc.createElement(.div);
+    _ = try root.appendChild(label);
+    _ = try label.appendChild(try doc.createText("abcdef"));
+    var label_style: ui.Style = .{
+        .width = .{ .cells = 4 },
+        .padding = .{ .left = 1, .right = 1 },
+        .white_space = .nowrap,
+        .overflow = .visible,
+        .text_overflow = .ellipsis,
+    };
+    label.setStyle(label_style);
+
+    try surface.paintFrame();
+    var grid = surface.grid();
+    // Visible overflow must paint the complete string despite text-overflow.
+    try std.testing.expectEqual(@as(u32, 'f'), grid.cluster[grid.index(6, 0)]);
+    try std.testing.expectEqual(@as(u32, 'd'), grid.cluster[grid.index(4, 0)]);
+
+    label_style.overflow = .hidden;
+    label.setStyle(label_style);
+    try surface.paintFrame();
+    grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, '…'), grid.cluster[grid.index(4, 0)]);
+    // The right padding is not consumed by the overflowing text or marker.
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(5, 0)]);
+
+    label_style.text_overflow = .clip;
+    label.setStyle(label_style);
+    try surface.paintFrame();
+    grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, 'd'), grid.cluster[grid.index(4, 0)]);
+
+    // The style is not a vertical line clamp; natural wrapping stays intact.
+    label_style.padding = null;
+    label_style.text_overflow = .ellipsis;
+    label_style.white_space = .normal;
+    label.setStyle(label_style);
+    try label.setTextContent("ab cd");
+    try surface.paintFrame();
+    grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(0, 0)]);
+    try std.testing.expectEqual(@as(u32, 'c'), grid.cluster[grid.index(0, 1)]);
+    try std.testing.expectEqual(@as(u32, 'd'), grid.cluster[grid.index(1, 1)]);
+
+    // An unbreakable word still horizontally overflows even with normal wrap.
+    try label.setTextContent("abcdef");
+    try surface.paintFrame();
+    grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, '…'), grid.cluster[grid.index(3, 0)]);
+
+    // The first grapheme clips rather than being replaced by an ellipsis.
+    label_style.width = .{ .cells = 1 };
+    label.setStyle(label_style);
+    try surface.paintFrame();
+    grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(0, 0)]);
+
+    // Don't split a two-cell grapheme to make room at the end of the line.
+    label_style.width = .{ .cells = 3 };
+    label_style.white_space = .nowrap;
+    label.setStyle(label_style);
+    try label.setTextContent("a中中");
+    try surface.paintFrame();
+    grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(0, 0)]);
+    try std.testing.expectEqual(@as(u32, '…'), grid.cluster[grid.index(1, 0)]);
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(2, 0)]);
+}
+
+test "paint: text overflow hides a non-fitting atomic inline item without changing geometry" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 12, .rows = 2 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .width = .{ .cells = 6 },
+        .white_space = .nowrap,
+        .overflow = .hidden,
+        .text_overflow = .ellipsis,
+    });
+    doc.setRoot(root);
+    _ = try root.appendChild(try doc.createText("ab"));
+    const atomic = try doc.createElement(.span);
+    atomic.setStyle(.{
+        .display = .inline_block,
+        .width = .{ .cells = 4 },
+        .height = .{ .cells = 1 },
+        .background = .{ .r = 230, .g = 50, .b = 40 },
+    });
+    _ = try root.appendChild(atomic);
+    _ = try atomic.appendChild(try doc.createText("WXYZ"));
+    _ = try root.appendChild(try doc.createText("tail"));
+
+    var grid = try CellGrid.init(allocator, 12, 2);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+    try std.testing.expectEqual(@as(u32, '…'), grid.cluster[grid.index(2, 0)]);
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(3, 0)]);
+    try std.testing.expectEqual(@as(u32, 0), grid.bg[grid.index(3, 0)]);
+    try std.testing.expectEqual(@as(f64, 4), atomic.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 2), atomic.asElement().rect.x);
+}

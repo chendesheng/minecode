@@ -113,6 +113,7 @@ pub const Visibility = style.Visibility;
 pub const Rect = style.Rect;
 pub const Style = style.Style;
 pub const TextAlign = style.TextAlign;
+pub const TextOverflow = style.TextOverflow;
 pub const TextStyle = style.TextStyle;
 pub const UnderlineStyle = style.UnderlineStyle;
 pub const WhiteSpace = style.WhiteSpace;

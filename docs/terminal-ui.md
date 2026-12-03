@@ -1208,7 +1208,7 @@ Public surface for the POC:
 - `Style`: `position` (static/relative/absolute/fixed), `top/right/bottom/left`,
   `width/height` and `min_width/max_width` (`auto | cells | percent`), `display`
   (block/inline/inline-block/flex/inline-flex/contents/none), `overflow`
-  (visible/hidden/clip), `text_align`, `white_space`
+  (visible/hidden/clip), `text_overflow` (clip/ellipsis), `text_align`, `white_space`
   (normal/nowrap/pre/pre_wrap/pre_line/break_spaces), `word_break`,
   `overflow_wrap`, `visibility`, `color`, `background`,
   `bold`, `italic`, `underline`, `underline_style`, `strikethrough`, `dim`,
@@ -1253,7 +1253,9 @@ Public surface for the POC:
   auto height and horizontal auto margins; UAX #14 inline flow with
   `white-space`, `word-break`/`overflow-wrap`, per-line `text_align`, hanging
   spaces, tabs and wide cells; percentage sizes resolved against the containing
-  content box; clipping to the padding box; `display:none`; backgrounds paint
+  content box; clipping to the padding box; `text-overflow: ellipsis` records
+  a display-only marker for each horizontally overflowing inline line of a
+  clipping block; `display:none`; backgrounds paint
   the border box. Auto width fills the containing block for a block-level box
   and shrink-wraps for an inline-level box. Text and non-atomic inline elements
   store per-line fragments for paint and hit testing. Flex containers cover

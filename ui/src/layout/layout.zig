@@ -285,6 +285,7 @@ fn zeroBox(current: *LayoutBox) void {
     current.rect = .{};
     current.padding_rect = .{};
     current.content_rect = .{};
+    current.line_ellipses = &.{};
 }
 
 /// Intrinsic content size of a replaced box in terminal cells. The kitty
@@ -317,6 +318,7 @@ fn appendTextLeaf(ctx: *LayoutContext, current: *LayoutBox, leaves: *LeafList) !
     // A flex/table probe may have run this box before. The authoritative
     // fragments are the ones the placing pass writes.
     current.text_fragments = &.{};
+    current.line_ellipses = &.{};
     current.has_text_layout = true;
     current.rect = .{};
     current.padding_rect = .{};
@@ -416,6 +418,7 @@ fn collectInlineLeaves(
                     child.text_fragments = &.{};
                     child.has_text_layout = false;
                     child.inline_fragments = &.{};
+                    child.line_ellipses = &.{};
                     const start_width = if (child.style.display == .inline_)
                         edgeWidth(child.style, .start)
                     else
@@ -568,6 +571,15 @@ fn applyWrapped(
     available_width: f64,
     has_inline_element: bool,
 ) LayoutError!f64 {
+    // The block's text-overflow property applies to its inline formatting
+    // context, not to descendant block/flex items and not to layout sizing.
+    run.line_ellipses = &.{};
+    if (run.parent) |container| {
+        if (container.style.overflow != .visible and container.style.text_overflow == .ellipsis) {
+            run.line_ellipses = try text_layout.lineEllipses(ctx.allocator, ctx.doc, wrapped, x, available_width);
+        }
+    }
+
     // Fast path for a multi-line run whose text segments all belong to one
     // text box (e.g., a wrapped paragraph): allocate its fragment slice once
     // instead of growing `old.len + 1` per line.

@@ -61,6 +61,7 @@ test "Style.resolve: inherited and initial values" {
         .text_align = .center,
         .visibility = .hidden,
         .white_space = .pre,
+        .text_overflow = .ellipsis,
         .pointer = .pointer,
         .width = .{ .cells = 20 },
         .color = .{ .r = 9, .g = 8, .b = 7 },
@@ -74,6 +75,8 @@ test "Style.resolve: inherited and initial values" {
     // Non-inherited properties use their initial value.
     try std.testing.expectEqual(Dimension.auto, child.width);
     try std.testing.expectEqual(Display.inline_, child.display);
+    try std.testing.expectEqual(ui.TextOverflow.ellipsis, parent.text_overflow);
+    try std.testing.expectEqual(ui.TextOverflow.clip, child.text_overflow);
     // Paint stays a declaration for the painter.
     try std.testing.expectEqual(@as(?Color, null), child.color);
 

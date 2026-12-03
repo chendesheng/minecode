@@ -60,6 +60,18 @@ pub const InlineFragment = struct {
     h: f64 = 1,
 };
 
+/// Display-only truncation of an overflowing inline line. Geometry, text
+/// fragments and hit testing keep their untruncated values.
+pub const LineEllipsis = struct {
+    x: f64,
+    y: f64,
+    height: f64,
+    text_y: f64,
+    /// False when even the first grapheme/atomic item leaves no room for
+    /// the ellipsis: CSS clips that first item instead.
+    marker: bool,
+};
+
 pub const LayoutBox = struct {
     kind: Kind,
     /// The DOM element/text node this box was generated from. Null for the
@@ -112,6 +124,8 @@ pub const LayoutBox = struct {
     has_text_layout: bool = false,
     /// Per-line border boxes for a fragmented non-atomic inline element.
     inline_fragments: []InlineFragment = &.{},
+    /// Overflow paint records for an inline run, in line order.
+    line_ellipses: []LineEllipsis = &.{},
     /// Set when this box or something it contains needs layout. The current
     /// pass solves the whole tree but clears the bits at the end, so the flag
     /// is ready for the incremental pass.
@@ -600,6 +614,11 @@ pub fn shiftBoxLayoutOnly(box: *LayoutBox, dx: f64, dy: f64) void {
         fragment.x += dx;
         fragment.y += dy;
     }
+    for (box.line_ellipses) |*line| {
+        line.x += dx;
+        line.y += dy;
+        line.text_y += dy;
+    }
     for (box.children.items) |child| shiftBoxLayoutOnly(child, dx, dy);
 }
 
@@ -617,6 +636,11 @@ fn shiftBox(box: *LayoutBox, dx: f64, dy: f64) void {
     for (box.inline_fragments) |*fragment| {
         fragment.x += dx;
         fragment.y += dy;
+    }
+    for (box.line_ellipses) |*line| {
+        line.x += dx;
+        line.y += dy;
+        line.text_y += dy;
     }
     // Keep the measurement-boundary DOM rects in step in the same walk; a
     // separate copyBoxRects pass made every retained scroll touch the tree
@@ -868,6 +892,7 @@ fn flushRun(
     style.max_width = .auto;
     style.background = null;
     style.overflow = .visible;
+    style.text_overflow = .clip;
     style.z_index = 0;
     style.margin = .{};
     style.padding = .{};

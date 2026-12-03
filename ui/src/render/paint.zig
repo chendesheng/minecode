@@ -64,6 +64,55 @@ fn paintBox(
     current: *const LayoutBox,
     grid: *CellGrid,
     inherited: PaintStyle,
+    inherited_visibility: style_mod.Visibility,
+    hover_visibility: ?style_mod.Visibility,
+    clip: Rect,
+    borders: BorderOptions,
+) anyerror!void {
+    if (clip.isEmpty()) return;
+    if (current.line_ellipses.len == 0) {
+        return paintBoxContent(doc, current, grid, inherited, inherited_visibility, hover_visibility, clip, borders);
+    }
+
+    // An inline run's display records affect only the overflowing lines.
+    // Retain the original layout and hit boxes. Paint ordinary bands with
+    // their usual clip and overflowing bands up to the marker; the inline
+    // clip also suppresses the non-fitting atomic items and their backgrounds.
+    var y = clip.y;
+    for (current.line_ellipses) |line| {
+        const bottom = line.y + line.height;
+        if (bottom <= clip.y) continue;
+        if (line.y >= clip.bottom()) break;
+        if (line.y > y) {
+            const ordinary = Rect.intersect(clip, .{ .x = clip.x, .y = y, .w = clip.w, .h = line.y - y });
+            try paintBoxContent(doc, current, grid, inherited, inherited_visibility, hover_visibility, ordinary, borders);
+        }
+        const band = Rect.intersect(clip, .{
+            .x = clip.x,
+            .y = line.y,
+            .w = @max(0, line.x - clip.x),
+            .h = line.height,
+        });
+        try paintBoxContent(doc, current, grid, inherited, inherited_visibility, hover_visibility, band, borders);
+        if (line.marker and (hover_visibility orelse inherited_visibility) == .visible) {
+            // The ellipsis takes the containing block's paint style, not
+            // that of whichever styled span happened to be truncated.
+            const marker_clip = Rect.intersect(clip, .{ .x = line.x, .y = line.text_y, .w = 1, .h = 1 });
+            if (!marker_clip.isEmpty()) drawText(doc, grid, "…", line.x, line.text_y, inherited, true, marker_clip);
+        }
+        y = @max(y, bottom);
+    }
+    if (y < clip.bottom()) {
+        const ordinary = Rect.intersect(clip, .{ .x = clip.x, .y = y, .w = clip.w, .h = clip.bottom() - y });
+        try paintBoxContent(doc, current, grid, inherited, inherited_visibility, hover_visibility, ordinary, borders);
+    }
+}
+
+fn paintBoxContent(
+    doc: *const dom.Document,
+    current: *const LayoutBox,
+    grid: *CellGrid,
+    inherited: PaintStyle,
     /// Visibility inherited by text and anonymous runs. Element boxes resolve
     /// their own computed value; text boxes have none of their own.
     inherited_visibility: style_mod.Visibility,

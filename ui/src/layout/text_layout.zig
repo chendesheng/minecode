@@ -106,6 +106,64 @@ pub const Wrapped = struct {
     wrapped: bool,
 };
 
+/// CSS text-overflow is a display operation, not a line-breaking operation.
+/// Like WebKit's InlineDisplayLineBuilder, derive a marker and a visible end
+/// from the completed line, without changing the line's text or geometry.
+/// The terminal has only horizontal, logical left-to-right cell coordinates.
+/// Atomic inline items are kept whole when making room for the marker.
+pub fn lineEllipses(
+    allocator: std.mem.Allocator,
+    doc: *const dom.Document,
+    wrapped: Wrapped,
+    x: f64,
+    width: f64,
+) Error![]box.LineEllipsis {
+    var records: std.ArrayList(box.LineEllipsis) = .empty;
+    for (wrapped.lines) |line| {
+        if (line.width <= width) continue;
+        const right = x + width;
+        const limit = right - 1; // U+2026 takes one terminal cell.
+        var marker_x = x;
+        var has_content = false;
+        if (width >= 1) for (line.segments) |segment| {
+            const start = if (segment.kind == .atomic) segment.x - segment.margin_left else segment.x;
+            const advance = if (segment.kind == .atomic) segment.advance else segment.width;
+            const end = start + advance;
+            if (end <= limit) {
+                marker_x = end;
+                if (segment.kind != .edge and advance > 0) has_content = true;
+                continue;
+            }
+            if (segment.kind == .text and start < limit) {
+                // Layout has already processed whitespace, including expanding
+                // tabs. Preserve complete Unicode graphemes at the cut.
+                var clusters = terminal_width.iterator(segment.text);
+                defer clusters.deinit();
+                var fitted: f64 = 0;
+                while (try clusters.next()) |cluster| {
+                    const columns: f64 = @floatFromInt(if (doc.measure_width == dom.defaultMeasureWidth)
+                        @as(usize, cluster.columns)
+                    else
+                        doc.measureText(cluster.bytes));
+                    if (start + fitted + columns > limit) break;
+                    fitted += columns;
+                }
+                marker_x = start + fitted;
+                has_content = has_content or fitted > 0;
+            }
+            break;
+        };
+        try records.append(allocator, .{
+            .x = if (has_content) @max(x, marker_x) else right,
+            .y = line.y,
+            .height = line.height,
+            .text_y = line.y + line.text_top,
+            .marker = has_content,
+        });
+    }
+    return records.toOwnedSlice(allocator);
+}
+
 pub const Options = struct {
     allocator: std.mem.Allocator,
     doc: *const dom.Document,

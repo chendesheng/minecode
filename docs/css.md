@@ -25,8 +25,8 @@ not "inherit everything":
 - **Inherited (paint pass):** `color`, `bold`, `italic`, `underline`,
   `underline_style`, `strikethrough`, `dim`, `reverse`.
 - **Not inherited:** `display`, position/offsets, sizes/bounds, margin, padding,
-  border, background, overflow, flex properties, gap, order, z-index and
-  translations.
+  border, background, overflow, `text_overflow`, flex properties, gap, order,
+  z-index and translations.
 
 Paint properties stay declarations in `ComputedStyle`; the painter inherits
 them down the live box chain. This keeps hover overlays composable: a hover

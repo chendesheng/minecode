@@ -113,6 +113,8 @@ pub const Pointer = enum {
 pub const Position = enum { static, relative, absolute, fixed };
 pub const Display = enum { block, inline_, inline_block, flex, inline_flex, contents, none };
 pub const Overflow = enum { visible, hidden, clip };
+/// CSS text-overflow affects only the painting of horizontally overflowing inline content.
+pub const TextOverflow = enum { clip, ellipsis };
 pub const TextAlign = enum { left, center, right };
 pub const Visibility = enum { visible, hidden };
 
@@ -323,6 +325,7 @@ pub const Style = struct {
 
     display: ?Display = null,
     overflow: ?Overflow = null,
+    text_overflow: ?TextOverflow = null,
     text_align: ?TextAlign = null,
     visibility: ?Visibility = null,
 
@@ -448,6 +451,7 @@ pub const ComputedStyle = struct {
 
     display: Display = .block,
     overflow: Overflow = .visible,
+    text_overflow: TextOverflow = .clip,
     text_align: TextAlign = .left,
     visibility: Visibility = .visible,
 
