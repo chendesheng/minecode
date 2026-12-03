@@ -999,3 +999,37 @@ test "merge editor model can close while its text models stay alive" {
     model.deinitPartial(4);
     allocator.destroy(model);
 }
+
+test "merge diff computer reads mergeEditor.diffAlgorithm" {
+    const a = std.testing.allocator;
+    const configuration = @import("../../../../../platform/configuration/common/configuration.zig");
+    const Emitter = @import("../../../../../base/common/event.zig").Emitter;
+    const TestModel = @import("../../../../../editor/test/common/port/testSupport.zig").TestModel;
+    const FakeConfig = struct {
+        value: configuration.Value = .{ .string = "experimental" },
+        changed: Emitter(configuration.Change),
+        fn get(context: *anyopaque, _: []const u8) ?*const configuration.Value {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return &self.value;
+        }
+        fn interface(self: *@This()) configuration.IConfigurationService {
+            return .{ .context = self, .get_value = get, .on_did_change_configuration = &self.changed };
+        }
+    };
+    var config = FakeConfig{ .changed = .init(a) };
+    defer config.changed.deinit();
+    var original = try TestModel.init(a, "a\nb\nc", "plaintext");
+    defer original.deinit();
+    var modified = try TestModel.init(a, "a\nb\nc", "plaintext");
+    defer modified.deinit();
+
+    var computer = try diffComputer.MergeDiffComputer.initWithConfiguration(a, std.testing.io, config.interface());
+    defer computer.deinit();
+    try std.testing.expectEqual(diffComputer.MergeAlgorithm.experimental, computer.currentAlgorithm().?);
+    config.value = .{ .string = "legacy" };
+    try config.changed.fire(.{ .source = .USER, .keys = &.{"mergeEditor.diffAlgorithm"} });
+    try std.testing.expectEqual(diffComputer.MergeAlgorithm.legacy, computer.currentAlgorithm().?);
+    const result = try computer.computeDiff(a, original.model, modified.model);
+    defer mapping.deinitDetailedDiffs(a, result.diffs.?);
+    try std.testing.expectEqual(@as(usize, 0), result.diffs.?.len);
+}

@@ -1,14 +1,15 @@
 // Port of `src/vs/workbench/contrib/mergeEditor/browser/model/diffComputer.ts`.
 //
 // Adaptations:
-// - `IEditorWorkerService.computeDiff` and the `mergeEditor.diffAlgorithm`
-//   configuration observable are not ported. `MergeDiffComputer` wraps an
-//   explicit `ILinesDiffComputer` (or resolves one from a `DiffAlgorithmName`)
-//   and is configured at construction instead of reading an observable. The
-//   upstream `smart` -> `legacy` / `experimental` -> `advanced` config aliases
-//   are preserved by `resolveMergeAlgorithm`.
-// - `reader: IReader` only fed the configuration observable; `computeDiff`
-//   therefore takes no reader.
+// - `IEditorWorkerService.computeDiff` is not ported; diff computation is
+//   synchronous. `MergeDiffComputer` supports both an explicit
+//   `ILinesDiffComputer` (tests, algorithm callers) and the
+//   `mergeEditor.diffAlgorithm` configuration observable (`smart` -> `legacy`,
+//   `experimental` -> `advanced`). Configuration updates apply to the next
+//   computation; upstream's reader-driven recompute is not wired into the
+//   merge model yet.
+// - `reader: IReader` is not part of `computeDiff`; the configuration
+//   observable is read directly.
 // - Diff computation is synchronous here instead of a worker promise. The
 //   model freshness checks (version ids before/after, disposal) are preserved.
 // - Upstream's trailing `assertFn` reports through the global error handler,
@@ -30,6 +31,8 @@ const mapping = @import("./mapping.zig");
 const DetailedLineRangeMapping = mapping.DetailedLineRangeMapping;
 const RangeMapping = mapping.RangeMapping;
 const deinitDetailedDiffs = mapping.deinitDetailedDiffs;
+const platformObservable = @import("../../../../../platform/observable/common/platformObservableUtils.zig");
+const configuration = @import("../../../../../platform/configuration/common/configuration.zig");
 
 pub const IMergeDiffComputerResult = struct {
     /// `null` means the models changed (or were disposed) while diffing.
@@ -55,6 +58,9 @@ pub const IMergeDiffComputer = struct {
     }
 };
 
+/// Upstream `mergeEditor.diffAlgorithm` value, including the legacy aliases.
+pub const MergeAlgorithm = enum { smart, experimental, legacy, advanced };
+
 /// Upstream `mergeEditor.diffAlgorithm` aliases.
 pub fn resolveMergeAlgorithm(value: []const u8) ?DiffAlgorithmName {
     if (std.mem.eql(u8, value, "smart")) return .legacy;
@@ -63,8 +69,11 @@ pub fn resolveMergeAlgorithm(value: []const u8) ?DiffAlgorithmName {
 }
 
 pub const MergeDiffComputer = struct {
-    lines_diff_computer: ILinesDiffComputer,
+    /// Explicit computer for tests and callers that do not have a
+    /// configuration service. `null` means resolve from `algorithm`.
+    lines_diff_computer: ?ILinesDiffComputer,
     io: Io,
+    algorithm: ?*platformObservable.ConfigurationObservable(MergeAlgorithm) = null,
 
     const Self = @This();
 
@@ -77,6 +86,41 @@ pub const MergeDiffComputer = struct {
     pub fn forAlgorithm(algorithm: DiffAlgorithmName, io: Io) !Self {
         const computer = lines_diff_computers.getBuiltin(algorithm) orelse return error.DiffAlgorithmNotAvailable;
         return init(computer, io);
+    }
+
+    /// Reads `mergeEditor.diffAlgorithm` through an observable; aliases are
+    /// resolved on every computation, mirroring upstream's map.
+    pub fn initWithConfiguration(
+        allocator: Allocator,
+        io: Io,
+        service: configuration.IConfigurationService,
+    ) !Self {
+        const algorithm = try platformObservable.observableConfigValue(
+            MergeAlgorithm,
+            allocator,
+            service,
+            "mergeEditor.diffAlgorithm",
+            .advanced,
+            null,
+        );
+        return .{ .lines_diff_computer = null, .io = io, .algorithm = algorithm };
+    }
+
+    pub fn deinit(self: *Self) void {
+        if (self.algorithm) |algorithm| algorithm.destroy();
+        self.algorithm = null;
+    }
+
+    /// The configured algorithm when constructed with a configuration service.
+    pub fn currentAlgorithm(self: *Self) ?MergeAlgorithm {
+        return if (self.algorithm) |algorithm| algorithm.get() else null;
+    }
+
+    fn configuredComputer(self: *Self) !ILinesDiffComputer {
+        if (self.lines_diff_computer) |computer| return computer;
+        const algorithm = self.algorithm orelse return error.DiffAlgorithmNotAvailable;
+        const resolved = resolveMergeAlgorithm(@tagName(algorithm.get())) orelse .advanced;
+        return lines_diff_computers.getBuiltin(resolved) orelse error.DiffAlgorithmNotAvailable;
     }
 
     pub fn interface(self: *Self) IMergeDiffComputer {
@@ -121,7 +165,8 @@ pub const MergeDiffComputer = struct {
         for (original_lines.items, 0..) |line, index| original_views[index] = line.items;
         for (modified_lines.items, 0..) |line, index| modified_views[index] = line.items;
 
-        var result = try self.lines_diff_computer.computeDiff(allocator, original_views, modified_views, .{
+        var lines_diff_computer = try self.configuredComputer();
+        var result = try lines_diff_computer.computeDiff(allocator, original_views, modified_views, .{
             .io = self.io,
             .ignoreTrimWhitespace = false,
             .maxComputationTimeMs = 0,

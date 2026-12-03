@@ -791,6 +791,7 @@ pub fn main(init: std.process.Init) !u8 {
                     merge_request.?.input2,
                     merge_request.?.result,
                     file_input.editor.document,
+                    workbench.configuration,
                 );
                 var status_buffer: [128]u8 = undefined;
                 workbench.setStatusHint("{s}", .{merge_session.?.stateText(&status_buffer)});

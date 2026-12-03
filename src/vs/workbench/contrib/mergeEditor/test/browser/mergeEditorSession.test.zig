@@ -59,6 +59,7 @@ test "mergeEditorSession: resolves a conflict, saves the result and leaves input
         input2_path,
         result_path,
         result_document,
+        null,
     );
     defer session.deinit();
 
@@ -113,7 +114,7 @@ test "mergeEditorSession: toggling the accepted input and resetting follows the 
     const result_document = try EditorDocument.createFromText(allocator, io, result_path, "a\nb\nc\n", .{ .scheme = "file", .path = .{ .raw = result_path } });
     defer result_document.release();
 
-    const session = try session_mod.MergeEditorSession.create(allocator, io, base_path, input1_path, input2_path, result_path, result_document);
+    const session = try session_mod.MergeEditorSession.create(allocator, io, base_path, input1_path, input2_path, result_path, result_document, null);
     defer session.deinit();
 
     try std.testing.expect(session.conflictCount() >= 1);
