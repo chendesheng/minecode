@@ -9,6 +9,8 @@ const SnippetSession = session_mod.SnippetSession;
 const Range = @import("../../../common/core/range.zig").Range;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
+const observableBase = @import("../../../../base/common/observableInternal/base.zig");
 
 pub const SnippetState = struct {
     in_snippet_mode: bool = false,
@@ -30,6 +32,7 @@ pub const SnippetController2 = struct {
     inserting: bool = false,
     current_choice: ?*@import("snippetParser.zig").Marker = null,
     state: SnippetState = .{},
+    in_snippet_observable: *observableModule.ObservableValue(bool, void),
     on_did_change_choice: Emitter(void),
 
     pub fn registerFactory(editor: *Editor) !void {
@@ -48,7 +51,11 @@ pub const SnippetController2 = struct {
 
     fn create(editor: *Editor) !*SnippetController2 {
         const self = try editor.allocator.create(SnippetController2);
-        self.* = .{ .allocator = editor.allocator, .editor = editor, .on_did_change_choice = .init(editor.allocator) };
+        const in_snippet_value = observableModule.observableValue(bool, void, editor.allocator, "SnippetController2.inSnippet", false, null) catch |err| {
+            editor.allocator.destroy(self);
+            return err;
+        };
+        self.* = .{ .allocator = editor.allocator, .editor = editor, .in_snippet_observable = in_snippet_value, .on_did_change_choice = .init(editor.allocator) };
         errdefer self.dispose();
         self.model_listener = try editor.on_will_change_model.listen(self, onWillChangeModel);
         try editor.registerOwnedContribution(SnippetController2, self, dispose);
@@ -58,6 +65,7 @@ pub const SnippetController2 = struct {
     pub fn dispose(self: *SnippetController2) void {
         if (self.model_listener) |id| self.editor.on_will_change_model.unlisten(id);
         self.cancel(false);
+        self.in_snippet_observable.destroy();
         self.on_did_change_choice.deinit();
         self.allocator.destroy(self);
     }
@@ -133,6 +141,7 @@ pub const SnippetController2 = struct {
         const old_choice = self.current_choice;
         self.current_choice = choice;
         self.state = .{ .in_snippet_mode = true, .has_prev_tabstop = !session.isAtFirstPlaceholder(), .has_next_tabstop = !session.isAtLastPlaceholder(), .in_snippet_choice = choice != null };
+        self.in_snippet_observable.set(true, null, null);
         self.editor.setSnippetState(self.state);
         if (old_choice != choice) self.on_did_change_choice.fire({}) catch {};
     }
@@ -145,6 +154,7 @@ pub const SnippetController2 = struct {
         self.session = null;
         self.model_version_id = null;
         self.state = .{};
+        self.in_snippet_observable.set(false, null, null);
         self.editor.setSnippetState(self.state);
         if (had_choice) self.on_did_change_choice.fire({}) catch {};
         if (reset_selection and self.editor.hasModel()) self.editor.setSelections(&.{self.editor.modelSelection()}) catch {};
@@ -172,6 +182,10 @@ pub const SnippetController2 = struct {
     }
     pub fn isInSnippet(self: *const SnippetController2) bool {
         return self.state.in_snippet_mode;
+    }
+
+    pub fn isInSnippetObservable(self: *SnippetController2) observableBase.Observable(bool) {
+        return self.in_snippet_observable.observable();
     }
     pub fn getSessionEnclosingRange(self: *SnippetController2) ?Range {
         const session = self.session orelse return null;

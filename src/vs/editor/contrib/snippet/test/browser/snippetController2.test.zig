@@ -570,3 +570,14 @@ test "SnippetController2: Snippet transformation does not work after inserting v
         try f.expectText("foo: number;\n\nfoo: 'number',");
     }
 }
+
+test "SnippetController2: in-snippet observable tracks insert and cancel" {
+    const f = try Fixture.init("if\n    $state\nfi", true);
+    defer f.deinit();
+    const observable = f.ctrl.isInSnippetObservable();
+    try std.testing.expect(!observable.get());
+    try f.ctrl.insert("foo${1:bar}foo$0", .{});
+    try std.testing.expect(observable.get());
+    f.ctrl.cancel(false);
+    try std.testing.expect(!observable.get());
+}
