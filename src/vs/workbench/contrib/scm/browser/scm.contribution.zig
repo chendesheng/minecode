@@ -251,6 +251,7 @@ pub const SCMContribution = struct {
         self.configuration_service = null;
         if (self.activity) |activity| activity.detachConfiguration();
         if (self.quick_diff_controller) |controller| controller.detachConfiguration();
+        if (self.changes) |view| view.detachConfiguration();
     }
 
     pub fn setConfiguration(self: *SCMContribution, service: ?*ConfigurationService) !void {
