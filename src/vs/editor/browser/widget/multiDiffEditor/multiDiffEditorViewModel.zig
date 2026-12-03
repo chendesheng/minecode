@@ -119,7 +119,7 @@ pub const DocumentDiffItemViewModel = struct {
         try self.diffEditorViewModel.setPersistentUnchangedRegionOptions(regionOptions(options));
         try self.diffEditorViewModel.startListening();
         if (owner.worker) |services| {
-            self.diffEditorViewModel.initializeEmptyState();
+            try self.diffEditorViewModel.initializeEmptyState();
             self.diffEditorViewModel.attachWorker(services.worker, services.cache, owner.queue);
             self.ready_task.schedule(time.milliTimestamp(owner.queue.io) +| 1000);
         } else {

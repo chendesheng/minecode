@@ -1298,7 +1298,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             std.mem.swap([]u8, &self.original_label, &self.modified_label);
             std.mem.swap([]u8, &self.original_path, &self.modified_path);
             self.view_model.swapModels();
-            const diff_state = if (self.view_model.state) |*state_value| state_value else unreachable;
+            const diff_state = self.view_model.stateRef() orelse unreachable;
             for (diff_state.mappings) |*mapping| flipMapping(&mapping.line_range_mapping);
             for (diff_state.moved_texts) |*moved| {
                 moved.lineRangeMapping = moved.lineRangeMapping.flip();

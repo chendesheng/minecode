@@ -25,6 +25,8 @@ const time = @import("../../../../base/common/timeCompat.zig");
 const InternalModelContentChangeEvent = @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
+const transactionModule = @import("../../../../base/common/observableInternal/transaction.zig");
+const ITransaction = @import("../../../../base/common/observableInternal/base.zig").ITransaction;
 
 pub const DetailedLineRangeMapping = range_mapping.DetailedLineRangeMapping;
 pub const RangeMapping = range_mapping.RangeMapping;
@@ -201,12 +203,50 @@ pub const UnchangedRegion = struct {
 
 pub const UnchangedRegionOptions = struct { enabled: bool, minimum: usize, context: usize };
 
+/// Defers freeing a replaced diff state until the next publication, after the
+/// replacing transaction's observers have detached from it.
+const StateRetirement = struct {
+    allocator: Allocator,
+    retired: ?*DiffState = null,
+
+    fn retire(context: ?*anyopaque, allocator: Allocator, value: ?*DiffState) void {
+        const self: *StateRetirement = @ptrCast(@alignCast(context.?));
+        if (self.retired) |old| {
+            var copy = old.*;
+            copy.deinit(allocator);
+            allocator.destroy(old);
+        }
+        self.retired = value;
+        _ = self.allocator;
+    }
+
+    fn deinit(self: *StateRetirement) void {
+        if (self.retired) |old| {
+            var copy = old.*;
+            copy.deinit(self.allocator);
+            self.allocator.destroy(old);
+        }
+        self.retired = null;
+    }
+};
+
+const PublishDiff = struct {
+    self: *DiffEditorViewModel,
+    next: *DiffState,
+
+    fn run(context: *@This(), tx: ITransaction) anyerror!void {
+        context.self.state_observable.set(context.next, tx, null);
+        context.self.is_diff_up_to_date_observable.set(true, tx, null);
+    }
+};
+
 pub const DiffEditorViewModel = struct {
     allocator: Allocator,
     model: struct { original: *doc_diff.TextModel, modified: *doc_diff.TextModel },
     options: Options,
     provider: doc_diff.LineDiffProvider,
-    state: ?DiffState = null,
+    state_observable: *observableModule.ObservableValue(?*DiffState, void),
+    state_retirement: *StateRetirement,
     on_did_change: Emitter(void),
     tracked_regions: []UnchangedRegion = &.{},
     hide_unchanged_regions: bool = false,
@@ -240,6 +280,13 @@ pub const DiffEditorViewModel = struct {
     ) !DiffEditorViewModel {
         const is_up_to_date = try observableModule.observableValue(bool, void, allocator, "DiffEditorViewModel.isDiffUpToDate", false, null);
         errdefer is_up_to_date.destroy();
+        const state = try observableModule.observableValue(?*DiffState, void, allocator, "DiffEditorViewModel.diff", null, null);
+        errdefer state.destroy();
+        const retirement = try allocator.create(StateRetirement);
+        errdefer allocator.destroy(retirement);
+        retirement.* = .{ .allocator = allocator };
+        state.dispose_value = StateRetirement.retire;
+        state.dispose_value_context = retirement;
         return .{
             .allocator = allocator,
             .model = .{ .original = original, .modified = modified },
@@ -249,6 +296,8 @@ pub const DiffEditorViewModel = struct {
             .on_did_change_unchanged_regions = Emitter(UnchangedRegionsChange).init(allocator),
             .on_did_change_active_move = Emitter(void).init(allocator),
             .is_diff_up_to_date_observable = is_up_to_date,
+            .state_observable = state,
+            .state_retirement = retirement,
         };
     }
 
@@ -260,7 +309,9 @@ pub const DiffEditorViewModel = struct {
         self.cancelPendingComputation();
         if (self.original_content_listener) |id| self.model.original.removeDidChangeContentListener(id);
         if (self.modified_content_listener) |id| self.model.modified.removeDidChangeContentListener(id);
-        if (self.state) |*state| state.deinit(self.allocator);
+        self.state_observable.destroy();
+        self.state_retirement.deinit();
+        self.allocator.destroy(self.state_retirement);
         self.on_did_change.deinit();
         self.on_did_change_unchanged_regions.deinit();
         self.on_did_change_active_move.deinit();
@@ -385,8 +436,11 @@ pub const DiffEditorViewModel = struct {
 
     /// The multi-diff loading deadline may elapse before the first result.
     /// The editors can mount real text immediately while the worker is pending.
-    pub fn initializeEmptyState(self: *DiffEditorViewModel) void {
-        if (self.state == null) self.state = .{ .mappings = &.{}, .moved_texts = &.{}, .identical = false, .quit_early = false };
+    pub fn initializeEmptyState(self: *DiffEditorViewModel) !void {
+        if (self.state_observable.get() != null) return;
+        const state = try self.allocator.create(DiffState);
+        state.* = .{ .mappings = &.{}, .moved_texts = &.{}, .identical = false, .quit_early = false };
+        self.state_observable.set(state, null, null);
     }
 
     pub fn setPersistentUnchangedRegionOptions(self: *DiffEditorViewModel, options: UnchangedRegionOptions) !void {
@@ -397,16 +451,23 @@ pub const DiffEditorViewModel = struct {
 
     pub fn applyComputedDiff(self: *DiffEditorViewModel, result: IDocumentDiff) !void {
         const normalized = try self.normalizeDocumentDiff(result);
-        var previous = self.state;
-        defer if (previous) |*state| state.deinit(self.allocator);
+        const previous = self.state_observable.get();
         const previous_compare = if (self.moved_text_to_compare) |index|
             if (previous) |state| if (index < state.moved_texts.len) state.moved_texts[index].lineRangeMapping.modified else null else null
         else
             null;
+        const next = try self.allocator.create(DiffState);
+        errdefer self.allocator.destroy(next);
+        next.* = normalized;
         self.cancelPendingComputation();
-        self.state = normalized;
+        var publish = PublishDiff{ .self = self, .next = next };
+        transactionModule.transaction(self.allocator, &publish, "DiffEditorViewModel.applyComputedDiff", PublishDiff.run) catch |err| {
+            var copy = next.*;
+            copy.deinit(self.allocator);
+            self.allocator.destroy(next);
+            return err;
+        };
         self.computed_once = true;
-        self.is_diff_up_to_date_observable.set(true, null, null);
         self.moved_text_to_compare = null;
         self.active_moved_text_from_cursor = null;
         self.hovered_moved_text = null;
@@ -631,7 +692,7 @@ pub const DiffEditorViewModel = struct {
     }
 
     pub fn stateRef(self: *const DiffEditorViewModel) ?*const DiffState {
-        return if (self.state) |*state| state else null;
+        return self.state_observable.get();
     }
 
     /// Upstream toLineChanges converts both line and character coordinates.
