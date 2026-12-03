@@ -240,8 +240,9 @@ comparison at the pinned upstream commit classifies the files as follows:
      are observable signals (landed).
   6. Workbench `multiDiffEditor.ts`: its context keys are already owned by
      `workbench/browser/contextkeys.zig` and updated from the active pane, so
-     no per-pane bindContextKey is needed. Preferences, input resolving state
-     and file-list visibility now publish observables (landed).
+     no per-pane bindContextKey is needed. Preferences, input resolving state,
+     file-list visibility and the variant setting now publish observables
+     (landed).
   7. Testing `testServiceImpl.ts` / `mainThreadTesting.ts` (provider count
      and capability keys landed through `bindContextKey`; the controller
      label/capability map itself is still plain), code-action light bulb, and
