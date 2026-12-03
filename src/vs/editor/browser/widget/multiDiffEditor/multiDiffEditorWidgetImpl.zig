@@ -21,6 +21,7 @@ const theme_service = @import("../../../../platform/theme/common/themeService.zi
 const editor_theme = @import("../../../common/editorTheme.zig");
 const DiffWordWrap = @import("../diffEditor/diffEditorOptions.zig").DiffWordWrap;
 const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
+const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 
 /// Upstream layout debug DTO. Allocated URI labels and item arrays belong
 /// to the caller's arena; the live scroll layout is never retained by a log.
@@ -139,9 +140,9 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         padding: PaddingItem,
         model: ?*model.MultiDiffEditorViewModel = null,
         hovered_item: ?*model.DocumentDiffItemViewModel = null,
-        items_listener: ?usize = null,
-        active_listener: ?usize = null,
-        loading_listener: ?usize = null,
+        items_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
+        active_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
+        loading_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
         context_keys_listener: ?usize = null,
         layout_listener: ?usize = null,
         preserve_focus_on_load: bool = false,
@@ -216,9 +217,9 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         fn detachModel(self: *Self) void {
             self.leaveEditorHover();
             if (self.model) |value| {
-                if (self.items_listener) |id| value.on_did_change_items.unlisten(id);
-                if (self.active_listener) |id| value.on_did_change_active_item.unlisten(id);
-                if (self.loading_listener) |id| value.on_did_change_loading.unlisten(id);
+                if (self.items_listener) |listener| listener.destroy();
+                if (self.active_listener) |listener| listener.destroy();
+                if (self.loading_listener) |listener| listener.destroy();
                 if (self.context_keys_listener) |id| if (value.model.on_did_change_context_keys) |changed| changed.unlisten(id);
             }
             self.context_keys_listener = null;
@@ -243,9 +244,9 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 self.model = value;
                 self.initialized_active = false;
                 if (value) |source| {
-                    self.items_listener = try source.on_did_change_items.listen(self, onItemsChanged);
-                    self.active_listener = try source.on_did_change_active_item.listen(self, onActiveChanged);
-                    self.loading_listener = try source.on_did_change_loading.listen(self, onLoadingChanged);
+                    self.items_listener = try runOnChangeModule.runOnChange(void, void, self.allocator, source.on_did_change_items.observable(), self, onItemsChangedSignal);
+                    self.active_listener = try runOnChangeModule.runOnChange(void, void, self.allocator, source.on_did_change_active_item.observable(), self, onActiveChangedSignal);
+                    self.loading_listener = try runOnChangeModule.runOnChange(void, void, self.allocator, source.on_did_change_loading.observable(), self, onLoadingChangedSignal);
                     if (source.model.on_did_change_context_keys) |changed| self.context_keys_listener = try changed.listen(self, onContextKeysChanged);
                 }
             }
@@ -257,7 +258,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             try self.updateItems();
             if (!model_changed) if (state) |saved| try self.setViewState(saved);
         }
-        fn onItemsChanged(_: void, self: *Self) !void {
+        fn onItemsChangedSignal(self: *Self, _: void, _: void, _: []const void) !void {
             try self.updateItems();
         }
         fn onContextKeysChanged(_: void, self: *Self) !void {
@@ -266,7 +267,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         pub fn getContextKey(self: *const Self, key: []const u8) ?@import("../../../../platform/contextkey/common/contextkey.zig").ContextKeyValue {
             return if (self.model) |source| source.model.getContextKey(key) else null;
         }
-        fn onLoadingChanged(_: void, self: *Self) !void {
+        fn onLoadingChangedSignal(self: *Self, _: void, _: void, _: []const void) !void {
             self.finishRestoredDocs();
             try self.on_did_change_layout.fire({});
         }
@@ -276,7 +277,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 self.pending_state = null;
             };
         }
-        fn onActiveChanged(_: void, self: *Self) !void {
+        fn onActiveChangedSignal(self: *Self, _: void, _: void, _: []const void) !void {
             for (self.manager.items) |managed| if (managed.binding()) |binding| try binding.template.updateHeader(binding.item);
             try self.on_did_change_active_control.fire({});
             try self.on_did_change_layout.fire({});

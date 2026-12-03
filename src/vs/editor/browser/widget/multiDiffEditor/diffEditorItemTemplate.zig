@@ -133,7 +133,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
             vertical_update: dispatch.Task = .{},
             highlight_timeout: dispatch.Task = .{},
             highlighted_model: ?*TextModel = null,
-            options_listener: ?usize = null,
+            options_listener: ?*@import("../../../../base/common/observableInternal/utils/runOnChange.zig").RunOnChange(void, void) = null,
             original_size_listener: ?usize = null,
             modified_size_listener: ?usize = null,
             editor_focus_listener: ?SignalSubscription = null,
@@ -223,7 +223,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                 self.vertical_update.schedule(null);
                 self.measured_height = self.observed_height;
             }
-            fn onOptionsChanged(_: void, self: *Binding) !void {
+            fn onOptionsChangedSignal(self: *Binding, _: void, _: void, _: []const void) !void {
                 try self.updateOptions();
             }
             const EditorAnchor = struct {
@@ -552,7 +552,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                 self.clearHighlight();
                 self.unmountToolbar();
                 if (self.editor_focus_listener) |listener| listener.dispose();
-                if (self.options_listener) |id| self.item.on_did_change_options.unlisten(id);
+                if (self.options_listener) |listener| listener.destroy();
                 if (self.editor) |editor| {
                     if (self.original_size_listener) |id| editor.original_editor.viewLayout().onDidContentSizeChange().unlisten(id);
                     if (self.modified_size_listener) |id| editor.modified_editor.viewLayout().onDidContentSizeChange().unlisten(id);
@@ -960,7 +960,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                 binding.observeHeight();
                 binding.flushHeight();
             }
-            binding.options_listener = try item.on_did_change_options.listen(binding, Binding.onOptionsChanged);
+            binding.options_listener = try @import("../../../../base/common/observableInternal/utils/runOnChange.zig").runOnChange(void, void, self.allocator, item.on_did_change_options.observable(), binding, Binding.onOptionsChangedSignal);
             try self.updateHeader(item);
             try binding.mountToolbar();
             return binding;

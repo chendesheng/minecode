@@ -13,6 +13,7 @@ const Selection = @import("../../../common/core/selection.zig").Selection;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
+const observableSignalModule = @import("../../../../base/common/observableInternal/observables/observableSignal.zig");
 const time = @import("../../../../base/common/timeCompat.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const Worker = @import("../../services/editorWorkerService.zig").EditorWorkerService;
@@ -36,7 +37,7 @@ pub const DocumentDiffItemViewModel = struct {
     isFocused: bool = false,
     isReady: bool = false,
     change: Emitter(void),
-    on_did_change_options: Emitter(void),
+    on_did_change_options: *observableSignalModule.ObservableSignal(void),
     diff_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
     options_listener: ?usize = null,
     ready_task: dispatch.Task = .{},
@@ -93,6 +94,8 @@ pub const DocumentDiffItemViewModel = struct {
         const modified = try getDocument(owner, document.modified, key, "modified");
         errdefer modified.release();
         const options = effectiveOptions(document.options);
+        const options_changed = try observableSignalModule.observableSignal(void, allocator, "DocumentDiffItemViewModel.optionsChanged", null);
+        errdefer options_changed.destroy();
         self.* = .{
             .allocator = allocator,
             .owner = owner,
@@ -105,7 +108,7 @@ pub const DocumentDiffItemViewModel = struct {
             .identity = @intFromPtr(self),
             .lastTemplateData = .{},
             .change = .init(allocator),
-            .on_did_change_options = .init(allocator),
+            .on_did_change_options = options_changed,
             .ready_task = .{ .context = self, .queue = owner.queue, .run = onReadyDeadline },
             .notify_task = .{ .context = self, .queue = owner.queue, .run = onNotifyDeadline },
         };
@@ -115,7 +118,7 @@ pub const DocumentDiffItemViewModel = struct {
             self.diffEditorViewModel.deinit();
             self.documentDiffItem.release();
             self.change.deinit();
-            self.on_did_change_options.deinit();
+            self.on_did_change_options.destroy();
         }
         try self.diffEditorViewModel.setPersistentUnchangedRegionOptions(regionOptions(options));
         try self.diffEditorViewModel.startListening();
@@ -146,7 +149,7 @@ pub const DocumentDiffItemViewModel = struct {
         if (self.options_listener) |listener| self.documentDiffItem.onOptionsDidChange.unlisten(listener);
         self.diffEditorViewModel.deinit();
         self.change.deinit();
-        self.on_did_change_options.deinit();
+        self.on_did_change_options.destroy();
         self.original.release();
         self.modified.release();
         self.documentDiffItem.release();
@@ -178,7 +181,7 @@ pub const DocumentDiffItemViewModel = struct {
             try self.owner.setActive(self);
         } else if (self.owner.focusedDiffItem == self) {
             self.owner.focusedDiffItem = null;
-            try self.owner.on_did_change_active_item.fire({});
+            self.owner.on_did_change_active_item.trigger(null, null);
         }
     }
     pub fn setCollapsed(self: *DocumentDiffItemViewModel, collapsed: bool) !void {
@@ -220,7 +223,7 @@ pub const DocumentDiffItemViewModel = struct {
     fn onOptionsChanged(_: void, self: *DocumentDiffItemViewModel) !void {
         const options = effectiveOptions(self.documentDiffItem.options);
         if (std.meta.eql(self.options, options)) {
-            try self.on_did_change_options.fire({});
+            self.on_did_change_options.trigger(null, null);
             return;
         }
         self.options = options;
@@ -231,7 +234,7 @@ pub const DocumentDiffItemViewModel = struct {
             if (changed) self.diffEditorViewModel.requestRecompute(0);
         }
         try self.diffEditorViewModel.setPersistentUnchangedRegionOptions(regionOptions(options));
-        try self.on_did_change_options.fire({});
+        self.on_did_change_options.trigger(null, null);
     }
 };
 
@@ -248,21 +251,28 @@ pub const MultiDiffEditorViewModel = struct {
     activeDiffItem: ?*DocumentDiffItemViewModel = null,
     document_listener: ?usize = null,
     last_error: ?anyerror = null,
-    on_did_change_items: Emitter(void),
-    on_did_change_active_item: Emitter(void),
-    on_did_change_loading: Emitter(void),
+    on_did_change_items: *observableSignalModule.ObservableSignal(void),
+    on_did_change_active_item: *observableSignalModule.ObservableSignal(void),
+    on_did_change_loading: *observableSignalModule.ObservableSignal(void),
 
     pub fn create(allocator: Allocator, io: Io, source: model.IMultiDiffEditorModel, queue: *dispatch.Queue, worker: ?WorkerServices) !*MultiDiffEditorViewModel {
         const self = try allocator.create(MultiDiffEditorViewModel);
+        errdefer allocator.destroy(self);
+        const items_changed = try observableSignalModule.observableSignal(void, allocator, "MultiDiffEditorViewModel.itemsChanged", null);
+        errdefer items_changed.destroy();
+        const active_changed = try observableSignalModule.observableSignal(void, allocator, "MultiDiffEditorViewModel.activeItemChanged", null);
+        errdefer active_changed.destroy();
+        const loading_changed = try observableSignalModule.observableSignal(void, allocator, "MultiDiffEditorViewModel.loadingChanged", null);
+        errdefer loading_changed.destroy();
         self.* = .{
             .allocator = allocator,
             .io = io,
             .model = source,
             .queue = queue,
             .worker = worker,
-            .on_did_change_items = .init(allocator),
-            .on_did_change_active_item = .init(allocator),
-            .on_did_change_loading = .init(allocator),
+            .on_did_change_items = items_changed,
+            .on_did_change_active_item = active_changed,
+            .on_did_change_loading = loading_changed,
         };
         errdefer self.destroy();
         self.document_listener = try source.on_did_change_documents.listen(self, onDocumentsChanged);
@@ -273,9 +283,9 @@ pub const MultiDiffEditorViewModel = struct {
         if (self.document_listener) |listener| self.model.on_did_change_documents.unlisten(listener);
         self.releaseItems(self.pending);
         self.releaseItems(self.items);
-        self.on_did_change_items.deinit();
-        self.on_did_change_active_item.deinit();
-        self.on_did_change_loading.deinit();
+        self.on_did_change_items.destroy();
+        self.on_did_change_active_item.destroy();
+        self.on_did_change_loading.destroy();
         self.allocator.destroy(self);
     }
     fn releaseItems(self: *MultiDiffEditorViewModel, items: []*DocumentDiffItemViewModel) void {
@@ -314,7 +324,7 @@ pub const MultiDiffEditorViewModel = struct {
     fn setLoading(self: *MultiDiffEditorViewModel, value: bool) !void {
         if (self.isLoading == value) return;
         self.isLoading = value;
-        try self.on_did_change_loading.fire({});
+        self.on_did_change_loading.trigger(null, null);
     }
     fn publishReady(self: *MultiDiffEditorViewModel) !void {
         for (self.pending) |item| if (!item.isReady) return;
@@ -331,8 +341,8 @@ pub const MultiDiffEditorViewModel = struct {
             };
             if (active_removed) self.activeDiffItem = null;
             // Consumers release bindings while the previous items are alive.
-            try self.on_did_change_items.fire({});
-            if (active_removed) try self.on_did_change_active_item.fire({});
+            self.on_did_change_items.trigger(null, null);
+            if (active_removed) self.on_did_change_active_item.trigger(null, null);
         }
         try self.setLoading(self.model.documents(self.model.context) == .loading);
     }
@@ -340,7 +350,7 @@ pub const MultiDiffEditorViewModel = struct {
         if (item) |value| if (std.mem.indexOfScalar(*DocumentDiffItemViewModel, self.items, value) == null) return error.UnknownDiffItem;
         if (self.activeDiffItem == item) return;
         self.activeDiffItem = item;
-        try self.on_did_change_active_item.fire({});
+        self.on_did_change_active_item.trigger(null, null);
     }
     pub fn collapseAll(self: *MultiDiffEditorViewModel) !void {
         for (self.items) |item| try item.setCollapsed(true);

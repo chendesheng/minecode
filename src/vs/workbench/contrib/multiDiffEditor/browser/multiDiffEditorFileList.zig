@@ -12,6 +12,7 @@ const common = @import("../common/multiDiffEditor.zig");
 const css = @import("media/multiDiffEditorWithFileList_css.zig");
 const widget_mod = @import("../../../../editor/browser/widget/multiDiffEditor/multiDiffEditorWidget.zig");
 const model = @import("../../../../editor/browser/widget/multiDiffEditor/multiDiffEditorViewModel.zig");
+const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const ResourceTree = @import("../../../../base/common/resourceTree.zig").ResourceTree;
 const object_tree = @import("../../../../base/browser/ui/tree/compressibleObjectTree.zig");
@@ -114,7 +115,7 @@ pub fn MultiDiffEditorFileList(comptime View: type) type {
         files: []*FileRow = &.{},
         folders: []*FolderRow = &.{},
         model_value: ?*model.MultiDiffEditorViewModel = null,
-        model_listener: ?event.SignalSubscription = null,
+        model_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
         layout_listener: ?event.SignalSubscription = null,
         workspace_listener: ?event.SignalSubscription = null,
         mode: common.MultiDiffEditorFileListViewMode,
@@ -153,7 +154,7 @@ pub fn MultiDiffEditorFileList(comptime View: type) type {
             return self;
         }
         fn detachListeners(self: *Self) void {
-            if (self.model_listener) |listener| listener.dispose();
+            if (self.model_listener) |listener| listener.destroy();
             if (self.layout_listener) |listener| listener.dispose();
             if (self.workspace_listener) |listener| listener.dispose();
             self.model_listener = null;
@@ -178,13 +179,13 @@ pub fn MultiDiffEditorFileList(comptime View: type) type {
         }
         pub fn setModel(self: *Self, value: ?*model.MultiDiffEditorViewModel) !void {
             if (self.model_value == value) return;
-            if (self.model_listener) |listener| listener.dispose();
+            if (self.model_listener) |listener| listener.destroy();
             self.model_listener = null;
             self.model_value = value;
-            if (value) |vm| self.model_listener = try vm.on_did_change_items.listenDisposable(self, onItems);
+            if (value) |vm| self.model_listener = try runOnChangeModule.runOnChange(void, void, self.allocator, vm.on_did_change_items.observable(), self, onItemsSignal);
             try self.rebuild();
         }
-        fn onItems(_: void, self: *Self) !void {
+        fn onItemsSignal(self: *Self, _: void, _: void, _: []const void) !void {
             try self.rebuild();
         }
         fn onLayout(_: void, self: *Self) !void {
