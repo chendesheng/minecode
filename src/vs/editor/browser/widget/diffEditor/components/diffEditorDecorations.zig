@@ -15,6 +15,7 @@ const range_mapping = @import("../../../../common/diff/rangeMapping.zig");
 const Range = @import("../../../../common/core/range.zig").Range;
 const zones = @import("./diffEditorViewZones/diffEditorViewZones.zig");
 const registrations = @import("../registrations.contribution.zig");
+const observableModule = @import("../../../../../base/common/observableInternal/observables/observableValue.zig");
 
 pub const ModelDecorationOptions = model_mod.ModelDecorationOptions;
 pub const ModelDeltaDecoration = model_mod.ModelDeltaDecoration;
@@ -44,7 +45,7 @@ pub const DiffEditorDecorations = struct {
     modified_model: *TextModel,
     original_owner: usize,
     modified_owner: usize,
-    config: Config,
+    config_observable: *observableModule.ObservableValue(Config, void),
     original_ids: []u64 = &.{},
     modified_ids: []u64 = &.{},
     injected_options: std.ArrayList(*ModelDecorationOptions) = .empty,
@@ -69,14 +70,16 @@ pub const DiffEditorDecorations = struct {
         original_owner: usize,
         modified_owner: usize,
         config: Config,
-    ) DiffEditorDecorations {
+    ) !DiffEditorDecorations {
+        const config_observable = try observableModule.observableValue(Config, void, allocator, "DiffEditorDecorations.config", config, null);
+        errdefer config_observable.destroy();
         var self = DiffEditorDecorations{
             .allocator = allocator,
             .original_model = original_model,
             .modified_model = modified_model,
             .original_owner = original_owner,
             .modified_owner = modified_owner,
-            .config = config,
+            .config_observable = config_observable,
             .line_insert = undefined,
             .line_delete = undefined,
             .char_insert = undefined,
@@ -96,6 +99,7 @@ pub const DiffEditorDecorations = struct {
 
     pub fn deinit(self: *DiffEditorDecorations) void {
         self.detach();
+        self.config_observable.destroy();
         self.* = undefined;
     }
 
@@ -112,30 +116,34 @@ pub const DiffEditorDecorations = struct {
         self.freeInjectedOptions(&self.injected_options);
     }
 
+    pub fn currentConfig(self: *const DiffEditorDecorations) Config {
+        return self.config_observable.get();
+    }
+
     pub fn setConfig(self: *DiffEditorDecorations, config: Config, state: *const DiffState, show_moves: bool) !void {
         try self.setConfigWithMoveState(config, state, show_moves, null, null);
     }
 
     pub fn setConfigWithMoveState(self: *DiffEditorDecorations, config: Config, state: *const DiffState, show_moves: bool, active: ?usize, compare: ?usize) !void {
-        if (!std.meta.eql(self.config, config)) {
+        if (!std.meta.eql(self.currentConfig(), config)) {
             // Remove before rewriting the option values: the model buckets
             // decorations by the options it saw at insertion time.
             self.detach();
-            self.config = config;
+            self.config_observable.set(config, null, null);
             self.buildOptions();
         }
         try self.updateWithMoveState(state, show_moves, active, compare);
     }
 
     fn buildOptions(self: *DiffEditorDecorations) void {
-        self.line_insert = if (self.config.render_indicators)
-            registrations.diffLineAddDecorationBackgroundWithIndicator(self.config.render_overview_ruler)
+        self.line_insert = if (self.currentConfig().render_indicators)
+            registrations.diffLineAddDecorationBackgroundWithIndicator(self.currentConfig().render_overview_ruler)
         else
-            registrations.diffLineAddDecorationBackground(self.config.render_overview_ruler);
-        self.line_delete = if (self.config.render_indicators)
-            registrations.diffLineDeleteDecorationBackgroundWithIndicator(self.config.render_overview_ruler)
+            registrations.diffLineAddDecorationBackground(self.currentConfig().render_overview_ruler);
+        self.line_delete = if (self.currentConfig().render_indicators)
+            registrations.diffLineDeleteDecorationBackgroundWithIndicator(self.currentConfig().render_overview_ruler)
         else
-            registrations.diffLineDeleteDecorationBackground(self.config.render_overview_ruler);
+            registrations.diffLineDeleteDecorationBackground(self.currentConfig().render_overview_ruler);
         self.char_insert = registrations.diffAddDecoration;
         self.char_delete = registrations.diffDeleteDecoration;
         self.whole_line_char_insert = registrations.diffWholeLineAddDecoration;
@@ -207,14 +215,14 @@ pub const DiffEditorDecorations = struct {
                 if (change.modified.toInclusiveRange()) |range| try modified_decorations.append(.{ .range = range, .options = &self.whole_line_char_insert });
                 continue;
             }
-            const use_inline = self.config.use_true_inline_view and zones.allowsTrueInlineDiffRendering(change);
+            const use_inline = self.currentConfig().use_true_inline_view and zones.allowsTrueInlineDiffRendering(change);
             for (change.inner_changes orelse &.{}) |inner| {
                 if (change.original.contains(inner.originalRange.startLineNumber)) {
-                    const option = if (inner.originalRange.isEmpty() and self.config.show_empty_decorations) &self.char_delete_empty else &self.char_delete;
+                    const option = if (inner.originalRange.isEmpty() and self.currentConfig().show_empty_decorations) &self.char_delete_empty else &self.char_delete;
                     try original_decorations.append(.{ .range = inner.originalRange, .options = option });
                 }
                 if (change.modified.contains(inner.modifiedRange.startLineNumber)) {
-                    const option = if (inner.modifiedRange.isEmpty() and self.config.show_empty_decorations and !use_inline) &self.char_insert_empty else &self.char_insert;
+                    const option = if (inner.modifiedRange.isEmpty() and self.currentConfig().show_empty_decorations and !use_inline) &self.char_insert_empty else &self.char_insert;
                     try modified_decorations.append(.{ .range = inner.modifiedRange, .options = option });
                 }
                 if (use_inline) {
@@ -378,7 +386,7 @@ test "diffEditorDecorations: real line and char classes without filler model dec
         fixture.original.deinit();
     }
 
-    var decorations = DiffEditorDecorations.init(allocator, fixture.original.model, fixture.modified.model, 100, 101, .{});
+    var decorations = try DiffEditorDecorations.init(allocator, fixture.original.model, fixture.modified.model, 100, 101, .{});
     defer decorations.deinit();
     try decorations.update(&fixture.state, false);
 
@@ -418,7 +426,7 @@ test "diffEditorDecorations: detach clears both sides" {
         fixture.original.deinit();
     }
 
-    var decorations = DiffEditorDecorations.init(allocator, fixture.original.model, fixture.modified.model, 200, 201, .{});
+    var decorations = try DiffEditorDecorations.init(allocator, fixture.original.model, fixture.modified.model, 200, 201, .{});
     defer decorations.deinit();
     try decorations.update(&fixture.state, false);
     try testing.expect(decorations.modifiedDecorationCount() > 0);
@@ -442,7 +450,7 @@ test "diffEditorDecorations: pure insertion and deletion have both whole-line va
             fixture.modified.deinit();
             fixture.original.deinit();
         }
-        var decorations = DiffEditorDecorations.init(allocator, fixture.original.model, fixture.modified.model, 200, 201, .{});
+        var decorations = try DiffEditorDecorations.init(allocator, fixture.original.model, fixture.modified.model, 200, 201, .{});
         defer decorations.deinit();
         try decorations.update(&fixture.state, false);
         const actual = if (insert) try fixture.modified.model.getAllDecorations(201, false) else try fixture.original.model.getAllDecorations(200, false);

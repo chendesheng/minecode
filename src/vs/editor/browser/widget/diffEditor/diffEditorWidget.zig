@@ -694,7 +694,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             // struct assignment below).
             const decorations = try allocator.create(DiffEditorDecorations);
             errdefer allocator.destroy(decorations);
-            decorations.* = DiffEditorDecorations.init(
+            decorations.* = try DiffEditorDecorations.init(
                 allocator,
                 original_editor.model,
                 modified_editor.model,
@@ -938,7 +938,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         }
 
         fn updateDiffDecorations(self: *Self) !void {
-            var config = self.decorations.config;
+            var config = self.decorations.currentConfig();
             config.render_indicators = self.currentOptions().render_indicators;
             config.show_empty_decorations = self.currentOptions().show_empty_decorations;
             config.use_true_inline_view = self.currentOptions().use_true_inline_view and self.inline_mode;
@@ -1011,7 +1011,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 // so ToggleWordWrapController can restore any transient model state.
                 self.original_editor.setWordWrapOverride2(.inherit);
             }
-            var config = self.decorations.config;
+            var config = self.decorations.currentConfig();
             config.use_true_inline_view = self.currentOptions().use_true_inline_view and inline_mode;
             try self.decorations.setConfig(config, self.state().?, self.currentOptions().show_moves and !inline_mode);
         }
