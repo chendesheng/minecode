@@ -14,6 +14,7 @@ const LineRange = @import("../../../../common/core/ranges/lineRange.zig").LineRa
 const offsets = @import("../../../../common/core/ranges/offsetRange.zig");
 const EventHandler = @import("../../../../common/viewEventHandler.zig").ViewEventHandler;
 const events = @import("../../../../common/viewEvents.zig");
+const runOnChangeModule = @import("../../../../../base/common/observableInternal/utils/runOnChange.zig");
 
 pub const LinesLayout = struct {
     allocator: std.mem.Allocator,
@@ -103,7 +104,8 @@ pub const MovedBlocksLinesFeature = struct {
     last_focus_original: bool = false,
     connections: []Connection = &.{},
     track_count: usize = 0,
-    move_listener: ?usize = null,
+    move_listener: ?*runOnChangeModule.RunOnChange(?usize, void) = null,
+    compare_listener: ?*runOnChangeModule.RunOnChange(?usize, void) = null,
     initialized: bool = true,
     callback_context: *anyopaque,
     on_width_changed: *const fn (*anyopaque) void,
@@ -200,14 +202,16 @@ pub const MovedBlocksLinesFeature = struct {
             pane.editor.addViewEventHandler(&pane.handler);
         }
         errdefer self.deinit();
-        self.move_listener = try model.on_did_change_active_move.listen(self, onMoveChanged);
+        self.move_listener = try runOnChangeModule.runOnChange(?usize, void, self.allocator, model.activeMovedTextObservable(), self, onActiveMoveChanged);
+        self.compare_listener = try runOnChangeModule.runOnChange(?usize, void, self.allocator, model.movedTextToCompareObservable(), self, onCompareChanged);
     }
 
     pub fn deinit(self: *MovedBlocksLinesFeature) void {
         if (!self.initialized) return;
         self.initialized = false;
         self.updating = true;
-        if (self.move_listener) |id| self.model.on_did_change_active_move.unlisten(id);
+        if (self.move_listener) |listener| listener.destroy();
+        if (self.compare_listener) |listener| listener.destroy();
         self.alignment.beginBatch();
         defer self.alignment.endBatch();
         for ([_]*Pane{ &self.original, &self.modified }) |pane| {
@@ -348,6 +352,14 @@ pub const MovedBlocksLinesFeature = struct {
             }
         }
         self.model.setMovedTextFromCursor(active);
+    }
+
+    fn onActiveMoveChanged(self: *MovedBlocksLinesFeature, _: ?usize, _: ?usize, _: []const void) anyerror!void {
+        try onMoveChanged({}, self);
+    }
+
+    fn onCompareChanged(self: *MovedBlocksLinesFeature, _: ?usize, _: ?usize, _: []const void) anyerror!void {
+        try onMoveChanged({}, self);
     }
 
     fn onMoveChanged(_: void, self: *MovedBlocksLinesFeature) anyerror!void {

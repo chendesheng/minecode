@@ -26,6 +26,7 @@ const InternalModelContentChangeEvent = @import("../../../common/textModelEvents
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 const transactionModule = @import("../../../../base/common/observableInternal/transaction.zig");
+const derivedModule = @import("../../../../base/common/observableInternal/observables/derived.zig");
 const ITransaction = @import("../../../../base/common/observableInternal/base.zig").ITransaction;
 
 pub const DetailedLineRangeMapping = range_mapping.DetailedLineRangeMapping;
@@ -264,6 +265,18 @@ const RegionsRetirement = struct {
     }
 };
 
+const MovedTextContext = struct {
+    compare: *observableModule.ObservableValue(?usize, void),
+    cursor: *observableModule.ObservableValue(?usize, void),
+    hovered: *observableModule.ObservableValue(?usize, void),
+};
+
+fn computeActiveMovedText(context: *MovedTextContext, reader: *derivedModule.DerivedReader(void)) anyerror!?usize {
+    return (reader.read(?usize, context.compare.observable())) orelse
+        (reader.read(?usize, context.hovered.observable())) orelse
+        (reader.read(?usize, context.cursor.observable()));
+}
+
 const PublishDiff = struct {
     self: *DiffEditorViewModel,
     next: *DiffState,
@@ -286,10 +299,11 @@ pub const DiffEditorViewModel = struct {
     hide_unchanged_regions: bool = false,
     region_track_options: model_mod.ModelDecorationOptions = model_mod.ModelDecorationOptions.init("unchanged", .AlwaysGrowsWhenTypingAtEdges),
     on_did_change_unchanged_regions: Emitter(UnchangedRegionsChange),
-    on_did_change_active_move: Emitter(void),
     moved_text_to_compare_observable: *observableModule.ObservableValue(?usize, void),
     active_moved_text_from_cursor_observable: *observableModule.ObservableValue(?usize, void),
     hovered_moved_text_observable: *observableModule.ObservableValue(?usize, void),
+    active_moved_text_observable: *derivedModule.Derived(?usize, void, void),
+    moved_text_context: *MovedTextContext,
     computed_once: bool = false,
     is_diff_up_to_date_observable: *observableModule.ObservableValue(bool, void),
     worker: ?*Worker = null,
@@ -322,6 +336,11 @@ pub const DiffEditorViewModel = struct {
         errdefer moved_from_cursor.destroy();
         const moved_hovered = try observableModule.observableValue(?usize, void, allocator, "DiffEditorViewModel.hoveredMovedText", null, null);
         errdefer moved_hovered.destroy();
+        const moved_context = try allocator.create(MovedTextContext);
+        errdefer allocator.destroy(moved_context);
+        moved_context.* = .{ .compare = moved_to_compare, .cursor = moved_from_cursor, .hovered = moved_hovered };
+        const active_moved = try derivedModule.derivedOpts(?usize, allocator, .{ .debug_name = "DiffEditorViewModel.activeMovedText" }, moved_context, computeActiveMovedText, null);
+        errdefer active_moved.destroy();
         const regions_state = try observableModule.observableValue(?*UnchangedRegionsState, void, allocator, "DiffEditorViewModel.unchangedRegions", null, null);
         errdefer regions_state.destroy();
         const regions_retirement = try allocator.create(RegionsRetirement);
@@ -340,13 +359,14 @@ pub const DiffEditorViewModel = struct {
             .options_observable = options_observable,
             .on_did_change = Emitter(void).init(allocator),
             .on_did_change_unchanged_regions = Emitter(UnchangedRegionsChange).init(allocator),
-            .on_did_change_active_move = Emitter(void).init(allocator),
             .is_diff_up_to_date_observable = is_up_to_date,
             .state_observable = state,
             .state_retirement = retirement,
             .moved_text_to_compare_observable = moved_to_compare,
             .active_moved_text_from_cursor_observable = moved_from_cursor,
             .hovered_moved_text_observable = moved_hovered,
+            .active_moved_text_observable = active_moved,
+            .moved_text_context = moved_context,
             .regions_observable = regions_state,
             .regions_retirement = regions_retirement,
         };
@@ -374,6 +394,8 @@ pub const DiffEditorViewModel = struct {
         self.moved_text_to_compare_observable.destroy();
         self.active_moved_text_from_cursor_observable.destroy();
         self.hovered_moved_text_observable.destroy();
+        self.active_moved_text_observable.destroy();
+        self.allocator.destroy(self.moved_text_context);
         self.regions_observable.destroy();
         self.regions_retirement.deinit();
         self.allocator.destroy(self.regions_retirement);
@@ -381,7 +403,6 @@ pub const DiffEditorViewModel = struct {
         self.allocator.destroy(self.state_retirement);
         self.on_did_change.deinit();
         self.on_did_change_unchanged_regions.deinit();
-        self.on_did_change_active_move.deinit();
         self.is_diff_up_to_date_observable.destroy();
         self.* = undefined;
     }
@@ -557,28 +578,31 @@ pub const DiffEditorViewModel = struct {
         return self.moved_text_to_compare_observable.get();
     }
 
+    pub fn movedTextToCompareObservable(self: *DiffEditorViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable(?usize) {
+        return self.moved_text_to_compare_observable.observable();
+    }
+
     pub fn activeMovedText(self: *const DiffEditorViewModel) ?usize {
-        return self.moved_text_to_compare_observable.get() orelse self.hovered_moved_text_observable.get() orelse self.active_moved_text_from_cursor_observable.get();
+        return self.active_moved_text_observable.get();
+    }
+
+    pub fn activeMovedTextObservable(self: *DiffEditorViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable(?usize) {
+        return self.active_moved_text_observable.observable();
     }
 
     pub fn setMovedTextFromCursor(self: *DiffEditorViewModel, index: ?usize) void {
-        const previous = self.activeMovedText();
         const compare = self.moved_text_to_compare_observable.get();
         if (compare != index) self.moved_text_to_compare_observable.set(null, null, null);
         self.active_moved_text_from_cursor_observable.set(index, null, null);
-        if (previous != self.activeMovedText() or compare != self.moved_text_to_compare_observable.get()) self.on_did_change_active_move.fire({}) catch {};
     }
 
     pub fn setHoveredMovedText(self: *DiffEditorViewModel, index: ?usize) void {
-        const previous = self.activeMovedText();
         self.hovered_moved_text_observable.set(index, null, null);
-        if (previous != self.activeMovedText()) self.on_did_change_active_move.fire({}) catch {};
     }
 
     pub fn setMovedTextToCompare(self: *DiffEditorViewModel, index: ?usize) void {
         if (self.moved_text_to_compare_observable.get() == index) return;
         self.moved_text_to_compare_observable.set(index, null, null);
-        self.on_did_change_active_move.fire({}) catch {};
     }
 
     pub fn regionsState(self: *const DiffEditorViewModel) ?*UnchangedRegionsState {

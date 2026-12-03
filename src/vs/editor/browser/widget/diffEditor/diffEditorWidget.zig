@@ -22,6 +22,7 @@ const EditorDocument = @import("../codeEditor/codeEditorWidgetTerminal.zig").Edi
 const TextEdit = @import("../codeEditor/codeEditorWidgetTerminal.zig").TextEdit;
 const terminal_input = @import("../codeEditor/codeEditorWidgetTerminalInput.zig");
 const diff_view_model = @import("./diffEditorViewModel.zig");
+const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 const diff_editor_options = @import("./diffEditorOptions.zig");
 const diff_editor_editors = @import("./components/diffEditorEditors.zig");
 const accessible_module = @import("./components/accessibleDiffViewer.zig");
@@ -197,7 +198,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
         revert_buttons: revert_feature.RevertButtonsFeature = undefined,
         screen_x: usize = 0,
         screen_y: usize = 0,
-        move_listener: ?usize = null,
+        move_listener: ?*runOnChangeModule.RunOnChange(?usize, void) = null,
+        compare_listener: ?*runOnChangeModule.RunOnChange(?usize, void) = null,
         diff_listener: ?usize = null,
         context_state: ContextState = .{},
         on_did_change_model: Emitter(void),
@@ -736,8 +738,10 @@ pub fn DiffEditorWidget(comptime View: type) type {
             errdefer self.revert_buttons.deinit();
             try self.moved_blocks.init(allocator, self.view_model, &self.zones, original_editor, original_view.viewZones(), modified_editor, modified_view.viewZones(), self, onMoveWidthChanged, onCompareMove);
             errdefer self.moved_blocks.deinit();
-            self.move_listener = try self.view_model.on_did_change_active_move.listen(self, onMoveStateChanged);
-            errdefer self.view_model.on_did_change_active_move.unlisten(self.move_listener.?);
+            self.move_listener = try runOnChangeModule.runOnChange(?usize, void, allocator, self.view_model.activeMovedTextObservable(), self, onActiveMoveChanged);
+            errdefer self.move_listener.?.destroy();
+            self.compare_listener = try runOnChangeModule.runOnChange(?usize, void, allocator, self.view_model.movedTextToCompareObservable(), self, onCompareChanged);
+            errdefer self.compare_listener.?.destroy();
             self.diff_listener = try self.view_model.on_did_change.listen(self, onDiffStateChanged);
             errdefer self.view_model.on_did_change.unlisten(self.diff_listener.?);
             try self.view_model.startListening();
@@ -804,7 +808,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.accessible_viewer.close();
             self.inline_margin_menu.deinit();
             if (self.diff_listener) |id| self.view_model.on_did_change.unlisten(id);
-            if (self.move_listener) |id| self.view_model.on_did_change_active_move.unlisten(id);
+            if (self.move_listener) |listener| listener.destroy();
+            if (self.compare_listener) |listener| listener.destroy();
             self.diff_listener = null;
             self.move_listener = null;
             self.moved_blocks.deinit();
@@ -1805,6 +1810,14 @@ pub fn DiffEditorWidget(comptime View: type) type {
             const self: *Self = @ptrCast(@alignCast(context));
             self.setFocus(if (original) .original else .modified);
             self.view_model.setMovedTextToCompare(if (self.view_model.movedTextToCompare() == index) null else index);
+        }
+
+        fn onActiveMoveChanged(self: *Self, _: ?usize, _: ?usize, _: []const void) anyerror!void {
+            try onMoveStateChanged({}, self);
+        }
+
+        fn onCompareChanged(self: *Self, _: ?usize, _: ?usize, _: []const void) anyerror!void {
+            try onMoveStateChanged({}, self);
         }
 
         fn onMoveStateChanged(_: void, self: *Self) anyerror!void {
