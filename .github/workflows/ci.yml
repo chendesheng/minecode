@@ -249,6 +249,30 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
+      # The installed application driver currently uses POSIX PTY APIs.
+      # Keep the complete native and extension-host suite above on all OSes.
+      - name: Test installed TUI workflows (POSIX)
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && runner.os != 'Windows' }}
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/minecode-e2e"
+          python -m venv "$RUNNER_TEMP/minecode-e2e-venv"
+          py="$RUNNER_TEMP/minecode-e2e-venv/bin/python"
+          "$py" -m pip install -r scripts/e2e/requirements.txt
+          "$py" -m unittest discover -s scripts/e2e -p 'test_*.py'
+          zig build host
+          scripts/install.sh --local --output-dir "$prefix"
+          "$py" scripts/e2e/run.py --install-dir "$prefix" --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+      - name: Preserve installed TUI failure artifacts
+        if: ${{ failure() && runner.os != 'Windows' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-tui-e2e-${{ matrix.name }}
+          path: ${{ runner.temp }}/minecode-e2e-artifacts/
+          if-no-files-found: ignore
+
   ui-stress:
     name: UI stress + report
     runs-on: ubuntu-latest
