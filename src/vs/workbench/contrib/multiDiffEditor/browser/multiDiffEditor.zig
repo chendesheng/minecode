@@ -200,7 +200,7 @@ pub fn MultiDiffEditor(comptime View: type) type {
             return if (self.composite) |value| value.enabled else false;
         }
         pub fn fileListVisible(self: *const Self) bool {
-            return if (self.composite) |value| value.isFileListVisible else false;
+            return if (self.composite) |value| value.isFileListVisible() else false;
         }
         pub fn fileListFocused(self: *const Self) bool {
             return if (self.composite) |value| value.isFileListFocused() else false;

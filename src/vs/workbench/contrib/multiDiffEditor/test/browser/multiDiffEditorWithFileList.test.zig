@@ -327,16 +327,16 @@ pub fn Tests(comptime View: type) type {
             var f: Fixture = .{};
             try f.init(&.{}, true, .list, 80, 20, null, 340);
             defer f.deinit();
-            try testing.expect(f.composite.isFileListVisible);
+            try testing.expect(f.composite.isFileListVisible());
             try testing.expectEqual(@as(usize, 20), f.composite.current_list_width);
             try f.composite.layoutWidget(Composite.MIN_DIFF_EDITOR_WIDTH + Composite.MIN_FILE_LIST_WIDTH, 20);
-            try testing.expect(!f.composite.isFileListVisible and f.composite.file_list != null);
+            try testing.expect(!f.composite.isFileListVisible() and f.composite.file_list != null);
             try f.composite.layoutWidget(80, 20);
             try testing.expectEqual(@as(usize, 20), f.composite.current_list_width);
             try f.composite.setPreferences(false, .list, .right);
-            try testing.expect(!f.composite.isFileListVisible and f.composite.file_list == null);
+            try testing.expect(!f.composite.isFileListVisible() and f.composite.file_list == null);
             try f.composite.setPreferences(true, .list, .right);
-            try testing.expect(f.composite.isFileListVisible);
+            try testing.expect(f.composite.isFileListVisible());
             try testing.expectEqual(@as(usize, 20), f.composite.current_list_width);
         }
 
@@ -345,7 +345,7 @@ pub fn Tests(comptime View: type) type {
             try f.init(&.{}, true, .list, 8, 10, null, null);
             defer f.deinit();
             try testing.expectEqual(@as(usize, 8), f.composite.diffWidth());
-            try testing.expect(!f.composite.isFileListVisible);
+            try testing.expect(!f.composite.isFileListVisible());
             try f.composite.setPreferences(false, .list, .right);
             try testing.expectEqual(@as(usize, 8), f.composite.diffWidth());
         }
@@ -364,7 +364,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(list, f.list());
             try testing.expect(f.composite.isFileListFocused());
             try f.composite.layoutWidget(30, 20);
-            try testing.expect(!f.composite.isFileListVisible);
+            try testing.expect(!f.composite.isFileListVisible());
             try f.composite.layoutWidget(80, 20);
             try testing.expectEqual(@as(usize, 20), f.composite.current_list_width);
         }

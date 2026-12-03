@@ -17,6 +17,7 @@ const split = @import("../../../../base/browser/ui/splitview/splitview.zig");
 const layout = @import("../../../services/layout/browser/layoutService.zig");
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const time = @import("../../../../base/common/timeCompat.zig");
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 
 pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
     return struct {
@@ -38,7 +39,7 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
         mode: common.MultiDiffEditorFileListViewMode,
         position: common.MultiDiffEditorFileListPosition,
         enabled: bool,
-        isFileListVisible: bool = false,
+        is_file_list_visible_observable: *observableModule.ObservableValue(bool, void),
         preferred_width: usize,
         width: usize = 0,
         height: usize = 0,
@@ -61,9 +62,12 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
                 const px = std.fmt.parseInt(usize, value, 10) catch 260;
                 break :blk @max(MIN_FILE_LIST_WIDTH, layout.widthInCells(px));
             } else DEFAULT_FILE_LIST_WIDTH;
+            const file_list_visible = try observableModule.observableValue(bool, void, allocator, "MultiDiffEditorWithFileList.isFileListVisible", false, null);
+            errdefer file_list_visible.destroy();
             self.* = .{
                 .allocator = allocator,
                 .widget = widget,
+                .is_file_list_visible_observable = file_list_visible,
                 .storage_service = store,
                 .workspace = workspace,
                 .lists = lists,
@@ -83,14 +87,23 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
         pub fn destroy(self: *Self) void {
             self.detachFileList();
             self.widget.destroy();
+            self.is_file_list_visible_observable.destroy();
             self.changed.deinit();
             self.allocator.destroy(self);
         }
         pub fn detachFileList(self: *Self) void {
             if (self.file_list) |list| list.destroy();
             self.file_list = null;
-            self.isFileListVisible = false;
+            self.is_file_list_visible_observable.set(false, null, null);
             self.focused_target = .diff;
+        }
+
+        pub fn isFileListVisible(self: *const Self) bool {
+            return self.is_file_list_visible_observable.get();
+        }
+
+        pub fn fileListVisibleObservable(self: *Self) @import("../../../../base/common/observableInternal/base.zig").Observable(bool) {
+            return self.is_file_list_visible_observable.observable();
         }
         fn updateFileList(self: *Self) !void {
             if (!self.enabled) {
@@ -124,18 +137,18 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
             self.width = width;
             self.height = height;
             const visible = self.enabled and width >= MIN_DIFF_EDITOR_WIDTH + MIN_FILE_LIST_WIDTH + sash_width;
-            const visibility_changed = self.isFileListVisible != visible;
-            self.isFileListVisible = visible;
+            const visibility_changed = self.isFileListVisible() != visible;
+            self.is_file_list_visible_observable.set(visible, null, null);
             self.current_list_width = if (visible) std.math.clamp(self.preferred_width, MIN_FILE_LIST_WIDTH, width - MIN_DIFF_EDITOR_WIDTH - sash_width) else 0;
             if (!visible and self.focused_target == .files) self.focusDiff() catch {};
             try self.widget.layout(self.diffWidth(), height);
             if (visibility_changed) try self.changed.fire({});
         }
         pub fn diffWidth(self: *const Self) usize {
-            return self.width -| self.current_list_width -| @as(usize, if (self.isFileListVisible) sash_width else 0);
+            return self.width -| self.current_list_width -| @as(usize, if (self.isFileListVisible()) sash_width else 0);
         }
         pub fn diffX(self: *const Self) usize {
-            return if (self.isFileListVisible and self.position == .left) self.current_list_width + sash_width else 0;
+            return if (self.isFileListVisible() and self.position == .left) self.current_list_width + sash_width else 0;
         }
         pub fn listX(self: *const Self) usize {
             return if (self.position == .left) 0 else self.diffWidth() + sash_width;
@@ -153,14 +166,14 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
             self.origin_x = x;
             self.origin_y = y;
             try self.widget.paint(frame, x + self.diffX(), y, self.diffWidth(), height);
-            if (self.isFileListVisible) if (self.file_list) |list| {
+            if (self.isFileListVisible()) if (self.file_list) |list| {
                 try list.render(&frame.next, .{ .x = @floatFromInt(x + self.listX()), .y = @floatFromInt(y), .w = @floatFromInt(self.current_list_width), .h = @floatFromInt(height) });
                 const border = if (self.theme) |palette| palette.color("multiDiffEditor.border", .{ 69, 69, 69 }) else ui.Color{ .r = 69, .g = 69, .b = 69 };
                 for (0..height) |row| frame.next.putCodepoint(x + self.sashX(), y + row, '│', 1, .{ .fg = ui.cell.packColor(border) });
             };
         }
         pub fn focusFileList(self: *Self) !void {
-            if (!self.isFileListVisible) return;
+            if (!self.isFileListVisible()) return;
             const list = self.file_list orelse return;
             const changed = self.focused_target != .files or !self.pane_focused;
             self.pane_focused = true;
@@ -183,12 +196,12 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
         pub fn setFocused(self: *Self, focused: bool) !void {
             if (self.pane_focused == focused) return;
             self.pane_focused = focused;
-            if (self.file_list) |list| list.focus(focused and self.focused_target == .files and self.isFileListVisible);
+            if (self.file_list) |list| list.focus(focused and self.focused_target == .files and self.isFileListVisible());
             try self.widget.setFocused(focused and self.focused_target == .diff);
             try self.changed.fire({});
         }
         pub fn isFileListFocused(self: *const Self) bool {
-            return self.pane_focused and self.isFileListVisible and self.focused_target == .files;
+            return self.pane_focused and self.isFileListVisible() and self.focused_target == .files;
         }
         pub fn cursorCell(self: *Self) ?struct { row: usize, col: usize } {
             if (self.isFileListFocused()) return null;
@@ -196,14 +209,14 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
             return .{ .row = cell.row, .col = cell.col + self.diffX() };
         }
         pub fn pointerAt(self: *Self, x: usize, y: usize) !ui.Pointer {
-            if (self.isFileListVisible) {
+            if (self.isFileListVisible()) {
                 if (x == self.sashX() or self.drag != null) return .ew_resize;
                 if (x >= self.listX() and x < self.listX() + self.current_list_width) return .default;
             }
             return self.widget.pointerAt(x -| self.diffX(), y);
         }
         pub fn focusTabEdge(self: *Self, direction: ui.dom.FocusDirection) !bool {
-            if (self.isFileListVisible and ((direction == .forward) == (self.position == .left))) {
+            if (self.isFileListVisible() and ((direction == .forward) == (self.position == .left))) {
                 try self.focusFileList();
                 return true;
             }
@@ -218,7 +231,7 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
                 return self.widget.focusTabEdge(direction);
             }
             if (try self.widget.dispatchTabFocus(input, direction)) return true;
-            if (!self.isFileListVisible or !list_after_diff) return false;
+            if (!self.isFileListVisible() or !list_after_diff) return false;
             try self.focusFileList();
             return true;
         }
@@ -257,7 +270,7 @@ pub fn MultiDiffEditorWithFileListWidget(comptime View: type) type {
                     else => {},
                 }
             }
-            if (self.isFileListVisible) {
+            if (self.isFileListVisible()) {
                 if (input.kind == .move and input.x == self.sashX()) self.widget.impl.leaveEditorHover();
                 if (input.x == self.sashX() and input.kind == .down and input.button == .left) {
                     const now = time.milliTimestamp(self.widget.impl.queue.io);
