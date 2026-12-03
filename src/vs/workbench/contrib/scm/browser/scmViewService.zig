@@ -121,7 +121,7 @@ pub const SCMViewService = struct {
                 // input. Zig has no object identity; always reporting a change
                 // preserves that ordering, and the cached last value keeps
                 // non-repository editors from clearing the selection.
-                .equality = alwaysDifferent(?*scm.ISCMRepository),
+                .equality = activeEditorRepositoryEquals,
                 .on_destroy = EditorRepositoryContext.destroy,
                 .on_destroy_context = editor_context,
             },
@@ -179,7 +179,11 @@ pub const SCMViewService = struct {
     }
 
     pub fn activeRepository(self: *SCMViewService) ?scm.ActiveRepository {
-        return self.active_repository_observable.observable().get();
+        const value = self.active_repository_observable.observable().get();
+        if (value == null) {
+            std.debug.print("SCMDBG active null repos={d} focused={?s}\n", .{ self.scm_service.repositories().len, if (self.focused_repository) |f| f.id else null });
+        }
+        return value;
     }
 
     fn focusedValue(context: *SCMViewService, _: ?(?*scm.ISCMRepository)) anyerror!?*scm.ISCMRepository {
@@ -201,7 +205,9 @@ pub const SCMViewService = struct {
             if (!std.mem.eql(u8, uri.scheme, "file")) return typed.last_repository;
             break :blk try uri_util.fsPath(uri, scratch.allocator());
         };
-        const repository = typed.owner.scm_service.getRepositoryByPath(path) orelse return typed.last_repository;
+        const repository = typed.owner.scm_service.getRepositoryByPath(path) orelse {
+            return typed.last_repository;
+        };
         typed.last_repository = repository;
         return repository;
     }
@@ -211,6 +217,16 @@ pub const SCMViewService = struct {
         const pinned = context.pinned_observable.observable().read(reader);
         const repository = pinned orelse latest orelse return null;
         return .{ .repository = repository, .pinned = pinned != null };
+    }
+
+    /// Upstream returns a fresh `Object.create(repository)` when a repository
+    /// is found, so reactivating the same repository changes `latestChangedValue`;
+    /// a non-repository editor returns the cached last value and must not
+    /// override a focused repository. Null-to-null therefore suppresses while
+    /// equal non-null repositories always report a change.
+    fn activeEditorRepositoryEquals(a: ?*scm.ISCMRepository, b: ?*scm.ISCMRepository) bool {
+        if (a == null or b == null) return a == null and b == null;
+        return false;
     }
 
     fn activeRepositoryEquals(a: ?scm.ActiveRepository, b: ?scm.ActiveRepository) bool {
@@ -233,18 +249,21 @@ pub const SCMViewService = struct {
 
     fn onDidRemoveRepository(repository: *scm.ISCMRepository, self: *SCMViewService) !void {
         if (self.pinned_observable.get() == repository) self.pinned_observable.set(null, null, null);
-        if (self.editor_context) |context| {
-            if (context.last_repository == repository) {
-                context.last_repository = null;
-                self.active_editor_repository_observable.observable().reportChanges();
-            }
-        }
         if (self.focused_repository == repository) {
             self.focused_repository = null;
             if (self.firstRepository()) |first| {
                 self.focus(first);
             } else {
                 try self.on_did_focus_repository.fire(null);
+            }
+        }
+        // The active-editor cache must not retain a removed repository. Seed it
+        // with the surviving focus/first repository instead of null so the
+        // latest-changed input keeps a valid selection.
+        if (self.editor_context) |context| {
+            if (context.last_repository == repository) {
+                context.last_repository = self.focused_repository orelse self.firstRepository();
+                self.active_editor_repository_observable.observable().reportChanges();
             }
         }
     }
