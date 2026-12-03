@@ -163,7 +163,7 @@ pub const StatusbarPart = struct {
         self.render_revision +%= 1;
     }
 
-    fn invalidate(self: *StatusbarPart) void {
+    pub fn invalidate(self: *StatusbarPart) void {
         self.render_revision +%= 1;
     }
 

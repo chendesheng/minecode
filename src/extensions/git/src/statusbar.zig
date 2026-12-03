@@ -7,11 +7,15 @@
 // the repository-owned status-bar arena.
 //
 // Terminal adaptations and remaining gaps:
-// - Codicon icons are projected to single-cell text glyphs.
-// - Operation progress states use upstream's disabled command and tooltip,
-//   with `◌` standing in for the codicon spinner. `RepositoryState` carries
-//   the `Repository.operations` checkout/commit/sync running flags and the
-//   running checkout's `refLabel`.
+// - Status-bar titles emit upstream `$(codicon)` markers (`$(git-branch)`,
+//   `$(sync)`, `$(cloud-upload)`, `$(lock)`, `$(loading~spin)`, `$(sync~spin)`),
+//   which `StatusbarItem` resolves through `IIconPresenter` to Nerd Font
+//   Codicon glyphs or plain-mode fallbacks. The `glyph_*` constants remain as
+//   plain glyphs for the checkout quick picker until quick-input labels render
+//   codicon markup.
+// - Operation progress states use upstream's disabled command and tooltip;
+//   `RepositoryState` carries the `Repository.operations` checkout/commit/sync
+//   running flags and the running checkout's `refLabel`.
 // - Branch protection uses the snapshot flag; the branch-protection provider
 //   registry is not ported, so the flag is currently always false.
 // - Remote source publishers are not available in the terminal Git model, so
@@ -139,7 +143,7 @@ pub const CheckoutStatusBar = struct {
             }
             break :blk head_label;
         };
-        const icon = if (repository.is_checkout_running) glyph_loading else checkoutIcon(repository);
+        const icon = if (repository.is_checkout_running) "$(loading~spin)" else checkoutIcon(repository);
         const running = repository.is_checkout_running or repository.is_commit_running or repository.is_sync_running;
         return .{
             .id = if (running) "" else checkout_command_id,
@@ -151,14 +155,14 @@ pub const CheckoutStatusBar = struct {
     fn checkoutIcon(repository: RepositoryState) []const u8 {
         const head = repository.head orelse return "";
         if (head.ref.ref_type == .head and head.ref.name != null) {
-            if (repository.is_branch_protected) return glyph_lock;
-            if (repository.merge_in_progress or repository.rebase_in_progress) return glyph_branch_conflicts;
-            if (repository.index_changes > 0) return glyph_branch_staged;
-            if (repository.working_tree_changes + repository.untracked_changes > 0) return glyph_branch_changes;
-            return glyph_branch;
+            if (repository.is_branch_protected) return "$(lock)";
+            if (repository.merge_in_progress or repository.rebase_in_progress) return "$(git-branch-conflicts)";
+            if (repository.index_changes > 0) return "$(git-branch-staged-changes)";
+            if (repository.working_tree_changes + repository.untracked_changes > 0) return "$(git-branch-changes)";
+            return "$(git-branch)";
         }
-        if (head.ref.ref_type == .tag) return glyph_tag;
-        return glyph_commit;
+        if (head.ref.ref_type == .tag) return "$(tag)";
+        return "$(git-commit)";
     }
 };
 
@@ -180,7 +184,7 @@ pub const SyncStatusBar = struct {
         }
 
         const head = repository.head;
-        var icon: []const u8 = glyph_sync;
+        var icon: []const u8 = "$(sync)";
         var text: []const u8 = "";
         var command_id: []const u8 = "";
         var tooltip: []const u8 = "";
@@ -193,7 +197,7 @@ pub const SyncStatusBar = struct {
                 command_id = sync_command_id;
                 tooltip = try repository.syncTooltip(allocator);
             } else {
-                icon = glyph_publish;
+                icon = "$(cloud-upload)";
                 command_id = publish_command_id;
                 tooltip = "Publish Branch";
             }
@@ -208,7 +212,7 @@ pub const SyncStatusBar = struct {
             tooltip = "Committing Changes...";
         }
         if (repository.is_sync_running) {
-            icon = glyph_loading;
+            icon = "$(sync~spin)";
             command_id = "";
             tooltip = "Synchronizing Changes...";
         }
@@ -255,36 +259,36 @@ test "statusbar: checkout title, tooltip and icons" {
     var commands = try bar.commands(repo, allocator);
     try std.testing.expectEqual(@as(usize, 1), commands.len);
     try std.testing.expectEqualStrings("git.checkout", commands[0].id);
-    try std.testing.expectEqualStrings("\u{2387} main", commands[0].title);
+    try std.testing.expectEqualStrings("$(git-branch) main", commands[0].title);
     try std.testing.expectEqualStrings("main, Checkout Branch/Tag...", commands[0].tooltip.?);
 
     repo.working_tree_changes = 1;
     repo.index_changes = 2;
     commands = try bar.commands(repo, allocator);
-    try std.testing.expectEqualStrings("\u{2387}+ main*+", commands[0].title);
+    try std.testing.expectEqualStrings("$(git-branch-staged-changes) main*+", commands[0].title);
 
     repo.merge_in_progress = true;
     commands = try bar.commands(repo, allocator);
-    try std.testing.expectEqualStrings("\u{2387}! main*+!", commands[0].title);
+    try std.testing.expectEqualStrings("$(git-branch-conflicts) main*+!", commands[0].title);
 
     repo.rebase_in_progress = true;
     commands = try bar.commands(repo, allocator);
-    try std.testing.expectEqualStrings("\u{2387}! main*+! (Rebasing)", commands[0].title);
+    try std.testing.expectEqualStrings("$(git-branch-conflicts) main*+! (Rebasing)", commands[0].title);
 
     repo = .{ .head = .{ .ref = .{ .ref_type = .tag, .name = "v1.0.0", .commit = "abcdef" } } };
     commands = try bar.commands(repo, allocator);
-    try std.testing.expectEqualStrings("\u{2302} v1.0.0", commands[0].title);
+    try std.testing.expectEqualStrings("$(tag) v1.0.0", commands[0].title);
 
     repo = .{ .head = .{ .ref = .{ .ref_type = .head, .commit = "abcdef" } } };
     commands = try bar.commands(repo, allocator);
-    try std.testing.expectEqualStrings("\u{25CF} abcdef", commands[0].title);
+    try std.testing.expectEqualStrings("$(git-commit) abcdef", commands[0].title);
 
     // Running operations disable the command and show the upstream progress
-    // tooltip and loading glyphs.
+    // tooltip and loading codicon.
     repo = .{ .head = branch, .is_checkout_running = true, .ref_label = "feature" };
     commands = try bar.commands(repo, allocator);
     try std.testing.expectEqualStrings("", commands[0].id);
-    try std.testing.expectEqualStrings("\u{25CC} feature", commands[0].title);
+    try std.testing.expectEqualStrings("$(loading~spin) feature", commands[0].title);
     try std.testing.expectEqualStrings("feature, Checking Out Branch/Tag...", commands[0].tooltip.?);
 
     repo = .{ .head = branch, .is_commit_running = true };
@@ -315,12 +319,12 @@ test "statusbar: sync/publish command matrix" {
     var commands = try bar.commands(repo, allocator);
     try std.testing.expectEqual(@as(usize, 2), commands.len);
     try std.testing.expectEqualStrings("git.sync", commands[1].id);
-    try std.testing.expectEqualStrings("\u{21BB} 2\u{2193} 3\u{2191}", commands[1].title);
+    try std.testing.expectEqualStrings("$(sync) 2\u{2193} 3\u{2191}", commands[1].title);
 
     repo.is_sync_running = true;
     commands = try bar.commands(repo, allocator);
     try std.testing.expectEqualStrings("", commands[1].id);
-    try std.testing.expect(std.mem.startsWith(u8, commands[1].title, "\u{25CC}"));
+    try std.testing.expect(std.mem.startsWith(u8, commands[1].title, "$(sync~spin)"));
     try std.testing.expectEqualStrings("Synchronizing Changes...", commands[1].tooltip.?);
 
     repo.is_sync_running = false;
@@ -342,13 +346,13 @@ test "statusbar: sync/publish command matrix" {
     repo = .{ .head = head, .remotes = &.{origin} };
     commands = try bar.commands(repo, allocator);
     try std.testing.expectEqualStrings("git.publish", commands[1].id);
-    try std.testing.expectEqualStrings("\u{21E7}", commands[1].title);
+    try std.testing.expectEqualStrings("$(cloud-upload)", commands[1].title);
     try std.testing.expectEqualStrings("Publish Branch", commands[1].tooltip.?);
 
     head.upstream = .{ .remote = "origin", .name = "main" };
     repo = .{ .head = head, .remotes = &.{readonly} };
     commands = try bar.commands(repo, allocator);
-    try std.testing.expectEqualStrings("\u{21BB} 2\u{2193}", commands[1].title);
+    try std.testing.expectEqualStrings("$(sync) 2\u{2193}", commands[1].title);
     try std.testing.expectEqualStrings("Pull 2 commits from origin/main", commands[1].tooltip.?);
 
     // No remotes has no sync/publish command in the terminal port.

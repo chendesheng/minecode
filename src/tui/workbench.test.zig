@@ -14269,6 +14269,9 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         var provider_frame: std.Io.Writer.Allocating = .init(a);
         defer provider_frame.deinit();
         try renderFrame(wb, &provider_frame.writer);
+        const provider_row = try wb.statusbar.main_part.surface.grid().rowText(a, 0);
+        defer a.free(provider_row);
+        try std.testing.expect(std.mem.indexOf(u8, provider_row, "\u{25a3} ") != null);
         try std.testing.expect(try clickStatusEntry(wb, "status.scm.provider"));
         const provider_picker = wb.quick_access.inputService().pickerRef();
         try std.testing.expect(provider_picker.visible);
@@ -14285,6 +14288,9 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         try std.testing.expect(scm_view_service.activeRepository().?.repository == second_scm);
 
         try renderFrame(wb, &provider_frame.writer);
+        const pinned_row = try wb.statusbar.main_part.surface.grid().rowText(a, 0);
+        defer a.free(pinned_row);
+        try std.testing.expect(std.mem.indexOf(u8, pinned_row, "\u{25a3}* ") != null);
         try std.testing.expect(try clickStatusEntry(wb, "status.scm.provider"));
         const auto_picker = wb.quick_access.inputService().pickerRef();
         try std.testing.expect(auto_picker.visible);
@@ -15982,6 +15988,61 @@ test "Workbench: Refactor Preview panel uses the registered icon in both font mo
     try std.testing.expect(std.mem.indexOf(u8, plain_title, "\u{ea61}") == null);
 }
 
+test "Workbench: status bar renders Nerd Font codicons and updates on iconMode change" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try seedFile(allocator, io, &tmp, "status_icons.txt", "hello");
+    defer allocator.free(path);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const settings_file = try std.fs.path.join(allocator, &.{ root, "settings.json" });
+    defer allocator.free(settings_file);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 12);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings_file});
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+    try workbench.enableLanguageFeatures();
+    workbench.applyThemeSettings();
+
+    // Entries added after applyThemeSettings() must inherit the active theme
+    // and its IIconPresenter so inline codicons resolve to Nerd Font glyphs.
+    const repo_entry = try workbench.statusbar.addEntry(.{ .name = "Provider", .text = "$(repo) repo" }, "status.scm.provider", .left, .{ .number = 10001 });
+    defer repo_entry.dispose();
+    const branch_entry = try workbench.statusbar.addEntry(.{ .name = "Branch", .text = "$(git-branch) main" }, "status.scm.0", .left, .{ .number = 10000 });
+    defer branch_entry.dispose();
+    const sync_entry = try workbench.statusbar.addEntry(.{ .name = "Sync", .text = "$(sync)" }, "status.scm.1", .left, .{ .location = .{ .location = .{ .id = "status.scm.0", .priority = 10000 }, .alignment = .right, .compact = true } });
+    defer sync_entry.dispose();
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+
+    const nerd_row = try workbench.statusbar.main_part.surface.grid().rowText(allocator, 0);
+    defer allocator.free(nerd_row);
+    try std.testing.expect(std.mem.indexOf(u8, nerd_row, "\u{ea62} repo") != null);
+    try std.testing.expect(std.mem.indexOf(u8, nerd_row, "\u{ea68} main") != null);
+    try std.testing.expect(std.mem.indexOf(u8, nerd_row, "\u{ea77}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, nerd_row, "\u{ea87} 0 \u{ea6c} 0") != null);
+
+    // Switching iconMode to plain invalidates the cached status bar and
+    // repaints the plain fallback glyphs.
+    try workbench.setUserConfigurationValue("workbench.iconMode", .{ .string = "plain" });
+    try renderFrame(workbench, &out.writer);
+
+    const plain_row = try workbench.statusbar.main_part.surface.grid().rowText(allocator, 0);
+    defer allocator.free(plain_row);
+    try std.testing.expect(std.mem.indexOf(u8, plain_row, "\u{25a3} repo") != null);
+    try std.testing.expect(std.mem.indexOf(u8, plain_row, "\u{2387} main") != null);
+    try std.testing.expect(std.mem.indexOf(u8, plain_row, "\u{21bb}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, plain_row, "\u{2716} 0 \u{26a0} 0") != null);
+}
+
 fn findPanelTitleRow(allocator: std.mem.Allocator, workbench: *@import("workbenchWindow.zig").TerminalWorkbench) ![]u8 {
     for (0..workbench.rows) |row| {
         const text = try workbench.frame.prev.rowText(allocator, row);
@@ -16045,6 +16106,10 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     var frame: std.Io.Writer.Allocating = .init(allocator);
     defer frame.deinit();
     try renderFrame(workbench, &frame.writer);
+    const initial_status_row = try workbench.statusbar.main_part.surface.grid().rowText(allocator, 0);
+    defer allocator.free(initial_status_row);
+    try std.testing.expect(std.mem.indexOf(u8, initial_status_row, "\u{2387} main") != null);
+    try std.testing.expect(std.mem.indexOf(u8, initial_status_row, "\u{21e7}") != null);
     try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
     const picker = workbench.quick_access.inputService().pickerRef();
     try std.testing.expect(picker.visible);
@@ -16064,15 +16129,18 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     const refreshed = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
     try std.testing.expect(std.mem.indexOf(u8, refreshed.item.text(), "feature") != null);
 
-    // git.branchProtection marks the protected branch with the lock glyph in
-    // the status entry and the checkout picker.
+    // git.branchProtection marks the protected branch with the lock codicon in
+    // the status entry and the lock glyph in the checkout picker.
     var protected_branches = std.json.Array.init(allocator);
     defer protected_branches.deinit();
     try protected_branches.append(.{ .string = "feature" });
     try workbench.setUserConfigurationValue("git.branchProtection", .{ .array = protected_branches });
     const protected_entry = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
-    try std.testing.expect(std.mem.startsWith(u8, protected_entry.item.text(), "\u{26BF}"));
+    try std.testing.expect(std.mem.startsWith(u8, protected_entry.item.text(), "$(lock)"));
     try renderFrame(workbench, &frame.writer);
+    const protected_row = try workbench.statusbar.main_part.surface.grid().rowText(allocator, 0);
+    defer allocator.free(protected_row);
+    try std.testing.expect(std.mem.indexOf(u8, protected_row, "\u{26bf} feature") != null);
     try std.testing.expect(try clickStatusEntry(workbench, "status.scm.0"));
     var protected_index: ?usize = null;
     for (picker.items.items, 0..) |item, index| {

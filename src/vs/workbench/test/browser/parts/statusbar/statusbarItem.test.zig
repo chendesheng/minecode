@@ -62,3 +62,45 @@ test "StatusbarItem: kind colors and progress/beak substitution" {
     try std.testing.expect(nodes.label.style().underline == true);
     try std.testing.expectEqualStrings("\u{21BB}", item.leadingGlyph().?);
 }
+
+test "StatusbarItem: renders inline codicons in Nerd Font, plain and product-theme modes" {
+    const icon_registry = @import("../../../../../platform/theme/common/iconRegistry.zig");
+    const icon_presentation = @import("../../../../services/themes/browser/iconPresentation.zig");
+    const product_theme_mod = @import("../../../../services/themes/browser/productIconThemeData.zig");
+
+    const allocator = std.testing.allocator;
+    var doc = try ui.Document.init(allocator, .{ .cols = 60, .rows = 1 });
+    defer doc.deinit();
+
+    var registry = icon_registry.IconRegistry.init(allocator);
+    defer registry.deinit();
+    try registry.seedCatalog();
+    var presentation = icon_presentation.IconPresentation{ .registry = &registry, .font_mode = .nerd };
+
+    var item = StatusbarItem.init(.{ .name = "SCM", .text = "$(repo) repo $(git-branch) main $(sync)" });
+    item.setTheme(.{ .icons = presentation.interface() });
+
+    const nerd_nodes = try item.build(&doc, .{}, .{});
+    try std.testing.expectEqualStrings("\u{ea62} repo \u{ea68} main \u{ea77}", nerd_nodes.text.asText().data);
+
+    // Pinned repo, lock, cloud-upload, loading, modifiers and escaped markers.
+    item.update(.{ .name = "SCM", .text = "$(repo-pinned) $(lock) $(cloud-upload) $(loading~spin) $(sync~spin) \\$(sync)" });
+    const more_nerd = try item.build(&doc, .{}, .{});
+    try std.testing.expectEqualStrings("\u{eba0} \u{ea75} \u{eac3} \u{eb19} \u{ea77} $(sync)", more_nerd.text.asText().data);
+
+    // Plain mode falls back to plain terminal glyphs and collapses empty unknown icons.
+    presentation.font_mode = .plain;
+    item.update(.{ .name = "SCM", .text = "$(repo) repo $(git-branch-conflicts) main! $(sync) $(unknown-icon) ok" });
+    const plain_nodes = try item.build(&doc, .{}, .{});
+    try std.testing.expectEqualStrings("\u{25a3} repo \u{2387}! main! \u{21bb} ok", plain_nodes.text.asText().data);
+
+    // Product icon theme overrides take precedence over built-in Nerd Font artwork.
+    var product_theme = product_theme_mod.ProductIconThemeData.init(allocator);
+    defer product_theme.deinit();
+    try product_theme.setIconDefinition("git-branch", .{ .font_character = "\\ec6f" });
+    presentation.font_mode = .nerd;
+    presentation.product_theme = &product_theme;
+    item.update(.{ .name = "Branch", .text = "$(git-branch) main" });
+    const themed_nodes = try item.build(&doc, .{}, .{});
+    try std.testing.expectEqualStrings("\u{ec6f} main", themed_nodes.text.asText().data);
+}

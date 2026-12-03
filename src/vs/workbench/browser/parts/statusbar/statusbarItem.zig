@@ -18,6 +18,7 @@ const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 
 const codicons = @import("../../../../base/common/codicons.zig");
+const themables = @import("../../../../base/common/themables.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const statusbar = @import("../../../services/statusbar/browser/statusbar.zig");
 const StatusbarEntry = statusbar.StatusbarEntry;
@@ -244,13 +245,116 @@ pub const StatusbarItem = struct {
             _ = try label.appendChild(gap_node);
         }
 
-        const text_node = try doc.createText(try prepareText(doc, self.entry.text, inner_budget));
+        const rendered_text = try self.renderLabelText(doc.arena.allocator(), self.entry.text);
+        const text_node = try doc.createText(try prepareText(doc, rendered_text, inner_budget));
         _ = try label.appendChild(text_node);
         _ = try container.appendChild(label);
 
         return .{ .container = container, .label = label, .text = text_node };
     }
+
+    /// Terminal equivalent of upstream `StatusBarCodiconLabel` ->
+    /// `renderLabelWithIcons`: expands `$(icon)` and `$(icon~modifier)` markers
+    /// through the active `IIconPresenter` (or plain fallbacks when absent) and
+    /// unescapes `\$(...)` to `$(...)`.
+    pub fn renderLabelText(self: *const StatusbarItem, allocator: Allocator, raw: []const u8) ![]const u8 {
+        if (std.mem.indexOf(u8, raw, "$(") == null) return raw;
+
+        var out = std.array_list.Managed(u8).init(allocator);
+        errdefer out.deinit();
+
+        var offset: usize = 0;
+        while (std.mem.indexOfPos(u8, raw, offset, "$(")) |open| {
+            const close = std.mem.indexOfScalarPos(u8, raw, open + 2, ')') orelse break;
+            const token = raw[open + 2 .. close];
+            const parsed = themables.parseIconName(token) orelse {
+                try out.appendSlice(raw[offset .. open + 2]);
+                offset = open + 2;
+                continue;
+            };
+
+            const escaped = open > offset and raw[open - 1] == '\\';
+            if (escaped) {
+                try out.appendSlice(raw[offset .. open - 1]);
+                try out.appendSlice(raw[open .. close + 1]);
+            } else {
+                try out.appendSlice(raw[offset..open]);
+                const resolved = self.resolveInlineIcon(parsed.name);
+                try out.appendSlice(resolved);
+                if (resolved.len == 0 and close + 1 < raw.len and raw[close + 1] == ' ') {
+                    offset = close + 2;
+                    continue;
+                }
+            }
+            offset = close + 1;
+        }
+
+        try out.appendSlice(raw[offset..]);
+        return out.toOwnedSlice();
+    }
+
+    fn resolveInlineIcon(self: *const StatusbarItem, id: []const u8) []const u8 {
+        const icon = inlineIconPresentation(id);
+        return if (self.theme.icons) |icons| icons.resolveIcon(icon) else icon.fallback;
+    }
 };
+
+const InlineIconSpec = struct {
+    id: []const u8,
+    fallback: []const u8,
+    /// Optional Nerd Font artwork override for Codicons added after U+EC1E so
+    /// older Nerd Fonts still draw a crisp single-cell Codicon glyph instead
+    /// of falling back to an unrelated font. Product icon themes still take
+    /// precedence via `IconPresentation.resolve`.
+    nerd: ?[]const u8 = null,
+};
+
+const inline_icon_specs = [_]InlineIconSpec{
+    .{ .id = "repo", .fallback = "\u{25a3}" },
+    .{ .id = "repo-pinned", .fallback = "\u{25a3}*", .nerd = "\u{eba0}" },
+    .{ .id = "git-branch", .fallback = "\u{2387}", .nerd = "\u{ea68}" },
+    .{ .id = "git-branch-changes", .fallback = "\u{2387}*", .nerd = "\u{ea68}" },
+    .{ .id = "git-branch-staged-changes", .fallback = "\u{2387}+", .nerd = "\u{ea68}" },
+    .{ .id = "git-branch-conflicts", .fallback = "\u{2387}!", .nerd = "\u{ea68}" },
+    .{ .id = "tag", .fallback = "\u{2302}" },
+    .{ .id = "cloud", .fallback = "\u{2601}" },
+    .{ .id = "git-commit", .fallback = "\u{25cf}" },
+    .{ .id = "sync", .fallback = "\u{21bb}" },
+    .{ .id = "cloud-upload", .fallback = "\u{21e7}" },
+    .{ .id = "lock", .fallback = "\u{26bf}" },
+    .{ .id = "loading", .fallback = "\u{25cc}" },
+    .{ .id = "remote", .fallback = "><" },
+    .{ .id = "error", .fallback = "\u{2716}" },
+    .{ .id = "warning", .fallback = "\u{26a0}" },
+    .{ .id = "info", .fallback = "\u{2139}" },
+    .{ .id = "check", .fallback = "\u{2713}" },
+    .{ .id = "close", .fallback = "\u{00d7}" },
+    .{ .id = "bell", .fallback = "\u{1f514}" },
+    .{ .id = "bell-dot", .fallback = "\u{1f514}\u{2022}" },
+    .{ .id = "bell-slash", .fallback = "\u{1f515}" },
+    .{ .id = "bell-slash-dot", .fallback = "\u{1f515}\u{2022}" },
+    .{ .id = "arrow-up", .fallback = "\u{2191}" },
+    .{ .id = "arrow-down", .fallback = "\u{2193}" },
+    .{ .id = "download", .fallback = "\u{2193}", .nerd = "\u{eac2}" },
+    .{ .id = "clockface", .fallback = "\u{25f7}", .nerd = "\u{ea82}" },
+    .{ .id = "skip", .fallback = "\u{2212}", .nerd = "\u{ead6}" },
+    .{ .id = "lightbulb-empty", .fallback = "\u{00b7}", .nerd = "\u{ea61}" },
+    .{ .id = "lightbulb-sparkle", .fallback = "\u{2727}", .nerd = "\u{ec10}" },
+    .{ .id = "sparkle-filled", .fallback = "\u{2726}", .nerd = "\u{ec10}" },
+};
+
+fn inlineIconPresentation(id: []const u8) icon_presentation.Icon {
+    for (inline_icon_specs) |spec| {
+        if (std.mem.eql(u8, spec.id, id)) {
+            return .{
+                .theme_icon = .{ .id = id },
+                .fallback = spec.fallback,
+                .nerd = spec.nerd,
+            };
+        }
+    }
+    return .{ .theme_icon = .{ .id = id }, .fallback = "" };
+}
 
 fn labelPadding(options: ItemOptions) ui.Edges {
     var left: f64 = 1;

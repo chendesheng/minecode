@@ -291,3 +291,27 @@ test "StatusbarModel: hidden and first/last visible flags" {
     model.show("a");
     try std.testing.expect(model.entries()[0].first_visible);
 }
+
+test "StatusbarModel: entries added after setTheme inherit the active theme" {
+    const icon_registry = @import("../../../../../platform/theme/common/iconRegistry.zig");
+    const icon_presentation = @import("../../../../services/themes/browser/iconPresentation.zig");
+
+    var registry = icon_registry.IconRegistry.init(std.testing.allocator);
+    defer registry.deinit();
+    try registry.seedCatalog();
+    const presentation = icon_presentation.IconPresentation{ .registry = &registry, .font_mode = .nerd };
+
+    var model = StatusbarModel.init(std.testing.allocator);
+    defer model.deinit();
+    model.setTheme(.{ .icons = presentation.interface() });
+
+    _ = try model.add(.{ .name = "Branch", .text = "$(git-branch) main" }, "status.scm.0", .left, .{
+        .primary = .{ .number = 10000 },
+        .secondary = 0,
+    });
+    const entry = model.findEntry("status.scm.0").?;
+    try std.testing.expect(entry.item.theme.icons != null);
+    const rendered = try entry.item.renderLabelText(std.testing.allocator, entry.item.text());
+    defer std.testing.allocator.free(rendered);
+    try std.testing.expectEqualStrings("\u{ea68} main", rendered);
+}

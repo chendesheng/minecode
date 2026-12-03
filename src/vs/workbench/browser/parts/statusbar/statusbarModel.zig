@@ -64,6 +64,7 @@ pub const StatusbarModel = struct {
     /// Bumped whenever the visible entry set, text or focus changes. View
     /// hosts use it to skip rebuilding an unchanged status bar.
     revision: u64 = 0,
+    theme: StatusbarItemTheme = StatusbarItemTheme.dark(),
 
     pub fn init(allocator: Allocator) StatusbarModel {
         return .{
@@ -90,8 +91,9 @@ pub const StatusbarModel = struct {
     /// Adds an entry and returns its stable handle. The browser model accepts a
     /// fully built entry with DOM containers; the terminal model builds the
     /// `StatusbarItem` here.
-    /// Applies the resolved item-kind theme to every entry.
+    /// Applies the resolved item-kind theme to every existing and future entry.
     pub fn setTheme(self: *StatusbarModel, theme: StatusbarItemTheme) void {
+        self.theme = theme;
         for (self.entries_list.items) |*entry| entry.item.setTheme(theme);
     }
 
@@ -105,12 +107,14 @@ pub const StatusbarModel = struct {
         self.revision +%= 1;
         const handle = self.next_handle;
         self.next_handle += 1;
+        var item = StatusbarItem.init(entry);
+        item.setTheme(self.theme);
         try self.entries_list.append(.{
             .handle = handle,
             .id = id,
             .alignment = alignment,
             .priority = priority,
-            .item = StatusbarItem.init(entry),
+            .item = item,
         });
         errdefer _ = self.entries_list.pop();
 

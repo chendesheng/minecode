@@ -4698,11 +4698,19 @@ pub const TerminalWorkbench = struct {
     }
 
     /// Points the presentation at the active product icon theme and reads the
-    /// terminal font mode. The palette holds the presenter interface, so a mode
-    /// change is visible to every subsequent resolve without rebuilding views.
+    /// terminal font mode. Invalidates cached status-bar surfaces and
+    /// pre-formatted icon status entries so a mode or product-icon-theme change
+    /// repaints immediately.
     fn syncIconPresentation(self: *TerminalWorkbench) void {
         self.icon_presentation.product_theme = if (self.theme_service) |service| service.getProductIconTheme() else null;
         self.icon_presentation.font_mode = self.iconFontMode();
+        self.statusbar.main_part.invalidate();
+        if (self.theme_palette) |palette| {
+            const icon_presenter = palette.icons;
+            if (self.core.notification_controller) |controller| controller.setIconPresenter(icon_presenter);
+            if (self.markers_status) |status| status.setIconPresenter(icon_presenter);
+            if (self.language_status_contribution) |contribution| contribution.setIconPresenter(icon_presenter);
+        }
     }
 
     fn iconFontMode(self: *TerminalWorkbench) icon_presentation_mod.FontMode {

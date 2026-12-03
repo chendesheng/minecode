@@ -109,12 +109,12 @@ pub const MarkersStatusBar = struct {
         var length: usize = 0;
         const error_icon = self.iconText(codicons.Codicon.@"error", "✖");
         const warning_icon = self.iconText(codicons.Codicon.warning, "⚠");
-        const base = std.fmt.bufPrint(self.text_buf[0..], "{s} {s}  {s} {s}", .{ error_icon, errors, warning_icon, warnings }) catch return "Problems";
+        const base = std.fmt.bufPrint(self.text_buf[0..], "{s} {s} {s} {s}", .{ error_icon, errors, warning_icon, warnings }) catch return "Problems";
         length = base.len;
         if (stats.infos > 0) {
             const infos = packNumber(&scratch[2], stats.infos);
             const info_icon = self.iconText(codicons.Codicon.info, "ℹ");
-            const more = std.fmt.bufPrint(self.text_buf[length..], "  {s} {s}", .{ info_icon, infos }) catch "";
+            const more = std.fmt.bufPrint(self.text_buf[length..], " {s} {s}", .{ info_icon, infos }) catch "";
             length += more.len;
         }
         return self.text_buf[0..length];

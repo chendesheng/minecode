@@ -7,8 +7,8 @@
 // Status-bar entries are reconciled in place (`status.scm.0`, `status.scm.1`,
 // ...) instead of being re-added on every observable run, so focus and the
 // compact location chain survive text updates. The multi-repository provider
-// entry (`status.scm.provider` / `scm.setActiveProvider`) is ported with
-// terminal glyphs in place of the repository ThemeIcons.
+// entry (`status.scm.provider` / `scm.setActiveProvider`) emits upstream
+// `$(repo)` / `$(repo-pinned)` codicon labels resolved by `StatusbarItem`.
 const std = @import("std");
 const scm = @import("../common/scm.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
@@ -23,12 +23,11 @@ const StatusEntry = struct {
     id: []u8,
 };
 
-/// Terminal glyphs for upstream `Codicon.repo` and `Codicon.repoPinned`. The
-/// terminal provider contract has no ThemeIcon, so `getSCMRepositoryIcon`
-/// always takes the generic-repository branch and only the pinned state
-/// changes the glyph.
-const glyph_repo = "\u{25A3}";
-const glyph_repo_pinned = "\u{25A3}*";
+/// Upstream `Codicon.repo` and `Codicon.repoPinned` labels. The terminal
+/// provider contract has no ThemeIcon, so `getSCMRepositoryIcon` always takes
+/// the generic-repository branch and only the pinned state changes the icon.
+const icon_repo = "$(repo)";
+const icon_repo_pinned = "$(repo-pinned)";
 
 pub const SCMActiveRepositoryController = struct {
     allocator: std.mem.Allocator,
@@ -233,7 +232,7 @@ pub const SCMActiveRepositoryController = struct {
             return;
         }
         const provider = active.repository.provider;
-        const icon = if (active.pinned) glyph_repo_pinned else glyph_repo;
+        const icon = if (active.pinned) icon_repo_pinned else icon_repo;
         const text = try std.fmt.allocPrint(allocator, "{s} {s}", .{ icon, provider.name });
         const entry = statusbar_api.StatusbarEntry{
             .name = "Source Control Provider",
