@@ -9698,11 +9698,11 @@ test "Workbench: git scm integration stages selected inner changes through the d
     // typed toolbar command uses the captured pair, not the focused widget.
     try widget.modified_editor.undo();
     for (0..5000) |_| {
-        if (widget.view_model.is_diff_up_to_date) break;
+        if (widget.view_model.isDiffUpToDate()) break;
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         time_compat.sleepMillis(std.testing.io, 1);
     }
-    try std.testing.expect(widget.view_model.is_diff_up_to_date);
+    try std.testing.expect(widget.view_model.isDiffUpToDate());
     try expectLine(widget.modifiedModel(), 2, "abc new def fresh");
     const other_path = try seedFile(allocator, io, &tmp, "other.txt", "unrelated");
     defer allocator.free(other_path);
@@ -12581,12 +12581,12 @@ test "Diff editor commands: whitespace hint and timeout prompt use effective con
     try std.testing.expect(!widget.options.ignore_trim_whitespace);
     try std.testing.expect(!wb.configuration.?.getBool("diffEditor.ignoreTrimWhitespace", true));
     for (0..5000) |_| {
-        if (widget.view_model.is_diff_up_to_date) break;
+        if (widget.view_model.isDiffUpToDate()) break;
         const time = @import("../vs/base/common/timeCompat.zig");
         _ = wb.window_events.dispatch(time.milliTimestamp(std.testing.io));
         time.sleepMillis(std.testing.io, 1);
     }
-    try std.testing.expect(widget.view_model.is_diff_up_to_date);
+    try std.testing.expect(widget.view_model.isDiffUpToDate());
     try std.testing.expect(widget.changeCount() > 0);
     try renderFrame(wb, &frame.writer);
     const after = try frameText(a, &wb.frame);

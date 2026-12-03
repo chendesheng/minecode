@@ -382,7 +382,7 @@ pub fn Tests(comptime View: type) type {
             widget.modified_editor.setReadOnly(false);
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 4 });
             try widget.modified_editor.insertText(" changed");
-            try testing.expect(widget.view_model.is_diff_up_to_date);
+            try testing.expect(widget.view_model.isDiffUpToDate());
             try testing.expect(!widget.state().?.mappings[0].line_range_mapping.original.isEmpty());
             try testing.expect(!widget.state().?.mappings[0].line_range_mapping.modified.isEmpty());
             try testing.expect(!widget.sideBySide());
@@ -403,7 +403,7 @@ pub fn Tests(comptime View: type) type {
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 2 });
             try widget.modified_editor.insertText("b");
             try testing.expectEqual(modified, widget.modifiedModel());
-            try testing.expect(widget.view_model.is_diff_up_to_date);
+            try testing.expect(widget.view_model.isDiffUpToDate());
             try testing.expectEqual(@as(usize, 1), widget.changeCount());
         }
 
@@ -423,7 +423,7 @@ pub fn Tests(comptime View: type) type {
             var options = widget.options;
             options.ignore_trim_whitespace = false;
             try testing.expect(try widget.updateOptions(options));
-            try testing.expect(!widget.view_model.is_diff_up_to_date);
+            try testing.expect(!widget.view_model.isDiffUpToDate());
             try testing.expectEqual(@as(usize, 0), widget.changeCount());
             _ = queue.dispatch(time.milliTimestamp(std.testing.io) + 1000);
             try testing.expect(widget.view_model.pending_request != null);
@@ -433,19 +433,19 @@ pub fn Tests(comptime View: type) type {
             // Deliver the superseded reply before starting the new computation.
             worker.waitForReply();
             _ = worker.dispatchReplies();
-            try testing.expect(!widget.view_model.is_diff_up_to_date);
+            try testing.expect(!widget.view_model.isDiffUpToDate());
             try testing.expectEqual(@as(usize, 0), widget.changeCount());
             _ = queue.dispatch(time.milliTimestamp(std.testing.io) + 1000);
             if (widget.view_model.pending_request == null) _ = queue.dispatch(time.milliTimestamp(std.testing.io) + 1000);
             try testing.expect(widget.view_model.pending_request != null);
             worker.waitForReply();
             _ = worker.dispatchReplies();
-            try testing.expect(widget.view_model.is_diff_up_to_date);
+            try testing.expect(widget.view_model.isDiffUpToDate());
             try testing.expectEqual(@as(usize, 0), widget.changeCount());
             widget.modified_editor.setReadOnly(false);
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 2 });
             try widget.modified_editor.insertText("b");
-            try testing.expect(!widget.view_model.is_diff_up_to_date);
+            try testing.expect(!widget.view_model.isDiffUpToDate());
             try testing.expect(widget.view_model.compute_task.at != null);
             try testing.expect(widget.view_model.pending_request == null);
             _ = queue.dispatch(time.milliTimestamp(std.testing.io) + 1000);
@@ -453,7 +453,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(widget.view_model.pending_request != null);
             worker.waitForReply();
             _ = worker.dispatchReplies();
-            try testing.expect(widget.view_model.is_diff_up_to_date);
+            try testing.expect(widget.view_model.isDiffUpToDate());
             try testing.expectEqual(@as(usize, 1), widget.changeCount());
             try testing.expectEqual(modified, widget.modifiedModel());
             options.ignore_trim_whitespace = false;
@@ -910,7 +910,7 @@ pub fn Tests(comptime View: type) type {
                 modified.deinit();
                 testing.allocator.destroy(modified);
             }
-            var model = @import("../../../browser/widget/diffEditor/diffEditorViewModel.zig").DiffEditorViewModel.init(testing.allocator, original.model, modified.model, .{});
+            var model = try @import("../../../browser/widget/diffEditor/diffEditorViewModel.zig").DiffEditorViewModel.init(testing.allocator, original.model, modified.model, .{});
             defer model.deinit();
             try model.compute();
             try model.startListening();
@@ -923,7 +923,7 @@ pub fn Tests(comptime View: type) type {
             }
             try modified.setCursorPosition(.{ .lineNumber = 2, .column = 4 });
             try modified.insertText("!");
-            try testing.expect(model.is_diff_up_to_date);
+            try testing.expect(model.isDiffUpToDate());
             try testing.expectEqual(@as(usize, 2), model.stateRef().?.mappings[0].line_range_mapping.modified.length());
             {
                 const widget = try DiffEditorWidget.createWithModelSources(View.init, testing.allocator, testing.io, "old.txt", "working.txt", "", "", "Original", "Modified", 80, 8, .{}, sources, null);

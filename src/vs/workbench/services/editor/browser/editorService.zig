@@ -286,7 +286,7 @@ pub const EditorService = struct {
         if (self.findResolvedDiffTab(io, path, left_label, right_label, resources)) |existing| {
             const tab = existing.tab;
             const dims = existing.pane.contentDimensions();
-            if (!tab.diff.?.matchesSnapshot(original_text, modified_text, options) or !tab.diff.?.widget.view_model.is_diff_up_to_date) {
+            if (!tab.diff.?.matchesSnapshot(original_text, modified_text, options) or !tab.diff.?.widget.view_model.isDiffUpToDate()) {
                 try tab.diff.?.replaceWithDiff(original_text, modified_text, dims.width, dims.height, options, computed);
             }
             if (resources.original) |resource| if (!resource.is_working_file) if (resource.encoding) |name| tab.diff.?.original_input.resolve().setEncoding(name);

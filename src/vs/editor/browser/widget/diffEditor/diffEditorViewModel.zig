@@ -24,6 +24,7 @@ const WindowQueue = @import("../../../../base/common/windowDispatch.zig").Queue;
 const time = @import("../../../../base/common/timeCompat.zig");
 const InternalModelContentChangeEvent = @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 
 pub const DetailedLineRangeMapping = range_mapping.DetailedLineRangeMapping;
 pub const RangeMapping = range_mapping.RangeMapping;
@@ -218,7 +219,7 @@ pub const DiffEditorViewModel = struct {
     active_moved_text_from_cursor: ?usize = null,
     hovered_moved_text: ?usize = null,
     computed_once: bool = false,
-    is_diff_up_to_date: bool = false,
+    is_diff_up_to_date_observable: *observableModule.ObservableValue(bool, void),
     worker: ?*Worker = null,
     cache: ?*diff_provider.Cache = null,
     compute_task: WindowTask = .{},
@@ -236,7 +237,9 @@ pub const DiffEditorViewModel = struct {
         original: *doc_diff.TextModel,
         modified: *doc_diff.TextModel,
         options: Options,
-    ) DiffEditorViewModel {
+    ) !DiffEditorViewModel {
+        const is_up_to_date = try observableModule.observableValue(bool, void, allocator, "DiffEditorViewModel.isDiffUpToDate", false, null);
+        errdefer is_up_to_date.destroy();
         return .{
             .allocator = allocator,
             .model = .{ .original = original, .modified = modified },
@@ -245,7 +248,12 @@ pub const DiffEditorViewModel = struct {
             .on_did_change = Emitter(void).init(allocator),
             .on_did_change_unchanged_regions = Emitter(UnchangedRegionsChange).init(allocator),
             .on_did_change_active_move = Emitter(void).init(allocator),
+            .is_diff_up_to_date_observable = is_up_to_date,
         };
+    }
+
+    pub fn isDiffUpToDate(self: *const DiffEditorViewModel) bool {
+        return self.is_diff_up_to_date_observable.get();
     }
 
     pub fn deinit(self: *DiffEditorViewModel) void {
@@ -256,6 +264,7 @@ pub const DiffEditorViewModel = struct {
         self.on_did_change.deinit();
         self.on_did_change_unchanged_regions.deinit();
         self.on_did_change_active_move.deinit();
+        self.is_diff_up_to_date_observable.destroy();
         self.clearRegionDecorations();
         self.allocator.free(self.tracked_regions);
         self.* = undefined;
@@ -280,7 +289,7 @@ pub const DiffEditorViewModel = struct {
         self.worker = worker;
         self.cache = cache;
         self.compute_task = .{ .queue = queue, .context = self, .run = onComputeDeadline };
-        if (!self.is_diff_up_to_date) self.requestRecompute(0);
+        if (!self.isDiffUpToDate()) self.requestRecompute(0);
     }
 
     fn onContentChanged(_: InternalModelContentChangeEvent, self: *DiffEditorViewModel) anyerror!void {
@@ -295,7 +304,7 @@ pub const DiffEditorViewModel = struct {
 
     pub fn requestRecompute(self: *DiffEditorViewModel, delay_ms: i64) void {
         self.cancelPendingComputation();
-        self.is_diff_up_to_date = false;
+        self.is_diff_up_to_date_observable.set(false, null, null);
         self.last_compute_error = null;
         if (self.worker != null) {
             self.compute_task.schedule(time.milliTimestamp(self.model.modified.clockIo()) + delay_ms);
@@ -397,7 +406,7 @@ pub const DiffEditorViewModel = struct {
         self.cancelPendingComputation();
         self.state = normalized;
         self.computed_once = true;
-        self.is_diff_up_to_date = true;
+        self.is_diff_up_to_date_observable.set(true, null, null);
         self.moved_text_to_compare = null;
         self.active_moved_text_from_cursor = null;
         self.hovered_moved_text = null;
@@ -789,7 +798,7 @@ test "diffEditorViewModel: identical and changed line counts" {
     defer original.deinit();
     var modified = try TestModel.init(allocator, "a\nB\nc", "nullLanguage");
     defer modified.deinit();
-    var view_model = DiffEditorViewModel.init(allocator, original.model, modified.model, .{});
+    var view_model = try DiffEditorViewModel.init(allocator, original.model, modified.model, .{});
     defer view_model.deinit();
 
     try view_model.compute();
@@ -808,7 +817,7 @@ test "diffEditorViewModel: identical and changed line counts" {
     try std.testing.expectEqual(@as(usize, 2), changes[0].modifiedStartLineNumber);
     try std.testing.expectEqual(@as(usize, 2), changes[0].modifiedEndLineNumber);
 
-    var identical = DiffEditorViewModel.init(allocator, original.model, original.model, .{});
+    var identical = try DiffEditorViewModel.init(allocator, original.model, original.model, .{});
     defer identical.deinit();
     try identical.compute();
     try std.testing.expect(identical.stateRef().?.identical);
@@ -822,14 +831,14 @@ test "diffEditorViewModel: insertion and deletion encode empty ranges" {
     defer original.deinit();
     var modified = try TestModel.init(allocator, "a\nx\nb", "nullLanguage");
     defer modified.deinit();
-    var insertion = DiffEditorViewModel.init(allocator, original.model, modified.model, .{});
+    var insertion = try DiffEditorViewModel.init(allocator, original.model, modified.model, .{});
     defer insertion.deinit();
     try insertion.compute();
     const insert_change = DiffEditorViewModel.toLineChange(insertion.stateRef().?.mappings[0].line_range_mapping);
     try std.testing.expectEqual(@as(usize, 0), insert_change.originalEndLineNumber);
     try std.testing.expectEqual(@as(usize, 2), insert_change.modifiedStartLineNumber);
 
-    var deletion = DiffEditorViewModel.init(allocator, modified.model, original.model, .{});
+    var deletion = try DiffEditorViewModel.init(allocator, modified.model, original.model, .{});
     defer deletion.deinit();
     try deletion.compute();
     const delete_change = DiffEditorViewModel.toLineChange(deletion.stateRef().?.mappings[0].line_range_mapping);
@@ -844,7 +853,7 @@ test "diffEditorViewModel: max column inner ranges are widened to the next line"
     defer original.deinit();
     var modified = try TestModel.init(allocator, "abd\nd", "nullLanguage");
     defer modified.deinit();
-    var view_model = DiffEditorViewModel.init(allocator, original.model, modified.model, .{});
+    var view_model = try DiffEditorViewModel.init(allocator, original.model, modified.model, .{});
     defer view_model.deinit();
     try view_model.compute();
     const inner = view_model.stateRef().?.mappings[0].line_range_mapping.inner_changes orelse return error.TestUnexpectedResult;
@@ -861,7 +870,7 @@ test "diffEditorViewModel: adjacent tracked hidden ranges merge after drag finis
     defer original.deinit();
     var modified = try TestModel.init(allocator, "a\nb\nc\nd\ne", "nullLanguage");
     defer modified.deinit();
-    var model = DiffEditorViewModel.init(allocator, original.model, modified.model, .{});
+    var model = try DiffEditorViewModel.init(allocator, original.model, modified.model, .{});
     defer model.deinit();
     model.hide_unchanged_regions = true;
     model.tracked_regions = try allocator.dupe(UnchangedRegion, &.{

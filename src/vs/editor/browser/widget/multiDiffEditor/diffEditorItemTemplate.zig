@@ -195,7 +195,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                 if (self.editor) |editor| {
                     const original = editor.original_editor.viewLayout();
                     const modified = editor.modified_editor.viewLayout();
-                    if (self.item.diffEditorViewModel.is_diff_up_to_date) {
+                    if (self.item.diffEditorViewModel.isDiffUpToDate()) {
                         self.observed_height = @max(@as(usize, 1), @as(usize, @intFromFloat(@max(original.getContentHeight(), modified.getContentHeight()))));
                     }
                     const original_overflow: usize = @intFromFloat(@max(0, original.getContentWidth() - original.viewport_width));

@@ -660,7 +660,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
 
             const owns_view_model = binding.view_model == null;
             const diff_model = binding.view_model orelse try allocator.create(DiffEditorViewModel);
-            if (owns_view_model) diff_model.* = DiffEditorViewModel.init(allocator, original_editor.model, modified_editor.model, computationOptions(normalized_options));
+            if (owns_view_model) diff_model.* = try DiffEditorViewModel.init(allocator, original_editor.model, modified_editor.model, computationOptions(normalized_options));
             errdefer if (owns_view_model) {
                 diff_model.deinit();
                 allocator.destroy(diff_model);
@@ -1325,7 +1325,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.layout(self.width, self.height);
             if (self.current_change) |index| self.revealChange(index);
             if (accessible) try self.openAccessibleViewer();
-            if (!self.view_model.is_diff_up_to_date) self.view_model.requestRecompute(0);
+            if (!self.view_model.isDiffUpToDate()) self.view_model.requestRecompute(0);
             self.on_did_update_diff.fire({}) catch {};
         }
 
@@ -1842,7 +1842,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         }
 
         fn canRevert(self: *Self) bool {
-            return self.view_model.is_diff_up_to_date and !self.modified_editor.isReadOnly();
+            return self.view_model.isDiffUpToDate() and !self.modified_editor.isReadOnly();
         }
 
         /// DiffEditorWidget.revert: the whole hunk is one undoable edit.

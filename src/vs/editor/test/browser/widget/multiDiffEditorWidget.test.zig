@@ -41,7 +41,7 @@ test "MultiDiffEditorWidget: model retains real document identities, synthetic m
     try testing.expectEqual(original, va.original);
     try testing.expectEqual(modified, va.modified);
     try testing.expect(va.options.hide_unchanged_regions);
-    try testing.expect(va.diffEditorViewModel.is_diff_up_to_date);
+    try testing.expect(va.diffEditorViewModel.isDiffUpToDate());
     try testing.expect(va.diffEditorViewModel.unchangedRegions().len != 0);
     try testing.expect(vb.documentDiffItem.modified == null);
     try testing.expect(!vb.isBinary());
@@ -92,7 +92,7 @@ test "MultiDiffEditorWidget: binary sources and option updates are distinct from
     try text.updateOptions(options);
     try testing.expect(!item.options.render_side_by_side);
     try testing.expect(!item.diffEditorViewModel.options.ignore_trim_whitespace);
-    try testing.expect(item.diffEditorViewModel.is_diff_up_to_date);
+    try testing.expect(item.diffEditorViewModel.isDiffUpToDate());
     try testing.expect(item.options.hide_unchanged_regions);
 }
 
@@ -278,7 +278,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(Selection.init(3, 1, 3, 1), f.vm.items[0].lastTemplateData.selections.?[0]);
             try testing.expect(third.modified_editor.modelCursorPosition().lineNumber != 3);
             try testing.expectEqual(@as(usize, 0), f.vm.items[0].diffEditorViewModel.mounted_view_count);
-            try testing.expect(f.vm.items[0].diffEditorViewModel.is_diff_up_to_date);
+            try testing.expect(f.vm.items[0].diffEditorViewModel.isDiffUpToDate());
         }
 
         test "View: MultiDiffEditorWidget header disclosure, action and body follow DOM keyboard focus" {

@@ -321,10 +321,10 @@ pub const DiffGutterToolbar = struct {
         const row = buttonRow(item.bounds, self.modified.scrollTop(), height) orelse return;
         const buttons = self.getButtons(item.menu);
         if (buttons.primary) |primary| {
-            try canvas.cell(0, row, glyph(primary), if (primary.enabled() and self.model.is_diff_up_to_date) active else normal, pill, .pointer);
+            try canvas.cell(0, row, glyph(primary), if (primary.enabled() and self.model.isDiffUpToDate()) active else normal, pill, .pointer);
             if (width > 1 and buttons.count > 1) {
                 if (buttons.secondAction()) |second| {
-                    try canvas.cell(1, row, glyph(second), if (second.enabled() and self.model.is_diff_up_to_date) active else normal, pill, .pointer);
+                    try canvas.cell(1, row, glyph(second), if (second.enabled() and self.model.isDiffUpToDate()) active else normal, pill, .pointer);
                 } else try canvas.cell(1, row, '…', active, pill, .pointer);
             }
         } else if (buttons.count > 0) try canvas.cell(0, row, '…', active, pill, .pointer);
@@ -369,7 +369,7 @@ pub const DiffGutterToolbar = struct {
             const press = old_press orelse return true;
             if (press.row != event.y or press.col != col or !self.versionsMatch(press.original_version, press.modified_version)) return true;
         } else if (event.kind != .click) return true;
-        if (!self.model.is_diff_up_to_date) return true;
+        if (!self.model.isDiffUpToDate()) return true;
         const buttons = self.getButtons(item.menu);
         const action = if (col == 0) buttons.primary else if (col == 1) buttons.secondAction() else null;
         if (action) |primary| {
@@ -379,7 +379,7 @@ pub const DiffGutterToolbar = struct {
     }
 
     fn versionsMatch(self: *const DiffGutterToolbar, original: u32, modified: u32) bool {
-        return self.original.model.getVersionId() == original and self.modified.model.getVersionId() == modified and self.model.is_diff_up_to_date;
+        return self.original.model.getVersionId() == original and self.modified.model.getVersionId() == modified and self.model.isDiffUpToDate();
     }
 
     fn mappingForAction(self: *const DiffGutterToolbar, item: Item, allocator: std.mem.Allocator) !view_model.DetailedLineRangeMapping {
@@ -389,7 +389,7 @@ pub const DiffGutterToolbar = struct {
     }
 
     pub fn runCurrentHunk(self: *DiffGutterToolbar, id: []const u8) !bool {
-        if (!self.model.is_diff_up_to_date) return false;
+        if (!self.model.isDiffUpToDate()) return false;
         const index = self.current_diff orelse return false;
         const item = self.getHunkItem(index) orelse return false;
         try self.runItem(item, id);
