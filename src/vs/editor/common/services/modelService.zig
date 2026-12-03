@@ -1,4 +1,4 @@
-// Port of the model enumeration and lifecycle contracts in
+// Port of the model enumeration, content update and lifecycle contracts in
 // `src/vs/editor/common/services/modelService.ts`.
 // Native models use the resolved-document handle to expose the text model and
 // its working-copy metadata without transferring ownership to observers.
@@ -35,6 +35,66 @@ const UndoSnapshot = @import("../../../platform/undoRedo/common/undoRedo.zig").R
 const uri_util = @import("../../../base/common/stdUri.zig");
 const configuration = @import("../../../platform/configuration/common/configuration.zig");
 const time = @import("../../../base/common/timeCompat.zig");
+const Range = @import("../core/range.zig").Range;
+const PieceTreeTextBuffer = @import("../model/pieceTreeTextBuffer/pieceTreeTextBuffer.zig").PieceTreeTextBuffer;
+const Edit = @import("../model.zig").IdentifiedSingleEditOperation;
+
+/// Upstream ModelService.updateModel. Use the model's resolved creation EOL
+/// options and preserve undo history when replacing the changed lines.
+pub fn updateModel(model: *TextModel, value: []const u8) !void {
+    var source = std.Io.Reader.fixed(value);
+    var buffer = try @import("../model/textModel.zig").createTextBuffer(model.getAllocator(), &source, model.getOptions().defaultEOL);
+    defer buffer.deinit();
+    if (try model.equalsTextBuffer(&buffer)) return;
+
+    model.pushStackElement();
+    defer model.pushStackElement();
+    try model.pushEOL(buffer.getEOL());
+    if (try computeEdits(model, &buffer)) |edit| {
+        var operations = [_]Edit{edit};
+        defer if (operations[0].text) |text| text.deinit();
+        _ = try model.pushEditOperations(null, &operations, null, null);
+    }
+}
+
+fn linesEqual(model: *TextModel, model_line: usize, buffer: *PieceTreeTextBuffer, buffer_line: usize) !bool {
+    const a = try model.getLineContent(model_line);
+    defer a.deinit();
+    const b = try buffer.getLineContent(buffer_line);
+    defer b.deinit();
+    return a.eql(b);
+}
+
+/// Upstream ModelService._computeEdits. Ignore EOL differences when finding
+/// common lines: updateModel handles the EOL change separately.
+pub fn computeEdits(model: *TextModel, buffer: *PieceTreeTextBuffer) !?Edit {
+    const model_lines = model.getLineCount();
+    const buffer_lines = buffer.getLineCount();
+    const common_limit = @min(model_lines, buffer_lines);
+    var prefix: usize = 0;
+    while (prefix < common_limit and try linesEqual(model, prefix + 1, buffer, prefix + 1)) : (prefix += 1) {}
+    if (model_lines == buffer_lines and prefix == model_lines) return null;
+
+    var suffix: usize = 0;
+    while (suffix < common_limit - prefix and try linesEqual(model, model_lines - suffix, buffer, buffer_lines - suffix)) : (suffix += 1) {}
+
+    const old_range = if (suffix > 0)
+        Range.init(prefix + 1, 1, model_lines - suffix + 1, 1)
+    else if (prefix > 0)
+        Range.init(prefix, model.getLineMaxColumn(prefix), model_lines, model.getLineMaxColumn(model_lines))
+    else
+        Range.init(1, 1, model_lines, model.getLineMaxColumn(model_lines));
+    const new_range = if (suffix > 0)
+        Range.init(prefix + 1, 1, buffer_lines - suffix + 1, 1)
+    else if (prefix > 0)
+        Range.init(prefix, buffer.getLineLength(prefix) + 1, buffer_lines, buffer.getLineLength(buffer_lines) + 1)
+    else
+        Range.init(1, 1, buffer_lines, buffer.getLineLength(buffer_lines) + 1);
+
+    var operation = Edit.init(old_range, try buffer.getValueInRange(new_range, .TextDefined));
+    operation.forceMoveMarkers = true;
+    return operation;
+}
 
 /// The window's model service supplies one undo/redo service to all its text
 /// models. The retained closed-model records mirror ModelService's undo stack
