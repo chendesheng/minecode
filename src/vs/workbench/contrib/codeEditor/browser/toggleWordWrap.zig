@@ -354,13 +354,19 @@ pub const EditorWordWrapContextKeyTracker = struct {
     }
 
     fn detachActiveEditor(self: *EditorWordWrapContextKeyTracker) void {
-        if (self.editor_model_listener) |listener| listener.dispose();
+        // Clear each field before disposing it: disposing the editor-dispose
+        // listener can synchronously re-enter through detachEditor, and a
+        // second dispose of the same subscription faults on Windows.
+        const model_listener = self.editor_model_listener;
         self.editor_model_listener = null;
-        if (self.editor_config_listener) |listener| listener.dispose();
+        const config_listener = self.editor_config_listener;
         self.editor_config_listener = null;
-        if (self.editor_dispose_listener) |listener| listener.dispose();
+        const dispose_listener = self.editor_dispose_listener;
         self.editor_dispose_listener = null;
         self.active_editor = null;
+        if (model_listener) |listener| listener.dispose();
+        if (config_listener) |listener| listener.dispose();
+        if (dispose_listener) |listener| listener.dispose();
     }
 
     fn onDidActiveEditorChange(self: *EditorWordWrapContextKeyTracker) !void {
