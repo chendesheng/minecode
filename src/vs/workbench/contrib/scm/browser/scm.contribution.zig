@@ -277,7 +277,10 @@ pub const SCMContribution = struct {
         const config = self.configuration_service orelse return;
         const service = config.interface();
         if (self.history) |view| view.setConfig(scm_history.Config.read(service));
-        if (self.changes) |view| view.setConfig(scm_view.Config.read(service));
+        if (self.changes) |view| {
+            view.setConfiguration(if (self.configuration_service) |service_config| service_config.interface() else null) catch {};
+            view.setConfig(scm_view.Config.read(service));
+        }
     }
 
     fn activeRun(self: *SCMContribution, reader: *autorunModule.AutorunReader) !void {

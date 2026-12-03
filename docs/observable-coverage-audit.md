@@ -170,8 +170,9 @@ observables for the quick-diff decoration context key and provider actions.
 The terminal currently has no `quickDiffDecorationCount` global context key
 and no provider-visibility menu consumer, so that part is documented as a
 deviation in `docs/scm-git-observable-plan.md`. The Changes view's
-compact-folders observable is a genuine small gap and can be finished
-independently.
+`scm.compactFolders` key is now observed through
+`observableConfigValue` plus an `autorun` (with a test); the action-button
+autorun and Quick Diff controller observables remain.
 
 ## 8. Test support (3 files)
 

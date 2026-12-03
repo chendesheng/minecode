@@ -31,6 +31,8 @@ const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamp
 const Allocator = std.mem.Allocator;
 const menus = @import("../../../../platform/actions/common/actions.zig");
 const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
+const platformObservable = @import("../../../../platform/observable/common/platformObservableUtils.zig");
+const autorunModule = @import("../../../../base/common/observableInternal/reactions/autorun.zig");
 const OverlayContext = @import("../../../../platform/contextkey/browser/contextKeyService.zig").OverlayContext;
 const MenuService = @import("../../../../platform/actions/common/menuService.zig").MenuService;
 const Menu = @import("../../../../platform/contextview/browser/contextMenuService.zig").Menu;
@@ -241,6 +243,8 @@ pub const SCMViewPane = struct {
     scm_view_service: ?scm.ISCMViewService = null,
     host: Host,
     config: Config = .{},
+    compact_folders_config: ?*platformObservable.ConfigurationObservable(bool) = null,
+    compact_folders_reaction: ?*autorunModule.AutorunObserver(void) = null,
     view_mode: scm.ViewMode = .list,
     sort_key: ViewSortKey = .path,
     view_mode_overridden: bool = false,
@@ -296,6 +300,7 @@ pub const SCMViewPane = struct {
     }
 
     pub fn deinit(self: *SCMViewPane) void {
+        self.detachConfiguration();
         self.list_focus.deinit();
         self.rows.deinit();
         self.input_box.deinit();
@@ -315,6 +320,46 @@ pub const SCMViewPane = struct {
     // ------------------------------------------------------------------
     // View state
     // ------------------------------------------------------------------
+
+    /// Upstream observes `scm.compactFolders` directly in the view. The
+    /// terminal keeps the pushed `Config` for the other settings and mirrors
+    /// the compact-folders key through an observable/reaction.
+    pub fn setConfiguration(self: *SCMViewPane, service: ?@import("../../../../platform/configuration/common/configuration.zig").IConfigurationService) !void {
+        self.detachConfiguration();
+        if (service) |config| {
+            const config_observable = try platformObservable.observableConfigValue(
+                bool,
+                self.allocator,
+                config,
+                "scm.compactFolders",
+                true,
+                null,
+            );
+            self.compact_folders_config = config_observable;
+            self.compact_folders_reaction = autorunModule.autorun(self.allocator, self, CompactFoldersRun.run, null) catch |err| {
+                config_observable.destroy();
+                self.compact_folders_config = null;
+                return err;
+            };
+        }
+    }
+
+    pub fn detachConfiguration(self: *SCMViewPane) void {
+        if (self.compact_folders_reaction) |reaction| reaction.destroy();
+        self.compact_folders_reaction = null;
+        if (self.compact_folders_config) |config| config.destroy();
+        self.compact_folders_config = null;
+    }
+
+    const CompactFoldersRun = struct {
+        fn run(self: *SCMViewPane, reader: *autorunModule.AutorunReader) !void {
+            const config = self.compact_folders_config orelse return;
+            const enabled = config.observable().read(&reader.reader);
+            if (self.config.compact_folders == enabled) return;
+            self.config.compact_folders = enabled;
+            self.refresh();
+        }
+    };
 
     pub fn setConfig(self: *SCMViewPane, config: Config) void {
         self.config = config;
@@ -3233,3 +3278,40 @@ pub const view_actions = [_]@import("../../../../platform/actions/common/actions
 };
 
 pub const changes_menu_action = @import("../../../browser/parts/sidebar/sidebarPart.zig").viewMenuAction(CHANGES_MENU_ACTION_ID, "Changes More Actions", "changes");
+
+test "scmView: scm.compactFolders observable refreshes the tree" {
+    const allocator = testing.allocator;
+    const configuration = @import("../../../../platform/configuration/common/configuration.zig");
+    const ConfigService = struct {
+        value: configuration.Value = .{ .bool = true },
+        change: Emitter(configuration.Change),
+        fn get(context: *anyopaque, _: []const u8) ?*const configuration.Value {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return &self.value;
+        }
+        fn interface(self: *@This()) configuration.IConfigurationService {
+            return .{
+                .context = self,
+                .get_value = get,
+                .on_did_change_configuration = &self.change,
+            };
+        }
+    };
+
+    var config = ConfigService{ .change = .init(allocator) };
+    defer config.change.deinit();
+    var fixture: Fixture = undefined;
+    try fixture.init(allocator, &.{
+        .{ .id = "working", .label = "Changes", .resources = &.{
+            .{ .relative = "src/a.zig", .letter = 'M', .tooltip = "Modified" },
+        } },
+    }, .{ .default_view_mode = .tree, .compact_folders = true });
+    defer fixture.deinit();
+
+    try fixture.view.setConfiguration(config.interface());
+    try testing.expect(fixture.view.config.compact_folders);
+
+    config.value = .{ .bool = false };
+    try config.change.fire(.{ .source = .USER, .keys = &.{"scm.compactFolders"} });
+    try testing.expect(!fixture.view.config.compact_folders);
+}
