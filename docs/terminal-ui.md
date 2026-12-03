@@ -1851,6 +1851,10 @@ Library constraints:
   in the terminal supplies the icons. Indent guides follow
   `workbench.tree.renderIndentGuides` (`none`, `onHover`, `always`; default
   `onHover`) and `workbench.tree.indent` is counted in cells (default 2).
+  Indentation and icons retain their columns as the sidebar narrows; labels
+  that do not fit the scroll viewport end in a grapheme-aware cell ellipsis.
+  The ported label uses the UI library's `text_overflow = .ellipsis` style;
+  neither the full label nor its layout geometry is truncated.
   Tree sticky scroll is ported from the generic tree view
   (`src/vs/base/browser/ui/tree/abstractTree.zig`): the controller pins the
   ancestors of the first visible row, `CompressibleStickyScrollDelegate`

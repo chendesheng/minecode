@@ -3,8 +3,8 @@
 // The browser file styles 22px list rows and uses descendant selectors,
 // opacity, ellipsis and padding. Terminal rows are one cell; this sheet keeps
 // the structural declarations (flex row, clipping, indent/icon/twistie widths)
-// and omits selectors, pixel metrics, opacity and ellipsis. Themed colors stay
-// inline in the Explorer renderer.
+// plus the label's text-overflow ellipsis. It omits selectors, pixel metrics
+// and opacity. Themed colors stay inline in the Explorer renderer.
 const ui = @import("ui");
 
 pub const base: u16 = 0x01a0;
@@ -51,7 +51,7 @@ const styles = [_]ui.Style{
     .{ .dim = true },
     .{ .flex_shrink = 0 },
     .{ .display = .flex, .align_items = .center },
-    .{ .flex_grow = 1, .min_width = .{ .cells = 0 }, .overflow = .hidden, .white_space = .pre },
+    .{ .flex_grow = 1, .min_width = .{ .cells = 0 }, .overflow = .hidden, .white_space = .pre, .text_overflow = .ellipsis },
     .{ .display = .flex, .align_items = .center, .min_width = .{ .cells = 0 }, .overflow = .hidden },
     .{ .width = .{ .cells = 1 }, .flex_shrink = 0, .text_align = .center, .white_space = .pre },
     .{ .display = .flex, .min_width = .{ .cells = 0 }, .overflow = .hidden, .white_space = .pre },

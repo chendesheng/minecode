@@ -1049,9 +1049,10 @@ in [terminal-ui.md](terminal-ui.md).
   The Explorer body now builds visible rows as `ui` DOM elements under a
   `ui.ScrollView` through the `DomRenderer` template contract and blits that
   surface into the frame grid; row structure and clipping come from the ported
-  `explorerviewlet_css.zig` sheet. Extensions uses the same template contract
-  with retained row/template pooling; SCM changes and SCM history use the
-  template contract inside their scroll views. Selection,
+  `explorerviewlet_css.zig` sheet. Overflowing names display an ellipsis
+  without changing the fixed indentation or icon columns. Extensions uses
+  the same template contract with retained row/template pooling; SCM changes
+  and SCM history use the template contract inside their scroll views. Selection,
   hover, keyboard and
   wheel hit testing remain in the list/tree range map.
   An open editor keeps an otherwise excluded file and its parent folders

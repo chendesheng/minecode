@@ -927,7 +927,9 @@ pub const Sidebar = struct {
         pad.setStyle(.{ .width = .{ .cells = row_padding }, .flex_shrink = 0 });
         _ = try surface.appendChild(pad);
 
-        const indent = try doc.createText("");
+        // Like the upstream tree twistie's indentation padding, this is
+        // structural space, not an anonymous flex item that a label can shrink.
+        const indent = try doc.createElement(.div);
         _ = try surface.appendChild(indent);
 
         const twistie = try doc.createElement(.div);
@@ -1038,7 +1040,12 @@ pub const Sidebar = struct {
             }
         }
         try template.indent.setTextContent(indent_text.items);
-        template.indent.setStyle(.{ .color = if (details.render_indent_guides) guide_color else fg });
+        template.indent.setStyle(.{
+            .width = .{ .cells = @floatFromInt(indent_width) },
+            .flex_shrink = 0,
+            .white_space = .pre,
+            .color = if (details.render_indent_guides) guide_color else fg,
+        });
 
         const twistie_icon = if (row_data.collapsed)
             icon_presentation.codicon(codicons.Codicon.chevronRight, "▸")
@@ -1344,6 +1351,66 @@ test "explorer tree sidebar: nerd font icons and hover indent guides" {
     const hovered_child = try expanded_grid.rowText(allocator, 1);
     defer allocator.free(hovered_child);
     try std.testing.expect(std.mem.indexOf(u8, hovered_child, "│") != null);
+}
+
+test "explorer tree sidebar: overflowing labels preserve indentation and show ellipsis" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "src");
+    for ([_][]const u8{ "src/gallery_qualification.zig", "src/gallery_qualification_tests.zig", "src/main.zig" }) |name| {
+        var file = try tmp.dir.createFile(io, name, .{});
+        file.close(io);
+    }
+
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    const configuration = try ConfigurationService.init(allocator, io, context, .{});
+    defer configuration.deinit();
+    const sidebar = try Sidebar.init(allocator, io, context, configuration);
+    defer sidebar.deinit();
+    pumpSidebar(sidebar, io);
+
+    var home = ui.KeyEvent{ .key = .home };
+    _ = try sidebar.handleKey(&home);
+    var right = ui.KeyEvent{ .key = .right };
+    _ = try sidebar.handleKey(&right);
+    pumpSidebar(sidebar, io);
+    try std.testing.expectEqual(@as(usize, 4), sidebar.count());
+
+    const label_col = label_offset + sidebar.indent_cells;
+    const exact_width = label_col + "gallery_qualification.zig".len;
+    for ([_]struct { width: usize, height: usize }{
+        .{ .width = 24, .height = 6 },
+        .{ .width = 21, .height = 6 },
+        .{ .width = exact_width, .height = 6 },
+        .{ .width = 40, .height = 6 },
+        .{ .width = 24, .height = 3 }, // A vertical scrollbar consumes one cell.
+    }) |viewport| {
+        var grid = try ui.CellGrid.init(allocator, viewport.width, viewport.height);
+        defer grid.deinit();
+        try sidebar.render(&grid, .{ .x = 0, .y = 0, .w = @floatFromInt(viewport.width), .h = @floatFromInt(viewport.height) }, true, .{ .show_header = false });
+        const content_width = ui.ScrollView.contentWidth(viewport.width, viewport.height, sidebar.count());
+        for (1..@min(4, viewport.height)) |row| {
+            try std.testing.expectEqual(@as(u32, file_icon.file("main.zig").glyph), grid.cluster[grid.index(label_col - 2, row)]);
+            try std.testing.expectEqual(@as(u32, if (row == 3) 'm' else 'g'), grid.cluster[grid.index(label_col, row)]);
+        }
+        for (1..3) |row| {
+            const name = sidebar.renderedItem(row).?.name;
+            const label = try grid.rowText(allocator, row);
+            defer allocator.free(label);
+            if (name.len > content_width - label_col) {
+                try std.testing.expectEqual(@as(u32, ui.text.ellipsis), grid.cluster[grid.index(content_width - 1, row)]);
+            } else {
+                try std.testing.expect(std.mem.indexOf(u8, label, name) != null);
+                try std.testing.expect(std.mem.indexOf(u8, label, "…") == null);
+            }
+        }
+    }
 }
 
 test "explorer tree sidebar: row text keeps the theme side bar background" {
