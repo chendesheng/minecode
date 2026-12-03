@@ -12380,7 +12380,7 @@ test "Diff editor commands: whitespace hint and timeout prompt use effective con
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "a \n", "a\n", "Original", "Modified");
     const tab = wb.activeTab().?;
     const widget = tab.diff.?.widget;
-    try std.testing.expectEqual(@as(usize, 1), widget.contributions.items.len);
+    try std.testing.expectEqual(@as(usize, 2), widget.contributions.items.len);
     try std.testing.expect(!widget.state().?.identical);
     try std.testing.expectEqual(@as(usize, 0), widget.changeCount());
     var frame: std.Io.Writer.Allocating = .init(a);
@@ -16647,4 +16647,88 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     defer if (subject) |value| allocator.free(value);
     try std.testing.expect(subject != null);
     try std.testing.expectEqualStrings("initial", std.mem.trim(u8, subject.?, " \t\r\n"));
+}
+
+test "Workbench: View: Toggle Word Wrap command, Alt+Z keybinding, split and diff sync" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const long_line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz";
+    const path = try seedFile(allocator, io, &tmp, "wrap.txt", long_line);
+    defer allocator.free(path);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 40, 12);
+    defer window.deinit();
+    const wb = window.workbench;
+    const keys = (try wb.ensureContextKeys()).interface();
+
+    // Reach LifecyclePhase.Restored so WorkbenchPhase.after_restored starts EditorWordWrapContextKeyTracker.
+    const Clock = struct {
+        ms: i64 = 0,
+        fn now(context: *anyopaque) i64 {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return self.ms;
+        }
+    };
+    var clock = Clock{};
+    var restore_timer = @import("../vs/base/common/async.zig").WindowTimer{ .clock = .{ .context = &clock, .now = Clock.now } };
+    try wb.core.provideRestoreState(&restore_timer, null);
+
+    // Without an editor, View: Toggle Word Wrap is hidden from the palette and context keys are false.
+    try std.testing.expect(!keys.getContextKeyValue("canToggleWordWrap").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("editorWordWrap").boolean);
+
+    try wb.openPath(path);
+    const tab = wb.activeTab().?;
+    try std.testing.expect(tab.editor.viewLineCount() > 1);
+    try std.testing.expect(keys.getContextKeyValue("canToggleWordWrap").boolean);
+    try std.testing.expect(keys.getContextKeyValue("editorWordWrap").boolean);
+
+    // Command Palette exposes "View: Toggle Word Wrap".
+    const picks = try wb.commands.source().get_picks(wb.commands.source().context, allocator);
+    defer allocator.free(picks);
+    var found = false;
+    for (picks) |pick| {
+        if (std.mem.eql(u8, pick.command_id, "editor.action.toggleWordWrap")) {
+            try std.testing.expectEqualStrings("View: Toggle Word Wrap", pick.label);
+            found = true;
+        }
+    }
+    try std.testing.expect(found);
+
+    // Executing the command toggles wrapping off immediately and updates context keys before render.
+    try wb.commands.execute("editor.action.toggleWordWrap");
+    try std.testing.expectEqual(@as(usize, 1), tab.editor.viewLineCount());
+    try std.testing.expect(keys.getContextKeyValue("canToggleWordWrap").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("editorWordWrap").boolean);
+
+    // Pressing Alt+Z toggles wrapping back on.
+    const alt_z = ui.KeyEvent{ .key = .{ .char = 'z' }, .mods = .{ .alt = true } };
+    const global = try wb.ensureGlobalService();
+    try std.testing.expect(global.dispatch(alt_z));
+    try std.testing.expect(tab.editor.viewLineCount() > 1);
+    try std.testing.expect(keys.getContextKeyValue("editorWordWrap").boolean);
+
+    // Split editor shares the model's transient word wrap toggle.
+    try wb.commands.execute("workbench.action.splitEditorRight");
+    const right_tab = wb.activeTab().?;
+    try std.testing.expect(right_tab.editor != tab.editor);
+    try wb.commands.execute("editor.action.toggleWordWrap");
+    try std.testing.expectEqual(@as(usize, 1), right_tab.editor.viewLineCount());
+    try std.testing.expectEqual(@as(usize, 1), tab.editor.viewLineCount());
+
+    // Side-by-side diff editor syncs word wrap toggle across original and modified panes.
+    try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, long_line, long_line, "Original", "Modified");
+    const diff_tab = wb.activeTab().?;
+    const diff_widget = diff_tab.diff.?.widget;
+    diff_widget.layout(100, 12);
+    try std.testing.expect(diff_widget.sideBySide());
+    try std.testing.expect(diff_widget.original_editor.viewLineCount() > 1);
+    try std.testing.expect(diff_widget.modified_editor.viewLineCount() > 1);
+
+    try wb.commands.execute("editor.action.toggleWordWrap");
+    try std.testing.expectEqual(@as(usize, 1), diff_widget.original_editor.viewLineCount());
+    try std.testing.expectEqual(@as(usize, 1), diff_widget.modified_editor.viewLineCount());
 }

@@ -9,8 +9,21 @@ const configuration = @import("../../../../platform/configuration/common/configu
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const code_editors = @import("../../services/codeEditorService.zig");
 const IDiffEditor = @import("../../editorBrowser.zig").IDiffEditor;
+const Editor = @import("../codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const CommandArgument = @import("../../../../platform/commands/common/commands.zig").CommandArgument;
 const Range = @import("../../../common/core/range.zig").Range;
+
+/// Port of `findDiffEditorContainingCodeEditor` in
+/// `src/vs/editor/browser/widget/diffEditor/commands.ts`.
+pub fn findDiffEditorContainingCodeEditor(service: code_editors.ICodeEditorService, editor: *const Editor) ?IDiffEditor {
+    if (!editor.in_diff_editor) return null;
+    for (service.listDiffEditors()) |diff_editor| {
+        const original_editor = diff_editor.getOriginalEditor();
+        const modified_editor = diff_editor.getModifiedEditor();
+        if (original_editor == editor or modified_editor == editor) return diff_editor;
+    }
+    return null;
+}
 
 /// The command registry carries borrowed typed arguments. For the upstream
 /// dry-run command result, the caller provides a nullable result slot.

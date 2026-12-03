@@ -265,6 +265,9 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 .accessible_previous = CommandAdapter.call(accessibleDiffViewerPrev),
                 .run_gutter_hunk = runGutterHunk,
                 .on_did_update_diff = &self.on_did_update_diff,
+                .on_did_change_model = &self.on_did_change_model,
+                .render_side_by_side = isRenderSideBySide,
+                .refresh_word_wrap = CommandAdapter.call(refreshWordWrapLayout),
                 .get_computation_result = getDiffComputationResult,
                 .get_modified_control = getModifiedControl,
                 .get_max_computation_time = getMaxComputationTime,
@@ -281,6 +284,14 @@ pub fn DiffEditorWidget(comptime View: type) type {
         fn getModifiedEditor(context: *anyopaque) ?*Editor {
             const self: *Self = @ptrCast(@alignCast(context));
             return self.modified_editor;
+        }
+        fn isRenderSideBySide(context: *anyopaque) bool {
+            const self: *Self = @ptrCast(@alignCast(context));
+            return self.sideBySide();
+        }
+        fn refreshWordWrapLayout(self: *Self) !void {
+            if (!self.hasModel()) return;
+            self.layout(self.width, self.height);
         }
         fn mapSelectionToOtherSide(context: *anyopaque) ?Range {
             const self: *Self = @ptrCast(@alignCast(context));
@@ -495,6 +506,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
             const original = try Editor.createDetached(allocator, io, width, height, .{});
             errdefer destroyEditor(original);
             const modified = try Editor.createDetached(allocator, io, width, height, .{});
+            original.in_diff_editor = true;
+            modified.in_diff_editor = true;
             self.* = .{
                 .allocator = allocator,
                 .io = io,
@@ -972,6 +985,10 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 self.view_model.setMovedTextFromCursor(null);
                 self.setFocus(.modified);
                 self.original_view.detach();
+            } else {
+                // Leaving inline mode removes the forced left-hand wordWrapOverride2='off'
+                // so ToggleWordWrapController can restore any transient model state.
+                self.original_editor.setWordWrapOverride2(.inherit);
             }
             var config = self.decorations.config;
             config.use_true_inline_view = self.options.use_true_inline_view and inline_mode;

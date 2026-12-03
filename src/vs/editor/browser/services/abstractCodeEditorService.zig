@@ -1,4 +1,4 @@
-// Port of the decoration type registry in
+// Port of the decoration type registry and transient model property store in
 // `src/vs/editor/browser/services/abstractCodeEditorService.ts`.
 // The terminal resolves authored decoration background colors into typed
 // model decoration options instead of inserting generated CSS selectors.
@@ -8,6 +8,10 @@ const model_types = @import("../../common/model.zig");
 const TextModel = @import("../../common/model/textModel.zig").TextModel;
 const Range = @import("../../common/core/range.zig").Range;
 const Color = @import("../../../base/common/color.zig").Color;
+const event = @import("../../../base/common/event.zig");
+const std_uri = @import("../../../base/common/stdUri.zig");
+const code_editor_service = @import("codeEditorService.zig");
+const TransientPropertyValue = code_editor_service.TransientPropertyValue;
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 
@@ -118,3 +122,131 @@ fn parseColor(value: []const u8) ?Color {
     if (!std.math.isFinite(alpha) or parts.next() != null) return null;
     return .{ .r = channels[0], .g = channels[1], .b = channels[2], .a = std.math.clamp(alpha, 0, 1) };
 }
+
+/// Port of `_transientWatchers` and `ModelTransientSettingWatcher` in
+/// `src/vs/editor/browser/services/abstractCodeEditorService.ts`.
+pub const TransientModelPropertyStore = struct {
+    allocator: Allocator,
+    watchers: std.StringHashMapUnmanaged(*Watcher) = .empty,
+    on_did_change_transient_model_property: event.Emitter(*TextModel),
+
+    const Watcher = struct {
+        owner: *TransientModelPropertyStore,
+        uri: []u8,
+        values: std.StringHashMapUnmanaged(TransientPropertyValue) = .empty,
+        dispose_listener: event.SignalSubscription,
+
+        fn create(owner: *TransientModelPropertyStore, uri_key: []const u8, model: *TextModel) !*Watcher {
+            const self = try owner.allocator.create(Watcher);
+            errdefer owner.allocator.destroy(self);
+            const uri_copy = try owner.allocator.dupe(u8, uri_key);
+            errdefer owner.allocator.free(uri_copy);
+            self.* = .{
+                .owner = owner,
+                .uri = uri_copy,
+                .dispose_listener = undefined,
+            };
+            self.dispose_listener = try model._onWillDispose.listenDisposable(self, onModelWillDispose);
+            return self;
+        }
+
+        fn deinit(self: *Watcher) void {
+            self.dispose_listener.dispose();
+            var it = self.values.iterator();
+            while (it.next()) |entry| {
+                self.owner.allocator.free(entry.key_ptr.*);
+                freeValue(self.owner.allocator, entry.value_ptr.*);
+            }
+            self.values.deinit(self.owner.allocator);
+            self.owner.allocator.free(self.uri);
+            self.owner.allocator.destroy(self);
+        }
+
+        fn onModelWillDispose(_: void, self: *Watcher) !void {
+            self.owner.removeWatcher(self);
+        }
+
+        fn get(self: *const Watcher, key: []const u8) ?TransientPropertyValue {
+            return self.values.get(key);
+        }
+
+        fn set(self: *Watcher, key: []const u8, value: TransientPropertyValue) !void {
+            if (value == .none) {
+                if (self.values.fetchRemove(key)) |removed| {
+                    self.owner.allocator.free(removed.key);
+                    freeValue(self.owner.allocator, removed.value);
+                }
+                return;
+            }
+            const cloned = try cloneValue(self.owner.allocator, value);
+            errdefer freeValue(self.owner.allocator, cloned);
+            if (self.values.getPtr(key)) |slot| {
+                freeValue(self.owner.allocator, slot.*);
+                slot.* = cloned;
+                return;
+            }
+            const key_copy = try self.owner.allocator.dupe(u8, key);
+            errdefer self.owner.allocator.free(key_copy);
+            try self.values.put(self.owner.allocator, key_copy, cloned);
+        }
+    };
+
+    pub fn init(allocator: Allocator) TransientModelPropertyStore {
+        return .{
+            .allocator = allocator,
+            .on_did_change_transient_model_property = .init(allocator),
+        };
+    }
+
+    pub fn deinit(self: *TransientModelPropertyStore) void {
+        var it = self.watchers.valueIterator();
+        while (it.next()) |watcher| watcher.*.deinit();
+        self.watchers.deinit(self.allocator);
+        self.on_did_change_transient_model_property.deinit();
+    }
+
+    fn removeWatcher(self: *TransientModelPropertyStore, watcher: *Watcher) void {
+        _ = self.watchers.remove(watcher.uri);
+        watcher.deinit();
+    }
+
+    pub fn setTransientModelProperty(self: *TransientModelPropertyStore, model: *TextModel, key: []const u8, value: TransientPropertyValue) !void {
+        const uri_key = try std_uri.resourceKey(self.allocator, model.uri());
+        defer self.allocator.free(uri_key);
+
+        const watcher = self.watchers.get(uri_key) orelse blk: {
+            const created = try Watcher.create(self, uri_key, model);
+            errdefer created.deinit();
+            try self.watchers.put(self.allocator, created.uri, created);
+            break :blk created;
+        };
+
+        const previous = watcher.get(key) orelse TransientPropertyValue.none;
+        if (!TransientPropertyValue.eql(previous, value)) {
+            try watcher.set(key, value);
+            try self.on_did_change_transient_model_property.fire(model);
+        }
+    }
+
+    pub fn getTransientModelProperty(self: *const TransientModelPropertyStore, model: *const TextModel, key: []const u8) ?TransientPropertyValue {
+        const uri_key = std_uri.resourceKey(self.allocator, model.uri()) catch return null;
+        defer self.allocator.free(uri_key);
+
+        const watcher = self.watchers.get(uri_key) orelse return null;
+        return watcher.get(key);
+    }
+
+    fn cloneValue(allocator: Allocator, value: TransientPropertyValue) !TransientPropertyValue {
+        return switch (value) {
+            .string => |text| .{ .string = try allocator.dupe(u8, text) },
+            else => value,
+        };
+    }
+
+    fn freeValue(allocator: Allocator, value: TransientPropertyValue) void {
+        switch (value) {
+            .string => |text| allocator.free(text),
+            else => {},
+        }
+    }
+};

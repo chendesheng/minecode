@@ -1553,6 +1553,8 @@ pub const IContextKeyService = struct {
     }
 };
 
+pub const context_key_service_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(IContextKeyService, "contextKeyService");
+
 pub const ContextListener = struct {
     context: *anyopaque,
     callback: *const fn (event: ContextKeyChangeEvent, context: *anyopaque) anyerror!void,

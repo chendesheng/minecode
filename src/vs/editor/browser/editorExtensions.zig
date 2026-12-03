@@ -109,6 +109,9 @@ pub const EditorScopedContext = struct {
         if (std.mem.eql(u8, key, "hasNextTabstop")) return .{ .boolean = self.editor.snippet_state.has_next_tabstop };
         if (std.mem.eql(u8, key, "hasPrevTabstop")) return .{ .boolean = self.editor.snippet_state.has_prev_tabstop };
         if (std.mem.eql(u8, key, "inSnippetChoice")) return .{ .boolean = self.editor.snippet_state.in_snippet_choice };
+        if (std.mem.eql(u8, key, "inDiffEditor")) return .{ .boolean = self.editor.in_diff_editor };
+        if (std.mem.eql(u8, key, "isWordWrapMinified")) return .{ .boolean = self.editor.is_word_wrap_minified };
+        if (std.mem.eql(u8, key, "isDominatedByLongLines")) return .{ .boolean = self.editor.is_dominated_by_long_lines };
         return self.parent.getValue(key);
     }
 };

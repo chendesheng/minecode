@@ -2298,7 +2298,15 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
 - Text soft-wraps at the terminal width by default. `editor.wordWrap` is
   honored (`off`/`on`/`wordWrapColumn`/`bounded`, with `editor.wordWrapColumn`
   and `editor.wrappingIndent`); `off` disables wrapping and long lines scroll
-  horizontally through the UI library's `ScrollView`. Horizontal wheel or
+  horizontally through the UI library's `ScrollView`. **View: Toggle Word Wrap**
+  (`editor.action.toggleWordWrap`, `Alt+Z`) is ported in
+  `src/vs/workbench/contrib/codeEditor/browser/toggleWordWrap.zig` with
+  per-model transient state on `ICodeEditorService`, `wordWrapOverride1`/`2`
+  precedence, split-editor and side-by-side diff synchronization
+  (`ToggleWordWrapController`, `DiffToggleWordWrapController`), live
+  `canToggleWordWrap`/`editorWordWrap` context keys
+  (`EditorWordWrapContextKeyTracker`), and `EditorTitle`/`MenubarViewMenu`
+  registrations. Horizontal wheel or
   Shift+wheel scrolls, `scrollLeft`/`scrollRight` are bindable command ids, and
   the caret/reveal paths keep the cursor visible. Wrapped continuation lines
   are indented (`WrappingIndent.Same`) and marked with an arrow in the gutter. The generic

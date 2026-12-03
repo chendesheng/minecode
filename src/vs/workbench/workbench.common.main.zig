@@ -67,7 +67,13 @@ pub fn registerConfigurationMigrations(registry: *@import("common/configuration.
 /// instantiated by every normal/restored diff widget at its pane boundary.
 const diff_editor_contributions = [_]@import("../editor/browser/editorExtensions.zig").DiffEditorContributionRegistration{
     @import("contrib/codeEditor/browser/diffEditorHelper.zig").DiffEditorHelperContribution.registration,
+    @import("contrib/codeEditor/browser/toggleWordWrap.zig").DiffToggleWordWrapController.registration,
 };
+
+pub fn attachCodeEditorContributions(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, editor: *@import("../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor) !void {
+    const code_editors = (try accessor.get(@import("../editor/browser/services/codeEditorService.zig").code_editor_service_id)).*;
+    _ = try @import("contrib/codeEditor/browser/toggleWordWrap.zig").ToggleWordWrapController.attach(editor.allocator, editor, code_editors);
+}
 
 pub fn attachDiffEditorContributions(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, tab: *@import("browser/parts/editor/editorPane.zig").Tab) !void {
     if (tab.diff) |diff| try attachDiffWidgetContributions(accessor, diff.widget);
@@ -99,6 +105,7 @@ pub fn registerViews(registry: *@import("common/views.zig").ViewsRegistry) !void
 }
 
 pub fn registerMenus(menus: *MenuRegistry) !void {
+    try @import("contrib/codeEditor/browser/toggleWordWrap.zig").registerMenus(menus);
     try @import("contrib/scm/browser/scmViewPane.zig").registerMenus(menus);
     try @import("contrib/scm/browser/scmHistoryViewPane.zig").registerMenus(menus);
     try @import("contrib/outline/browser/outlineActions.zig").registerMenus(menus);
@@ -214,6 +221,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try diff_contribution.registerMenus(&commands.menus);
     try diff_contribution.registerAliases(&commands.platform);
     try commands.registerAction(instantiation, @import("../editor/contrib/toggleTabFocusMode/browser/toggleTabFocusMode.zig").ToggleTabFocusModeAction.action);
+    try commands.registerEditorAction(instantiation, @import("contrib/codeEditor/browser/toggleWordWrap.zig").ToggleWordWrapAction.action);
     for (@import("contrib/accessibility/browser/accessibleViewActions.zig").accessible_view_actions) |action| try commands.registerAction(instantiation, action);
     try @import("browser/parts/editor/editor.contribution.zig").registerDiffEditorTitle(&commands.menus);
     try commands.registerAction(instantiation, @import("browser/actions/layoutActions.zig").toggle_sidebar_visibility_action);

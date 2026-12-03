@@ -6,6 +6,7 @@ const service = @import("../../../../editor/browser/services/codeEditorService.z
 const IDiffEditor = @import("../../../../editor/browser/editorBrowser.zig").IDiffEditor;
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Registry = @import("../../../../editor/browser/services/abstractCodeEditorService.zig").DecorationTypeRegistry;
+const TransientStore = @import("../../../../editor/browser/services/abstractCodeEditorService.zig").TransientModelPropertyStore;
 const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
@@ -18,20 +19,51 @@ pub const CodeEditorService = struct {
     editors: std.ArrayList(*Editor) = .empty,
     diff_editors: std.ArrayList(IDiffEditor) = .empty,
     decorations: Registry,
+    transient_properties: TransientStore,
     opening: ?struct { context: *anyopaque, open: *const fn (*anyopaque, service.OpenCodeEditorOptions) anyerror!void } = null,
 
     pub fn init(allocator: std.mem.Allocator, part: *EditorPart) CodeEditorService {
-        return .{ .allocator = allocator, .part = part, .decorations = .init(allocator) };
+        return .{ .allocator = allocator, .part = part, .decorations = .init(allocator), .transient_properties = .init(allocator) };
     }
 
     pub fn deinit(self: *CodeEditorService) void {
+        self.transient_properties.deinit();
         self.decorations.deinit();
         self.diff_editors.deinit(self.allocator);
         self.editors.deinit(self.allocator);
     }
 
     pub fn interface(self: *CodeEditorService) service.ICodeEditorService {
-        return .{ .context = self, .focused = focusedEditor, .active = activeEditor, .focused_diff = focusedDiffEditor, .add_diff_editor = addDiffEditor, .remove_diff_editor = removeDiffEditor, .list_diff_editors = listDiffEditors, .add_code_editor = addCodeEditor, .remove_code_editor = removeCodeEditor, .list_code_editors = listCodeEditors, .open_code_editor = openCodeEditor, .register_decoration_type = registerDecorationType, .remove_decoration_type = removeDecorationType, .set_decorations_by_type = setDecorationsByType, .clear_editor_decorations = clearEditorDecorations };
+        return .{
+            .context = self,
+            .focused = focusedEditor,
+            .active = activeEditor,
+            .focused_diff = focusedDiffEditor,
+            .add_diff_editor = addDiffEditor,
+            .remove_diff_editor = removeDiffEditor,
+            .list_diff_editors = listDiffEditors,
+            .add_code_editor = addCodeEditor,
+            .remove_code_editor = removeCodeEditor,
+            .list_code_editors = listCodeEditors,
+            .open_code_editor = openCodeEditor,
+            .register_decoration_type = registerDecorationType,
+            .remove_decoration_type = removeDecorationType,
+            .set_decorations_by_type = setDecorationsByType,
+            .clear_editor_decorations = clearEditorDecorations,
+            .set_transient_model_property = setTransientModelProperty,
+            .get_transient_model_property = getTransientModelProperty,
+            .on_did_change_transient_model_property = &self.transient_properties.on_did_change_transient_model_property,
+        };
+    }
+
+    fn setTransientModelProperty(context: *anyopaque, model: *TextModel, key: []const u8, value: service.TransientPropertyValue) !void {
+        const self: *CodeEditorService = @ptrCast(@alignCast(context));
+        try self.transient_properties.setTransientModelProperty(model, key, value);
+    }
+
+    fn getTransientModelProperty(context: *anyopaque, model: *const TextModel, key: []const u8) ?service.TransientPropertyValue {
+        const self: *CodeEditorService = @ptrCast(@alignCast(context));
+        return self.transient_properties.getTransientModelProperty(model, key);
     }
 
     fn registerDecorationType(context: *anyopaque, key: []const u8, options: std.json.Value) !void {

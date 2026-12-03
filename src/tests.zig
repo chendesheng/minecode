@@ -932,6 +932,7 @@ comptime {
     _ = @import("./vs/editor/contrib/gotoSymbol/test/browser/referencesModel.test.zig");
     _ = @import("./vs/workbench/contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig");
     _ = @import("./vs/workbench/contrib/codeEditor/browser/outline/documentSymbolsOutline.zig");
+    _ = @import("./vs/workbench/contrib/codeEditor/test/browser/toggleWordWrap.test.zig");
     _ = @import("./vs/workbench/contrib/outline/browser/outline.zig");
     _ = @import("./vs/workbench/contrib/outline/browser/outlinePane.zig");
 }

@@ -108,7 +108,7 @@ pub const EditorTitleControl = struct {
     fn getValue(ptr: *anyopaque, key: []const u8) contextkey.ContextKeyValue {
         const self: *EditorTitleControl = @ptrCast(@alignCast(ptr));
         const widget = self.widget orelse if (self.multi_pane) |multi| multi.widget.activeControl() else null;
-        if (std.mem.eql(u8, key, "isInDiffEditor")) return .{ .boolean = self.widget != null or self.multi_pane != null };
+        if (std.mem.eql(u8, key, "isInDiffEditor") or std.mem.eql(u8, key, "inDiffEditor")) return .{ .boolean = self.widget != null or self.multi_pane != null };
         for ([_][]const u8{ "textCompareEditorActive", "activeCompareEditorCanSwap" }) |name| {
             if (std.mem.eql(u8, key, name)) return .{ .boolean = self.widget != null };
         }
@@ -174,6 +174,7 @@ pub const EditorTitleControl = struct {
         if (std.mem.eql(u8, icon, "collapse-all")) return icon_presentation.codicon(codicons.Codicon.collapseAll, "⊟");
         if (std.mem.eql(u8, icon, "expand-all")) return icon_presentation.codicon(codicons.Codicon.expandAll, "⊞");
         if (std.mem.eql(u8, icon, "list-flat")) return icon_presentation.codicon(codicons.Codicon.listFlat, "≡");
+        if (std.mem.eql(u8, icon, "word-wrap")) return icon_presentation.codicon(codicons.Codicon.wordWrap, "↩");
         return icon_presentation.codicon(codicons.Codicon.circleSmallFilled, "•");
     }
 

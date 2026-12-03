@@ -9,20 +9,25 @@
 const std = @import("std");
 
 const DiffWordWrap = @import("../diffEditorOptions.zig").DiffWordWrap;
-const WordWrap = @import("../../../../common/config/editorOptions.zig").WordWrap;
+const WordWrapOverride = @import("../../../../common/config/editorOptions.zig").WordWrapOverride;
 const Editor = @import("../../codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
 /// _adjustOptionsForLeftHandSide/_adjustOptionsForRightHandSide: the
 /// original editor never wraps when hidden; both visible editors inherit
 /// the editor setting unless the diff-specific override is on or off.
 pub fn applyWordWrap(original: *Editor, modified: *Editor, mode: DiffWordWrap, side_by_side: bool) void {
-    const override: ?WordWrap = switch (mode) {
-        .inherit => null,
+    const override: WordWrapOverride = switch (mode) {
+        .inherit => .inherit,
         .on => .on,
         .off => .off,
     };
-    original.setWordWrapOverride(if (side_by_side) override else .off);
-    modified.setWordWrapOverride(override);
+    if (!side_by_side) {
+        original.setWordWrapOverride1(.off);
+        original.setWordWrapOverride2(.off);
+    } else {
+        original.setWordWrapOverride1(override);
+    }
+    modified.setWordWrapOverride1(override);
 }
 
 /// _adjustOptionsForSubEditor plus left/right overrides. Hide-unchanged

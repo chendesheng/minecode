@@ -5,6 +5,25 @@ const IDiffEditor = @import("../editorBrowser.zig").IDiffEditor;
 const ServiceIdentifier = @import("../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier;
 const std = @import("std");
 const Range = @import("../../common/core/range.zig").Range;
+const TextModel = @import("../../common/model/textModel.zig").TextModel;
+const Emitter = @import("../../../base/common/event.zig").Emitter;
+
+/// Value stored by `setTransientModelProperty`/`getTransientModelProperty`.
+pub const TransientPropertyValue = union(enum) {
+    none,
+    boolean: bool,
+    integer: i64,
+    string: []const u8,
+
+    pub fn eql(a: TransientPropertyValue, b: TransientPropertyValue) bool {
+        return switch (a) {
+            .none => b == .none,
+            .boolean => |v| b == .boolean and b.boolean == v,
+            .integer => |v| b == .integer and b.integer == v,
+            .string => |v| b == .string and std.mem.eql(u8, b.string, v),
+        };
+    }
+};
 
 /// Terminal continuation counterpart of upstream openCodeEditor's promise.
 /// The callback receives the actual mounted text editor after URI resolution.
@@ -30,8 +49,20 @@ pub const ICodeEditorService = struct {
     open_code_editor: ?*const fn (*anyopaque, OpenCodeEditorOptions) anyerror!void = null,
     register_decoration_type: ?*const fn (*anyopaque, []const u8, std.json.Value) anyerror!void = null,
     remove_decoration_type: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
-    set_decorations_by_type: ?*const fn (*anyopaque, *@import("../../common/model/textModel.zig").TextModel, []const u8, []const Range) anyerror!void = null,
+    set_decorations_by_type: ?*const fn (*anyopaque, *TextModel, []const u8, []const Range) anyerror!void = null,
     clear_editor_decorations: ?*const fn (*anyopaque) void = null,
+    set_transient_model_property: ?*const fn (*anyopaque, *TextModel, []const u8, TransientPropertyValue) anyerror!void = null,
+    get_transient_model_property: ?*const fn (*anyopaque, *const TextModel, []const u8) ?TransientPropertyValue = null,
+    on_did_change_transient_model_property: ?*Emitter(*TextModel) = null,
+
+    pub fn setTransientModelProperty(self: ICodeEditorService, model: *TextModel, key: []const u8, value: TransientPropertyValue) !void {
+        if (self.set_transient_model_property) |set| try set(self.context, model, key, value);
+    }
+
+    pub fn getTransientModelProperty(self: ICodeEditorService, model: *const TextModel, key: []const u8) ?TransientPropertyValue {
+        if (self.get_transient_model_property) |get| return get(self.context, model, key);
+        return null;
+    }
 
     pub fn registerDecorationType(self: ICodeEditorService, key: []const u8, options: std.json.Value) !void {
         const register = self.register_decoration_type orelse return error.DecorationServiceUnavailable;
@@ -43,7 +74,7 @@ pub const ICodeEditorService = struct {
         try remove(self.context, key);
     }
 
-    pub fn setDecorationsByType(self: ICodeEditorService, model: *@import("../../common/model/textModel.zig").TextModel, key: []const u8, ranges: []const Range) !void {
+    pub fn setDecorationsByType(self: ICodeEditorService, model: *TextModel, key: []const u8, ranges: []const Range) !void {
         const set = self.set_decorations_by_type orelse return error.DecorationServiceUnavailable;
         try set(self.context, model, key, ranges);
     }

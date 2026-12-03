@@ -464,6 +464,7 @@ pub const TerminalWorkbench = struct {
     tab_focus: @import("../vs/editor/browser/config/tabFocus.zig").TabFocus,
     configuration_context: @import("../vs/platform/contextkey/browser/contextKeyService.zig").ConfigAwareContextValuesContainer,
     workbench_context: @import("../vs/workbench/browser/contextkeys.zig").WorkbenchContextKeysHandler,
+    word_wrap_context_tracker: @import("../vs/workbench/contrib/codeEditor/browser/toggleWordWrap.zig").EditorWordWrapContextKeyTracker = .{},
     terminal_context: @import("../vs/workbench/contrib/terminal/browser/terminalContextKeys.zig").TerminalContextKeysHandler,
     terminal_action_services: terminal_actions.TerminalActionServices,
     user_keybindings: *user_keybindings_mod.UserKeybindingsLoader,
@@ -777,6 +778,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.lifecycle.deinit();
         errdefer self.contributions.deinit();
         try self.contributions.register(.after_restored, self, initAfterRestoredWorkspaceWatcher);
+        try self.contributions.register(.after_restored, self, initAfterRestoredWordWrapContextTracker);
         try self.contributions.register(.eventually, &self.configuration_migrations, @TypeOf(self.configuration_migrations).start);
         self.user_settings_paths = try dupeOwnedPaths(allocator, options.initial_user_settings_paths);
         errdefer freeOwnedPaths(allocator, self.user_settings_paths);
@@ -1085,6 +1087,7 @@ pub const TerminalWorkbench = struct {
                         // document is registered.
                         editor.document.label_service = host.label_api;
                         editor.attachCodeEditorService(host.code_editor_api, &host.word_highlight_session) catch {};
+                        host.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{editor}) catch {};
                         editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
                         host.configured_languages.applyToEditor(editor);
                         if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
@@ -2095,6 +2098,7 @@ pub const TerminalWorkbench = struct {
             if (tab.diff) |diff| diff.widget.detachContributions();
         };
         if (self.context_keys != null) {
+            self.word_wrap_context_tracker.deinit();
             self.terminal_context.deinit();
             self.workbench_context.deinit();
         }
@@ -2615,6 +2619,11 @@ pub const TerminalWorkbench = struct {
     fn initAfterRestoredWorkspaceWatcher(context: *anyopaque) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         try self.ensureWorkspaceWatcher();
+    }
+
+    fn initAfterRestoredWordWrapContextTracker(context: *anyopaque) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        try self.word_wrap_context_tracker.start(self.editor_api, self.code_editor_api, self.core.context_keys);
     }
 
     pub fn ensureFileService(self: *TerminalWorkbench) !*FileWatcherService {
@@ -4399,6 +4408,11 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.editor_configuration.applyToTab(tab);
         self.attachLanguageContributionServices(tab);
+        self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{tab.editor}) catch {};
+        if (tab.diff) |diff| {
+            self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{diff.widget.original_editor}) catch {};
+            self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{diff.widget.modified_editor}) catch {};
+        }
         self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
         if (!tab.isImage()) self.registerWorkingCopy(tab);
         if (self.language_features) |features| tab.attachLanguageRegistry(features);
@@ -4603,6 +4617,7 @@ pub const TerminalWorkbench = struct {
             .editor_read_only = if (target) |editor| editor.isReadOnly() else false,
             .legacy_editor_read_only = if (target) |editor| editor.isReadOnly() else false,
         });
+        self.word_wrap_context_tracker.update();
     }
 
     fn getFileIconTheme(self: *const TerminalWorkbench) file_icon.FileIconThemeData {

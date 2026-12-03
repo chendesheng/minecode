@@ -47,6 +47,10 @@ const ViewLineData = @import("../../../common/viewModel.zig").ViewLineData;
 const WordBreak = @import("../../../common/modelLineProjectionData.zig").WordBreak;
 const WrappingIndent = @import("../../../common/config/editorOptions.zig").WrappingIndent;
 const WordWrap = @import("../../../common/config/editorOptions.zig").WordWrap;
+const WordWrapOverride = @import("../../../common/config/editorOptions.zig").WordWrapOverride;
+const EditorOption = @import("../../../common/config/editorOptions.zig").EditorOption;
+const EditorWrappingInfo = @import("../../../common/config/editorOptions.zig").EditorWrappingInfo;
+const ConfigurationChangedEvent = @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent;
 const terminal_editor_config = @import("../../config/terminalEditorConfiguration.zig");
 const EditorAutoIndentStrategy = @import("../../../common/config/editorOptions.zig").EditorAutoIndentStrategy;
 const cursorCommon = @import("../../../common/cursorCommon.zig");
@@ -819,10 +823,16 @@ pub const Editor = struct {
     /// overrides it. Zero wrapping column means no soft wrap.
     wrap_mode: WordWrap = .on,
     configured_wrap_mode: WordWrap = .on,
-    word_wrap_override: ?WordWrap = null,
+    word_wrap_override1: WordWrapOverride = .inherit,
+    word_wrap_override2: WordWrapOverride = .inherit,
     wrap_column: i32 = 80,
     wrapping_indent: WrappingIndent = .Same,
     word_wrap_indicator: bool = false,
+    is_simple_widget: bool = false,
+    in_diff_editor: bool = false,
+    is_word_wrap_minified: bool = false,
+    is_dominated_by_long_lines: bool = false,
+    on_did_change_configuration: Emitter(ConfigurationChangedEvent),
     top_inset_rows: usize = 0,
     /// The screen height includes a one-row status line when true. The
     /// multi-group workbench uses a workbench-level status bar and disables
@@ -1100,6 +1110,7 @@ pub const Editor = struct {
             .on_did_mouse_event = .init(allocator),
             .on_did_key_down = .init(allocator),
             .on_did_change_quick_diff_context = .init(allocator),
+            .on_did_change_configuration = .init(allocator),
             .screen_width = @max(width, 1),
             .screen_height = @max(height, 1),
             .status_row = true,
@@ -1767,6 +1778,7 @@ pub const Editor = struct {
         self.on_will_type.deinit();
         self.on_did_type.deinit();
         self.on_did_change_read_only.deinit();
+        self.on_did_change_configuration.deinit();
         self.working_copy_dirty_listeners.deinit();
         self.working_copy_content_listeners.deinit();
         self.scroll_listeners.deinit();
@@ -3005,29 +3017,111 @@ pub const Editor = struct {
         indent: WrappingIndent,
         indicator: bool,
     ) void {
+        self.applyWordWrapState(configured_mode, self.word_wrap_override1, self.word_wrap_override2, column, indent, indicator);
+    }
+
+    /// Upstream `wordWrapOverride1` (for example diff editor or accessible view).
+    pub fn setWordWrapOverride1(self: *Editor, mode: WordWrapOverride) void {
+        self.applyWordWrapState(self.configured_wrap_mode, mode, self.word_wrap_override2, self.wrap_column, self.wrapping_indent, self.word_wrap_indicator);
+    }
+
+    /// Upstream `wordWrapOverride2` (used by `ToggleWordWrapController` and
+    /// inline diff hidden original editor; takes precedence over `wordWrapOverride1`).
+    pub fn setWordWrapOverride2(self: *Editor, mode: WordWrapOverride) void {
+        self.applyWordWrapState(self.configured_wrap_mode, self.word_wrap_override1, mode, self.wrap_column, self.wrapping_indent, self.word_wrap_indicator);
+    }
+
+    /// Convenience adapter for callers overriding `wordWrapOverride1` with a
+    /// nullable `WordWrap`.
+    pub fn setWordWrapOverride(self: *Editor, mode: ?WordWrap) void {
+        const override: WordWrapOverride = if (mode) |value| switch (value) {
+            .off => .off,
+            .on, .word_wrap_column, .bounded => .on,
+        } else .inherit;
+        self.setWordWrapOverride1(override);
+    }
+
+    fn effectiveWordWrap(self: *const Editor) WordWrap {
+        const override = if (self.word_wrap_override2 == .inherit)
+            self.word_wrap_override1
+        else
+            self.word_wrap_override2;
+        return switch (override) {
+            .inherit => self.configured_wrap_mode,
+            .off => .off,
+            .on => .on,
+        };
+    }
+
+    /// Upstream `EditorOption.wrappingInfo` projection for the terminal grid.
+    pub fn getWrappingInfo(self: *const Editor) EditorWrappingInfo {
+        const dominated = if (self.hasModel()) self.model.isDominatedByLongLines() else false;
+        const col = self.effectiveWrappingColumn(self.textAreaWidth());
+        return .{
+            .is_dominated_by_long_lines = dominated,
+            .is_word_wrap_minified = self.is_word_wrap_minified,
+            .is_viewport_wrapping = self.wrap_mode == .on or self.wrap_mode == .bounded,
+            .wrapping_column = if (col == 0) -1 else @floatFromInt(col),
+        };
+    }
+
+    fn applyWordWrapState(
+        self: *Editor,
+        configured_mode: WordWrap,
+        override1: WordWrapOverride,
+        override2: WordWrapOverride,
+        column: i32,
+        indent: WrappingIndent,
+        indicator: bool,
+    ) void {
+        const prev_configured = self.configured_wrap_mode;
+        const prev_override1 = self.word_wrap_override1;
+        const prev_override2 = self.word_wrap_override2;
+        const prev_column = self.wrap_column;
+        const prev_indent = self.wrapping_indent;
+        const prev_indicator = self.word_wrap_indicator;
+        const prev_wrapping = self.getWrappingInfo();
+
         self.configured_wrap_mode = configured_mode;
-        const mode = self.word_wrap_override orelse configured_mode;
-        if (self.wrap_mode == mode and
-            self.wrap_column == column and
-            self.wrapping_indent == indent and
-            self.word_wrap_indicator == indicator)
-        {
-            return;
-        }
-        self.wrap_mode = mode;
+        self.word_wrap_override1 = override1;
+        self.word_wrap_override2 = override2;
         self.wrap_column = column;
         self.wrapping_indent = indent;
         self.word_wrap_indicator = indicator;
-        if (!self.hasModel()) return;
-        self.refreshLayoutPreservingViewport() catch |err| self.setMessage("layout error: {s}", .{@errorName(err)});
-        if (self.wrap_mode != .off) _ = self.setScrollLeft(0);
-    }
+        const mode = self.effectiveWordWrap();
+        const mode_changed = self.wrap_mode != mode;
+        self.wrap_mode = mode;
 
-    /// Terminal projection of upstream wordWrapOverride1/2. The configured
-    /// wordWrap remains available when the override is removed.
-    pub fn setWordWrapOverride(self: *Editor, mode: ?WordWrap) void {
-        self.word_wrap_override = mode;
-        self.setWordWrapOptions(self.configured_wrap_mode, self.wrap_column, self.wrapping_indent, self.word_wrap_indicator);
+        const any_option_changed = prev_configured != configured_mode or
+            prev_override1 != override1 or
+            prev_override2 != override2 or
+            prev_column != column or
+            prev_indent != indent or
+            prev_indicator != indicator or
+            mode_changed;
+        if (!any_option_changed) return;
+
+        if (self.hasModel()) {
+            self.refreshLayoutPreservingViewport() catch |err| self.setMessage("layout error: {s}", .{@errorName(err)});
+            if (self.wrap_mode != .off) _ = self.setScrollLeft(0);
+        }
+
+        const next_wrapping = self.getWrappingInfo();
+        var changed: [@typeInfo(EditorOption).@"enum".field_names.len]bool = @splat(false);
+        changed[@backingInt(EditorOption.wordWrap)] = prev_configured != configured_mode;
+        changed[@backingInt(EditorOption.wordWrapOverride1)] = prev_override1 != override1;
+        changed[@backingInt(EditorOption.wordWrapOverride2)] = prev_override2 != override2;
+        changed[@backingInt(EditorOption.wordWrapColumn)] = prev_column != column;
+        changed[@backingInt(EditorOption.wrappingIndent)] = prev_indent != indent;
+        changed[@backingInt(EditorOption.wordWrapIndicator)] = prev_indicator != indicator;
+        changed[@backingInt(EditorOption.wrappingInfo)] = !std.meta.eql(prev_wrapping, next_wrapping) or
+            prev_override1 != override1 or
+            prev_override2 != override2;
+        const event = ConfigurationChangedEvent.init(&changed);
+        if (self.hasModel()) {
+            self.emitViewEvent(.{ .ViewConfigurationChanged = view_events.ViewConfigurationChangedEvent.init(event) });
+        }
+        self.on_did_change_configuration.fire(event) catch {};
     }
 
     /// Upstream `EditorLayoutInfoComputer` wrapping decision, expressed in

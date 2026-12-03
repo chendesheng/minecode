@@ -66,6 +66,9 @@ pub const IDiffEditor = struct {
     accessible_previous: *const fn (*anyopaque) anyerror!void,
     run_gutter_hunk: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
     on_did_update_diff: ?*@import("../../base/common/event.zig").Emitter(void) = null,
+    on_did_change_model: ?*@import("../../base/common/event.zig").Emitter(void) = null,
+    render_side_by_side: ?*const fn (*anyopaque) bool = null,
+    refresh_word_wrap: ?*const fn (*anyopaque) anyerror!void = null,
     get_computation_result: ?*const fn (*anyopaque) ?DiffComputationResult = null,
     get_modified_control: ?*const fn (*anyopaque) ModifiedDiffControl = null,
     get_max_computation_time: ?*const fn (*anyopaque) i64 = null,
@@ -78,6 +81,12 @@ pub const IDiffEditor = struct {
     }
     pub fn getModifiedEditor(self: IDiffEditor) ?*@import("widget/codeEditor/codeEditorWidgetTerminal.zig").Editor {
         return if (self.delegated_editor) |delegate| delegate.targetEditor() else null;
+    }
+    pub fn renderSideBySide(self: IDiffEditor) bool {
+        return if (self.render_side_by_side) |get| get(self.context) else true;
+    }
+    pub fn refreshWordWrapLayout(self: IDiffEditor) !void {
+        if (self.refresh_word_wrap) |refresh| try refresh(self.context);
     }
     pub fn revertRangeMappings(self: IDiffEditor, mappings: []const @import("../common/diff/rangeMapping.zig").RangeMapping) !void {
         if (self.revert_ranges) |run| try run(self.context, mappings);

@@ -258,6 +258,7 @@ pub const TerminalViewHost = struct {
         });
         self.options.set(.wordWrap, .on);
         self.options.set(.stopRenderingLineAfter, -1);
+        self.syncWrappingOptions();
         self.configured_glyph_margin = self.options.get(.glyphMargin);
         self.configured_sticky_scroll = self.options.get(.stickyScroll);
         self.configured_code_lens = self.options.get(.codeLens);
@@ -311,6 +312,7 @@ pub const TerminalViewHost = struct {
         try self.view.addViewPart(&self.block_decorations.base);
 
         self.view_model_handler = ViewEventHandler.init(self, .{
+            .onConfigurationChanged = onEditorConfigurationChanged,
             .onLineMappingChanged = onEditorLineMappingChanged,
             .onDecorationsChanged = onEditorDecorationsChanged,
         });
@@ -1107,6 +1109,24 @@ pub const TerminalViewHost = struct {
 
     fn dispatch(self: *TerminalViewHost, event: ViewEvent) void {
         self.editor.emitViewEvent(event);
+    }
+
+    fn syncWrappingOptions(self: *TerminalViewHost) void {
+        const wrapping = self.editor.getWrappingInfo();
+        self.options.set(.wordWrapOverride1, self.editor.word_wrap_override1);
+        self.options.set(.wordWrapOverride2, self.editor.word_wrap_override2);
+        self.options.set(.wrappingInfo, wrapping);
+        self.options.layout_info.is_word_wrap_minified = wrapping.is_word_wrap_minified;
+        self.options.layout_info.is_viewport_wrapping = wrapping.is_viewport_wrapping;
+        self.options.layout_info.wrapping_column = wrapping.wrapping_column;
+    }
+
+    fn onEditorConfigurationChanged(context: *anyopaque, event: *const view_events.ViewConfigurationChangedEvent) bool {
+        const self = host(context);
+        if (event.hasChanged(.wrappingInfo) or event.hasChanged(.wordWrapOverride1) or event.hasChanged(.wordWrapOverride2) or event.hasChanged(.wordWrap)) {
+            self.syncWrappingOptions();
+        }
+        return false;
     }
 
     fn onEditorLineMappingChanged(context: *anyopaque, _: *const view_events.ViewLineMappingChangedEvent) bool {

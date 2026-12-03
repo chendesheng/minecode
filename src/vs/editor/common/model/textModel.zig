@@ -694,7 +694,7 @@ pub const TextModel = struct {
         var longLineCharCount: usize = 0;
 
         const lineCount = self._buffer.getLineCount();
-        for (1..lineCount) |lineNumber| {
+        for (1..lineCount + 1) |lineNumber| {
             const lineLength = self._buffer.getLineLength(lineNumber);
             if (lineLength >= LONG_LINE_BOUNDARY) {
                 longLineCharCount += lineLength;
@@ -3719,4 +3719,26 @@ test "TextModel: getFontDecorationsInRange filters affectsFont" {
     defer allocator.free(found);
     try std.testing.expectEqual(@as(usize, 1), found.len);
     try std.testing.expectEqual(ids[0], found[0].id);
+}
+
+test "TextModel: isDominatedByLongLines inspects every line including the last" {
+    const allocator = std.testing.allocator;
+    var undoRedoService = UndoRedoService.init(allocator);
+    defer undoRedoService.deinit();
+
+    const long_line = try allocator.alloc(u8, LONG_LINE_BOUNDARY);
+    defer allocator.free(long_line);
+    @memset(long_line, 'a');
+
+    var single = try createTestTextModel(allocator, long_line, &undoRedoService);
+    defer allocator.destroy(single);
+    defer single.deinit();
+    try std.testing.expect(single.isDominatedByLongLines());
+
+    const two_lines = try std.fmt.allocPrint(allocator, "short\n{s}", .{long_line});
+    defer allocator.free(two_lines);
+    var multi = try createTestTextModel(allocator, two_lines, &undoRedoService);
+    defer allocator.destroy(multi);
+    defer multi.deinit();
+    try std.testing.expect(multi.isDominatedByLongLines());
 }
