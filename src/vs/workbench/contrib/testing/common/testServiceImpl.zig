@@ -23,6 +23,7 @@ pub const TestService = struct {
     results: Results,
     controllers: std.StringArrayHashMapUnmanaged(Controller) = .empty,
     controller_count_observable: ?*observableModule.ObservableValue(usize, void) = null,
+    controller_capabilities_observable: ?*observableModule.ObservableValue(i64, void) = null,
     on_did_change: Emitter(void),
     host: ?Host = null,
     run_requests: std.Io.Group = .init,
@@ -66,6 +67,7 @@ pub const TestService = struct {
         self.ui_running_tests.deinit(self.allocator);
         self.on_did_change_refreshing.deinit();
         if (self.controller_count_observable) |count| count.destroy();
+        if (self.controller_capabilities_observable) |capabilities| capabilities.destroy();
         for (self.controllers.values()) |*controller| controller.arena.deinit();
         self.controllers.deinit(self.allocator);
         self.on_did_change.deinit();
@@ -76,6 +78,11 @@ pub const TestService = struct {
 
     fn publishControllerCount(self: *TestService) void {
         if (self.controller_count_observable) |count| count.set(self.controllers.count(), null, null);
+        if (self.controller_capabilities_observable) |observable| {
+            var capabilities: i64 = 0;
+            for (self.controllers.values()) |controller| capabilities |= controller.capabilities;
+            observable.set(capabilities, null, null);
+        }
     }
 
     /// Lazily created so the service constructor stays infallible.
@@ -84,6 +91,17 @@ pub const TestService = struct {
             self.controller_count_observable = try observableModule.observableValue(usize, void, self.allocator, "TestService.controllerCount", self.controllers.count(), null);
         }
         return self.controller_count_observable.?.observable();
+    }
+
+    /// Bitwise OR of all registered controller capabilities, mirroring the
+    /// aggregate used by upstream's `bindCapability` context keys.
+    pub fn controllerCapabilitiesObservable(self: *TestService) !@import("../../../../base/common/observableInternal/base.zig").Observable(i64) {
+        if (self.controller_capabilities_observable == null) {
+            var capabilities: i64 = 0;
+            for (self.controllers.values()) |controller| capabilities |= controller.capabilities;
+            self.controller_capabilities_observable = try observableModule.observableValue(i64, void, self.allocator, "TestService.controllerCapabilities", capabilities, null);
+        }
+        return self.controller_capabilities_observable.?.observable();
     }
 
     pub fn interface(self: *TestService) contracts.ITestService {
@@ -255,13 +273,17 @@ pub const TestService = struct {
     }
 };
 
-test "test service publishes the observable controller count" {
+test "test service publishes the observable controller count and capabilities" {
     var service = TestService.init(std.testing.allocator, std.testing.io);
     defer service.deinit();
     const count = try service.controllerCountObservable();
     try std.testing.expectEqual(@as(usize, 0), count.get());
-    try service.interface().registerTestController("controller", "Controller", 0);
+    const capabilities = try service.controllerCapabilitiesObservable();
+    try std.testing.expectEqual(@as(i64, 0), capabilities.get());
+    try service.interface().registerTestController("controller", "Controller", 1 << 1 | 1 << 3);
     try std.testing.expectEqual(@as(usize, 1), count.get());
+    try std.testing.expectEqual(@as(i64, 1 << 1 | 1 << 3), capabilities.get());
     service.interface().unregisterTestController("controller");
     try std.testing.expectEqual(@as(usize, 0), count.get());
+    try std.testing.expectEqual(@as(i64, 0), capabilities.get());
 }

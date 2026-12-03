@@ -27,6 +27,15 @@ pub fn registerViews(registry: *views.ViewsRegistry) !void {
     try registry.registerViews(&.{.{ .id = TestResultsView.ID, .name = "Test Results", .available = false, .can_toggle_visibility = false, .can_move = false }}, TestResultsView.container_id);
 }
 
+const CapabilityContext = struct {
+    service: *TestService,
+    mask: i64,
+    fn compute(self: @This(), reader: *@import("../../../../base/common/observableInternal/base.zig").IReader) anyerror!keys.ContextKeyValue {
+        const observable = try self.service.controllerCapabilitiesObservable();
+        return .{ .boolean = (reader.read(i64, observable) & self.mask) != 0 };
+    }
+};
+
 const ProviderCountContext = struct {
     service: *TestService,
     fn compute(self: @This(), reader: *@import("../../../../base/common/observableInternal/base.zig").IReader) anyerror!keys.ContextKeyValue {
@@ -47,6 +56,9 @@ pub const TestingContribution = struct {
     result_listener: ?Subscription = null,
     refresh_listener: ?Subscription = null,
     provider_count_binding: ?*platformObservable.BoundContextKey(ProviderCountContext) = null,
+    can_refresh_binding: ?*platformObservable.BoundContextKey(CapabilityContext) = null,
+    can_related_code_binding: ?*platformObservable.BoundContextKey(CapabilityContext) = null,
+    can_related_test_binding: ?*platformObservable.BoundContextKey(CapabilityContext) = null,
     has_results: ?keys.IContextKey = null,
     running: ?keys.IContextKey = null,
     refreshing: ?keys.IContextKey = null,
@@ -72,6 +84,9 @@ pub const TestingContribution = struct {
         if (self.result_listener) |listener| listener.dispose();
         if (self.refresh_listener) |listener| listener.dispose();
         if (self.provider_count_binding) |binding| binding.destroy();
+        if (self.can_refresh_binding) |binding| binding.destroy();
+        if (self.can_related_code_binding) |binding| binding.destroy();
+        if (self.can_related_test_binding) |binding| binding.destroy();
         if (self.has_results) |key| key.dispose();
         if (self.running) |key| key.dispose();
         if (self.refreshing) |key| key.dispose();
@@ -84,6 +99,9 @@ pub const TestingContribution = struct {
 
     pub fn bindContextKeys(self: *TestingContribution, service: keys.IContextKeyService) !void {
         if (self.provider_count_binding) |binding| binding.destroy();
+        if (self.can_refresh_binding) |binding| binding.destroy();
+        if (self.can_related_code_binding) |binding| binding.destroy();
+        if (self.can_related_test_binding) |binding| binding.destroy();
         self.provider_count_binding = try platformObservable.bindContextKey(
             self.allocator,
             service,
@@ -92,6 +110,14 @@ pub const TestingContribution = struct {
             ProviderCountContext{ .service = self.service },
             ProviderCountContext.compute,
         );
+        const bindCapability = struct {
+            fn bind(allocator: std.mem.Allocator, context_service: keys.IContextKeyService, key: []const u8, test_service: *TestService, mask: i64) !*platformObservable.BoundContextKey(CapabilityContext) {
+                return platformObservable.bindContextKey(allocator, context_service, key, .{ .boolean = false }, CapabilityContext{ .service = test_service, .mask = mask }, CapabilityContext.compute);
+            }
+        }.bind;
+        self.can_refresh_binding = try bindCapability(self.allocator, service, "testing.canRefresh", self.service, 1 << 1);
+        self.can_related_code_binding = try bindCapability(self.allocator, service, "testing.canGoToRelatedCode", self.service, 1 << 2);
+        self.can_related_test_binding = try bindCapability(self.allocator, service, "testing.canGoToRelatedTest", self.service, 1 << 3);
         const results = try service.createKey("testing.hasAnyResults", .{ .boolean = false });
         errdefer results.dispose();
         const running = try service.createKey("testing.isRunning", .{ .boolean = false });
