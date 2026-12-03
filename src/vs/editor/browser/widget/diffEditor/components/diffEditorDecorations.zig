@@ -262,8 +262,13 @@ pub const DiffEditorDecorations = struct {
 fn createMovedBlock(class_name: []const u8) ModelDecorationOptions {
     var options = ModelDecorationOptions.init("moved", .AlwaysGrowsWhenTypingAtEdges);
     options.blockClassName = class_name;
-    options.blockPadding = .{ 1, 0, 1, 1 };
+    options.blockPadding = .{ 4, 0, 4, 4 };
     return options;
+}
+
+test "moved blocks use upstream four-line padding" {
+    const options = createMovedBlock("movedOriginal");
+    try testing.expectEqualSlices(usize, &.{ 4, 0, 4, 4 }, &options.blockPadding.?);
 }
 
 // ---------------------------------------------------------------------------

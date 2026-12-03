@@ -8,6 +8,7 @@
 const std = @import("std");
 const coordinates = @import("../../common/coordinatesConverter.zig");
 const view_model = @import("../../common/viewModel.zig");
+const ViewEventHandler = @import("../../common/viewEventHandler.zig").ViewEventHandler;
 const theme_service = @import("../../../platform/theme/common/themeService.zig");
 const Color = @import("../../../base/common/color.zig").Color;
 const Position = @import("../../common/core/position.zig").Position;
@@ -139,6 +140,8 @@ pub const TestViewModel = struct {
     viewport_data_calls: usize = 0,
     added_handlers: usize = 0,
     removed_handlers: usize = 0,
+    handlers: [64]*ViewEventHandler = undefined,
+    handler_count: usize = 0,
 
     pub fn init(view_layout: view_model.IViewLayout) TestViewModel {
         return .{ .view_layout = view_layout };
@@ -226,12 +229,32 @@ pub const TestViewModel = struct {
         const model: *TestViewModel = @ptrCast(@alignCast(self));
         return allocator.dupe(view_model.ViewModelDecoration, model.decorations);
     }
-    fn addViewEventHandler(self: *anyopaque, _: *anyopaque) void {
+    fn addViewEventHandler(self: *anyopaque, handler: *anyopaque) void {
         const model: *TestViewModel = @ptrCast(@alignCast(self));
         model.added_handlers += 1;
+        if (model.handler_count < model.handlers.len) {
+            model.handlers[model.handler_count] = @ptrCast(@alignCast(handler));
+            model.handler_count += 1;
+        }
     }
-    fn removeViewEventHandler(self: *anyopaque, _: *anyopaque) void {
+    fn removeViewEventHandler(self: *anyopaque, handler: *anyopaque) void {
         const model: *TestViewModel = @ptrCast(@alignCast(self));
         model.removed_handlers += 1;
+        for (model.handlers[0..model.handler_count], 0..) |entry, index| {
+            if (entry == @as(*ViewEventHandler, @ptrCast(@alignCast(handler)))) {
+                model.handler_count -= 1;
+                model.handlers[index] = model.handlers[model.handler_count];
+                break;
+            }
+        }
+    }
+
+    /// Test-friendly fan-out for the registered view handlers.
+    pub fn dispatchConfiguration(self: *TestViewModel, event: *const @import("../../common/viewEvents.zig").ViewConfigurationChangedEvent) void {
+        for (self.handlers[0..self.handler_count]) |handler| _ = handler.onConfigurationChanged(event);
+    }
+
+    pub fn dispatchFocus(self: *TestViewModel, event: *const @import("../../common/viewEvents.zig").ViewFocusChangedEvent) void {
+        for (self.handlers[0..self.handler_count]) |handler| _ = handler.onFocusChanged(event);
     }
 };

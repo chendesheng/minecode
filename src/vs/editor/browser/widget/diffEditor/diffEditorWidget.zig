@@ -244,6 +244,9 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 code_actions: ?@import("../../../contrib/codeAction/browser/codeActionController.zig").Services = null,
                 opener: ?@import("../../../../platform/opener/common/opener.zig").IOpenerService = null,
                 hover_menus: ?@import("../../../contrib/hover/browser/markerHoverParticipant.zig").MenuServices = null,
+                clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
+                keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
+                keybinding_context: ?*anyopaque = null,
                 marker_navigation: ?@import("../../../contrib/gotoError/browser/gotoError.zig").Services = null,
                 window: *window_dispatch.Queue,
             };
@@ -723,6 +726,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             try self.view_model.initializeUnchangedRegions(normalized_options.hide_unchanged_regions, normalized_options.hide_unchanged_regions_minimum_line_count, normalized_options.hide_unchanged_regions_context_line_count);
             self.overview.init(allocator, original_editor, modified_editor);
             self.zones.init(allocator, original_editor, original_view.viewZones(), modified_editor, modified_view.viewZones(), modified_view.terminal_view_host, modified_view.lineStyleFunction(), modified_view.decorationBitsFunction(), normalized_options.render_indicators, self.state().?.mappings);
+            self.zones.setRevertHandler(self, revertZoneArrow);
             errdefer self.zones.deinit();
             errdefer self.overview.deinit(original_editor, modified_editor);
             try self.hide_unchanged.init(allocator, self.view_model, &self.zones, original_editor, original_view.viewZones(), modified_editor, modified_view.viewZones(), normalized_options);
@@ -1303,6 +1307,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.decorations.original_model = self.original_editor.model;
             self.decorations.modified_model = self.modified_editor.model;
             self.zones.init(self.allocator, self.original_editor, self.original_view.viewZones(), self.modified_editor, self.modified_view.viewZones(), self.modified_view.terminal_view_host, self.modified_view.lineStyleFunction(), self.modified_view.decorationBitsFunction(), self.options.render_indicators, diff_state.mappings);
+            self.zones.setRevertHandler(self, revertZoneArrow);
             try self.hide_unchanged.init(self.allocator, self.view_model, &self.zones, self.original_editor, self.original_view.viewZones(), self.modified_editor, self.modified_view.viewZones(), self.options);
             if (self.smooth_resize.scheduler.queue) |window| self.attachModelPointerCapture(window);
             self.hide_unchanged.setScrollAnchors(self.original_scroll_anchor, self.modified_scroll_anchor);
@@ -1326,13 +1331,23 @@ pub fn DiffEditorWidget(comptime View: type) type {
 
         fn applyZoneTheme(self: *Self, palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void {
             if (palette) |colors| {
+                self.hide_unchanged.setRegionColors(
+                    @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.unchangedRegionBackground", .{ 45, 45, 48 }),
+                    @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.unchangedRegionForeground", .{ 204, 204, 204 }),
+                );
                 self.zones.setColors(.{
                     .filler = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.diagonalFill", .{ 40, 42, 44 }),
                     .removed_line = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.removedLineBackground", .{ 75, 24, 24 }),
                     .removed_text = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.removedTextBackground", .{ 92, 30, 30 }),
                     .indicator = @import("../../../common/editorTheme.zig").resolveColor(colors, "editorGutter.deletedBackground", .{ 158, 93, 80 }),
+                    .removed_gutter = @import("../../../common/editorTheme.zig").resolveColorOr(colors, "diffEditorGutter.removedLineBackground", @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.removedLineBackground", .{ 75, 24, 24 })),
+                    .unchanged_region_background = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.unchangedRegionBackground", .{ 45, 45, 48 }),
+                    .unchanged_region_foreground = @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.unchangedRegionForeground", .{ 204, 204, 204 }),
                 });
-            } else self.zones.setColors(.{});
+            } else {
+                self.hide_unchanged.setRegionColors(.{ .r = 45, .g = 45, .b = 48 }, .{ .r = 204, .g = 204, .b = 204 });
+                self.zones.setColors(.{});
+            }
         }
 
         pub fn attachNativeInputServices(self: *Self, services: NativeInputServices) void {
@@ -1346,6 +1361,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         }
 
         pub fn setThemeColors(self: *Self, palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void {
+            self.overview.setBackground(if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColorOr(colors, "editorOverviewRuler.background", @import("../../../common/editorTheme.zig").resolveBackground(colors)) else null);
             if (!self.hasModel()) return;
             if (self.native_input_services) |services| services.set_theme(services.context, palette);
             self.original_view.setThemeColors(palette);
@@ -1402,9 +1418,10 @@ pub fn DiffEditorWidget(comptime View: type) type {
                     }
                 }
                 if (widths.toolbar > 0) {
-                    const normal = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, "disabledForeground", .{ 110, 110, 110 }) else ui.Color{ .r = 110, .g = 110, .b = 110 };
+                    const normal = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColorOr(colors, "editorGutter.itemGlyphForeground", @import("../../../common/editorTheme.zig").resolveColor(colors, "disabledForeground", .{ 110, 110, 110 })) else ui.Color{ .r = 110, .g = 110, .b = 110 };
                     const active = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveForeground(colors) else ui.Color{ .r = 220, .g = 220, .b = 220 };
-                    try self.gutter_toolbar.renderDom(canvas, widths.toolbarLeft(self.sideBySide()), 0, widths.toolbar, h, normal, active);
+                    const pill = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColorOr(colors, "editorGutter.itemBackground", @import("../../../common/editorTheme.zig").resolveColor(colors, "list.inactiveSelectionBackground", .{ 55, 55, 61 })) else ui.Color{ .r = 55, .g = 55, .b = 61 };
+                    try self.gutter_toolbar.renderDom(canvas, widths.toolbarLeft(self.sideBySide()), 0, widths.toolbar, h, normal, active, pill);
                 }
                 if (widths.overview > 0) {
                     try self.overview.prepareRender(
@@ -1415,7 +1432,13 @@ pub fn DiffEditorWidget(comptime View: type) type {
                     );
                     const removed = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditorOverview.removedForeground", overview_feature.removed_foreground) else ui.Color{ .r = overview_feature.removed_foreground[0], .g = overview_feature.removed_foreground[1], .b = overview_feature.removed_foreground[2] };
                     const inserted = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditorOverview.insertedForeground", overview_feature.inserted_foreground) else ui.Color{ .r = overview_feature.inserted_foreground[0], .g = overview_feature.inserted_foreground[1], .b = overview_feature.inserted_foreground[2] };
-                    const thumb = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, "scrollbarSlider.background", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
+                    const thumb_id = if (self.overview.drag != null)
+                        "scrollbarSlider.activeBackground"
+                    else if (self.overview.hovered)
+                        "scrollbarSlider.hoverBackground"
+                    else
+                        "scrollbarSlider.background";
+                    const thumb = if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColor(colors, thumb_id, .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
                     try self.overview.renderDom(canvas, w - widths.overview, 0, self.modified_editor, removed, inserted, thumb);
                 }
                 try self.chrome.paint();
@@ -1512,6 +1535,11 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 .hunk => |mapping| try self.revert(mapping),
                 .selection => |mappings| try self.revertRangeMappings(mappings),
             }
+        }
+
+        fn revertZoneArrow(context: ?*anyopaque, mapping: *const view_model.DetailedLineRangeMapping) !void {
+            const self: *Self = @ptrCast(@alignCast(context orelse return));
+            try self.revert(mapping.*);
         }
 
         fn revertDeletedCode(context: *anyopaque, mapping: view_model.DetailedLineRangeMapping, original_version: u32, modified_version: u32) !void {
@@ -1660,6 +1688,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 }
                 return false;
             }
+            if (event.kind == .move) self.overview.hovered = false;
             const toolbar_left = widths.toolbarLeft(self.sideBySide());
             const over_toolbar = widths.toolbar > 0 and event.x >= toolbar_left and event.x < toolbar_left + widths.toolbar;
             _ = self.gutter_toolbar.setHovered(over_toolbar);

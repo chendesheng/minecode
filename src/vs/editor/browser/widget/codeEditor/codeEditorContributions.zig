@@ -14,10 +14,133 @@ const time = @import("../../../../base/common/timeCompat.zig");
 /// their upstream IDs; the registry, not the code editor, invokes each
 /// instantiated contribution's state hooks. Folding's model memento is
 /// supplied by the existing built-in folding controller.
+pub const StateValue = union(enum) {
+    folding: @import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento,
+    find_controller: @import("../../../contrib/find/browser/findWidget.zig").FindWidgetViewState,
+    word_highlighter: bool,
+};
+
+/// Upstream `ICodeEditorContributions` stores a string-keyed memento map.
+/// The terminal keeps the same keyed map with typed values for the
+/// contributions that persist state; keys are the upstream contribution ids
+/// and are static, only folding values own memory.
 pub const State = struct {
-    @"editor.contrib.folding": ?@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento = null,
-    @"editor.contrib.findController": ?@import("../../../contrib/find/browser/findWidget.zig").FindWidgetViewState = null,
-    @"editor.contrib.wordHighlighter": ?bool = null,
+    pub const folding_id = "editor.contrib.folding";
+    pub const find_id = "editor.contrib.findController";
+    pub const word_highlighter_id = "editor.contrib.wordHighlighter";
+
+    entries: std.StringArrayHashMapUnmanaged(StateValue) = .empty,
+
+    pub fn deinit(self: *State, allocator: std.mem.Allocator) void {
+        for (self.entries.values()) |*value| switch (value.*) {
+            .folding => |*folding| folding.deinit(allocator),
+            else => {},
+        };
+        self.entries.deinit(allocator);
+        self.* = .{};
+    }
+
+    pub fn get(self: *const State, comptime id: []const u8) ?StateValue {
+        return self.entries.get(id);
+    }
+
+    pub fn getFolding(self: *const State) ?@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento {
+        const value = self.entries.get(folding_id) orelse return null;
+        return value.folding;
+    }
+
+    pub fn getFind(self: *const State) ?@import("../../../contrib/find/browser/findWidget.zig").FindWidgetViewState {
+        const value = self.entries.get(find_id) orelse return null;
+        return value.find_controller;
+    }
+
+    pub fn getWordHighlighter(self: *const State) ?bool {
+        const value = self.entries.get(word_highlighter_id) orelse return null;
+        return value.word_highlighter;
+    }
+
+    fn put(self: *State, allocator: std.mem.Allocator, id: []const u8, value: StateValue) !void {
+        if (self.entries.getPtr(id)) |old| switch (old.*) {
+            .folding => |*folding| folding.deinit(allocator),
+            else => {},
+        };
+        try self.entries.put(allocator, id, value);
+    }
+
+    fn remove(self: *State, allocator: std.mem.Allocator, id: []const u8) void {
+        if (self.entries.fetchOrderedRemove(id)) |entry| {
+            switch (entry.value) {
+                .folding => |folding| {
+                    var owned = folding;
+                    owned.deinit(allocator);
+                },
+                else => {},
+            }
+        }
+    }
+
+    pub fn setFolding(self: *State, allocator: std.mem.Allocator, value: ?@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento) !void {
+        if (value) |folding| try self.put(allocator, folding_id, .{ .folding = folding }) else self.remove(allocator, folding_id);
+    }
+
+    pub fn setFind(self: *State, allocator: std.mem.Allocator, value: ?@import("../../../contrib/find/browser/findWidget.zig").FindWidgetViewState) !void {
+        if (value) |find| try self.put(allocator, find_id, .{ .find_controller = find }) else self.remove(allocator, find_id);
+    }
+
+    pub fn setWordHighlighter(self: *State, allocator: std.mem.Allocator, value: ?bool) !void {
+        if (value) |word| try self.put(allocator, word_highlighter_id, .{ .word_highlighter = word }) else self.remove(allocator, word_highlighter_id);
+    }
+
+    pub fn isEmpty(self: *const State) bool {
+        return self.entries.count() == 0;
+    }
+
+    /// The persisted shape is the upstream string-keyed memento object, e.g.
+    /// `{"editor.contrib.folding": {...}}`, rather than the hash-map internals.
+    pub fn jsonStringify(self: State, jw: anytype) !void {
+        try jw.beginObject();
+        if (self.getFolding()) |folding| {
+            try jw.objectField(folding_id);
+            try jw.write(folding);
+        }
+        if (self.getFind()) |find| {
+            try jw.objectField(find_id);
+            try jw.write(find);
+        }
+        if (self.getWordHighlighter()) |word| {
+            try jw.objectField(word_highlighter_id);
+            try jw.write(word);
+        }
+        try jw.endObject();
+    }
+
+    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !State {
+        if (.object_begin != try source.next()) return error.UnexpectedToken;
+        var state: State = .{};
+        errdefer state.deinit(allocator);
+        while (true) {
+            const token = try source.next();
+            const name = switch (token) {
+                .string => |value| value,
+                .allocated_string => |value| value,
+                .object_end => break,
+                else => return error.UnexpectedToken,
+            };
+            if (std.mem.eql(u8, name, folding_id)) {
+                const folding = try std.json.innerParse(@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento, allocator, source, options);
+                try state.setFolding(allocator, folding);
+            } else if (std.mem.eql(u8, name, find_id)) {
+                const find = try std.json.innerParse(@import("../../../contrib/find/browser/findWidget.zig").FindWidgetViewState, allocator, source, options);
+                try state.setFind(allocator, find);
+            } else if (std.mem.eql(u8, name, word_highlighter_id)) {
+                const word = try std.json.innerParse(bool, allocator, source, options);
+                try state.setWordHighlighter(allocator, word);
+            } else {
+                _ = try std.json.innerParse(std.json.Value, allocator, source, options);
+            }
+        }
+        return state;
+    }
 };
 
 pub const CodeEditorContributions = struct {
@@ -31,26 +154,57 @@ pub const CodeEditorContributions = struct {
     const Instance = struct {
         value: *anyopaque,
         lifetime: IDisposable = .none,
-        save_view_state: ?*const fn (*anyopaque, *State) void = null,
-        restore_view_state: ?*const fn (*anyopaque, State) void = null,
+        save_view_state: ?*const fn (*anyopaque, *State, std.mem.Allocator) anyerror!void = null,
+        restore_view_state: ?*const fn (*anyopaque, State, std.mem.Allocator) anyerror!void = null,
     };
 
     pub fn register(self: *CodeEditorContributions, allocator: std.mem.Allocator, comptime T: type, value: *T, lifetime: IDisposable) !void {
         if (self.instances.contains(T.ID)) return error.DuplicateEditorContribution;
         var instance: Instance = .{ .value = value, .lifetime = lifetime };
-        if (comptime @hasField(State, T.ID) and @hasDecl(T, "saveViewState") and @hasDecl(T, "restoreViewState")) {
-            instance.save_view_state = struct {
-                fn run(context: *anyopaque, state: *State) void {
-                    const contribution: *T = @ptrCast(@alignCast(context));
-                    @field(state.*, T.ID) = contribution.saveViewState();
-                }
-            }.run;
-            instance.restore_view_state = struct {
-                fn run(context: *anyopaque, state: State) void {
-                    const contribution: *T = @ptrCast(@alignCast(context));
-                    contribution.restoreViewState(@field(state, T.ID));
-                }
-            }.run;
+        if (comptime @hasDecl(T, "saveViewState") and @hasDecl(T, "restoreViewState")) {
+            if (comptime std.mem.eql(u8, T.ID, State.folding_id)) {
+                instance.save_view_state = struct {
+                    fn run(context: *anyopaque, state: *State, a: std.mem.Allocator) anyerror!void {
+                        const contribution: *T = @ptrCast(@alignCast(context));
+                        try state.setFolding(a, contribution.saveViewState());
+                    }
+                }.run;
+                instance.restore_view_state = struct {
+                    fn run(context: *anyopaque, state: State, a: std.mem.Allocator) anyerror!void {
+                        _ = a;
+                        const contribution: *T = @ptrCast(@alignCast(context));
+                        contribution.restoreViewState(state.getFolding());
+                    }
+                }.run;
+            } else if (comptime std.mem.eql(u8, T.ID, State.find_id)) {
+                instance.save_view_state = struct {
+                    fn run(context: *anyopaque, state: *State, a: std.mem.Allocator) anyerror!void {
+                        const contribution: *T = @ptrCast(@alignCast(context));
+                        try state.setFind(a, contribution.saveViewState());
+                    }
+                }.run;
+                instance.restore_view_state = struct {
+                    fn run(context: *anyopaque, state: State, a: std.mem.Allocator) anyerror!void {
+                        _ = a;
+                        const contribution: *T = @ptrCast(@alignCast(context));
+                        contribution.restoreViewState(state.getFind());
+                    }
+                }.run;
+            } else if (comptime std.mem.eql(u8, T.ID, State.word_highlighter_id)) {
+                instance.save_view_state = struct {
+                    fn run(context: *anyopaque, state: *State, a: std.mem.Allocator) anyerror!void {
+                        const contribution: *T = @ptrCast(@alignCast(context));
+                        try state.setWordHighlighter(a, contribution.saveViewState());
+                    }
+                }.run;
+                instance.restore_view_state = struct {
+                    fn run(context: *anyopaque, state: State, a: std.mem.Allocator) anyerror!void {
+                        _ = a;
+                        const contribution: *T = @ptrCast(@alignCast(context));
+                        contribution.restoreViewState(state.getWordHighlighter());
+                    }
+                }.run;
+            }
         }
         try self.instances.put(allocator, T.ID, instance);
     }
@@ -61,6 +215,9 @@ pub const CodeEditorContributions = struct {
         if (description.instantiation == .eager or self.finished_instantiation[@backingInt(description.instantiation)]) {
             _ = self.instantiateById(description.id);
         }
+        // Eager contributions are instantiated at registration; the phase is
+        // complete even though no scheduler task runs for it.
+        if (description.instantiation == .eager) self.finished_instantiation[@backingInt(Instantiation.eager)] = true;
     }
 
     /// Detach a model/view-bound factory before its native context dies. The
@@ -80,17 +237,18 @@ pub const CodeEditorContributions = struct {
         return self.getInstantiated(T);
     }
 
-    pub fn saveViewState(self: *CodeEditorContributions) State {
+    pub fn saveViewState(self: *CodeEditorContributions, allocator: std.mem.Allocator) !State {
         var state: State = .{};
+        errdefer state.deinit(allocator);
         for (self.instances.values()) |instance| {
-            if (instance.save_view_state) |save| save(instance.value, &state);
+            if (instance.save_view_state) |save| try save(instance.value, &state, allocator);
         }
         return state;
     }
 
-    pub fn restoreViewState(self: *CodeEditorContributions, state: State) void {
+    pub fn restoreViewState(self: *CodeEditorContributions, state: State, allocator: std.mem.Allocator) !void {
         for (self.instances.values()) |instance| {
-            if (instance.restore_view_state) |restore| restore(instance.value, state);
+            if (instance.restore_view_state) |restore| try restore(instance.value, state, allocator);
         }
     }
 
@@ -263,4 +421,20 @@ test "CodeEditorContributions: upstream instantiation phases and model-bound fac
     try std.testing.expectEqual(@as(usize, 1), lazy.value.calls);
     try std.testing.expectEqual(@as(usize, 1), rebound.value.calls);
     try std.testing.expect(!queue.dispatch(time.milliTimestamp(std.testing.io)));
+}
+
+test "contributions: state memento serializes as a keyed object" {
+    const allocator = std.testing.allocator;
+    const json = "{\"editor.contrib.findController\":{\"widgetViewZoneVisible\":true,\"scrollTop\":3},\"editor.contrib.wordHighlighter\":false}";
+    const parsed = try std.json.parseFromSlice(State, allocator, json, .{});
+    defer parsed.deinit();
+    try std.testing.expect(parsed.value.getFind().?.widgetViewZoneVisible);
+    try std.testing.expectEqual(@as(usize, 3), parsed.value.getFind().?.scrollTop);
+    try std.testing.expectEqual(false, parsed.value.getWordHighlighter().?);
+
+    const encoded = try std.json.Stringify.valueAlloc(allocator, parsed.value, .{});
+    defer allocator.free(encoded);
+    try std.testing.expect(std.mem.indexOf(u8, encoded, "editor.contrib.findController") != null);
+    try std.testing.expect(std.mem.indexOf(u8, encoded, "editor.contrib.wordHighlighter") != null);
+    try std.testing.expect(std.mem.indexOf(u8, encoded, "entries") == null);
 }

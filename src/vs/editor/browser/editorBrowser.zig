@@ -271,6 +271,18 @@ pub const IOverlayWidget = struct {
     /// The terminal resolves the same relative coordinates into its cell grid.
     get_position_coordinates: ?*const fn (*anyopaque, usize, usize, usize, usize) ?OverlayWidgetCoordinates = null,
 
+    /// Upstream `IOverlayWidgetPosition.stackOrdinal`: widgets with the same
+    /// preference stack in ascending ordinal order.
+    get_stack_ordinal: ?*const fn (context: *anyopaque) ?i32 = null,
+
+    /// Upstream `getMinContentWidthInPx`: the editor keeps at least this
+    /// horizontal content width while the widget is registered.
+    get_min_content_width: ?*const fn (context: *anyopaque) usize = null,
+
+    /// Upstream `allowEditorOverflow`: render in the overflowing overlay host
+    /// instead of clamping to the editor.
+    allow_editor_overflow: bool = false,
+
     /// Width in cells at the given editor width.
     width: *const fn (context: *anyopaque, cols: usize) usize,
 
@@ -299,15 +311,23 @@ pub const IOverlayWidget = struct {
 /// Exact widgets start at the anchor cell. Popups may move to fit.
 pub const ContentWidgetPositionPreference = enum { above, below, exact };
 
-/// Mirrors upstream `IContentWidgetPosition`.
+/// Mirrors upstream `IContentWidgetPosition`. `preference` is ordered: the
+/// host tries the preferences in order and uses the second pass for the case
+/// where no preference fits perfectly.
 pub const IContentWidgetPosition = struct {
     position: Position,
-    preference: ContentWidgetPositionPreference,
+    /// Optional second anchor that the widget should also touch if possible.
+    /// Must be on the same line as `position`.
+    secondary_position: ?Position = null,
+    preference: []const ContentWidgetPositionPreference,
+    /// How the anchor resolves when injected text gives a model position two
+    /// view positions.
+    position_affinity: @import("../common/model.zig").PositionAffinity = .None,
 };
 
 /// Mirrors upstream `IContentWidget`. Upstream positions the widget in pixels
 /// next to a model position; here the host maps the position to a view line
-/// and a cell column and clamps the box to the text area.
+/// and a cell column and applies the same preference/fit negotiation.
 pub const IContentWidget = struct {
     context: *anyopaque,
 
@@ -327,11 +347,31 @@ pub const IContentWidget = struct {
     /// positioned container of `width` x `height`.
     build: *const fn (context: *anyopaque, doc: *ui.Document) anyerror!*ui.Node,
 
+    /// Upstream `update`: lets a retained widget update its existing subtree
+    /// and report whether it repainted. When absent the host rebuilds the
+    /// subtree only when its position or size changes.
+    update: ?*const fn (context: *anyopaque, doc: *ui.Document, node: *ui.Node) anyerror!bool = null,
+
+    /// Upstream `allowEditorOverflow`: the widget may leave the text area and
+    /// is rendered in the overflowing widget host.
+    allow_editor_overflow: bool = false,
+
+    /// Upstream `useDisplayNone`: hide the node with `display:none` instead of
+    /// moving it off-screen.
+    use_display_none: bool = false,
+
+    /// Upstream `suppressMouseDown`: mouse-down on the widget must not reach
+    /// the underlying editor.
+    suppress_mouse_down: bool = false,
+
     /// The node that should take focus while `is_focused` is true.
     focus_node: *const fn (context: *anyopaque) ?*ui.Node,
 
     /// Whether the widget currently owns focus.
     is_focused: *const fn (context: *anyopaque) bool,
+
+    /// Terminal DOM adaptation: widget state survives discarded paint nodes.
+    on_before_node_removed: ?*const fn (context: *anyopaque) void = null,
 };
 
 /// Terminal adaptation: explicit box-tree operations for a retained view part.

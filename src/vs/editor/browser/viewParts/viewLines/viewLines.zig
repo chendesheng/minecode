@@ -598,6 +598,10 @@ pub const ViewLines = struct {
         folded_ellipsis: bool = false,
         folded_ellipsis_style: ui.Style = .{},
         guides: []view_line.ViewLine.Guide = &.{},
+        focused: bool = false,
+        wrap_indicator_column: ?usize = null,
+        wrap_indicator_color: ui.Color = .{ .r = 150, .g = 150, .b = 150 },
+        border_color: ?ui.Color = null,
 
         pub fn deinit(self: *LinePaintData, allocator: Allocator) void {
             allocator.free(self.flags);
@@ -648,6 +652,10 @@ pub const ViewLines = struct {
                 .folded_ellipsis = data.folded_ellipsis,
                 .folded_ellipsis_style = data.folded_ellipsis_style,
                 .guides = data.guides,
+                .focused = data.focused,
+                .wrap_indicator_column = data.wrap_indicator_column,
+                .wrap_indicator_color = data.wrap_indicator_color,
+                .border_color = data.border_color,
             }, options.style_fn);
             if (!existed) _ = try options.root.appendChild(node);
         }
@@ -655,14 +663,19 @@ pub const ViewLines = struct {
 
     /// Compatibility wrapper used by the terminal `View`: renders the window
     /// and appends each line's text to `sb`.
-    pub fn renderText(self: *ViewLines, viewport: *const ViewportData, sb: *StringBuilder) !void {
+    /// Port of `ViewLines.renderText`. The browser accumulates the rendered
+    /// line HTML in a StringBuilder; the terminal host paints from the
+    /// structured `RenderedViewLine` data and passes `null` here, so the
+    /// optional buffer is only used by the legacy text path and tests.
+    pub fn renderText(self: *ViewLines, viewport: *const ViewportData, sb: ?*StringBuilder) !void {
         try self.renderLines(viewport);
+        const buffer = sb orelse return;
         const start = viewport.startLineNumber;
         const end = viewport.endLineNumber;
         var line_number = start;
         while (line_number <= end) : (line_number += 1) {
             const rendered = self.visible_lines.getVisibleLine(line_number).getRenderedViewLine() orelse continue;
-            try sb.appendString(rendered.rendered.bytes);
+            try buffer.appendString(rendered.rendered.bytes);
         }
     }
 
@@ -750,15 +763,16 @@ pub const ViewLines = struct {
         return self.visible_lines.getVisibleLine(line_number).getRenderedViewLine();
     }
 
-    /// Port of upstream `ViewLines.getLineWidth`, in terminal cells.
-    pub fn getLineWidth(self: *const ViewLines, line_number: usize) usize {
+    /// Port of upstream `ViewLines.getLineWidth`, in terminal cells. Returns
+    /// -1 when the line is not in the rendered window, like upstream.
+    pub fn getLineWidth(self: *const ViewLines, line_number: usize) i32 {
         if (self.visible_lines.getStartLineNumber() == 0 or
             line_number < self.visible_lines.getStartLineNumber() or
             line_number > self.visible_lines.getEndLineNumber())
         {
-            return 0;
+            return -1;
         }
-        return self.visible_lines.getVisibleLine(line_number).getWidth();
+        return @intCast(self.visible_lines.getVisibleLine(line_number).getWidth());
     }
 
     // --- begin IViewLines
@@ -967,8 +981,8 @@ test "view lines renders the viewport and maps cell ranges" {
     defer sb.deinit();
     try lines.renderText(&fixture.viewport, &sb);
     try testing.expectEqualStrings("a   b", sb.build());
-    try testing.expectEqual(@as(usize, 5), lines.getLineWidth(1));
-    try testing.expectEqual(@as(usize, 0), lines.getLineWidth(2));
+    try testing.expectEqual(@as(i32, 5), lines.getLineWidth(1));
+    try testing.expectEqual(@as(i32, -1), lines.getLineWidth(2));
     try testing.expectEqual(@as(usize, 1), lines.getCurrentVisibleRange().startLineNumber);
     try testing.expectEqual(@as(f64, 5), lines.getMaxLineWidth());
     try testing.expectEqual(@as(f64, 5), fixture.layout.max_line_width);

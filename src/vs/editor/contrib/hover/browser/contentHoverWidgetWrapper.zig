@@ -46,6 +46,9 @@ pub const HoverWidgetWrapperHost = struct {
     /// Publishes or clears the `hoverHighlight` model decoration.
     set_hover_decoration: *const fn (context: *anyopaque, range: ?Range) void,
     contents_changed: ?*const fn (context: *anyopaque) void = null,
+    clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
+    keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
+    keybinding_context: ?*anyopaque = null,
 };
 
 pub const ContentHoverWidgetWrapper = struct {
@@ -234,6 +237,9 @@ pub const ContentHoverWidgetWrapper = struct {
             .on_contents_changed = renderContentsChanged,
             .set_minimum_dimensions = renderSetMinimumDimensions,
             .focus = renderFocus,
+            .clipboard = self.host.clipboard,
+            .keybinding_label = self.host.keybinding_label,
+            .keybinding_context = self.host.keybinding_context,
         };
         const rendered = RenderedContentHover.init(
             self.allocator,

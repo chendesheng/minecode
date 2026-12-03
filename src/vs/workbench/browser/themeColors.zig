@@ -112,6 +112,11 @@ pub const ThemeColors = struct {
         return self.icon(value);
     }
 
+    /// Whether the active theme defines `id`.
+    pub fn hasColor(self: ThemeColors, id: []const u8) bool {
+        return resolve(self.theme, id) != null;
+    }
+
     pub fn sashHoverBorder(self: ThemeColors) ui.Color {
         const fallback: [3]u8 = switch (self.theme.theme_type) {
             .DARK => .{ 0x00, 0x7f, 0xd4 },
@@ -131,6 +136,10 @@ pub const ThemeColors = struct {
             .focused_border = colors.color("focusBorder", .{ 96, 130, 200 }),
             .scrollbar = colors.color("scrollbarSlider.background", .{ 90, 90, 90 }),
             .scrollbar_thumb = colors.color("scrollbarSlider.hoverBackground", .{ 160, 160, 160 }),
+            .status_background = colors.colorOr("editorHoverWidget.statusBarBackground", colors.color("editorHoverWidget.background", .{ 37, 37, 38 })),
+            .status_foreground = colors.color("editorHoverWidget.foreground", .{ 225, 225, 225 }),
+            .status_action = colors.color("textLink.foreground", .{ 120, 180, 255 }),
+            .status_disabled = colors.color("disabledForeground", .{ 225, 225, 225 }),
         };
     }
 
@@ -228,6 +237,8 @@ test "ThemeColors: resolves theme colors, composits alpha and falls back" {
     defer theme.deinit();
 
     const palette = ThemeColors.init(theme);
+    try std.testing.expect(palette.hasColor("editor.background"));
+    try std.testing.expect(!palette.hasColor("editor.findMatchBackground"));
     try std.testing.expectEqual(@as(u8, 0x10), palette.background.r);
     try std.testing.expectEqual(@as(u8, 0xe0), palette.foreground.g);
 

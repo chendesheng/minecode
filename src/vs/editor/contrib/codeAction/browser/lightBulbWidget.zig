@@ -41,6 +41,10 @@ pub const LightBulbWidget = struct {
     position: ?Position = null,
     gutter_position: ?Position = null,
     info: ?LightBulbInfo = null,
+    /// Owned accessible label/tooltip: "Run: X" for an auto-run fix, a
+    /// preferred-fix hint, or "Show Code Actions" (keybinding labels are not
+    /// available at this terminal layer).
+    title: ?[]u8 = null,
     attached: bool = false,
     only_with_empty_selection: bool = false,
 
@@ -49,6 +53,11 @@ pub const LightBulbWidget = struct {
         try self.view.addContentWidget(self.contentWidget());
         self.attached = true;
     }
+    pub fn deinit(self: *LightBulbWidget) void {
+        self.unbind();
+        self.hide();
+    }
+
     pub fn unbind(self: *LightBulbWidget) void {
         self.hide();
         if (self.attached) self.view.removeContentWidget(ID) catch {};
@@ -61,6 +70,8 @@ pub const LightBulbWidget = struct {
         self.position = null;
         self.gutter_position = null;
         self.info = null;
+        if (self.title) |title| self.view.editor.allocator.free(title);
+        self.title = null;
         if (changed) self.view.invalidate();
     }
 
@@ -81,7 +92,7 @@ pub const LightBulbWidget = struct {
         return false;
     }
 
-    pub fn update(self: *LightBulbWidget, actions: *const codeAction.ManagedCodeActionSet, at: Position, enabled: model.LightbulbMode) void {
+    pub fn update(self: *LightBulbWidget, actions: *const codeAction.ManagedCodeActionSet, at: Position, enabled: model.LightbulbMode, quick_fix_keybinding: []const u8) void {
         self.hide();
         const info = computeLightBulbInfo(actions) orelse return;
         if (enabled == .off or !self.view.isFocused() or !self.view.hasEditorFocus()) return;
@@ -124,6 +135,18 @@ pub const LightBulbWidget = struct {
             if (contents.items.len > 0 and !std.ascii.isWhitespace(contents.items[0]) and std.mem.trim(u8, contents.items[1..], " \t\r\n").len == 0) column = 2;
         }
         self.info = info;
+        const next_title = if (info.auto_run and actions.valid_actions.len > 0)
+            std.fmt.allocPrint(self.view.editor.allocator, "Run: {s}", .{actions.valid_actions[0].action.title}) catch null
+        else if (info.preferred and quick_fix_keybinding.len > 0)
+            std.fmt.allocPrint(self.view.editor.allocator, "Show Code Actions. Preferred Quick Fix Available ({s})", .{quick_fix_keybinding}) catch null
+        else if (info.preferred)
+            self.view.editor.allocator.dupe(u8, "Show Code Actions. Preferred Quick Fix Available") catch null
+        else if (quick_fix_keybinding.len > 0)
+            std.fmt.allocPrint(self.view.editor.allocator, "Show Code Actions ({s})", .{quick_fix_keybinding}) catch null
+        else
+            self.view.editor.allocator.dupe(u8, "Show Code Actions") catch null;
+        if (self.title) |old| self.view.editor.allocator.free(old);
+        self.title = next_title;
         if (gutter) {
             self.gutter_position = Position.init(effective, 1);
             self.view.terminal_view_host.addGlyphMarginWidget(self.gutterWidget()) catch {
@@ -140,7 +163,7 @@ pub const LightBulbWidget = struct {
     }
     fn positionOf(context: *anyopaque) ?browser.IContentWidgetPosition {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));
-        return if (self.position) |position| .{ .position = position, .preference = .exact } else null;
+        return if (self.position) |position| .{ .position = position, .preference = &.{.exact} } else null;
     }
     fn width(_: *anyopaque, _: usize) usize {
         return 1;
@@ -174,7 +197,8 @@ pub const LightBulbWidget = struct {
         const root = try doc.createElement(.div);
         try root.addClass(css.Class.light_bulb_widget);
         try root.addClass(if (self.info.?.all_ai) css.Class.codicon_sparkle_filled else if (self.info.?.preferred) css.Class.codicon_lightbulb_autofix else css.Class.codicon_light_bulb);
-        try root.setAttribute("aria-label", "Show Code Actions");
+        try root.setAttribute("role", "listbox");
+        try root.setAttribute("aria-label", self.title orelse "Show Code Actions");
         _ = try root.appendChild(try doc.createText(self.iconText(self.info.?.icon)));
         try root.addEventListener(.{ .context = self, .mouse_down = onDown, .click = onClick });
         return root;
@@ -200,7 +224,7 @@ pub const LightBulbWidget = struct {
     fn gutterPresentation(context: *anyopaque) browser.IGlyphMarginWidget.Presentation {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));
         const text = self.iconText(self.info.?.icon);
-        return .{ .codepoint = std.unicode.utf8Decode(text) catch '◉', .color = self.color(), .class_name = "codicon-gutter-lightbulb", .tooltip = "Show Code Actions" };
+        return .{ .codepoint = std.unicode.utf8Decode(text) catch '◉', .color = self.color(), .class_name = "codicon-gutter-lightbulb", .tooltip = self.title orelse "Show Code Actions" };
     }
     fn gutterMouse(context: *anyopaque, event: *ui.MouseEvent) !bool {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));

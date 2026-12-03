@@ -10,6 +10,7 @@ const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const css = @import("messageController_css.zig");
+const markdown = @import("../../../common/markdown/markdownTerminalRenderer.zig");
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const context = @import("../../../../platform/contextkey/common/contextkey.zig");
@@ -22,6 +23,8 @@ pub const MessageController = struct {
     editor: *Editor,
     view: ?*View = null,
     message: ?[]u8 = null,
+    /// Parsed markdown for `message`; the widget flattens it to text rows.
+    content: ?markdown.Content = null,
     position: Position = Position.init(1, 1),
     mouse_bounds: ?Range = null,
     mouse_over_message: bool = false,
@@ -83,6 +86,7 @@ pub const MessageController = struct {
         if (!self.editor.hasModel()) return;
         self.closeMessage();
         self.message = try self.allocator.dupe(u8, message);
+        self.content = markdown.parse(self.allocator, self.editor.clockIo(), message) catch null;
         errdefer self.closeMessage();
         self.position = position;
         _ = self.editor.revealLine(position.lineNumber, .CenterIfOutsideViewport);
@@ -102,6 +106,8 @@ pub const MessageController = struct {
             view.invalidate();
         }
         self.allocator.free(message);
+        if (self.content) |*content| content.deinit();
+        self.content = null;
         self.editor.setInlineMessageVisible(false);
     }
 
@@ -138,10 +144,11 @@ pub const MessageController = struct {
         if (!self.isVisible()) return null;
         const view = self.view orelse return null;
         const row = view.visibleRowOf(self.position) orelse return null;
-        return .{ .position = self.position, .preference = if (row >= height(self)) .above else .below };
+        return .{ .position = self.position, .preference = if (row >= height(self)) &.{.above} else &.{.below} };
     }
     fn width(context_value: *anyopaque, cols: usize) usize {
         const self: *MessageController = @ptrCast(@alignCast(context_value));
+        if (self.content) |content| return @min(cols, content.maxLineWidth() + 2);
         const text = self.message orelse return 0;
         var longest: usize = 0;
         var lines = std.mem.splitScalar(u8, text, '\n');
@@ -150,6 +157,7 @@ pub const MessageController = struct {
     }
     fn height(context_value: *anyopaque) usize {
         const self: *MessageController = @ptrCast(@alignCast(context_value));
+        if (self.content) |content| return @max(content.lines.len, 1) + 2;
         const text = self.message orelse return 0;
         const cols = @max(self.editor.screen_width -| self.editor.gutterWidth() -| self.editor.scrollbar_width -| 2, 1);
         var count: usize = 0;
@@ -166,10 +174,21 @@ pub const MessageController = struct {
         errdefer doc.destroy(root);
         try root.addClass(css.Class.monaco_editor_overlaymessage);
         try root.setAttribute("data-message-overlay", "true");
+        try root.setAttribute("role", "alert");
+        try root.setAttribute("aria-live", "assertive");
         const content = try doc.createElement(.div);
         try content.addClass(css.Class.message);
         try content.setAttribute("data-message-overlay", "true");
-        _ = try content.appendChild(try doc.createText(self.message.?));
+        if (self.content) |parsed| {
+            for (parsed.lines) |line| {
+                const row = try doc.createElement(.div);
+                row.setStyle(.{ .white_space = .pre, .height = .{ .cells = 1 } });
+                for (line.spans) |span| _ = try row.appendChild(try doc.createText(span.text));
+                _ = try content.appendChild(row);
+            }
+        } else {
+            _ = try content.appendChild(try doc.createText(self.message.?));
+        }
         _ = try root.appendChild(content);
         return root;
     }

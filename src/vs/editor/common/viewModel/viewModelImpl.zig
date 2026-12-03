@@ -48,6 +48,7 @@ pub fn getAllOverviewRulerDecorations(model: *text_model.TextModel, converter: I
     // groups and preserve the order of the ranges within each group.
     const Group = struct {
         color: [3]u8,
+        theme_id: ?[]const u8 = null,
         z_index: i32,
         ranges: std.ArrayList(view_model.OverviewDecoration) = .empty,
 
@@ -73,7 +74,7 @@ pub fn getAllOverviewRulerDecorations(model: *text_model.TextModel, converter: I
         const entry = try indices.getOrPut(color);
         if (!entry.found_existing) {
             entry.value_ptr.* = groups.items.len;
-            try groups.append(allocator, .{ .color = color, .z_index = @intCast(decoration.options.zIndex orelse 0) });
+            try groups.append(allocator, .{ .color = color, .theme_id = ruler.theme_id, .z_index = @intCast(decoration.options.zIndex orelse 0) });
         }
         const group = &groups.items[entry.value_ptr.*];
         if (group.ranges.items.len > 0) {
@@ -83,7 +84,7 @@ pub fn getAllOverviewRulerDecorations(model: *text_model.TextModel, converter: I
                 continue;
             }
         }
-        try group.ranges.append(allocator, .{ .start_line_number = start, .end_line_number = @max(start, end), .color = color, .lane = lane, .z_index = group.z_index });
+        try group.ranges.append(allocator, .{ .start_line_number = start, .end_line_number = @max(start, end), .color = color, .theme_id = ruler.theme_id, .lane = lane, .z_index = group.z_index });
     }
     std.mem.sort(Group, groups.items, {}, Group.lessThan);
     var result: std.ArrayList(view_model.OverviewDecoration) = .empty;
@@ -304,12 +305,20 @@ pub const ViewModel = struct {
         }
         self.converter = CoordinatesConverter.init(&self.lines);
         self.lines_adapter = .{ .view_model = self };
+        const filter_validation = if (self.configuration.options) |options|
+            editor_options.filterValidationDecorations(options)
+        else
+            self.configuration.is_simple_widget;
+        const filter_font = if (self.configuration.options) |options|
+            editor_options.filterFontDecorations(options)
+        else
+            false;
         self.decorations = try view_model_decorations.ViewModelDecorations.create(
             allocator,
             editor_id,
             model,
-            self.configuration.is_simple_widget,
-            false,
+            filter_validation,
+            filter_font,
             self.lines_adapter.interface(),
             self.converter.interface(),
         );
@@ -344,6 +353,7 @@ pub const ViewModel = struct {
             .add_view_event_handler = addViewEventHandlerFn,
             .remove_view_event_handler = removeViewEventHandlerFn,
             .get_selections = getSelectionsFn,
+            .set_focus = setFocusFn,
             .getLineMinColumn = getLineMinColumnFn,
             .getLineMaxColumn = getLineMaxColumnFn,
             .getLineCount = getLineCountFn,
@@ -491,6 +501,11 @@ pub const ViewModel = struct {
         return self.selections.items;
     }
 
+    fn setFocusFn(context: *anyopaque, focused: bool) void {
+        const self: *ViewModel = @ptrCast(@alignCast(context));
+        self.setFocus(focused);
+    }
+
     fn getLineMinColumnFn(context: *anyopaque, line_number: usize) usize {
         const self: *ViewModel = @ptrCast(@alignCast(context));
         return self.lines.getLineMinColumn(line_number);
@@ -532,8 +547,8 @@ pub const ViewModel = struct {
             data.maxColumn,
             data.content,
             data.continuesWithWrappedLine,
-            false,
-            false,
+            self.model.mightContainRTL(),
+            self.model.mightContainNonBasicASCII(),
             data.tokens,
             inline_decorations,
             self.model.getOptions().tabSize,

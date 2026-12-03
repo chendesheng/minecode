@@ -167,7 +167,9 @@ pub const ViewCursors = struct {
         const self: *ViewCursors = @ptrCast(@alignCast(context));
         self.editor_has_focus = event.isFocused;
         self.updateBlinking();
-        return false;
+        // Cursor visibility and blinking are presentation state in the cell
+        // render data, so a focus change must repaint the cursor part.
+        return true;
     }
 
     fn onLinesChanged(_: *anyopaque, _: *const view_events.ViewLinesChangedEvent) bool {
@@ -293,6 +295,11 @@ pub const ViewCursors = struct {
                 self.render_data.append(data) catch {};
             }
         }
+    }
+
+    /// Consumed by the terminal host to choose DECSCUSR blinking vs steady.
+    pub fn shouldBlinkCursor(self: *const ViewCursors) bool {
+        return self.should_blink;
     }
 
     pub fn getLastRenderData(self: *const ViewCursors) []const ViewCursorRenderData {

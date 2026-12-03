@@ -117,13 +117,18 @@ pub const CodeLensWidget = struct {
         var has_command = false;
         for (self.data, 0..) |item, i| {
             const command = item.symbol.command orelse continue;
-            if (has_command) _ = try label(root, " | ");
+            // Upstream separates lens commands with CSS spacing, not a
+            // literal `|`; reserve one cell instead.
+            const separate = has_command;
             has_command = true;
-            const child = try label(root, std.mem.trim(u8, command.title, " \t\r\n"));
+            const display = try codiconLabel(root.document.arena.allocator(), std.mem.trim(u8, command.title, " \t\r\n"));
+            const child = try label(root, display);
+            if (separate) child.setStyle(.{ .padding = .{ .left = 1 } });
             if (command.id.len == 0) continue;
             try child.addClass(css.Class.link);
             try child.setAttribute("role", "button");
             try child.setAttribute("aria-label", command.title);
+            if (command.tooltip) |tooltip| try child.setAttribute("title", tooltip);
             var index: [32]u8 = undefined;
             try child.setAttribute("data-codelens", try std.fmt.bufPrint(&index, "{d}", .{i}));
             child.setHoverStyle(.{ .color = self.colors.hover, .underline = true });
@@ -145,3 +150,56 @@ pub const CodeLensWidget = struct {
         self.commands.execute(self.commands.context, command) catch |err| self.editor.setMessage("CodeLens command failed: {s}", .{@errorName(err)});
     }
 };
+
+/// Replaces `$(icon-name)` codicon markup with the terminal glyph for the
+/// known icons and drops unknown markup, matching the browser's icon spans
+/// (an icon without a CSS rule renders no text).
+fn codiconLabel(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var index: usize = 0;
+    while (index < text.len) {
+        if (std.mem.startsWith(u8, text[index..], "$(")) {
+            const close = std.mem.indexOfScalarPos(u8, text, index + 2, ')') orelse {
+                try out.appendSlice(allocator, text[index..]);
+                break;
+            };
+            try out.appendSlice(allocator, codiconGlyph(text[index + 2 .. close]));
+            index = close + 1;
+            continue;
+        }
+        try out.append(allocator, text[index]);
+        index += 1;
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn codiconGlyph(name: []const u8) []const u8 {
+    const pairs = [_]struct { name: []const u8, glyph: []const u8 }{
+        .{ .name = "play", .glyph = "▶" },
+        .{ .name = "run", .glyph = "▶" },
+        .{ .name = "debug", .glyph = "▶" },
+        .{ .name = "debug-alt", .glyph = "▶" },
+        .{ .name = "check", .glyph = "✓" },
+        .{ .name = "close", .glyph = "✕" },
+        .{ .name = "error", .glyph = "✕" },
+        .{ .name = "warning", .glyph = "!" },
+        .{ .name = "info", .glyph = "i" },
+        .{ .name = "lightbulb", .glyph = "*" },
+        .{ .name = "symbol-method", .glyph = "ƒ" },
+        .{ .name = "symbol-function", .glyph = "ƒ" },
+        .{ .name = "symbol-class", .glyph = "C" },
+        .{ .name = "symbol-event", .glyph = "E" },
+        .{ .name = "eye", .glyph = "◉" },
+        .{ .name = "link", .glyph = "↗" },
+    };
+    for (pairs) |pair| if (std.mem.eql(u8, pair.name, name)) return pair.glyph;
+    return "";
+}
+
+test "codeLens: codicon markup becomes a terminal glyph" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try std.testing.expectEqualStrings("▶ Run lens", try codiconLabel(arena.allocator(), "$(play) Run lens"));
+    try std.testing.expectEqualStrings("Run", try codiconLabel(arena.allocator(), "$(unknown)Run"));
+    try std.testing.expectEqualStrings("plain", try codiconLabel(arena.allocator(), "plain"));
+}

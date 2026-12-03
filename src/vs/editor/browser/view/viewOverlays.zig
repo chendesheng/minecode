@@ -131,7 +131,10 @@ pub const ViewOverlays = struct {
     }
 
     pub fn onScrollChanged(self: *ViewOverlays, event: *const viewEvents.ViewScrollChangedEvent) bool {
-        return self.lines.onScrollChanged(event);
+        // Upstream `ViewOverlays.onScrollChanged` always requests a redraw in
+        // addition to the line collection's own result.
+        _ = self.lines.onScrollChanged(event);
+        return true;
     }
 
     pub fn onTokensChanged(self: *ViewOverlays, event: *const viewEvents.ViewTokensChangedEvent) bool {
@@ -293,6 +296,17 @@ test "view overlays concatenate dynamic overlays per line" {
     var context = ViewContext.init(&configuration, theme, model);
     const overlays = try ViewOverlays.init(allocator, &context);
     defer overlays.deinit();
+    const scroll_event = viewEvents.ViewScrollChangedEvent{
+        .scrollWidth = 0,
+        .scrollLeft = 0,
+        .scrollHeight = 0,
+        .scrollTop = 1,
+        .scrollWidthChanged = false,
+        .scrollLeftChanged = false,
+        .scrollHeightChanged = false,
+        .scrollTopChanged = true,
+    };
+    try std.testing.expect(overlays.onScrollChanged(&scroll_event));
 
     var first = Overlay{ .base = undefined, .text = "A" };
     first.base.init(&context, .{}, Overlay.prepare, Overlay.render);

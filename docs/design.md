@@ -1774,6 +1774,8 @@ in [terminal-ui.md](terminal-ui.md).
   focus. The result tree follows `workbench.tree.renderIndentGuides` and
   marks shortened previews and labels with ellipses. **Open in editor** opens
   a pinned Search Editor with its own query, case/word/regex options, context
+  (the header is a host-composited cell surface reserved through the editor’s
+  top inset),
   line count, and include/exclude filters. Enter or the title action runs the
   query in place. The generated results show source syntax and match
   highlights. Enter or double-click opens a result at its source location.
@@ -2445,6 +2447,11 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   `Ctrl-Shift-]` fold/unfold at the caret, `Ctrl-K Ctrl-L` toggles,
   `Ctrl-K Ctrl-0` folds all and `Ctrl-K Ctrl-J` unfolds all. Collapsed regions
   hide their model lines and end the first visible line with `…`.
+- Line heights: every terminal row is one cell high. The ported
+  `LineHeightsManager` and custom-line-height data types are exercised by
+  tests, and `editor.allowVariableLineHeights` is read into the computed
+  options, but no terminal paint path can render variable row heights. This is
+  a documented cell-grid limitation, not an unported controller path.
 - Sticky scroll: enclosing outline scopes stay pinned in the first rows of the
   editor, above the text and below later overlays such as the find widget. Up
   to `min(25% of the visible text rows, editor.stickyScroll.maxLineCount)` rows

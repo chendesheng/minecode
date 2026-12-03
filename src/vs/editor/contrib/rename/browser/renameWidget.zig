@@ -15,6 +15,8 @@ pub const RenameWidget = struct {
     position: Position = .{ .lineNumber = 1, .column = 1 },
     visible: bool = false,
     cols: usize = 34,
+    /// Width of the replaced identifier; the input is at least as wide.
+    range_width: usize = 0,
     preview: bool = false,
     focus_node: ?*ui.Node = null,
     listener: ?Listener = null,
@@ -28,10 +30,11 @@ pub const RenameWidget = struct {
         self.hide();
         self.input.deinit();
     }
-    pub fn show(self: *RenameWidget, view: *View, position: Position, name: []const u8, preview: bool, listener: Listener) !void {
+    pub fn show(self: *RenameWidget, view: *View, position: Position, name: []const u8, range_width: usize, preview: bool, listener: Listener) !void {
         self.hide();
         self.view = view;
         self.position = position;
+        self.range_width = range_width;
         self.preview = preview;
         self.listener = listener;
         try self.input.setValue(name);
@@ -64,11 +67,12 @@ pub const RenameWidget = struct {
     fn getPosition(context: *anyopaque) ?editor_browser.IContentWidgetPosition {
         const self: *RenameWidget = @ptrCast(@alignCast(context));
         if (!self.visible) return null;
-        return .{ .position = self.position, .preference = .below };
+        return .{ .position = self.position, .preference = &.{ .below, .above } };
     }
     fn width(context: *anyopaque, cols: usize) usize {
         const self: *RenameWidget = @ptrCast(@alignCast(context));
-        self.cols = @min(cols, @max(if (self.preview) @as(usize, 34) else 20, self.input.getValue().len + 4));
+        const preferred = @max(if (self.preview) @as(usize, 34) else 20, self.range_width);
+        self.cols = @min(cols, preferred);
         return self.cols;
     }
     fn height(context: *anyopaque) usize {
@@ -80,6 +84,8 @@ pub const RenameWidget = struct {
         const root = try doc.createElement(.div);
         errdefer doc.destroy(root);
         try root.addClass(css.Class.rename_box);
+        try root.setAttribute("role", "dialog");
+        try root.setAttribute("aria-label", "Rename input. Type new name and press Enter to commit.");
         if (self.preview) try root.addClass(css.Class.preview);
         try root.addEventListener(.{ .context = self, .capture = true, .key_down = onKey });
         const holder = try doc.createElement(.div);

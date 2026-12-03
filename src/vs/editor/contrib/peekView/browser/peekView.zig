@@ -17,6 +17,7 @@ pub const PeekViewWidget = struct {
     body_delegate: BodyDelegate,
     title: []u8 = &.{},
     detail: []u8 = &.{},
+    meta: []u8 = &.{},
     actions: []const Action = &.{},
     extra_actions: ?ActionSet = null,
     pending_actions: ?ActionSet = null,
@@ -28,7 +29,8 @@ pub const PeekViewWidget = struct {
     node: ?*ui.Node = null,
     header: ?*ui.Node = null,
     title_node: ?*ui.Node = null,
-    detail_node: ?*ui.Node = null,
+    dirname_node: ?*ui.Node = null,
+    meta_node: ?*ui.Node = null,
     action_bar: ?*ui.Node = null,
     body: ?*ui.Node = null,
     bottom: ?*ui.Node = null,
@@ -69,6 +71,7 @@ pub const PeekViewWidget = struct {
         self.on_did_close.deinit();
         self.allocator.free(self.title);
         self.allocator.free(self.detail);
+        self.allocator.free(self.meta);
         self.allocator.free(self.picker_label);
         if (self.extra_actions) |*set| set.deinit();
         if (self.pending_actions) |*set| set.deinit();
@@ -135,6 +138,12 @@ pub const PeekViewWidget = struct {
         return node;
     }
 
+    pub fn setMetaTitle(self: *PeekViewWidget, value: []const u8) !void {
+        const copy = try self.allocator.dupe(u8, value);
+        self.allocator.free(self.meta);
+        self.meta = copy;
+    }
+
     fn build(context: *anyopaque, root: *ui.Node, info: browser.IViewZone.RenderInfo) !void {
         const self: *PeekViewWidget = @ptrCast(@alignCast(context));
         self.node = root;
@@ -149,7 +158,8 @@ pub const PeekViewWidget = struct {
             self.picker_node = picker;
         }
         self.title_node = try element(title, .filename, .span);
-        self.detail_node = try element(title, .meta, .span);
+        self.dirname_node = try element(title, .dirname, .span);
+        self.meta_node = try element(title, .meta, .span);
         self.action_bar = try element(self.header.?, .peekview_actions, .div);
         try self.renderActions();
         self.body = try element(root, .body, .div);
@@ -195,13 +205,20 @@ pub const PeekViewWidget = struct {
         const bg = self.header_background orelse self.color("peekViewTitle.background", .{ 30, 30, 30 });
         self.header.?.setStyle(.{ .width = .{ .percent = 100 }, .background = bg });
         self.title_node.?.setStyle(.{ .color = self.color("peekViewTitleLabel.foreground", .{ 204, 204, 204 }), .bold = true });
-        self.detail_node.?.setStyle(.{ .color = self.color("peekViewTitleDescription.foreground", .{ 153, 153, 153 }) });
+        self.dirname_node.?.setStyle(.{ .color = self.color("peekViewTitleDescription.foreground", .{ 153, 153, 153 }) });
+        self.meta_node.?.setStyle(.{ .color = self.color("peekViewTitleDescription.foreground", .{ 153, 153, 153 }) });
         if (self.picker_node) |picker| {
             picker.setStyle(.{ .display = if (self.picker_label.len == 0) .none else .inline_block });
             try picker.setTextContent(self.picker_label);
         }
         try self.title_node.?.setTextContent(self.title);
-        try self.detail_node.?.setTextContent(self.detail);
+        try self.title_node.?.setAttribute("title", self.title);
+        try self.dirname_node.?.setTextContent(self.detail);
+        var meta_buffer: [256]u8 = undefined;
+        try self.meta_node.?.setTextContent(if (self.meta.len > 0)
+            std.fmt.bufPrint(&meta_buffer, "- {s}", .{self.meta}) catch self.meta
+        else
+            "");
         const body_rows = info.height -| 2;
         self.body.?.setStyle(.{ .position = .absolute, .top = .{ .cells = 1 }, .left = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .cells = @floatFromInt(body_rows) } });
         self.bottom.?.setStyle(.{ .position = .absolute, .top = .{ .cells = @floatFromInt(info.height -| 1) }, .width = .{ .percent = 100 }, .height = .{ .cells = @floatFromInt(@min(info.height -| 1, 1)) }, .background = self.frame_color, .pointer = if (self.zone.options.is_resizeable) .ns_resize else .default });
@@ -226,7 +243,8 @@ pub const PeekViewWidget = struct {
         self.header = null;
         self.title_node = null;
         self.picker_node = null;
-        self.detail_node = null;
+        self.dirname_node = null;
+        self.meta_node = null;
         self.action_bar = null;
         self.body = null;
         self.bottom = null;

@@ -37,6 +37,10 @@ pub fn applyWordWrap(original: *Editor, modified: *Editor, mode: DiffWordWrap, s
 pub fn applySubEditorOptions(original: anytype, modified: anytype, side_by_side: bool, hide_unchanged: bool, diff_code_lens: bool) void {
     original.applySubEditorOptionOverrides(side_by_side, if (!side_by_side or hide_unchanged) false else null, diff_code_lens);
     modified.applySubEditorOptionOverrides(null, if (hide_unchanged) false else null, diff_code_lens);
+    // Terminal adaptation: the two panes share one scroll domain, so the
+    // scroll-beyond viewport remainder (which is per-editor) is disabled.
+    original.terminal_view_host.setScrollBeyondLastLine(false);
+    modified.terminal_view_host.setScrollBeyondLastLine(false);
 }
 
 /// Upstream _updateAriaLabel. The base label remains stable when verbosity

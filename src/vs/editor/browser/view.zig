@@ -63,6 +63,9 @@ pub const View = struct {
     scrollbar: TerminalScrollbar,
     view_zones: view_zones_mod.ViewZones,
     view_parts: std.array_list.Managed(*ViewPart),
+    /// Parts collected after the text pass and prepared/rendered by the host
+    /// in the upstream coordinated-rendering stages.
+    pending_parts: std.array_list.Managed(*ViewPart),
     content_overlays: std.array_list.Managed(*DynamicViewOverlay),
     is_focused: bool = false,
     handler: ViewEventHandler = .{},
@@ -79,11 +82,14 @@ pub const View = struct {
             .scrollbar = TerminalScrollbar.init(allocator),
             .view_zones = view_zones_mod.ViewZones.init(allocator),
             .view_parts = std.array_list.Managed(*ViewPart).init(allocator),
+            .pending_parts = std.array_list.Managed(*ViewPart).init(allocator),
             .content_overlays = std.array_list.Managed(*DynamicViewOverlay).init(allocator),
         };
-        self.view_lines.init(allocator, context);
+        // Upstream registers the `View` handler first so it can update the
+        // shared view context (theme, layout) before the other parts read it.
         self.handler = ViewEventHandler.init(self, handlerCallbacks());
         context.addEventHandler(&self.handler);
+        self.view_lines.init(allocator, context);
     }
 
     pub fn deinit(self: *View) void {
@@ -95,6 +101,7 @@ pub const View = struct {
         self.margin.deinit();
         self.scrollbar.deinit();
         self.view_parts.deinit();
+        self.pending_parts.deinit();
         self.content_overlays.deinit();
     }
 
@@ -174,6 +181,11 @@ pub const View = struct {
         scrollbar_root: *ui.Node,
         overlay_widgets_root: *ui.Node,
         content_widgets_root: *ui.Node,
+        /// Upstream overflowing hosts; null keeps overflow widgets in the
+        /// ordinary root while they still escape text-area clamping.
+        overflowing_content_widgets_root: ?*ui.Node = null,
+        overflowing_overlay_widgets_root: ?*ui.Node = null,
+        allow_overflow: bool = false,
         /// Explicit box-tree sync for retained parts; null while a full box
         /// rebuild is pending and the boxes are rebuilt from the DOM instead.
         host: ?*RetainedViewPartHost,
@@ -220,28 +232,38 @@ pub const View = struct {
             host,
         );
 
-        try self.overlay_widgets.renderRetained(
+        try self.overlay_widgets.renderRetainedWithOverflow(
             options.doc,
             options.overlay_widgets_root,
+            options.overflowing_overlay_widgets_root,
+            options.allow_overflow,
             options.cols,
             options.text_height,
             host,
         );
+        self.context.view_layout.setOverlayMinWidth(self.overlay_widgets.maxMinContentWidth());
 
-        clearPartRoot(options.doc, options.content_widgets_root, host);
         try self.content_widgets.render(
             options.doc,
             options.content_widgets_root,
+            options.overflowing_content_widgets_root,
+            options.allow_overflow,
             options.editor,
+            &self.view_lines,
             options.cols,
             options.text_right,
             options.text_height,
             options.gutter,
-            options.tab_size,
             options.scroll_left,
         );
         if (host) |retained| {
-            for (self.content_widgets.entries.items) |entry| try retained.addSubtree(entry.node);
+            for (self.content_widgets.entries.items) |entry| {
+                if (entry.reused) {
+                    try retained.rebuildSubtree(entry.container);
+                } else {
+                    try retained.addSubtree(entry.container);
+                }
+            }
         }
     }
 
@@ -275,8 +297,9 @@ pub const View = struct {
     }
 
     /// Port of upstream `View.getLineWidth`, in terminal cells. Model line
-    /// numbers are converted to view lines exactly like upstream.
-    pub fn getLineWidth(self: *View, model_line_number: usize) usize {
+    /// numbers are converted to view lines exactly like upstream; -1 means the
+    /// line is outside the rendered window.
+    pub fn getLineWidth(self: *View, model_line_number: usize) i32 {
         const converter = self.context.view_model.coordinates_converter;
         const model_position = Position.init(model_line_number, self.context.view_model.lineMaxColumn(model_line_number));
         const view_position = converter.convertModelPositionToViewPosition(
@@ -298,7 +321,13 @@ pub const View = struct {
     /// null when the position is outside the rendered lines.
     pub fn getOffsetForColumn(self: *View, model_line_number: usize, model_column: usize) ?f64 {
         const converter = self.context.view_model.coordinates_converter;
-        const model_position = Position.init(model_line_number, model_column);
+        // Upstream validates the position against the model before converting.
+        // The view model contract exposes line counts/columns but not the model
+        // itself; clamp the line and let the converter clamp the column, which
+        // is the same ordering the browser uses (`validatePosition` first).
+        const line_number = @min(@max(model_line_number, 1), self.context.view_model.lineCount());
+        const column = @max(model_column, 1);
+        const model_position = Position.init(line_number, column);
         const view_position = converter.convertModelPositionToViewPosition(
             converter.context,
             model_position,
@@ -326,16 +355,14 @@ pub const View = struct {
 
     /// Broadcasts a focus change to the parts and overlays.
     pub fn setFocused(self: *View, focused: bool) bool {
+        const changed = self.is_focused != focused;
         self.is_focused = focused;
-        const event = view_events.ViewFocusChangedEvent{ .isFocused = focused };
-        var should_render = false;
-        for (self.view_parts.items) |part| {
-            should_render = part.handler.onFocusChanged(&event) or should_render;
-        }
-        for (self.content_overlays.items) |overlay| {
-            should_render = overlay.handler.onFocusChanged(&event) or should_render;
-        }
-        return should_render;
+        // Upstream `View` forwards focus to the view model, which owns the
+        // focus event state; the terminal host projection may be a no-op.
+        self.context.view_model.setFocus(focused);
+        // Part/overlay handlers are registered with the view event dispatcher;
+        // the focus event reaches them there, not through a manual fan-out.
+        return changed;
     }
 
     /// Port of upstream `View.handleEvents`: dispatch the events to the view
@@ -359,6 +386,29 @@ pub const View = struct {
         self.should_render = false;
     }
 
+    /// Upstream coordinated-rendering stage 1: notify every dirty part before
+    /// the text pass and reset the pending-part collection.
+    pub fn prepareRenderText(self: *View, viewport: *const ViewportData) void {
+        self.pending_parts.clearRetainingCapacity();
+        for (self.view_parts.items) |part| {
+            if (part.handler.shouldRender()) part.onBeforeRender(viewport);
+        }
+    }
+
+    /// Upstream coordinated-rendering stage 2: render the text lines and
+    /// collect the parts that need a paint pass afterwards.
+    pub fn renderTextLines(self: *View, viewport: *const ViewportData, sb: ?*StringBuilder) !void {
+        if (self.view_lines.shouldRender()) {
+            try self.view_lines.renderText(viewport, sb);
+            self.view_lines.onDidRender();
+        }
+        const parts = try self.getViewPartsToRender(self.allocator);
+        defer self.allocator.free(parts);
+        for (parts) |part| try self.pending_parts.append(part);
+    }
+
+    /// Upstream coordinated-rendering stage 3: prepare the content overlays
+    /// and collected view parts.
     pub fn prepareRender(self: *View, viewport: *const ViewportData) void {
         var rendering = RenderingContext.init(self.context.view_layout, viewport, self.view_lines.interface());
         for (self.content_overlays.items) |overlay| {
@@ -366,130 +416,28 @@ pub const View = struct {
             overlay.prepareRender(&rendering);
             overlay.handler.onDidRender();
         }
-        for (self.view_parts.items) |part| {
-            if (!part.handler.shouldRender()) continue;
-            part.prepareRender(&rendering);
-        }
+        for (self.pending_parts.items) |part| part.prepareRender(&rendering);
     }
 
-    /// Port of upstream `View._flushAccumulatedAndRenderNow` for the terminal
-    /// host: notify parts before rendering, render the text lines when dirty,
-    /// then prepare and render the parts collected after the text pass.
-    pub fn renderText(self: *View, viewport: *const ViewportData, sb: *StringBuilder) !void {
-        for (self.view_parts.items) |part| {
-            if (part.handler.shouldRender()) part.onBeforeRender(viewport);
-        }
-
-        if (self.view_lines.shouldRender()) {
-            try self.view_lines.renderText(viewport, sb);
-            self.view_lines.onDidRender();
-        }
-
-        const parts = try self.getViewPartsToRender(self.allocator);
-        defer self.allocator.free(parts);
-
-        var rendering = RenderingContext.init(self.context.view_layout, viewport, self.view_lines.interface());
-        for (self.content_overlays.items) |overlay| {
-            if (!overlay.handler.shouldRender()) continue;
-            overlay.prepareRender(&rendering);
-            overlay.handler.onDidRender();
-        }
-        for (parts) |part| part.prepareRender(&rendering);
-
+    /// Upstream coordinated-rendering stage 4: paint the collected parts and
+    /// clear their dirty bits.
+    pub fn renderParts(self: *View, viewport: *const ViewportData) void {
         var restricted = RestrictedRenderingContext.init(self.context.view_layout, viewport);
-        for (parts) |part| {
+        for (self.pending_parts.items) |part| {
             part.render(&restricted);
             part.handler.onDidRender();
         }
+        self.pending_parts.clearRetainingCapacity();
     }
 
-    // --- begin event fan-out
-
-    pub fn onConfigurationChanged(self: *View, event: *const view_events.ViewConfigurationChangedEvent) bool {
-        // `ViewLines` is a `ViewPart` registered on the view context, like
-        // upstream. The terminal host's manual fan-out must include it or
-        // `ViewLineOptions` (renderWhitespace, control characters, ...) never
-        // refresh after a settings change.
-        var should_render = self.view_lines.base.handler.onConfigurationChanged(event);
-        for (self.view_parts.items) |part| should_render = part.handler.onConfigurationChanged(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onConfigurationChanged(event) or should_render;
-        return should_render;
+    /// Port of upstream `View._flushAccumulatedAndRenderNow`, kept as the
+    /// single-call entry point for tests and simple hosts.
+    pub fn renderText(self: *View, viewport: *const ViewportData, sb: ?*StringBuilder) !void {
+        self.prepareRenderText(viewport);
+        try self.renderTextLines(viewport, sb);
+        self.prepareRender(viewport);
+        self.renderParts(viewport);
     }
-
-    pub fn onCursorStateChanged(self: *View, event: *const view_events.ViewCursorStateChangedEvent) bool {
-        var should_render = false;
-        for (self.view_parts.items) |part| should_render = part.handler.onCursorStateChanged(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onCursorStateChanged(event) or should_render;
-        return should_render;
-    }
-
-    pub fn onDecorationsChanged(self: *View, event: *const view_events.ViewDecorationsChangedEvent) bool {
-        var should_render = false;
-        for (self.view_parts.items) |part| should_render = part.handler.onDecorationsChanged(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onDecorationsChanged(event) or should_render;
-        return should_render;
-    }
-
-    pub fn onFlushed(self: *View, event: *const view_events.ViewFlushedEvent) bool {
-        var should_render = false;
-        for (self.view_parts.items) |part| should_render = part.handler.onFlushed(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onFlushed(event) or should_render;
-        return should_render;
-    }
-
-    pub fn onLinesChanged(self: *View, event: *const view_events.ViewLinesChangedEvent) bool {
-        var should_render = false;
-        for (self.view_parts.items) |part| should_render = part.handler.onLinesChanged(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onLinesChanged(event) or should_render;
-        return should_render;
-    }
-
-    pub fn onLinesDeleted(self: *View, event: *const view_events.ViewLinesDeletedEvent) bool {
-        var should_render = false;
-        for (self.view_parts.items) |part| should_render = part.handler.onLinesDeleted(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onLinesDeleted(event) or should_render;
-        return should_render;
-    }
-
-    pub fn onLinesInserted(self: *View, event: *const view_events.ViewLinesInsertedEvent) bool {
-        var should_render = false;
-        for (self.view_parts.items) |part| should_render = part.handler.onLinesInserted(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onLinesInserted(event) or should_render;
-        return should_render;
-    }
-
-    pub fn onScrollChanged(self: *View, event: *const view_events.ViewScrollChangedEvent) bool {
-        var should_render = false;
-        for (self.view_parts.items) |part| should_render = part.handler.onScrollChanged(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onScrollChanged(event) or should_render;
-        return should_render;
-    }
-
-    pub fn onTokensChanged(self: *View, event: *const view_events.ViewTokensChangedEvent) bool {
-        var should_render = false;
-        for (self.view_parts.items) |part| should_render = part.handler.onTokensChanged(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onTokensChanged(event) or should_render;
-        return should_render;
-    }
-
-    pub fn onZonesChanged(self: *View, event: *const view_events.ViewZonesChangedEvent) bool {
-        var should_render = false;
-        for (self.view_parts.items) |part| should_render = part.handler.onZonesChanged(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onZonesChanged(event) or should_render;
-        return should_render;
-    }
-
-    pub fn onThemeChanged(self: *View, event: *const view_events.ViewThemeChangedEvent) bool {
-        self.context.theme.update(event.theme);
-        // `ViewLines.onThemeChanged` refreshes its `ViewLineOptions` snapshot
-        // (theme type feeds high-contrast and whitespace decisions).
-        var should_render = self.view_lines.base.handler.onThemeChanged(event);
-        for (self.view_parts.items) |part| should_render = part.handler.onThemeChanged(event) or should_render;
-        for (self.content_overlays.items) |overlay| should_render = overlay.handler.onThemeChanged(event) or should_render;
-        return should_render;
-    }
-
-    // --- end event fan-out
 
     /// View event callbacks. Upstream `View` extends `ViewEventHandler`; the Zig
     /// port uses the callback table and marks the view dirty on every event.
@@ -763,7 +711,7 @@ test "view fans configuration and focus events out to parts and overlays" {
     const configuration_event = view_events.ViewConfigurationChangedEvent.init(
         editor_options.ConfigurationChangedEvent.init(&values),
     );
-    try testing.expect(view.onConfigurationChanged(&configuration_event));
+    fixture.view_model.dispatchConfiguration(&configuration_event);
     try testing.expectEqual(@as(usize, 1), part.configurations);
     try testing.expectEqual(
         editor_options.RenderWhitespace.all,
@@ -772,6 +720,8 @@ test "view fans configuration and focus events out to parts and overlays" {
 
     try testing.expect(view.setFocused(true));
     try testing.expect(view.hasFocus());
+    const focus_event = view_events.ViewFocusChangedEvent{ .isFocused = true };
+    fixture.view_model.dispatchFocus(&focus_event);
     try testing.expectEqual(@as(usize, 1), part.focus_events);
 }
 
@@ -790,11 +740,14 @@ test "view exposes line widths, cell offsets and width cache reset" {
 
     try testing.expect(view.getOffsetForColumn(1, 3) == null);
     try view.renderText(&fixture.viewport, &sb);
-    try testing.expectEqual(@as(usize, 5), view.getLineWidth(1));
+    try testing.expectEqual(@as(i32, 5), view.getLineWidth(1));
     try testing.expectEqual(@as(f64, 4), view.getOffsetForColumn(1, 3).?);
+    // Invalid positions are validated before conversion, like upstream.
+    try testing.expectEqual(view.getOffsetForColumn(1, 1).?, view.getOffsetForColumn(0, 0).?);
+    try testing.expectEqual(view.getOffsetForColumn(1, 4).?, view.getOffsetForColumn(99, 99).?);
 
     view.resetLineWidthCaches();
-    try testing.expectEqual(@as(usize, 5), view.getLineWidth(1));
+    try testing.expectEqual(@as(i32, 5), view.getLineWidth(1));
 
     try testing.expect(view.isFocused() == false);
     view.focus();

@@ -58,6 +58,8 @@ fn marginDecorationColor(class_name: []const u8, theme: Theme) ?ui.Color {
 pub const Theme = struct {
     line_number: ui.Color = .{ .r = 110, .g = 110, .b = 110 },
     line_number_active: ui.Color = .{ .r = 204, .g = 204, .b = 204 },
+    line_number_dimmed: ui.Color = .{ .r = 90, .g = 90, .b = 90 },
+    gutter_background: ?ui.Color = null,
     continuation: ui.Color = .{ .r = 90, .g = 90, .b = 90 },
     filler: ui.Color = .{ .r = 70, .g = 70, .b = 70 },
     folding_control: ui.Color = .{ .r = 110, .g = 110, .b = 110 },
@@ -126,6 +128,8 @@ pub const TerminalMargin = struct {
         gutter_width: usize,
         number_kind: NumberKind = .blank,
         number_active: bool = false,
+        number_dimmed: bool = false,
+        number_relative_current: bool = false,
         glyphs: [3]?Glyph = .{ null, null, null },
         glyph_bufs: [3][4]u8 = undefined,
         /// Owned copy of the painted number/continuation text. The text node
@@ -147,6 +151,8 @@ pub const TerminalMargin = struct {
         filler_visible: bool,
         number_kind: NumberKind = .blank,
         number_active: bool = false,
+        number_dimmed: bool = false,
+        number_relative_current: bool = false,
         glyphs: [3]?Glyph = .{ null, null, null },
         margin_highlight: bool = false,
         margin_decoration: ?ui.Color = null,
@@ -278,7 +284,6 @@ pub const TerminalMargin = struct {
                 folding,
                 view_line,
                 total,
-                number_width,
                 glyph_width,
                 fold_width,
                 marker_width,
@@ -312,6 +317,7 @@ pub const TerminalMargin = struct {
                     number_width,
                     glyph_width,
                     fold_column,
+                    gutter -| marker_width,
                 );
                 if (host) |retained| try retained.addSubtree(row.node);
                 try self.next_rows.append(row);
@@ -335,13 +341,14 @@ pub const TerminalMargin = struct {
         folding: *const FoldingDecorationProvider,
         view_line: usize,
         total: usize,
-        number_width: usize,
         glyph_width: usize,
         fold_width: usize,
         marker_width: usize,
     ) RowPaint {
         if (view_line > total) {
-            return .{ .filler = true, .filler_visible = number_width > 0 };
+            // Upstream leaves past-EOF gutter rows blank; the terminal no
+            // longer invents a `~` filler glyph.
+            return .{ .filler = true, .filler_visible = false };
         }
 
         var paint = RowPaint{ .filler = false, .filler_visible = false };
@@ -364,14 +371,14 @@ pub const TerminalMargin = struct {
                 }
             } else if (line_numbers.renderedLine(view_line)) |rendered| {
                 paint.number_borrowed = rendered.text;
+                paint.number_active = rendered.active;
+                paint.number_dimmed = rendered.dimmed;
+                paint.number_relative_current = rendered.relative_current;
             }
             if (paint.number_len > 0 or
                 (paint.number_borrowed != null and paint.number_borrowed.?.len > 0))
             {
                 paint.number_kind = .number;
-            }
-            if (paint.number_kind == .number) {
-                paint.number_active = editor.modelLineNumber(view_line) == editor.modelCursorPosition().lineNumber;
             }
 
             if (fold_width > 0) {
@@ -387,16 +394,10 @@ pub const TerminalMargin = struct {
                     paint.fold_visible = state == .collapsed or option.alwaysShowFoldIcons();
                 }
             }
-
-            if (marker_width > 0) {
-                paint.marker = quickDiffMarkerWithTheme(line_decorations.renderedLine(view_line), self.theme) orelse
-                    lineDecorationMarkerWithTheme(line_decorations.renderedLine(view_line), self.theme);
-            }
-        } else if (number_width > 0) {
-            const glyph = "\u{21AA}";
-            @memcpy(paint.number_buf[0..glyph.len], glyph);
-            paint.number_len = glyph.len;
-            paint.number_kind = .continuation;
+        }
+        if (marker_width > 0) {
+            paint.marker = quickDiffMarkerWithTheme(line_decorations.renderedLine(view_line), self.theme) orelse
+                lineDecorationMarkerWithTheme(line_decorations.renderedLine(view_line), self.theme);
         }
         if (line_highlight) |overlay| {
             if (overlay.renderedLine(view_line)) |highlight| {
@@ -428,6 +429,7 @@ pub const TerminalMargin = struct {
         number_width: usize,
         glyph_width: usize,
         fold_column: usize,
+        marker_column: usize,
     ) !*Row {
         const row_cells: f64 = @floatFromInt(screen_row);
         const row_node = try doc.createElement(.div);
@@ -437,6 +439,7 @@ pub const TerminalMargin = struct {
             .top = .{ .cells = row_cells },
             .width = .{ .cells = @floatFromInt(gutter) },
             .height = .{ .cells = 1 },
+            .background = self.theme.gutter_background,
         });
 
         const highlight = try doc.createElement(.div);
@@ -516,7 +519,7 @@ pub const TerminalMargin = struct {
         const marker_cell = try doc.createElement(.div);
         marker_cell.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = @floatFromInt(gutter -| 1) },
+            .left = .{ .cells = @floatFromInt(marker_column) },
             .top = .{ .cells = 0 },
             .width = .{ .cells = 1 },
             .height = .{ .cells = 1 },
@@ -603,6 +606,8 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
     const number = paint.numberText();
     if (row.number_kind != paint.number_kind or
         row.number_active != paint.number_active or
+        row.number_dimmed != paint.number_dimmed or
+        row.number_relative_current != paint.number_relative_current or
         !std.mem.eql(u8, TerminalMargin.rowNumberText(row), number))
     {
         const copy = try self.allocator.dupe(u8, number);
@@ -610,11 +615,18 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
         row.number_owned = copy;
         row.number_kind = paint.number_kind;
         row.number_active = paint.number_active;
+        row.number_dimmed = paint.number_dimmed;
+        row.number_relative_current = paint.number_relative_current;
         row.number_text.setTextBorrowed(copy);
-        row.number_text.setStyle(.{ .color = switch (paint.number_kind) {
-            .continuation => self.theme.continuation,
-            else => if (paint.number_active) self.theme.line_number_active else self.theme.line_number,
-        } });
+        row.number_text.setStyle(.{
+            .color = if (paint.number_dimmed)
+                self.theme.line_number_dimmed
+            else if (paint.number_active)
+                self.theme.line_number_active
+            else
+                self.theme.line_number,
+            .text_align = if (paint.number_relative_current) .left else .right,
+        });
         changed = true;
     }
 

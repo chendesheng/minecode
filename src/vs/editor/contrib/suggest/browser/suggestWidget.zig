@@ -23,7 +23,11 @@ const selected_background = ui.Color{ .r = 58, .g = 62, .b = 82 };
 const selected_foreground = ui.Color{ .r = 255, .g = 255, .b = 255 };
 const scrollbar_foreground = ui.Color{ .r = 160, .g = 160, .b = 170 };
 
-const max_visible_rows: usize = 8;
+/// Upstream `SuggestWidget` shows at most 12 items by default and then clamps
+/// to the available editor height.
+const max_visible_rows: usize = 12;
+const markdown = @import("../../../common/markdown/markdownTerminalRenderer.zig");
+const filters = @import("../../../../base/common/filters.zig");
 const border_cells: usize = 1;
 const min_width: usize = 20;
 const max_width: usize = 72;
@@ -33,6 +37,7 @@ pub const SuggestWidgetHost = struct {
     text_height: *const fn (context: *anyopaque) usize,
     visible_row_of: *const fn (context: *anyopaque, position: Position) ?usize,
     request_frame: *const fn (context: *anyopaque) void,
+    io: std.Io,
 };
 
 const RowHit = struct {
@@ -48,12 +53,21 @@ pub const Theme = struct {
     selected_foreground: ui.Color = .{ .r = 255, .g = 255, .b = 255 },
     scrollbar_foreground: ui.Color = .{ .r = 160, .g = 160, .b = 170 },
     icons: ?icon_presentation.IIconPresenter = null,
+    border: ui.Color = .{ .r = 69, .g = 69, .b = 69 },
+    focus_border: ui.Color = .{ .r = 0, .g = 122, .b = 204 },
+    selected_icon: ui.Color = .{ .r = 255, .g = 255, .b = 255 },
+    status_foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },
+    highlight: ui.Color = .{ .r = 140, .g = 142, .b = 150 },
+    focus_highlight: ui.Color = .{ .r = 140, .g = 142, .b = 150 },
 };
 
 pub const SuggestWidget = struct {
     allocator: Allocator,
     model: *SuggestModel,
     host: SuggestWidgetHost,
+    show_status_bar: bool = true,
+    /// Rows reserved for the details panel when it moves below the list.
+    details_below_rows: usize = 0,
     anchor: ?Position = null,
     focused: bool = false,
     scroll_top: usize = 0,
@@ -82,6 +96,7 @@ pub const SuggestWidget = struct {
             .width = width,
             .height = height,
             .build = build,
+            .update = update,
             .focus_node = focusNode,
             .is_focused = isFocused,
         };
@@ -150,7 +165,69 @@ pub const SuggestWidget = struct {
         const text_height = self.host.text_height(self.host.context);
         const preference: editorBrowser.ContentWidgetPositionPreference =
             if (row + height_value + 1 <= text_height) .below else .above;
-        return .{ .position = anchor, .preference = preference };
+        return .{ .position = anchor, .preference = if (preference == .below) &.{.below} else &.{.above} };
+    }
+
+    /// Renders documentation through the terminal markdown renderer; raw
+    /// source rows remain the fallback if parsing fails.
+    fn buildDetailsRows(self: *SuggestWidget, doc: *ui.Document, panel: *ui.Node, docs: []const u8, max_rows: usize) !void {
+        if (max_rows == 0) return;
+        var parsed = markdown.parseWithOptions(self.allocator, self.host.io, docs, .{
+            .text_color = self.theme.foreground,
+            .code_fence_fallback_language = "plaintext",
+        }) catch {
+            var lines = std.mem.splitScalar(u8, docs, '\n');
+            var count: usize = 0;
+            while (lines.next()) |line| {
+                if (count >= max_rows) break;
+                const row = try doc.createElement(.div);
+                row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
+                const text = try doc.createText(line);
+                text.setStyle(.{ .color = self.theme.dim_foreground });
+                _ = try row.appendChild(text);
+                _ = try panel.appendChild(row);
+                count += 1;
+            }
+            return;
+        };
+        defer parsed.deinit();
+        for (parsed.lines[0..@min(parsed.lines.len, max_rows)]) |line| {
+            const row = try doc.createElement(.div);
+            row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
+            for (line.spans) |span| {
+                const text = try doc.createText(span.text);
+                text.setStyle(span.style);
+                _ = try row.appendChild(text);
+            }
+            _ = try panel.appendChild(row);
+        }
+    }
+
+    fn appendFuzzyLabel(doc: *ui.Document, parent: *ui.Node, text: []const u8, positions: []const usize, color: ui.Color, match_color: ui.Color) !void {
+        var last: usize = 0;
+        for (positions) |position| {
+            if (position < last or position >= text.len) continue;
+            try appendLabelText(doc, parent, text[last..position], color, false);
+            try appendLabelText(doc, parent, text[position .. position + 1], match_color, true);
+            last = position + 1;
+        }
+        try appendLabelText(doc, parent, text[last..], color, false);
+    }
+
+    fn appendLabelText(doc: *ui.Document, parent: *ui.Node, text: []const u8, color: ui.Color, matched: bool) !void {
+        if (text.len == 0) return;
+        const node = try doc.createText(text);
+        if (matched) {
+            node.setStyle(.{ .color = color, .underline = true, .bold = true });
+        } else node.setStyle(.{ .color = color });
+        _ = try parent.appendChild(node);
+    }
+
+    fn lineCount(text: []const u8) usize {
+        var count: usize = 0;
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        while (lines.next()) |_| count += 1;
+        return count;
     }
 
     fn listWidth(self: *const SuggestWidget, cols: usize) usize {
@@ -179,15 +256,24 @@ pub const SuggestWidget = struct {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
         if (!self.model.isOpen()) return 0;
         const list = self.listWidth(cols);
-        if (self.selectedDetails() == null or cols < list + 16) return list;
+        const details = self.selectedDetails();
+        if (details == null or cols < list + 16) {
+            self.details_below_rows = if (details) |docs| @min(6, lineCount(docs) + 1) else 0;
+            return list;
+        }
+        self.details_below_rows = 0;
         return @min(cols, list + @min(40, cols / 2));
+    }
+
+    pub fn setShowStatusBar(self: *SuggestWidget, value: bool) void {
+        self.show_status_bar = value;
     }
 
     fn height(context: *anyopaque) usize {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
         if (!self.model.isOpen()) return 0;
         const rows = self.visibleRows();
-        return @max(rows, 1) + border_cells * 2;
+        return @max(rows, 1) + border_cells * 2 + @intFromBool(self.show_status_bar) + self.details_below_rows;
     }
 
     fn focusNode(context: *anyopaque) ?*ui.Node {
@@ -198,6 +284,25 @@ pub const SuggestWidget = struct {
     fn isFocused(context: *anyopaque) bool {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
         return self.focused;
+    }
+
+    /// Retain the widget root across frames and move the rebuilt children
+    /// into it, so focus and container-local listeners survive a repaint.
+    fn update(context: *anyopaque, doc: *ui.Document, node: *ui.Node) !bool {
+        const fresh = try build(context, doc);
+        defer doc.destroy(fresh);
+        doc.destroyChildren(node);
+        node.setStyle(fresh.style().*);
+        node.asElement().focusable = fresh.asElement().focusable;
+        var child = fresh.first_child;
+        while (child) |current| {
+            child = current.next;
+            _ = fresh.removeChild(current);
+            _ = try node.appendChild(current);
+        }
+        const self: *SuggestWidget = @ptrCast(@alignCast(context));
+        self.root = node;
+        return true;
     }
 
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
@@ -228,7 +333,7 @@ pub const SuggestWidget = struct {
         // Upstream uses a one-cell border around the suggest list. The
         // terminal widget reserves the same space with fixed flex spacers.
         const top = try doc.createElement(.div);
-        top.setStyle(.{ .height = .{ .cells = 1 }, .flex_shrink = 0 });
+        top.setStyle(.{ .height = .{ .cells = 1 }, .flex_shrink = 0, .background = if (self.focused) self.theme.focus_border else self.theme.border });
         _ = try root.appendChild(top);
 
         const count = self.itemCount();
@@ -257,7 +362,7 @@ pub const SuggestWidget = struct {
         body.setStyle(.{
             .display = .flex,
             .align_items = .flex_start,
-            .height = .{ .cells = @floatFromInt(visible + 1) },
+            .height = .{ .cells = @floatFromInt(visible) },
             .flex_grow = 1,
             .overflow = .hidden,
         });
@@ -307,7 +412,7 @@ pub const SuggestWidget = struct {
             });
             const kind_icon = kindIcon(item.kind);
             const kind_text = try doc.createText(if (self.theme.icons) |icons| icons.resolveIcon(kind_icon) else kind_icon.fallback);
-            kind_text.setStyle(.{ .color = if (selected) self.theme.selected_foreground else self.theme.dim_foreground });
+            kind_text.setStyle(.{ .color = if (selected) self.theme.selected_icon else self.theme.dim_foreground });
             _ = try kind.appendChild(kind_text);
             _ = try row_node.appendChild(kind);
 
@@ -319,9 +424,20 @@ pub const SuggestWidget = struct {
                 .flex_basis = .{ .cells = 0 },
                 .overflow = .hidden,
             });
-            const label_text = try doc.createText(item.label);
-            label_text.setStyle(.{ .color = if (selected) self.theme.selected_foreground else self.theme.foreground });
-            _ = try label.appendChild(label_text);
+            const label_color = if (selected) self.theme.selected_foreground else self.theme.foreground;
+            const prefix = if (self.model.completionModel()) |completion_model| completion_model.prefix else "";
+            var highlighted = false;
+            if (prefix.len > 0) {
+                if (filters.fuzzyScoreWithPositions(self.allocator, prefix, item.label) catch null) |matched| {
+                    defer self.allocator.free(matched.positions);
+                    if (matched.positions.len > 0) {
+                        const match_color = if (selected) self.theme.focus_highlight else self.theme.highlight;
+                        try appendFuzzyLabel(doc, label, item.label, matched.positions, label_color, match_color);
+                        highlighted = true;
+                    }
+                }
+            }
+            if (!highlighted) try appendLabelText(doc, label, item.label, label_color, false);
             if (item.label_detail) |detail| {
                 const suffix = try doc.createText(detail);
                 suffix.setStyle(.{ .color = self.theme.dim_foreground });
@@ -421,26 +537,52 @@ pub const SuggestWidget = struct {
                 _ = try header.appendChild(header_text);
                 _ = try panel.appendChild(header);
 
-                var line_number: usize = 0;
-                var lines = std.mem.splitScalar(u8, docs, '\n');
-                while (lines.next()) |line| {
-                    if (line_number >= visible) break;
-                    const line_node = try doc.createElement(.div);
-                    line_node.setStyle(.{
-                        .height = .{ .cells = 1 },
-                        .white_space = .pre,
-                        .flex_shrink = 0,
-                        .overflow = .hidden,
-                    });
-                    const text = try doc.createText(line);
-                    text.setStyle(.{ .color = self.theme.dim_foreground });
-                    _ = try line_node.appendChild(text);
-                    _ = try panel.appendChild(line_node);
-                    line_number += 1;
-                }
+                try self.buildDetailsRows(doc, panel, docs, visible);
             }
         }
 
+        if (details) |docs| {
+            if (self.details_below_rows > 0) {
+                const panel = try doc.createElement(.div);
+                panel.setStyle(.{
+                    .display = .flex,
+                    .flex_direction = .column,
+                    .height = .{ .cells = @floatFromInt(self.details_below_rows) },
+                    .flex_shrink = 0,
+                    .padding = .{ .left = 1, .right = 1 },
+                    .background = self.theme.background,
+                    .overflow = .hidden,
+                });
+                const header = try doc.createElement(.div);
+                header.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
+                const header_text = try doc.createText(if (self.model.selectedItem()) |item| item.label else "");
+                header_text.setStyle(.{ .color = self.theme.foreground, .bold = true });
+                _ = try header.appendChild(header_text);
+                _ = try panel.appendChild(header);
+                try self.buildDetailsRows(doc, panel, docs, self.details_below_rows -| 1);
+                _ = try root.appendChild(panel);
+            }
+        }
+
+        if (self.show_status_bar) {
+            const status = try doc.createElement(.div);
+            status.setStyle(.{
+                .height = .{ .cells = 1 },
+                .flex_shrink = 0,
+                .white_space = .pre,
+                .padding = .{ .left = 1, .right = 1 },
+                .background = self.theme.background,
+                .overflow = .hidden,
+            });
+            if (self.model.selectedItem()) |selected_item| {
+                if (selected_item.documentation != null) {
+                    const read_more = try doc.createText("Read more");
+                    read_more.setStyle(.{ .color = self.theme.status_foreground });
+                    _ = try status.appendChild(read_more);
+                }
+            }
+            _ = try root.appendChild(status);
+        }
         return root;
     }
 };

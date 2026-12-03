@@ -66,7 +66,7 @@ pub fn Tests(comptime ViewType: type) type {
             const open_row = try rowText(view, allocator, 0);
             defer allocator.free(open_row);
             try std.testing.expect(std.mem.indexOf(u8, open_row, "Find") != null);
-            try std.testing.expect(std.mem.indexOf(u8, open_row, "0/0") != null);
+            try std.testing.expect(std.mem.indexOf(u8, open_row, "0/0") == null);
             try std.testing.expect(view.surface.document().activeElement() != null);
 
             var type_event = ui.KeyEvent{ .key = .{ .text = "alpha" } };
@@ -84,7 +84,7 @@ pub fn Tests(comptime ViewType: type) type {
             try view.renderAnsi(&out.writer);
             const count_row = try rowText(view, allocator, 0);
             defer allocator.free(count_row);
-            try std.testing.expect(std.mem.indexOf(u8, count_row, "1/2") != null);
+            try std.testing.expect(std.mem.indexOf(u8, count_row, "1 of 2") != null);
 
             var enter_event = ui.KeyEvent{ .key = .enter };
             try std.testing.expect(view.dispatchKey(&enter_event));
@@ -694,6 +694,35 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expectEqualStrings("beta", controller.widget().find_input.getValue());
             try std.testing.expect(view.dispatchKey(&down));
             try std.testing.expectEqualStrings("", controller.widget().find_input.getValue());
+        }
+
+        test "FindController: find history records after the 500 ms debounce" {
+            const allocator = std.testing.allocator;
+            const editor = try createEditor(allocator);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const view = try View.init(allocator, editor);
+            defer view.deinit();
+            const controller = try FindController.init(allocator, editor, .{
+                .context = view,
+                .set = setDecorations,
+            });
+            controller.setSeedSearchStringFromSelection(.never);
+            defer controller.deinit();
+            var queue = @import("../../../../../base/common/windowDispatch.zig").Queue{ .io = std.testing.io };
+            defer queue.deinitWindowEvents();
+            try controller.open(false);
+            controller.attachWindow(&queue);
+
+            try controller.widget().find_input.setValue("alpha");
+            try std.testing.expectEqual(@as(usize, 0), controller.widget().history.items.len);
+            const deadline = @import("../../../../../base/common/timeCompat.zig").milliTimestamp(queue.io) + 500;
+            try std.testing.expect(queue.dispatch(deadline - 1) == false);
+            _ = queue.dispatch(deadline);
+            try std.testing.expectEqual(@as(usize, 1), controller.widget().history.items.len);
+            try std.testing.expectEqualStrings("alpha", controller.widget().history.items[0]);
         }
 
         test "FindController: replace input history survives close/reopen" {

@@ -38,12 +38,20 @@ pub const IStickyModelProvider = struct {
 pub const StickyModelProvider = struct {
     allocator: Allocator,
     editor: *Editor,
+    /// Upstream keeps the previous outline provider id across model updates so
+    /// a multi-provider outline does not switch groups between updates.
+    last_provider_id: ?[]u8 = null,
 
     pub fn init(allocator: Allocator, editor: *Editor) StickyModelProvider {
         return .{
             .allocator = allocator,
             .editor = editor,
         };
+    }
+
+    pub fn deinit(self: *StickyModelProvider) void {
+        if (self.last_provider_id) |id| self.allocator.free(id);
+        self.last_provider_id = null;
     }
 
     pub fn interface(self: *StickyModelProvider) IStickyModelProvider {
@@ -89,7 +97,13 @@ pub const StickyModelProvider = struct {
 
         const outline = try OutlineModel.createWithProviders(self.allocator, model, providers);
         defer outline.deinit();
-        return self.fromOutline(outline, null);
+        const sticky_model = try self.fromOutline(outline, self.last_provider_id);
+        if (sticky_model) |value| {
+            const next = if (value.outline_provider_id) |id| try self.allocator.dupe(u8, id) else null;
+            if (self.last_provider_id) |old| self.allocator.free(old);
+            self.last_provider_id = next;
+        }
+        return sticky_model;
     }
 
     pub fn fromOutline(self: *StickyModelProvider, outline: *OutlineModel, preferred: ?[]const u8) !?*StickyModel {

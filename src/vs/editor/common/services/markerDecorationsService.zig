@@ -66,6 +66,15 @@ fn inlineClass(marker: *const Marker) ?[]const u8 {
     return null;
 }
 
+fn overviewThemeId(severity: u32) []const u8 {
+    return switch (severity) {
+        markers.MarkerSeverity.Info => "editorOverviewRuler.infoForeground",
+        markers.MarkerSeverity.Warning => "editorOverviewRuler.warningForeground",
+        markers.MarkerSeverity.Hint => "editorOverviewRuler.infoForeground",
+        else => "editorOverviewRuler.errorForeground",
+    };
+}
+
 fn overviewColor(severity: u32) [3]u8 {
     return switch (severity) {
         markers.MarkerSeverity.Info => .{ 55, 148, 255 },
@@ -90,6 +99,7 @@ fn buildOptions() [4][3]ModelDecorationOptions {
             options.showIfCollapsed = true;
             options.overviewRuler = .{
                 .color = overviewColor(severity),
+                .theme_id = overviewThemeId(severity),
                 .position = .Right,
             };
             options.zIndex = switch (severity) {

@@ -784,6 +784,9 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
         fn color(self: *const Self, id: []const u8, fallback: [3]u8) ui.Color {
             return if (self.config.theme) |theme| editor_theme.resolveColor(theme, id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
         }
+        fn colorOr(self: *const Self, id: []const u8, fallback: ui.Color) ui.Color {
+            return if (self.config.theme) |theme| editor_theme.resolveColorOr(theme, id, fallback) else fallback;
+        }
         fn element(parent: *ui.Node, class: css.Class, tag: ui.dom.Tag) !*ui.Node {
             const node = try parent.document.createElement(tag);
             errdefer parent.document.destroy(node);
@@ -832,11 +835,25 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
             try self.primary_path.setTextContent(if (value.modified != null) modified else original);
             try self.status.setTextContent(if (value.original == null) "A" else if (value.modified == null) "D" else if (renamed) "R" else "");
             try self.secondary_path.setTextContent(if (renamed) original else "");
-            self.root.setStyle(.{ .background = self.color("multiDiffEditor.headerBackground", .{ 38, 38, 38 }), .color = self.color("foreground", .{ 204, 204, 204 }) });
+            const separator = self.colorOr("multiDiffEditor.border", self.color("focusBorder", .{ 0, 127, 212 }));
+            self.root.setStyle(.{
+                .background = self.color("multiDiffEditor.headerBackground", .{ 38, 38, 38 }),
+                .color = self.color("foreground", .{ 204, 204, 204 }),
+                .border = .{ .bottom = 1 },
+                .border_color = separator,
+            });
             self.row.setStyle(.{ .bold = item.isActive(), .pointer = if (self.config.variant.headerClickToCollapse) .pointer else .default });
             self.primary_path.setStyle(.{ .strikethrough = value.modified == null });
             self.secondary_path.setStyle(.{ .strikethrough = true, .display = if (renamed) .inline_block else .none });
-            self.status.setStyle(.{ .display = if (renamed or value.original == null or value.modified == null) .inline_block else .none });
+            const status_color = if (value.original == null)
+                self.color("gitDecoration.addedResourceForeground", .{ 72, 126, 2 })
+            else if (value.modified == null)
+                self.color("gitDecoration.deletedResourceForeground", .{ 173, 7, 7 })
+            else if (renamed)
+                self.color("gitDecoration.renamedResourceForeground", .{ 255, 165, 0 })
+            else
+                self.color("foreground", .{ 204, 204, 204 });
+            self.status.setStyle(.{ .display = if (renamed or value.original == null or value.modified == null) .inline_block else .none, .color = status_color });
             if (self.host.file_toolbar == null) self.actions.setStyle(.{ .display = if (self.host.open_file != null) .flex else .none });
         }
         fn collapseClick(context: ?*anyopaque, event: *ui.MouseEvent) void {

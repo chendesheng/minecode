@@ -100,6 +100,9 @@ pub const SearchWidget = struct {
     replace_all_enabled: bool = false,
     controls: [std.enums.values(Control).len]?*ui.Node = @splat(null),
     nodes: [4]?*ui.Node = @splat(null),
+    /// State that produced the retained surface. A frame whose signature is
+    /// unchanged skips the rebuild, so focus/hover and the input DOM survive.
+    last_render_signature: ?u64 = null,
 
     pub fn init(allocator: Allocator) !*SearchWidget {
         const self = try allocator.create(SearchWidget);
@@ -246,6 +249,13 @@ pub const SearchWidget = struct {
     pub fn render(self: *SearchWidget, width: usize) !void {
         const layout = self.computeLayout();
         self.layout = layout;
+        const signature = self.renderSignature(width, layout);
+        if (self.surface != null and self.last_render_signature == signature and
+            self.surface.?.grid().cols == width and self.surface.?.grid().rows == layout.height)
+        {
+            return;
+        }
+        self.last_render_signature = null;
         if (self.surface == null) {
             var surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = layout.height });
             errdefer surface.deinit();
@@ -302,6 +312,44 @@ pub const SearchWidget = struct {
 
         doc.setRoot(root);
         try surface.paintFrame();
+        self.last_render_signature = signature;
+    }
+
+    fn hashInput(hasher: *std.hash.Wyhash, box: *const ui.InputBox) void {
+        hasher.update(box.getValue());
+        hasher.update(std.mem.asBytes(&box.cursor));
+        hasher.update(std.mem.asBytes(&box.anchor));
+        hasher.update(std.mem.asBytes(&box.scroll_x.offset));
+        hasher.update(&[_]u8{ @intFromBool(box.focused), @intFromBool(box.enabled) });
+    }
+
+    fn renderSignature(self: *const SearchWidget, width: usize, layout: Layout) u64 {
+        var hasher = std.hash.Wyhash.init(0);
+        hasher.update(std.mem.asBytes(&width));
+        hasher.update(std.mem.asBytes(&layout));
+        hasher.update(std.mem.asBytes(&self.colors));
+        hasher.update(&[_]u8{
+            @intFromBool(self.editor_mode),
+            @intFromBool(self.context_enabled),
+            @intFromBool(self.focused),
+            @intFromBool(self.replace_visible),
+            @intFromBool(self.details_visible),
+            @intFromBool(self.match_case),
+            @intFromBool(self.whole_word),
+            @intFromBool(self.regex),
+            @intFromBool(self.preserve_case),
+            @intFromBool(self.use_excludes),
+            @intFromBool(self.cell_borders),
+            @intFromBool(self.replace_all_enabled),
+            @backingInt(self.focus_field),
+        });
+        if (self.focus_control) |control| hasher.update(&.{@backingInt(control)}) else hasher.update(&.{255});
+        hashInput(&hasher, &self.search);
+        hashInput(&hasher, &self.replace);
+        hashInput(&hasher, &self.includes);
+        hashInput(&hasher, &self.excludes);
+        hashInput(&hasher, &self.context_lines);
+        return hasher.final();
     }
 
     pub fn grid(self: *SearchWidget) *const ui.CellGrid {
@@ -698,4 +746,22 @@ test "SearchWidget: hover does not move input focus, press does" {
     try widget.render(28);
     try std.testing.expect(!widget.search.focused);
     try std.testing.expectEqual(Field.search, widget.focus_field);
+}
+
+test "SearchWidget: an unchanged frame keeps its retained nodes" {
+    const allocator = std.testing.allocator;
+    const widget = try SearchWidget.init(allocator);
+    defer widget.deinit();
+
+    try widget.render(32);
+    const more = widget.controls[@backingInt(Control.more)].?;
+    const search_box = widget.search.node.?;
+    try widget.render(32);
+    try std.testing.expectEqual(more, widget.controls[@backingInt(Control.more)].?);
+    try std.testing.expectEqual(search_box, widget.search.node.?);
+
+    // A state change rebuilds the tree and updates the signature.
+    widget.match_case = true;
+    try widget.render(32);
+    try std.testing.expect(widget.last_render_signature != null);
 }

@@ -38,6 +38,7 @@ const ViewHost = @import("../../../browser/widget/codeEditor/terminalViewHost.zi
 const ViewEventHandler = @import("../../../common/viewEventHandler.zig").ViewEventHandler;
 const view_events = @import("../../../common/viewEvents.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
+const time = @import("../../../../base/common/timeCompat.zig");
 const CursorColumns = @import("../../../common/core/cursorColumns.zig").CursorColumns;
 pub const FindWidgetViewState = struct { widgetViewZoneVisible: bool, scrollTop: usize };
 
@@ -65,6 +66,7 @@ pub const Theme = struct {
     active_foreground: ui.Color = background,
     selection_background: ?ui.Color = null,
     selection_foreground: ?ui.Color = null,
+    error_foreground: ui.Color = .{ .r = 244, .g = 135, .b = 113 },
 
     pub fn dark() Theme {
         return .{};
@@ -141,6 +143,9 @@ pub const FindWidget = struct {
     zone_transition: bool = false,
     scroll_handler: ViewEventHandler = .{},
     zone_layout_task: dispatch.Task = .{},
+    /// Upstream `_updateHistoryDelayer`: records find/replace history 500 ms
+    /// after the last state change instead of only on Enter/close.
+    history_task: dispatch.Task = .{},
     pending_view_state: ?FindWidgetViewState = null,
 
     pub fn init(allocator: Allocator, state: *FindReplaceState, model: *FindModel) !*FindWidget {
@@ -197,6 +202,8 @@ pub const FindWidget = struct {
     }
 
     pub fn deinit(self: *FindWidget) void {
+        self.history_task.schedule(null);
+        self.zone_layout_task.schedule(null);
         self.detachViewZones();
         if (self.state_listener) |listener| self.state.on_find_replace_state_change.unlisten(listener);
         for (self.history.items) |entry| self.allocator.free(entry);
@@ -257,6 +264,7 @@ pub const FindWidget = struct {
             .width = width,
             .height = height,
             .build = build,
+            .update = updateOverlay,
             .focus_node = focusNode,
             .is_focused = isFocused,
             .on_before_node_removed = prepareNodeReset,
@@ -438,6 +446,8 @@ pub const FindWidget = struct {
         if (self.zone_layout_task.queue == window) return;
         self.zone_layout_task.schedule(null);
         self.zone_layout_task = .{ .queue = window, .context = self, .run = onLayoutDeadline };
+        self.history_task.schedule(null);
+        self.history_task = .{ .queue = window, .context = self, .run = onHistoryDeadline };
     }
 
     pub fn getViewState(self: *const FindWidget) FindWidgetViewState {
@@ -459,6 +469,13 @@ pub const FindWidget = struct {
     }
 
     fn onStateChanged(event: find_state.FindReplaceStateChangedEvent, self: *FindWidget) !void {
+        if (event.update_history) {
+            // Without an attached window queue (unit harnesses) the upstream
+            // 500 ms delayer has nowhere to run; Enter/close still record.
+            if (self.history_task.queue) |queue| {
+                self.history_task.schedule(time.milliTimestamp(queue.io) + 500);
+            }
+        }
         if (event.is_revealed) {
             if (self.state.is_revealed) try self.showViewZone(self.adjustScrollOnReveal()) else try self.removeViewZone(true);
             self.notifyLayout();
@@ -483,6 +500,13 @@ pub const FindWidget = struct {
         const self: *FindWidget = @ptrCast(@alignCast(context));
         self.layoutViewZone(null) catch {};
         return self.view_zone_id != null;
+    }
+
+    fn onHistoryDeadline(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *FindWidget = @ptrCast(@alignCast(context));
+        self.recordHistory();
+        self.recordReplaceHistory();
+        return false;
     }
 
     fn positionCell(editor: *Editor, position: @import("../../../common/core/position.zig").Position) usize {
@@ -537,7 +561,7 @@ pub const FindWidget = struct {
         self.zone_transition = true;
         defer self.zone_transition = false;
         const previous = host.editor.scrollTop();
-        try host.zones.changeViewZones(ZoneUpdate{ .widget = self, .height = rows }, updateZone);
+        _ = try host.zones.changeViewZones(ZoneUpdate{ .widget = self, .height = rows }, updateZone);
         const target = target_scroll_top orelse 0;
         _ = host.editor.setScrollTop(if (target != 0) target else previous +| rows);
     }
@@ -556,7 +580,7 @@ pub const FindWidget = struct {
         self.zone_transition = true;
         defer self.zone_transition = false;
         const previous = host.editor.scrollTop();
-        try host.zones.changeViewZones(ZoneUpdate{ .widget = self, .height = rows }, updateZone);
+        _ = try host.zones.changeViewZones(ZoneUpdate{ .widget = self, .height = rows }, updateZone);
         if (adjust_scroll) _ = host.editor.setScrollTop(if (rows >= old_height) previous +| (rows - old_height) else previous -| (old_height - rows));
     }
 
@@ -567,7 +591,7 @@ pub const FindWidget = struct {
         defer self.zone_transition = false;
         const previous = host.editor.scrollTop();
         const old_height = self.view_zone_height;
-        try host.zones.changeViewZones(self, eraseZone);
+        _ = try host.zones.changeViewZones(self, eraseZone);
         if (adjust_scroll) _ = host.editor.setScrollTop(previous -| old_height);
     }
 
@@ -629,6 +653,21 @@ pub const FindWidget = struct {
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
         const self: *FindWidget = @ptrCast(@alignCast(context));
         return self.buildBar(doc);
+    }
+
+    /// Retain the overlay root and replace only its rebuilt bar children, so
+    /// the root's key/mouse listeners and focus survive a repaint.
+    fn updateOverlay(context: *anyopaque, doc: *ui.Document, node: *ui.Node) !bool {
+        const self: *FindWidget = @ptrCast(@alignCast(context));
+        const fresh = try self.buildBar(doc);
+        doc.destroyChildren(node);
+        while (fresh.first_child) |child| {
+            _ = fresh.removeChild(child);
+            _ = try node.appendChild(child);
+        }
+        doc.destroy(fresh);
+        self.bar_root = node;
+        return true;
     }
 
     fn buildBar(self: *FindWidget, doc: *ui.Document) !*ui.Node {
@@ -698,11 +737,15 @@ pub const FindWidget = struct {
 
         var replace_node: ?*ui.Node = null;
         if (medium) {
-            var count_buffer: [16]u8 = undefined;
-            const count = formatCount(&count_buffer, self.state);
-            _ = try appendRightAligned(doc, find_row, count, count_width, .{
-                .color = self.theme.dim_foreground,
-            });
+            // Upstream hides the match counter until there is a search string.
+            if (self.state.search_string.len > 0) {
+                var count_buffer: [32]u8 = undefined;
+                const count = formatCount(&count_buffer, self.state);
+                const no_results = self.state.matches_count == 0;
+                _ = try appendRightAligned(doc, find_row, count, count_width, .{
+                    .color = if (no_results) self.theme.error_foreground else self.theme.dim_foreground,
+                });
+            }
             self.appendControl(doc, find_row, "\u{2191}", 1, .prev, false);
             self.appendControl(doc, find_row, "\u{2193}", 1, .next, false);
         }
@@ -807,10 +850,13 @@ pub const FindWidget = struct {
         control: Control,
         active: bool,
     ) void {
-        const hovered = self.hover_control != null and self.hover_control.? == control;
+        const enabled = self.controlEnabled(control);
+        const hovered = enabled and self.hover_control != null and self.hover_control.? == control;
         const node = doc.createText(text) catch return;
         node.setStyle(.{
-            .color = if (active)
+            .color = if (!enabled)
+                self.theme.dim_foreground
+            else if (active)
                 self.theme.active_foreground
             else if (hovered)
                 self.theme.foreground
@@ -830,18 +876,27 @@ pub const FindWidget = struct {
             .height = .{ .cells = 1 },
             .white_space = .pre,
             .flex_shrink = 0,
-            .pointer = .pointer,
+            .pointer = if (enabled) .pointer else .default,
             .display = .flex,
             .justify_content = .center,
         });
         _ = holder.appendChild(node) catch return;
         _ = parent.appendChild(holder) catch {};
         self.control_nodes[@backingInt(control)] = holder;
-        holder.addEventListener(.{
+        if (enabled) holder.addEventListener(.{
             .context = self,
             .mouse_down = onControlDown,
             .click = onControlClick,
         }) catch {};
+    }
+
+    /// Upstream find prev/next are disabled while the input is empty or there
+    /// are no matches; other controls stay active.
+    fn controlEnabled(self: *const FindWidget, control: Control) bool {
+        return switch (control) {
+            .prev, .next => self.state.search_string.len > 0 and self.state.matches_count > 0,
+            else => true,
+        };
     }
 
     fn controlFor(self: *const FindWidget, target: ?*ui.Node) ?Control {
@@ -991,13 +1046,21 @@ pub const FindWidget = struct {
     }
 };
 
-fn formatCount(buffer: *[16]u8, state: *FindReplaceState) []const u8 {
-    if (state.search_string.len == 0) return "0/0";
-    if (state.matches_count == 0) return "No results";
-    return std.fmt.bufPrint(buffer, "{d}/{d}", .{
-        state.matches_position,
-        state.matches_count,
-    }) catch "0/0";
+fn formatCount(buffer: *[32]u8, state: *FindReplaceState) []const u8 {
+    return formatMatchesCount(buffer, state.matches_position, state.matches_count);
+}
+
+/// Port of upstream `_updateMatchesCount`'s label: `? of N` before a current
+/// match, `N of M+` at the match limit, and `No results` for zero matches.
+pub fn formatMatchesCount(buffer: *[32]u8, position: usize, count: usize) []const u8 {
+    if (count == 0) return "No results";
+    const count_text = std.fmt.bufPrint(buffer[0..8], "{d}", .{count}) catch "0";
+    const plus = if (count >= @import("./findState.zig").MATCHES_LIMIT) "+" else "";
+    const position_text = if (position == 0)
+        "?"
+    else
+        std.fmt.bufPrint(buffer[8..16], "{d}", .{position}) catch "?";
+    return std.fmt.bufPrint(buffer[16..32], "{s} of {s}{s}", .{ position_text, count_text, plus }) catch "No results";
 }
 
 fn appendRow(doc: *ui.Document, parent: *ui.Node, right_padding: bool) !*ui.Node {
@@ -1160,4 +1223,12 @@ fn onFindChanged(context: ?*anyopaque, value: []const u8) void {
 fn onReplaceChanged(context: ?*anyopaque, value: []const u8) void {
     const self: *FindWidget = @ptrCast(@alignCast(context orelse return));
     self.state.change(.{ .replace_string = value }, false, true);
+}
+
+test "find widget: match count text" {
+    var buffer: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("No results", formatMatchesCount(&buffer, 0, 0));
+    try std.testing.expectEqualStrings("? of 5", formatMatchesCount(&buffer, 0, 5));
+    try std.testing.expectEqualStrings("3 of 5", formatMatchesCount(&buffer, 3, 5));
+    try std.testing.expectEqualStrings("? of 19999+", formatMatchesCount(&buffer, 0, 19999));
 }

@@ -326,6 +326,7 @@ const PaintStyleKey = struct {
     attrs: u8,
     flags: u32,
     is_whitespace: bool,
+    focused: bool,
     class: []const u8,
 
     const Context = struct {
@@ -335,6 +336,7 @@ const PaintStyleKey = struct {
             hasher.update(std.mem.asBytes(&key.attrs));
             hasher.update(std.mem.asBytes(&key.flags));
             hasher.update(std.mem.asBytes(&key.is_whitespace));
+            hasher.update(std.mem.asBytes(&key.focused));
             hasher.update(key.class);
             return hasher.final();
         }
@@ -344,6 +346,7 @@ const PaintStyleKey = struct {
                 a.attrs == b.attrs and
                 a.flags == b.flags and
                 a.is_whitespace == b.is_whitespace and
+                a.focused == b.focused and
                 std.mem.eql(u8, a.class, b.class);
         }
     };
@@ -398,6 +401,10 @@ pub const View = struct {
     cursor_row: ?usize = null,
     /// Absolute terminal column of the primary caret.
     cursor_col: usize = 0,
+    /// Presentation of the primary caret for the terminal hardware cursor.
+    cursor_shape: ui.screen.CursorShape = .block,
+    cursor_blinking: bool = true,
+    cursor_visible: bool = true,
     /// Width of the rightmost cells reserved for the combined overview ruler
     /// and scrollbar. The editor wraps around the same width.
     scrollbar_width: usize = 0,
@@ -443,6 +450,10 @@ pub const View = struct {
     scrollbar_root: ?*ui.Node = null,
     overlay_widgets_root: ?*ui.Node = null,
     content_widgets_root: ?*ui.Node = null,
+    /// Editor-dom overflow hosts (upstream `overflowingContentWidgetsDomNode`
+    /// and `overflowingOverlayWidgetsDomNode`), painted above the guard.
+    overflowing_content_widgets_root: ?*ui.Node = null,
+    overflowing_overlay_widgets_root: ?*ui.Node = null,
     status_root: ?*ui.Node = null,
     /// Retained editor status row nodes; their text borrows the stable
     /// `status_left`/`status_right` buffers and is only rewritten when the
@@ -472,6 +483,12 @@ pub const View = struct {
     terminal_view_host: *TerminalViewHost,
     /// Active color-theme palette; null keeps the standalone fallback colors.
     theme_colors: ?*const theme_colors_mod.ThemeColors = null,
+    /// Host services for the sticky-scroll context menu.
+    sticky_menu_service: ?@import("../vs/platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
+    sticky_commands: ?@import("../vs/editor/common/languages.zig").CommandHost = null,
+    sticky_definition_context: ?*anyopaque = null,
+    sticky_definition: ?*const fn (context: *anyopaque, position: @import("../vs/editor/common/core/position.zig").Position) void = null,
+    sticky_has_definition: ?*const fn (context: *anyopaque, position: @import("../vs/editor/common/core/position.zig").Position) bool = null,
     aria_label: ?[]u8 = null,
     /// Interned paint styles for visible text runs, keyed by the CSS-class
     /// analogue. Cleared when the theme changes.
@@ -505,6 +522,7 @@ pub const View = struct {
         self.refreshBracketHighlightColors();
         self.terminal_view_host = try TerminalViewHost.init(allocator, editor);
         errdefer self.terminal_view_host.deinit();
+        self.ghost_text.zones = &self.terminal_view_host.viewRef().view_zones;
         try self.terminal_view_host.viewRef().addContentWidget(self.ghost_text.widget());
 
         editor.setScrollbarWidth(overviewRulerWidth(editor));
@@ -651,9 +669,59 @@ pub const View = struct {
     }
 
     fn elementAt(self: *View, x: usize, y: usize) !?*ui.Node {
-        const origin = self.mount orelse return self.surface.elementFromPoint(x, y);
-        const hit = (try origin.surface.elementFromPoint(origin.x + x, origin.y + y)) orelse return null;
-        return if (self.ownsNode(hit)) hit else null;
+        const surface = self.renderSurface();
+        const origin_x = if (self.mount) |mount| mount.x else 0;
+        const origin_y = if (self.mount) |mount| mount.y else 0;
+        const surface_x = origin_x + x;
+        const surface_y = origin_y + y;
+        const hit = try surface.elementFromPoint(surface_x, surface_y);
+        if (hit) |node| if (self.ownsNode(node)) {
+            if (self.nodeWithin(node, self.chrome_root)) return node;
+            if (self.zoneAt(surface_x, surface_y)) |zone_node| return zone_node;
+            return node;
+        };
+        // The zone layer can paint below `view-lines`, where the ordinary hit
+        // test returns the line container or nothing at all.
+        return self.zoneAt(surface_x, surface_y);
+    }
+
+    fn nodeWithin(_: *View, node: *ui.Node, ancestor: ?*ui.Node) bool {
+        const root = ancestor orelse return false;
+        var current: ?*ui.Node = node;
+        while (current) |value| : (current = value.parent) {
+            if (value == root) return true;
+        }
+        return false;
+    }
+
+    /// Deepest painted node in the zone layer under a surface coordinate.
+    /// Uses the solved box tree because DOM nodes do not carry geometry.
+    fn zoneAt(self: *View, x: usize, y: usize) ?*ui.Node {
+        const root = self.zone_content_root orelse return null;
+        const tree = self.renderSurface().box_tree;
+        const box = tree.find(root) orelse return null;
+        return zoneBoxAt(box, @floatFromInt(x), @floatFromInt(y), false);
+    }
+
+    fn zoneBoxAt(box: *const ui.LayoutBox, x: f64, y: f64, allow_self: bool) ?*ui.Node {
+        if (box.kind == .element and box.style.display == .none) return null;
+        if (box.kind == .text) return if (rectHasPoint(box.rect, x, y)) box.owner else null;
+        const inside = rectHasPoint(box.rect, x, y);
+        var index = box.children.items.len;
+        while (index > 0) {
+            index -= 1;
+            const child = box.children.items[index];
+            if (rectHasPoint(child.rect, x, y)) {
+                if (zoneBoxAt(child, x, y, true)) |hit| return hit;
+            }
+        }
+        return if (allow_self and inside) box.owner else null;
+    }
+
+    fn rectHasPoint(rect: ui.layout.Rect, x: f64, y: f64) bool {
+        return rect.w > 0 and rect.h > 0 and
+            x >= rect.x and x < rect.x + rect.w and
+            y >= rect.y and y < rect.y + rect.h;
     }
 
     // UI listeners use document coordinates, while the editor mouse target
@@ -692,6 +760,7 @@ pub const View = struct {
     pub fn setTopInset(self: *View, rows: usize) void {
         const max_rows = self.editor.screen_height -| 1;
         const clamped = @min(rows, max_rows);
+        self.editor.setTopInset(clamped);
         if (clamped == self.top_inset_rows) return;
         self.top_inset_rows = clamped;
         self.applyTopInset();
@@ -711,6 +780,7 @@ pub const View = struct {
             self.gutter_root,
             self.scrollbar_root,
             self.content_widgets_root,
+            self.overlay_widgets_root,
         };
         for (roots) |maybe_node| {
             const node = maybe_node orelse continue;
@@ -914,6 +984,10 @@ pub const View = struct {
     /// scrolls the viewport. Returns true when the caret or selection changed.
     pub fn dispatchMouse(self: *View, event: *ui.MouseEvent) !bool {
         try self.ensureRendered();
+        if (event.kind != .wheel) {
+            const hovered = mouseIsScrollbarHit(self, event.x, event.y);
+            if (self.terminal_view_host.viewRef().scrollbarPart().setHovered(hovered)) self.invalidate();
+        }
         const mouse_target_data = try self.mouseTargetAt(event.x, event.y);
         if (self.editor.on_did_mouse_event.hasListeners()) {
             try self.editor.on_did_mouse_event.fire(.{ .target = mouse_target_data, .event = event });
@@ -923,11 +997,13 @@ pub const View = struct {
         if (try self.terminal_view_host.dispatchGlyphMarginMouse(glyph_line, event.x, event)) return true;
         const surface = self.renderSurface();
         const hit = if (event.kind == .move) hit: {
-            _ = try surface.updateHoverAt(
-                event.x + if (self.mount) |mount| mount.x else 0,
-                event.y + if (self.mount) |mount| mount.y else 0,
-            );
+            const mount_x = if (self.mount) |mount| mount.x else 0;
+            const mount_y = if (self.mount) |mount| mount.y else 0;
+            _ = try surface.updateHoverAt(event.x + mount_x, event.y + mount_y);
             const node = surface.document().hoverTarget() orelse break :hit null;
+            if (self.ownsNode(node) and !self.nodeWithin(node, self.chrome_root)) {
+                if (self.zoneAt(event.x + mount_x, event.y + mount_y)) |zone_node| break :hit zone_node;
+            }
             break :hit if (self.ownsNode(node)) node else null;
         } else try self.elementAt(event.x, event.y);
         const target = hit orelse (self.root_node orelse return false);
@@ -1308,6 +1384,9 @@ pub const View = struct {
 
     fn setPalette(self: *View, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme_colors = palette;
+        // The host forwards the scheme through the ported ViewThemeChangedEvent
+        // so ViewLines and every registered part refresh their theme snapshot.
+        _ = self.terminal_view_host.setColorTheme(if (palette) |colors| colors.theme.theme_type else .DARK);
         if (self.owns_surface) {
             editor_css.hover.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
             editor_css.parameter_hints.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.parameterHintsTheme(palette)) catch {};
@@ -1317,10 +1396,22 @@ pub const View = struct {
         }
         self.ghost_text.editor_foreground = if (palette) |colors| colors.color("editor.foreground", .{ 212, 212, 212 }) else color(.{ 212, 212, 212 });
         self.ghost_text.foreground = if (palette) |colors| colors.color("editorGhostText.foreground", .{ 128, 128, 128 }) else color(.{ 128, 128, 128 });
+        self.ghost_text.background = if (palette) |colors| if (colors.hasColor("editorGhostText.background")) colors.color("editorGhostText.background", .{ 0, 0, 0 }) else null else null;
+        self.ghost_text.removed_background = if (palette) |colors| if (colors.hasColor("inlineEdit.modifiedChangedTextBackground")) colors.color("inlineEdit.modifiedChangedTextBackground", .{ 0, 0, 0 }) else null else null;
         self.terminal_view_host.viewRef().marginPart().setTheme(marginTheme(palette));
         if (self.editor.getInstantiatedContribution(SuggestController)) |suggest| {
             suggest.setTheme(.{ .icons = if (palette) |colors| colors.icons else null });
         }
+        self.terminal_view_host.setWordWrapIndicatorColor(themedColor(palette, "editorWordWrapIndicator.foreground", .{ 150, 150, 150 }));
+        self.terminal_view_host.viewRef().scrollbarPart().setTheme(.{
+            .thumb = themedColor(palette, "scrollbarSlider.background", .{ 108, 108, 108 }),
+            .thumb_hover = themedColor(palette, "scrollbarSlider.hoverBackground", .{ 160, 160, 160 }),
+            .thumb_active = themedColor(palette, "scrollbarSlider.activeBackground", .{ 200, 200, 200 }),
+        });
+        self.terminal_view_host.viewRef().scrollbarPart().overview.setCursorColors(
+            overviewCursorColor(palette, "editorCursor.foreground", .{ 200, 200, 200 }),
+            overviewCursorColor(palette, "editorMultiCursor.secondary.foreground", .{ 86, 70, 26 }),
+        );
         self.clearPaintStyles();
         self.refreshBracketHighlightColors();
         self.document_ready = false;
@@ -1340,6 +1431,8 @@ pub const View = struct {
         self.scrollbar_root = null;
         self.overlay_widgets_root = null;
         self.content_widgets_root = null;
+        self.overflowing_content_widgets_root = null;
+        self.overflowing_overlay_widgets_root = null;
         self.status_root = null;
         self.status_bar = null;
         self.status_left_text = null;
@@ -1591,10 +1684,14 @@ pub const View = struct {
         {
             return null;
         }
+        const focused = self.terminal_view_host.viewRef().isFocused();
         return switch (self.terminal_view_host.options.get(.renderLineHighlight)) {
             .none, .gutter => null,
             .line, .all => if (self.theme_colors) |palette|
-                palette.color("editor.lineHighlightBackground", current_line_background)
+                if (focused)
+                    palette.color("editor.lineHighlightBackground", current_line_background)
+                else
+                    palette.color("editor.inactiveLineHighlightBackground", current_line_background)
             else
                 color(current_line_background),
         };
@@ -1627,6 +1724,43 @@ pub const View = struct {
     }
 
     /// Gives the keyboard back to the editor after a content widget closes.
+    pub fn attachStickyMenuServices(
+        self: *View,
+        service: @import("../vs/platform/contextview/browser/contextMenuService.zig").IContextMenuService,
+        commands: @import("../vs/editor/common/languages.zig").CommandHost,
+    ) void {
+        self.sticky_menu_service = service;
+        self.sticky_commands = commands;
+    }
+
+    pub fn attachStickyDefinition(
+        self: *View,
+        context: *anyopaque,
+        go: *const fn (context: *anyopaque, position: @import("../vs/editor/common/core/position.zig").Position) void,
+        has: ?*const fn (context: *anyopaque, position: @import("../vs/editor/common/core/position.zig").Position) bool,
+    ) void {
+        self.sticky_definition_context = context;
+        self.sticky_definition = go;
+        self.sticky_has_definition = has;
+    }
+
+    fn showStickyContextMenu(self: *View, x: usize, y: usize) !void {
+        const service = self.sticky_menu_service orelse return;
+        const Menu = @import("../vs/platform/contextview/browser/contextMenuHandler.zig").Menu;
+        const Context = struct { view: *View };
+        const menu = try Menu.init(self.allocator, Context{ .view = self }, struct {
+            fn run(context: *Context, id: []const u8) anyerror!void {
+                const commands = context.view.sticky_commands orelse return;
+                try commands.execute(commands.context, .{ .id = id });
+            }
+        }.run);
+        errdefer menu.deinit();
+        try menu.add("editor.action.toggleStickyScroll", .{ .label = "Toggle Editor Sticky Scroll" });
+        const mount_x: usize = if (self.mount) |mount| mount.x else 0;
+        const mount_y: usize = if (self.mount) |mount| mount.y else 0;
+        try service.showContextMenu(menu, .{ .x = mount_x + x, .y = mount_y + y, .opening_press = true });
+    }
+
     pub fn focusEditor(self: *View) void {
         if (self.focusedElement() != null) self.renderSurface().document().blur();
     }
@@ -1652,6 +1786,10 @@ pub const View = struct {
         if (self.mount == null) try self.surface.paintFrame();
     }
 
+    pub fn cellBorders(self: *View) bool {
+        return self.renderSurface().cellBorders();
+    }
+
     pub fn grid(self: *View) *const ui.CellGrid {
         std.debug.assert(self.owns_surface);
         return self.surface.grid();
@@ -1662,8 +1800,9 @@ pub const View = struct {
     /// Upstream creates one positioned DOM block per decoration and styles it
     /// through CSS. The terminal equivalent is one absolute `ui` node per
     /// block; the class-name resolver below is the terminal stand-in for the
-    /// upstream CSS rules. Blocks are rebuilt per frame and inserted before
-    /// the retained line nodes, so text always paints over them.
+    /// upstream CSS rules. Nodes are retained and restyled across frames (T3)
+    /// in the block root, which paints after the line/overlay layers like
+    /// upstream's `blockOutline`; their borders therefore overprint the text.
     fn paintBlocks(
         self: *View,
         doc: *ui.Document,
@@ -1673,14 +1812,17 @@ pub const View = struct {
         text_width: usize,
         text_height: usize,
     ) !void {
-        for (self.block_nodes.items) |node| {
-            if (host) |retained| retained.removeSubtree(node);
-            doc.destroy(node);
+        if (text_height == 0) {
+            for (self.block_nodes.items) |node| {
+                if (host) |retained| retained.removeSubtree(node);
+                doc.destroy(node);
+            }
+            self.block_nodes.clearRetainingCapacity();
+            return;
         }
-        self.block_nodes.clearRetainingCapacity();
-        if (text_height == 0) return;
 
         const blocks = self.terminal_view_host.blockDecorations().blocksSlice();
+        var used: usize = 0;
         for (blocks) |block| {
             const style = self.blockStyle(block.class_name) orelse continue;
             const padding = block.padding;
@@ -1727,8 +1869,21 @@ pub const View = struct {
                 }
             }
 
-            const node = try doc.createElement(.div);
-            try node.addClass(editor_css.block_decorations.Class.block_decorations_block);
+            // Upstream keeps one node per block decoration and updates its
+            // style; retain the same node across frames instead of recreating
+            // the DOM (T3).
+            var created_new = false;
+            const node = blk: {
+                if (used < self.block_nodes.items.len) break :blk self.block_nodes.items[used];
+                const created = try doc.createElement(.div);
+                errdefer doc.destroy(created);
+                try created.addClass(editor_css.block_decorations.Class.block_decorations_block);
+                _ = try root.appendChild(created);
+                try self.block_nodes.append(created);
+                if (host) |retained| try retained.addSubtree(created);
+                created_new = true;
+                break :blk created;
+            };
             node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(left) },
@@ -1740,9 +1895,16 @@ pub const View = struct {
                 .border_color = style.border_color,
             });
             node.setPointerEvents(false);
-            _ = try root.appendChild(node);
-            if (host) |retained| try retained.addSubtree(node);
-            try self.block_nodes.append(node);
+            if (!created_new) if (host) |retained| try retained.rebuildSubtree(node);
+            used += 1;
+        }
+
+        // Blocks that disappeared (or fell outside the viewport) release their
+        // retained nodes.
+        while (self.block_nodes.items.len > used) {
+            const node = self.block_nodes.pop().?;
+            if (host) |retained| retained.removeSubtree(node);
+            doc.destroy(node);
         }
     }
 
@@ -1797,6 +1959,24 @@ pub const View = struct {
         if (self.owns_surface) self.surface.setPointerShapes(enabled);
     }
 
+    pub const CursorPresentation = struct {
+        cell: Cell,
+        shape: ui.screen.CursorShape,
+        blinking: bool,
+    };
+
+    /// The hardware cursor cell and DECSCUSR presentation for the primary
+    /// caret, valid after the render pass. Null when the caret is hidden or
+    /// outside the text area.
+    pub fn cursorPresentation(self: *View) ?CursorPresentation {
+        if (!self.cursor_visible) return null;
+        return .{
+            .cell = self.cursorCell() orelse return null,
+            .shape = self.cursor_shape,
+            .blinking = self.cursor_blinking,
+        };
+    }
+
     /// The hardware cursor cell, valid after the render pass has laid the tree
     /// out. Returns null when the caret is outside the text area.
     pub fn cursorCell(self: *View) ?Cell {
@@ -1842,6 +2022,20 @@ pub const View = struct {
             fn focusEditor(context: *anyopaque) void {
                 get(context).focusEditor();
             }
+            fn showContextMenu(context: *anyopaque, x: usize, y: usize) void {
+                get(context).showStickyContextMenu(x, y) catch {};
+            }
+            fn goToDefinition(context: *anyopaque, position: @import("../vs/editor/common/core/position.zig").Position) void {
+                const view = get(context);
+                if (view.sticky_definition) |go| {
+                    if (view.sticky_definition_context) |target| go(target, position);
+                }
+            }
+            fn hasDefinition(context: *anyopaque, position: @import("../vs/editor/common/core/position.zig").Position) bool {
+                const view = get(context);
+                const has = view.sticky_has_definition orelse return false;
+                return if (view.sticky_definition_context) |target| has(target, position) else false;
+            }
             fn colors(context: *anyopaque) Colors {
                 const fallback_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
                 const fallback_hover = ui.Color{ .r = 42, .g = 45, .b = 46 };
@@ -1857,6 +2051,8 @@ pub const View = struct {
                             fallback_line_number.g,
                             fallback_line_number.b,
                         }),
+                        .border = palette.colorOr("editorStickyScroll.border", palette.color("focusBorder", .{ 0x00, 0x7f, 0xd4 })),
+                        .shadow = palette.colorOr("editorStickyScroll.shadow", palette.color("widget.shadow", .{ 0, 0, 0 })),
                     };
                 }
                 return .{
@@ -1874,6 +2070,9 @@ pub const View = struct {
             .colors = Callbacks.colors,
             .request_frame = Callbacks.requestFrame,
             .focus_editor = Callbacks.focusEditor,
+            .show_context_menu = Callbacks.showContextMenu,
+            .go_to_definition = Callbacks.goToDefinition,
+            .has_definition = Callbacks.hasDefinition,
         });
     }
 
@@ -1897,17 +2096,21 @@ pub const View = struct {
         if (part.italic) attrs |= 2;
         if (part.underline) attrs |= 4;
         if (part.strikethrough) attrs |= 8;
+        if (part.is_control) attrs |= 16;
+        if (part.is_overflow) attrs |= 32;
+        const focused = self.terminal_view_host.viewRef().isFocused();
         const key = PaintStyleKey{
             .foreground = part.foreground,
             .attrs = attrs,
             .flags = flag,
             .is_whitespace = part.is_whitespace,
+            .focused = focused,
             .class = part.decoration_class orelse "",
         };
         if (self.paint_styles.get(key)) |style| return style;
 
         var value = paintOfPart(part);
-        applyFlagPaint(&value, flag, self.theme_colors);
+        applyFlagPaint(&value, flag, self.theme_colors, focused);
         // Upstream's colorization classes set the foreground while find/bracket
         // decorations only add a background/border, so the rainbow color
         // survives a highlight.
@@ -1918,6 +2121,15 @@ pub const View = struct {
         // `viewLines.css` gives `mtkw` its own color with `!important`: uniform
         // whitespace wins over token, selection and bracket colors.
         if (part.is_whitespace) value.color = self.whitespaceColor();
+        // Upstream `mtkcontrol` is white on dark red with `!important`, and
+        // `mtkoverflow` is the button-styled "Show more" control.
+        if (part.is_control) {
+            value.color = color(.{ 255, 255, 255 });
+            value.background = color(.{ 150, 0, 0 });
+        } else if (part.is_overflow) {
+            value.color = themedColor(self.theme_colors, "button.foreground", .{ 255, 255, 255 });
+            value.background = themedColor(self.theme_colors, "button.background", .{ 14, 99, 156 });
+        }
 
         const class_copy = if (key.class.len > 0) try self.allocator.dupe(u8, key.class) else "";
         errdefer if (class_copy.len > 0) self.allocator.free(class_copy);
@@ -1929,6 +2141,7 @@ pub const View = struct {
             .attrs = key.attrs,
             .flags = key.flags,
             .is_whitespace = key.is_whitespace,
+            .focused = key.focused,
             .class = class_copy,
         }, style);
         return style;
@@ -2050,17 +2263,17 @@ pub const View = struct {
             try overflow_guard.addEventListener(.{ .context = self, .wheel = onWheel });
             overflow_guard.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
             _ = try root.appendChild(overflow_guard);
-            const block_root = try doc.createElement(.div);
-            block_root.setStyle(.{
+            const zone_content_root = try doc.createElement(.div);
+            zone_content_root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
                 .width = .{ .percent = 100 },
                 .height = .{ .percent = 100 },
             });
-            try block_root.addClass(editor_css.block_decorations.Class.block_decorations_container);
-            block_root.setPointerEvents(false);
-            _ = try overflow_guard.appendChild(block_root);
+            _ = try overflow_guard.appendChild(zone_content_root);
+            self.zone_content_root = zone_content_root;
+
             const content_root = try doc.createElement(.div);
             content_root.setStyle(.{
                 .position = .absolute,
@@ -2102,20 +2315,34 @@ pub const View = struct {
             _ = try overflow_guard.appendChild(chrome_root);
             self.root_node = root;
             self.content_root = content_root;
-            self.block_root = block_root;
             self.block_nodes.clearRetainingCapacity();
             self.chrome_root = chrome_root;
-            // The retained chrome parts manage their own containers, in paint
-            // order: gutter, scrollbar, overlay widgets, content widgets and
-            // the editor status row.
-            self.zone_content_root = try appendChromePartRoot(doc, chrome_root);
+            // Upstream document order: content widgets paint above the line
+            // layer but below the gutter/scrollbar/overlay chrome, and the
+            // block-decoration outline paints after overlay widgets. The zone
+            // layer paints below the line layer like upstream; explicit zone
+            // hit testing keeps its widgets clickable.
+            self.content_widgets_root = try appendChromePartRoot(doc, chrome_root);
             self.zone_margin_root = try appendChromePartRoot(doc, chrome_root);
             self.gutter_root = try appendChromePartRoot(doc, chrome_root);
+            self.status_root = try appendChromePartRoot(doc, chrome_root);
             self.scrollbar_root = try appendChromePartRoot(doc, chrome_root);
             self.overlay_widgets_root = try appendChromePartRoot(doc, chrome_root);
             try self.overlay_widgets_root.?.addClass(editor_css.overlay_widgets.Class.overlay_widgets);
-            self.content_widgets_root = try appendChromePartRoot(doc, chrome_root);
-            self.status_root = try appendChromePartRoot(doc, chrome_root);
+            const block_root = try doc.createElement(.div);
+            block_root.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .percent = 100 },
+            });
+            try block_root.addClass(editor_css.block_decorations.Class.block_decorations_container);
+            block_root.setPointerEvents(false);
+            _ = try chrome_root.appendChild(block_root);
+            self.block_root = block_root;
+            self.overflowing_content_widgets_root = try appendOverflowPartRoot(doc, root);
+            self.overflowing_overlay_widgets_root = try appendOverflowPartRoot(doc, root);
             self.applyTopInset();
             self.document_ready = true;
             self.needs_full_box_rebuild = true;
@@ -2182,8 +2409,10 @@ pub const View = struct {
                     if (guide.horizontalLine != null) continue;
                     if (guide.visibleColumn < 0) continue;
                     const column: usize = @intCast(guide.visibleColumn - 1);
-                    if (column >= text_width) continue;
-                    if (indent_width) |width| if (column >= width) continue;
+                    // Guides are sorted by visible column; upstream stops at
+                    // the scroll/content width instead of testing every one.
+                    if (column >= text_width) break;
+                    if (indent_width) |width| if (column >= width) break;
                     const level = guideLevel(guide.className);
                     const active = std.mem.indexOf(u8, guide.className, "indent-active") != null;
                     const guide_color = if (std.mem.startsWith(u8, guide.className, "core-guide-indent"))
@@ -2214,11 +2443,8 @@ pub const View = struct {
                 var ruler_row: usize = 0;
                 while (ruler_row < text_height) : (ruler_row += 1) {
                     const view_line = editor.viewLineAtViewportRow(ruler_row) orelse continue;
-                    const model_line = self.editor.modelLineNumber(view_line);
-                    var content = try self.editor.model.getLineContent(model_line);
-                    defer content.deinit();
-                    if (column < content.items.len and content.items[column] != ' ' and content.items[column] != '\t') {
-                        continue;
+                    if (self.terminal_view_host.getRenderedLine(view_line)) |rendered| {
+                        if (renderedCellOccupied(&rendered.rendered, column)) continue;
                     }
                     try guide_specs.append(.{
                         .row = ruler_row,
@@ -2248,6 +2474,9 @@ pub const View = struct {
         self.cursor_row = null;
         for (self.terminal_view_host.getCursorRenderData()) |data| {
             if (data.plurality == .multi_secondary) continue;
+            self.cursor_visible = data.visible;
+            self.cursor_shape = cursorShapeOf(data.style);
+            self.cursor_blinking = self.terminal_view_host.cursorShouldBlink();
             if (editor.visibleRowOfViewLine(data.position.lineNumber)) |cursor_row| {
                 if (data.left >= scroll_left and data.left < scroll_left + text_width) {
                     self.cursor_row = cursor_row;
@@ -2270,7 +2499,7 @@ pub const View = struct {
         defer self.allocator.free(line_backgrounds);
         @memset(line_backgrounds, null);
         if (top <= total) {
-            if (text_height > 0 and scroll_decoration.isVisible(top)) {
+            if (text_height > 0 and scroll_decoration.isVisible(top, self.terminal_view_host.options.get(.scrollbar).use_shadows)) {
                 line_backgrounds[0] = scroll_decoration.shadowColor(
                     themedColor(self.theme_colors, "scrollbar.shadow", .{ 0, 0, 0 }),
                 );
@@ -2301,8 +2530,12 @@ pub const View = struct {
             .selected_flag = CellFlag.selected,
             .secondary_cursor_flag = CellFlag.secondary_cursor,
             .background_color = self.currentLineBackground(),
+            .current_line_border = if (self.renderSurface().cellBorders() and self.theme_colors != null and self.theme_colors.?.hasColor("editor.lineHighlightBorder"))
+                self.theme_colors.?.color("editor.lineHighlightBorder", .{ 0, 122, 204 })
+            else
+                null,
             .base_background = themedColor(self.theme_colors, "editor.background", .{ 30, 30, 30 }),
-            .ellipsis_style = .{ .color = color(continuation_color) },
+            .ellipsis_style = .{ .color = themedColor(self.theme_colors, "editor.foldPlaceholderForeground", continuation_color) },
         });
 
         try self.terminal_view_host.viewRef().renderDocumentParts(.{
@@ -2313,6 +2546,9 @@ pub const View = struct {
             .scrollbar_root = scrollbar_root,
             .overlay_widgets_root = overlay_widgets_root,
             .content_widgets_root = content_widgets_root,
+            .overflowing_content_widgets_root = self.overflowing_content_widgets_root,
+            .overflowing_overlay_widgets_root = self.overflowing_overlay_widgets_root,
+            .allow_overflow = self.terminal_view_host.options.get(.allowOverflow),
             .host = chrome_host_ptr,
             .editor = editor,
             .cols = cols,
@@ -2329,7 +2565,7 @@ pub const View = struct {
             .margin_decorations = self.terminal_view_host.marginDecorations(),
             .folding = self.terminal_view_host.foldingDecorations(),
         });
-        try updateStatus(self, doc, chrome_host_ptr, status_root, rows);
+        try updateStatus(self, doc, chrome_host_ptr, status_root, rows, cols);
         self.perf.chrome_subtrees_added += chrome_host.ops.added;
         self.perf.chrome_subtrees_rebuilt += chrome_host.ops.rebuilt;
         self.perf.chrome_subtrees_translated += chrome_host.ops.translated;
@@ -2429,7 +2665,16 @@ pub const View = struct {
         const model = self.terminal_view_host.context.view_model;
         const ranges = try model.get_all_overview_ruler_decorations.?(model.context, self.allocator);
         defer self.allocator.free(ranges);
-        try markers.appendSlice(ranges);
+        for (ranges) |range| {
+            var marker = range;
+            if (range.theme_id) |id| {
+                if (self.theme_colors) |colors| {
+                    const resolved = colors.color(id, marker.color);
+                    marker.color = .{ resolved.r, resolved.g, resolved.b };
+                }
+            }
+            try markers.append(marker);
+        }
     }
 };
 
@@ -2466,6 +2711,7 @@ fn updateStatus(
     host: ?*editorBrowser.RetainedViewPartHost,
     root: *ui.Node,
     rows: usize,
+    cols: usize,
 ) !void {
     const active = rows > 0 and view.status_bar_visible and
         (view.status_left_len > 0 or view.status_right_len > 0);
@@ -2482,7 +2728,7 @@ fn updateStatus(
 
     const signature = statusSignature(view);
     if (view.status_bar == null) {
-        try createStatusRow(view, doc, root, rows);
+        try createStatusRow(view, doc, root, rows, cols);
         view.status_signature = signature;
         view.status_active = true;
         if (host) |retained| try retained.rebuildSubtree(root);
@@ -2507,12 +2753,20 @@ fn updateStatus(
         view.status_signature = signature;
         changed = true;
     }
+    if (view.status_right_box) |right_box| {
+        const left = cols -| view.status_right_len;
+        const current_left = if (right_box.asElement().style.left) |dimension| dimension.cells else null;
+        if (current_left != @as(f64, @floatFromInt(left))) {
+            right_box.asElement().style.left = .{ .cells = @floatFromInt(left) };
+            changed = true;
+        }
+    }
     if (changed) {
         if (host) |retained| try retained.rebuildSubtree(root);
     }
 }
 
-fn createStatusRow(view: *View, doc: *ui.Document, root: *ui.Node, rows: usize) !void {
+fn createStatusRow(view: *View, doc: *ui.Document, root: *ui.Node, rows: usize, cols: usize) !void {
     view.status_row = rows - 1;
     const bar = try doc.createElement(.div);
     bar.setStyle(.{
@@ -2533,7 +2787,7 @@ fn createStatusRow(view: *View, doc: *ui.Document, root: *ui.Node, rows: usize) 
     const right_box = try doc.createElement(.div);
     right_box.setStyle(.{
         .position = .absolute,
-        .right = .{ .cells = 0 },
+        .left = .{ .cells = @floatFromInt(cols -| view.status_right_len) },
         .top = .{ .cells = 0 },
         .white_space = .pre,
     });
@@ -2567,6 +2821,23 @@ fn appendChromePartRoot(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
         .top = .{ .cells = 0 },
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
+    });
+    node.setPointerEvents(false);
+    _ = try parent.appendChild(node);
+    return node;
+}
+
+/// Overflow host outside the editor guard; a widget may paint past the
+/// editor's clipped document while still using editor-relative coordinates.
+fn appendOverflowPartRoot(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
+    const node = try doc.createElement(.div);
+    node.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .overflow = .visible,
     });
     node.setPointerEvents(false);
     _ = try parent.appendChild(node);
@@ -2611,6 +2882,25 @@ fn bracketHighlightingLevel(class_name: []const u8) ?usize {
 fn applyBracketHighlightPaint(style: *ui.style.PaintStyle, classes: []const u8, view: *const View) void {
     var iterator = std.mem.splitScalar(u8, classes, ' ');
     while (iterator.next()) |class_name| {
+        if (std.mem.eql(u8, class_name, "ghost-text-decoration")) {
+            style.color = view.ghost_text.foreground;
+            style.background = view.ghost_text.background;
+            style.italic = true;
+            return;
+        }
+        if (std.mem.eql(u8, class_name, "ghost-text-hidden")) {
+            style.color = if (view.theme_colors) |palette| palette.background else .{ .r = 30, .g = 30, .b = 30 };
+            style.background = null;
+            return;
+        }
+        if (std.mem.eql(u8, class_name, "inline-completion-text-to-replace")) {
+            style.underline = true;
+            return;
+        }
+        if (std.mem.eql(u8, class_name, "selection-anchor")) {
+            style.background = if (view.theme_colors) |palette| palette.color("selectionAnchor.background", .{ 0, 122, 204 }) else .{ .r = 0, .g = 122, .b = 204 };
+            return;
+        }
         if (std.mem.eql(u8, class_name, "unexpected-closing-bracket")) {
             style.color = view.unexpected_bracket_color;
             return;
@@ -2634,17 +2924,26 @@ fn paintStyleThunk(
 }
 
 fn marginTheme(palette: ?*const theme_colors_mod.ThemeColors) margin_mod.Theme {
+    const line_number = themedColor(palette, "editorLineNumber.foreground", .{ 110, 110, 110 });
+    const background = if (palette) |colors| colors.background else color(.{ 30, 30, 30 });
+    const dimmed_fallback = [3]u8{
+        @intFromFloat(@round(@as(f32, @floatFromInt(line_number.r)) * 0.4 + @as(f32, @floatFromInt(background.r)) * 0.6)),
+        @intFromFloat(@round(@as(f32, @floatFromInt(line_number.g)) * 0.4 + @as(f32, @floatFromInt(background.g)) * 0.6)),
+        @intFromFloat(@round(@as(f32, @floatFromInt(line_number.b)) * 0.4 + @as(f32, @floatFromInt(background.b)) * 0.6)),
+    };
     return .{
         .icons = if (palette) |colors| colors.icons else null,
-        .line_number = themedColor(palette, "editorLineNumber.foreground", .{ 110, 110, 110 }),
+        .line_number = line_number,
         .line_number_active = themedColor(palette, "editorLineNumber.activeForeground", .{ 204, 204, 204 }),
+        .line_number_dimmed = themedColor(palette, "editorLineNumber.dimmedForeground", dimmed_fallback),
+        .gutter_background = if (palette) |colors| colors.colorOr("editorGutter.background", background) else background,
         .continuation = themedColor(palette, "editorLineNumber.foreground", .{ 90, 90, 90 }),
         .filler = themedColor(palette, "editorLineNumber.foreground", .{ 70, 70, 70 }),
         .folding_control = themedColor(palette, "editorGutter.foldingControlForeground", .{ 110, 110, 110 }),
         .current_line_background = themedColor(palette, "editor.lineHighlightBackground", .{ 40, 40, 40 }),
-        .added_primary = themedColor(palette, "editorGutter.addedBackground", .{ 72, 126, 2 }),
+        .added_primary = if (palette) |colors| colors.colorOr("diffEditorGutter.insertedLineBackground", colors.color("editorGutter.addedBackground", .{ 72, 126, 2 })) else color(.{ 72, 126, 2 }),
         .modified_primary = themedColor(palette, "editorGutter.modifiedBackground", .{ 137, 85, 3 }),
-        .deleted_primary = themedColor(palette, "editorGutter.deletedBackground", .{ 173, 7, 7 }),
+        .deleted_primary = if (palette) |colors| colors.colorOr("diffEditorGutter.removedLineBackground", colors.color("editorGutter.deletedBackground", .{ 173, 7, 7 })) else color(.{ 173, 7, 7 }),
         .added_secondary = themedColor(palette, "editorGutter.addedBackground", .{ 47, 75, 6 }),
         .modified_secondary = themedColor(palette, "editorGutter.modifiedBackground", .{ 84, 54, 6 }),
         .deleted_secondary = themedColor(palette, "editorGutter.deletedBackground", .{ 98, 11, 11 }),
@@ -2654,6 +2953,19 @@ fn marginTheme(palette: ?*const theme_colors_mod.ThemeColors) margin_mod.Theme {
 fn themedColor(palette: ?*const theme_colors_mod.ThemeColors, id: []const u8, fallback: [3]u8) ui.Color {
     const colors = palette orelse return color(fallback);
     return colors.color(id, fallback);
+}
+
+/// Upstream overview cursor ticks use 0.7 alpha over the editor background.
+fn overviewCursorColor(palette: ?*const theme_colors_mod.ThemeColors, id: []const u8, fallback: [3]u8) [3]u8 {
+    const colors = palette orelse return fallback;
+    const cursor = colors.color(id, fallback);
+    const background = colors.background;
+    const alpha = 0.7;
+    return [3]u8{
+        @intFromFloat(@round(@as(f32, @floatFromInt(cursor.r)) * alpha + @as(f32, @floatFromInt(background.r)) * (1 - alpha))),
+        @intFromFloat(@round(@as(f32, @floatFromInt(cursor.g)) * alpha + @as(f32, @floatFromInt(background.g)) * (1 - alpha))),
+        @intFromFloat(@round(@as(f32, @floatFromInt(cursor.b)) * alpha + @as(f32, @floatFromInt(background.b)) * (1 - alpha))),
+    };
 }
 
 /// Per-theme-type selection literals. High-contrast themes carry a foreground:
@@ -2688,10 +3000,18 @@ fn selectionFallback(theme_type: theme_mod.ColorScheme) SelectionFallback {
 /// `inline-selected-text` CSS rule. Never sets `reverse`: the terminal
 /// inverse-video attribute is what made guide cells drop out of the band and
 /// look black.
-fn applySelectionPaint(style: *ui.style.PaintStyle, palette: ?*const theme_colors_mod.ThemeColors) void {
+fn applySelectionPaint(style: *ui.style.PaintStyle, palette: ?*const theme_colors_mod.ThemeColors, focused: bool) void {
     const theme_type = if (palette) |colors| colors.theme.theme_type else .DARK;
     const fallback = selectionFallback(theme_type);
-    const background = themedColor(palette, "editor.selectionBackground", fallback.background);
+    const active_background = themedColor(palette, "editor.selectionBackground", fallback.background);
+    const background = if (focused)
+        active_background
+    else if (palette) |colors|
+        // Upstream falls back to the active selection color when the theme
+        // does not define an inactive one.
+        colors.colorOr("editor.inactiveSelectionBackground", active_background)
+    else
+        active_background;
     style.background = background;
 
     if (fallback.foreground) |foreground| {
@@ -2702,11 +3022,11 @@ fn applySelectionPaint(style: *ui.style.PaintStyle, palette: ?*const theme_color
     style.color = fadeOver(text, selection_text_alpha, background);
 }
 
-fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme_colors_mod.ThemeColors) void {
+fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme_colors_mod.ThemeColors, focused: bool) void {
     // The browser adds `SelectionsOverlay` before `DecorationsOverlay`, so the
     // selection paints first and any decoration background/foreground below
     // keeps precedence (find matches stay visible inside a selection).
-    if (flag & CellFlag.selected != 0) applySelectionPaint(style, palette);
+    if (flag & CellFlag.selected != 0) applySelectionPaint(style, palette, focused);
     if (flag & CellFlag.search_range_highlight != 0) {
         style.background = themedColor(palette, "editor.rangeHighlightBackground", search_range_highlight_background);
     }
@@ -2714,7 +3034,7 @@ fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme
         style.background = themedColor(palette, "editor.symbolHighlightBackground", find_match_background);
     }
     if (flag & CellFlag.word_highlight_text != 0) {
-        style.background = themedColor(palette, "editor.wordHighlightBackground", word_highlight_background);
+        style.background = themedColor(palette, "editor.wordHighlightTextBackground", word_highlight_background);
     } else if (flag & CellFlag.word_highlight != 0) {
         style.background = themedColor(palette, "editor.wordHighlightBackground", word_highlight_background);
     } else if (flag & CellFlag.word_highlight_strong != 0) {
@@ -2725,7 +3045,10 @@ fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme
     }
     if (flag & CellFlag.bracket_match != 0) {
         style.background = themedColor(palette, "editorBracketMatch.background", bracket_match_background);
-        style.color = themedColor(palette, "editorBracketMatch.border", bracket_match_foreground);
+        // Upstream paints the bracket glyph with `foreground` and the box with
+        // `border`; the terminal keeps the glyph color and approximates the
+        // box with an underline in the border color.
+        style.color = themedColor(palette, "editorBracketMatch.foreground", bracket_match_foreground);
         style.underline = true;
     }
     if (flag & CellFlag.quickfix_highlight != 0) {
@@ -2734,6 +3057,13 @@ fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme
     if (flag & CellFlag.current_find_match != 0) {
         style.background = themedColor(palette, "editor.findMatchBackground", current_find_match_background);
         style.color = themedColor(palette, "editor.findMatchForeground", current_find_match_foreground);
+        // Upstream draws a 2px border around the current match. Cells have no
+        // separate underline-color channel, so the themed border becomes an
+        // underline in its color (documented cell substitution).
+        if (palette) |colors| if (colors.hasColor("editor.findMatchBorder")) {
+            style.color = colors.color("editor.findMatchBorder", current_find_match_foreground);
+            style.underline = true;
+        };
     } else if (flag & CellFlag.find_match != 0) {
         style.background = themedColor(palette, "editor.findMatchHighlightBackground", find_match_background);
     } else if (flag & CellFlag.search_editor_match != 0) {
@@ -2741,10 +3071,17 @@ fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme
     } else if (flag & CellFlag.find_scope != 0) {
         style.background = themedColor(palette, "editor.findRangeHighlightBackground", find_scope_background);
     }
+    // The snippet border ids have no cell-border plane on this paint path;
+    // underline the tabstop text in the border color as the documented cell
+    // substitution (same approximation as in-place replace).
     if (flag & CellFlag.snippet_placeholder != 0) {
         style.background = themedColor(palette, "editor.snippetTabstopHighlightBackground", snippet_placeholder_background);
+        style.color = themedColor(palette, "editor.snippetTabstopHighlightBorder", .{ 92, 107, 133 });
+        style.underline = true;
     } else if (flag & CellFlag.finish_snippet_placeholder != 0) {
         style.background = themedColor(palette, "editor.snippetFinalTabstopHighlightBackground", finish_snippet_placeholder_background);
+        style.color = themedColor(palette, "editor.snippetFinalTabstopHighlightBorder", .{ 122, 102, 68 });
+        style.underline = true;
     }
     if (flag & CellFlag.value_set_replacement != 0) {
         style.color = themedColor(palette, "editorBracketMatch.border", bracket_match_foreground);
@@ -2782,11 +3119,38 @@ fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme
     } else if (flag & CellFlag.char_delete != 0) {
         style.background = themedColor(palette, "diffEditor.removedTextBackground", diff_delete_char_background);
     }
-    if (flag & CellFlag.diff_deleted_selection != 0) applySelectionPaint(style, palette);
+    if (flag & CellFlag.diff_deleted_selection != 0) applySelectionPaint(style, palette, focused);
     if (flag & CellFlag.secondary_cursor != 0) {
         style.reverse = true;
-        style.background = themedColor(palette, "editorCursor.foreground", secondary_cursor_background);
+        style.background = themedColor(palette, "editorMultiCursor.secondary.foreground", secondary_cursor_background);
+        style.color = themedColor(palette, "editorMultiCursor.secondary.background", .{ 30, 30, 30 });
     }
+}
+
+/// Whether a rendered line's cell column is occupied by a non-whitespace glyph.
+/// Uses the cell-width mapping instead of indexing UTF-8 bytes (R10).
+fn renderedCellOccupied(rendered: *const @import("../vs/editor/common/viewLayout/viewLineRenderer.zig").RenderedLine, cell: usize) bool {
+    var column: usize = 0;
+    for (rendered.parts) |part| {
+        var view = std.unicode.Utf8View.init(part.text) catch continue;
+        var iterator = view.iterator();
+        while (iterator.nextCodepoint()) |cp| {
+            const width = ui.dom.defaultMeasureWidth(cp);
+            if (cell >= column and cell < column + width) {
+                return cp != ' ' and cp != '\t';
+            }
+            column += width;
+        }
+    }
+    return false;
+}
+
+fn cursorShapeOf(style: editor_options.TextEditorCursorStyle) ui.screen.CursorShape {
+    return switch (style) {
+        .Line, .LineThin => .bar,
+        .Block, .BlockOutline => .block,
+        .Underline, .UnderlineThin => .underline,
+    };
 }
 
 fn paintOfPart(part: line_renderer.RenderedPart) ui.style.PaintStyle {
@@ -2842,6 +3206,25 @@ fn lineBackground(decorations: []const @import("../vs/editor/browser/viewParts/d
                 char_background = themedColor(palette, "diffEditor.removedTextBackground", diff_delete_char_background);
             } else if (std.mem.eql(u8, class_name, "diff-filler")) {
                 result = themedColor(palette, "diffEditor.diagonalFill", diff_filler_background);
+            } else if (std.mem.eql(u8, class_name, "diff-unchanged-lines")) {
+                const base = if (palette) |colors| colors.background else color(.{ 30, 30, 30 });
+                const fallback: [3]u8 = .{
+                    @intFromFloat(@round(@as(f32, @floatFromInt(base.r)) * 0.84 + 116.0 * 0.16)),
+                    @intFromFloat(@round(@as(f32, @floatFromInt(base.g)) * 0.84 + 116.0 * 0.16)),
+                    @intFromFloat(@round(@as(f32, @floatFromInt(base.b)) * 0.84 + 116.0 * 0.16)),
+                };
+                result = themedColor(palette, "diffEditor.unchangedCodeBackground", fallback);
+            } else if (std.mem.eql(u8, class_name, "folded-background")) {
+                // Upstream `editor.foldBackground` defaults to the selection
+                // color at 30% over the editor background.
+                const selection = themedColor(palette, "editor.selectionBackground", selection_background_dark);
+                const background = if (palette) |colors| colors.background else color(.{ 30, 30, 30 });
+                result = .{
+                    .r = @intFromFloat(@round(@as(f32, @floatFromInt(selection.r)) * 0.3 + @as(f32, @floatFromInt(background.r)) * 0.7)),
+                    .g = @intFromFloat(@round(@as(f32, @floatFromInt(selection.g)) * 0.3 + @as(f32, @floatFromInt(background.g)) * 0.7)),
+                    .b = @intFromFloat(@round(@as(f32, @floatFromInt(selection.b)) * 0.3 + @as(f32, @floatFromInt(background.b)) * 0.7)),
+                };
+                if (palette) |colors| result = colors.colorOr("editor.foldBackground", result.?);
             }
         }
     }
@@ -3111,7 +3494,7 @@ test "View: wordWrap off scrolls long lines through the UI scroll view" {
     try std.testing.expectEqual(@as(u32, '0'), head.cluster[head.index(gutter, 0)]);
 }
 
-test "View: wrapped continuation gets a gutter arrow" {
+test "View: wrapped continuation leaves a blank gutter cell" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     const editor = try Editor.createFromText(
@@ -3134,17 +3517,15 @@ test "View: wrapped continuation gets a gutter arrow" {
     defer out.deinit();
     try view.renderAnsi(&out.writer);
 
-    var found_arrow = false;
     var row: usize = 0;
     while (row < editor.textHeight()) : (row += 1) {
         const text = try rowText(view, allocator, row);
         defer allocator.free(text);
-        if (std.mem.indexOf(u8, text, "↪") != null) {
-            found_arrow = true;
-            break;
-        }
+        // Upstream renders an empty line-number string for wrapped
+        // continuation rows; neither the invented arrow nor a filler appears.
+        try std.testing.expect(std.mem.indexOf(u8, text, "↪") == null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "~") == null);
     }
-    try std.testing.expect(found_arrow);
 }
 
 test "View: primary caret follows clicks and movement across wrapped rows" {
@@ -3186,6 +3567,7 @@ test "View: secondary caret uses its wrapped view column" {
     }
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    _ = view.setFocused(true);
     try editor.setSelections(&.{ Selection.init(1, 2, 1, 2), Selection.init(1, 8, 1, 8) });
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -3349,6 +3731,125 @@ test "View: selection uses the installed theme colors" {
         grid.fg[grid.index(gutter, 0)],
     );
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(gutter, 0)] & ui.cell.Attr.inverse);
+}
+
+test "View: inactive selection uses the inactive theme color" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 20, 3);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    try editor.moveRight(true);
+    try editor.moveRight(true);
+
+    const color_utils = @import("../vs/platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../vs/workbench/services/themes/common/colorThemeData.zig");
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "test-dark-inactive", &.{
+        .{ "editor.background", "#101010" },
+        .{ "editor.foreground", "#e0e0e0" },
+        .{ "editor.selectionBackground", "#123456" },
+        .{ "editor.inactiveSelectionBackground", "#654321" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors_mod.ThemeColors.init(theme);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    view.setThemeColors(palette.interface());
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+    const gutter = editor.gutterWidth();
+    try std.testing.expectEqual(
+        ui.cell.packColor(.{ .r = 0x65, .g = 0x43, .b = 0x21 }),
+        view.surface.grid().bg[view.surface.grid().index(gutter + 1, 0)],
+    );
+
+    _ = view.setFocused(true);
+    try view.refresh();
+    try view.renderAnsi(&out.writer);
+    try std.testing.expectEqual(
+        ui.cell.packColor(.{ .r = 0x12, .g = 0x34, .b = 0x56 }),
+        view.surface.grid().bg[view.surface.grid().index(gutter + 1, 0)],
+    );
+}
+
+test "View: forwards sticky go-to-definition to the attached host" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "fn main() {}\n", "test.zig", 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    const Probe = struct {
+        calls: usize = 0,
+        fn go(context: *anyopaque, _: Position) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+        }
+    };
+    var probe = Probe{};
+    view.attachStickyDefinition(&probe, Probe.go, null);
+    var host = view.stickyScrollHost();
+    const iface = host.interface();
+    iface.go_to_definition.?(&host, Position.init(1, 1));
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+}
+
+test "View: focused standalone view exposes the hardware caret" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.txt", 20, 4);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    _ = view.setFocused(true);
+    try view.refresh();
+    try view.paint();
+    const presentation = view.cursorPresentation() orelse return error.MissingCaret;
+    try std.testing.expectEqual(@as(usize, 0), presentation.cell.row);
+}
+
+test "View: current-line border paints on the cell-border plane" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.txt", 20, 4);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const color_utils = @import("../vs/platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../vs/workbench/services/themes/common/colorThemeData.zig");
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "test-dark-border", &.{
+        .{ "editor.background", "#101010" },
+        .{ "editor.foreground", "#e0e0e0" },
+        .{ "editor.lineHighlightBorder", "#ff0000" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors_mod.ThemeColors.init(theme);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try view.refresh();
+    view.surface.setCellBorders(true);
+    view.setThemeColors(palette.interface());
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+    const grid = view.surface.grid();
+    const cell = grid.index(editor.gutterWidth() + 1, 0);
+    try std.testing.expect(grid.border[cell] != 0);
 }
 
 test "View: high contrast selection uses the selection foreground" {
@@ -3614,9 +4115,13 @@ test "View: overlay widget is placed top-right and takes focused keys" {
 const TestContentWidget = struct {
     position: Position,
     preference: editorBrowser.ContentWidgetPositionPreference = .below,
+    preferences: []const editorBrowser.ContentWidgetPositionPreference = &.{},
+    secondary: ?Position = null,
     width_cells: usize = 5,
     height_cells: usize = 1,
     node: ?*ui.Node = null,
+    focused: bool = false,
+    allow_overflow: bool = false,
 
     fn widget(self: *TestContentWidget) editorBrowser.IContentWidget {
         return .{
@@ -3626,6 +4131,7 @@ const TestContentWidget = struct {
             .width = width,
             .height = height,
             .build = build,
+            .allow_editor_overflow = self.allow_overflow,
             .focus_node = focusNode,
             .is_focused = isFocused,
         };
@@ -3637,7 +4143,14 @@ const TestContentWidget = struct {
 
     fn getPosition(context: *anyopaque) ?editorBrowser.IContentWidgetPosition {
         const self: *TestContentWidget = @ptrCast(@alignCast(context));
-        return .{ .position = self.position, .preference = self.preference };
+        if (self.preferences.len > 0) {
+            return .{ .position = self.position, .secondary_position = self.secondary, .preference = self.preferences };
+        }
+        return .{ .position = self.position, .secondary_position = self.secondary, .preference = switch (self.preference) {
+            .above => &.{.above},
+            .below => &.{.below},
+            .exact => &.{.exact},
+        } };
     }
 
     fn width(context: *anyopaque, cols: usize) usize {
@@ -3673,8 +4186,8 @@ const TestContentWidget = struct {
         return self.node;
     }
 
-    fn isFocused(_: *anyopaque) bool {
-        return false;
+    fn isFocused(context: *anyopaque) bool {
+        return @as(*@This(), @ptrCast(@alignCast(context))).focused;
     }
 };
 
@@ -3779,6 +4292,106 @@ test "View: content widget flips above and clamps to the text area" {
     try view.refresh();
     try view.renderAnsi(&out.writer);
     try std.testing.expectEqual(@as(usize, 0), view.terminal_view_host.viewRef().contentWidgets().entries.items[0].top);
+}
+
+test "View: content widgets try preferences in order and retain their container" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "a\nb\nc", "test.txt", 20, 4);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+
+    var widget = TestContentWidget{
+        .position = Position.init(3, 1),
+        .preferences = &.{ .below, .above },
+        .width_cells = 5,
+        .height_cells = 2,
+        .focused = true,
+    };
+    try view.addContentWidget(widget.widget());
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const entries = view.terminal_view_host.viewRef().contentWidgets().entries.items;
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    // Below would need rows 3-4 of a three-row text area; the second
+    // preference above fits and wins without the pass-2 clamp.
+    try std.testing.expectEqual(@as(usize, 0), entries[0].top);
+    try std.testing.expect(entries[0].reused == false);
+    const container = entries[0].container;
+    try std.testing.expectEqual(widget.node.?, view.surface.document().activeElement());
+
+    // The container survives a repaint; only its subtree/focus is refreshed.
+    try view.refresh();
+    try view.renderAnsi(&out.writer);
+    const retained = view.terminal_view_host.viewRef().contentWidgets().entries.items[0];
+    try std.testing.expectEqual(container, retained.container);
+    try std.testing.expect(retained.reused);
+    try std.testing.expectEqual(widget.node.?, view.surface.document().activeElement());
+}
+
+test "View: exact content widgets stay at the caret and only clamp their extent" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "abcdef", "test.txt", 20, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+
+    var widget = TestContentWidget{
+        .position = Position.init(1, 3),
+        .preference = .exact,
+        .width_cells = 40,
+        .height_cells = 1,
+    };
+    try view.addContentWidget(widget.widget());
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const entry = view.terminal_view_host.viewRef().contentWidgets().entries.items[0];
+    try std.testing.expectEqual(editor.gutterWidth() + 2, entry.left);
+    try std.testing.expect(entry.left + entry.width <= editor.textAreaRight());
+    try std.testing.expect(entry.width > 1);
+}
+
+test "View: overflowing content widgets render in the overflow host" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "abcdef", "test.txt", 20, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    view.terminal_view_host.options.set(.allowOverflow, true);
+
+    var widget = TestContentWidget{
+        .position = Position.init(1, 2),
+        .preference = .exact,
+        .width_cells = 30,
+        .height_cells = 1,
+        .allow_overflow = true,
+    };
+    try view.addContentWidget(widget.widget());
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const entry = view.terminal_view_host.viewRef().contentWidgets().entries.items[0];
+    try std.testing.expectEqual(view.overflowing_content_widgets_root.?, entry.container.parent.?);
+    // The overflowing box keeps the anchor and may extend past textRight.
+    try std.testing.expectEqual(editor.gutterWidth() + 1, entry.left);
+    try std.testing.expect(entry.left + entry.width > editor.textAreaRight());
 }
 
 test "View: bracket colorization paints nesting levels" {
@@ -4123,6 +4736,10 @@ test "View: gutter fold control collapses and expands a region" {
     // is now model line 5, not the hidden `void f()` line.
     try std.testing.expect(std.mem.indexOf(u8, row1, "void f") == null);
     try std.testing.expect(std.mem.indexOf(u8, row1, "}") != null);
+    // The collapsed line paints its folded-background tint.
+    const folded_bg = grid.bg[grid.index(gutter, 0)];
+    const unfolded_bg = grid.bg[grid.index(gutter, 1)];
+    try std.testing.expect(folded_bg != unfolded_bg);
 
     var up = testMouse(.up, gutter - 1, 0);
     _ = try view.dispatchMouse(&up);
@@ -4212,7 +4829,7 @@ test "View: model-anchored view zones render retained content and recompute on h
     };
     var state = State{};
     const zones = view.viewZones();
-    try zones.changeViewZones(&state, State.add);
+    _ = try zones.changeViewZones(&state, State.add);
     try std.testing.expectEqual(@as(usize, 3), state.computed_height);
     try view.paint();
     try std.testing.expectEqual(@as(f64, 1), state.top);
@@ -4239,7 +4856,7 @@ test "View: model-anchored view zones render retained content and recompute on h
     try std.testing.expectEqual(@as(usize, 3), state.computed_height);
     try view.paint();
     try std.testing.expect(view.zone_content_root.?.first_child != null);
-    try zones.changeViewZones(&state, State.remove);
+    _ = try zones.changeViewZones(&state, State.remove);
     try view.paint();
     try std.testing.expect(view.zone_content_root.?.first_child == null);
     try std.testing.expectEqual(@as(usize, 4), editor.model.getLineCount());
@@ -4381,6 +4998,31 @@ test "View: scrolling reuses the visible line DOM nodes" {
 
 fn testMouse(kind: ui.MouseKind, x: usize, y: usize) ui.MouseEvent {
     return .{ .kind = kind, .x = x, .y = y, .button = .left };
+}
+
+test "View: a ruler after a multi-byte glyph checks the rendered cell, not the byte" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "é", "test.txt", 20, 3);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    // Column 2 is cell 1: the space after the two-byte `é`. The old byte check
+    // inspected `content[1]` (a continuation byte) and suppressed the ruler.
+    view.terminal_view_host.options.set(.rulers, &.{.{ .column = 2, .color = null }});
+    try view.refresh();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const grid = view.surface.grid();
+    const gutter = editor.gutterWidth();
+    const cell = grid.index(gutter + 1, 0);
+    try std.testing.expectEqual(@as(u32, '│'), grid.cluster[cell]);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 90, .g = 90, .b = 90 }), grid.fg[cell]);
 }
 
 test "View: a left click places the caret and ignores gutter and status" {
@@ -4654,6 +5296,7 @@ test "View: the wheel scrolls without moving the caret and clamps" {
     }
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    editor.viewLayout().configure(false, 0, 0, 0);
     try std.testing.expectEqual(@as(usize, 1), editor.topViewLine());
 
     var down = ui.MouseEvent{ .kind = .wheel, .x = 1, .y = 0, .delta_y = 3 };
@@ -4688,6 +5331,31 @@ test "View: the wheel scrolls without moving the caret and clamps" {
     // The next cursor move reveals the caret again.
     try editor.moveDown(false);
     try std.testing.expect(editor.topViewLine() <= editor.modelCursorPosition().lineNumber);
+}
+
+test "View: cursor presentation follows visibility and editor cursor style" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 20, 3);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    _ = view.setFocused(true);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const presentation = view.cursorPresentation().?;
+    try std.testing.expectEqual(ui.screen.CursorShape.bar, presentation.shape);
+    try std.testing.expect(presentation.blinking);
+
+    _ = view.setFocused(false);
+    try view.refresh();
+    try view.renderAnsi(&out.writer);
+    try std.testing.expect(view.cursorPresentation() == null);
 }
 
 test "View: matching brackets are highlighted while the cursor is on one" {
@@ -4914,6 +5582,7 @@ test "View: right column paints markers and the overlapping thumb" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    editor.viewLayout().configure(false, 0, 0, 0);
     try editor.setCursorPosition(Position.init(8, 1));
     try view.setDecorations(&[_]editorBrowser.Decoration{
         .{ .range = Range.init(1, 1, 1, 2), .kind = .find_match },
@@ -4978,6 +5647,7 @@ test "View: short document has no scrollbar thumb" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    editor.viewLayout().configure(false, 0, 0, 0);
     try view.setDecorations(&[_]editorBrowser.Decoration{
         .{ .range = Range.init(2, 1, 2, 2), .kind = .find_match },
     });
@@ -5105,6 +5775,39 @@ test "View: overview markers honor the per-decoration flag" {
     try std.testing.expectEqual(overview_bracket_color, markers.items[0].color);
 }
 
+test "View: overview marker theme ids resolve at paint time" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const color_utils = @import("../vs/platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../vs/workbench/services/themes/common/colorThemeData.zig");
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "test-overview", &.{
+        .{ "editorOverviewRuler.errorForeground", "#112233" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors_mod.ThemeColors.init(theme);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    view.setThemeColors(palette.interface());
+
+    var options = @import("../vs/editor/common/model.zig").ModelDecorationOptions.init("overview-test", .NeverGrowsWhenTypingAtEdges);
+    options.overviewRuler = .{ .position = .Right, .color = .{ 255, 0, 0 }, .theme_id = "editorOverviewRuler.errorForeground" };
+    const ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(1, 1, 1, 2), .options = &options }}, 0);
+    defer allocator.free(ids);
+    view.invalidate();
+    var markers = std.array_list.Managed(decorationsOverviewRuler.Decoration).init(allocator);
+    defer markers.deinit();
+    try view.appendOverviewMarkers(&markers);
+    try std.testing.expect(markers.items.len > 0);
+    try std.testing.expectEqual([3]u8{ 0x11, 0x22, 0x33 }, markers.items[0].color);
+}
+
 test "View: overview markers follow wrapped view lines" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -5142,6 +5845,7 @@ test "View: three overview lanes use half-cell glyphs" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    editor.viewLayout().configure(false, 0, 0, 0);
     try editor.setCursorPosition(Position.init(1, 1));
     try view.setDecorations(&[_]editorBrowser.Decoration{
         .{ .range = Range.init(2, 1, 2, 2), .kind = .find_match },
@@ -5186,6 +5890,7 @@ test "View: half-cell thumb uses quadrant edges" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    editor.viewLayout().configure(false, 0, 0, 0);
     try std.testing.expect(editor.setTopViewLine(2));
     try view.refresh();
 
@@ -5223,6 +5928,7 @@ test "View: half-cell markers use quadrant glyphs" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    editor.viewLayout().configure(false, 0, 0, 0);
     try view.setDecorations(&[_]editorBrowser.Decoration{
         .{ .range = Range.init(8, 1, 10, 2), .kind = .word_highlight },
     });
@@ -5262,6 +5968,7 @@ test "View: single-line center marker uses one half-cell" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    editor.viewLayout().configure(false, 0, 0, 0);
     try view.setDecorations(&[_]editorBrowser.Decoration{
         .{ .range = Range.init(11, 1, 11, 2), .kind = .word_highlight },
     });
@@ -5372,7 +6079,7 @@ test "View: rendered whitespace uses one theme color and guides paint over it" {
     const event = view_events.ViewConfigurationChangedEvent.init(
         editor_options.ConfigurationChangedEvent.init(&changed),
     );
-    _ = view.terminal_view_host.viewRef().onConfigurationChanged(&event);
+    view.terminal_view_host.editor.emitViewEvent(.{ .ViewConfigurationChanged = event });
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -5439,7 +6146,7 @@ test "View: space dot and tab arrow share the whitespace color" {
     const event = view_events.ViewConfigurationChangedEvent.init(
         editor_options.ConfigurationChangedEvent.init(&changed),
     );
-    _ = view.terminal_view_host.viewRef().onConfigurationChanged(&event);
+    view.terminal_view_host.editor.emitViewEvent(.{ .ViewConfigurationChanged = event });
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -5480,7 +6187,7 @@ test "View: rendered whitespace falls back to a dimmed foreground" {
     const event = view_events.ViewConfigurationChangedEvent.init(
         editor_options.ConfigurationChangedEvent.init(&changed),
     );
-    _ = view.terminal_view_host.viewRef().onConfigurationChanged(&event);
+    view.terminal_view_host.editor.emitViewEvent(.{ .ViewConfigurationChanged = event });
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -5727,6 +6434,8 @@ test "View: bracket guides follow pairs and highlight the active pair" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    // Upstream defaults bracket-pair guides off; this test exercises them.
+    view.terminal_view_host.options.set(.guides, .{ .bracket_pairs = .on, .highlight_active_bracket_pair = true, .indentation = true, .highlight_active_indentation = .on });
     try editor.setCursorPosition(Position.init(2, 1));
     try view.refresh();
 
@@ -5802,6 +6511,7 @@ test "View: last visible line keeps bracket guides closing below the viewport" {
     try editor.setCursorPosition(Position.init(3, 1));
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    view.terminal_view_host.options.set(.guides, .{ .bracket_pairs = .on, .highlight_active_bracket_pair = true, .indentation = true, .highlight_active_indentation = .on });
     view.setThemeColors(palette.interface());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -5952,7 +6662,7 @@ test "view: diagnostic decoration classes map to cell flags" {
 
 test "view: diagnostic flags select terminal underline styles" {
     var error_style = ui.style.PaintStyle{};
-    applyFlagPaint(&error_style, CellFlag.diagnostic_error, null);
+    applyFlagPaint(&error_style, CellFlag.diagnostic_error, null, false);
     try std.testing.expect(error_style.underline == true);
     try std.testing.expectEqual(ui.UnderlineStyle.curly, error_style.underline_style);
     try std.testing.expectEqual(@as(u8, 241), error_style.color.?.r);
@@ -5960,30 +6670,30 @@ test "view: diagnostic flags select terminal underline styles" {
     try std.testing.expectEqual(@as(u8, 76), error_style.color.?.b);
 
     var warning_style = ui.style.PaintStyle{};
-    applyFlagPaint(&warning_style, CellFlag.diagnostic_warning, null);
+    applyFlagPaint(&warning_style, CellFlag.diagnostic_warning, null, false);
     try std.testing.expectEqual(ui.UnderlineStyle.curly, warning_style.underline_style);
 
     var info_style = ui.style.PaintStyle{};
-    applyFlagPaint(&info_style, CellFlag.diagnostic_info, null);
+    applyFlagPaint(&info_style, CellFlag.diagnostic_info, null, false);
     try std.testing.expectEqual(ui.UnderlineStyle.curly, info_style.underline_style);
 
     var hint_style = ui.style.PaintStyle{};
-    applyFlagPaint(&hint_style, CellFlag.diagnostic_hint, null);
+    applyFlagPaint(&hint_style, CellFlag.diagnostic_hint, null, false);
     try std.testing.expectEqual(ui.UnderlineStyle.dotted, hint_style.underline_style);
 
     var unnecessary_style = ui.style.PaintStyle{};
-    applyFlagPaint(&unnecessary_style, CellFlag.diagnostic_unnecessary, null);
+    applyFlagPaint(&unnecessary_style, CellFlag.diagnostic_unnecessary, null, false);
     try std.testing.expect(unnecessary_style.dim == true);
     try std.testing.expect(unnecessary_style.underline == true);
     try std.testing.expectEqual(ui.UnderlineStyle.dashed, unnecessary_style.underline_style);
 
     var inline_unnecessary_style = ui.style.PaintStyle{};
-    applyFlagPaint(&inline_unnecessary_style, CellFlag.diagnostic_inline_unnecessary, null);
+    applyFlagPaint(&inline_unnecessary_style, CellFlag.diagnostic_inline_unnecessary, null, false);
     try std.testing.expect(inline_unnecessary_style.dim == true);
     try std.testing.expect(inline_unnecessary_style.underline != true);
 
     var deprecated_style = ui.style.PaintStyle{};
-    applyFlagPaint(&deprecated_style, CellFlag.diagnostic_deprecated, null);
+    applyFlagPaint(&deprecated_style, CellFlag.diagnostic_deprecated, null, false);
     try std.testing.expect(deprecated_style.strikethrough == true);
     try std.testing.expect(deprecated_style.underline != true);
 }
@@ -6008,7 +6718,7 @@ test "view: selection fallbacks match the upstream registry defaults" {
 
 test "view: selection paint replaces reverse video and stays below decorations" {
     var style = ui.style.PaintStyle{};
-    applyFlagPaint(&style, CellFlag.selected, null);
+    applyFlagPaint(&style, CellFlag.selected, null, false);
     try std.testing.expect(style.reverse != true);
     try std.testing.expectEqual(
         ui.cell.packColor(color(selection_background_dark)),
@@ -6022,7 +6732,7 @@ test "view: selection paint replaces reverse video and stays below decorations" 
     // `SelectionsOverlay` is added before `DecorationsOverlay`, so a find match
     // keeps its own background inside a selection.
     var combined = ui.style.PaintStyle{};
-    applyFlagPaint(&combined, CellFlag.selected | CellFlag.find_match, null);
+    applyFlagPaint(&combined, CellFlag.selected | CellFlag.find_match, null, false);
     try std.testing.expectEqual(
         ui.cell.packColor(color(find_match_background)),
         ui.cell.packColor(combined.background.?),
@@ -6110,6 +6820,11 @@ test "View: block decorations paint a bordered range under the text" {
 
     const box = view.surface.box_tree.find(node) orelse return error.MissingBox;
     try std.testing.expectEqual(@as(f64, @floatFromInt(editor.gutterWidth())), box.rect.x);
+
+    // The next frame updates the retained block node instead of recreating it.
+    try view.refresh();
+    try view.renderAnsi(&out.writer);
+    try std.testing.expectEqual(node, view.block_nodes.items[0]);
     // Line 2 starts at view row 1 and the range covers two rows.
     try std.testing.expectEqual(@as(f64, 1), box.rect.y);
     try std.testing.expectEqual(@as(f64, 2), box.rect.h);
@@ -6621,7 +7336,7 @@ test "View: gutter-only line highlight paints the margin" {
     const event = view_events.ViewConfigurationChangedEvent.init(
         editor_options.ConfigurationChangedEvent.init(&changed),
     );
-    _ = view.terminal_view_host.viewRef().onConfigurationChanged(&event);
+    view.terminal_view_host.editor.emitViewEvent(.{ .ViewConfigurationChanged = event });
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -6718,7 +7433,7 @@ test "View: focus-only line highlight follows forwarded focus" {
     const event = view_events.ViewConfigurationChangedEvent.init(
         editor_options.ConfigurationChangedEvent.init(&changed),
     );
-    _ = view.terminal_view_host.viewRef().onConfigurationChanged(&event);
+    view.terminal_view_host.editor.emitViewEvent(.{ .ViewConfigurationChanged = event });
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -6881,6 +7596,9 @@ test "View: top inset reserves rows above the text" {
     const view = try View.init(allocator, editor);
     defer view.deinit();
     view.setTopInset(1);
+    // The view and editor inset owners stay synchronized (T5).
+    try std.testing.expectEqual(@as(usize, 1), editor.top_inset_rows);
+    try std.testing.expectEqual(@as(usize, 1), view.top_inset_rows);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -6893,6 +7611,27 @@ test "View: top inset reserves rows above the text" {
     try std.testing.expectEqual(editorBrowser.MouseTargetType.content_empty, zone_target.type);
     const text_target = try view.mouseTargetAt(editor.gutterWidth() + 1, 1);
     try std.testing.expectEqual(editorBrowser.MouseTargetType.content_text, text_target.type);
+}
+
+test "View: fallback status row right-aligns the right text" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "one", "test.txt", 20, 3);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    view.setStatusText("left", "R");
+    try view.setStatusBarVisible(true);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const grid = view.surface.grid();
+    const row = view.surface.grid().rows - 1;
+    try std.testing.expectEqual(@as(u32, 'R'), grid.cluster[grid.index(editor.screen_width - 1, row)]);
 }
 
 test "View: bracket colorization follows a line insertion above the pair" {
@@ -6945,17 +7684,45 @@ test "View: ghost text starts at the caret, clips at the edge and leaves the buf
     const view = try View.init(allocator, editor);
     defer view.deinit();
     try editor.setCursorPosition(Position.init(1, 4));
+    var out = std.Io.Writer.Allocating.init(allocator);
+    defer out.deinit();
     try std.testing.expect(try view.ghost_text.show(Range.init(1, 1, 1, 4), "éxabcdefg"));
     try view.refresh();
-    const entries = view.terminal_view_host.viewRef().contentWidgets().entries.items;
-    try std.testing.expectEqual(@as(usize, 1), entries.len);
-    try std.testing.expectEqual(@as(usize, 0), entries[0].top);
-    try std.testing.expectEqual(editor.gutterWidth() + 2, entries[0].left);
+    try view.renderAnsi(&out.writer);
+    const grid = view.surface.grid();
+    const row = try grid.rowText(allocator, 0);
+    defer allocator.free(row);
+    try std.testing.expect(std.mem.indexOf(u8, row, "éxabcdefg") != null);
     var line = try editor.model.getLineContent(1);
     defer line.deinit();
     try std.testing.expectEqualStrings("éx", line.items);
     view.ghost_text.clear();
     try std.testing.expect(!try view.ghost_text.accept());
+}
+
+test "View: multi-line ghost text uses an additional-lines view zone" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "f()", "test.py", 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try editor.setCursorPosition(Position.init(1, 3));
+    try std.testing.expect(try view.ghost_text.show(Range.init(1, 1, 1, 4), "f(a,\nb,\nc)"));
+    try view.refresh();
+    var out = std.Io.Writer.Allocating.init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+    const grid = view.surface.grid();
+    const row0 = try grid.rowText(allocator, 0);
+    defer allocator.free(row0);
+    try std.testing.expect(std.mem.indexOf(u8, row0, "f(a,)") != null);
+    const row1 = try grid.rowText(allocator, 1);
+    defer allocator.free(row1);
+    try std.testing.expect(std.mem.indexOf(u8, row1, "b,") != null);
+    view.ghost_text.clear();
 }
 
 test "View: inline completion displays the projected suffix and accepts the provider range" {
@@ -7057,8 +7824,8 @@ test "View: embedded editor releases its mounted document before view-zone clipp
         }
     };
     var state: State = .{ .parent = parent, .child = child };
-    try parent.viewZones().changeViewZones(&state, State.add);
-    defer parent.viewZones().changeViewZones(&state, State.remove) catch {};
+    _ = try parent.viewZones().changeViewZones(&state, State.add);
+    defer _ = parent.viewZones().changeViewZones(&state, State.remove) catch {};
     try parent.paint();
     try std.testing.expect(child.isMounted());
     try std.testing.expectEqual(@as(usize, 0), state.removed);
@@ -7074,7 +7841,7 @@ test "View: embedded editor releases its mounted document before view-zone clipp
     try parent.paint();
     try std.testing.expect(child.isMounted());
     try std.testing.expectEqual(@as(usize, 2), state.removed);
-    try parent.viewZones().changeViewZones(&state, State.remove);
+    _ = try parent.viewZones().changeViewZones(&state, State.remove);
     try std.testing.expect(!child.isMounted());
     try std.testing.expectEqual(@as(usize, 3), state.removed);
     try parent.paint();

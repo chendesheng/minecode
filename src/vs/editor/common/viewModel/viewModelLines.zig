@@ -28,6 +28,8 @@ const LineTokens = @import("../tokens/lineTokens.zig").LineTokens;
 const ICursorSimpleModel = @import("../cursorCommon.zig").ICursorSimpleModel;
 const ICoordinatesConverter = @import("../coordinatesConverter.zig").ICoordinatesConverter;
 const ModelLineProjection = @import("./modelLineProjection.zig").ModelLineProjection;
+const ModelDecorationOptions = @import("../model.zig").ModelDecorationOptions;
+const ModelDeltaDecoration = @import("../model.zig").ModelDeltaDecoration;
 const inline_mod = @import("./inlineDecorations.zig");
 const InlineDecoration = inline_mod.InlineDecoration;
 const ModelLineProjectionData = @import("../modelLineProjectionData.zig").ModelLineProjectionData;
@@ -67,6 +69,10 @@ pub const ProjectedViewModelLines = struct {
     /// Model line ranges hidden by folding. The projections carry the actual
     /// visibility flag; this list is the normalized source used to rebuild it.
     hidden_ranges: ArrayList(Range),
+    /// Tracked decorations mirroring upstream `_hiddenAreasDecorationIds`; the
+    /// model adjusts them across edits so a fold stays on its content.
+    hidden_decoration_ids: []u64 = &.{},
+    hidden_options: ModelDecorationOptions = ModelDecorationOptions.init("hidden-area", .NeverGrowsWhenTypingAtEdges),
     /// Diagnostic counter: how many times the whole projection list was
     /// rebuilt. Incremental edit mapping must not bump this on a normal edit.
     rebuild_all_count: usize = 0,
@@ -132,6 +138,7 @@ pub const ProjectedViewModelLines = struct {
         self.projections.deinit();
         self.prefix.deinit();
         self.hidden_ranges.deinit();
+        self.model.getAllocator().free(self.hidden_decoration_ids);
         self.classifier.deinit();
         self.cursor_line_content.deinit();
         self.view_line_content.deinit();
@@ -202,9 +209,15 @@ pub const ProjectedViewModelLines = struct {
 
         if (rangesEqual(self.hidden_ranges.items, normalized)) return false;
 
-        self.hidden_ranges.clearRetainingCapacity();
-        try self.hidden_ranges.appendSlice(normalized);
+        const allocator = self.model.getAllocator();
+        var decorations = try allocator.alloc(ModelDeltaDecoration, normalized.len);
+        defer allocator.free(decorations);
+        for (normalized, 0..) |range, index| decorations[index] = .{ .range = range, .options = &self.hidden_options };
+        const ids = try self.model.deltaDecorations(self.hidden_decoration_ids, decorations, 0);
+        allocator.free(self.hidden_decoration_ids);
+        self.hidden_decoration_ids = ids;
 
+        try self.refreshHiddenRanges();
         var has_visible = false;
         for (self.projections.items, 0..) |*projection, index| {
             const hidden = self.isModelLineHidden(index + 1);
@@ -301,6 +314,7 @@ pub const ProjectedViewModelLines = struct {
         for (event.changes.items) |change| {
             switch (change) {
                 .flush => {
+                    try self.refreshHiddenRanges();
                     try self.rebuildAll();
                     return;
                 },
@@ -309,6 +323,31 @@ pub const ProjectedViewModelLines = struct {
                 .lineChanged => |changed| try self.replaceLine(changed.lineNumber),
                 .eolChanged => {},
             }
+        }
+        // Decorations already tracked the edit; re-read the ranges and bring
+        // every inserted/replaced projection in line with the new visibility.
+        try self.refreshHiddenRanges();
+        for (self.projections.items, 0..) |*projection, index| {
+            const hidden = self.isModelLineHidden(index + 1);
+            if (projection.isVisible() == hidden) {
+                projection.setVisible(!hidden);
+                self.prefix.setValue(index, projection.getViewLineCount());
+            }
+        }
+    }
+
+    fn refreshHiddenRanges(self: *ProjectedViewModelLines) !void {
+        var ranges = ArrayList(Range).init(self.allocator);
+        defer ranges.deinit();
+        for (self.hidden_decoration_ids) |id| {
+            const range = self.model.getDecorationRange(id) orelse continue;
+            try ranges.append(range);
+        }
+        self.hidden_ranges.clearRetainingCapacity();
+        if (ranges.items.len > 0) {
+            const normalized = try normalizeLineRanges(self.allocator, ranges.items);
+            defer self.allocator.free(normalized);
+            try self.hidden_ranges.appendSlice(normalized);
         }
     }
 
@@ -1276,6 +1315,32 @@ test "ProjectedViewModelLines: hidden areas remove view lines" {
     try std.testing.expect(!try lines.setHiddenAreas(&hidden));
     try std.testing.expect(try lines.setHiddenAreas(&.{}));
     try std.testing.expectEqual(@as(usize, 4), lines.getViewLineCount());
+}
+
+test "ProjectedViewModelLines: hidden areas track edits as decorations" {
+    const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
+    const InternalModelContentChangeEvent = @import("../textModelEvents.zig").InternalModelContentChangeEvent;
+
+    var ctx = try TestModel.init(std.testing.allocator, "a\nb\nc\nd", "nullLanguage");
+    defer ctx.deinit();
+    var lines = try ProjectedViewModelLines.init(std.testing.allocator, ctx.model, 80, 4, .None, .normal);
+    defer lines.deinit();
+    try std.testing.expect(try lines.setHiddenAreas(&.{Range.init(2, 1, 3, 1)}));
+    try std.testing.expectEqual(@as(usize, 2), lines.getViewLineCount());
+
+    try ctx.model.onDidChangeContentWithContext(&lines, struct {
+        fn cb(event: InternalModelContentChangeEvent, view_lines: *ProjectedViewModelLines) anyerror!void {
+            try view_lines.applyRawChanges(&event.rawContentChangedEvent);
+        }
+    }.cb);
+
+    // Insert a line before the fold; the tracked decoration moves down with
+    // its content instead of hiding the newly inserted line.
+    try ctx.applyEdit(Range.init(1, 2, 1, 2), "\nX");
+    try std.testing.expectEqual(@as(usize, 3), lines.getViewLineCount());
+    try std.testing.expect(!lines.isModelLineHidden(2));
+    try std.testing.expect(lines.isModelLineHidden(3));
+    try std.testing.expect(lines.isModelLineHidden(4));
 }
 
 test "ProjectedViewModelLines: incremental changes" {

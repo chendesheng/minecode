@@ -79,6 +79,8 @@ pub const HideUnchangedRegionsFeature = struct {
     side_by_side: bool = true,
     original_scroll_anchor: ?EditorScrollAnchor = null,
     modified_scroll_anchor: ?EditorScrollAnchor = null,
+    unchanged_region_background: ui.Color = .{ .r = 45, .g = 45, .b = 48 },
+    unchanged_region_foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },
 
     unchanged_decoration: model_mod.ModelDecorationOptions = blk: {
         var options = model_mod.ModelDecorationOptions.init("unchanged lines", .AlwaysGrowsWhenTypingAtEdges);
@@ -93,6 +95,11 @@ pub const HideUnchangedRegionsFeature = struct {
         options.zIndex = 10001;
         break :blk options;
     },
+
+    pub fn setRegionColors(self: *HideUnchangedRegionsFeature, background: ui.Color, foreground: ui.Color) void {
+        self.unchanged_region_background = background;
+        self.unchanged_region_foreground = foreground;
+    }
 
     const Drag = struct {
         binding: *Binding,
@@ -182,6 +189,10 @@ pub const HideUnchangedRegionsFeature = struct {
             if (!compact_mode) try self.appendControl(node, true);
             const center = try appendLabel(node, label);
             try center.addClass(css.Class.center);
+            center.setStyle(.{
+                .background = self.pane.owner.unchanged_region_background,
+                .color = self.pane.owner.unchanged_region_foreground,
+            });
             if (!compact_mode and count != 0) try self.appendBreadcrumbs(node, compact, r.getHiddenModifiedRange());
             if (!compact_mode) try self.appendControl(node, false);
             try node.setAttribute("aria-label", label);
@@ -487,7 +498,7 @@ pub const HideUnchangedRegionsFeature = struct {
         defer self.alignment.endBatch();
         for ([_]*Pane{ &self.original, &self.modified }) |pane| {
             pane.editor.removeViewEventHandler(&pane.handler);
-            pane.zones.changeViewZones(pane, removeZones) catch {};
+            _ = pane.zones.changeViewZones(pane, removeZones) catch {};
             self.allocator.free(pane.bindings);
             const ids = pane.editor.model.deltaDecorations(pane.decoration_ids, &.{}, if (pane.original) 1002 else 1003) catch &.{};
             self.allocator.free(ids);
@@ -549,7 +560,7 @@ pub const HideUnchangedRegionsFeature = struct {
             self.alignment.beginBatch();
             defer self.alignment.endBatch();
             for ([_]*Pane{ &self.original, &self.modified }) |pane| {
-                try pane.zones.changeViewZones(pane, removeZones);
+                _ = try pane.zones.changeViewZones(pane, removeZones);
                 self.allocator.free(pane.bindings);
                 pane.bindings = &.{};
             }
@@ -585,7 +596,7 @@ pub const HideUnchangedRegionsFeature = struct {
         const count = self.regionCount();
         for ([_]*Pane{ &self.original, &self.modified }) |pane| {
             if (pane.bindings.len != count) {
-                try pane.zones.changeViewZones(pane, removeZones);
+                _ = try pane.zones.changeViewZones(pane, removeZones);
                 const bindings = try self.allocator.alloc(Binding, count);
                 self.allocator.free(pane.bindings);
                 pane.bindings = bindings;
@@ -598,7 +609,7 @@ pub const HideUnchangedRegionsFeature = struct {
                 if (range.toInclusiveRange()) |inclusive| try hidden.append(self.allocator, inclusive);
             }
             try pane.editor.setHiddenAreas(hidden.items);
-            try pane.zones.changeViewZones(pane, updateZones);
+            _ = try pane.zones.changeViewZones(pane, updateZones);
             try self.updateDecorations(pane);
         }
     }

@@ -709,8 +709,7 @@ pub const ICodeEditorViewState = struct {
     pub fn deinit(self: *ICodeEditorViewState, allocator: Allocator) void {
         allocator.free(self.cursorState);
         self.cursorState = &.{};
-        if (self.contributionsState.@"editor.contrib.folding") |*state| state.deinit(allocator);
-        self.contributionsState.@"editor.contrib.folding" = null;
+        self.contributionsState.deinit(allocator);
     }
 };
 
@@ -808,6 +807,9 @@ pub const Editor = struct {
     has_word_highlights: bool = false,
     hover_visible: bool = false,
     hover_focused: bool = false,
+    /// Upstream `ViewModel.focus` projection. The terminal view forwards
+    /// focus through `IViewModel.setFocus`; embedded editors keep their own.
+    view_focus: bool = false,
     inline_message_visible: bool = false,
     rename_available: bool = false,
     rename_input_visible: bool = false,
@@ -2324,6 +2326,14 @@ pub const Editor = struct {
         self.on_did_change_quick_diff_context.fire({}) catch {};
     }
 
+    pub fn setViewFocus(self: *Editor, focused: bool) void {
+        self.view_focus = focused;
+    }
+
+    pub fn hasViewFocus(self: *const Editor) bool {
+        return self.view_focus;
+    }
+
     pub fn setHoverState(self: *Editor, visible: bool, focused: bool) void {
         if (self.hover_visible == visible and self.hover_focused == focused) return;
         self.hover_visible = visible;
@@ -3546,8 +3556,18 @@ pub const Editor = struct {
     /// Content widgets anchor to model positions, so the view needs the same
     /// model-to-view conversion the cursor uses.
     pub fn viewPositionOfModelPosition(self: *Editor, model_position: Position) Position {
+        return self.viewPositionOfModelPositionWithAffinity(model_position, .None);
+    }
+
+    /// Port of the affinity-aware view-model conversion used by content
+    /// widget anchors and injected text.
+    pub fn viewPositionOfModelPositionWithAffinity(
+        self: *Editor,
+        model_position: Position,
+        affinity: @import("../../../common/model.zig").PositionAffinity,
+    ) Position {
         const converter = self.converter.interface();
-        return converter.convertModelPositionToViewPosition(converter.context, model_position, .None, false, false);
+        return converter.convertModelPositionToViewPosition(converter.context, model_position, affinity, false, false);
     }
 
     /// Maps a visible cell offset within a view line to the model position.
@@ -4739,8 +4759,8 @@ pub const Editor = struct {
             .position = selection.getPosition(),
         };
         const state = @import("../../../common/viewModel/viewModelImpl.zig").saveState(&self.view_lines, self.converter.interface(), &self.view_layout);
-        var contributions_state = self.contributions.saveViewState();
-        contributions_state.@"editor.contrib.folding" = if (self.folding_override == false) null else try self.folding.saveViewState(allocator);
+        var contributions_state = try self.contributions.saveViewState(allocator);
+        try contributions_state.setFolding(allocator, if (self.folding_override == false) null else try self.folding.saveViewState(allocator));
         return .{
             .cursorState = cursor_state,
             .viewState = state,
@@ -4759,12 +4779,12 @@ pub const Editor = struct {
             }
             try self.setSelections(selections);
         }
-        if (self.folding_override != false) if (state.contributionsState.@"editor.contrib.folding") |folding_state| {
+        if (self.folding_override != false) if (state.contributionsState.getFolding()) |folding_state| {
             if (self.folding_dirty) try self.refreshFolding();
             try self.folding.restoreViewState(folding_state);
             try self.applyFoldingVisibility();
         };
-        self.contributions.restoreViewState(state.contributionsState);
+        try self.contributions.restoreViewState(state.contributionsState, self.allocator);
         self.restoreScrollState(state.viewState);
     }
 
@@ -5705,10 +5725,11 @@ test "Editor: scroll height and absolute top line follow the viewport" {
     }
 
     try std.testing.expectEqual(@as(usize, 12), editor.viewLineCount());
-    try std.testing.expectEqual(@as(usize, 12), editor.scrollHeight());
+    // scrollBeyondLastLine extends the scroll range by the viewport remainder.
+    try std.testing.expectEqual(@as(usize, 15), editor.scrollHeight());
 
     try std.testing.expect(editor.setTopViewLine(99));
-    try std.testing.expectEqual(@as(usize, 9), editor.topViewLine());
+    try std.testing.expectEqual(@as(usize, 12), editor.topViewLine());
     try std.testing.expect(editor.setTopViewLine(0));
     try std.testing.expectEqual(@as(usize, 1), editor.topViewLine());
     try std.testing.expect(!editor.setTopViewLine(1));

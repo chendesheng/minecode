@@ -267,6 +267,9 @@ pub const CursorSurroundingLinesStyle = enum { default_, all };
 
 pub const RenderFinalNewline = enum { off, on, dimmed };
 
+/// Upstream `editor.renderValidationDecorations`.
+pub const RenderValidationDecorations = enum { editable, on, off };
+
 pub const ExperimentalWhitespaceRendering = enum { svg, font, off };
 
 pub const GpuAcceleration = enum { off, on };
@@ -295,6 +298,24 @@ pub const GuideSetting = enum { off, on, active };
 
 /// Upstream `boolean | 'always'` indentation highlight setting.
 pub const GuideHighlightSetting = enum { off, on, always };
+
+/// Upstream `editor.snippetSuggestions`.
+pub const SnippetSuggestions = enum { top, bottom, @"inline", none };
+
+/// Upstream `InternalQuickSuggestionsOptions`.
+pub const QuickSuggestionsOptions = struct {
+    other: bool = true,
+    comments: bool = false,
+    strings: bool = false,
+
+    pub fn allows(self: QuickSuggestionsOptions, token_type: @import("../encodedTokenAttributes.zig").StandardTokenType) bool {
+        return switch (token_type) {
+            .Comment => self.comments,
+            .String, .RegEx => self.strings,
+            else => self.other,
+        };
+    }
+};
 
 /// Port of `InternalParameterHintOptions`.
 pub const InlayHintsEnabled = enum { on, off, offUnlessPressed, onUnlessPressed };
@@ -471,6 +492,7 @@ pub const EditorLayoutInfo = struct {
 /// any other option is a compile error rather than a silent default.
 pub fn OptionValueType(comptime option: EditorOption) type {
     return switch (option) {
+        .quickSuggestions => QuickSuggestionsOptions,
         .allowOverflow,
         .columnSelection,
         .codeLens,
@@ -495,11 +517,16 @@ pub fn OptionValueType(comptime option: EditorOption) type {
         .selectOnLineNumbers,
         .tabFocusMode,
         .wordWrapIndicator,
+        .showDeprecated,
+        .suggestOnTriggerCharacters,
+        .acceptSuggestionOnEnter,
+        .acceptSuggestionOnCommitCharacter,
         .folding,
         .foldingHighlight,
         .foldingImportsByDefault,
         .effectiveEditContext,
         .effectiveAllowVariableFonts,
+        .allowVariableLineHeights,
         .allowVariableFonts,
         .allowVariableFontsInAccessibilityMode,
         => bool,
@@ -512,7 +539,9 @@ pub fn OptionValueType(comptime option: EditorOption) type {
         .occurrencesHighlightDelay,
         .overviewRulerLanes,
         .revealHorizontalRightPadding,
+        .scrollBeyondLastColumn,
         .stopRenderingLineAfter,
+        .quickSuggestionsDelay,
         .wordWrapColumn,
         => i32,
 
@@ -539,6 +568,7 @@ pub fn OptionValueType(comptime option: EditorOption) type {
         .occurrencesHighlight => OccurrencesHighlight,
         .matchBrackets => MatchBrackets,
         .renderFinalNewline => RenderFinalNewline,
+        .renderValidationDecorations => RenderValidationDecorations,
         .renderLineHighlight => RenderLineHighlight,
         .renderWhitespace => RenderWhitespace,
         .experimentalWhitespaceRendering => ExperimentalWhitespaceRendering,
@@ -547,6 +577,7 @@ pub fn OptionValueType(comptime option: EditorOption) type {
         .wordWrapOverride1, .wordWrapOverride2 => WordWrapOverride,
         .foldingStrategy => FoldingStrategy,
         .showFoldingControls => ShowFoldingControls,
+        .snippetSuggestions => SnippetSuggestions,
         .accessibilitySupport => AccessibilitySupport,
         .wrappingIndent => WrappingIndent,
 
@@ -584,6 +615,18 @@ pub const IComputedEditorOptions = struct {
         return @as(*const OptionValueType(option), @ptrCast(@alignCast(value_ptr))).*;
     }
 };
+
+/// Port of `filterValidationDecorations`.
+pub fn filterValidationDecorations(options: IComputedEditorOptions) bool {
+    const render = options.get(.renderValidationDecorations);
+    if (render == .editable) return options.get(.readOnly);
+    return render != .on;
+}
+
+/// Port of `filterFontDecorations`.
+pub fn filterFontDecorations(options: IComputedEditorOptions) bool {
+    return !options.get(.effectiveAllowVariableFonts);
+}
 
 //#endregion
 

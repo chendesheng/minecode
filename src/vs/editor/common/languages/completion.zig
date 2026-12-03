@@ -28,6 +28,13 @@ pub const TextEdit = struct {
     new_text: []const u8,
 };
 
+/// `CompletionItem.command`: executed after the item is accepted.
+pub const CompletionCommand = struct {
+    id: []const u8,
+    title: []const u8 = "",
+    arguments: ?std.json.Value = null,
+};
+
 pub const CompletionItem = struct {
     label: []const u8,
     label_detail: ?[]const u8 = null,
@@ -47,6 +54,7 @@ pub const CompletionItem = struct {
     tags: u32 = 0,
     provider_index: usize = 0,
     resolved: bool = false,
+    command: ?CompletionCommand = null,
 };
 
 pub const CompletionList = struct {

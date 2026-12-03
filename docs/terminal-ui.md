@@ -1434,6 +1434,11 @@ Library constraints:
   stack. The browser's multi-row diff/side-by-side inline-edit views, long
   distance hint widgets and gutter menus are not ported; the terminal keeps the
   target-range preview and the jump/accept behavior instead.
+- Every terminal row is exactly one cell high. The upstream
+  `LineHeightsManager` and its tests are ported, and
+  `editor.allowVariableLineHeights` is mapped, but no terminal paint path
+  installs custom row heights; variable line heights are a documented cell-grid
+  limitation. See `docs/design.md`.
 - Block decorations are ported from
   `src/vs/editor/browser/viewParts/blockDecorations/blockDecorations.zig`.
   The view part computes the upstream `blockClassName` ranges and the
@@ -1992,7 +1997,10 @@ Library constraints:
   strokes or vertical glyphs and follow the tree guide setting. The renderer
   maps text overflow to cell-width ellipses.
   **Open in editor** opens a pinned Search Editor. Its query controls share the
-  Search widget, including context lines and file filters. The pane runs an
+  Search widget, including context lines and file filters. The query form is a
+  host-composited cell surface above the mounted result editor (the terminal
+  equivalent of upstream’s sibling DOM containers); the editor’s top inset
+  reserves its rows. The pane runs an
   independent search and updates the generated, read-only result model using
   the bundled Search Result TextMate grammar. Opening a result uses the file
   path and source line from the serialization. The result editor uses the

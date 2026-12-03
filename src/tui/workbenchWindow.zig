@@ -187,6 +187,7 @@ const ImagePreviewEditorInputSerializer = @import("../vs/workbench/contrib/media
 const MediaPreviewStatus = @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewStatusBar.zig").MediaPreviewStatus;
 const media_actions = @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewActions.zig");
 const std_uri = @import("../vs/base/common/stdUri.zig");
+const definitions_peek_mod = @import("definitionsPeek.zig");
 const MarkerService = @import("../vs/platform/markers/common/markerService.zig").MarkerService;
 const MarkerChangeEvent = @import("../vs/platform/markers/common/markerService.zig").MarkerChangeEvent;
 const MarkerDecorationsService = @import("../vs/editor/common/services/markerDecorationsService.zig").MarkerDecorationsService;
@@ -528,6 +529,10 @@ pub const TerminalWorkbench = struct {
     json_features: ?*@import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures = null,
     json_activation: ?*JsonClientActivation = null,
     language_features: ?*LanguageFeaturesService = null,
+    sticky_definition_position: ?@import("../vs/editor/common/core/position.zig").Position = null,
+    sticky_definition_version: u64 = std.math.maxInt(u64),
+    sticky_definition_present: bool = false,
+    definitions_peek: ?*definitions_peek_mod.DefinitionsPeek = null,
     document_semantic_tokens: ?*@import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
     marker_service: ?*MarkerService = null,
     marker_decorations: ?*MarkerDecorationsService = null,
@@ -587,6 +592,10 @@ pub const TerminalWorkbench = struct {
         self.previous_state = state;
         const previous_editor_state = if (state) |previous| previous.data else null;
         self.references_view_registered = false;
+        self.sticky_definition_position = null;
+        self.sticky_definition_version = std.math.maxInt(u64);
+        self.sticky_definition_present = false;
+        self.definitions_peek = null;
         self.allocator = allocator;
         self.view_factory = view_factory;
         self.io = io;
@@ -2061,6 +2070,10 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn deinit(self: *TerminalWorkbench) void {
+        if (self.definitions_peek) |peek| {
+            peek.deinit();
+            self.definitions_peek = null;
+        }
         if (self.language_status_contribution) |contribution| contribution.deinit();
         self.language_status_contribution = null;
         self.cancelJsonActivation();
@@ -3355,7 +3368,109 @@ pub const TerminalWorkbench = struct {
     }
 
     fn inlayHintsServices(self: *TerminalWorkbench, features: *LanguageFeaturesService) @import("../vs/editor/contrib/inlayHints/browser/inlayHintsController.zig").Services {
-        return .{ .registry = &features.inlay_hints_provider, .window = &self.window_events, .opener = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(), .commands = self.providerCommandHost() };
+        return .{
+            .registry = &features.inlay_hints_provider,
+            .window = &self.window_events,
+            .opener = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(),
+            .commands = self.providerCommandHost(),
+            .show_context_menu = inlayHintMenu,
+            .menu_context = self,
+        };
+    }
+
+    fn inlayHintMenu(
+        context: *anyopaque,
+        _: *@import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor,
+        part: *const @import("../vs/editor/contrib/inlayHints/browser/inlayHints.zig").RenderedInlayHintLabelPart,
+        x: usize,
+        y: usize,
+    ) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        if (part.index >= part.item.hint.label.len) return;
+        const label = part.item.hint.label[part.index];
+        if (label.location == null and label.command == null) return;
+        const tab = self.activeTab() orelse return;
+        const ContextMenu = @import("../vs/platform/contextview/browser/contextMenuHandler.zig").Menu;
+        const lang = @import("../vs/editor/common/languages.zig");
+        const Context = struct {
+            allocator: std.mem.Allocator,
+            opener: @import("../vs/platform/opener/common/opener.zig").IOpenerService,
+            commands: lang.CommandHost,
+            workbench: *TerminalWorkbench,
+            label: lang.InlayHintLabelPart,
+        };
+        const menu = ContextMenu.init(self.allocator, Context{
+            .allocator = self.allocator,
+            .opener = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(),
+            .commands = self.providerCommandHost(),
+            .workbench = self,
+            .label = .{ .label = "" },
+        }, struct {
+            fn run(menu_context: *Context, id: []const u8) anyerror!void {
+                const locations = @import("../vs/editor/contrib/inlayHints/browser/inlayHintsLocations.zig");
+                if (std.mem.eql(u8, id, "inlay.openLocation")) {
+                    if (menu_context.label.location) |location| {
+                        if (try menu_context.workbench.openInlayLocation(location)) return;
+                    }
+                    try locations.openPart(menu_context.allocator, menu_context.label, menu_context.opener, menu_context.commands);
+                } else if (std.mem.eql(u8, id, "inlay.goTypeDefinition")) {
+                    if (menu_context.label.location) |location| {
+                        _ = menu_context.workbench.openInlayNavigation(location, .type_definition, false) catch false;
+                    }
+                } else if (std.mem.eql(u8, id, "inlay.goImplementation")) {
+                    if (menu_context.label.location) |location| {
+                        _ = menu_context.workbench.openInlayNavigation(location, .implementation, false) catch false;
+                    }
+                } else if (std.mem.eql(u8, id, "inlay.goReferences")) {
+                    if (menu_context.label.location) |location| {
+                        _ = menu_context.workbench.openInlayNavigation(location, .references, false) catch false;
+                    }
+                } else if (std.mem.eql(u8, id, "inlay.peekDefinition")) {
+                    if (menu_context.label.location) |location| {
+                        _ = menu_context.workbench.openInlayNavigation(location, .definition, true) catch false;
+                    }
+                } else if (std.mem.eql(u8, id, "inlay.peekTypeDefinition")) {
+                    if (menu_context.label.location) |location| {
+                        _ = menu_context.workbench.openInlayNavigation(location, .type_definition, true) catch false;
+                    }
+                } else if (std.mem.eql(u8, id, "inlay.peekImplementation")) {
+                    if (menu_context.label.location) |location| {
+                        _ = menu_context.workbench.openInlayNavigation(location, .implementation, true) catch false;
+                    }
+                } else if (std.mem.eql(u8, id, "inlay.peekReferences")) {
+                    if (menu_context.label.location) |location| {
+                        _ = menu_context.workbench.openInlayNavigation(location, .references, true) catch false;
+                    }
+                } else if (std.mem.eql(u8, id, "inlay.runCommand")) {
+                    if (menu_context.label.command) |command| try menu_context.commands.execute(menu_context.commands.context, command);
+                }
+            }
+        }.run) catch return;
+        const arena = menu.arena.allocator();
+        const menu_context = menu.getActionsContext(Context).?;
+        menu_context.label = .{
+            .label = arena.dupe(u8, label.label) catch "",
+            .tooltip = null,
+            .location = if (label.location) |location| .{ .uri = arena.dupe(u8, location.uri) catch "", .range = location.range } else null,
+            .command = if (label.command) |command| .{ .id = arena.dupe(u8, command.id) catch "", .title = arena.dupe(u8, command.title) catch "" } else null,
+        };
+        if (menu_context.label.location != null) {
+            menu.add("inlay.openLocation", .{ .label = "Go to Definition" }) catch {};
+            menu.add("inlay.goTypeDefinition", .{ .label = "Go to Type Definition" }) catch {};
+            menu.add("inlay.goImplementation", .{ .label = "Go to Implementations" }) catch {};
+            menu.add("inlay.goReferences", .{ .label = "Go to References" }) catch {};
+            menu.separator() catch {};
+            menu.add("inlay.peekDefinition", .{ .label = "Peek Definition" }) catch {};
+            menu.add("inlay.peekTypeDefinition", .{ .label = "Peek Type Definition" }) catch {};
+            menu.add("inlay.peekImplementation", .{ .label = "Peek Implementations" }) catch {};
+            menu.add("inlay.peekReferences", .{ .label = "Peek References" }) catch {};
+        }
+        if (menu_context.label.command != null) {
+            menu.separator() catch {};
+            menu.add("inlay.runCommand", .{ .label = menu_context.label.command.?.title }) catch {};
+        }
+        const surface = tab.view.surfaceContext();
+        self.context_menu_api.showContextMenu(menu, .{ .x = surface.x + x, .y = surface.y + y, .opening_press = true }) catch menu.deinit();
     }
 
     fn semanticTokensServices(self: *TerminalWorkbench, features: *LanguageFeaturesService) ?@import("../vs/editor/contrib/semanticTokens/browser/viewportSemanticTokens.zig").Services {
@@ -3374,13 +3489,187 @@ pub const TerminalWorkbench = struct {
         }.get, .{}) catch null;
     }
 
+    fn stickyHasDefinition(context: *anyopaque, position: @import("../vs/editor/common/core/position.zig").Position) bool {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const tab = self.activeTab() orelse return false;
+        if (!tab.editor.hasModel()) return false;
+        const version = tab.editor.model.getVersionId();
+        if (self.sticky_definition_position) |cached| {
+            if (std.meta.eql(cached, position) and self.sticky_definition_version == version) return self.sticky_definition_present;
+        }
+        self.sticky_definition_position = position;
+        self.sticky_definition_version = version;
+        self.sticky_definition_present = false;
+        const features = self.language_features orelse return false;
+        const links = @import("../vs/editor/contrib/gotoSymbol/browser/goToSymbol.zig").getDefinitionsAtPosition(
+            self.allocator,
+            &features.definition_provider,
+            tab.editor.model,
+            position,
+            false,
+            .None,
+        ) catch return false;
+        defer {
+            for (links) |link| self.allocator.free(link.uri);
+            self.allocator.free(links);
+        }
+        self.sticky_definition_present = links.len > 0;
+        return self.sticky_definition_present;
+    }
+
+    fn stickyGoToDefinition(context: *anyopaque, position: @import("../vs/editor/common/core/position.zig").Position) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const features = self.language_features orelse return;
+        const tab = self.activeTab() orelse return;
+        if (!tab.editor.hasModel()) return;
+        const links = @import("../vs/editor/contrib/gotoSymbol/browser/goToSymbol.zig").getDefinitionsAtPosition(
+            self.allocator,
+            &features.definition_provider,
+            tab.editor.model,
+            position,
+            false,
+            .None,
+        ) catch return;
+        defer {
+            for (links) |link| self.allocator.free(link.uri);
+            self.allocator.free(links);
+        }
+        if (links.len == 0) return;
+        self.navigateDefinitionLinks(links, position);
+    }
+
+    /// Resolves the target location's symbol definitions for the inlay go-to
+    /// action; returns false when the location is in another file/unresolved.
+    fn openInlayLocation(self: *TerminalWorkbench, location: @import("../vs/editor/common/languages.zig").Location) !bool {
+        return self.openInlayNavigation(location, .definition, false);
+    }
+
+    const InlayNavigation = enum { definition, type_definition, implementation, references };
+
+    fn openInlayNavigation(self: *TerminalWorkbench, location: @import("../vs/editor/common/languages.zig").Location, kind: InlayNavigation, force_peek: bool) !bool {
+        const tab = self.activeTab() orelse return false;
+        if (!tab.editor.hasModel()) return false;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const current = std_uri.resourceKey(arena.allocator(), tab.editor.model.uri()) catch return false;
+        if (!std.mem.eql(u8, current, location.uri)) return false;
+        const features = self.language_features orelse return false;
+        const symbols = @import("../vs/editor/contrib/gotoSymbol/browser/goToSymbol.zig");
+        const position = location.range.getStartPosition();
+        const links = switch (kind) {
+            .definition => try symbols.getDefinitionsAtPosition(self.allocator, &features.definition_provider, tab.editor.model, position, false, .None),
+            .type_definition => try symbols.getTypeDefinitionsAtPosition(self.allocator, &features.type_definition_provider, tab.editor.model, position, false, .None),
+            .implementation => try symbols.getImplementationsAtPosition(self.allocator, &features.implementation_provider, tab.editor.model, position, false, .None),
+            .references => try symbols.getReferencesAtPosition(self.allocator, &features.reference_provider, tab.editor.model, position, true, false, .None),
+        };
+        defer {
+            for (links) |link| self.allocator.free(link.uri);
+            self.allocator.free(links);
+        }
+        if (links.len == 0) return false;
+        if (force_peek) {
+            const title = switch (kind) {
+                .definition => "Definitions",
+                .type_definition => "Type Definitions",
+                .implementation => "Implementations",
+                .references => "References",
+            };
+            self.showDefinitionsPeek(links, location.range.getStartPosition(), title);
+        } else {
+            self.navigateDefinitionLinks(links, location.range.getStartPosition());
+        }
+        return true;
+    }
+
+    fn navigateDefinitionLinks(self: *TerminalWorkbench, links: []const @import("../vs/editor/common/languages.zig").LocationLink, anchor: @import("../vs/editor/common/core/position.zig").Position) void {
+        if (links.len == 1) {
+            self.navigateToLink(links[0]) catch {};
+            return;
+        }
+        self.showDefinitionsPeek(links, anchor, "Definitions");
+    }
+
+    pub fn showDefinitionsPeek(self: *TerminalWorkbench, links: []const @import("../vs/editor/common/languages.zig").LocationLink, anchor: @import("../vs/editor/common/core/position.zig").Position, title: []const u8) void {
+        const tab = self.activeTab() orelse return;
+        if (self.definitions_peek) |old| {
+            old.deinit();
+            self.definitions_peek = null;
+        }
+        const peek = definitions_peek_mod.DefinitionsPeek.create(self.allocator, tab.view, .{
+            .context = self,
+            .navigate = definitionsPeekNavigate,
+        }) catch return;
+        self.definitions_peek = peek;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var entries: std.ArrayList(definitions_peek_mod.Entry) = .empty;
+        defer entries.deinit(self.allocator);
+        for (links) |link| {
+            const parsed = std.Uri.parse(link.uri) catch continue;
+            const path = std_uri.path(parsed, a) catch link.uri;
+            const label = std.fmt.allocPrint(a, "{s}:{d}:{d}", .{
+                std.fs.path.basename(path),
+                link.target_selection_range.startLineNumber,
+                link.target_selection_range.startColumn,
+            }) catch continue;
+            var detail: []const u8 = "";
+            if (tab.editor.hasModel()) {
+                const current = std_uri.resourceKey(a, tab.editor.model.uri()) catch "";
+                if (std.mem.eql(u8, current, link.uri)) {
+                    const line = tab.editor.model.getLineContent(link.target_selection_range.startLineNumber) catch null;
+                    if (line) |content| {
+                        defer content.deinit();
+                        var value = content.items;
+                        while (value.len > 0 and (value[value.len - 1] == '\n' or value[value.len - 1] == '\r')) value = value[0 .. value.len - 1];
+                        detail = std.fmt.allocPrint(a, "{s}", .{value}) catch "";
+                    }
+                }
+            }
+            entries.append(self.allocator, .{ .link = link, .label = label, .detail = detail }) catch break;
+        }
+        peek.show(anchor, title, entries.items) catch {
+            peek.deinit();
+            self.definitions_peek = null;
+        };
+    }
+
+    fn definitionsPeekNavigate(context: *anyopaque, link: @import("../vs/editor/common/languages.zig").LocationLink) void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        self.navigateToLink(link) catch {};
+    }
+
+    fn keybindingLabelForCommand(context: ?*anyopaque, command_id: []const u8) ?[]const u8 {
+        const service: *keybinding_service.KeybindingService = @ptrCast(@alignCast(context orelse return null));
+        return service.labelForCommand(command_id);
+    }
+
     fn codeActionServices(self: *TerminalWorkbench, features: *LanguageFeaturesService) @import("../vs/editor/contrib/codeAction/browser/codeActionController.zig").Services {
         const configuration = self.textResourceConfiguration();
-        return .{ .registry = &features.code_action_provider, .markers = self.marker_service, .window = &self.window_events, .action_widget = self.action_widget_api, .bulk_edit = self.bulk_edit_api, .commands = self.providerCommandHost(), .configuration = configuration };
+        return .{
+            .registry = &features.code_action_provider,
+            .markers = self.marker_service,
+            .window = &self.window_events,
+            .action_widget = self.action_widget_api,
+            .bulk_edit = self.bulk_edit_api,
+            .commands = self.providerCommandHost(),
+            .configuration = configuration,
+            .keybinding_label = keybindingLabelForCommand,
+            .keybinding_context = if (self.global_service) |service| @ptrCast(service) else null,
+        };
     }
 
     fn attachLanguageContributionServices(self: *TerminalWorkbench, tab: *Tab) void {
-        tab.attachHoverServices((editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(), .{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext() });
+        tab.attachCommandHost(self.providerCommandHost());
+        tab.attachStickyMenuServices(.{ .menu = self.context_menu_api, .commands = self.providerCommandHost() });
+        tab.attachStickyDefinitionHost(.{ .context = self, .go = stickyGoToDefinition, .has = stickyHasDefinition });
+        tab.attachHoverServices(
+            (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(),
+            .{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext() },
+            self.clipboard_api,
+            keybindingLabelForCommand,
+            if (self.global_service) |service| @ptrCast(service) else null,
+        );
         const features = self.language_features orelse return;
         tab.attachCodeActionServices(self.codeActionServices(features));
         tab.attachRenameServices(self.renameServices(features));
@@ -3395,7 +3684,7 @@ pub const TerminalWorkbench = struct {
         const features = self.language_features orelse return;
         widget.original_editor.attachLanguageServices(features, self.marker_service, self.marker_decorations);
         widget.modified_editor.attachLanguageServices(features, self.marker_service, self.marker_decorations);
-        widget.attachNativeLanguageServices(.{ .features = features, .cache = self.code_lens_cache, .commands = self.providerCommandHost(), .code_actions = self.codeActionServices(features), .rename = self.renameServices(features), .semantic_tokens = self.semanticTokensServices(features), .inlay_hints = self.inlayHintsServices(features), .opener = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(), .hover_menus = .{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext() }, .marker_navigation = self.markerNavigationServices(), .window = &self.window_events });
+        widget.attachNativeLanguageServices(.{ .features = features, .cache = self.code_lens_cache, .commands = self.providerCommandHost(), .code_actions = self.codeActionServices(features), .rename = self.renameServices(features), .semantic_tokens = self.semanticTokensServices(features), .inlay_hints = self.inlayHintsServices(features), .opener = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(), .hover_menus = .{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext() }, .clipboard = self.clipboard_api, .keybinding_label = keybindingLabelForCommand, .keybinding_context = if (self.global_service) |service| @ptrCast(service) else null, .marker_navigation = self.markerNavigationServices(), .window = &self.window_events });
     }
 
     fn markerNavigationServices(self: *TerminalWorkbench) ?@import("../vs/editor/contrib/gotoError/browser/gotoError.zig").Services {

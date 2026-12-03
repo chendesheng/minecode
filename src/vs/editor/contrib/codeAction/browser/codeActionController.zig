@@ -34,6 +34,8 @@ pub const Services = struct {
     bulk_edit: bulk.IBulkEditService,
     commands: language.CommandHost,
     configuration: ?resource_config.ITextResourceConfigurationService = null,
+    keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
+    keybinding_context: ?*anyopaque = null,
 };
 
 pub const CodeActionController = struct {
@@ -100,7 +102,7 @@ pub const CodeActionController = struct {
         if (self.model) |model| model.dispose();
         self.model = null;
         self.clearActive();
-        if (self.lightbulb) |*widget| widget.unbind();
+        if (self.lightbulb) |*widget| widget.deinit();
         self.lightbulb = null;
         if (self.view != null) if (self.editor.getInstantiatedContribution(MessageController)) |message| message.unbind();
         self.services = null;
@@ -183,7 +185,11 @@ pub const CodeActionController = struct {
                 }
                 self.clearActive();
                 self.active = actions;
-                if (self.lightbulb) |*widget| widget.update(actions, triggered.position, self.view.?.terminal_view_host.options.get(.lightbulb).enabled);
+                const quick_fix_keybinding = if (self.services) |current_services|
+                    if (current_services.keybinding_label) |resolve| resolve(current_services.keybinding_context, "editor.action.quickFix") orelse "" else ""
+                else
+                    "";
+                if (self.lightbulb) |*widget| widget.update(actions, triggered.position, self.view.?.terminal_view_host.options.get(.lightbulb).enabled, quick_fix_keybinding);
                 if (triggered.trigger.type != .Invoke) return;
                 const trigger = triggered.trigger;
                 const scoped = trigger.filter.include != null;
@@ -251,7 +257,13 @@ pub const CodeActionController = struct {
         defer scratch.deinit();
         const a = scratch.allocator();
         var items: std.ArrayList(action_list.IActionListItem) = .empty;
-        try items.appendSlice(a, try @import("codeActionMenu.zig").toMenuItems(a, actions, self.showHeaders()));
+        try items.appendSlice(a, try @import("codeActionMenu.zig").toMenuItems(
+            a,
+            actions,
+            self.showHeaders(),
+            self.services.?.keybinding_label,
+            self.services.?.keybinding_context,
+        ));
         if (!from_lightbulb) {
             if (active.documentation.len > 0 or (include_disabled and active.valid_actions.len != 0 and active.all_actions.len != active.valid_actions.len)) try items.append(a, .{ .kind = .Header, .label = "Options" });
             for (active.documentation, 0..) |doc, i| try items.append(a, .{ .kind = .Action, .item = actions.len + i, .label = doc.title });

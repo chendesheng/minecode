@@ -150,6 +150,20 @@ pub const ViewModelDecorations = struct {
         self.clearCachedModelDecorationsResolver();
     }
 
+    /// Port of upstream's per-read `filterValidationDecorations`/
+    /// `filterFontDecorations` derivation: the values are re-read from the
+    /// editor configuration when it changes, not frozen at construction.
+    pub fn setFilters(self: *ViewModelDecorations, filter_validation_decorations: bool, filter_font_decorations: bool) void {
+        if (self._filterValidationDecorations == filter_validation_decorations and
+            self._filterFontDecorations == filter_font_decorations)
+        {
+            return;
+        }
+        self._filterValidationDecorations = filter_validation_decorations;
+        self._filterFontDecorations = filter_font_decorations;
+        self.reset();
+    }
+
     pub fn onModelDecorationsChanged(self: *ViewModelDecorations) void {
         self._inlineDecorationsComputer.onModelDecorationsChanged();
         self.clearCachedModelDecorationsResolver();

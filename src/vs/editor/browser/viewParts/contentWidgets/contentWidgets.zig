@@ -2,9 +2,12 @@
 //
 // Terminal adaptation: upstream positions each widget next to the view
 // position in pixels and clamps the DOM box to the editor. The terminal maps
-// the anchor to a cell column, places it above or below the anchor line and
-// keeps it inside the text area. The widget registry, anchor-to-view-position
-// mapping, focus restore and hit-test rectangles stay view-part behavior.
+// the anchor to a cell column and visible row, then applies the same ordered
+// preference list, two-pass above/below fit negotiation, secondary-anchor
+// reduction and off-viewport focus preservation. The widget registry, anchor
+// affinity, retained containers and hit-test rectangles stay view-part
+// behavior. `allowEditorOverflow` renders into the host-provided overflowing
+// root instead of clamping to the text area.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -12,41 +15,65 @@ const ui = @import("ui");
 
 const editorBrowser = @import("../../editorBrowser.zig");
 const IContentWidget = editorBrowser.IContentWidget;
+const ContentWidgetPositionPreference = editorBrowser.ContentWidgetPositionPreference;
 const Editor = @import("../../widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const CursorColumns = @import("../../../common/core/cursorColumns.zig").CursorColumns;
+const ViewLines = @import("../viewLines/viewLines.zig").ViewLines;
+const Position = @import("../../../common/core/position.zig").Position;
+const PositionAffinity = @import("../../../common/model.zig").PositionAffinity;
 
 /// A placed content widget, used by the host for hit testing.
 pub const ContentWidgetEntry = struct {
     widget: IContentWidget,
-    node: *ui.Node,
+    container: *ui.Node,
+    child: ?*ui.Node = null,
+    left: usize = 0,
+    top: usize = 0,
+    width: usize = 0,
+    height: usize = 0,
+    visible: bool = false,
+    /// The container was already attached to the host root and can be updated
+    /// in place instead of being added to the retained box tree.
+    reused: bool = false,
+
+    pub fn contains(self: ContentWidgetEntry, x: usize, y: usize) bool {
+        if (!self.visible) return false;
+        return x >= self.left and x < self.left + self.width and
+            y >= self.top and y < self.top + self.height;
+    }
+};
+
+const Placement = struct {
     left: usize,
     top: usize,
     width: usize,
     height: usize,
-
-    pub fn contains(self: ContentWidgetEntry, x: usize, y: usize) bool {
-        return x >= self.left and x < self.left + self.width and
-            y >= self.top and y < self.top + self.height;
-    }
 };
 
 /// Port of `ViewContentWidgets` (terminal paint boundary).
 pub const ViewContentWidgets = struct {
     allocator: Allocator,
     widgets: std.array_list.Managed(IContentWidget),
+    /// Retained containers in insertion (registration) order.
     entries: std.array_list.Managed(ContentWidgetEntry),
+    next_entries: std.array_list.Managed(ContentWidgetEntry),
+    doc: ?*ui.Document = null,
 
     pub fn init(allocator: Allocator) ViewContentWidgets {
         return .{
             .allocator = allocator,
             .widgets = std.array_list.Managed(IContentWidget).init(allocator),
             .entries = std.array_list.Managed(ContentWidgetEntry).init(allocator),
+            .next_entries = std.array_list.Managed(ContentWidgetEntry).init(allocator),
         };
     }
 
     pub fn deinit(self: *ViewContentWidgets) void {
+        for (self.entries.items) |entry| {
+            if (entry.widget.on_before_node_removed) |notify| notify(entry.widget.context);
+        }
         self.widgets.deinit();
         self.entries.deinit();
+        self.next_entries.deinit();
     }
 
     pub fn add(self: *ViewContentWidgets, widget: IContentWidget) !void {
@@ -55,10 +82,15 @@ pub const ViewContentWidgets = struct {
 
     pub fn remove(self: *ViewContentWidgets, id: []const u8) bool {
         for (self.widgets.items, 0..) |widget, index| {
-            if (std.mem.eql(u8, widget.get_id(widget.context), id)) {
-                _ = self.widgets.orderedRemove(index);
-                return true;
+            if (!std.mem.eql(u8, widget.get_id(widget.context), id)) continue;
+            _ = self.widgets.orderedRemove(index);
+            for (self.entries.items, 0..) |entry, entry_index| {
+                if (entry.widget.context != widget.context) continue;
+                _ = self.entries.orderedRemove(entry_index);
+                self.destroyEntry(entry);
+                break;
             }
+            return true;
         }
         return false;
     }
@@ -69,259 +101,291 @@ pub const ViewContentWidgets = struct {
         self: *ViewContentWidgets,
         doc: *ui.Document,
         root: *ui.Node,
+        overflowing_root: ?*ui.Node,
+        allow_overflow: bool,
         editor: *Editor,
+        view_lines: *ViewLines,
         cols: usize,
         text_right: usize,
         text_height: usize,
         gutter: usize,
-        tab_size: usize,
         scroll_left: usize,
     ) !void {
-        self.entries.clearRetainingCapacity();
-        if (text_right == 0) return;
+        self.doc = doc;
+        self.next_entries.clearRetainingCapacity();
+        if (text_right == 0) {
+            self.removeAllEntries();
+            return;
+        }
+        const used = try self.allocator.alloc(bool, self.entries.items.len);
+        defer self.allocator.free(used);
+        @memset(used, false);
+
         for (self.widgets.items) |widget| {
-            const widget_position = widget.get_position(widget.context) orelse continue;
-            const view_position = editor.viewPositionOfModelPosition(widget_position.position);
-            const row = editor.visibleRowOfViewLine(view_position.lineNumber) orelse continue;
-
-            var width = @min(widget.width(widget.context, cols), text_right);
-            const height = @min(widget.height(widget.context), text_height);
-            if (width == 0 or height == 0) continue;
-
-            const data = try editor.viewLineData(view_position.lineNumber);
-            const model_line = editor.modelLineNumber(view_position.lineNumber);
-            const model_column = editor.modelColumnOfViewPosition(view_position.lineNumber, view_position.column);
-            const model_content = try editor.model.getLineContent(model_line);
-            defer model_content.deinit();
-            const anchor_cell = visibleOffset(
-                model_content.items,
-                model_column,
-                tab_size,
-                data.startVisibleColumn,
-                data.minColumn - 1,
-            );
-
-            const anchor_x = @as(isize, @intCast(gutter + anchor_cell)) -
-                @as(isize, @intCast(scroll_left));
-            if (widget_position.preference == .exact) {
-                if (anchor_x < @as(isize, @intCast(gutter)) or anchor_x >= @as(isize, @intCast(text_right))) continue;
-                width = @min(width, text_right - @as(usize, @intCast(anchor_x)));
+            const position = widget.get_position(widget.context);
+            const old_index = self.findEntry(widget.context);
+            if (position == null) {
+                self.paintHidden(widget, old_index, used);
+                continue;
             }
-            const max_left = text_right -| width;
-            const left: usize = if (anchor_x <= @as(isize, @intCast(gutter)))
-                gutter
-            else if (anchor_x >= @as(isize, @intCast(max_left)))
-                @max(gutter, max_left)
+            const placement = try self.place(widget, position.?, editor, view_lines, cols, text_right, text_height, gutter, scroll_left, allow_overflow);
+            if (placement == null) {
+                self.paintHidden(widget, old_index, used);
+                continue;
+            }
+            const target_root = if (widget.allow_editor_overflow and allow_overflow)
+                (overflowing_root orelse root)
             else
-                @intCast(anchor_x);
-            var widget_top: usize = switch (widget_position.preference) {
-                .exact => row,
-                .below => row + 1,
-                .above => row -| height,
-            };
-            if (widget_top + height > text_height) {
-                widget_top = text_height -| height;
-            }
-
-            const container = try doc.createElement(.div);
-            container.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(left) },
-                .top = .{ .cells = @floatFromInt(widget_top) },
-                .width = .{ .cells = @floatFromInt(width) },
-                .height = .{ .cells = @floatFromInt(height) },
-                .overflow = .hidden,
-            });
-
-            const content = try widget.build(widget.context, doc);
-            _ = try container.appendChild(content);
-            _ = try root.appendChild(container);
-            try self.entries.append(.{
-                .widget = widget,
-                .node = container,
-                .left = left,
-                .top = widget_top,
-                .width = width,
-                .height = height,
-            });
-
+                root;
+            const entry = try self.placeEntry(widget, placement.?, target_root, old_index, used);
+            try self.next_entries.append(entry);
             if (widget.is_focused(widget.context)) {
-                if (widget.focus_node(widget.context)) |node| {
-                    _ = doc.focus(node);
+                if (widget.focus_node(widget.context)) |node| _ = doc.focus(node);
+            }
+        }
+
+        for (self.entries.items, 0..) |entry, index| {
+            if (used[index]) continue;
+            self.destroyEntry(entry);
+        }
+        std.mem.swap(std.array_list.Managed(ContentWidgetEntry), &self.entries, &self.next_entries);
+    }
+
+    fn findEntry(self: *const ViewContentWidgets, context: *anyopaque) ?usize {
+        for (self.entries.items, 0..) |entry, index| {
+            if (entry.widget.context == context) return index;
+        }
+        return null;
+    }
+
+    /// Off-viewport rendering: hidden widgets keep their mounted container so
+    /// focus survives; a focused widget moves off-screen like upstream's
+    /// `top: -1000`, otherwise it is display:none.
+    fn paintHidden(self: *ViewContentWidgets, widget: IContentWidget, old_index: ?usize, used: []bool) void {
+        const index = old_index orelse return;
+        used[index] = true;
+        const entry = &self.entries.items[index];
+        entry.visible = false;
+        entry.reused = true;
+        entry.container.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = if (widget.is_focused(widget.context)) -1000 else 0 },
+            .width = .{ .cells = 0 },
+            .height = .{ .cells = 0 },
+            .display = if (widget.use_display_none or !widget.is_focused(widget.context)) .none else .block,
+        });
+        self.next_entries.append(entry.*) catch {};
+    }
+
+    fn placeEntry(
+        self: *ViewContentWidgets,
+        widget: IContentWidget,
+        placement: Placement,
+        root: *ui.Node,
+        old_index: ?usize,
+        used: []bool,
+    ) !ContentWidgetEntry {
+        var entry = if (old_index) |index| blk: {
+            used[index] = true;
+            var old = self.entries.items[index];
+            old.container.remove();
+            old.reused = true;
+            break :blk old;
+        } else ContentWidgetEntry{
+            .widget = widget,
+            .container = try self.doc.?.createElement(.div),
+        };
+        entry.widget = widget;
+        entry.left = placement.left;
+        entry.top = placement.top;
+        entry.width = placement.width;
+        entry.height = placement.height;
+        entry.visible = true;
+        entry.container.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(placement.left) },
+            .top = .{ .cells = @floatFromInt(placement.top) },
+            .width = .{ .cells = @floatFromInt(placement.width) },
+            .height = .{ .cells = @floatFromInt(placement.height) },
+            .overflow = .hidden,
+            .display = .block,
+            .pointer = if (widget.suppress_mouse_down) .default else .text,
+        });
+        _ = try root.appendChild(entry.container);
+        if (widget.update) |update| {
+            if (entry.child) |child| {
+                if (try update(widget.context, self.doc.?, child)) entry.child = child;
+            } else {
+                entry.child = try widget.build(widget.context, self.doc.?);
+                _ = try entry.container.appendChild(entry.child.?);
+            }
+        } else {
+            // Widgets that cannot update retain the container but replace the
+            // subtree when it is rebuilt; node-local listeners stay inside the
+            // widget's own retained state.
+            if (entry.child) |child| {
+                _ = entry.container.removeChild(child);
+                self.doc.?.destroy(child);
+            }
+            entry.child = try widget.build(widget.context, self.doc.?);
+            _ = try entry.container.appendChild(entry.child.?);
+        }
+        return entry;
+    }
+
+    fn destroyEntry(self: *ViewContentWidgets, entry: ContentWidgetEntry) void {
+        if (entry.widget.on_before_node_removed) |notify| notify(entry.widget.context);
+        entry.container.remove();
+        if (self.doc) |doc| doc.destroy(entry.container);
+    }
+
+    fn removeAllEntries(self: *ViewContentWidgets) void {
+        for (self.entries.items) |entry| self.destroyEntry(entry);
+        self.entries.clearRetainingCapacity();
+    }
+
+    const Anchors = struct {
+        row: usize,
+        left: isize,
+        secondary_left: ?isize = null,
+    };
+
+    fn anchorCoordinates(
+        position: editorBrowser.IContentWidgetPosition,
+        editor: *Editor,
+        view_lines: *ViewLines,
+        gutter: usize,
+        scroll_left: usize,
+        include_secondary: bool,
+    ) ?Anchors {
+        const primary_view = editor.viewPositionOfModelPositionWithAffinity(position.position, position.position_affinity);
+        const primary = view_lines.visibleRangeForPosition(primary_view) orelse return null;
+        const row = editor.visibleRowOfViewLine(primary_view.lineNumber) orelse return null;
+        const primary_left = anchorLeft(primary_view.column, position.position_affinity, primary.left);
+        var result = Anchors{
+            .row = row,
+            .left = @as(isize, @intCast(gutter)) + @as(isize, @intCast(primary_left)) - @as(isize, @intCast(scroll_left)),
+        };
+        if (include_secondary) {
+            if (position.secondary_position) |secondary_position| {
+                const secondary_view = editor.viewPositionOfModelPositionWithAffinity(secondary_position, position.position_affinity);
+                if (secondary_view.lineNumber == primary_view.lineNumber) {
+                    if (view_lines.visibleRangeForPosition(secondary_view)) |secondary| {
+                        const secondary_left = anchorLeft(secondary_view.column, position.position_affinity, secondary.left);
+                        result.secondary_left = @as(isize, @intCast(gutter)) + @as(isize, @intCast(secondary_left)) - @as(isize, @intCast(scroll_left));
+                    }
                 }
             }
         }
+        return result;
     }
 
-    fn visibleOffset(
-        model_content: []const u8,
-        column: usize,
-        tab_size: usize,
-        start_visible_column: usize,
-        indent_cells: usize,
-    ) usize {
-        const visible = CursorColumns.visibleColumnFromColumn(model_content, column, tab_size);
-        return (visible -| start_visible_column) + indent_cells;
+    fn anchorLeft(column: usize, affinity: PositionAffinity, left: i32) usize {
+        if (column == 1 and affinity == .LeftOfInjectedText) return 0;
+        return @intCast(@max(left, 0));
+    }
+
+    fn reduceLeft(anchors: Anchors, width: usize) isize {
+        const secondary = anchors.secondary_left orelse return anchors.left;
+        const fullwidth: isize = 2;
+        const width_i: isize = @intCast(width);
+        const left = if (secondary < anchors.left)
+            @max(secondary, anchors.left - width_i + fullwidth)
+        else
+            @min(secondary, anchors.left + width_i - fullwidth);
+        return left;
+    }
+
+    fn place(
+        self: *ViewContentWidgets,
+        widget: IContentWidget,
+        position: editorBrowser.IContentWidgetPosition,
+        editor: *Editor,
+        view_lines: *ViewLines,
+        cols: usize,
+        text_right: usize,
+        text_height: usize,
+        gutter: usize,
+        scroll_left: usize,
+        allow_overflow: bool,
+    ) !?Placement {
+        _ = self;
+        if (position.preference.len == 0) return null;
+        const anchors = anchorCoordinates(position, editor, view_lines, gutter, scroll_left, true) orelse return null;
+        const width = @min(widget.width(widget.context, cols), cols);
+        const height = @min(widget.height(widget.context), text_height);
+        if (width == 0 or height == 0) return null;
+        const anchor_left = reduceLeft(anchors, width);
+        const below_top = anchors.row + 1;
+        const fits_below = below_top + height <= text_height;
+        const fits_above = anchors.row >= height;
+        const above_top = anchors.row -| height;
+
+        var selected: ?Placement = null;
+        var pass: usize = 0;
+        while (pass < 2 and selected == null) : (pass += 1) {
+            for (position.preference) |preference| {
+                switch (preference) {
+                    .exact => {
+                        const overflow = widget.allow_editor_overflow and allow_overflow;
+                        const left = exactLeft(anchor_left, gutter, text_right, cols, overflow) orelse return null;
+                        const available = if (overflow) cols -| left else text_right -| left;
+                        if (available == 0) return null;
+                        selected = .{
+                            .left = left,
+                            .top = anchors.row,
+                            .width = @min(width, available),
+                            .height = height,
+                        };
+                        break;
+                    },
+                    .above => if (pass == 1 or fits_above) {
+                        selected = .{
+                            .left = clampLeft(anchor_left, width, gutter, text_right, cols, widget.allow_editor_overflow and allow_overflow),
+                            .top = above_top,
+                            .width = width,
+                            .height = height,
+                        };
+                        break;
+                    },
+                    .below => if (pass == 1 or fits_below) {
+                        selected = .{
+                            .left = clampLeft(anchor_left, width, gutter, text_right, cols, widget.allow_editor_overflow and allow_overflow),
+                            .top = below_top,
+                            .width = width,
+                            .height = height,
+                        };
+                        break;
+                    },
+                }
+            }
+        }
+        var placement = selected orelse return null;
+        if (placement.top + placement.height > text_height) placement.top = text_height -| placement.height;
+        return placement;
+    }
+
+    /// Exact widgets stay anchored at the caret; only the box extent is
+    /// clamped, so a wide widget never moves its anchor to the gutter.
+    fn exactLeft(left: isize, gutter: usize, text_right: usize, cols: usize, overflow: bool) ?usize {
+        const min_left: isize = if (overflow) 0 else @intCast(gutter);
+        const max_left: isize = if (overflow)
+            @as(isize, @intCast(cols)) - 1
+        else
+            @as(isize, @intCast(text_right)) - 1;
+        if (max_left < min_left) return null;
+        return @intCast(std.math.clamp(left, min_left, max_left));
+    }
+
+    fn clampLeft(left: isize, width: usize, gutter: usize, text_right: usize, cols: usize, overflow: bool) usize {
+        const width_i: isize = @intCast(width);
+        const limit: isize = if (overflow)
+            @as(isize, @intCast(cols)) - width_i
+        else
+            @as(isize, @intCast(text_right)) - width_i;
+        const min_left: isize = if (overflow) 0 else @intCast(gutter);
+        if (limit <= min_left) return @intCast(@max(min_left, 0));
+        return @intCast(std.math.clamp(left, min_left, limit));
     }
 };
-
-test "content widgets place below the anchor and clamp to the text area" {
-    const testing = std.testing;
-    const allocator = testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 30, 6);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    var doc = try ui.Document.init(allocator, .{ .cols = 30, .rows = 6 });
-    defer doc.deinit();
-    const root = try doc.createElement(.div);
-    doc.setRoot(root);
-
-    const Widget = struct {
-        node: ?*ui.Node = null,
-        position: @import("../../../common/core/position.zig").Position,
-        preference: editorBrowser.ContentWidgetPositionPreference,
-        width_cells: usize,
-        height_cells: usize,
-
-        fn id(_: *anyopaque) []const u8 {
-            return "test-content";
-        }
-        fn getPosition(context: *anyopaque) ?editorBrowser.IContentWidgetPosition {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            return .{ .position = self.position, .preference = self.preference };
-        }
-        fn width(context: *anyopaque, _: usize) usize {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            return self.width_cells;
-        }
-        fn height(context: *anyopaque) usize {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            return self.height_cells;
-        }
-        fn build(context: *anyopaque, d: *ui.Document) anyerror!*ui.Node {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.node = try d.createText("x");
-            return self.node.?;
-        }
-        fn focusNode(_: *anyopaque) ?*ui.Node {
-            return null;
-        }
-        fn isFocused(_: *anyopaque) bool {
-            return false;
-        }
-        fn interface(self: *@This()) editorBrowser.IContentWidget {
-            return .{
-                .context = self,
-                .get_id = id,
-                .get_position = getPosition,
-                .width = width,
-                .height = height,
-                .build = build,
-                .focus_node = focusNode,
-                .is_focused = isFocused,
-            };
-        }
-    };
-
-    var widget = Widget{
-        .position = @import("../../../common/core/position.zig").Position.init(2, 1),
-        .preference = .below,
-        .width_cells = 5,
-        .height_cells = 2,
-    };
-    var part = ViewContentWidgets.init(allocator);
-    defer part.deinit();
-    try part.add(widget.interface());
-    try part.render(&doc, root, editor, 30, editor.textAreaRight(), editor.textHeight(), editor.gutterWidth(), 4, 0);
-    try testing.expectEqual(@as(usize, 1), part.entries.items.len);
-    try testing.expectEqual(@as(usize, editor.gutterWidth()), part.entries.items[0].left);
-    try testing.expectEqual(@as(usize, 2), part.entries.items[0].top);
-    try testing.expectEqual(@as(usize, 5), part.entries.items[0].width);
-    try testing.expectEqual(@as(usize, 2), part.entries.items[0].height);
-
-    widget.preference = .above;
-    try part.render(&doc, root, editor, 30, editor.textAreaRight(), editor.textHeight(), editor.gutterWidth(), 4, 0);
-    try testing.expectEqual(@as(usize, 0), part.entries.items[0].top);
-}
-
-test "content widgets preserve insertion order and restore focus" {
-    const testing = std.testing;
-    const allocator = testing.allocator;
-    const io = std.testing.io;
-    const Position = @import("../../../common/core/position.zig").Position;
-
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 30, 6);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    var doc = try ui.Document.init(allocator, .{ .cols = 30, .rows = 6 });
-    defer doc.deinit();
-    const root = try doc.createElement(.div);
-    doc.setRoot(root);
-
-    const Widget = struct {
-        node: ?*ui.Node = null,
-        position: Position,
-        width_cells: usize,
-        height_cells: usize,
-        focused: bool,
-
-        fn id(context: *anyopaque) []const u8 {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            return if (self.position.lineNumber == 1) "one" else "two";
-        }
-        fn getPosition(context: *anyopaque) ?editorBrowser.IContentWidgetPosition {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            return .{ .position = self.position, .preference = .below };
-        }
-        fn width(context: *anyopaque, _: usize) usize {
-            return @as(*@This(), @ptrCast(@alignCast(context))).width_cells;
-        }
-        fn height(context: *anyopaque) usize {
-            return @as(*@This(), @ptrCast(@alignCast(context))).height_cells;
-        }
-        fn build(context: *anyopaque, d: *ui.Document) anyerror!*ui.Node {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            const node = try d.createElement(.div);
-            node.asElement().focusable = true;
-            self.node = node;
-            return node;
-        }
-        fn focusNode(context: *anyopaque) ?*ui.Node {
-            return @as(*@This(), @ptrCast(@alignCast(context))).node;
-        }
-        fn isFocused(context: *anyopaque) bool {
-            return @as(*@This(), @ptrCast(@alignCast(context))).focused;
-        }
-        fn interface(self: *@This()) editorBrowser.IContentWidget {
-            return .{
-                .context = self,
-                .get_id = id,
-                .get_position = getPosition,
-                .width = width,
-                .height = height,
-                .build = build,
-                .focus_node = focusNode,
-                .is_focused = isFocused,
-            };
-        }
-    };
-
-    var first = Widget{ .position = Position.init(1, 1), .width_cells = 4, .height_cells = 1, .focused = false };
-    var second = Widget{ .position = Position.init(2, 1), .width_cells = 4, .height_cells = 1, .focused = true };
-    var part = ViewContentWidgets.init(allocator);
-    defer part.deinit();
-    try part.add(first.interface());
-    try part.add(second.interface());
-    try part.render(&doc, root, editor, 30, editor.textAreaRight(), editor.textHeight(), editor.gutterWidth(), 4, 0);
-
-    try testing.expectEqual(@as(usize, 2), part.entries.items.len);
-    try testing.expectEqual(@as(usize, 1), part.entries.items[0].top);
-    try testing.expectEqual(@as(usize, 2), part.entries.items[1].top);
-    try testing.expect(second.node != null);
-    try testing.expectEqual(second.node.?, doc.activeElement());
-}

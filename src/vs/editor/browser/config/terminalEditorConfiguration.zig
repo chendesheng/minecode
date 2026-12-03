@@ -14,8 +14,12 @@
 const std = @import("std");
 const configuration = @import("../../../platform/configuration/common/configuration.zig");
 const editorOptions = @import("../../common/config/editorOptions.zig");
+const scrollable = @import("../../../base/common/scrollable.zig");
 const browser_config = @import("./editorConfiguration.zig");
 const text_model_mod = @import("../../common/model/textModel.zig");
+const CompletionItemKind = @import("../../common/languages/completion.zig").CompletionItemKind;
+const GuideSetting = editorOptions.GuideSetting;
+const SnippetSuggestions = editorOptions.SnippetSuggestions;
 
 const Value = configuration.Value;
 const EditorOption = editorOptions.EditorOption;
@@ -54,6 +58,110 @@ fn readBool(reader: Reader, key: []const u8, language_id: ?[]const u8, resource:
     };
 }
 
+/// Reads `editor.rulers` columns (numbers or `{ "column": N }` objects) into
+/// `out`. Per-ruler colors are not resolved yet.
+pub fn readRulerColumns(
+    reader: Reader,
+    language_id: ?[]const u8,
+    resource: ?[]const u8,
+    out: []editorOptions.IRulerOption,
+) usize {
+    const value = reader.get_value(reader.context, "editor.rulers", language_id, resource) orelse return 0;
+    if (value.* != .array) return 0;
+    var count: usize = 0;
+    for (value.array.items) |entry| {
+        if (count >= out.len) break;
+        const number: ?f64 = switch (entry) {
+            .integer => |v| @floatFromInt(v),
+            .float => |v| v,
+            .object => |object| blk: {
+                const column = object.get("column") orelse break :blk null;
+                break :blk switch (column) {
+                    .integer => |v| @floatFromInt(v),
+                    .float => |v| v,
+                    else => null,
+                };
+            },
+            else => null,
+        };
+        if (number) |column| {
+            if (column > 0) {
+                out[count] = .{ .column = column, .color = null };
+                count += 1;
+            }
+        }
+    }
+    return count;
+}
+
+/// `editor.suggest.show*` kind filters. All kinds are enabled by default.
+pub const SuggestSelection = enum { first, always, never, trigger };
+
+pub fn readSuggestShowStatusBar(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
+    return readBool(reader, "editor.suggest.showStatusBar", language_id, resource) orelse true;
+}
+
+pub fn readSuggestSelection(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) SuggestSelection {
+    const text = readString(reader, "editor.suggestSelection", language_id, resource) orelse return .first;
+    if (std.mem.eql(u8, text, "never")) return .never;
+    if (std.mem.eql(u8, text, "always")) return .always;
+    if (std.mem.eql(u8, text, "trigger")) return .trigger;
+    return .first;
+}
+
+pub const SuggestFilters = struct {
+    enabled: [29]bool = @splat(true),
+
+    pub fn allows(self: SuggestFilters, kind: CompletionItemKind) bool {
+        return self.enabled[@backingInt(kind)];
+    }
+};
+
+pub fn readSuggestFilters(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) SuggestFilters {
+    const keys = [_]struct { key: []const u8, kind: CompletionItemKind }{
+        .{ .key = "editor.suggest.showMethods", .kind = .Method },
+        .{ .key = "editor.suggest.showFunctions", .kind = .Function },
+        .{ .key = "editor.suggest.showConstructors", .kind = .Constructor },
+        .{ .key = "editor.suggest.showFields", .kind = .Field },
+        .{ .key = "editor.suggest.showVariables", .kind = .Variable },
+        .{ .key = "editor.suggest.showClasses", .kind = .Class },
+        .{ .key = "editor.suggest.showStructs", .kind = .Struct },
+        .{ .key = "editor.suggest.showInterfaces", .kind = .Interface },
+        .{ .key = "editor.suggest.showModules", .kind = .Module },
+        .{ .key = "editor.suggest.showProperties", .kind = .Property },
+        .{ .key = "editor.suggest.showEvents", .kind = .Event },
+        .{ .key = "editor.suggest.showOperators", .kind = .Operator },
+        .{ .key = "editor.suggest.showUnits", .kind = .Unit },
+        .{ .key = "editor.suggest.showValues", .kind = .Value },
+        .{ .key = "editor.suggest.showConstants", .kind = .Constant },
+        .{ .key = "editor.suggest.showEnums", .kind = .Enum },
+        .{ .key = "editor.suggest.showEnumMembers", .kind = .EnumMember },
+        .{ .key = "editor.suggest.showKeywords", .kind = .Keyword },
+        .{ .key = "editor.suggest.showColors", .kind = .Color },
+        .{ .key = "editor.suggest.showFiles", .kind = .File },
+        .{ .key = "editor.suggest.showReferences", .kind = .Reference },
+        .{ .key = "editor.suggest.showFolders", .kind = .Folder },
+        .{ .key = "editor.suggest.showTypeParameters", .kind = .TypeParameter },
+        .{ .key = "editor.suggest.showIssues", .kind = .Issue },
+        .{ .key = "editor.suggest.showUsers", .kind = .User },
+        .{ .key = "editor.suggest.showSnippets", .kind = .Snippet },
+    };
+    var filters = SuggestFilters{};
+    for (keys) |entry| {
+        if (readBool(reader, entry.key, language_id, resource)) |value| {
+            filters.enabled[@backingInt(entry.kind)] = value;
+        }
+    }
+    return filters;
+}
+
+/// `editor.suggest.insertMode`: true means "replace" (the upstream default),
+/// false means "insert" (do not replace the word before the cursor).
+pub fn readSuggestInsertMode(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
+    const text = readString(reader, "editor.suggest.insertMode", language_id, resource) orelse return true;
+    return !std.mem.eql(u8, text, "insert");
+}
+
 pub fn formatOnType(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
     return readBool(reader, "editor.formatOnType", language_id, resource) orelse false;
 }
@@ -64,6 +172,18 @@ pub fn readInt(reader: Reader, key: []const u8, language_id: ?[]const u8, resour
         .integer => |inner| inner,
         else => null,
     };
+}
+
+fn paddingValue(input: ?*const Value, default: f64) f64 {
+    const value = input orelse return default;
+    const number: f64 = switch (value.*) {
+        .integer => |v| @floatFromInt(v),
+        .float => |v| v,
+        .number_string => |v| std.fmt.parseFloat(f64, v) catch return default,
+        else => return default,
+    };
+    if (!std.math.isFinite(number) or number < 0) return default;
+    return @min(number, 1000);
 }
 
 fn readString(reader: Reader, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?[]const u8 {
@@ -184,6 +304,32 @@ fn mark(changed: *ChangeSet, comptime option: EditorOption, is_changed: bool) vo
 /// Applies the view-level settings to `options` and fills `changed` with the
 /// `EditorOption` entries that differ from the previous values. Returns true
 /// when at least one mapped option changed.
+fn readGuideSetting(reader: Reader, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?editorOptions.GuideSetting {
+    if (readBool(reader, key, language_id, resource)) |value| return if (value) .on else .off;
+    const text = readString(reader, key, language_id, resource) orelse return null;
+    if (std.mem.eql(u8, text, "active")) return .active;
+    if (std.mem.eql(u8, text, "true")) return .on;
+    if (std.mem.eql(u8, text, "false")) return .off;
+    return null;
+}
+
+fn readGuideHighlight(reader: Reader, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?editorOptions.GuideHighlightSetting {
+    if (readBool(reader, key, language_id, resource)) |value| return if (value) .on else .off;
+    const text = readString(reader, key, language_id, resource) orelse return null;
+    if (std.mem.eql(u8, text, "always")) return .always;
+    if (std.mem.eql(u8, text, "true")) return .on;
+    if (std.mem.eql(u8, text, "false")) return .off;
+    return null;
+}
+
+fn quickValueEnabled(value: std.json.Value) bool {
+    return switch (value) {
+        .bool => |inner| inner,
+        .string => |inner| !std.mem.eql(u8, inner, "off"),
+        else => false,
+    };
+}
+
 pub fn applyViewSettings(
     options: *ComputedEditorOptions,
     reader: Reader,
@@ -261,12 +407,122 @@ pub fn applyViewSettings(
     any = any or inlay_changed;
     options.set(.inlayHints, inlay);
 
+    // The terminal has no variable row geometry; the option is still mapped so
+    // the ported configuration surface and tests see the user's value.
+    if (readBool(reader, "editor.allowVariableLineHeights", language_id, resource)) |value| {
+        const previous = options.get(.allowVariableLineHeights);
+        mark(changed, .allowVariableLineHeights, previous != value);
+        any = any or previous != value;
+        options.set(.allowVariableLineHeights, value);
+    }
+
     const on_type = formatOnType(reader, language_id, resource);
     const on_type_changed = options.get(.formatOnType) != on_type;
     mark(changed, .formatOnType, on_type_changed);
     any = any or on_type_changed;
     options.set(.formatOnType, on_type);
 
+    if (readInt(reader, "editor.overviewRulerLanes", language_id, resource)) |value| {
+        const clamped: i32 = @intCast(std.math.clamp(value, 0, 3));
+        const previous = options.get(.overviewRulerLanes);
+        mark(changed, .overviewRulerLanes, previous != clamped);
+        any = any or previous != clamped;
+        options.set(.overviewRulerLanes, clamped);
+    }
+    if (readBool(reader, "editor.hideCursorInOverviewRuler", language_id, resource)) |value| {
+        const previous = options.get(.hideCursorInOverviewRuler);
+        mark(changed, .hideCursorInOverviewRuler, previous != value);
+        any = any or previous != value;
+        options.set(.hideCursorInOverviewRuler, value);
+    }
+    if (readBool(reader, "editor.scrollbar.useShadows", language_id, resource)) |value| {
+        var scrollbar = options.get(.scrollbar);
+        if (scrollbar.use_shadows != value) {
+            scrollbar.use_shadows = value;
+            mark(changed, .scrollbar, true);
+            any = true;
+            options.set(.scrollbar, scrollbar);
+        }
+    }
+    if (readInt(reader, "editor.scrollbar.verticalScrollbarSize", language_id, resource)) |value| {
+        const size: f64 = @floatFromInt(std.math.clamp(value, 0, 1000));
+        var scrollbar = options.get(.scrollbar);
+        if (scrollbar.vertical_scrollbar_size != size) {
+            scrollbar.vertical_scrollbar_size = size;
+            mark(changed, .scrollbar, true);
+            any = true;
+            options.set(.scrollbar, scrollbar);
+        }
+    }
+    if (readString(reader, "editor.scrollbar.vertical", language_id, resource)) |text| {
+        const visibility: ?scrollable.ScrollbarVisibility =
+            if (std.mem.eql(u8, text, "visible")) .Visible else if (std.mem.eql(u8, text, "hidden")) .Hidden else if (std.mem.eql(u8, text, "auto")) .Auto else null;
+        if (visibility) |value| {
+            var scrollbar = options.get(.scrollbar);
+            if (scrollbar.vertical != value) {
+                scrollbar.vertical = value;
+                mark(changed, .scrollbar, true);
+                any = true;
+                options.set(.scrollbar, scrollbar);
+            }
+        }
+    }
+    if (readInt(reader, "editor.lineDecorationsWidth", language_id, resource)) |value| {
+        const width: f64 = @floatFromInt(std.math.clamp(value, 0, 200));
+        const previous = options.get(.lineDecorationsWidth);
+        mark(changed, .lineDecorationsWidth, previous != width);
+        any = any or previous != width;
+        options.set(.lineDecorationsWidth, width);
+    }
+    if (readInt(reader, "editor.lineNumbersMinChars", language_id, resource)) |value| {
+        const clamped: i32 = @intCast(std.math.clamp(value, 1, 40));
+        const previous = options.get(.lineNumbersMinChars);
+        mark(changed, .lineNumbersMinChars, previous != clamped);
+        any = any or previous != clamped;
+        options.set(.lineNumbersMinChars, clamped);
+    }
+    if (readBool(reader, "editor.folding", language_id, resource)) |value| {
+        const previous = options.get(.folding);
+        mark(changed, .folding, previous != value);
+        any = any or previous != value;
+        options.set(.folding, value);
+    }
+    {
+        var guides = options.get(.guides);
+        const before = guides;
+        if (readGuideSetting(reader, "editor.guides.bracketPairs", language_id, resource)) |value| guides.bracket_pairs = value;
+        if (readGuideSetting(reader, "editor.guides.bracketPairsHorizontal", language_id, resource)) |value| guides.bracket_pairs_horizontal = value;
+        if (readBool(reader, "editor.guides.highlightActiveBracketPair", language_id, resource)) |value| guides.highlight_active_bracket_pair = value;
+        if (readBool(reader, "editor.guides.indentation", language_id, resource)) |value| guides.indentation = value;
+        if (readGuideHighlight(reader, "editor.guides.highlightActiveIndentation", language_id, resource)) |value| guides.highlight_active_indentation = value;
+        if (!std.meta.eql(before, guides)) {
+            options.set(.guides, guides);
+            mark(changed, .guides, true);
+            any = true;
+        }
+    }
+    if (readBool(reader, "editor.suggest.showDeprecated", language_id, resource)) |value| {
+        const previous = options.get(.showDeprecated);
+        mark(changed, .showDeprecated, previous != value);
+        any = any or previous != value;
+        options.set(.showDeprecated, value);
+    }
+    if (readString(reader, "editor.showFoldingControls", language_id, resource)) |text| {
+        if (std.meta.stringToEnum(editorOptions.ShowFoldingControls, text)) |value| {
+            const previous = options.get(.showFoldingControls);
+            mark(changed, .showFoldingControls, previous != value);
+            any = any or previous != value;
+            options.set(.showFoldingControls, value);
+        }
+    }
+    if (readString(reader, "editor.snippetSuggestions", language_id, resource)) |text| {
+        if (std.meta.stringToEnum(editorOptions.SnippetSuggestions, text)) |value| {
+            const previous = options.get(.snippetSuggestions);
+            mark(changed, .snippetSuggestions, previous != value);
+            any = any or previous != value;
+            options.set(.snippetSuggestions, value);
+        }
+    }
     if (readString(reader, "editor.lineNumbers", language_id, resource)) |text| {
         if (parseLineNumbers(text)) |value| {
             const previous = options.get(.lineNumbers).render_type;
@@ -306,6 +562,86 @@ pub fn applyViewSettings(
             options.set(.wrappingIndent, value);
         }
     }
+    if (readString(reader, "editor.renderValidationDecorations", language_id, resource)) |text| {
+        if (parseRenderValidationDecorations(text)) |value| {
+            const previous = options.get(.renderValidationDecorations);
+            mark(changed, .renderValidationDecorations, previous != value);
+            any = any or previous != value;
+            options.set(.renderValidationDecorations, value);
+        }
+    }
+    if (readInt(reader, "editor.stopRenderingLineAfter", language_id, resource)) |value| {
+        const clamped: i32 = @intCast(std.math.clamp(value, -1, std.math.maxInt(i32)));
+        const previous = options.get(.stopRenderingLineAfter);
+        mark(changed, .stopRenderingLineAfter, previous != clamped);
+        any = any or previous != clamped;
+        options.set(.stopRenderingLineAfter, clamped);
+    }
+    {
+        // `editor.quickSuggestions` accepts a boolean, a global string, or a
+        // per-token object; the terminal has no inline-completions mode, so
+        // `inline`/`offWhenInlineCompletions` keep the suggest widget enabled.
+        var quick = options.get(.quickSuggestions);
+        if (readBool(reader, "editor.quickSuggestions", language_id, resource)) |value| {
+            quick = .{ .other = value, .comments = value, .strings = value };
+        } else if (reader.get_value(reader.context, "editor.quickSuggestions", language_id, resource)) |value| {
+            if (value.* == .object) {
+                for ([_]struct { key: []const u8, field: *bool }{
+                    .{ .key = "other", .field = &quick.other },
+                    .{ .key = "comments", .field = &quick.comments },
+                    .{ .key = "strings", .field = &quick.strings },
+                }) |entry| {
+                    const raw = value.object.get(entry.key) orelse continue;
+                    entry.field.* = quickValueEnabled(raw);
+                }
+            }
+        }
+        if (!std.meta.eql(quick, options.get(.quickSuggestions))) {
+            options.set(.quickSuggestions, quick);
+            mark(changed, .quickSuggestions, true);
+            any = true;
+        }
+    }
+    if (readInt(reader, "editor.quickSuggestionsDelay", language_id, resource)) |value| {
+        const delay: i32 = @intCast(std.math.clamp(value, 0, 10000));
+        if (delay != options.get(.quickSuggestionsDelay)) {
+            options.set(.quickSuggestionsDelay, delay);
+            mark(changed, .quickSuggestionsDelay, true);
+            any = true;
+        }
+    }
+    if (readBool(reader, "editor.suggestOnTriggerCharacters", language_id, resource)) |value| {
+        if (value != options.get(.suggestOnTriggerCharacters)) {
+            options.set(.suggestOnTriggerCharacters, value);
+            mark(changed, .suggestOnTriggerCharacters, true);
+            any = true;
+        }
+    }
+    if (readBool(reader, "editor.acceptSuggestionOnCommitCharacter", language_id, resource)) |value| {
+        if (value != options.get(.acceptSuggestionOnCommitCharacter)) {
+            options.set(.acceptSuggestionOnCommitCharacter, value);
+            mark(changed, .acceptSuggestionOnCommitCharacter, true);
+            any = true;
+        }
+    }
+    if (reader.get_value(reader.context, "editor.acceptSuggestionOnEnter", language_id, resource)) |value| {
+        const accept = switch (value.*) {
+            .bool => |flag| flag,
+            .string => |text| !std.mem.eql(u8, text, "off"),
+            else => options.get(.acceptSuggestionOnEnter),
+        };
+        if (accept != options.get(.acceptSuggestionOnEnter)) {
+            options.set(.acceptSuggestionOnEnter, accept);
+            mark(changed, .acceptSuggestionOnEnter, true);
+            any = true;
+        }
+    }
+    if (readBool(reader, "editor.wordWrapIndicator", language_id, resource)) |value| {
+        const previous = options.get(.wordWrapIndicator);
+        mark(changed, .wordWrapIndicator, previous != value);
+        any = any or previous != value;
+        options.set(.wordWrapIndicator, value);
+    }
     if (readBool(reader, "editor.renderControlCharacters", language_id, resource)) |value| {
         const previous = options.get(.renderControlCharacters);
         mark(changed, .renderControlCharacters, previous != value);
@@ -333,6 +669,32 @@ pub fn applyViewSettings(
         mark(changed, .renderLineHighlightOnlyWhenFocus, previous != value);
         any = any or previous != value;
         options.set(.renderLineHighlightOnlyWhenFocus, value);
+    }
+    if (readBool(reader, "editor.scrollBeyondLastLine", language_id, resource)) |value| {
+        const previous = options.get(.scrollBeyondLastLine);
+        mark(changed, .scrollBeyondLastLine, previous != value);
+        any = any or previous != value;
+        options.set(.scrollBeyondLastLine, value);
+    }
+    if (readInt(reader, "editor.scrollBeyondLastColumn", language_id, resource)) |value| {
+        const clamped: i32 = @intCast(std.math.clamp(value, 0, std.math.maxInt(i32)));
+        const previous = options.get(.scrollBeyondLastColumn);
+        mark(changed, .scrollBeyondLastColumn, previous != clamped);
+        any = any or previous != clamped;
+        options.set(.scrollBeyondLastColumn, clamped);
+    }
+    if (reader.get_value(reader.context, "editor.padding", language_id, resource)) |value| {
+        if (value.* == .object) {
+            const object = value.object;
+            const previous = options.get(.padding);
+            const next = editorOptions.InternalEditorPaddingOptions{
+                .top = paddingValue(object.getPtr("top"), previous.top),
+                .bottom = paddingValue(object.getPtr("bottom"), previous.bottom),
+            };
+            mark(changed, .padding, !std.meta.eql(previous, next));
+            any = any or !std.meta.eql(previous, next);
+            options.set(.padding, next);
+        }
     }
     if (readBool(reader, "editor.roundedSelection", language_id, resource)) |value| {
         const previous = options.get(.roundedSelection);
@@ -507,6 +869,10 @@ fn parseRenderWhitespace(text: []const u8) ?RenderWhitespace {
     return null;
 }
 
+fn parseRenderValidationDecorations(text: []const u8) ?editorOptions.RenderValidationDecorations {
+    return std.meta.stringToEnum(editorOptions.RenderValidationDecorations, text);
+}
+
 fn parseRenderFinalNewline(text: []const u8) ?RenderFinalNewline {
     if (std.mem.eql(u8, text, "off")) return .off;
     if (std.mem.eql(u8, text, "on")) return .on;
@@ -605,6 +971,10 @@ test "terminalEditorConfiguration: view settings map onto computed options" {
     var settings = FakeSettings.init(allocator);
     defer settings.deinit();
     try settings.set("editor.lineNumbers", .{ .string = "relative" });
+    try settings.set("editor.lineDecorationsWidth", .{ .integer = 7 });
+    try settings.set("editor.guides.bracketPairs", .{ .bool = true });
+    try settings.set("editor.snippetSuggestions", .{ .string = "top" });
+    try settings.set("editor.guides.indentation", .{ .bool = false });
     try settings.set("editor.renderWhitespace", .{ .string = "trailing" });
     try settings.set("editor.renderControlCharacters", .{ .bool = false });
     try settings.set("editor.renderFinalNewline", .{ .string = "off" });
@@ -618,12 +988,25 @@ test "terminalEditorConfiguration: view settings map onto computed options" {
     try settings.set("editor.wordWrap", .{ .string = "bounded" });
     try settings.set("editor.wordWrapColumn", .{ .integer = 120 });
     try settings.set("editor.wrappingIndent", .{ .string = "deepIndent" });
+    try settings.set("editor.allowVariableLineHeights", .{ .bool = false });
+    try settings.set("editor.scrollBeyondLastLine", .{ .bool = false });
+    try settings.set("editor.scrollBeyondLastColumn", .{ .integer = 3 });
+    try settings.set("editor.quickSuggestions", .{ .bool = false });
+    try settings.set("editor.inlayHints.maximumLength", .{ .integer = 30 });
+    try settings.set("editor.quickSuggestionsDelay", .{ .integer = 250 });
+    try settings.set("editor.suggestOnTriggerCharacters", .{ .bool = false });
+    try settings.set("editor.acceptSuggestionOnEnter", .{ .string = "off" });
+    try settings.set("editor.acceptSuggestionOnCommitCharacter", .{ .bool = false });
 
     var options = ComputedEditorOptions.init();
     var changed: ChangeSet = undefined;
     const any = applyViewSettings(&options, settings.reader(), null, null, &changed);
     try std.testing.expect(any);
     try std.testing.expectEqual(RenderLineNumbersType.Relative, options.get(.lineNumbers).render_type);
+    try std.testing.expectEqual(@as(f64, 7), options.get(.lineDecorationsWidth));
+    try std.testing.expectEqual(GuideSetting.on, options.get(.guides).bracket_pairs);
+    try std.testing.expectEqual(SnippetSuggestions.top, options.get(.snippetSuggestions));
+    try std.testing.expect(!options.get(.guides).indentation);
     try std.testing.expectEqual(RenderWhitespace.trailing, options.get(.renderWhitespace));
     try std.testing.expect(!options.get(.renderControlCharacters));
     try std.testing.expectEqual(RenderFinalNewline.off, options.get(.renderFinalNewline));
@@ -645,6 +1028,29 @@ test "terminalEditorConfiguration: view settings map onto computed options" {
     try std.testing.expect(changed[@backingInt(EditorOption.wrappingIndent)]);
     try std.testing.expect(changed[@backingInt(EditorOption.lineNumbers)]);
     try std.testing.expect(changed[@backingInt(EditorOption.matchBrackets)]);
+    try std.testing.expect(!options.get(.allowVariableLineHeights));
+    try std.testing.expect(!options.get(.scrollBeyondLastLine));
+    try std.testing.expectEqual(@as(i32, 3), options.get(.scrollBeyondLastColumn));
+    try std.testing.expect(changed[@backingInt(EditorOption.allowVariableLineHeights)]);
+    try std.testing.expect(changed[@backingInt(EditorOption.scrollBeyondLastLine)]);
+    try std.testing.expect(changed[@backingInt(EditorOption.scrollBeyondLastColumn)]);
+    try std.testing.expect(!options.get(.quickSuggestions).other);
+    try std.testing.expect(!options.get(.quickSuggestions).comments);
+    try std.testing.expect(!options.get(.quickSuggestions).strings);
+    try std.testing.expectEqual(@as(i32, 250), options.get(.quickSuggestionsDelay));
+    try std.testing.expect(!options.get(.suggestOnTriggerCharacters));
+    try std.testing.expect(!options.get(.acceptSuggestionOnEnter));
+    try std.testing.expect(!options.get(.acceptSuggestionOnCommitCharacter));
+    try std.testing.expect(changed[@backingInt(EditorOption.quickSuggestions)]);
+    try std.testing.expect(changed[@backingInt(EditorOption.quickSuggestionsDelay)]);
+    try std.testing.expect(changed[@backingInt(EditorOption.suggestOnTriggerCharacters)]);
+    try std.testing.expect(changed[@backingInt(EditorOption.acceptSuggestionOnEnter)]);
+    try std.testing.expect(changed[@backingInt(EditorOption.acceptSuggestionOnCommitCharacter)]);
+
+    try settings.set("editor.suggest.showMethods", .{ .bool = false });
+    const filters = readSuggestFilters(settings.reader(), null, null);
+    try std.testing.expect(!filters.allows(.Method));
+    try std.testing.expect(filters.allows(.Function));
 
     // Re-applying the same values reports no change, so a settings reload does
     // not force a pointless view rebuild.
@@ -745,4 +1151,29 @@ test "terminalEditorConfiguration: hover options validate and reset to pinned de
     defer absent.deinit();
     try std.testing.expect(applyViewSettings(&options, absent.reader(), "typescript", "/workspace/file.ts", &changes));
     try std.testing.expectEqual(editorOptions.EditorHoverOptions{}, options.get(.hover));
+}
+
+test "terminalEditorConfiguration: renderValidationDecorations maps and filters" {
+    const allocator = std.testing.allocator;
+    var settings = FakeSettings.init(allocator);
+    defer settings.deinit();
+    var options = ComputedEditorOptions.init();
+    var changes: ChangeSet = undefined;
+
+    try settings.set("editor.renderValidationDecorations", .{ .string = "on" });
+    try std.testing.expect(applyViewSettings(&options, settings.reader(), null, null, &changes));
+    try std.testing.expect(changes[@backingInt(EditorOption.renderValidationDecorations)]);
+    try std.testing.expectEqual(editorOptions.RenderValidationDecorations.on, options.get(.renderValidationDecorations));
+    try std.testing.expect(!editorOptions.filterValidationDecorations(options.interface()));
+
+    try settings.set("editor.renderValidationDecorations", .{ .string = "off" });
+    try std.testing.expect(applyViewSettings(&options, settings.reader(), null, null, &changes));
+    try std.testing.expect(editorOptions.filterValidationDecorations(options.interface()));
+
+    // `editable` filters exactly when the editor is read-only.
+    try settings.set("editor.renderValidationDecorations", .{ .string = "editable" });
+    try std.testing.expect(applyViewSettings(&options, settings.reader(), null, null, &changes));
+    try std.testing.expect(!editorOptions.filterValidationDecorations(options.interface()));
+    options.set(.readOnly, true);
+    try std.testing.expect(editorOptions.filterValidationDecorations(options.interface()));
 }

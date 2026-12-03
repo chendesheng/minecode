@@ -15,6 +15,9 @@ const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTermi
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
 const view_events = @import("../../../common/viewEvents.zig");
+const model_types = @import("../../../common/model.zig");
+const ViewZones = @import("../../../browser/viewParts/viewZones/viewZones.zig").ViewZones;
+const RenderInfo = @import("../../../browser/editorBrowser.zig").IViewZone.RenderInfo;
 
 pub const GhostText = struct {
     editor: *Editor,
@@ -30,10 +33,32 @@ pub const GhostText = struct {
     ghost_length: usize = 0,
     removed_length: usize = 0,
     trailing: ?[]u8 = null,
+    decoration_ids: []u64 = &.{},
+    decoration_options: [2]?*model_types.ModelDecorationOptions = .{ null, null },
+    has_additional_lines: bool = false,
+    zones: ?*ViewZones = null,
+    zone_id: ?[]const u8 = null,
+    additional_lines: ?[]u8 = null,
     editor_foreground: ui.Color = .{ .r = 212, .g = 212, .b = 212 },
     foreground: ui.Color = .{ .r = 128, .g = 128, .b = 128 },
+    background: ?ui.Color = null,
+    removed_background: ?ui.Color = null,
 
     pub fn clear(self: *GhostText) void {
+        self.removeZone();
+        if (self.additional_lines) |lines| self.editor.allocator.free(lines);
+        self.additional_lines = null;
+        if (self.decoration_ids.len > 0 and self.editor.hasModel()) {
+            const removed = self.editor.model.deltaDecorations(self.decoration_ids, &.{}, 0) catch &.{};
+            self.editor.model.getAllocator().free(removed);
+        }
+        self.editor.model.getAllocator().free(self.decoration_ids);
+        self.decoration_ids = &.{};
+        for (&self.decoration_options) |*option| {
+            if (option.*) |value| self.editor.allocator.destroy(value);
+            option.* = null;
+        }
+        self.has_additional_lines = false;
         if (self.text) |text| self.editor.allocator.free(text);
         self.text = null;
         if (self.proposed) |proposed| self.editor.allocator.free(proposed);
@@ -90,6 +115,7 @@ pub const GhostText = struct {
         self.replacement_end = range.endColumn;
         self.version = self.editor.model.getVersionId();
         self.anchor = pos;
+        self.installDecorations(pos, replacement, after, common);
         return true;
     }
 
@@ -141,6 +167,133 @@ pub const GhostText = struct {
         };
     }
 
+    /// Single-line ghost text is injected after the cursor, like upstream's
+    /// `ghost-text-decoration`; the original characters it replaces are hidden.
+    /// Multi-line text keeps the one-line terminal overlay with a ↵ marker.
+    fn installDecorations(self: *GhostText, pos: Position, replacement: []const u8, after: []const u8, common: usize) void {
+        if (replacement.len == 0) return;
+        const ghost = replacement[0 .. replacement.len - common];
+        const first_end = std.mem.indexOfAny(u8, ghost, "\r\n") orelse ghost.len;
+        const injected_text = ghost[0..first_end];
+        self.has_additional_lines = first_end < ghost.len;
+        var decorations: [2]model_types.ModelDeltaDecoration = undefined;
+        var count: usize = 0;
+        const hidden_end = after.len -| common;
+        if (hidden_end > 0) {
+            const options = self.editor.allocator.create(model_types.ModelDecorationOptions) catch return;
+            self.decoration_options[count] = options;
+            options.* = model_types.ModelDecorationOptions.init("ghost-text-hidden", .NeverGrowsWhenTypingAtEdges);
+            options.className = "ghost-text-hidden";
+            decorations[count] = .{
+                .range = Range.init(pos.lineNumber, pos.column, pos.lineNumber, pos.column + hidden_end),
+                .options = options,
+            };
+            count += 1;
+        }
+        if (injected_text.len > 0) {
+            const options = self.editor.allocator.create(model_types.ModelDecorationOptions) catch return;
+            self.decoration_options[count] = options;
+            options.* = model_types.ModelDecorationOptions.init("ghost-text-decoration", .NeverGrowsWhenTypingAtEdges);
+            options.showIfCollapsed = true;
+            options.collapseOnReplaceEdit = true;
+            options.after = model_types.InjectedTextOptions{
+                .content = injected_text,
+                .inlineClassName = "ghost-text-decoration",
+                .inlineClassNameAffectsLetterSpacing = false,
+                .attachedData = null,
+                .cursorStops = .Left,
+            };
+            decorations[count] = .{
+                .range = Range.init(pos.lineNumber, pos.column, pos.lineNumber, pos.column),
+                .options = options,
+            };
+            count += 1;
+        }
+        if (count == 0) return;
+        const ids = self.editor.model.deltaDecorations(&.{}, decorations[0..count], 0) catch return;
+        self.decoration_ids = ids;
+        if (self.has_additional_lines) {
+            const rest = ghost[first_end..];
+            const trimmed = std.mem.trimStart(u8, rest, "\r\n");
+            self.additional_lines = self.editor.allocator.dupe(u8, trimmed) catch null;
+            self.installZone(pos.lineNumber);
+        }
+    }
+
+    fn removeZone(self: *GhostText) void {
+        const zone_id = self.zone_id orelse return;
+        self.zone_id = null;
+        const zones = self.zones orelse return;
+        const State = struct {
+            id: []const u8,
+            fn remove(state: *@This(), accessor: @import("../../../browser/editorBrowser.zig").IViewZoneChangeAccessor) anyerror!void {
+                try accessor.removeZone(state.id);
+            }
+        };
+        var state = State{ .id = zone_id };
+        _ = zones.changeViewZones(&state, State.remove) catch {};
+    }
+
+    fn installZone(self: *GhostText, after_line: usize) void {
+        const zones = self.zones orelse return;
+        const lines = self.additional_lines orelse return;
+        if (lines.len == 0) return;
+        var line_count: usize = 1;
+        for (lines) |byte| if (byte == '\n') {
+            line_count += 1;
+        };
+        const State = struct {
+            owner: *GhostText,
+            after_line: usize,
+            height: usize,
+            fn add(state: *@This(), accessor: @import("../../../browser/editorBrowser.zig").IViewZoneChangeAccessor) anyerror!void {
+                state.owner.zone_id = try accessor.addZone(.{
+                    .after_line_number = state.after_line,
+                    .height_in_lines = state.height,
+                    .context = state.owner,
+                    .build = buildZone,
+                    .suppress_mouse_down = true,
+                });
+            }
+        };
+        var state = State{ .owner = self, .after_line = after_line, .height = line_count };
+        _ = zones.changeViewZones(&state, State.add) catch {};
+    }
+
+    fn buildZone(context: ?*anyopaque, doc: *ui.Document, info: RenderInfo) anyerror!*ui.Node {
+        const self: *GhostText = @ptrCast(@alignCast(context.?));
+        const node = try doc.createElement(.div);
+        node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(info.width) },
+            .height = .{ .cells = @floatFromInt(info.height) },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .background = self.background,
+        });
+        const lines = self.additional_lines orelse return node;
+        var iterator = std.mem.splitScalar(u8, lines, '\n');
+        var index: usize = 0;
+        while (iterator.next()) |text| : (index += 1) {
+            const row = try doc.createElement(.div);
+            row.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(index) },
+                .width = .{ .cells = @floatFromInt(info.width) },
+                .height = .{ .cells = 1 },
+                .white_space = .pre,
+                .color = self.foreground,
+                .italic = true,
+            });
+            _ = try row.appendChild(try doc.createText(text));
+            _ = try node.appendChild(row);
+        }
+        return node;
+    }
+
     pub fn accept(self: *GhostText) !bool {
         if (!self.isVisible()) return false;
         if (self.mode == .edit) {
@@ -174,8 +327,13 @@ pub const GhostText = struct {
     fn position(context: *anyopaque) ?browser.IContentWidgetPosition {
         const self = get(context);
         if (!self.isVisible()) return null;
-        const anchor = if (self.mode == .edit) (self.range orelse return null).startPosition() else self.anchor;
-        return .{ .position = anchor, .preference = .exact };
+        if (self.mode == .edit) {
+            const anchor = (self.range orelse return null).startPosition();
+            return .{ .position = anchor, .preference = &.{.exact} };
+        }
+        // Completion ghost text is injected into the line (and a view zone for
+        // multi-line text); only inline edits use the target-range widget.
+        return null;
     }
     fn width(_: *anyopaque, cols: usize) usize {
         return cols;
@@ -186,7 +344,7 @@ pub const GhostText = struct {
     fn build(context: *anyopaque, doc: *ui.Document) anyerror!*ui.Node {
         const self = get(context);
         const node = try doc.createElement(.div);
-        node.setStyle(.{ .color = self.foreground, .white_space = .pre, .overflow = .hidden });
+        node.setStyle(.{ .color = self.foreground, .background = self.background, .white_space = .pre, .overflow = .hidden });
         if (self.mode == .edit) {
             if (self.removed) |removed| {
                 if (removed.len != 0) {
@@ -211,7 +369,7 @@ pub const GhostText = struct {
         const first = ghost[0 .. std.mem.indexOfAny(u8, ghost, "\r\n") orelse ghost.len];
         if (self.removed_length != 0) {
             const removed = try doc.createElement(.span);
-            removed.setStyle(.{ .strikethrough = true });
+            removed.setStyle(.{ .strikethrough = true, .background = self.removed_background });
             _ = try removed.appendChild(try doc.createText(self.trailing.?[0..self.removed_length]));
             _ = try node.appendChild(removed);
         }

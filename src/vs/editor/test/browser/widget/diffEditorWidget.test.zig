@@ -813,8 +813,13 @@ pub fn Tests(comptime View: type) type {
             var frame = try ui.Frame.init(allocator, 80, 8);
             defer frame.deinit();
             try widget.paint(&frame, 0, 0, 80, 8);
-            try testing.expect(frame.next.cluster[frame.next.index(78, 0)] != ' ');
-            try testing.expect(frame.next.cluster[frame.next.index(79, 0)] != ' ');
+            const chrome_root = widget.chrome.surface.?.document().root.?;
+            try widget.paint(&frame, 0, 0, 80, 8);
+            try testing.expectEqual(chrome_root, widget.chrome.surface.?.document().root.?);
+            // The viewport thumb paints above the overview markers (upstream
+            // `.diffViewport` z-index), so the top rows are thumb-colored.
+            try testing.expect(frame.next.bg[frame.next.index(78, 0)] != frame.next.bg[frame.next.index(77, 0)]);
+            try testing.expect(frame.next.bg[frame.next.index(79, 0)] != frame.next.bg[frame.next.index(77, 0)]);
             var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 79, .y = 7 };
             try testing.expect(try widget.dispatchMouse(&down));
             try testing.expect(widget.modified_editor.topViewLine() > 1);
@@ -1123,6 +1128,21 @@ pub fn Tests(comptime View: type) type {
                 if (findMovedCompare(current)) |found| return found;
             }
             return null;
+        }
+
+        test "diffEditorWidget: pure deletion paints a revert arrow in the filler margin" {
+            const allocator = testing.allocator;
+            const widget = try DiffEditorWidget.create(View.init, allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nc", "Original", "Modified", 80, 20, .{});
+            defer widget.destroy();
+            var frame = try ui.Frame.init(allocator, 80, 20);
+            defer frame.deinit();
+            try widget.paint(&frame, 0, 0, 80, 20);
+            const widths = widget.paneWidths();
+            var arrows: usize = 0;
+            for (0..20) |row| for (widths.modifiedLeft()..80 -| widths.overview) |column| {
+                if (frame.next.cluster[frame.next.index(column, row)] == '→') arrows += 1;
+            };
+            try testing.expect(arrows > 0);
         }
 
         test "diffEditorWidget: moved blocks connect real ranges and compare them through view zones" {
@@ -1905,7 +1925,7 @@ pub fn Tests(comptime View: type) type {
                 _ = widget.modified_editor.setScrollTop(0);
                 try widget.modified_view.paint();
                 const region = &widget.view_model.unchangedRegions()[0];
-                const toggle = findDisclosure(widget.modified_view.zone_content_root.?) orelse return error.DisclosureMissing;
+                var toggle = findDisclosure(widget.modified_view.zone_content_root.?) orelse return error.DisclosureMissing;
                 const initially_hidden = region.getHiddenModifiedRange().length();
                 try testing.expect(initially_hidden > 0);
                 try testing.expect(toggle.focus());
@@ -1913,13 +1933,15 @@ pub fn Tests(comptime View: type) type {
                 try testing.expect(widget.dispatchKey(&key));
                 try widget.modified_view.paint();
                 try testing.expectEqual(@as(usize, 0), region.getHiddenModifiedRange().length());
+                // The zone rebuilds its disclosure node after a height change.
+                toggle = findDisclosure(widget.modified_view.zone_content_root.?) orelse return error.DisclosureMissing;
                 try testing.expectEqualStrings("true", toggle.getAttribute("aria-expanded").?);
                 try testing.expectEqual(toggle, toggle.document.focusedElement().?);
-                try testing.expectEqual(toggle, findDisclosure(widget.modified_view.zone_content_root.?).?);
                 key = .{ .key = .{ .char = ' ' } };
                 try testing.expect(widget.dispatchKey(&key));
                 try widget.modified_view.paint();
                 try testing.expectEqual(initially_hidden, region.getHiddenModifiedRange().length());
+                toggle = findDisclosure(widget.modified_view.zone_content_root.?) orelse return error.DisclosureMissing;
                 try testing.expectEqualStrings("false", toggle.getAttribute("aria-expanded").?);
             }
         }
@@ -2075,7 +2097,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(!editor.isModelLineVisible(2));
             var saved = try editor.saveViewState(a);
             defer saved.deinit(a);
-            try testing.expectEqual(1, saved.contributionsState.@"editor.contrib.folding".?.collapsedRegions.len);
+            try testing.expectEqual(1, saved.contributionsState.getFolding().?.collapsedRegions.len);
             try editor.unfoldAtCursor();
             try testing.expect(editor.isModelLineVisible(2));
             try editor.restoreViewState(saved);

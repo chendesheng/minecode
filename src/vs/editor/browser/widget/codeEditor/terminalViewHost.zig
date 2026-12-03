@@ -5,6 +5,11 @@
 // This is the wiring seam for replacing the collapsed terminal renderer: the
 // model stays in `Editor`, while `ViewLines` owns line layout, dirty tracking,
 // decoration normalization and width bookkeeping exactly as upstream.
+//
+// The host also owns the terminal font metrics (one monospace cell) and
+// recomputes `ComputedEditorOptions` when the cell geometry changes, mirroring
+// `EditorConfiguration._recomputeOptions` and dispatching the same
+// `ViewConfigurationChangedEvent`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -19,9 +24,9 @@ const viewport_data = @import("../../../common/viewLayout/viewLinesViewportData.
 const view_lines_mod = @import("../../viewParts/viewLines/viewLines.zig");
 const view_line_options_mod = @import("../../viewParts/viewLines/viewLineOptions.zig");
 const view_mod = @import("../../view.zig");
-const StringBuilder = @import("../../../common/core/stringBuilder.zig").StringBuilder;
 const view_model_decorations = @import("../../../common/viewModel/viewModelDecorations.zig");
 const line_numbers_mod = @import("../../viewParts/lineNumbers/lineNumbers.zig");
+const word_wrap_indicator_mod = @import("../../viewParts/wordWrapIndicator/wordWrapIndicator.zig");
 const indent_guides_mod = @import("../../viewParts/indentGuides/indentGuides.zig");
 const selections_mod = @import("../../viewParts/selections/selections.zig");
 const current_line_mod = @import("../../viewParts/currentLineHighlight/currentLineHighlight.zig");
@@ -32,7 +37,6 @@ const decorations_overlay_mod = @import("../../viewParts/decorations/decorations
 const block_decorations_mod = @import("../../viewParts/blockDecorations/blockDecorations.zig");
 const glyph_margin_mod = @import("../../viewParts/glyphMargin/glyphMargin.zig");
 const margin_decorations_mod = @import("../../viewParts/marginDecorations/marginDecorations.zig");
-const restricted_context = @import("../../view/renderingContext.zig");
 const rendering_context = @import("../../view/renderingContext.zig");
 const ModelDecoration = @import("../../../common/model.zig").ModelDecoration;
 const editor_configuration = @import("../../../common/config/editorConfiguration.zig");
@@ -61,7 +65,6 @@ const ViewModelDecorations = view_model_decorations.ViewModelDecorations;
 const LineNumbersOverlay = line_numbers_mod.LineNumbersOverlay;
 const IndentGuidesOverlay = indent_guides_mod.IndentGuidesOverlay;
 const RenderedLineNumber = line_numbers_mod.RenderedLineNumber;
-const RenderingContext = rendering_context.RenderingContext;
 const SelectionsOverlay = selections_mod.SelectionsOverlay;
 const LineSelectionRender = selections_mod.LineSelectionRender;
 const CurrentLineHighlightOverlay = current_line_mod.CurrentLineHighlightOverlay;
@@ -75,7 +78,6 @@ const GlyphMarginWidgets = glyph_margin_mod.GlyphMarginWidgets;
 const GlyphMarginLanesModel = @import("../../../common/viewModel/glyphLanesModel.zig").GlyphMarginLanesModel;
 const ViewLine = @import("../../viewParts/viewLines/viewLine.zig").ViewLine;
 const ViewCursorRenderData = @import("../../viewParts/viewCursors/viewCursor.zig").ViewCursorRenderData;
-const RestrictedRenderingContext = restricted_context.RestrictedRenderingContext;
 const InlineDecoration = @import("../../../common/viewModel/inlineDecorations.zig").InlineDecoration;
 const IViewModelLines = view_model_decorations.IViewModelLines;
 const ViewContext = view_context.ViewContext;
@@ -172,12 +174,21 @@ pub const TerminalViewHost = struct {
     options: browser_config.ComputedEditorOptions,
     configuration: editor_configuration.IEditorConfiguration,
     theme: TerminalColorTheme,
+    /// Stable interface value for `ViewThemeChangedEvent`; updated with the
+    /// scheme so a pointer handed to the event cannot dangle.
+    theme_interface: IColorTheme = undefined,
     context: ViewContext,
     view: View,
-    scratch_text: StringBuilder,
     scratch_inline_decorations: std.ArrayList(InlineDecoration) = .empty,
+    rulers_buf: [32]@import("../../../common/config/editorOptions.zig").IRulerOption = undefined,
+    suggest_insert_mode_replace: bool = true,
+    suggest_filters: terminal_editor_config.SuggestFilters = .{},
+    suggest_selection: terminal_editor_config.SuggestSelection = .first,
+    suggest_show_status_bar: bool = true,
+    snippet_suggestions: editor_options.SnippetSuggestions = .@"inline",
     decorations: *ViewModelDecorations,
     line_numbers: LineNumbersOverlay,
+    word_wrap_indicator: word_wrap_indicator_mod.WordWrapIndicatorOverlay,
     indent_guides: IndentGuidesOverlay,
     line_decorations: LinesDecorationsOverlay,
     decorations_overlay: DecorationsOverlay,
@@ -206,7 +217,25 @@ pub const TerminalViewHost = struct {
     /// model decorations change.
     view_model_handler: ViewEventHandler = .{},
     first_frame: bool = true,
+    /// Start line of the viewport currently being painted, used to look up
+    /// per-view-line word-wrap indicator data.
+    current_viewport_start: usize = 1,
+    wrap_indicator_color: ui.Color = .{ .r = 150, .g = 150, .b = 150 },
     folding_decorations: FoldingDecorationProvider = .{},
+    /// Geometry snapshot for `ComputedEditorOptions.compute`. Upstream
+    /// recomputes options from the container size; the terminal host does the
+    /// same when its cell metrics change, not on every frame.
+    layout_metrics: LayoutMetrics = .{},
+
+    const LayoutMetrics = struct {
+        screen_width: usize = 0,
+        screen_height: usize = 0,
+        text_height: usize = 0,
+        view_line_count: usize = 0,
+        line_number_digit_count: usize = 0,
+        glyph_lane_count: usize = 0,
+        dominated_by_long_lines: bool = false,
+    };
 
     pub fn init(allocator: Allocator, editor: *Editor) !*TerminalViewHost {
         const self = try allocator.create(TerminalViewHost);
@@ -218,11 +247,12 @@ pub const TerminalViewHost = struct {
             .options = browser_config.ComputedEditorOptions.init(),
             .configuration = undefined,
             .theme = .{},
+            .theme_interface = undefined,
             .context = undefined,
             .view = undefined,
-            .scratch_text = undefined,
             .decorations = undefined,
             .line_numbers = undefined,
+            .word_wrap_indicator = undefined,
             .indent_guides = undefined,
             .line_decorations = undefined,
             .decorations_overlay = undefined,
@@ -239,6 +269,7 @@ pub const TerminalViewHost = struct {
 
         self.options.set(.lineHeight, 1);
         self.options.set(.tabFocusMode, editor.getTabFocusMode());
+        self.initializeFontInfo();
         // The shared line renderer owns whitespace rendering (the browser's
         // SVG whitespace layer is not ported), so keep
         // `experimentalWhitespaceRendering` off and retain the upstream
@@ -250,7 +281,7 @@ pub const TerminalViewHost = struct {
         // yet; keep the renderer's existing indentation and bracket-pair
         // defaults until that mapping is ported.
         self.options.set(.guides, .{
-            .bracket_pairs = .on,
+            .bracket_pairs = .off,
             .bracket_pairs_horizontal = .off,
             .highlight_active_bracket_pair = true,
             .indentation = true,
@@ -258,11 +289,12 @@ pub const TerminalViewHost = struct {
         });
         self.options.set(.wordWrap, .on);
         self.options.set(.stopRenderingLineAfter, -1);
-        self.syncWrappingOptions();
+        self.options.set(.scrollBeyondLastColumn, 0);
         self.configured_glyph_margin = self.options.get(.glyphMargin);
         self.configured_sticky_scroll = self.options.get(.stickyScroll);
         self.configured_code_lens = self.options.get(.codeLens);
         self.syncGutterOptions();
+        self.syncScrollLayoutOptions();
         self.configuration = .{
             .is_simple_widget = false,
             .context_menu_id = actions.menu_ids.EditorContext,
@@ -273,20 +305,21 @@ pub const TerminalViewHost = struct {
             allocator,
             0,
             editor.model,
-            false,
-            false,
+            editor_options.filterValidationDecorations(self.options.interface()),
+            editor_options.filterFontDecorations(self.options.interface()),
             self.lines_adapter.interface(),
             editor.converter.interface(),
         );
-        self.context = ViewContext.init(&self.configuration, self.theme.interface(), self.modelInterface());
+        self.theme_interface = self.theme.interface();
+        self.context = ViewContext.init(&self.configuration, self.theme_interface, self.modelInterface());
         self.glyph_lanes = try GlyphMarginLanesModel.init(allocator, 0);
         self.view.init(allocator, &self.context);
         self.view.view_zones.attach(editor, &self.context);
         try self.view.addViewPart(&self.view.view_zones.base);
         self.view.scrollbar.overview.attach(allocator, &self.context);
         try self.view.addViewPart(&self.view.scrollbar.overview.base);
-        self.scratch_text = try StringBuilder.init(allocator, 256);
         self.line_numbers.init(allocator, &self.context);
+        self.word_wrap_indicator.init(allocator, &self.context);
         self.indent_guides.init(allocator, &self.context);
         self.line_decorations.init(allocator, &self.context);
         self.decorations_overlay.init(allocator, &self.context);
@@ -297,10 +330,12 @@ pub const TerminalViewHost = struct {
         self.current_line.initContent(allocator, &self.context);
         self.current_line_margin.initMargin(allocator, &self.context);
         self.view_cursors.init(allocator, &self.context);
+        try self.view.addViewPart(&self.view_cursors.base);
 
         // The ported `View` coordinates the render pass. Register the overlays
         // as content overlays exactly like upstream `ContentViewOverlays`.
         try self.view.addContentOverlay(&self.line_numbers.base);
+        try self.view.addContentOverlay(&self.word_wrap_indicator.base);
         try self.view.addContentOverlay(&self.indent_guides.base);
         try self.view.addContentOverlay(&self.line_decorations.base);
         try self.view.addContentOverlay(&self.decorations_overlay.base);
@@ -317,6 +352,7 @@ pub const TerminalViewHost = struct {
             .onDecorationsChanged = onEditorDecorationsChanged,
         });
         editor.addViewEventHandler(&self.view_model_handler);
+        self.syncScrollLayoutOptions();
         return self;
     }
 
@@ -353,8 +389,32 @@ pub const TerminalViewHost = struct {
         // font size or line height; those options have no terminal meaning.
         self.options.set(.lineHeight, 1);
         self.options.set(.experimentalWhitespaceRendering, .off);
-        self.options.set(.stopRenderingLineAfter, -1);
+        self.suggest_insert_mode_replace = terminal_editor_config.readSuggestInsertMode(reader, language_id, resource);
+        self.suggest_filters = terminal_editor_config.readSuggestFilters(reader, language_id, resource);
+        self.suggest_selection = terminal_editor_config.readSuggestSelection(reader, language_id, resource);
+        self.suggest_show_status_bar = terminal_editor_config.readSuggestShowStatusBar(reader, language_id, resource);
+        self.snippet_suggestions = self.options.get(.snippetSuggestions);
+        const ruler_count = terminal_editor_config.readRulerColumns(reader, language_id, resource, &self.rulers_buf);
+        const previous_rulers = self.options.get(.rulers);
+        var rulers_changed = previous_rulers.len != ruler_count;
+        if (!rulers_changed) {
+            for (previous_rulers, self.rulers_buf[0..ruler_count]) |before, after| {
+                if (!std.meta.eql(before, after)) {
+                    rulers_changed = true;
+                    break;
+                }
+            }
+        }
+        if (rulers_changed) {
+            self.options.set(.rulers, self.rulers_buf[0..ruler_count]);
+            changed[@backingInt(editor_options.EditorOption.rulers)] = true;
+        }
         self.syncGutterOptions();
+        self.syncScrollLayoutOptions();
+        self.decorations.setFilters(
+            editor_options.filterValidationDecorations(self.options.interface()),
+            editor_options.filterFontDecorations(self.options.interface()),
+        );
         self.editor.setWordWrapOptions(
             self.options.get(.wordWrap),
             self.options.get(.wordWrapColumn),
@@ -392,6 +452,11 @@ pub const TerminalViewHost = struct {
         self.sticky_scroll_override = false;
         self.applySubEditorOptionValues();
         self.syncGutterOptions();
+        self.syncScrollLayoutOptions();
+        self.decorations.setFilters(
+            editor_options.filterValidationDecorations(self.options.interface()),
+            editor_options.filterFontDecorations(self.options.interface()),
+        );
         self.editor.setWordWrapOptions(self.options.get(.wordWrap), self.options.get(.wordWrapColumn), self.options.get(.wrappingIndent), self.options.get(.wordWrapIndicator));
         self.glyph_margin_dirty = true;
         self.line_decorations_dirty = true;
@@ -442,6 +507,19 @@ pub const TerminalViewHost = struct {
         return true;
     }
 
+    /// Port of the `ViewLayout` half of `EditorConfiguration._recomputeOptions`:
+    /// scroll-beyond and padding options live on the view layout, not on the
+    /// gutter. One terminal row is one line height.
+    fn syncScrollLayoutOptions(self: *TerminalViewHost) void {
+        const padding = self.options.get(.padding);
+        self.editor.viewLayout().configure(
+            self.options.get(.scrollBeyondLastLine),
+            self.options.get(.scrollBeyondLastColumn),
+            padding.top,
+            padding.bottom,
+        );
+    }
+
     /// Maps the gutter-related editor options to the cell layout owned by the
     /// editor. Upstream computes the same widths in `EditorLayoutInfoComputer`.
     fn syncGutterOptions(self: *TerminalViewHost) void {
@@ -459,7 +537,6 @@ pub const TerminalViewHost = struct {
     pub fn deinit(self: *TerminalViewHost) void {
         self.editor.removeViewEventHandler(&self.view_model_handler);
         self.view.deinit();
-        self.scratch_text.deinit();
         self.scratch_inline_decorations.deinit(self.allocator);
         self.view_cursors.deinit();
         self.current_line.deinit();
@@ -472,6 +549,7 @@ pub const TerminalViewHost = struct {
         self.decorations_overlay.deinit();
         self.line_decorations.deinit();
         self.line_numbers.deinit();
+        self.word_wrap_indicator.deinit();
         self.indent_guides.deinit();
         self.decorations.destroy();
         self.lines_adapter.deinit();
@@ -513,6 +591,7 @@ pub const TerminalViewHost = struct {
     }
 
     fn renderPartial(self: *TerminalViewHost, partial: view_model.IPartialViewLinesViewportData, whitespace: []const view_model.IViewWhitespaceViewportData) !void {
+        self.current_viewport_start = partial.startLineNumber;
         if (self.selections.len > 0) self.allocator.free(self.selections);
         self.selections = try self.editor.getViewSelections();
 
@@ -563,21 +642,22 @@ pub const TerminalViewHost = struct {
 
         // The ported `View` owns the render pass: it prepares content
         // overlays, renders `ViewLines`, collects dirty parts and clears
-        // their dirty bits.
-        self.scratch_text.reset();
+        // their dirty bits. The terminal paints from the structured line
+        // data, so no text buffer is accumulated here.
         const ruler = &self.view.scrollbar.overview;
         ruler.setHeight(if (self.editor.scrollbar_width > 0) self.editor.textHeight() else 0);
-        try self.view.renderText(&viewport, &self.scratch_text);
+        // Upstream coordinated rendering: onBeforeRender -> renderText ->
+        // prepareRender -> render. Keeping the stages separate lets every
+        // registered part and content overlay participate in the same order.
+        self.view.prepareRenderText(&viewport);
+        try self.view.renderTextLines(&viewport, null);
+        self.view.prepareRender(&viewport);
+        self.view.renderParts(&viewport);
         if (ruler.render_error) |err| {
             ruler.render_error = null;
             ruler.base.handler.forceShouldRender();
             return err;
         }
-
-        var rendering = RenderingContext.init(self.context.view_layout, &viewport, self.view.getViewLines().interface());
-        self.view_cursors.prepareRender(&rendering);
-        var restricted = RestrictedRenderingContext.init(self.context.view_layout, &viewport);
-        self.view_cursors.render(&restricted);
     }
 
     pub fn getRenderedLine(self: *const TerminalViewHost, line_number: usize) ?*const @import("../../viewParts/viewLines/viewLine.zig").ViewLine.RenderedViewLine {
@@ -593,7 +673,8 @@ pub const TerminalViewHost = struct {
     }
 
     pub fn getLineWidth(self: *const TerminalViewHost, line_number: usize) usize {
-        return self.view.viewLinesConst().getLineWidth(line_number);
+        const width = self.view.viewLinesConst().getLineWidth(line_number);
+        return if (width < 0) 0 else @intCast(width);
     }
 
     pub fn foldingDecorations(self: *TerminalViewHost) *FoldingDecorationProvider {
@@ -676,11 +757,89 @@ pub const TerminalViewHost = struct {
         return &self.current_line_margin;
     }
 
+    /// Terminal font metrics. One cell is one character, monospace by
+    /// definition; the browser measures the real font instead.
+    fn initializeFontInfo(self: *TerminalViewHost) void {
+        var info = self.options.get(.fontInfo);
+        info.isMonospace = true;
+        info.isTrusted = true;
+        info.typicalHalfwidthCharacterWidth = 1;
+        info.typicalFullwidthCharacterWidth = 2;
+        info.canUseHalfwidthRightwardsArrow = true;
+        info.spaceWidth = 1;
+        info.middotWidth = 1;
+        info.wsmiddotWidth = 1;
+        info.maxDigitWidth = 1;
+        info.lineHeight = 1;
+        self.options.set(.fontInfo, info);
+    }
+
+    fn lineNumberDigitCount(line_count: usize) usize {
+        var value = @max(line_count, 1);
+        var digits: usize = 1;
+        while (value >= 10) : (value /= 10) digits += 1;
+        return digits;
+    }
+
+    fn currentLayoutMetrics(self: *const TerminalViewHost) LayoutMetrics {
+        return .{
+            .screen_width = self.editor.screen_width,
+            .screen_height = self.editor.screen_height,
+            .text_height = self.editor.textHeight(),
+            .view_line_count = self.editor.viewLineCount(),
+            .line_number_digit_count = lineNumberDigitCount(self.editor.model.getLineCount()),
+            .glyph_lane_count = self.glyph_lanes.requiredLanes(),
+            .dominated_by_long_lines = self.editor.model.isDominatedByLongLines(),
+        };
+    }
+
+    /// Port of `EditorOptionsUtil.computeOptions` timing: recompute the
+    /// environment-dependent options when the terminal geometry changes, and
+    /// publish the same `ConfigurationChangedEvent` the browser view sees.
+    fn updateComputedOptions(self: *TerminalViewHost) void {
+        const metrics = self.currentLayoutMetrics();
+        const previous = self.options;
+        self.options.compute(.{
+            .outer_width = @floatFromInt(metrics.screen_width),
+            .outer_height = @floatFromInt(metrics.text_height),
+            .is_dominated_by_long_lines = metrics.dominated_by_long_lines,
+            .line_height = 1,
+            .view_line_count = @floatFromInt(metrics.view_line_count),
+            .line_numbers_digit_count = @floatFromInt(metrics.line_number_digit_count),
+            .typical_halfwidth_character_width = 1,
+            .max_digit_width = 1,
+            .pixel_ratio = 1,
+            .glyph_margin_decoration_lane_count = @floatFromInt(metrics.glyph_lane_count),
+        });
+
+        var changed: terminal_editor_config.ChangeSet = @splat(false);
+        changed[@backingInt(editor_options.EditorOption.pixelRatio)] = previous.pixel_ratio != self.options.pixel_ratio;
+        changed[@backingInt(editor_options.EditorOption.lineDecorationsWidth)] = previous.line_decorations_width != self.options.line_decorations_width;
+        changed[@backingInt(editor_options.EditorOption.layoutInfo)] = !std.meta.eql(previous.layout_info, self.options.layout_info);
+        changed[@backingInt(editor_options.EditorOption.wrappingInfo)] = !std.meta.eql(previous.wrapping_info, self.options.wrapping_info);
+        changed[@backingInt(editor_options.EditorOption.effectiveCursorStyle)] = previous.effective_cursor_style != self.options.effective_cursor_style;
+        changed[@backingInt(editor_options.EditorOption.effectiveEditContext)] = previous.effective_edit_context != self.options.effective_edit_context;
+        changed[@backingInt(editor_options.EditorOption.effectiveAllowVariableFonts)] = previous.effective_allow_variable_fonts != self.options.effective_allow_variable_fonts;
+        changed[@backingInt(editor_options.EditorOption.effectiveFullwidthCharacterWidth)] = previous.effective_fullwidth_character_width != self.options.effective_fullwidth_character_width;
+        if (std.mem.indexOfScalar(bool, &changed, true) == null) return;
+        const source = editor_options.ConfigurationChangedEvent.init(&changed);
+        self.dispatch(.{ .ViewConfigurationChanged = view_events.ViewConfigurationChangedEvent.init(source) });
+    }
+
     /// Applies pending decoration-dependent gutter state before the frame
     /// computes its geometry. The terminal reserves one glyph cell only while
     /// a glyph decoration exists.
     pub fn prepareFrame(self: *TerminalViewHost) void {
-        if (!self.glyph_margin_dirty and !self.line_decorations_dirty) return;
+        // Option values that feed the layout computer can change without a
+        // geometry change (word wrap, accessibility, lane count). Recomputing
+        // is idempotent and only dispatches when a computed value changed.
+        self.updateComputedOptions();
+        if (!self.glyph_margin_dirty and
+            !self.line_decorations_dirty and
+            std.meta.eql(self.currentLayoutMetrics(), self.layout_metrics))
+        {
+            return;
+        }
         const model = self.editor.model;
         const allocator = model.getAllocator();
 
@@ -753,6 +912,11 @@ pub const TerminalViewHost = struct {
                 self.editor.setLineDecorationsWidth(0);
             }
         }
+
+        // The environment-dependent options are computed after the lane
+        // reservation above, so the glyph lane count matches this frame.
+        self.layout_metrics = self.currentLayoutMetrics();
+        self.updateComputedOptions();
     }
 
     fn mappedLineDecorationClass(class_name: []const u8) bool {
@@ -789,6 +953,8 @@ pub const TerminalViewHost = struct {
         /// Per-visible-row whole-line backgrounds, indexed by `view_line - top`.
         /// A decoration background wins over the current-line highlight.
         line_backgrounds: []const ?ui.Color = &.{},
+        /// Current-line border painted on the cell-border plane, when supported.
+        current_line_border: ?ui.Color = null,
         selected_flag: u32,
         secondary_cursor_flag: u32,
         background_color: ?ui.Color,
@@ -924,6 +1090,16 @@ pub const TerminalViewHost = struct {
                 self.foldingShowsEllipsis(model_line),
             .folded_ellipsis_style = args.ellipsis_style,
             .guides = guides,
+            .focused = self.view.isFocused(),
+            .border_color = if (is_cursor_line and args.current_line_border != null and current_line != null and current_line.?.exact)
+                args.current_line_border
+            else
+                null,
+            .wrap_indicator_column = if (self.word_wrap_indicator.indicatorFor(self.current_viewport_start, view_line)) |indicator|
+                @min(@as(usize, @intFromFloat(@round(indicator.left))), args.text_width -| 1)
+            else
+                null,
+            .wrap_indicator_color = self.wrap_indicator_color,
         };
     }
 
@@ -934,6 +1110,7 @@ pub const TerminalViewHost = struct {
         secondary_flag: u32,
     ) void {
         for (cursors) |cursor| {
+            if (!cursor.visible) continue;
             if (cursor.plurality != .multi_secondary or cursor.position.lineNumber != view_line) continue;
             if (cursor.left < flags.len) flags[cursor.left] |= secondary_flag;
         }
@@ -1004,10 +1181,62 @@ pub const TerminalViewHost = struct {
         return self.view_cursors.getLastRenderData();
     }
 
+    pub fn wordWrapIndicator(self: *const TerminalViewHost) *const word_wrap_indicator_mod.WordWrapIndicatorOverlay {
+        return &self.word_wrap_indicator;
+    }
+
+    pub fn setWordWrapIndicatorColor(self: *TerminalViewHost, color: ui.Color) void {
+        self.wrap_indicator_color = color;
+    }
+
+    /// Diff child editors synchronize their scroll domains; upstream's
+    /// scroll-beyond remainder would add unaligned phantom rows. The diff
+    /// widget disables it on both panes while normal editors keep the option.
+    pub fn setScrollBeyondLastLine(self: *TerminalViewHost, value: bool) void {
+        if (self.options.get(.scrollBeyondLastLine) == value) return;
+        self.options.set(.scrollBeyondLastLine, value);
+        self.syncScrollLayoutOptions();
+    }
+
+    pub fn suggestInsertModeReplace(self: *const TerminalViewHost) bool {
+        return self.suggest_insert_mode_replace;
+    }
+
+    pub fn suggestFilters(self: *const TerminalViewHost) terminal_editor_config.SuggestFilters {
+        return self.suggest_filters;
+    }
+
+    pub fn suggestSelection(self: *const TerminalViewHost) terminal_editor_config.SuggestSelection {
+        return self.suggest_selection;
+    }
+
+    pub fn suggestShowStatusBar(self: *const TerminalViewHost) bool {
+        return self.suggest_show_status_bar;
+    }
+
+    pub fn snippetSuggestions(self: *const TerminalViewHost) editor_options.SnippetSuggestions {
+        return self.snippet_suggestions;
+    }
+
+    pub fn cursorShouldBlink(self: *const TerminalViewHost) bool {
+        return self.view_cursors.shouldBlinkCursor();
+    }
+
     /// The `IViewModel` adapter used by the terminal renderer and by
     /// contributions that render additional lines (sticky scroll).
     pub fn viewModelInterface(self: *TerminalViewHost) IViewModel {
         return self.modelInterface();
+    }
+
+    /// Port of the color-theme half of `View`'s theme tracking. The terminal
+    /// palette is host-resolved; the view stack only consumes the scheme type,
+    /// but it must see the real one for the high-contrast paths.
+    pub fn setColorTheme(self: *TerminalViewHost, scheme: @import("../../../../platform/theme/common/theme.zig").ColorScheme) bool {
+        if (self.theme.scheme == scheme) return false;
+        self.theme.scheme = scheme;
+        self.theme_interface = self.theme.interface();
+        self.dispatch(.{ .ViewThemeChanged = view_events.ViewThemeChangedEvent{ .theme = &self.theme_interface } });
+        return true;
     }
 
     /// The `ViewLineOptions` snapshot for the current options.
@@ -1029,6 +1258,7 @@ pub const TerminalViewHost = struct {
             .add_view_event_handler = addViewEventHandler,
             .remove_view_event_handler = removeViewEventHandler,
             .get_selections = getSelections,
+            .set_focus = setViewFocus,
             .getLineMinColumn = getLineMinColumn,
             .getLineMaxColumn = getLineMaxColumn,
             .getLineCount = getLineCount,
@@ -1053,6 +1283,7 @@ pub const TerminalViewHost = struct {
             .get_vertical_offset_after_line_number = getVerticalOffsetAfter,
             .get_line_height_for_line_number = getLineHeight,
             .set_max_line_width = setMaxLineWidth,
+            .set_overlay_min_width = setOverlayMinWidth,
             .set_scroll_position = setScrollPosition,
             .validate_scroll_position = validateScrollPosition,
         };
@@ -1093,6 +1324,14 @@ pub const TerminalViewHost = struct {
         host(context).editor.viewLayout().setMaxLineWidth(width);
     }
 
+    fn setOverlayMinWidth(context: *anyopaque, width: usize) void {
+        host(context).editor.viewLayout().setOverlayMinWidth(width);
+    }
+
+    fn setViewFocus(context: *anyopaque, focused: bool) void {
+        host(context).editor.setViewFocus(focused);
+    }
+
     fn getSelections(context: *anyopaque) []const Selection {
         return host(context).selections;
     }
@@ -1121,11 +1360,10 @@ pub const TerminalViewHost = struct {
         self.options.layout_info.wrapping_column = wrapping.wrapping_column;
     }
 
-    fn onEditorConfigurationChanged(context: *anyopaque, event: *const view_events.ViewConfigurationChangedEvent) bool {
-        const self = host(context);
-        if (event.hasChanged(.wrappingInfo) or event.hasChanged(.wordWrapOverride1) or event.hasChanged(.wordWrapOverride2) or event.hasChanged(.wordWrap)) {
-            self.syncWrappingOptions();
-        }
+    fn onEditorConfigurationChanged(_: *anyopaque, _: *const view_events.ViewConfigurationChangedEvent) bool {
+        // Computed options own wrappingInfo/layoutInfo; a synthetic
+        // configuration event must not copy the editor's stale wrap state back
+        // over a newly computed layout.
         return false;
     }
 
@@ -1182,8 +1420,8 @@ pub const TerminalViewHost = struct {
             data.maxColumn,
             data.content,
             data.continuesWithWrappedLine,
-            false,
-            false,
+            self.editor.model.mightContainRTL(),
+            self.editor.model.mightContainNonBasicASCII(),
             data.tokens,
             inline_decorations,
             self.editor.tabSize(),
@@ -1244,8 +1482,8 @@ test "terminal view host renders lines through the ported ViewLines" {
     defer host.deinit();
 
     try host.renderRange(1, 2);
-    try std.testing.expectEqual(@as(usize, 5), host.view.getViewLines().getLineWidth(1));
-    try std.testing.expectEqual(@as(usize, 6), host.view.getViewLines().getLineWidth(2));
+    try std.testing.expectEqual(@as(i32, 5), host.view.getViewLines().getLineWidth(1));
+    try std.testing.expectEqual(@as(i32, 6), host.view.getViewLines().getLineWidth(2));
     try std.testing.expectEqual(@as(f64, 6), host.getMaxLineWidth());
     try std.testing.expectEqual(@as(f64, 6), host.max_line_width);
 
@@ -1267,6 +1505,105 @@ test "terminal view host renders lines through the ported ViewLines" {
     const cursors = host.getCursorRenderData();
     try std.testing.expect(cursors.len > 0);
     try std.testing.expectEqual(@as(usize, 1), cursors[0].position.lineNumber);
+}
+
+test "terminal view host computes layout and font metrics" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "one\ntwo", "test.zig", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const host = try TerminalViewHost.init(allocator, editor);
+    defer host.deinit();
+
+    // One cell is one monospace character; the computed layout therefore sees
+    // real (non-zero) character widths instead of zero-initialized font info.
+    const font_info = host.options.get(.fontInfo);
+    try std.testing.expect(font_info.isMonospace);
+    try std.testing.expectEqual(@as(f64, 1), font_info.typicalHalfwidthCharacterWidth);
+    try std.testing.expectEqual(@as(f64, 2), font_info.typicalFullwidthCharacterWidth);
+    try std.testing.expectEqual(@as(f64, 1), font_info.maxDigitWidth);
+
+    // `computeOptions` turns the configured word wrap into a viewport-wrapping
+    // decision; the default options word wrap is off.
+    host.options.set(.wordWrap, .off);
+    host.prepareFrame();
+    try std.testing.expect(!host.options.get(.wrappingInfo).is_viewport_wrapping);
+
+    host.options.set(.wordWrap, .on);
+    host.prepareFrame();
+    try std.testing.expect(host.options.get(.wrappingInfo).is_viewport_wrapping);
+    try std.testing.expect(host.options.get(.layoutInfo).is_viewport_wrapping);
+
+    // The ported word-wrap indicator part is live; its default option is off.
+    try std.testing.expect(!host.wordWrapIndicator().isEnabled());
+}
+
+test "view zones keep insertion order and report changes" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "a\nb\nc", "test.zig", 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const host = try TerminalViewHost.init(allocator, editor);
+    defer host.deinit();
+    const zones = &host.view.view_zones;
+    const ChangeAccessor = @import("../../editorBrowser.zig").IViewZoneChangeAccessor;
+
+    var ids: [2][]const u8 = undefined;
+    const changed = try zones.changeViewZones(&ids, struct {
+        fn run(out: *[2][]const u8, accessor: ChangeAccessor) anyerror!void {
+            out[0] = try accessor.addZone(.{ .after_line_number = 1 });
+            out[1] = try accessor.addZone(.{ .after_line_number = 2 });
+        }
+    }.run);
+    try std.testing.expect(changed);
+    try std.testing.expectEqual(@as(usize, 2), zones.zones.count());
+    // `StringArrayHashMap` preserves creation order, like the upstream
+    // string-keyed `_zones` object used for overlapping-zone paint/dom-top
+    // notifications.
+    try std.testing.expectEqualStrings(ids[0], zones.zones.keys()[0]);
+    try std.testing.expectEqualStrings(ids[1], zones.zones.keys()[1]);
+
+    const removed = try zones.changeViewZones(ids[0], struct {
+        fn run(zone_id: []const u8, accessor: ChangeAccessor) anyerror!void {
+            try accessor.removeZone(zone_id);
+        }
+    }.run);
+    try std.testing.expect(removed);
+    try std.testing.expectEqual(@as(usize, 1), zones.zones.count());
+    try std.testing.expectEqualStrings(ids[1], zones.zones.keys()[0]);
+
+    // A callback that only reads zones performs no change.
+    const unchanged = try zones.changeViewZones({}, struct {
+        fn run(_: void, _: ChangeAccessor) anyerror!void {}
+    }.run);
+    try std.testing.expect(!unchanged);
+}
+
+test "terminal view host forwards view focus and color theme" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "one", "test.zig", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const host = try TerminalViewHost.init(allocator, editor);
+    defer host.deinit();
+
+    _ = host.view.setFocused(true);
+    try std.testing.expect(editor.hasViewFocus());
+    try std.testing.expect(host.view.hasFocus());
+    _ = host.view.setFocused(false);
+    try std.testing.expect(!editor.hasViewFocus());
+
+    try std.testing.expect(host.setColorTheme(.LIGHT));
+    try std.testing.expectEqual(@as(@import("../../../../platform/theme/common/theme.zig").ColorScheme, .LIGHT), host.viewLineOptions().theme_type);
+    try std.testing.expectEqual(@as(@import("../../../../platform/theme/common/theme.zig").ColorScheme, .LIGHT), host.view.getViewLines().view_line_options.theme_type);
+    // The event is not re-dispatched for an unchanged scheme.
+    try std.testing.expect(!host.setColorTheme(.LIGHT));
 }
 
 test "terminal view host selects wrapped continuation lines" {

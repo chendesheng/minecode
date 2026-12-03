@@ -196,7 +196,7 @@ test "CodeEditorWidget: word highlighter contribution and view state survive mod
     try std.testing.expect(word.saveViewState());
     var state = try editor.saveViewState(a);
     defer state.deinit(a);
-    try std.testing.expectEqual(true, state.contributionsState.@"editor.contrib.wordHighlighter".?);
+    try std.testing.expectEqual(true, state.contributionsState.getWordHighlighter().?);
     word.unbindHost();
     try editor.setModel(null);
     try std.testing.expectEqual(word, editor.getContribution(Word).?);

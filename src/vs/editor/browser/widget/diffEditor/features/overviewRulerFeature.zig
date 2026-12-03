@@ -29,10 +29,13 @@ pub const width: usize = 2;
 
 pub const OverviewRulerFeature = struct {
     allocator: Allocator,
+    background: ?ui.Color = null,
     handler: ViewEventHandler = .{},
     original: []?ruler.Marker = &.{},
     modified: []?ruler.Marker = &.{},
     drag: ?struct { row: usize, state: ScrollbarState } = null,
+    /// Pointer is over the viewport thumb (hover tint, upstream `.diffViewport:hover`).
+    hovered: bool = false,
     height: usize = 0,
     capture_window: ?*window_dispatch.Queue = null,
     capture_host: ?CaptureHost = null,
@@ -139,6 +142,10 @@ pub const OverviewRulerFeature = struct {
         try zones.append(allocator, .{ .start_line_number = top + 1, .end_line_number = @max(top + 1, bottom), .color = color, .lane = .full });
     }
 
+    pub fn setBackground(self: *OverviewRulerFeature, background: ?ui.Color) void {
+        self.background = background;
+    }
+
     pub fn prepareRender(self: *OverviewRulerFeature, mappings: []const view_model.DiffMapping, original: *Editor, modified: *Editor, height: usize) !void {
         if (!self.handler.shouldRender() and self.height == height) return;
         var original_zones: std.ArrayList(ruler.Decoration) = .empty;
@@ -171,9 +178,7 @@ pub const OverviewRulerFeature = struct {
         const first: usize = @intFromFloat(@max(0, state.getSliderPosition()));
         const size: usize = @intFromFloat(@max(0, state.getSliderSize()));
         _ = try canvas.part("diff-overview-ruler", x, y, width, self.height);
-        if (first < self.height and size > 0) {
-            try canvas.background(0, first, width, @min(size, self.height - first), thumb);
-        }
+        if (self.background) |background| try canvas.background(0, 0, width, self.height, background);
         for (0..self.height) |row| {
             for ([_][]?ruler.Marker{ self.original, self.modified }, [_]ui.Color{ removed, inserted }, 0..) |markers, color, lane| {
                 const glyph: u21 = if (markers[row]) |marker| switch (marker.vertical) {
@@ -183,6 +188,11 @@ pub const OverviewRulerFeature = struct {
                 } else ' ';
                 try canvas.cell(lane, row, glyph, color, null, .default);
             }
+        }
+        // Upstream `.diffViewport` (the thumb) has a higher z-index than the
+        // overview markers, so it paints last.
+        if (first < self.height and size > 0) {
+            try canvas.background(0, first, width, @min(size, self.height - first), thumb);
         }
     }
 
@@ -213,6 +223,10 @@ pub const OverviewRulerFeature = struct {
                     setScroll(editor, drag.state.getDesiredScrollPositionFromDelta(delta));
                     return true;
                 }
+                const state = scrollbar(editor, height);
+                const offset: f64 = @floatFromInt(event.y);
+                self.hovered = offset >= state.getSliderPosition() and offset < state.getSliderPosition() + state.getSliderSize();
+                return true;
             },
             .up, .click => {
                 if (self.drag != null) {

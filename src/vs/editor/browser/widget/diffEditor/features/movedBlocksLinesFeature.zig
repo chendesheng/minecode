@@ -212,7 +212,7 @@ pub const MovedBlocksLinesFeature = struct {
         defer self.alignment.endBatch();
         for ([_]*Pane{ &self.original, &self.modified }) |pane| {
             pane.editor.removeViewEventHandler(&pane.handler);
-            pane.zones.changeViewZones(pane, removeZones) catch {};
+            _ = pane.zones.changeViewZones(pane, removeZones) catch {};
             self.allocator.free(pane.bindings);
         }
         self.allocator.free(self.connections);
@@ -253,13 +253,13 @@ pub const MovedBlocksLinesFeature = struct {
             if (self.enabled) self.refreshActiveMove();
         }
         for ([_]*Pane{ &self.original, &self.modified }) |pane| {
-            try pane.zones.changeViewZones(pane, removeZones);
+            _ = try pane.zones.changeViewZones(pane, removeZones);
             self.allocator.free(pane.bindings);
             pane.bindings = &.{};
             if (enabled) {
                 pane.bindings = try self.allocator.alloc(Binding, self.model.stateRef().?.moved_texts.len);
                 for (pane.bindings, 0..) |*binding, i| binding.* = .{ .pane = pane, .index = i };
-                try pane.zones.changeViewZones(pane, addZones);
+                _ = try pane.zones.changeViewZones(pane, addZones);
             }
         }
         if (!enabled) {

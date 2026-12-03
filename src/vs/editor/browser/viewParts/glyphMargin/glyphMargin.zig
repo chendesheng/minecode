@@ -136,6 +136,10 @@ pub const Glyph = struct {
     codepoint: u21,
     color: ui.Color,
     class_name: []const u8,
+    /// Upstream joins every same-line/lane/z class name into one element; the
+    /// terminal keeps the joined list while still painting one glyph cell.
+    /// Owned by the glyph render result.
+    combined_class_names: ?[]u8 = null,
     tooltip: ?[]const u8 = null,
     interactive: bool = false,
 };
@@ -336,9 +340,18 @@ pub const GlyphMarginWidgets = struct {
                 const slot = &result[line - visible_start].lanes[lane_index];
                 if (slot.*) |existing| {
                     if (z_index < existing.z_index) continue;
-                    if (z_index == existing.z_index and
-                        std.mem.order(u8, class_name, existing.glyph.class_name) != .lt)
-                    {
+                    if (z_index == existing.z_index) {
+                        // Upstream joins same-z class names (`classNames.join`).
+                        // Keep the winner glyph/codepoint but extend the class
+                        // list, ignoring duplicates.
+                        const previous = existing.glyph.combined_class_names orelse existing.glyph.class_name;
+                        if (!classListContains(previous, class_name)) {
+                            const joined = std.fmt.allocPrint(self.allocator, "{s} {s}", .{ previous, class_name }) catch continue;
+                            if (existing.glyph.combined_class_names) |old| self.allocator.free(old);
+                            var updated = existing;
+                            updated.glyph.combined_class_names = joined;
+                            slot.* = updated;
+                        }
                         continue;
                     }
                 }
@@ -390,10 +403,21 @@ pub const GlyphMarginWidgets = struct {
 
     fn clearRenderResult(self: *GlyphMarginWidgets) void {
         const result = self.render_result orelse return;
+        for (result) |line| for (line.lanes) |maybe_slot| {
+            if (maybe_slot) |slot| if (slot.glyph.combined_class_names) |names| self.allocator.free(names);
+        };
         self.allocator.free(result);
         self.render_result = null;
     }
 };
+
+fn classListContains(classes: []const u8, wanted: []const u8) bool {
+    var iterator = std.mem.tokenizeScalar(u8, classes, ' ');
+    while (iterator.next()) |name| {
+        if (std.mem.eql(u8, name, wanted)) return true;
+    }
+    return false;
+}
 
 fn indexOfLane(lanes: []const GlyphMarginLane, wanted: GlyphMarginLane) ?usize {
     for (lanes, 0..) |lane, index| {

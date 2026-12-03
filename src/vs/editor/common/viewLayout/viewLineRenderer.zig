@@ -23,6 +23,7 @@ const line_decorations_mod = @import("./lineDecorations.zig");
 const LineDecoration = line_decorations_mod.LineDecoration;
 const DecorationSegment = line_decorations_mod.DecorationSegment;
 const LineDecorationsNormalizer = line_decorations_mod.LineDecorationsNormalizer;
+const utf16Position = @import("../../../base/common/utf16Position.zig");
 
 pub const RenderedPart = struct {
     text: []const u8,
@@ -38,6 +39,12 @@ pub const RenderedPart = struct {
     /// Normalized inline-decoration classes covering this part, if any. The
     /// slice is owned by the `RenderedLine` that produced the part.
     decoration_class: ?[]const u8 = null,
+    /// Upstream `mtkcontrol`: a rendered control character that paints as
+    /// white-on-dark-red, independent of the token style.
+    is_control: bool = false,
+    /// Upstream `mtkoverflow`: the `Show more (N)` button after a line
+    /// truncated by `editor.stopRenderingLineAfter`.
+    is_overflow: bool = false,
 };
 
 pub const RenderedLine = struct {
@@ -109,6 +116,9 @@ const WhitespaceContext = struct {
     line_length: usize,
     selection_ranges: []const OffsetRange,
     render_control_characters: bool,
+    /// Synthetic wrapped-line indentation: render it as plain text and do not
+    /// advance the visible column or apply whitespace/control markers.
+    faux_indent_length: usize = 0,
     offset: *usize,
 };
 
@@ -118,26 +128,31 @@ const PartRange = struct {
     metadata: TokenMetadata,
     decoration_class: ?[]const u8 = null,
     is_whitespace: bool = false,
+    is_control: bool = false,
+    is_overflow: bool = false,
 };
 
+const PartKind = enum { normal, whitespace, control, overflow };
+
 /// Collects the rendered pieces of one content span as `PartRange`s. The
-/// expansion splits at visible-whitespace boundaries so every whitespace run
-/// becomes an upstream `mtkw`-style part with no token style of its own.
+/// expansion splits at visible-whitespace/control boundaries so every special
+/// run becomes an upstream `mtkw`/`mtkcontrol` style part.
 const PartSink = struct {
     ranges: *std.ArrayList(PartRange),
     metadata: TokenMetadata,
     decoration_class: ?[]const u8,
 
-    fn emit(self: *const PartSink, allocator: Allocator, start: usize, end: usize, is_whitespace: bool) !void {
+    fn emit(self: *const PartSink, allocator: Allocator, start: usize, end: usize, kind: PartKind) !void {
         if (end <= start) return;
         try self.ranges.append(allocator, .{
             .start = start,
             .end = end,
-            // Upstream `mtkw` parts use `LinePartMetadata.IS_WHITESPACE`
-            // instead of the surrounding token metadata.
-            .metadata = if (is_whitespace) TokenMetadata.default else self.metadata,
+            // Upstream special parts do not inherit the token style.
+            .metadata = if (kind == .normal) self.metadata else TokenMetadata.default,
             .decoration_class = self.decoration_class,
-            .is_whitespace = is_whitespace,
+            .is_whitespace = kind == .whitespace,
+            .is_control = kind == .control,
+            .is_overflow = kind == .overflow,
         });
     }
 };
@@ -208,32 +223,38 @@ fn appendExpanded(
     var offset: usize = 0;
     var chunk_open = false;
     var chunk_start: usize = 0;
-    var chunk_is_whitespace = false;
+    var chunk_kind: PartKind = .normal;
     while (offset < text.len) {
         const len = std.unicode.utf8ByteSequenceLength(text[offset]) catch 1;
         const safe_len = @min(len, text.len - offset);
         const cp = std.unicode.utf8Decode(text[offset .. offset + safe_len]) catch @as(u21, text[offset]);
         const absolute = whitespace.offset.*;
-        const render_whitespace = shouldRenderWhitespace(whitespace, absolute);
-        const is_whitespace = render_whitespace and (cp == '\t' or cp == ' ');
+        const in_faux_indent = absolute < whitespace.faux_indent_length;
+        const render_whitespace = !in_faux_indent and shouldRenderWhitespace(whitespace, absolute);
+        const control = !in_faux_indent and whitespace.render_control_characters and isControlCharacter(cp);
+        const is_whitespace = !in_faux_indent and render_whitespace and (cp == '\t' or cp == ' ');
+        const kind: PartKind = if (control) .control else if (is_whitespace) .whitespace else .normal;
         const output_start = out.items.len;
 
-        // Close the current upstream-style part when the visible-whitespace
-        // kind changes. This is the run counterpart of `_applyRenderWhitespace`
-        // replacing whitespace with `mtkw` line parts.
+        // Close the current upstream-style part when the visible kind changes.
         if (parts) |sink| {
-            if (chunk_open and is_whitespace != chunk_is_whitespace) {
-                try sink.emit(allocator, chunk_start, output_start, chunk_is_whitespace);
+            if (chunk_open and kind != chunk_kind) {
+                try sink.emit(allocator, chunk_start, output_start, chunk_kind);
                 chunk_open = false;
             }
             if (!chunk_open) {
                 chunk_start = output_start;
-                chunk_is_whitespace = is_whitespace;
+                chunk_kind = kind;
                 chunk_open = true;
             }
         }
 
-        if (cp == '\t') {
+        if (in_faux_indent) {
+            // The synthetic wrapped-line indent is emitted as plain text with
+            // no token class; upstream does not advance `visibleColumn`
+            // through it (so tab stops start at `startVisibleColumn`).
+            try out.appendSlice(allocator, text[offset .. offset + safe_len]);
+        } else if (cp == '\t') {
             const next = CursorColumns.nextRenderTabStop(column.*, tab_size);
             var spaces = next - column.*;
             if (render_whitespace) {
@@ -245,25 +266,56 @@ fn appendExpanded(
         } else if (cp == ' ' and render_whitespace) {
             try out.appendSlice(allocator, "\xC2\xB7");
             column.* += 1;
-        } else if (whitespace.render_control_characters and cp < 0x20 and cp != '\t' and cp != '\r' and cp != '\n') {
-            var control: [4]u8 = undefined;
-            const encoded = std.unicode.utf8Encode(0x2400 + cp, &control) catch {
-                try out.appendSlice(allocator, text[offset .. offset + safe_len]);
-                whitespace.offset.* += safe_len;
-                offset += safe_len;
-                continue;
-            };
-            try out.appendSlice(allocator, control[0..encoded]);
-            column.* += 1;
+        } else if (control) {
+            try appendControlCharacter(out, allocator, cp);
+            column.* += controlWidth(cp);
         } else {
-            try out.appendSlice(allocator, text[offset .. offset + safe_len]);
-            column.* = CursorColumns.nextVisibleColumn(cp, column.*, tab_size);
+            switch (cp) {
+                0xFEFF, 0x2028, 0x2029, 0x0085 => {
+                    try out.appendSlice(allocator, "\xEF\xBF\xBD");
+                    column.* += 1;
+                },
+                else => {
+                    try out.appendSlice(allocator, text[offset .. offset + safe_len]);
+                    column.* = CursorColumns.nextVisibleColumn(cp, column.*, tab_size);
+                },
+            }
         }
         whitespace.offset.* += safe_len;
         offset += safe_len;
     }
     if (parts) |sink| {
-        if (chunk_open) try sink.emit(allocator, chunk_start, out.items.len, chunk_is_whitespace);
+        if (chunk_open) try sink.emit(allocator, chunk_start, out.items.len, chunk_kind);
+    }
+}
+
+/// Upstream `isControlCharacter`: C0 except tab, DEL and the Unicode
+/// directional formatting characters.
+fn isControlCharacter(cp: u21) bool {
+    if (cp < 32) return cp != '\t';
+    if (cp == 127) return true;
+    return (cp >= 0x202A and cp <= 0x202E) or
+        (cp >= 0x2066 and cp <= 0x2069) or
+        (cp >= 0x200E and cp <= 0x200F) or
+        cp == 0x061C;
+}
+
+fn controlWidth(cp: u21) usize {
+    return if (cp < 32 or cp == 127) 1 else 8;
+}
+
+fn appendControlCharacter(out: *std.ArrayList(u8), allocator: Allocator, cp: u21) !void {
+    var buffer: [16]u8 = undefined;
+    if (cp < 32) {
+        const encoded_len = std.unicode.utf8Encode(0x2400 + cp, &buffer) catch unreachable;
+        try out.appendSlice(allocator, buffer[0..encoded_len]);
+    } else if (cp == 127) {
+        const encoded_len = std.unicode.utf8Encode(0x2421, &buffer) catch unreachable;
+        try out.appendSlice(allocator, buffer[0..encoded_len]);
+    } else {
+        // Upstream renders `[U+XXXX]` and advances eight cells.
+        const text = std.fmt.bufPrint(&buffer, "[U+{X:0>4}]", .{cp}) catch unreachable;
+        try out.appendSlice(allocator, text);
     }
 }
 
@@ -286,7 +338,11 @@ fn shouldRenderWhitespace(context: *const WhitespaceContext, absolute_index: usi
 }
 
 fn firstNonWhitespace(content: []const u8) usize {
-    for (content, 0..) |byte, index| {
+    return firstNonWhitespaceFrom(content, 0);
+}
+
+fn firstNonWhitespaceFrom(content: []const u8, start: usize) usize {
+    for (content[start..], start..) |byte, index| {
         if (byte != ' ' and byte != '\t' and byte != '\r' and byte != '\n') return index;
     }
     return content.len;
@@ -323,38 +379,67 @@ pub fn renderLine(allocator: Allocator, input: Input) !RenderedLine {
         segments = try normalized.toOwnedSlice();
     }
 
+    // Upstream `resolveRenderLineInput`: truncate at
+    // `stopRenderingLineAfter` in UTF-16 units and append the overflow button.
+    const total_units = utf16Position.utf16OffsetForColumn(input.content, input.content.len + 1) - 1;
+    var content_end = input.content.len;
+    var overflowing_char_count: usize = 0;
+    if (input.stop_rendering_line_after >= 0) {
+        const stop_units: usize = @intCast(input.stop_rendering_line_after);
+        if (stop_units < total_units) {
+            content_end = utf16Position.columnForUtf16Offset(input.content, stop_units + 1) - 1;
+            overflowing_char_count = total_units - stop_units;
+        }
+    }
+
+    // The synthetic wrapped-line indent is a plain, unmarked prefix. Upstream
+    // emits it as an empty-class part and starts the visible column at
+    // `startVisibleColumn` after it.
+    const indent_end = @min(input.faux_indent_length, content_end);
     var column = input.start_visible_column;
-    var whitespace_offset: usize = 0;
+    var whitespace_offset: usize = indent_end;
     var whitespace = WhitespaceContext{
         .mode = input.render_whitespace,
-        .first_non_whitespace = firstNonWhitespace(input.content),
+        .first_non_whitespace = firstNonWhitespaceFrom(input.content, indent_end),
         .last_non_whitespace = lastNonWhitespace(input.content),
         .line_length = input.content.len,
         .selection_ranges = input.selection_ranges,
         .render_control_characters = input.render_control_characters,
+        .faux_indent_length = indent_end,
         .offset = &whitespace_offset,
     };
+    if (indent_end > 0) {
+        const start = bytes.items.len;
+        try bytes.appendSlice(allocator, input.content[0..indent_end]);
+        try ranges.append(allocator, .{
+            .start = start,
+            .end = bytes.items.len,
+            .metadata = TokenMetadata.default,
+        });
+    }
     const token_count = input.tokens.getCount();
 
     if (token_count == 0) {
-        try appendSpan(
-            &bytes,
-            &ranges,
-            allocator,
-            input.content,
-            0,
-            input.content.len,
-            TokenMetadata.default,
-            segments,
-            input.tab_size,
-            &column,
-            &whitespace,
-        );
+        if (indent_end < content_end) {
+            try appendSpan(
+                &bytes,
+                &ranges,
+                allocator,
+                input.content,
+                indent_end,
+                content_end,
+                TokenMetadata.default,
+                segments,
+                input.tab_size,
+                &column,
+                &whitespace,
+            );
+        }
     } else {
-        var offset: usize = 0;
+        var offset: usize = indent_end;
         var index: usize = 0;
         while (index < token_count) : (index += 1) {
-            const end = @min(input.tokens.getEndOffset(index), input.content.len);
+            const end = @min(@min(input.tokens.getEndOffset(index), input.content.len), content_end);
             if (end <= offset) continue;
             try appendSpan(
                 &bytes,
@@ -371,14 +456,14 @@ pub fn renderLine(allocator: Allocator, input: Input) !RenderedLine {
             );
             offset = end;
         }
-        if (offset < input.content.len) {
+        if (offset < content_end) {
             try appendSpan(
                 &bytes,
                 &ranges,
                 allocator,
                 input.content,
                 offset,
-                input.content.len,
+                content_end,
                 TokenMetadata.default,
                 segments,
                 input.tab_size,
@@ -386,6 +471,19 @@ pub fn renderLine(allocator: Allocator, input: Input) !RenderedLine {
                 &whitespace,
             );
         }
+    }
+
+    if (overflowing_char_count > 0) {
+        const overflow_text = try std.fmt.allocPrint(allocator, "Show more ({d})", .{overflowing_char_count});
+        defer allocator.free(overflow_text);
+        const start = bytes.items.len;
+        try bytes.appendSlice(allocator, overflow_text);
+        try ranges.append(allocator, .{
+            .start = start,
+            .end = bytes.items.len,
+            .metadata = TokenMetadata.default,
+            .is_overflow = true,
+        });
     }
 
     const parts = try allocator.alloc(RenderedPart, ranges.items.len);
@@ -403,6 +501,8 @@ pub fn renderLine(allocator: Allocator, input: Input) !RenderedLine {
             .underline = metadata.fontStyle.underline,
             .strikethrough = metadata.fontStyle.strikethrough,
             .is_whitespace = range.is_whitespace,
+            .is_control = range.is_control,
+            .is_overflow = range.is_overflow,
             .decoration_class = range.decoration_class,
         };
     }
@@ -666,4 +766,88 @@ test "renderLine: inline decorations split parts and merge classes" {
     try std.testing.expectEqualStrings("c1 c2", rendered.parts[1].decoration_class.?);
     try std.testing.expectEqualStrings("abc", rendered.parts[2].text);
     try std.testing.expect(rendered.parts[2].decoration_class == null);
+}
+
+const TestRenderOptions = struct {
+    render_whitespace: RenderWhitespace = .none,
+    render_control_characters: bool = false,
+    stop_rendering_line_after: i32 = -1,
+    faux_indent_length: usize = 0,
+};
+
+fn renderTestInput(allocator: Allocator, content: []const u8, options: TestRenderOptions) !RenderedLine {
+    const languages = @import("../languages.zig");
+    const line_tokens = @import("../tokens/lineTokens.zig");
+    var codec = try languages.LanguageIdCodec.init(allocator);
+    defer codec.deinit();
+    var owned = std.array_list.Managed(u8).init(allocator);
+    errdefer owned.deinit();
+    try owned.appendSlice(content);
+    var tokens = try line_tokens.LineTokens.createEmpty(allocator, owned, &codec);
+    defer tokens.deinit();
+    return renderLine(allocator, .{
+        .content = content,
+        .tokens = line_tokens.IViewLineTokens.init(&tokens),
+        .tab_size = 4,
+        .render_whitespace = options.render_whitespace,
+        .render_control_characters = options.render_control_characters,
+        .stop_rendering_line_after = options.stop_rendering_line_after,
+        .faux_indent_length = options.faux_indent_length,
+    });
+}
+
+test "renderLine: faux indent is unmarked plain text and does not advance tab stops" {
+    const allocator = std.testing.allocator;
+    const plain = try renderTestInput(allocator, "  x", .{
+        .render_whitespace = .all,
+        .faux_indent_length = 2,
+    });
+    defer plain.deinit(allocator);
+    try std.testing.expectEqualStrings("  x", plain.bytes);
+    try std.testing.expectEqual(@as(usize, 2), plain.parts.len);
+    try std.testing.expect(!plain.parts[0].is_whitespace);
+    try std.testing.expectEqualStrings("  ", plain.parts[0].text);
+
+    // The visible column starts at the configured start column, not after the
+    // synthetic indent: a tab at the first real character still reaches stop 4.
+    const tabbed = try renderTestInput(allocator, "  \tx", .{
+        .render_whitespace = .all,
+        .faux_indent_length = 2,
+    });
+    defer tabbed.deinit(allocator);
+    try std.testing.expectEqualStrings("  \u{2192}   x", tabbed.bytes);
+}
+
+test "renderLine: control characters use control pictures, DEL and [U+XXXX]" {
+    const allocator = std.testing.allocator;
+    const rendered = try renderTestInput(allocator, "\x01\x7f\u{202A}", .{
+        .render_control_characters = true,
+    });
+    defer rendered.deinit(allocator);
+    try std.testing.expectEqualStrings("\u{2401}\u{2421}[U+202A]", rendered.bytes);
+    // Adjacent controls form one contiguous control run; it carries the
+    // upstream `mtkcontrol` style for the whole run.
+    try std.testing.expectEqual(@as(usize, 1), rendered.parts.len);
+    try std.testing.expect(rendered.parts[0].is_control);
+    try std.testing.expectEqualStrings("\u{2401}\u{2421}[U+202A]", rendered.parts[0].text);
+}
+
+test "renderLine: control characters stay raw when disabled, payload replacements match upstream" {
+    const allocator = std.testing.allocator;
+    const rendered = try renderTestInput(allocator, "\x01\u{FEFF}\u{2028}", .{});
+    defer rendered.deinit(allocator);
+    try std.testing.expectEqualStrings("\x01\u{FFFD}\u{FFFD}", rendered.bytes);
+    try std.testing.expect(!rendered.parts[0].is_control);
+}
+
+test "renderLine: stopRenderingLineAfter truncates and appends the overflow button" {
+    const allocator = std.testing.allocator;
+    const rendered = try renderTestInput(allocator, "abcdef", .{
+        .stop_rendering_line_after = 3,
+    });
+    defer rendered.deinit(allocator);
+    try std.testing.expectEqualStrings("abcShow more (3)", rendered.bytes);
+    try std.testing.expect(rendered.parts.len >= 2);
+    try std.testing.expect(rendered.parts[rendered.parts.len - 1].is_overflow);
+    try std.testing.expectEqualStrings("Show more (3)", rendered.parts[rendered.parts.len - 1].text);
 }

@@ -736,7 +736,6 @@ comptime {
     _ = @import("./vs/editor/browser/view.zig");
     _ = @import("./vs/editor/browser/editorCss.zig");
     _ = @import("./vs/workbench/browser/workbenchCss.zig");
-    _ = @import("./vs/editor/browser/widget/codeEditor/codeEditorWidget.zig");
     _ = @import("./vs/editor/browser/view/viewUserInputEvents.zig");
     _ = @import("./vs/editor/browser/view/viewController.zig");
     _ = @import("./vs/editor/test/browser/view/viewController.test.zig");

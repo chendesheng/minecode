@@ -3,9 +3,10 @@
 //
 // The terminal view line is a `ui` element, so the absolute positioning and the
 // nowrap line container map directly. Omitted rules are browser-only or themed:
-// `mtkcontrol`, `mtkfullwidth`, `mtkoverflow`, `mtkw`, `mtkz`, the descendant
-// span rule and `box-sizing`. The view already maps whitespace and token
-// colors through the paint adapter.
+// `mtkfullwidth`, `mtkz`, the descendant span rule and `box-sizing`.
+// `mtkcontrol` (control-run style) and `mtkoverflow` (the "Show more" button)
+// are mapped by `RenderedPart.is_control`/`is_overflow` in the paint adapter;
+// `mtkw` is mapped through the whitespace part/`editorWhitespace.foreground`.
 
 const ui = @import("ui");
 

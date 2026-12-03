@@ -13,6 +13,10 @@ pub const Theme = struct {
     scrollbar: ui.Color = .{ .r = 90, .g = 90, .b = 90 },
     scrollbar_thumb: ui.Color = .{ .r = 160, .g = 160, .b = 160 },
     focused_border: ui.Color = .{ .r = 96, .g = 130, .b = 200 },
+    status_background: ui.Color = .{ .r = 48, .g = 48, .b = 56 },
+    status_foreground: ui.Color = .{ .r = 225, .g = 225, .b = 225 },
+    status_action: ui.Color = .{ .r = 120, .g = 180, .b = 255 },
+    status_disabled: ui.Color = .{ .r = 225, .g = 225, .b = 225 },
 };
 
 pub const Geometry = struct {

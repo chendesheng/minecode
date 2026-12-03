@@ -124,7 +124,8 @@ pub const DeadlineTimer = struct {
     }
 };
 
-pub const ContentHoverControllerHost = struct {
+pub const ClipboardService = @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService;
+const ContentHoverControllerHost = struct {
     context: *anyopaque,
     /// Optional separate context for the hover decoration sink.
     decoration_context: ?*anyopaque = null,
@@ -134,6 +135,10 @@ pub const ContentHoverControllerHost = struct {
     focus_editor: *const fn (context: *anyopaque) void,
     set_hover_decoration: *const fn (context: *anyopaque, range: ?Range) void,
     coordinates: ?HoverCoordinatesHost = null,
+    /// Clipboard for the hover-part copy button; absent in standalone views.
+    clipboard: ?ClipboardService = null,
+    keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
+    keybinding_context: ?*anyopaque = null,
 };
 
 pub const ContentHoverController = struct {
@@ -236,6 +241,9 @@ pub const ContentHoverController = struct {
             .focus_editor = widgetFocusEditor,
             .set_hover_decoration = widgetSetHoverDecoration,
             .contents_changed = widgetContentsChanged,
+            .clipboard = self.host.clipboard,
+            .keybinding_label = self.host.keybinding_label,
+            .keybinding_context = self.host.keybinding_context,
         };
     }
 
@@ -282,6 +290,24 @@ pub const ContentHoverController = struct {
         self.loading_timer.cancel();
         self.is_mouse_down = false;
         self.should_keep_open_on_editor_mouse_move_or_leave = false;
+    }
+
+    /// The workbench clipboard service is attached after construction.
+    pub fn setClipboard(self: *ContentHoverController, clipboard: ?ClipboardService) void {
+        self.host.clipboard = clipboard;
+        self.wrapper.host.clipboard = clipboard;
+        self.wrapper.widget.setClipboard(clipboard);
+    }
+
+    pub fn setKeybindingResolver(
+        self: *ContentHoverController,
+        context: ?*anyopaque,
+        resolve: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8,
+    ) void {
+        self.host.keybinding_context = context;
+        self.host.keybinding_label = resolve;
+        self.wrapper.host.keybinding_context = context;
+        self.wrapper.host.keybinding_label = resolve;
     }
 
     pub fn attachWindow(self: *ContentHoverController, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {

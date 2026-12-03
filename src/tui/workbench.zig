@@ -323,7 +323,24 @@ fn listSearchCursor(workbench: *Workbench) ?@import("editorView.zig").Cell {
 
 fn syncCursor(workbench: *Workbench, out: *std.Io.Writer) !void {
     if (cursorCell(workbench)) |cell| {
+        var shape: ui.screen.CursorShape = .block;
+        var blinking = true;
+        if (workbench.focus == .editor) {
+            if (workbench.activePane()) |pane| {
+                if (pane.activeTab()) |tab| {
+                    // The cursor style is null when the caret is hidden (blur,
+                    // `cursorBlinking: hidden` or an off-screen caret).
+                    const style = tab.view.cursorStyle() orelse {
+                        try ui.screen.hideCursor(out);
+                        return;
+                    };
+                    shape = style.shape;
+                    blinking = style.blinking;
+                }
+            }
+        }
         try ui.screen.moveCursor(out, cell.row + 1, cell.col + 1);
+        try ui.screen.setCursorStyle(out, shape, blinking);
         try ui.screen.showCursor(out);
     } else {
         try ui.screen.hideCursor(out);

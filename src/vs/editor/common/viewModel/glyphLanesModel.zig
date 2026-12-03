@@ -51,7 +51,14 @@ pub const GlyphMarginLanesModel = struct {
         var line = range.startLineNumber;
         while (line <= range.endLineNumber) : (line += 1) {
             const bit = MAX_LANE * line + lane_index;
-            self.lanes[bit / 8] |= @as(u8, 1) << @intCast(bit % 8);
+            // The terminal view-model projection can push ranges whose line is
+            // outside the host-reset lane buffer (for example a test-only
+            // model path). Keep the guarded behaviour of the readers: an
+            // out-of-range line contributes no lane bit instead of indexing
+            // past the buffer.
+            if (bit / 8 < self.lanes.len) {
+                self.lanes[bit / 8] |= @as(u8, 1) << @intCast(bit % 8);
+            }
             self._requiredLanes = @max(self._requiredLanes, self.countAtLine(line));
         }
     }
@@ -176,4 +183,17 @@ test "glyph lanes: positions below the last decorated line inherit only persiste
     const persistent = try model.getLanesAtLine(a, 1000);
     defer a.free(persistent);
     try std.testing.expectEqualSlices(GlyphMarginLane, &.{.Left}, persistent);
+}
+
+test "glyph lanes: pushing beyond the lane buffer does not index past it" {
+    const a = std.testing.allocator;
+    var model = try GlyphMarginLanesModel.init(a, 1);
+    defer model.deinit();
+    // The view-model projection may push a model line that the glyph host has
+    // not reserved; the guarded read paths must agree with the push path.
+    model.push(.Left, Range.init(1, 1, 40, 1), false);
+    const lanes = try model.getLanesAtLine(a, 40);
+    defer a.free(lanes);
+    try std.testing.expectEqualSlices(GlyphMarginLane, &.{.Center}, lanes);
+    try std.testing.expectEqual(@as(usize, 1), model.requiredLanes());
 }

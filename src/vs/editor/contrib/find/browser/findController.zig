@@ -27,6 +27,7 @@ pub const DecorationSink = struct {
 };
 
 const EditorFindOptions = @import("../../../common/config/editorOptions.zig").EditorFindOptions;
+const strings = @import("../../../../base/common/strings.zig");
 pub const SeedSearchString = EditorFindOptions.SeedSearchString;
 pub const AutoFindInSelection = EditorFindOptions.AutoFindInSelection;
 
@@ -223,6 +224,11 @@ pub const FindController = struct {
             self.model.getDecorations().setStartPosition(selection.getStartPosition());
         }
 
+        if (!replace and !self.state.is_revealed) {
+            // Upstream `_start` hides the replace row unless the caller forces
+            // it; reopening find after a replace session starts find-only.
+            self.state.change(.{ .is_replace_revealed = false }, false, false);
+        }
         if (self.state.search_string.len == 0 and
             self.seed_search_string_from_selection != .never)
         {
@@ -234,15 +240,27 @@ pub const FindController = struct {
                     .endColumn = selection.endColumn,
                 }, null);
                 defer text.deinit();
-                if (text.items.len > 0 and text.items.len <= 200) {
-                    try self.find_widget.find_input.setValue(text.items);
+                if (text.items.len > 0 and text.items.len < 524288) {
+                    if (self.state.isRegex()) {
+                        var escaped = try strings.escapeRegExpCharacters(self.allocator, text.items);
+                        defer escaped.deinit();
+                        try self.find_widget.find_input.setValue(escaped.items);
+                    } else {
+                        try self.find_widget.find_input.setValue(text.items);
+                    }
                 }
             } else if (selection.isEmpty() and self.seed_search_string_from_selection == .always) {
                 if (self.editor.model.getWordAtPosition(selection.getStartPosition())) |word_value| {
                     var word = word_value;
                     defer word.deinit();
-                    if (word.word.items.len > 0 and word.word.items.len <= 200) {
-                        try self.find_widget.find_input.setValue(word.word.items);
+                    if (word.word.items.len > 0 and word.word.items.len < 524288) {
+                        if (self.state.isRegex()) {
+                            var escaped = try strings.escapeRegExpCharacters(self.allocator, word.word.items);
+                            defer escaped.deinit();
+                            try self.find_widget.find_input.setValue(escaped.items);
+                        } else {
+                            try self.find_widget.find_input.setValue(word.word.items);
+                        }
                     }
                 }
             }

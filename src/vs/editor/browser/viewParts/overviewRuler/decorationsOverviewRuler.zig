@@ -39,6 +39,8 @@ pub const DecorationsOverviewRuler = struct {
     decorations: []Decoration = &.{},
     cursors: []Cursor = &.{},
     needed: bool = true,
+    cursor_color: [3]u8 = overview_cursor_color,
+    secondary_cursor_color: [3]u8 = overview_secondary_cursor_color,
 
     pub fn attach(self: *DecorationsOverviewRuler, allocator: Allocator, context: *ViewContext) void {
         self.allocator = allocator;
@@ -92,6 +94,14 @@ pub const DecorationsOverviewRuler = struct {
         return require(ctx);
     }
 
+    pub fn setCursorColors(self: *DecorationsOverviewRuler, primary: [3]u8, secondary: [3]u8) void {
+        if (std.meta.eql(self.cursor_color, primary) and std.meta.eql(self.secondary_cursor_color, secondary)) return;
+        self.cursor_color = primary;
+        self.secondary_cursor_color = secondary;
+        self.needed = true;
+        self.base.handler.forceShouldRender();
+    }
+
     pub fn setHeight(self: *DecorationsOverviewRuler, height: usize) void {
         if (self.height == height) return;
         self.height = height;
@@ -120,13 +130,25 @@ pub const DecorationsOverviewRuler = struct {
         for (selections, cursors, 0..) |selection, *cursor, index| {
             cursor.* = .{
                 .line_number = selection.getPosition().lineNumber,
-                .color = if (index == 0) overview_cursor_color else overview_secondary_cursor_color,
+                .color = if (index == 0) self.cursor_color else self.secondary_cursor_color,
             };
         }
         std.mem.sort(Cursor, cursors, {}, cursorLessThan);
+        const options = self.base.context.configuration.options;
+        const lanes: usize = if (options) |computed|
+            @intCast(std.math.clamp(computed.get(.overviewRulerLanes), 0, 3))
+        else
+            3;
+        const hide_cursor = if (options) |computed| computed.get(.hideCursorInOverviewRuler) else false;
         try self.renderMarkers(self.allocator, markers, cursors, .{
             .canvas_height = self.height,
             .outer_height = @intFromFloat(ctx.scrollHeight),
+            .overview_ruler_lanes = lanes,
+            .hide_cursor = hide_cursor,
+            .line_offsets = .{
+                .context = @ptrCast(@constCast(ctx)),
+                .get = lineOffsetFromContext,
+            },
         });
     }
 
@@ -179,8 +201,17 @@ pub const Marker = struct {
     vertical: Vertical = .full,
 };
 
+pub const LineOffsets = struct {
+    context: *anyopaque,
+    get: *const fn (context: *anyopaque, line_number: usize) f64,
+};
+
 pub const Settings = struct {
     line_height: f64 = 1,
+    /// View-layout vertical offset provider. When present, markers and cursor
+    /// ticks follow the same line offsets as the viewport (view zones
+    /// included) instead of a flat line index.
+    line_offsets: ?LineOffsets = null,
     /// Number of terminal rows available for the ruler.
     canvas_height: usize,
     /// Scrollable height in line-height units.
@@ -233,8 +264,8 @@ fn renderSorted(allocator: Allocator, sorted: []const Decoration, cursors: []con
     for (sorted) |decoration| {
         const start = @max(decoration.start_line_number, 1);
         const end = @max(decoration.end_line_number, start);
-        const offset1 = @as(f64, @floatFromInt(start - 1)) * settings.line_height;
-        const offset2 = @as(f64, @floatFromInt(end - 1)) * settings.line_height + settings.line_height;
+        const offset1 = lineOffset(settings, start);
+        const offset2 = lineOffset(settings, end) + settings.line_height;
 
         var y1 = @floor(offset1 * height_ratio);
         var y2 = @floor(offset2 * height_ratio);
@@ -289,7 +320,7 @@ fn renderSorted(allocator: Allocator, sorted: []const Decoration, cursors: []con
     if (!settings.hide_cursor) {
         for (cursors) |cursor| {
             const line = @max(cursor.line_number, 1);
-            const offset = @as(f64, @floatFromInt(line - 1)) * settings.line_height;
+            const offset = lineOffset(settings, line);
             var half = clampToUsize(@floor(offset * height_ratio), canvas_halves);
             if (half >= canvas_halves) half = canvas_halves - 1;
             rows[half / 2] = .{
@@ -301,6 +332,16 @@ fn renderSorted(allocator: Allocator, sorted: []const Decoration, cursors: []con
     }
 
     return rows;
+}
+
+fn lineOffsetFromContext(context: *anyopaque, line_number: usize) f64 {
+    const ctx: *const @import("../../view/renderingContext.zig").RestrictedRenderingContext = @ptrCast(@alignCast(context));
+    return ctx.getVerticalOffsetForLineNumber(line_number, true);
+}
+
+fn lineOffset(settings: Settings, line_number: usize) f64 {
+    if (settings.line_offsets) |offsets| return offsets.get(offsets.context, line_number);
+    return @as(f64, @floatFromInt(line_number -| 1)) * settings.line_height;
 }
 
 fn clampToUsize(value: f64, max: usize) usize {

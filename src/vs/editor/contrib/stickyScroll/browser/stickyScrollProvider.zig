@@ -77,6 +77,7 @@ pub const StickyLineCandidateProvider = struct {
 
     pub fn dispose(self: *StickyLineCandidateProvider) void {
         self.reset();
+        self.model_provider.deinit();
         self.on_did_change.deinit();
     }
 
@@ -207,6 +208,7 @@ pub const StickyLineCandidateProvider = struct {
         const lower_bound = candidateIndex(lines, range.start_line_number);
         const upper_bound = candidateIndex(lines, range.end_line_number);
 
+        var last_line = last_start_line_number;
         var index = lower_bound;
         while (index <= upper_bound) : (index += 1) {
             if (index >= children.len) break;
@@ -218,7 +220,7 @@ pub const StickyLineCandidateProvider = struct {
             if (end_line_number > start_line_number + 1 and
                 range.start_line_number <= end_line_number + 1 and
                 start_line_number - 1 <= range.end_line_number and
-                start_line_number != last_start_line_number and
+                start_line_number != last_line and
                 self.editor.model.isValidRange(Range.init(start_line_number, 1, end_line_number, 1)))
             {
                 const height: usize = 1;
@@ -228,13 +230,16 @@ pub const StickyLineCandidateProvider = struct {
                     .top = top,
                     .height = height,
                 });
+                // Upstream records the last accepted child start line; siblings
+                // sharing a start line must not both become candidates.
+                last_line = start_line_number;
                 try self.collectCandidates(
                     range,
                     child,
                     result,
                     depth + 1,
                     top + height,
-                    start_line_number,
+                    last_line,
                 );
             }
         }

@@ -309,7 +309,15 @@ pub const StickyScrollController = struct {
 
     /// Port of the CLICK listener in _registerMouseListeners.
     pub fn onMouseClick(self: *StickyScrollController, click: sticky_widget.StickyClick) void {
-        if (!self.host_bound or click.mods.ctrl or click.mods.alt or click.button != .left) return;
+        if (!self.host_bound or click.button != .left) return;
+        if (click.mods.ctrl) {
+            if (self.host.go_to_definition) |go| if (click.position) |position| {
+                self.widget.clearFocus();
+                go(self.host.context, position);
+            };
+            return;
+        }
+        if (click.mods.alt) return;
         // The terminal has no key-up event to clear the shift preview. The
         // widget has already captured the actual rendered row and scope end.
         self.setShowEndForLine(null);

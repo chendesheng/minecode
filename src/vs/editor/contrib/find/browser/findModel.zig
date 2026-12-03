@@ -371,7 +371,11 @@ pub const FindModel = struct {
 
     fn cannotFind(self: *FindModel) bool {
         if (self.state.matches_count > 0) return false;
-        _ = self.decorations.getFindScope();
+        if (self.decorations.getFindScope()) |find_scope| {
+            // Upstream `_cannotFind`: reveal the selection so the user is
+            // reminded that selection-find is on.
+            _ = self.editor.revealRange(find_scope, .CenterIfOutsideViewport);
+        }
         return true;
     }
 

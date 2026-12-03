@@ -18,3 +18,33 @@ pub fn hideCursor(out: *std.Io.Writer) !void {
 pub fn showCursor(out: *std.Io.Writer) !void {
     try out.writeAll("\x1b[?25h");
 }
+
+/// DECSCUSR cursor shapes supported by terminal emulators.
+pub const CursorShape = enum { block, underline, bar };
+
+/// Selects the hardware cursor shape and whether the terminal blinks it.
+/// Uses DECSCUSR (`CSI Ps SP q`); terminals that do not support it keep their
+/// configured cursor.
+pub fn setCursorStyle(out: *std.Io.Writer, shape: CursorShape, blinking: bool) !void {
+    const ps: u8 = switch (shape) {
+        .block => if (blinking) 1 else 2,
+        .underline => if (blinking) 3 else 4,
+        .bar => if (blinking) 5 else 6,
+    };
+    try out.print("\x1b[{d} q", .{ps});
+}
+
+test "screen: DECSCUSR cursor style sequences" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try setCursorStyle(&out.writer, .block, true);
+    try setCursorStyle(&out.writer, .block, false);
+    try setCursorStyle(&out.writer, .underline, true);
+    try setCursorStyle(&out.writer, .underline, false);
+    try setCursorStyle(&out.writer, .bar, true);
+    try setCursorStyle(&out.writer, .bar, false);
+    try std.testing.expectEqualStrings(
+        "\x1b[1 q\x1b[2 q\x1b[3 q\x1b[4 q\x1b[5 q\x1b[6 q",
+        out.written(),
+    );
+}

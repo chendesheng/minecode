@@ -397,6 +397,15 @@ pub const ViewLine = struct {
         /// keep their `RenderedViewLine` alive, so borrowing is safe; a
         /// temporary line (sticky scroll) must copy.
         borrow_text: bool = true,
+        /// Focus changes selection/current-line paint without changing the
+        /// line data; include it so the retained DOM repaints.
+        focused: bool = false,
+        /// Word-wrap indicator cell (0-based) and its theme color.
+        wrap_indicator_column: ?usize = null,
+        wrap_indicator_color: ui.Color = .{ .r = 150, .g = 150, .b = 150 },
+        /// Current-line border color, painted on the cell-border plane when
+        /// the host surface supports cell borders.
+        border_color: ?ui.Color = null,
     };
 
     /// Paint-boundary adapter from token/decoration data to shared paint
@@ -432,6 +441,7 @@ pub const ViewLine = struct {
         const rendered = self.rendered_view_line orelse return line;
         try paintDecorationBackgrounds(doc, line, options);
         try paintParts(doc, line, &rendered.input, &rendered.rendered, options, style_fn);
+        try paintWrapIndicator(doc, line, options);
         return line;
     }
 
@@ -456,6 +466,25 @@ pub const ViewLine = struct {
         return line;
     }
 
+    fn paintWrapIndicator(doc: *ui.Document, line: *ui.Node, options: PaintOptions) !void {
+        const column = options.wrap_indicator_column orelse return;
+        if (column >= options.width_cells) return;
+        const node = try doc.createElement(.div);
+        node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(column) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = 1 },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .color = options.wrap_indicator_color,
+            .pointer = .default,
+        });
+        const text = try doc.createText("\u{21A9}");
+        _ = try node.appendChild(text);
+        _ = try line.appendChild(node);
+    }
+
     fn setPaintGeometry(line: *ui.Node, options: PaintOptions) void {
         line.setStyle(.{
             .position = .absolute,
@@ -466,6 +495,8 @@ pub const ViewLine = struct {
             .white_space = .pre,
             .overflow = .hidden,
             .background = options.background,
+            .border = if (options.border_color != null) .{ .top = 1, .bottom = 1 } else .{},
+            .border_color = options.border_color,
         });
     }
 
@@ -748,7 +779,10 @@ fn paintKeyOf(options: ViewLine.PaintOptions) u64 {
         hasher.update(std.mem.asBytes(&guide.column));
         hasher.update(std.mem.asBytes(&guide.color));
     }
-    hasher.update(&[_]u8{@intFromBool(options.folded_ellipsis)});
+    hasher.update(&[_]u8{ @intFromBool(options.folded_ellipsis), @intFromBool(options.focused) });
+    hasher.update(std.mem.asBytes(&options.wrap_indicator_column));
+    hasher.update(&[_]u8{ options.wrap_indicator_color.r, options.wrap_indicator_color.g, options.wrap_indicator_color.b });
+    if (options.border_color) |border| hasher.update(&[_]u8{ border.r, border.g, border.b });
     for (options.decorations) |decoration| {
         if (decoration.background) |background| {
             hasher.update(&.{ background.r, background.g, background.b });

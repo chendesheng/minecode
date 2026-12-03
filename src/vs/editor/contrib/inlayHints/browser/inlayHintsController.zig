@@ -26,7 +26,15 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const Options = @import("../../../common/config/editorOptions.zig").EditorInlayHintsOptions;
 const opener_mod = @import("../../../../platform/opener/common/opener.zig");
 
-pub const Services = struct { registry: *Registry, window: *dispatch.Queue, opener: opener_mod.IOpenerService, commands: languages.CommandHost };
+pub const Services = struct {
+    registry: *Registry,
+    window: *dispatch.Queue,
+    opener: opener_mod.IOpenerService,
+    commands: languages.CommandHost,
+    /// Workbench hook for the label-location/command context menu.
+    show_context_menu: ?*const fn (context: *anyopaque, editor: *Editor, part: *const Part, x: usize, y: usize) void = null,
+    menu_context: ?*anyopaque = null,
+};
 pub const InlayHintsController = struct {
     pub const ID = "editor.contrib.inlayHints";
     editor: *Editor,
@@ -34,6 +42,9 @@ pub const InlayHintsController = struct {
     model: ?*TextModel = null,
     options: Options = .{},
     alt_link: bool = false,
+    /// Mouse-driven press state for `on/offUnlessPressed`; the terminal has
+    /// no modifier-only emitter, so the last mouse event supplies it.
+    trigger_modifier_held: bool = false,
     timer: dispatch.Task = .{},
     pending: ?*Fragments = null,
     active: ?*Fragments = null,
@@ -57,6 +68,16 @@ pub const InlayHintsController = struct {
     inline_resolve: ?anyerror!?languages.InlayHint = null,
     last_click_part: ?*Part = null,
     last_click_ms: i64 = 0,
+    /// Upstream `_activeInlayHintPart`: the part under the pointer while the
+    /// alt/ctrl trigger modifier is held. Stored by item/index because a
+    /// re-render replaces the arena-allocated Part pointers.
+    active_item: ?*fragments.InlayHintItem = null,
+    active_part_index: ?usize = null,
+    /// Upstream `_cursorInfo`: after typing, the next render fixes the widths
+    /// of hints before the cursor so it does not jump while they refresh.
+    typing_line: ?usize = null,
+    typing_until_ms: i64 = 0,
+    fixed_widths: std.ArrayListUnmanaged(usize) = .empty,
     const ProviderListener = struct { emitter: *Emitter(void), id: usize };
 
     pub fn getOrCreate(editor: *Editor, services: Services, options: Options) !*InlayHintsController {
@@ -101,6 +122,7 @@ pub const InlayHintsController = struct {
     }
     fn dispose(self: *InlayHintsController) void {
         self.unbind();
+        self.fixed_widths.deinit(self.editor.allocator);
         self.on_will_change_hints.deinit();
         self.editor.allocator.destroy(self);
     }
@@ -169,13 +191,34 @@ pub const InlayHintsController = struct {
         // their cached provider edits must no longer be invoked.
         self.cancelClick();
         self.on_will_change_hints.fire({}) catch {};
+        self.captureFixedWidths();
         self.schedule();
+    }
+    fn captureFixedWidths(self: *InlayHintsController) void {
+        self.fixed_widths.clearRetainingCapacity();
+        self.typing_line = null;
+        const request = self.active orelse return;
+        const position = self.editor.modelCursorPosition();
+        self.typing_line = position.lineNumber;
+        self.typing_until_ms = time.milliTimestamp(self.editor.clockIo()) + 800;
+        for (request.items) |*item| {
+            if (item.hint.position.lineNumber != position.lineNumber) continue;
+            if (item.anchor.range.endColumn > position.column) continue;
+            var units: usize = 0;
+            for (item.hint.label) |label| units += positions.utf16OffsetForColumn(label.label, label.label.len + 1) - 1;
+            self.fixed_widths.append(self.editor.allocator, units) catch return;
+        }
     }
     fn onScroll(event: ScrollEvent, self: *InlayHintsController) !void {
         if (event.scrollTopChanged or event.heightChanged) self.schedule();
     }
     fn visible(self: *const InlayHintsController) bool {
-        return self.options.enabled == .on or self.options.enabled == .onUnlessPressed;
+        return switch (self.options.enabled) {
+            .on => true,
+            .off => false,
+            .offUnlessPressed => self.trigger_modifier_held,
+            .onUnlessPressed => !self.trigger_modifier_held,
+        };
     }
     fn enabled(self: *InlayHintsController) bool {
         const svc = self.services orelse return false;
@@ -224,6 +267,8 @@ pub const InlayHintsController = struct {
     fn clearActive(self: *InlayHintsController) void {
         self.cancelClick();
         self.last_click_part = null;
+        self.active_item = null;
+        self.active_part_index = null;
         if (self.active != null) self.on_will_change_hints.fire({}) catch {};
         if (self.model) |model| if (self.decorations.len > 0) {
             const empty = model.deltaDecorations(self.decorations, &.{}, 0) catch &.{};
@@ -244,14 +289,30 @@ pub const InlayHintsController = struct {
         if (item.anchor.direction == .before) options.before = injected else options.after = injected;
         try list.append(a, .{ .range = item.anchor.range, .options = options });
     }
+    fn unitsForItem(label: []const languages.InlayHintLabelPart) usize {
+        var units: usize = 0;
+        for (label) |part| units += positions.utf16OffsetForColumn(part.label, part.label.len + 1) - 1;
+        return units;
+    }
+
     fn renderHints(self: *InlayHintsController) !void {
         const request = self.active orelse return;
+        const cursor = self.editor.modelCursorPosition();
+        if (self.typing_line != null and (self.typing_line.? != cursor.lineNumber or time.milliTimestamp(self.editor.clockIo()) > self.typing_until_ms)) {
+            self.fixed_widths.clearRetainingCapacity();
+            self.typing_line = null;
+        }
+        const fix_widths = self.typing_line != null and self.fixed_widths.items.len > 0;
+        var cursor_item_index: usize = 0;
+        var width_fixed = false;
         const a = request.arena.allocator();
         var decorations: std.ArrayList(model_types.ModelDeltaDecoration) = .empty;
         var parts: std.ArrayList(*Part) = .empty;
         var current_line: usize = 0;
         var length: usize = 0;
         for (request.items) |*item| {
+            // Upstream stops adding injected-text decorations at 1500.
+            if (decorations.items.len >= 1500) break;
             if (item.hint.position.lineNumber != current_line) {
                 current_line = item.hint.position.lineNumber;
                 length = 0;
@@ -261,6 +322,12 @@ pub const InlayHintsController = struct {
                 .Type => if (item.hint.kind != null) styles.type_class else styles.hint_class,
                 .Parameter => styles.parameter_class,
             };
+            const item_units = unitsForItem(item.hint.label);
+            const fixed_target: ?usize = if (fix_widths and item.hint.position.lineNumber == cursor.lineNumber and item.anchor.range.endColumn <= cursor.column) blk: {
+                const target = if (cursor_item_index < self.fixed_widths.items.len) self.fixed_widths.items[cursor_item_index] else 0;
+                cursor_item_index += 1;
+                break :blk if (target > item_units) target else null;
+            } else null;
             if (item.hint.padding_left) try appendDecoration(a, &decorations, item, " ", null, null, .None);
             if (self.options.padding) try appendDecoration(a, &decorations, item, " ", class, null, .None);
             for (item.hint.label, 0..) |part, index| {
@@ -269,25 +336,42 @@ pub const InlayHintsController = struct {
                     byte.* = ' ';
                 };
                 const units = positions.utf16OffsetForColumn(label, label.len + 1) - 1;
-                const shown = if (self.options.maximum_length != 0 and length + units > self.options.maximum_length) blk: {
+                var shown: []const u8 = if (self.options.maximum_length != 0 and length + units > self.options.maximum_length) blk: {
                     const remaining = self.options.maximum_length -| length;
                     const cut = positions.columnForUtf16Offset(label, remaining) -| 1;
                     break :blk try std.fmt.allocPrint(a, "{s}…", .{label[0..cut]});
                 } else label;
+                const is_last = index + 1 == item.hint.label.len;
+                if (is_last) if (fixed_target) |target| {
+                    const padding = target - item_units;
+                    const padded = try a.alloc(u8, shown.len + padding);
+                    @memcpy(padded[0..shown.len], shown);
+                    @memset(padded[shown.len..], ' ');
+                    shown = padded;
+                    width_fixed = true;
+                };
                 length += units;
                 const data = try a.create(Part);
                 data.* = .{ .item = item, .index = index };
                 try parts.append(a, data);
-                const is_last = index + 1 == item.hint.label.len;
-                try appendDecoration(a, &decorations, item, shown, class, data, if (is_last and !item.hint.padding_right and !self.options.padding) .Right else .None);
+                const part_class = if (self.active_item == item and self.active_part_index == index)
+                    try std.fmt.allocPrint(a, "{s} {s}", .{ class, styles.link_class })
+                else
+                    class;
+                try appendDecoration(a, &decorations, item, shown, part_class, data, if (is_last and !item.hint.padding_right and !self.options.padding) .Right else .None);
                 if (self.options.maximum_length != 0 and length >= self.options.maximum_length) break;
             }
             if (self.options.padding) try appendDecoration(a, &decorations, item, " ", class, null, if (!item.hint.padding_right) .Right else .None);
             if (item.hint.padding_right) try appendDecoration(a, &decorations, item, " ", null, null, .Right);
         }
+        if (width_fixed) {
+            self.fixed_widths.clearRetainingCapacity();
+            self.typing_line = null;
+        }
         self.parts = parts.items;
         self.decorations = try request.model.deltaDecorations(&.{}, decorations.items, 0);
     }
+
     pub fn partAt(self: *InlayHintsController, event: EditorMouseEvent) ?*Part {
         return self.partFromTarget(event.target);
     }
@@ -304,12 +388,39 @@ pub const InlayHintsController = struct {
         return null;
     }
     fn onMouse(event: EditorMouseEvent, self: *InlayHintsController) !void {
-        const part = self.partAt(event) orelse {
+        const part = self.partAt(event);
+        const trigger = if (self.alt_link) event.event.mods.alt else event.event.mods.ctrl;
+        if (trigger != self.trigger_modifier_held) {
+            const was_visible = self.visible();
+            self.trigger_modifier_held = trigger;
+            if (was_visible != self.visible()) {
+                if (self.visible()) self.schedule() else self.clearActive();
+            }
+        }
+        const active = if (trigger) part else null;
+        const active_item = if (active) |value| value.item else null;
+        const active_index = if (active) |value| value.index else null;
+        if (self.active_item != active_item or self.active_part_index != active_index) {
+            self.active_item = active_item;
+            self.active_part_index = active_index;
+            self.renderHints() catch {};
+        }
+        if (part == null) {
             self.last_click_part = null;
             return;
-        };
+        }
+        if (event.event.button == .right) {
+            if (event.event.kind == .down) {
+                if (self.services) |services| if (services.show_context_menu) |show| {
+                    show(services.menu_context.?, self.editor, part.?, event.event.x, event.event.y);
+                };
+                event.event.preventDefault();
+            }
+            return;
+        }
         if (event.event.button != .left) return;
-        const modifier = if (self.alt_link) event.event.mods.alt else event.event.mods.ctrl;
+        const clicked = part.?;
+        const modifier = trigger;
         if (modifier) {
             if (event.event.kind == .down) {
                 event.event.preventDefault();
@@ -317,16 +428,16 @@ pub const InlayHintsController = struct {
             }
             if (event.event.kind == .up) {
                 event.event.preventDefault();
-                self.resolveClick(part, false);
+                self.resolveClick(clicked, false);
             }
         } else if (event.event.kind == .up) {
             const now = time.milliTimestamp(self.editor.clockIo());
-            if (self.last_click_part == part and now - self.last_click_ms <= 400) {
+            if (self.last_click_part == clicked and now - self.last_click_ms <= 400) {
                 self.last_click_part = null;
-                self.resolveClick(part, true);
+                self.resolveClick(clicked, true);
                 event.event.preventDefault();
             } else {
-                self.last_click_part = part;
+                self.last_click_part = clicked;
                 self.last_click_ms = now;
             }
         }

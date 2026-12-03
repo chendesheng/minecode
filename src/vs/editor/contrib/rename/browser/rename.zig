@@ -312,7 +312,8 @@ pub const RenameController = struct {
         };
         self.location = loc;
         self.state = .input;
-        self.widget.show(view, range.getStartPosition(), loc.text, enable_preview, .{ .context = self, .accept = acceptWidget, .cancel = cancelWidget }) catch return self.cancel(false);
+        const range_width = if (range.startLineNumber == range.endLineNumber) range.endColumn -| range.startColumn else 0;
+        self.widget.show(view, range.getStartPosition(), loc.text, range_width, enable_preview, .{ .context = self, .accept = acceptWidget, .cancel = cancelWidget }) catch return self.cancel(false);
         self.updateState();
     }
     fn acceptWidget(context: *anyopaque, preview: bool) void {

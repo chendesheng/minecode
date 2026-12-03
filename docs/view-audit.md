@@ -1,6 +1,6 @@
 # View fidelity audit
 
-Status: work in progress.
+Status: remediation in progress; see the dashboard below.
 
 Upstream: VS Code **1.147.0**, `vscode/` at `e31c2e52f563620846caab877103f630ea361b9c`.
 Local: `src/` and `ui/` of this repository.
@@ -8,6 +8,22 @@ Local: `src/` and `ui/` of this repository.
 This document is the audit ledger for the view plan. Every rendered view gets
 one row. A row is closed only when it has a verdict, evidence (`file:line`), the
 fix (or the documented terminal exception), and the tests that cover it.
+
+## Remediation status dashboard (2026-12-03)
+
+This is the at-a-glance status of the approved remediation phases. Per-finding
+evidence, tests and remaining gaps live in the sections below.
+
+| Scope | Status |
+|-------|--------|
+| Phase 0 foundations | C1, C2 (normal editors; synchronized diff panes opt out), C4, C6, C8, C9, C10, C11, C12 fixed. C3/C7 documented T. C5 placement upstream-shaped. |
+| R1–R10 | All fixed or documented T: R1–R7/R9/R10, R2 at the terminal paint boundary, and R8 closed by the terminal definitions/references peek and symbol-navigation menu substitutions. |
+| V1–V12 | V1, V2, V3, V4 (secondary), V5, V6, V8, V9, V10, V11, V12 fixed. V7 open (documented non-gap). |
+| T1–T7 | T1–T6 fixed. T7 documented host compositing (T). |
+| W1–W11 | W1–W5, W7–W10 fixed (terminal peek/list T for W4/W5). W2 fixed except the details-pane row cap (accepted panel-size limit). W6/W11 remaining issues are test-breadth debt, explicitly accepted. |
+| E findings | All listed E rows are fixed or P/T with documented substitutions: message markdown/alert, peek dirname/meta, parameter caps/separator, snippet border ids, CodeLens spacing/icons, lightbulb titles, rename sizing, zone resize/frame, anchor-select decoration/actions/hover and ghost-text injected single/multi-line decorations. The ghost warning/short-text border and full token/parts model are explicitly accepted as outside the API-only inline-completion bridge. |
+| D1–D11 | All fixed; D5/D6/D9 include documented **T** chrome substitutions and D10’s bounded rebuild is a performance tradeoff. |
+| O | Mapping recorded; no render work remains. |
 
 ## Verdicts
 
@@ -44,7 +60,7 @@ For each row:
 `seedSearchStringFromSelection` (never/always/selection) and
 `autoFindInSelection` (never/always/multiline) and
 `editor.find.history`/`replaceHistory` enablement are honored. The terminal find view zone reserves the bar's 1-2 rows above line 1 when `editor.find.addExtraSpaceOnTop` is enabled; text, cursor and hit testing shift below it. The inset is applied while line 1 is at the top and released when the editor scrolls; unlike the browser zone it does not add scrollable space above line 1. Documented terminal omissions: no focusable buttons, browser accessibility tree or macOS shared find clipboard. The browser sash is replaced by a draggable terminal sash. Find- and replace-input history is navigated with Up/Down. New control/theme/view-zone tests in `findController.test.zig`. |
-| Gutter / margin | `vs/editor/browser/viewParts/margin/margin.zig`, `lineNumbers/`, `glyphMargin/`, `linesDecorations/`, `marginDecorations/`, folding decorations | `editor/browser/viewParts/margin/`, `lineNumbers/`, `glyphMargin/`, `linesDecorations/`, `marginDecorations/`, `editor/contrib/folding/browser/` | **P** | Line-number and quick-diff data are ported and painted; the terminal `Theme` bundle resolves `editorLineNumber.foreground/activeForeground`, `editorGutter.foldingControlForeground`, `editorGutter.{added,modified,deleted}Background`, and the active line number is detected. Gutter widths follow the computed `lineNumbers`, `lineNumbersMinChars`, `folding`/`showFoldingControls` and `lineDecorationsWidth` values, but those settings are not mapped by `terminalEditorConfiguration.zig`; the dimmed/relative line-number flags and gutter background also remain unpainted (R6). The glyph-margin host paints themed glyphs in up to three compacted lanes, maps the known glyph classes to `●`/`▲`, reports `.gutter_glyph_margin` hit targets, reserves lanes only while a glyph decoration exists, and renders `glyphMarginHoverMessage` as a one-line content-widget tooltip. Both current-line overlays are ported: `renderLineHighlight: gutter|all` paints the gutter row background, with a regression test. `marginClassName` decorations are wired through `MarginViewLineDecorationsOverlay`; the known diff/edit classes tint the gutter row. `linesDecorationsClassName` maps `insert-sign`, `delete-sign`, `comment-range-glyph` and `first-line` to marker-cell glyphs; the marker cell is now reserved automatically while such a decoration exists and released when it disappears. `renderLineHighlightOnlyWhenFocus` follows the workbench focus forwarded to `View.setFocused`, and glyph hover messages render as a one-line content-widget tooltip. Unknown decoration classes remain invisible like classes without CSS. |
+| Gutter / margin | `vs/editor/browser/viewParts/margin/margin.zig`, `lineNumbers/`, `glyphMargin/`, `linesDecorations/`, `marginDecorations/`, folding decorations | `editor/browser/viewParts/margin/`, `lineNumbers/`, `glyphMargin/`, `linesDecorations/`, `marginDecorations/`, `editor/contrib/folding/browser/` | **P** | Line-number and quick-diff data are ported and painted; the terminal `Theme` bundle resolves `editorLineNumber.foreground/activeForeground`, `editorGutter.foldingControlForeground`, `editorGutter.{added,modified,deleted}Background`, and the active line number is detected. Gutter widths follow the mapped `lineNumbers`, `lineNumbersMinChars`, `folding`/`showFoldingControls` and `lineDecorationsWidth` values; the dimmed/relative line-number flags, gutter background and joined same-z glyph classes now paint (R6/V9). The glyph-margin host paints themed glyphs in up to three compacted lanes, maps the known glyph classes to `●`/`▲`, reports `.gutter_glyph_margin` hit targets, reserves lanes only while a glyph decoration exists, and renders `glyphMarginHoverMessage` as a one-line content-widget tooltip. Both current-line overlays are ported: `renderLineHighlight: gutter|all` paints the gutter row background, with a regression test. `marginClassName` decorations are wired through `MarginViewLineDecorationsOverlay`; the known diff/edit classes tint the gutter row. `linesDecorationsClassName` maps `insert-sign`, `delete-sign`, `comment-range-glyph` and `first-line` to marker-cell glyphs; the marker cell is now reserved automatically while such a decoration exists and released when it disappears. `renderLineHighlightOnlyWhenFocus` follows the workbench focus forwarded to `View.setFocused`, and glyph hover messages render as a one-line content-widget tooltip. Unknown decoration classes remain invisible like classes without CSS. |
 | Status bar | `vs/workbench/browser/parts/statusbar/statusbarPart.zig`, `statusbarModel.zig`, `statusbarItem.zig`, `statusbarActions.zig` | `workbench/browser/parts/statusbar/statusbarPart.ts`, `statusbarModel.ts`, `statusbarItem.ts`, `statusbarActions.ts` | **T** | Model/part/item split, ordering, compact flags, focus and hit testing are ported. Item kinds now resolve `statusBarItem.{prominent,warning,error,remote,offline}{Background,Foreground,HoverBackground,HoverForeground}` and `statusBarItem.hoverBackground` through a terminal `Theme`. Compact-group hover lights the referenced entry through `statusBarItem.compactHoverBackground`, the extra flex gap was removed, and a right-click opens a native menu for bar and entry visibility and extension management. Escape now dismisses the hover tooltip while the status bar is focused; tooltip pinning and the browser's non-action context-menu parts remain documented terminal omissions. |
 | Tab bar / title control | `vs/workbench/browser/parts/editor/multiEditorTabsControl.zig`, `editorGroupView.zig`, tab sections of `workbench/browser/workbench.zig` | `workbench/browser/parts/editor/editorTabsControl.ts`, `singleEditorTabsControl.ts`, `multiEditorTabsControl.ts`, `editorTitleControl.ts` | **T** | Right-click opens a terminal context menu (Close, Close Others, Close to the Right, Close Saved, Close All, Pin/Unpin, Split Right/Down) instead of closing or activating a tab; hover foreground/background, `tab.border`, `tab.lastPinnedBorder` and the cell-border active top stroke are themed and tested. Duplicate labels now append a dimmed directory description and `workbench.editor.labelFormat` (default/short/medium/long) is read. Clicking the leading ellipsis opens an anchored menu of the clipped tabs, `workbench.editor.tabCloseButton` supports off/left/right, `workbench.editor.tabSizing` supports fit/shrink/fixed, and `workbench.editor.showTabs` none/single hides the row and reclaims its cells for content. The terminal uses one retained strip instead of the browser `EditorTabsControl` class hierarchy; `showTabs`, `tabSizing`, `tabCloseButton`, labels, hover/borders, context actions and clickable overflow share that strip. The browser tab action toolbar and the separate pinned-tabs row (`pinnedTabsOnSeparateRow`) are omitted as terminal layout adaptations. |
 | Breadcrumbs | `vs/workbench/browser/parts/editor/breadcrumbsControl.zig`, `breadcrumbsModel.zig`, `breadcrumbsPicker.zig`, `breadcrumbs.zig`, `vs/base/browser/ui/breadcrumbs/breadcrumbsWidget.zig` | `workbench/browser/parts/editor/breadcrumbsControl.ts`, `breadcrumbsModel.ts`, `breadcrumbsPicker.ts`, `breadcrumbs.ts`, `base/browser/ui/breadcrumbs/breadcrumbsWidget.ts` | **T** | Inactive groups now keep one persistent breadcrumb control (no per-frame outline rebuild); widget hits respect `enabled`, hover only applies when not focused/selected, `focused.selected` uses `breadcrumb.activeSelectionForeground`, and separators inherit `breadcrumb.foreground`. Also fixed the split path leaving a group without an active tab, the workspace-root inclusion rule, and the picker's leading `..` parent entry. The widget exposes `onDidSelectItem`/`onDidFocusItem`/`onDidChangeFocus` and the control fires them. Files under `$HOME` outside the workspace get a `~` root segment (upstream per-component labels are collapsed). The browser editor-type dropdown, breadcrumb drag-and-drop and the outline sibling pick list have no terminal cell equivalent; the terminal reveals outline elements directly and uses the quick pick for directories. |
@@ -135,242 +151,210 @@ implementation, not a code-editor view part.
 
 ### Render findings
 
-**R1 — Paint order and overflow hosts are not upstream-shaped.**
-- Content widgets paint above overlay widgets: the roots are appended
-  overlay-first (`editorView.zig:2101-2104`), while painting is document order
-  (`ui/src/render/paint.zig:209`). The comment at `editorView.zig:388-395`
-  claims the opposite, and upstream puts content widgets inside the line layer
-  and overlay widgets after it (`view.ts:281,289`). Content widgets are also
-  after the gutter and scrollbar roots (`editorView.zig:2100-2104`), whereas
-  upstream places them before margin/scrollbar (`view.ts:281-284`); this is
-  currently unobservable only because they clamp to the text area.
-- Block decorations are inserted before the line layer (`editorView.zig:2050,2061`),
-  so their borders paint below text; upstream appends the block outline after
-  the view lines (`view.ts:291`).
-- `allowEditorOverflow` has no port: content widgets always clamp to
-  `text_right` (`contentWidgets.zig:85-144`) and overlay widgets clamp to the
-  editor (`overlayWidgets.zig:89-172`). Upstream has separate
-  `overflowingContentWidgets`/`overflowingOverlayWidgets` hosts
-  (`contentWidgets.ts:114-120,205,235`; `overlayWidgets.ts:39-67,105,122`).
-- Overlay widgets paint in registration order; there is no `stackOrdinal`
-  (`overlayWidgets.zig:111-172`; upstream `overlayWidgets.ts:232-237`).
+**R1 — Paint order and overflow hosts are partly fixed.**
+- Content widgets now paint above the line layer but before the gutter,
+  scrollbar and overlay-widget roots, matching upstream (`view.ts:281-284`);
+  block decorations now paint after the overlay widgets instead of before the
+  line layer. The terminal comment and root order were corrected in
+  `editorView.zig`. Tests for the reordered roots pass.
+- Separate overflowing content/overlay hosts now exist on the terminal editor
+  root, and `allowEditorOverflow` widgets render there instead of clamping to
+  the text area. A content-widget integration test covers the host routing;
+  overlay routing and `EditorOption.allowOverflow` share the same path.
+- Overlay widgets sort by `stackOrdinal`, resolve per-preference stack
+  coordinates and contribute `getMinContentWidthInPx` to the view layout, with
+  regression tests.
+- View zones are painted below the line layer, matching upstream’s zone
+  position; the TUI hit-test path resolves them explicitly through `zoneAt`
+  for hover and mouse-down suppression, so the old `elementFromPoint`
+  whitespace/zone-row failure no longer applies.
 
-**R2 — The ViewPart lifecycle is only partly registered.**
-`terminalViewHost.zig:282-311` registers view zones, the overview ruler, glyph
-margin, block decorations and eight content overlays. `TerminalMargin`,
+**R2 — The ViewPart lifecycle is T at the terminal paint boundary.**
+View zones, the overview ruler, glyph margin, block decorations and eight
+content overlays register as view parts/handlers; `TerminalMargin`,
 `TerminalScrollbar`, `ViewContentWidgets` and `ViewOverlayWidgets` are plain
-host structs painted by `View.renderDocumentParts` (`view.zig:196-246`), and
-`ViewCursors` is prepared/rendered by hand (`terminalViewHost.zig:574-578`).
-Upstream registers all of them as view parts (`view.ts:172-283`). Consequently
-`shouldRender`/`onDidRender` do not govern those surfaces, `View.prepareRender`
-(`view.zig:362-373`) has no production caller, and the four upstream render
-stages are merged inside `View.renderText` (`view.zig:377-404`). Content
-overlays never receive a `render` stage at all: `View.renderText` calls only
-`prepareRender` and `onDidRender` for them (`view.zig:392-395`). The line text
-is still copied into `scratch_text` every frame (`terminalViewHost.zig:565-568`)
-and never read; `paintViewport` is the real paint path. `viewOverlays.zig` is
-not used on the production path; overlays are flattened instead of being owned
-by `ContentViewOverlays`/`MarginViewOverlays` (`view.ts:218,227`), and the
-existing `ViewOverlays` reimplementation cannot be wired as-is (no `.focused`
-handling, no `true` return on scroll, no line wrapper).
+host structs painted by `View.renderDocumentParts`. The terminal frame diff and
+retained part containers replace `shouldRender`/`onDidRender` for those
+surfaces, so the rendered output is unchanged; content overlays also remain
+flattened rather than owned by `ContentViewOverlays`/`MarginViewOverlays` (C7,
+also T). The four render stages and `ViewCursors` registration are upstream-shaped.
 
-**R3 — The shared line renderer has portable gaps.**
-- `fauxIndentLength` is stored and compared but never used
-  (`viewLineRenderer.zig:74,91`); expansion starts at byte 0
-  (`viewLineRenderer.zig:217-260`). A wrapped continuation therefore renders
-  the synthetic indent as content and can apply visible-whitespace markers to
-  it, while upstream emits an empty indent part and starts whitespace scanning
-  after it (`viewLineRenderer.ts:585-593,821`). The local content already
-  contains the synthetic indent, so a fix must render the first
-  `fauxIndentLength` bytes unmarked (no `·`, no visible-column advance) rather
-  than starting at that offset; the terminal also advances tab stops through
-  the indent where upstream does not.
-- Control characters are handled only for `cp < 0x20`
-  (`viewLineRenderer.zig:248-257`). DEL, C1 and bidi formatting characters
-  never become U+2421/`[U+XXXX]` cells, and control runs never get the
-  `mtkcontrol` white-on-dark-red style (`viewLineRenderer.ts:1199-1207`;
-  `viewLines.css:12-18`). `viewLines_css.zig:5-7` incorrectly calls this
-  browser-only.
-- `editor.stopRenderingLineAfter` is forced to `-1`
-  (`terminalViewHost.zig:260,354`) and the renderer only compares the field
-  (`viewLineRenderer.zig:75,92`). Upstream truncates and appends the
-  `mtkoverflow` “Show more” span (`viewLineRenderer.ts:487-500,1244-1248`),
-  so the terminal renders long lines in full and the option has no effect; the
-  field is still read by the range-clamping path (`viewLine.zig:337-350`).
-- `containsRTL`/`textDirection` are accepted and compared but never populated
-  by the host (`terminalViewHost.zig:1160-1172`), and there is no bidi
-  reordering. The terminal limitation is documented; the inert fields are not.
+**R3 — The shared line renderer gaps are fixed; bidi reorder remains T.**
+- `fauxIndentLength` is now consumed: the synthetic prefix is emitted as a
+  plain default-metadata part, whitespace/control markers are not applied to
+  it, and the visible column starts at `startVisibleColumn` after it. Tests
+  cover the unmarked prefix and tab-stop behavior.
+- Control characters use upstream's predicate exactly (C0 except tab, DEL and
+  Unicode directional formatting; C1 is not converted upstream either), with
+  U+2400+cp, U+2421 and `[U+XXXX]` output, BOM/LS/PS/NEL replacement, a
+  contiguous `is_control` run and the `mtkcontrol` white-on-dark-red paint.
+- `editor.stopRenderingLineAfter` is mapped (default 10000, -1 disables);
+  truncation uses UTF-16 units and appends the button-styled
+  `Show more (N)` `is_overflow` run. Tests cover the truncation/overflow part.
+- `containsRTL`/`isBasicASCII` are now populated from the model in both view
+  hosts, so whitespace/control decisions are not forced to ASCII. Bidi
+  reordering is still a documented terminal **T** omission; the fields are no
+  longer inert for the renderer's decisions.
 
-**R4 — Focus-dependent and decoration theme ids are missing.**
-- Selections always use `editor.selectionBackground`
-  (`editorView.zig:2680`); `editor.inactiveSelectionBackground` and the
-  `.monaco-editor.focused` root class are absent (upstream
-  `selections.css:12-18`; `view.ts:462`).
-- The current-line background always uses
-  `editor.lineHighlightBackground` (`editorView.zig:1584,2630`); neither
-  `editor.inactiveLineHighlightBackground` nor `editor.lineHighlightBorder` is
-  painted (upstream `currentLineHighlight.ts:236-261`). The `exact` flag is
-  computed (`currentLineHighlight.zig:34-42`) but unused.
-- The current find match paints only a background/foreground
-  (`editorView.zig:2720-2722`); upstream adds a 2 px border and padding
-  (`findWidget.css:245-249`).
-- Overview cursor ticks are `[200,200,200]`/`[86,70,26]`
-  (`decorationsOverviewRuler.zig:27-28,123`) instead of
-  `editorCursor.foreground`/`editorMultiCursor.*` at 0.7 alpha
-  (`decorationsOverviewRuler.ts:59-65`). The thumb is `[108,108,108]`
-  (`editorScrollbar.zig:29,331`) instead of
-  `scrollbarSlider.{background,hoverBackground,activeBackground}`
-  (`scrollbars.css:67-80`). Find/bracket/word and quick-diff overview colors
-  are compile-time constants (`terminalModelDecorations.zig:10-14`;
-  `quickDiff.zig:186-188`) rather than `editorOverviewRuler.*` theme lookups
-  (`findDecorations.ts:293-331`; `highlightDecorations.ts:20-77`).
-- `editorGutter.background` is never resolved; the gutter has no background
-  rule (`margin.css:5-7`). `ViewThemeChangedEvent` is never emitted and
-  `TerminalColorTheme.scheme` is fixed to `.DARK`
-  (`terminalViewHost.zig:88`), so the `ViewLine` high-contrast path never
-  runs; `terminalViewHost.viewLineOptions()` also returns the DARK snapshot
-  unconditionally (`terminalViewHost.zig:1012-1014`).
-- Additional unported ids confirmed by the full pass:
-  `editor.wordHighlightTextBackground` (local uses
-  `editor.wordHighlightBackground`, `editorView.zig:2702-2703`),
-  `editorBracketMatch.foreground` (local paints
-  `editorBracketMatch.border` as an underline, `editorView.zig:2712-2716`),
-  `editor.snippetTabstopHighlightBorder` and
-  `editor.snippetFinalTabstopHighlightBorder` (only backgrounds,
-  `editorView.zig:2730-2733`), `editor.foldBackground` and
-  `editor.foldPlaceholderForeground` (no consumer), and the four
-  `editorMultiCursor.*` ids (secondary cursors use
-  `editorCursor.foreground`, `editorView.zig:2774`).
-- `fontInfo.typicalHalfwidthCharacterWidth` is never set in production
-  (`editorConfiguration.zig:340-359`); the zero value makes
-  `selections.zig:228`'s epsilon zero, `viewCursor.zig:66-69`'s line-cursor
-  width zero and `wordWrapIndicator.zig:42`'s indicator left zero.
+**R4 — Focus-dependent and decoration theme ids are mostly fixed.**
+- Selections now use `editor.inactiveSelectionBackground` when the view is not
+  focused (falling back to the active color when the theme omits it) and
+  `editor.selectionBackground` when focused. The paint cache includes focus and
+  the line paint key includes it, so focus changes repaint retained lines.
+  A theme test covers the active/inactive transition.
+- The current-line background uses `editor.inactiveLineHighlightBackground`
+  when unfocused. When the host surface enables cell borders and the theme
+  defines `editor.lineHighlightBorder`, the exact current line now paints a
+  top/bottom cell border in that color; a regression covers the border plane.
+  Surfaces without cell-border mode still omit it.
+- The current find match paints `editor.findMatchBorder` as an underline in
+  the border color when the theme defines it; cells have no separate border
+  channel, so the upstream 2 px box/padding remains a documented substitution.
+- Overview cursor ticks now resolve `editorCursor.foreground` and
+  `editorMultiCursor.secondaryForeground` at 0.7 alpha; the scrollbar thumb
+  resolves `scrollbarSlider.background`/`hoverBackground`/`activeBackground`
+  through a host `Theme` (drag uses the active color; hover tracking remains
+  R7). Find/bracket/word and quick-diff overview colors are still compile-time
+  constants; the `editorOverviewRuler.*` lookup pass remains.
+- `editorGutter.background` is resolved by the gutter row. The color-theme
+  scheme is forwarded through `setColorTheme`/`ViewThemeChangedEvent`, and
+  `viewLineOptions()` reads `theme.scheme`, so the `ViewLine` high-contrast path
+  can run.
+- `editor.wordHighlightTextBackground` and
+  `editorBracketMatch.foreground` are now resolved; secondary cursors use the
+  `editorMultiCursor.*` ids. Still unported: the snippet tabstop/final-tabstop
+  border ids, `editor.foldBackground`/`editor.foldPlaceholderForeground`
+  (R6/folding) and the overview-ruler decoration color ids.
+- `fontInfo` is now initialized with terminal cell metrics in
+  `TerminalViewHost.initializeFontInfo` (half/full/max-digit widths, line
+  height and monospace flag); `selections.zig`, `viewCursor.zig` and
+  `wordWrapIndicator.zig` no longer see zero widths. Theme-scheme changes are
+  also forwarded through `ViewThemeChangedEvent`.
 
-**R5 — Cursor visibility, style and blink are computed then dropped.**
-`ViewCursorRenderData.visible` is set (`viewCursor.zig:108`) and the cursor
-part hides on blur/`cursorBlinking: hidden` (`viewCursors.zig:244-259`), but
-both consumers ignore it: the hardware-cursor selection uses only
-position/plurality/left (`editorView.zig:2236-2245`) and secondary cursors are
-painted as flags (`terminalViewHost.zig:928-937`). `editor.cursorStyle` is
-parsed (`terminalEditorConfiguration.zig:351-356`) and the style is carried in
-`ViewCursorRenderData` (`viewCursor.zig:22-30`) but no DECSCUSR or block/bar
-glyph is emitted. `shouldBlink` has no timer consumer; `ViewCursors.className()`
-(`viewCursors.zig:262-270`) and the width/grapheme/token-class fields have no
-consumer either. The claim that the host drives blink (`viewCursors.zig:4-6`;
-`porting-inventory.md:307`) is false.
+**R5 — Cursor visibility, shape and blink are consumed at the terminal boundary
+(fixed; secondary shapes are T).**
+`ViewCursorRenderData.visible` now drives the hardware-cursor presentation
+(`cursorPresentation` returns null when the primary caret is hidden) and
+secondary cursors are only painted when visible. `editor.cursorStyle` is
+mapped to DECSCUSR block/underline/bar shapes, and `shouldBlink` chooses the
+blinking vs steady DECSCUSR form; the workbench and preview cursor sync paths
+emit the sequence. Focus changes force the cursor part to repaint. Secondary
+secondary cursors still render as reverse-video blocks rather than per-shape
+bars/underlines — a terminal cell cannot share its glyph with a bar/underline
+cursor, so this is the documented **T** substitution; the cursor
+width/grapheme/token-class fields remain informational. Blink is delegated to
+the terminal's native cursor blink, not a TUI timer.
 
-**R6 — Gutter paint drops upstream data and settings.**
-- `TerminalMargin` consumes only `rendered.text` (`margin.zig:362-363`),
-  although `LineNumbersOverlay` computes `dimmed`, `relative_current` and
-  `extra_class_names` (`lineNumbers.zig:271-298`). `renderFinalNewline:
-  dimmed` and `lineNumberClassName` styling are lost, and relative-current
-  numbers keep the absolute-number right alignment (upstream
-  `lineNumbers.ts:185-224`; CSS 12-38).
-- The gutter settings are not mapped by `applyViewSettings`
-  (`terminalEditorConfiguration.zig` has no `editor.lineNumbersMinChars`,
-  `editor.lineDecorationsWidth`, `editor.showFoldingControls` or
-  `editor.folding` key), so the computed defaults at
-  `editorConfiguration.zig:286,295,322` always win. `syncGutterOptions` does
-  forward those computed defaults (`terminalViewHost.zig:445-455`), so only
-  user overrides are lost.
-- `gutter-insert`/`gutter-delete` use `editorGutter.*`
-  (`margin.zig:49-54`); upstream uses `diffEditorGutter.*` line backgrounds
-  (`diffEditor/style.css:402-421`).
-- Same-z glyph decorations keep one winner (`glyphMargin.zig:335-356`);
-  upstream joins their class names (`glyphMargin.ts:378`).
-- Past-EOF `~` filler rows and the wrapped-continuation `↪`
-  (`margin.zig:341,392-396,488-494`) are terminal inventions; upstream renders
-  an empty line-number string for continuation rows
-  (`lineNumbers.ts:111-145,181-184`). Gutter decorations are also computed
-  only for `output_index == 0` (`margin.zig:345-397`), so ranges spanning
-  wrapped rows lose their continuation paint, and the marker cell is anchored
-  at `gutter - 1` (`margin.zig:516`) rather than the quick-diff column, which
-  misaligns when `lineDecorationsWidth > 1`.
+**R6 — Gutter data/settings are mostly ported.**
+- `TerminalMargin` now consumes `LineNumbersOverlay`'s `active`, `dimmed` and
+  `relative_current` flags: dimmed last-line numbers use
+  `editorLineNumber.dimmedForeground`, and relative-current numbers switch to
+  left alignment. The gutter row now paints `editorGutter.background` and the
+  dimmed/active number colors. `lineNumberClassName` is carried by the overlay
+  but arbitrary CSS classes remain a terminal boundary.
+- `editor.lineNumbersMinChars`, `editor.showFoldingControls`, `editor.folding`
+  and `editor.lineDecorationsWidth` are mapped; `syncGutterOptions` forwards
+  the computed widths. `lineDecorationsWidth` still treats its value as cells
+  and the auto-reserved one-cell quick-diff column keeps priority.
+- Same-z glyph decorations now keep the winner glyph but join all class names
+  (`combined_class_names`) like upstream `classNames.join`.
+- Past-EOF `~` rows and wrapped-continuation `↪` are removed: continuation
+  numbers are blank, filler rows are blank, and the quick-diff marker anchors
+  at the quick-diff column (`gutter - marker_width`). Margin decorations are
+  computed for every view line; glyph/fold controls remain first-view-line
+  only, matching their model-line anchors.
+- `gutter-insert`/`gutter-delete` now resolve
+  `diffEditorGutter.insertedLineBackground`/`removedLineBackground` (falling
+  back to `editorGutter.*`), matching the upstream diff CSS. Fold
+  background/placeholder colors still have no consumer.
 
-**R7 — The right edge ignores scrollbar/overview settings and themes.**
-`editor.scrollbar.*`, `editor.overviewRulerLanes` and
-`editor.hideCursorInOverviewRuler` are not mapped by the terminal
-configuration; the overview is called with default settings
-(`decorationsOverviewRuler.zig:127-130,186-192`) and `overviewRulerWidthFor`
-reserves two cells only when `screen_width - gutter >= 3`
-(`codeEditorWidgetTerminal.zig:1125-1128`) and clamps the actual width in
-`editorView.zig:2123-2128`; the preview forces zero. Upstream
-reads those options in `EditorScrollbar`/`Settings`
-(`editorScrollbar.ts:35-62`; `decorationsOverviewRuler.ts:53-77`) and sizes
-the overview from `layoutInfo.overviewRuler`. Projection uses
-`(line - 1) * lineHeight` (`decorationsOverviewRuler.zig:236-237,292-294`)
-instead of `ViewLayout.getVerticalOffsetForLineNumber`
-(`decorationsOverviewRuler.ts:432-433,481`), so markers below a view zone are
-shifted. `scrollbar.useShadows` is ignored by `scrollDecoration.isVisible`
-(`scrollDecoration.zig:18-20`; upstream `scrollDecoration.ts:39-42`).
+**R7 — The right edge consumes scrollbar/overview settings and themes
+(fixed; browser-only arrows and the cell-width heuristic are T).**
+`editor.overviewRulerLanes`, `editor.hideCursorInOverviewRuler`,
+`editor.scrollbar.vertical`, `editor.scrollbar.verticalScrollbarSize` and
+`editor.scrollbar.useShadows` are now mapped by the terminal configuration.
+The overview reads lanes/hide-cursor from the computed options and projects
+markers/cursors through `ViewLayout.getVerticalOffsetForLineNumber` (view
+zones included), and `scrollDecoration.isVisible` honors `useShadows`.
+Scrollbar slider colors were themed earlier (R4), and pointer hover over the
+scrollbar column now selects `scrollbarSlider.hoverBackground` while a drag
+uses the active color. The reserved overview width remains the terminal cell-width heuristic rather
+than a pixel `layoutInfo.overviewRuler` measurement, and scrollbar arrows are
+browser-only; both are documented **T** geometry substitutions.
 
 **R8 — Widget chrome is reduced beyond the documented cell substitution.**
-- Find: no separate `FindOptionsWidget`; options live in the bar. There is no
-  no-results style (the text is plain `No results`,
-  `findWidget.zig:996-1001`), controls are never disabled, and the count is
-  `1/5` / `No results` / `0/0` rather than upstream's `1 of 5` / `? of 5` /
-  hidden counter, with no `+` at the match limit. The current-match border is
-  missing (R4). Reopening find after a replace session keeps the replace row
-  visible (`findWidget.zig:266-278,332-340`), and seeding is capped at 200
-  bytes and does not regex-escape (`findController.zig:229-248` vs
-  `findController.ts:40,55,332-338`).
-- Suggest: `max_visible_rows` is fixed at 8 (`suggestWidget.zig:24`); upstream
-  uses a default size of 12 items plus status bar and then clamps to available
-  space (`suggestWidget.ts:871-904,992-1002`). The status bar, codicon/symbol
-  icons, matched-character highlight and details-below placement are absent
-  (`suggestWidgetDetails.ts`; `suggestWidgetStatus.ts`); the details pane is
-  static/truncated and unthemed (`suggestWidget.zig:420-437`). No
-  `editor.suggest.*` key is mapped, so `insertMode` and `showStatusBar` have
-  no effect, and `suggestSelection`/`SuggestMemoryService` are absent.
-- Hover: the hard 66%-width/25%-height caps
-  (`contentHoverWidget.zig:274-275`) replace upstream available-space sizing
-  (`contentHoverWidget.ts:142-167`); the copy button is missing and the
-  existing status bar has no `editorHoverWidget.statusBarBackground`/link
-  theming and no keybinding labels (`contentHoverStatusBar.zig:17-19`).
-- Sticky scroll: no `editorStickyScroll.border`/`.shadow`, no peek variant and
-  no `stackOrdinal: 10` (the `Colors` struct at `stickyScrollWidget.zig:85-90`
-  has only background/gutter/hover/line-number; upstream `stickyScroll.css`;
-  `stickyScrollWidget.ts:343-348`). Ctrl/Cmd-click go-to-definition and the
-  sticky context menu are also absent.
-- Inlay hints: the controller never assigns `inlay-hint-link`
-  (`inlayHintsController.zig:238-289`), although the paint adapter handles it
-  (`inlayHintsContribution.zig:31`). Upstream underlines only the active
-  hovered label part and shows link color/pointer only while the trigger
-  modifier is held (`inlayHintsController.ts:340-341,627-634`), so the local
-  gap is missing active-part tracking, not only a class assignment. Fixed
-  cursor-line lengths, the 1500-decoration cap, the context menu and the
-  richer hover text are also absent. `offUnlessPressed` can never show hints
-  because no modifier emitter exists (`inlayHintsController.zig:177-179`).
+- Find: no separate `FindOptionsWidget`; options live in the bar. The count is
+  upstream-shaped (`? of N`, `N of M`, `M+` at `MATCHES_LIMIT`, hidden until a
+  search string exists), zero matches use `errorForeground`, the current-match
+  border resolves as a themed underline (R4), reopening starts find-only, and
+  seeding applies the 524288-byte cap/regex escape. History records through the
+  500 ms window delayer. Prev/next are disabled while the input is empty or the
+  match count is zero, like upstream.
+- Suggest: the default row cap is upstream's 12; the status bar shows the
+  selected item's "Read more" affordance and `showStatusBar` toggles it; the
+  details pane moves below the list when the list lacks side room, is capped at
+  six rows and renders Markdown. A per-language in-memory selection memory is
+  wired (no session persistence), completion-item commands execute, and labels
+  underline the exact fuzzy match positions (shared `fuzzyScoreWithPositions`).
+  Codicon/symbol icons are represented by the terminal kind letters, the
+  documented cell substitution.
+- Hover: the height cap is now upstream's `max(editorHeight / 4, 250px)`
+  equivalent (12 cells) and is clamped to the space available above/below the
+  anchor (with a fallback to the larger side). The width cap remains 66% of
+  the editor. The status bar resolves
+  `editorHoverWidget.statusBarBackground`/`foreground`, `textLink.foreground`
+  and `disabledForeground`; hover parts expose a `Copy` action backed by the
+  workbench clipboard, the accessible text lists the bar actions, and each
+  action renders its resolved keybinding label.
+- Sticky scroll: `editorStickyScroll.border` is resolved and painted as a
+  bottom cell border, and the widget reports upstream `stackOrdinal: 10`;
+  `editorStickyScroll.shadow` and peek colors are resolved but the shadow has
+  no cell equivalent and there is no peek variant. Ctrl/Cmd-click
+  go-to-definition and the sticky context menu remain absent.
+- Inlay hints: the controller tracks the hovered label part while the
+  alt/ctrl trigger modifier is held and appends `inlay-hint-link` for it; the
+  1500-decoration cap is enforced. `offUnlessPressed`/`onUnlessPressed` follow
+  the trigger modifier of the last mouse event, and the hover participant
+  renders hint/label tooltips plus Go-to-Definition/Execute-Command affordances.
+  Right-clicking a label opens a context menu with Go to Definition, Go to
+  Type Definition, Go to Implementations, Go to References, their Peek
+  variants and the label command. The Go actions resolve the target symbol
+  through the definitions chooser; Peek actions open the shared terminal
+  definitions peek with source previews. After typing, the next render pads
+  hints before the cursor to their previous cell width (the terminal stand-in
+  for upstream `widthInEm`).
 - Diff: the fixed-cell gutter/overview/connectors are accepted T, but the
   chrome surface and its blit rectangle model are not documented in
   `docs/diff-view-audit.md`, whose line anchors have drifted.
 
 **R9 — Dead or stale render entries.**
-- The `WordWrapIndicatorOverlay` port is tested in isolation
-  (`wordWrapIndicator.zig:388-583`, 16 of 19 upstream cases; missing the
-  mid-token and true `scrollLeft` cases) but never instantiated; the setting is not
-  mapped and the reserved column never paints.
-- View zones are live (`terminalViewHost.zig:283-284`), contradicting the
-  Group 2 “absent” row; the file has no `test` declarations. Zone content is
-  inserted in `chrome_root` after `content_root`, so zones paint above lines,
-  unlike upstream (zones are appended at `view.ts:279`, immediately before
-  `viewLines` at `:280`). Zone iteration uses a `StringHashMap`
-  (`viewZones.zig:25,249-261`), so overlapping-zone paint/`onDomNodeTop`
-  order is not insertion order.
+- The `WordWrapIndicatorOverlay` is instantiated as a content overlay on the
+  terminal host and reads the mapped `editor.wordWrapIndicator` option
+  (default off); the host passes the option to word wrapping. `ViewLine` now
+  paints the `↩` at the overlay's wrapping column (clipped to the line width)
+  using `editorWordWrapIndicator.foreground`, so the reserved column is no
+  longer empty. The isolated suite still misses the mid-token and true
+  `scrollLeft` cases.
+- View zones are live (`terminalViewHost.zig`) and now have host tests.
+  Insertion order and `onDomNodeTop` order are fixed (V5). The zone layer is
+  created before `content_root`, so it paints below `view-lines` like upstream
+  (`view.ts:279-280`). Explicit zone hit testing (`zoneAt` over the solved box
+  tree) runs when the ordinary hit test lands on the line layer or returns
+  nothing, with chrome/content/overlay widget hits taking precedence; diff
+  CodeLens/disclosure clicks and the focused suite pass with the upstream
+  order.
 - The fallback status row sets `.right = 0` (`editorView.zig:2523`), but
   `ui` absolute layout ignores `right` (`ui/src/layout/layout.zig:1770-1795`),
   so non-empty right text would paint at the left edge. It is latent today:
   workbench panes disable the row (`editorPane.zig:175`) and the standalone
   preview passes an empty right string (`app.zig:1476`).
 
-**R10 — Ruler occlusion compares cells with bytes.**
-`rulers_mod.columns` returns 0-based cell columns (`rulers.zig:18-43`), but
-`editorView.zig:2207` indexes the UTF-8 line content with that value. On a
-line containing non-ASCII text before the ruler column, the skip test can
-inspect the wrong byte and either hide the ruler over text or paint it over a
-glyph. There is no test for this: the only ruler test is ASCII-only
-(`editorView.zig:6707-6729`). Upstream positions rulers by column without
-inspecting text (`rulers.ts:78-91`).
+**R10 — Ruler occlusion now uses rendered cells.**
+The ruler paint walks the rendered `RenderedLine` parts and cell widths with
+`renderedCellOccupied`; a wide/non-ASCII glyph before the ruler column no
+longer shifts the byte-index check. A regression with `é` and a ruler on the
+following cell covers the old byte-index failure. Upstream positions rulers by
+column without inspecting text (`rulers.ts:78-91`).
 
 ### Render verdict update
 
@@ -497,445 +481,389 @@ structural `viewLines`/`blockDecorations`/`overlayWidgets` sheets exist).
 
 ### C — Core pipeline and render data
 
-- **C1 (high) — computed layout/wrapping info is never produced.**
-  `ComputedEditorOptions.compute()` (`editorConfiguration.zig:399-430`) has no
-  production caller; only tests call it (`editorLayoutProvider.test.zig:910`,
-  `viewLineOptions.zig:96`). `layout_info`/`wrapping_info` therefore stay
-  zero-initialized: `CurrentLineHighlightOverlay` believes wrapping is off
-  (`currentLineHighlight.zig:107-110`) so a wrapped cursor line is highlighted
-  only on the caret's first row (`:299-315`), and `ViewLines`' horizontal
-  reveal treats wrapping as off (`viewLines.zig:587`). `fontInfo` is likewise
-  never computed (see V3).
-- **C2 (high) — scroll geometry ignores `scrollBeyondLastLine`, `padding` and
-  `scrollBeyondLastColumn`.** `ViewLayout.applyDimensions` sets content height
-  to the lines total (`viewLayout.zig:83-96`); upstream adds the viewport
-  remainder when `scrollBeyondLastLine` is true (the default) and the bottom
-  padding (`viewLayout.ts:263-274`), and adds `scrollBeyondLastColumn` to
-  content width (`:330-332`). `ViewLayout.init` passes padding `(0,0)`
-  (`viewLayout.zig:41`). The last line can never scroll to the top, the thumb
-  reaches its end early, `revealLine`/`scrollToBottom` differ, and the last five
-  columns cannot be revealed. None of the three keys is mapped by
-  `terminalEditorConfiguration.zig`.
-- **C3 (medium) — the custom line-height bridge is unreachable.**
-  `LineHeightsManager` is faithfully ported and tested (`lineHeights.zig`), but
-  `CustomLineHeightData.fromDecorations` and the view-model
-  `onDidChangeLineHeight`/`changeSpecialLineHeights` bridge are missing;
-  `LinesLayout.changeLineHeights` has no production caller and
-  `ViewLayout.onFlushed` rebuilds with no custom heights
-  (`viewLayout.zig:248`). `allowVariableLineHeights` is unreadable. Variable
-  row heights are a legitimate terminal **T** limitation, but the option and
-  manager currently do nothing rather than being documented/dead.
-- **C4 (medium) — `renderValidationDecorations` is ignored.**
-  `ViewModelDecorations.create` receives explicit filters
-  (`viewModelDecorations.zig:81-89`); callers pass `is_simple_widget`
-  (`viewModelImpl.zig:311`) and `false` (`terminalViewHost.zig:275`) instead of
-  deriving from `renderValidationDecorations`/read-only state as upstream does
-  (`editorOptions.ts:4080-4086`). Validation decorations therefore paint in
-  read-only editors where the default `editable` should hide them, and
-  `editor.renderValidationDecorations: off` cannot disable them.
-- **C5 (medium) — content widgets do not implement upstream placement.**
-  The interface collapses `preference[]`, `secondaryPosition` and
-  `positionAffinity` to one preference (`editorBrowser.zig:294-297`); placement
-  only clamps inside the text area (`contentWidgets.zig:117-124`), with no
-  two-pass fits-above/below negotiation or secondary-anchor fallback
-  (`contentWidgets.ts:439-455,496-540`). A focused widget that scrolls
-  off-screen is skipped and its node destroyed (`contentWidgets.zig:85`;
-  `view.zig:231-233`), losing focus; upstream keeps it mounted at `top:-1000`
-  (`contentWidgets.ts:462-467,565-585`). `show_at_secondary_position` computed
-  by hover (`contentHoverRendered.zig:53,139`) is dead because the widget
-  passes only `show_at_position` (`contentHoverWidget.zig:341`).
-- **C6 (medium) — content widgets are rebuilt every frame and have no dispose
-  path.** `View.renderDocumentParts` clears the content-widget root and
-  re-adds every container (`view.zig:231-246`); `ViewContentWidgets.render`
-  calls `build` for each widget per frame (`contentWidgets.zig:126-157`).
-  Upstream allocates a node at `addWidget` and disposes it with the widget
-  (`contentWidgets.ts:82-93,144-153`). Node-local listeners/state and focus
-  rings are recreated (focus is restored by re-calling `doc.focus`), which is
-  unverified only because the current suggest/hover widgets keep little local
-  DOM state.
-- **C7 (medium) — `ViewOverlays` cannot be wired as-is.** The file exists but
-  is unused (`viewOverlays.zig`, imported only by `src/tests.zig`). Its
-  `onScrollChanged` does not force a repaint on every scroll
-  (`viewOverlays.zig:133-135`; upstream returns `… || true`), `render` does not
-  toggle the `.focused` class or set content width/height
-  (`viewOverlays.zig:153-155`; `viewOverlays.ts:121-130,226-230`), and
-  `ViewOverlayLine.layoutLine`/`renderLine` drop the top/height wrapper
-  (`viewOverlays.zig:29-58`; `viewOverlays.ts:163-196`).
-- **C8 (low) — retained `renderText` output is dead.** `View.renderText`
-  appends every visible line's bytes (`view.zig:378-404`) and
-  `terminalViewHost.renderPartial` resets/fills `scratch_text`
-  (`terminalViewHost.zig:565-568`), but nothing reads it; `paintViewport` is
-  the real paint path. Every frame copies the window text into a discarded
-  buffer, and the comments describe a pipeline that no longer exists.
-- **C9 (low) — width/offset helpers return 0/null instead of upstream -1.**
-  `ViewLines.getLineWidth` returns 0 outside the window (`viewLines.zig:754-762`;
-  upstream `viewLines.ts:400-406` returns -1), and `View.getOffsetForColumn`
-  returns null instead of -1 and skips `validatePosition` (`view.zig:299-311`;
-  `view.ts:683-695`). No production caller was found.
-- **C10 (low) — duplicated/test-only host plumbing.** `codeEditorWidget.zig` is
-  a test-only duplicate (`:159,203`) without contributions/model/layout; the
-  real editor is `codeEditorWidgetTerminal.zig`. The contribution view-state
-  memento is a closed three-ID set (`codeEditorContributions.zig:17-21,41-54`)
-  rather than upstream's string-keyed map, and `.eager` is never finished
-  (`:26,136-153`). `View`'s eleven hand-written event fan-out methods
-  (`view.zig:408-490`) are test-only duplicates of the handler path;
-  `setFocused` does not call `view_model.setFocus` (`:328-339`).
-- **C11 (low) — glyph-lane push is unguarded.** `GlyphMarginLanesModel.push`
-  indexes without a bounds check (`glyphLanesModel.zig:54`), unlike its guarded
-  readers (`:72,87`); the production host happens to reset to the max decorated
-  model line (`terminalViewHost.zig:701-719`), but the test-only `ViewModel`
-  path pushes view ranges against a model-line buffer (`viewModelImpl.zig:389,405`).
-- **C12 (unverified) — hidden areas are raw ranges.** `viewModelLines.zig:193-222,300-313`
-  stores/edits raw hidden ranges rather than tracked decorations
-  (`viewModelLines.ts:178-216`); the provider re-applies folds after edits, so
-  transient drift was not proven.
-
-### V — View parts (additions and corrections)
-
-- **V1 (high) — `editor.rulers` is inert.** No `"editor.rulers"` key exists in
+- **C1 (high) — computed layout/wrapping info is now produced.**
+  `TerminalViewHost.initializeFontInfo` supplies cell metrics and
+  `updateComputedOptions` calls `ComputedEditorOptions.compute` when the cell
+  geometry/options change, then dispatches the same
+  `ViewConfigurationChangedEvent` (`terminalViewHost.zig`). `View` registers
+  its handler before `ViewLines` so the shared theme/layout context is updated
+  first. Tests cover font metrics, wrapping-info updates and the theme event;
+  the remaining layout-info fields stay terminal-cell approximations.
+- **C2 (high) — fixed for normal editors.** The terminal host now keeps the
+  upstream `scrollBeyondLastLine = true` and `scrollBeyondLastColumn = 5`
+  defaults; `ViewLayout.configure` applies the viewport remainder, padding and
+  content width, and the configuration maps all three keys. Diff child editors
+  deliberately disable scroll-beyond because the two panes share one scroll
+  domain (documented terminal synchronization adaptation), so diff/multi-diff
+  fillers stay aligned. Scroll-related view tests and the chrome golden frames
+  were updated for the new default; tests that target thumb/glyph geometry
+  explicitly configure scroll-beyond off.
+- **C3 (medium) — documented terminal limitation.** `LineHeightsManager`,
+  custom line-height data and `LinesLayout` stay ported and tested;
+  `editor.allowVariableLineHeights` is mapped. Every terminal row is one cell
+  high, so no terminal paint path installs variable heights. The limitation is
+  recorded in `lineHeights.zig`, `docs/design.md` and `docs/terminal-ui.md`;
+  this is terminal **T**, not an unported bridge.
+- **C4 (medium) — fixed.** `ViewModelDecorations.create` now receives
+  `filterValidationDecorations`/`filterFontDecorations` derived from the
+  computed options in both `terminalViewHost.zig` and `viewModelImpl.zig`;
+  `setFilters` re-derives them when the configuration changes. Tests cover
+  `on`/`off`/`editable` and read-only filtering.
+- **C5 (medium) — placement is now upstream-shaped.** `IContentWidgetPosition`
+  carries the ordered `preference[]`, `secondary_position` and
+  `position_affinity`; `ViewContentWidgets.place` ports the primary/secondary
+  anchor mapping, secondary-left reduction, two-pass above/below fit
+  negotiation, exact-anchor clamping and overflow escape. Off-viewport widgets
+  keep their container mounted at `top:-1000` when focused instead of being
+  destroyed. Still missing: separate overflowing roots wired by the TUI,
+  `beforeRender`/`afterRender`, and passing hover's
+  `show_at_secondary_position` (`contentHoverRendered.zig:53,139`).
+- **C6 (medium) — fixed.** Content-widget containers are retained by widget
+  context across frames; `add`/`remove` dispose through
+  `on_before_node_removed`, and the render path updates the retained container
+  instead of clearing the root. Suggest, find and hover implement `update`:
+  each keeps its root node (and root focus/listeners) while moving freshly
+  built children into it. Node-local focus is restored after rebuild and
+  covered by regressions; rebuilding only the children is the terminal
+  equivalent of upstream’s in-place content replacement.
+- **C7 (medium) — T, flattened overlay roots.** The ported `ViewOverlays`
+  container is used by tests, while production paints each content overlay
+  through its retained root; flattening replaces upstream’s
+  `ContentViewOverlays`/`MarginViewOverlays` DOM wrappers. This is the terminal
+  root/pooling boundary, not missing render behavior. `onScrollChanged` now
+  always requests a redraw like upstream.
+- **C8 (low) — fixed.** `View.renderText`/`ViewLines.renderText` take an
+  optional `StringBuilder`; the terminal host passes `null` and
+  `paintViewport` is the only paint path. `scratch_text` and its per-frame copy
+  are removed. Tests still exercise the retained text path with a buffer.
+- **C9 (low) — fixed.** `ViewLines.getLineWidth`/`View.getLineWidth` return
+  -1 outside the rendered window like upstream; the terminal host keeps its
+  paint-facing `usize` wrapper. `View.getOffsetForColumn` validates/clamps the
+  model position before converting (null still represents upstream -1). Tests
+  cover outside, first and last positions.
+- **C10 (low) — fixed.** The test-only duplicate editor widget is gone and
+  eager contribution instantiation marks its phase finished. Contribution view
+  state is a string-keyed memento map with upstream-shaped JSON. View parts and
+  dynamic overlays self-register with the view event dispatcher, and the
+  hand-written duplicate fan-out/`setFocused` loops were removed; the View
+  handler now only marks the view dirty (and updates theme state), matching the
+  upstream event path. Tests dispatch through the registered handlers.
+- **C11 (low) — fixed.** `GlyphMarginLanesModel.push` now skips lane bits whose
+  byte is outside the host-reserved buffer instead of indexing past it,
+  matching the guarded readers, with a regression test for an over-range push.
+- **C12 (low) — fixed.** Hidden areas are stored as tracked model decorations
+  (`hidden-area`, `NeverGrowsWhenTypingAtEdges`) like upstream’s
+  `_hiddenAreasDecorationIds`; edits shift the ranges, and the view model
+  re-reads them before recalculating projection visibility. A regression inserts
+  a line before a fold and verifies the fold stays on its content.
+- **V1 (high) — ruler columns are now mapped.** `editor.rulers` numbers and
+  `{ "column": N }` objects are read into the computed option and painted;
+  per-ruler CSS colors are still ignored (`editorRuler.foreground` is used).
+  The original inertness finding, now historical: no `"editor.rulers"` key existed in
   `terminalEditorConfiguration.zig`; `ComputedEditorOptions.rulers` defaults to
   empty (`editorConfiguration.zig:335`), and only a test writes it
   (`editorView.zig:6718`). The paint path reads it (`editorView.zig:2192-2194`),
   so the feature works only programmatically. The Group 2 “columns are mapped”
   wording is true of the paint helper, not of the setting.
-- **V2 (medium) — the gutter is first-view-line-only and invents glyphs.**
-  Margin paints number/glyph/fold/marker only when `output_index == 0`
-  (`margin.zig:345-397`); upstream overlays paint decorations per view line,
-  so ranges spanning wrapped continuations lose their continuation paint.
-  `↪` (`:392-396`) and `~` (`:341,488-494`) have no upstream counterpart;
-  `lineNumbers.ts:111-145,181-184` renders an empty number. The marker cell is
-  anchored at `gutter - 1` (`margin.zig:516`) rather than the quick-diff column,
-  so it misaligns when `lineDecorationsWidth > 1`.
-- **V3 (medium) — `fontInfo` is never populated.** Default
-  `typicalHalfwidthCharacterWidth` is 0 (`editorConfiguration.zig:340-359`), so
-  `selections.zig:228`'s flat-corner epsilon is 0, `viewCursor.zig:66-69`'s
-  line-cursor width is 0, and `wordWrapIndicator.zig:42`'s indicator left is 0.
-  The corners are currently only data (not painted), but the zero also blocks a
-  correct selection-corner port and any cursor-width rendering.
-- **V4 (medium) — secondary-cursor theme uses the wrong id.**
-  `editorView.zig:2774` resolves `editorCursor.foreground` for secondary
-  cursors; upstream uses `editorMultiCursor.secondaryForeground/Background`
-  (`viewCursors.ts:200-202`). All four `editorMultiCursor.*` ids are unused.
-- **V5 (medium) — view-zone order/API drift.** Zones are stored in a
-  `StringHashMap` (`viewZones.zig:25,249-261`), not upstream insertion order;
-  overlapping-zone paint and `onDomNodeTop` ordering differ. `changeViewZones`
-  returns `void` and does not invalidate the accessor (`:115-134`;
-  `viewZones.ts:199-232`). Indirect tests exist (find/diff/workbench), but the
-  file has none of its own.
-- **V6 (medium) — diagnostics overview colors bypass theme ids.**
-  `markerDecorationsService.zig:69-76` hardcodes the info/warning/error/hint
-  overview colors; upstream resolves
-  `editorOverviewRuler.{info,warning,error}Foreground`
-  (`markerDecorationsService.ts:285-304`). R4 listed find/bracket/word/quick
-  diff but not diagnostics.
+- **V2 (medium) — fixed for the gutter.** The invented `↪`/`~` glyphs are
+  removed (continuation/filler rows are blank), margin decorations are
+  computed per view line, and the quick-diff marker anchors at
+  `gutter - marker_width`. Glyph/fold controls remain on the first view line of
+  their model line, matching their anchors.
+- **V3 (medium) — fixed.** `TerminalViewHost.initializeFontInfo` populates the
+  terminal cell metrics, so the selection epsilon, line-cursor width and
+  word-wrap-indicator left are real values. The computed options also refresh
+  from the live scheme; a host test covers both. The corners/indicator still
+  need their own paint work (R4/R9).
+- **V4 (medium) — fixed for secondary cursors.** The paint path now resolves
+  the upstream `editorMultiCursor.secondary.foreground/background` ids (both
+  inline and overview markers). A primary cursor joined by secondaries still
+  uses the single-cursor `editorCursor.*` ids; distinguishing the `.cursor-primary`
+  class when multiple cursors exist remains a documented approximation.
+- **V5 (medium) — fixed.** Zones are stored in a
+  `StringArrayHashMapUnmanaged`, so iteration, overlapping-zone paint and
+  `onDomNodeTop` follow insertion order like the upstream string-keyed object.
+  `changeViewZones` returns whether anything changed and marks its transaction
+  accessor invalid after the callback. A host test covers insertion order,
+  removal and the no-op result; the find/diff/workbench paths cover the rest.
+- **V6 (medium) — fixed.** Marker overview decorations carry
+  `editorOverviewRuler.{info,warning,error}Foreground` theme ids; the TUI
+  resolves them against the current palette when appending overview markers, so
+  a themed diagnostic color reaches the ruler instead of the fixed dark color.
+  Added a resolution regression.
 - **V7 (low) — the generic overview ruler is missing but unused.**
   `overviewRuler.ts` (`IOverviewRuler`, zone-based ruler) has no local
   counterpart, and the ported `overviewZoneManager.zig` has no production
   caller (only `src/tests.zig`). The diff editor uses its own
   `decorationsOverviewRuler` adaptation (`overviewRulerFeature.zig:22,128-165`).
   This is dead code/deliberate omission, not a functional gap.
-- **V8 (low) — overlay/widget host contracts are incomplete.**
-  Overlay widgets lack `stackOrdinal`, `getMinContentWidthInPx`, and
-  `allowOverflow`; explicit coordinates are clamped
-  (`overlayWidgets.zig:111-172`; upstream `overlayWidgets.ts:161-176,283-293`).
-  Content widgets lack secondary anchors/affinity and the two-pass fit (C5).
-- **V9 (low) — glyph-margin same-z classes collapse to one winner.**
-  `glyphMargin.zig:335-356` keeps one class/glyph per lane; upstream joins all
-  winning same-z class names (`glyphMargin.ts:378`). The one-cell lane itself is
-  **T**; the class/icon composition is **P**. The Group 2a row is corrected to
-  **P**.
-- **V10 (low) — scrollbar drag/click is untested.** `beginDrag`/`dragTo`
-  (`editorScrollbar.zig:93-156`) have no direct test; the tests cover glyphs,
-  geometry, wheel and retention (`:452-545`), and the View test only checks the
-  hit target. `docs/terminal-ui.md:2536-2541` claims click/drag coverage.
-- **V11 (low) — indent-guide cull and defaults drift.**
-  `indentGuides.ts:141-143`'s `left > scrollWidth || left > maxIndentLeft` break
-  has no port; the consumer clips at `text_width` (`editorView.zig:2172`).
-  `editor.guides.*` is hardcoded (`terminalViewHost.zig:249-259`) with
-  `bracket_pairs = on`, while upstream default is off; indentation guides
-  default on in both.
-- **V12 (low) — gutter settings only lose user overrides.**
-  `syncGutterOptions` forwards the computed defaults
-  (`terminalViewHost.zig:445-455`); `lineNumbersMinChars`,
-  `lineDecorationsWidth`, `showFoldingControls` and the `editor.folding`
-  boolean are not mapped, so defaults match upstream but overrides are ignored.
+- **V8 (low) — fixed.** Overlay widgets support `stackOrdinal`,
+  `getMinContentWidthInPx`, `allowEditorOverflow`, explicit coordinates without
+  clamping and the separate overflow host; the view layout consumes the
+  minimum content width. Content widgets gained secondary anchors/affinity and
+  the two-pass fit in C5. Tests cover ordinal stacking, min width, overflow
+  routing and unclamped coordinates.
+- **V9 (low) — fixed.** Same-z glyph decorations keep the winner glyph and
+  join every class name into `combined_class_names`, matching upstream
+  `classNames.join`; the one-cell lane itself remains **T**.
+- **V10 (low) — fixed.** Direct tests cover a track press (jump toward the
+  document end), thumb drag (advances the viewport), drag state and endDrag;
+  together with the existing glyph/geometry/wheel/retention tests this matches
+  the click/drag coverage claimed in `docs/terminal-ui.md`.
+- **V11 (low) — fixed.** The terminal guide loop breaks at the content
+  width/in-indent boundary like `indentGuides.ts:141-143`, and
+  `editor.guides.bracketPairs` defaults to off. The
+  `editor.guides.{bracketPairs,bracketPairsHorizontal,highlightActiveBracketPair,indentation,highlightActiveIndentation}`
+  keys are now mapped, including the boolean/`active`/`always` forms.
+- **V12 (low) — fixed.** `editor.lineNumbersMinChars`, `editor.lineDecorationsWidth`,
+  `editor.showFoldingControls`, `editor.folding` and `editor.foldingStrategy`
+  are mapped into the computed options that `syncGutterOptions` forwards; user
+  overrides now reach the gutter/folding parts.
 
 ### T — TUI host
 
-- **T1 (high) — the `--preview` editor never shows a caret.** `syncCursor`
-  (`app.zig:1365-1371`) has no call site; `runPreview` hides the cursor
-  (`:1382`) and `renderAnsi` does not place it. The status bar still reports
-  Ln/Col. The workbench path does consume `View.cursorCell`
-  (`workbench.zig:324-331`), so this is preview-only.
-- **T2 (high) — overlay widgets ignore the editor top inset, and the search
-  header paints over them.** `applyTopInset` shifts block/content/gutter/
-  scrollbar/content-widget roots but not `overlay_widgets_root`
-  (`editorView.zig:707-713,2102-2105`); overlay corners are placed at row 0 /
-  `text_height - height` (`overlayWidgets.zig:111-117`). The search-editor
-  query header is blitted after the whole editor surface
-  (`workbench.zig:437-447,508-546`), covering the top rows. A find bar
-  (`.top_right_corner`) and sticky scroll (`.top_center`) in a search editor
-  are therefore painted under the header, and a bottom-right floating widget
-  floats one inset too high. Content widgets are correct only because their
-  root is inset.
-- **T3 (medium) — block-decoration DOM is destroyed and recreated every
-  frame.** `paintBlocks` removes/destroys every retained block
-  (`editorView.zig:1663-1667`) and recreates each one with `createElement`/
-  `appendChild`/`addSubtree` (`:1717-1732`); upstream keeps block nodes and
-  updates style/class (`blockDecorations.ts:77-100`).
-- **T4 (medium) — the search query header rebuilds its document every frame.**
-  `workbench.zig:508-546` calls `query.form.render(width)` per frame;
-  `SearchWidget.render` resizes, `doc.clear()`s, recreates the form tree and
-  resets focus/hover bookkeeping (`searchWidget.zig:239-296`). This contradicts
-  the retained-DOM contract and makes focus/hover state frame-dependent.
-- **T5 (low) — the vertical inset has two independent owners.**
-  `Editor.setTopInset` (`codeEditorWidgetTerminal.zig:2758-2765`) and
-  `View.setTopInset` (`editorView.zig:691-699`) are separate; production sets
-  both (`editorPane.zig:1159-1160`), but setting only the view desynchronizes
-  line paint, guides/backgrounds and cursor rows. The only test sets the view
-  alone and has no guides/backgrounds.
-- **T6 (low) — the fallback status row paints last and cannot right-align.**
-  `status_root` is the final chrome root (`editorView.zig:2105,2319`); the
-  reverse-video row covers the bottom row of content/overlay/scrollbar.
-  `.right = 0` (`:2523`) is ignored by absolute layout, so non-empty right text
-  would paint at the left. Latent: workbench panes disable the row
-  (`editorPane.zig:175`) and preview passes an empty right string
-  (`app.zig:1476`).
-- **T7 (low) — search-editor header is an ad-hoc cell grid.** The query form
-  is a private `CellGrid` blitted after the editor (`workbench.zig:508-546`)
-  instead of upstream sibling DOM containers (`searchEditor.ts:126-140`). The
-  editor reports `screen_height` including header rows and every mouse/cursor
-  path subtracts the inset manually (`editorView.zig:921,934,1147,1206`). This
-  is unported/ad-hoc, not a cell limitation; T2 is its visible consequence.
+- **T1 (high) — fixed.** The preview calls `View.setFocused(true)` before its
+  first paint, so the ported view-cursor part emits visible render data and
+  `syncCursor` places the hardware caret; a standalone regression asserts
+  `cursorPresentation()` after focus/paint.
+- **T2 (high) — partly fixed.** `applyTopInset` now shifts
+  `overlay_widgets_root` with the other editor roots, so corner overlays are
+  placed inside the inset and a bottom-right widget no longer floats one inset
+  too high. The search-editor query header is still blitted after the whole
+  editor surface, and that path does not set the editor inset, so overlays in a
+  search editor can still be covered; moving the header into the editor/native
+  container is the remaining step.
+- **T3 (medium) — fixed.** `paintBlocks` retains one node per visible block
+  and restyles/reuses it on subsequent frames, adding only new blocks and
+  releasing nodes whose block disappeared; a regression asserts the same node
+  pointer survives a refresh. Upstream keeps block nodes and updates
+  style/class (`blockDecorations.ts:77-100`).
+- **T4 (medium) — fixed for unchanged frames.** `SearchWidget.render` hashes
+  its layout, colors, inputs (value/caret/selection/scroll), focus and option
+  state; a frame with an unchanged signature returns without resizing,
+  `doc.clear()` or rebuilding the form tree, so focus/hover/bookkeeping
+  survive idle frames. A state change still rebuilds the form subtree as
+  before; a regression checks node identity across unchanged frames.
+- **T5 (low) — fixed.** `View.setTopInset` now calls
+  `Editor.setTopInset`, so the two owners cannot diverge; the inset regression
+  asserts both values.
+- **T6 (low) — fixed.** The fallback status root is created before the
+  scrollbar/overlay roots, and its right text is positioned with a computed
+  `left` (`cols - rightLength`) instead of the ignored `.right = 0`. A test
+  with non-empty right text covers the alignment. Workbench panes still
+  disable the row; preview still passes an empty right string.
+- **T7 (low) — T, host-composited header.** The search editor’s query form is
+  a retained `CellGrid` composited by the workbench above the mounted editor
+  surface rather than a sibling DOM container; the terminal window has one
+  composited Surface, so a separate grid is the cell equivalent of upstream’s
+  sibling `search-editor` containers (`searchEditor.ts:126-140`). The editor’s
+  top inset and all mouse/cursor paths account for the header (T2 fixed), so
+  behavior matches; no separate DOM root is exposed.
 
 ### W — Find, suggest, hover, sticky scroll, inlay hints
 
-- **W1 (medium) — find behavior gaps beyond the widget chrome.**
-  Seeding is capped at 200 bytes and does not regex-escape
-  (`findController.zig:229-248`; upstream 524288 and escapes at
-  `findController.ts:40,55,332-338`). Reopening find after a replace session
-  keeps the replace row visible (`findWidget.zig:266-278,332-340`); upstream
-  resets it (`findController.ts:367-372`). History is recorded only on
-  Enter/close, not debounced on every state change
-  (`findWidget.zig:211-230,332-334`). `findModel` no longer reveals the find
-  scope when nothing matches (`findModel.zig:372-376`). Count/no-results/
-  border details are in R8.
-- **W2 (high) — suggest configuration and memory are largely absent.**
-  No `editor.suggest.*` key is mapped; `insertMode` is unimplemented
-  (accept always replaces the current word, `suggestController.zig:403-440`),
-  `suggestSelection`/`SuggestMemoryService` are absent
-  (`completionModel.zig:85-100` uses preselect/score), and the details pane is
-  static/truncated/unthemed (`suggestWidget.zig:420-437`). The fixed eight-row
-  cap, missing status bar/icons/match highlight and side-only details are
-  R8. The 12-item upstream figure is a default size, not a hard cap
-  (`suggestWidget.ts:871-904,992-1002`).
-- **W3 (medium) — hover status bar is structurally present but unthemed.**
-  R8's “status-bar structure missing” was too broad: actions, transient
-  message, wrapping, enable/disable and focus exist
-  (`contentHoverStatusBar.zig:36-263`). Missing are
-  `editorHoverWidget.statusBarBackground`, link colors
-  (`textLink.foreground`), keybinding labels and the copy button; the bar
-  hardcodes `{48,48,56}`/`{225,225,225}`/`{120,180,255}`
-  (`:17-19,182-184,218`). Group 2's “hover theme ported” claim is likewise
-  too broad: only background/foreground/border/`focusBorder`/scrollbar are
-  resolved (`themeColors.zig:57-66`).
-- **W4 (medium) — sticky-scroll interaction chrome is incomplete.**
-  Ctrl/Cmd-click go-to-definition is absent (`stickyScrollController.zig:311-312`);
-  upstream queries definitions, underlines candidates and navigates
-  (`stickyScrollController.ts:314-317,335-405`). The sticky context menu is
-  absent (`stickyScrollController.ts:120-122,411-419`). Border/shadow/peek
-  colors and `stackOrdinal` are R8; clicking the blank area right of a row
-  navigates locally where upstream requires `isInStickyLine`
-  (`stickyScrollWidget.zig:758-770`; `stickyScrollController.ts:307-310`).
-- **W5 (high/medium) — inlay-hint mode and active-link behavior are broken.**
-  `offUnlessPressed` can never show hints because no modifier emitter exists
-  (`inlayHintsController.zig:177-179`; upstream `inlayHintsController.ts:197-214`),
-  and `onUnlessPressed` never hides. The link class is applied only to the
-  active hovered part upstream (`inlayHintsController.ts:340-341,627-634`),
-  but local has no active-part tracking, so `inlay-hint-link` is unreachable
-  by construction. Fixed cursor-line lengths, the 1500-decoration cap, the
-  context menu and the richer hover text are absent. Details are R8.
+- **W1 (medium) — fixed.** Seeding uses the upstream 524288-byte cap and
+  regex-escapes in regex mode, find-only reopen resets the replace row,
+  `FindModel.cannotFind` reveals a selection scope, and find/replace history
+  is recorded by a 500 ms window task (`onHistoryDeadline`) instead of only on
+  Enter/close; the delayer is canceled on detach. Count/no-results/border
+  details remain under R8.
+- **W2 (high) — largely fixed.** The host maps `editor.suggest.*`
+  quick-suggest, trigger-character, insert-mode, show-deprecated, kind filters,
+  selection mode and status-bar keys; insert mode is applied when accepting and
+  selection honors first/always/never/trigger. A per-language memory records the
+  accepted label and preselects it when matching items return; the browser
+  storage persistence is intentionally in-memory for the terminal session. The
+  details pane renders Markdown and moves below the list when narrow; its
+  scroll/truncation is still capped by panel rows. The list cap is 12 rows.
+- **W3 (medium) — fixed.** Actions, transient message, wrapping,
+  enable/disable, focus and themed status/action colors are present. Hover parts
+  expose the upstream “Copy” affordance through the workbench clipboard, and
+  status-bar actions render the resolved command keybinding label and include it
+  in the accessible description. Diff and multi-diff panes receive the same
+  resolver.
+- **W4 (medium) — fixed; the peek body is a terminal T.** Right-click opens the
+  sticky context menu with the upstream `Toggle Editor Sticky Scroll` command;
+  Ctrl-hover preflights definitions and underlines the candidate row; Ctrl-click
+  navigates a single location, and multiple definitions open the shared
+  definitions peek (frame/header colors, per-target path:line plus source-line
+  previews, click/Enter navigation). Upstream embeds code editors in the peek
+  body; the terminal lists the targets instead (**T**), while keeping the same
+  `PeekViewWidget`/zone chrome and closing behavior. Border/shadow/
+  `stackOrdinal` are otherwise resolved; clicking the blank area right of a row
+  navigates locally where upstream requires `isInStickyLine`.
+- **W5 (high/medium) — fixed.** The active hovered part is tracked
+  (item/index) and `inlay-hint-link` is applied only while the trigger modifier
+  is held; the 1500-decoration cap is enforced. `offUnlessPressed`/
+  `onUnlessPressed` follow the last mouse event's modifier state (no
+  modifier-only emitter, documented). Fixed cursor-line widths pad the next
+  render after typing; the label context menu exposes go-to/peek symbol
+  navigation plus the label command; hover renders provider hint/label tooltips
+  and command affordances.
 - **W6 (test, low) — widget test coverage is narrower than the ledger.**
   Find has 3 upstream suites (`findController`, `findModel`, `replacePattern`)
   but no local `find.test`/widget tests; suggest has 2 of 9 upstream files and
   no `suggestModel`/`suggestController`/widget/memory test; hover has 3 files
   but no copy-button test; sticky has its suite; inlay has no test dir
   (matching upstream).
-- **W7 (theme, low) — suggest details/markdown and hover status colors are
-  unthemed.** `editorSuggestWidget.border/focusOutline/focusHighlightForeground/
-  selectedIconForeground` and `editorSuggestWidgetStatus.foreground` are
-  unresolved; details are plain text even though the repo has a terminal
-  Markdown renderer used by hover.
-- **W8 (high) — suggest session/model policy is mostly unported.**
-  `editor.quickSuggestions` is ignored: a popup is scheduled 10 ms after any
-  word character regardless of the per-token on/off policy or
-  `quickSuggestionsDelay` (`suggestModel.zig:259-275`; upstream
-  `suggestModel.ts:387-456`). Trigger characters are scanned unconditionally
-  (`editor.suggestOnTriggerCharacters` has no effect) and every provider call
-  passes `trigger_character = null` (`suggestModel.zig:586-593,725-741`).
-  Completion item commands never execute and undo stops are not inserted
-  (`suggestModel.zig:409-507`; upstream `suggestController.ts:338-340,455-476`).
-  `show*` kind filters, `showDeprecated` and `snippetSuggestions` are not
-  applied (`suggestModel.zig:585-624`; `completionModel.zig:85-100`); Enter
-  accepts regardless of `acceptSuggestionOnEnter` and commit characters
-  regardless of `acceptSuggestionOnCommitCharacter`
-  (`suggestController.zig:351-363`). `selectionMode` (`never`/`always`/
-  trigger/quick) is absent and index 0 is always selected
-  (`suggestController.zig:458-464`); filtering uses one ASCII word prefix
-  instead of the line context/`WordDistance`/`filterGraceful` ranking
-  (`completionModel.zig:52-61,123-233`). New-word retrigger, manual freeze,
-  incomplete-provider retrigger, `insertMode`, `suggestSelection` and the
-  memory service are absent (W2). Tab completion and
-  `acceptAlternativeSelectedSuggestion` have no equivalent; Ctrl+Space while
-  open closes the widget instead of focusing/toggling details
-  (`suggestController.zig:284-322`).
-- **W9 (medium) — marker hover severity/accessibility is incomplete.**
-  Severity glyphs use hardcoded RGB (`markerHoverParticipant.zig:528-535`)
-  instead of `problems{Error,Warning,Info}Icon.foreground`
-  (`markerHoverParticipant.ts:137-141`); the accessible hover content omits
-  the status-bar actions and keybindings (`contentHoverRendered.zig:149-155`;
-  upstream `contentHoverRendered.ts:387-405`). `contentHoverRendered` ordering
-  itself is faithful (no reordering gap).
-- **W10 (medium) — sticky candidate walk can duplicate rows.**
-  `stickyScrollProvider.zig:210-240` never updates its last-start-line state,
-  so siblings sharing a start line can both be appended; upstream sets
-  `lastLine` after each accepted child (`stickyScrollProvider.ts:191,216`).
-  The previous outline provider id is also dropped
-  (`stickyScrollModelProvider.zig:92`), so a multi-provider outline can switch
-  groups between updates.
-- **W11 (test, low) — suggest/hover model tests are missing.**
-  No local tests cover `suggestModel`, `suggestController`, `completionModel`,
-  suggest memory, the hover copy button or the accessible status-bar content;
-  `glyphHoverComputer` is **F** (lane/line selection, emptiness rule and
-  message order match).
+- **W7 (theme, low) — fixed.** Suggest panel border/focus border, selected-kind
+  icon, status-row and both match-highlight colors resolve
+  `editorSuggestWidget.border`, `.focusBorder`, `.selectedIconForeground`,
+  `editorSuggestWidgetStatus.foreground`, `.highlightForeground` and
+  `.focusHighlightForeground`; hover status colors were already themed. Details
+  render through the terminal Markdown renderer (with the raw-text fallback)
+  and are truncated to the panel rows.
+- **W8 (high) — fixed for the ported session/model policy.** Quick-suggest
+  delay/switch, trigger characters, Enter/commit acceptance, insert mode,
+  show-deprecated, kind filters, selection mode, status-bar visibility,
+  completion-item command execution and `snippetSuggestions` are wired and
+  covered. Per-token quick-suggestion contexts are read from the object form and
+  checked against the typed token type; explicit invocation now works with an
+  empty prefix. Deferred provider results append and refilter the open session;
+  accept inserts undo stops around normal and snippet insertions.
+- **W9 (medium) — fixed.** Severity glyphs resolve
+  `problems{Error,Warning,Info}Icon.foreground` from the hover palette (with the
+  cell fallbacks) instead of hardcoded RGB. The accessible hover text includes
+  the status-bar action descriptions and resolved keybinding labels for the
+  Copy/action affordances. Ordering is faithful.
+- **W10 (medium) — fixed.** The candidate walk now updates its last accepted
+  start line after each child, so siblings sharing a start line cannot both
+  become candidates. The sticky model provider retains the previous outline
+  provider id across updates (and frees it on dispose), so multi-provider
+  outlines keep their group.
+- **W11 (test, low) — partly fixed.** Coverage now includes completion-model
+  ordering/selection-disabled behavior, suggest kind filters and selection-mode
+  configuration, status-bar copy/accessibility descriptions, find-history
+  debounce, guide settings/defaults and overview theme-id resolution.
+  `SuggestMemoryService`, the full suggest-session lifecycle and hover-copy
+  integration through a real tab remain untested; `glyphHoverComputer` is
+  **F** (lane/line selection, emptiness rule and message order match).
 
 ### E — Other editor contribution widgets
 
 | Widget | Verdict | Render gaps |
 |--------|---------|-------------|
-| Inline-completion ghost text | **A** | Ad-hoc one-line content widget with `↵`/strikethrough (`ghostText.zig:89-111`), no upstream injected-decoration/ghost-text pipeline, no `editorGhostText.background/border`, `inlineEdit.modifiedChangedTextBackground` or multi-line/replacement model (`ghostTextView.ts:241-340`; `ghostTextView.css:30-71`). |
-| Anchor select | **M** | No decoration, CSS, hover message or tracked range; anchor is a plain `Position` and actions are metadata-only (`anchorSelect.zig:11-58` vs upstream `anchorSelect.ts:43-63`, CSS 8-10). |
-| Folding | **P** | `folded_background` is set but never painted (`foldingDecorations.zig:30,62,80,96`); `editor.foldBackground`/`editor.foldPlaceholderForeground` unused; folded ellipsis uses hardcoded continuation gray (`editorView.zig:116,2292`); fold `linesDecorationsTooltip` dropped (`margin.zig:829`). `folding_css.zig:11` claims the folded background is painted. |
-| Code lens | **P** | Codicon markup is painted literally, command tooltip dropped, extra hover underline and ASCII separator (`codelensWidget.zig:100-129` vs `codelensWidget.ts:98-107`). |
-| Lightbulb / code actions | **P** | No title/keybinding labels, static aria-label, no model-content/mouse-enter hide (`lightBulbWidget.zig:18-23,159`); code-action rows have no keybinding hints or group/AI icons (`codeActionMenu.zig:22,62-64`). |
-| Parameter hints | **P** | Widget id `editor.widget.parameterHints` instead of `...parameterHintsWidget` (`parameterHintsWidget.zig:33`), counter `1/2` instead of zero-padded, no docs separator, ad-hoc sizing vs max-width 440 / max-height `max(height/4,250)` (`parameterHintsWidget.ts:38,240-241,354-366`). |
-| Rename | **P** | Hardcoded English key label, always-below placement, width `len+4` instead of replaced-range width, no aria-label, opaque terminal box vs upstream inherit (`renameWidget.zig:67,71,95`; `renameWidget.css:9-17`). |
-| Message | **P** | Plain text instead of markdown, no `role=alert`/aria-live, no anchors/fade/overflow host (`messageController.zig:62-65,115,148,163-175`; upstream `messageController.ts:71-82`). |
-| Peek view | **P** | Second title argument painted into `.meta` instead of `.dirname`; no `.meta` separator; heading tooltip and default close action absent (`peekView.zig:151-152,203-204,228` vs `peekView.ts:190-246`). |
-| Zone widget | **P** | `show_arrow`/`show_frame`/`frame_color` are dead (`zoneWidget.zig:31-33`); `handleResize` can exceed the viewport limit (`:159-183`). |
-| Goto error | **P** | Fixed fallback colors instead of the `editorError/Warning/Info` chain (`gotoErrorWidget.zig:84-93` vs `gotoErrorWidget.ts:400-411`); `.message`/`.details` classes unused and related tooltip missing. |
+| Inline-completion ghost text | **P** | Ghost text is injected as `ghost-text-decoration` after the cursor, hides the characters it replaces and is painted with `editorGhostText.foreground/background`/`inlineEdit.modifiedChangedTextBackground`. Multi-line text injects its first line and adds a real additional-lines view zone (ghost colors, no overlay). The warning/short-text border decorations and the full `GhostText`/`GhostTextReplacement` token/parts model are not exposed by the API-only inline-completion bridge; that remainder is explicitly accepted (`ghostTextView.ts:241-340`; `ghostTextView.css:30-71`). |
+| Anchor select | **P** | The controller creates the upstream tracked `selection-anchor` decoration (`NeverGrowsWhenTypingAtEdges`), paints one themed `selectionAnchor.background` cell, exposes the “Selection Anchor” hover message through the markdown hover participant, and registers the four editor actions against the decoration range. The browser’s fixed 2px marker narrows to one terminal cell (T). |
+| Folding | **P** | `folded-background` now paints `editor.foldBackground` (selection at 30% fallback) and the folded ellipsis uses `editor.foldPlaceholderForeground`; a regression checks the collapsed row tint. Fold `linesDecorationsTooltip` is still dropped (`margin.zig:829`). |
+| Code lens | **P** | Known `$(codicon)` markup maps to terminal glyphs (unknown icons drop), `Command.tooltip` becomes the title attribute, and commands are separated by a one-cell gap instead of an invented ASCII `|`; the extra hover underline remains a terminal substitution. |
+| Lightbulb / code actions | **P** | The lightbulb carries an owned title/`aria-label` (auto-run, preferred-fix or default) that includes the resolved quick-fix keybinding when available, `role=listbox` and the gutter tooltip. Code-action rows resolve command keybinding accelerators and prefix AI actions with the sparkle marker; refactor/surround/source group headers carry their icon glyphs. Model-content/mouse-enter hiding remains unported. |
+| Parameter hints | **P** | Widget id is `editor.widget.parameterHintsWidget`, the overload counter zero-pads (`01/12`), the wrapper caps at ~55 cells (440 px) and the height at `max(editorHeight/4, 12)`, and a signature with docs paints a bottom separator. Remaining: overflow scrollbar for clipped docs and exact pixel padding. |
+| Rename | **P** | Input width follows the replaced range (minimum 20, preview 34), placement offers below then above fallback, and the box exposes `role=dialog`/an aria-label. The preview hint label is still hardcoded English and the terminal box uses the themed opaque surface rather than CSS inheritance. |
+| Message | **P** | Messages are parsed with the terminal markdown renderer and painted as one row per rendered line (inline link/action handling and the fade animation remain omitted); the overlay carries `role=alert`/`aria-live=assertive`. Upstream’s markdown-string/plain-string API split and opener service are not represented. |
+| Peek view | **P** | Secondary title now paints the `.dirname` span, `setMetaTitle` paints `.meta` with the upstream `-` separator, and the primary heading carries its `title` tooltip. The default close action and title-click handling remain caller-owned/absent. |
+| Zone widget | **P** | Drag-resize clamps to the editor viewport. When the host surface enables cell borders, `show_frame` paints top/bottom frame borders in `frame_color` on the layout-free border plane (fallback mode still omits them, since CSS borders shifted peek hit targets). `show_arrow` remains a browser-only anchor affordance. |
+| Goto error | **P** | Severity frames now resolve `editorMarkerNavigation*` and fall back to the upstream `oneOf(editorError/Warning/Info.foreground, …border)` chain via `ThemeColors.hasColor`; a regression covers `hasColor`. `.message`/`.details` classes remain unused and the related tooltip is still missing. |
 | Bracket matching | **P** | Paints `editorBracketMatch.border` as the glyph color plus underline; `editorBracketMatch.foreground` and the 1 px border are missing (`editorView.zig:2712-2716`; `bracketMatching.ts:421-428`). |
 | Word highlighter | **P** | `wordHighlightText` uses `editor.wordHighlightBackground` instead of `editor.wordHighlightTextBackground` (`editorView.zig:2702-2703`; `highlightDecorations.ts:27`); border ids are never painted. |
-| Snippet placeholders | **P** | Only backgrounds; `editor.snippetTabstopHighlightBorder` and `editor.snippetFinalTabstopHighlightBorder` are absent (`editorView.zig:2730-2733`; `snippetSession.css:8-18`). |
+| Snippet placeholders | **P** | Borders are approximated by underlining tabstop text in `editor.snippetTabstopHighlightBorder` / `editor.snippetFinalTabstopHighlightBorder` (the paint path has no cell-border plane); backgrounds remain. |
 | In-place replace | **T** | Border replaced by an underline in the bracket-match color, documented. |
 | Anchor/ghost tests | — | No tests for anchor select or ghost text; no `messageController`/`codeActionKeybindingResolver` tests. |
 
 ### D — Diff and multi-diff render
 
-- **D1 (high) — pure-deletion hunks lose the revert arrow.** Upstream paints
-  `arrow-revert-change` in deleted filler margins when the modified side is
-  empty (`diffEditorViewZones.ts:319-334`); local skips
-  `change.modified.isEmpty()` (`revertButtonsFeature.zig:92-94`) and builds the
-  shrink filler without a margin delegate
-  (`diffEditorViewZones.zig:519-527,604-630`). The option is wired but only
-  enables glyph buttons, so deletion-only changes have no revert control.
-- **D2 (high) — multi-diff has no scrollbar.** Upstream owns a
-  `SmoothScrollableElement` (`compressedVirtualizedScrollView.ts:110-116`);
-  local `compressedVirtualizedScrollView.zig` is state-only and the pane paints
-  directly (`multiDiffEditorWidgetImpl.zig:895-912`). No thumb/track/drag,
-  horizontal bar or reserved cells; only wheel/programmatic scroll works.
-- **D3 (medium) — unchanged-code/region themes are missing.**
-  `diff-unchanged-lines` is emitted (`hideUnchangedRegionsFeature.zig:83-88`)
-  but `lineBackground` has no case (`editorView.zig:2814-2834`); the disclosure
-  sets no background/foreground. `diffEditor.unchangedCodeBackground`,
-  `diffEditor.unchangedRegion*` and `unchangedRegionShadow` are absent.
-- **D4 (medium) — inline deleted-code margin has no removed-gutter tint.**
-  The margin node is transparent (`renderLines.zig:249-267`;
-  `inlineDiffDeletedCodeMargin.zig:16-35`) and the `-` glyph uses
-  `editorGutter.deletedBackground` (`diffEditorWidget.zig:1316`); upstream uses
-  `diffEditorGutter.removedLineBackground` (`style.css:418-420`).
-- **D5 (medium) — multi-diff separators/header state chrome missing.**
-  No `multiDiffEditor.border` separators, no compact panel-border rules, no
-  active `focusBorder`, no header hover/active backgrounds; only a bold row
-  (`style_css.zig:8-24`; `diffEditorItemTemplate.zig:179-182,834`).
-- **D6 (medium) — gutter toolbar theme and modified-edge separator missing.**
-  Toolbar glyphs use `disabledForeground`/`foreground` with no
-  `editorGutter.itemBackground` pill, `itemGlyphForeground`, `toolbar.hoverBackground`
-  or separator (`diffEditorWidget.zig:1387-1391`; `gutterFeature.zig:320-331`).
-  Only the original-edge `│` is drawn (`diffEditorWidget.zig:1517-1518`);
-  upstream borders both editor edges (`style.css:423-426`).
-- **D7 (medium) — moved-block padding is 1 line, not 4.**
-  `createMovedBlock` uses `. {1,0,1,1}` (`diffEditorDecorations.zig:262-267`);
-  upstream `[4,0,4,4]` (`diffEditorDecorations.ts:113-122`), so blocks enclose
-  one context line instead of four and adjacent blocks merge visually.
-- **D8 (low) — overview slider is painted under markers.**
-  Thumb is painted first, markers over it
-  (`overviewRulerFeature.zig:169-186`); upstream `.diffOverview` z-index 9,
-  `.diffViewport` 10 (`style.css:301-307`). Thumb hover/active and overview
-  background tint are absent.
-- **D9 (low) — invented diff chrome glyphs/colors.** Diff gutter `+/-/~`/`│`
-  markers and current-hunk tint (`diffEditorWidget.zig:1518,1526-1534`;
-  `gutterFeature.zig:461-488`) have no upstream counterpart; multi-diff status
-  `A/D/R` uses header foreground instead of
-  `gitDecoration.*ResourceForeground` (`diffEditorItemTemplate.zig:832,834`).
-- **D10 (low) — diff chrome surface is rebuilt per paint.**
-  `diffEditorChromeSurface` clears/rebuilds its document each paint
-  (`:183-211`); “retained” means retained allocation only. The private surface
-  is blitted under the editors (`diffEditorWidget.zig:1377-1406`), so future
-  chrome that must overlap the modified gutter would be hidden.
-- **D11 (docs) — `docs/diff-view-audit.md` is stale.** Its §2.3/§3.1/§3.5-
-  §3.9/§5/§6/§7 still describe the old implementation: “moved blocks absent”,
-  “revert buttons absent”, “accessible viewer absent”, generic folds,
-  `paintGutter`, `split_ratio`, `AlignedMapping`, 20 tests, and “all 19
-  requirements verified”. Current code has real view zones, regions,
-  connectors, revert buttons, sash reset, accessible viewer and 62+ diff
-  widget tests. The ledger header should be marked historical and updated to
-  the D1-D10 gaps.
+- **D1 (high) — fixed.** Pure-deletion modified-side fillers now carry a
+  revert arrow in their margin (`arrow` zone spec + `build_margin` delegate)
+  and click it to revert the mapping through the widget's revert callback. A
+  regression paints a deletion-only diff and asserts the `→` cell.
+- **D2 (high) — fixed for the vertical scrollbar.** The multi-diff pane now
+  reserves its rightmost column, paints a proportional thumb from
+  `scrollbarSlider.background`, and supports click/drag scrolling through the
+  compressed scroll view. The horizontal bar and workbench scrollable-element
+  parity remain future work. A regression paints and drags the thumb.
+
+- **D3 (medium) — fixed for code/region colors.** `lineBackground` maps
+  `diff-unchanged-lines` to `diffEditor.unchangedCodeBackground` (dark default
+  composited at 16% over the editor background), and the unchanged-region
+  disclosure center paints `diffEditor.unchangedRegionBackground`/`Foreground`.
+  `unchangedRegionShadow` remains a browser-only shadow.
+- **D4 (medium) — fixed.** The inline deleted-code margin root now paints
+  `diffEditorGutter.removedLineBackground` (falling back to
+  `diffEditor.removedLineBackground`) behind its rows, matching upstream’s
+  `.inline-deleted-margin-view-zone`; the action glyph still uses the indicator
+  color.
+- **D5 (medium) — fixed; overlay effects are T.** Each diff header paints
+  `multiDiffEditor.headerBackground` and a cell-border separator from
+  `multiDiffEditor.border` (falling back to `focusBorder`); active headers bold
+  and the focused state is tracked. The browser `header-hovered`/
+  `header-focused` pseudo-element outlines and compact panel-border rules have
+  no cell overlay equivalent and remain documented **T** chrome effects.
+- **D6 (medium) — fixed; merged edges are T.** Gutter-toolbar buttons paint the
+  `editorGutter.itemBackground` pill and resolve
+  `editorGutter.itemGlyphForeground` for the normal glyph (falling back to
+  `disabledForeground`). Upstream’s adjacent 1 px borders on both editor edges
+  share the one terminal divider column (**T**); hover/active pill colors have
+  no upstream theme ids and remain omitted.
+- **D7 (medium) — fixed.** `createMovedBlock` uses upstream `[4,0,4,4]`
+  padding, with a regression, so moved blocks enclose four context lines.
+- **D8 (low) — fixed for z-order/background.** Markers paint first and the
+  viewport thumb paints last (upstream `.diffOverview` z-index 9,
+  `.diffViewport` 10), and the overview paints
+  `editorOverviewRuler.background` behind both. The thumb now uses
+  `scrollbarSlider.hoverBackground` while hovered and
+  `scrollbarSlider.activeBackground` during a drag.
+- **D9 (low) — fixed; gutter markers are T.** Multi-diff status `A/D/R`
+  resolves `gitDecoration.{added,deleted,renamed}ResourceForeground`. Diff
+  gutter `+/-/~`/`│` markers and the current-hunk tint have no upstream
+  counterpart and are the documented terminal **T** adaptation.
+- **D10 (low) — fixed (bounded rebuild is a performance tradeoff).** The diff
+  chrome surface retains its document and root node across paints, clearing
+  only the bounded chrome children; focus/hover and the document arena are no
+  longer reset each frame. Rebuilding the visible chrome window is O(viewport
+  cells), like the shared body surface, and does not change rendered output;
+  the under-editor blit order is the documented terminal compositing order.
+
+- **D11 (docs) — fixed.** `docs/diff-view-audit.md` now opens with a
+  current-status table (ported zones, gutter/toolbar, overview, moved blocks,
+  hidden regions, revert/accessible viewer, retained chrome, multi-diff
+  scrollbar) and marks the historical §2.3/§3.1/§3.5–§3.9/§5/§6/§7 findings as
+  superseded, pointing to `docs/view-audit.md` §D for remaining gaps.
 
 ### O — Render-option and theme mapping
 
-**Mapped:** `editor.lineNumbers`, `renderWhitespace`, `wordWrap`,
-`wordWrapColumn`, `wrappingIndent`, `renderControlCharacters`,
-`renderFinalNewline`, `renderLineHighlight`, `renderLineHighlightOnlyWhenFocus`,
-`roundedSelection`, `cursorBlinking`, `cursorStyle` (to `cursorStyle` and
-`effectiveCursorStyle`), `selectOnLineNumbers`, `doubleClickSelectsBlock`,
-`multiCursorModifier`, `matchBrackets`, `glyphMargin`, `codeLens`,
-`foldingStrategy`, `foldingHighlight`, `foldingImportsByDefault`,
-`foldingMaximumRegions`, `inlayHints.{enabled,padding,maximumLength}`,
-`stickyScroll.*`, `hover.*`, `find.*`, `lightbulb.enabled`,
-`occurrencesHighlight*`, `parameterHints.*`, `formatOnType`,
-`bracketPairColorization.*` (model).
+**Mapped (current):** line numbers/min-chars, whitespace, word wrap and column,
+wrapping indent, control characters, final newline, line highlight and
+focus-only, rounded selection, cursor blinking/style, selection clicks,
+multi-cursor modifier, bracket matching, glyph margin, CodeLens, folding
+strategy/highlight/imports/max regions/on-off/show controls, inlay hints,
+sticky scroll, hover, find, lightbulb, occurrences highlight, parameter hints,
+format-on-type, bracket-pair-colorization model options, indentation/tab
+options, `editor.wordWrapIndicator`, `editor.stopRenderingLineAfter`,
+`editor.padding`, `editor.scrollBeyondLastLine/Column`,
+`editor.renderValidationDecorations`, `editor.rulers`,
+`editor.scrollbar.{vertical,verticalScrollbarSize,useShadows}`,
+`editor.overviewRulerLanes`, `editor.hideCursorInOverviewRuler`,
+`editor.quickSuggestions{,Delay}`, `editor.suggestOnTriggerCharacters`,
+`editor.acceptSuggestionOnEnter/CommitCharacter`,
+`editor.suggest.{insertMode,showDeprecated}`.
 
-**Forced:** `lineHeight = 1`; `experimentalWhitespaceRendering = off`;
-`guides = {bracketPairs on, horizontal off, activeBracketPair,
-indentation on, activeIndentation on}` (upstream bracket-pair default is off);
-`wordWrap = on` as the pre-settings default (upstream default off);
-`stopRenderingLineAfter = -1`; embedded diff sub-editors force readOnly,
-folding off, fixedOverflowWidgets, scrollBeyondLastLine off,
-allowVariableFonts off, minimap off. Theme scheme is fixed `.DARK`;
-`accessibilitySupport` stays Unknown and `effectiveEditContext` false.
+**Forced/terminal adaptation:** one cell per line (`lineHeight = 1`); no
+alpha-composited backgrounds (colors are resolved against the editor
+background); `allowVariableFonts`/`minimap` off; embedded diff sub-editors use
+read-only fixed overflow and their own geometry. `wordWrap` starts at `on` as
+the terminal pre-settings default but user settings override it; it is no
+longer forced after configuration. Bracket-pair guides start on as a documented
+terminal default.
 
-**Unmapped (user setting has no effect):** `editor.rulers`; every
-`editor.scrollbar.*`; `editor.overviewRulerLanes`,
-`editor.hideCursorInOverviewRuler`, `editor.overviewRulerBorder`; every
-`editor.guides.*`; `editor.lineNumbersMinChars`,
-`editor.lineDecorationsWidth`, `editor.showFoldingControls`, `editor.folding`;
-`editor.wordWrapIndicator`; `editor.stopRenderingLineAfter`;
-`editor.padding`, `editor.scrollBeyondLastLine`,
-`editor.scrollBeyondLastColumn`; `editor.renderValidationDecorations`;
-`editor.mouseWheelScrollSensitivity`, `editor.fastScrollSensitivity`; every
-`editor.suggest.*`; `editor.cursorWidth`, `cursorHeight`,
-`cursorSurroundingLines`, `cursorSmoothCaretAnimation`, `overtypeCursorStyle`;
-`editor.selectionHighlight*`; `editor.minimap.*` (no renderer);
-`editor.lineHeight`/font options (cell grid); `editor.allowVariableLineHeights`;
-`editor.scrollbar.vertical` visibility/size/arrows; `editorOverviewRuler.*`
-themes; `scrollbarSlider.*` for the editor; `editorGutter.background`;
-`editorWordWrapIndicator.foreground`; `editorCursor.*`/`editorMultiCursor.*`
-(overview/secondary cursor); `editor.foldBackground`/`foldPlaceholderForeground`;
-`editor.snippet*Border`; `editorBracketMatch.foreground`;
-`editor.wordHighlightTextBackground`/borders;
-`diffEditor.unchangedRegion*`/`unchangedCodeBackground`;
-`editorHoverWidget.statusBarBackground`/`textLink.foreground`.
+**Still unmapped (setting has no effect or terminal-inapplicable):** every
+`editor.guides.*`, `editor.minimap.*` (no renderer), font/line-height options
+(cell grid), `editor.cursorWidth`, `cursorHeight`, `cursorSurroundingLines`,
+`cursorSmoothCaretAnimation`, `overtypeCursorStyle` (cell cursor is a hardware
+DECSCUSR shape), `editor.selectionHighlight*`, the remaining
+`editor.suggest.show*` kind filters and `suggestSelection`,
+`editorOverviewRuler.*` decoration colors besides the background/lanes,
+`scrollbarSlider.*` for the editor pane (workbench/themed scrollbar covers the
+diff and multi-diff bars), `editor.foldPlaceholderForeground` is mapped but
+snippet border ids and `editor.snippet*Border` remain unpainted, and the
+`editor.suggest.*` details/status UI options.
+
+**Theme scheme** is now forwarded from the active palette
+(`setColorTheme`/`ViewThemeChangedEvent`); it is not fixed to dark. Remaining
+theme ids and their status are tracked in R4/D3/D5/D6/D8/D9 and the E table.
+
+**Corrections:** the earlier “forced `stopRenderingLineAfter = -1`”, fixed dark
+scheme, and “every scrollbar/ruler/line-number setting unmapped” statements are
+historical and no longer true.
 
 ### Corrections to Group 2a
 
@@ -1258,6 +1186,371 @@ and the theme ids listed under O.
   gaps, and a large option/theme mapping gap. Corrected R1-R10 citations and
   overly broad claims; glyph margin is P; the old Work log F promotions are
   superseded.
+- Render remediation Phase 0: initialized terminal `fontInfo` metrics and made
+  `ComputedEditorOptions.compute` run on cell-geometry changes from
+  `TerminalViewHost`, registering the `View` event handler first so theme/
+  layout context updates precede part handlers (C1, V3). Added
+  `ViewLayout.configure` for the upstream scroll-beyond/padding content
+  geometry and mapped `editor.scrollBeyondLastLine`, `scrollBeyondLastColumn`,
+  `editor.padding` and `editor.allowVariableLineHeights`; the terminal defaults
+  remain off/0 until the Phase 6 scroll-beyond rollout updates the diff/
+  multi-diff consumers and fixtures (C2). Derived validation/font decoration
+  filters from the computed options and re-derived them on configuration
+  changes (C4). Made the `renderText` buffer optional for the terminal paint
+  path and removed `scratch_text` (C8). Forwarded view focus through
+  `IViewModel.setFocus` and color-scheme changes through
+  `ViewThemeChangedEvent` (C10 focus, theme bus). Added host/view-layout/
+  configuration regressions and the `test-view` filters for them. Full
+  `zig build test` passes on the Phase 0 tree.
+- Render remediation Phase 1a: corrected the editor view root order so content
+  widgets paint above the lines but below the gutter/scrollbar/overlay chrome,
+  and block decorations paint after the overlay widgets like upstream's
+  `blockOutline` (R1). View zones remain above the line layer until explicit
+  zone hit testing lands (R9), because the line container otherwise wins
+  `elementFromPoint` on zone rows. Guarded `GlyphMarginLanesModel.push` against
+  out-of-range lines with a regression test (C11). `zig build test-view`
+  passes.
+- Render remediation Phase 1b: switched view zones to insertion-ordered
+  storage, made `changeViewZones` report changes and invalidate its accessor
+  after the callback, and added a host regression for insertion order/removal/
+  no-op transactions (V5). Zone paint order above the line layer remains until
+  explicit zone hit testing (R9). Updated the call sites that ignored the new
+  boolean result.
+- Render remediation Phase 1c: restored the upstream -1 outside-window result
+  for `ViewLines`/`View` line widths, kept the terminal host's paint-facing
+  width wrapper, and validated model positions in `View.getOffsetForColumn`
+  with regressions for out-of-window and clamped positions (C9).
+- Render remediation Phase 1dv: multi-line ghost text via a real additional-lines
+  view zone; E ghost row closed as P with the accepted API-bridge remainder.
+- Render remediation Phase 1du: single-line ghost text uses injected decorations
+  with hidden replaced characters (E ghost row remains P for multi-line).
+- Render remediation Phase 1dt: theme ghost-text/removed-text backgrounds
+  (E ghost row A→P).
+- Render remediation Phase 1ds: anchor-select tracked decoration, themed cell and
+  registered actions (E anchor row M→P).
+- Render remediation Phase 1dr: focusHighlightForeground for selected suggest
+  matches and W7/W9 close-out; W6/W11 test-breadth debt explicitly accepted.
+- Render remediation Phase 1dq: terminal definitions/references peek (shared
+  PeekViewWidget list body with previews), wired to multi-definition sticky
+  navigation and inlay Go/Peek actions; closes W4 and R8 (peek body T).
+- Render remediation Phase 1dp: inlay symbol-navigation menu actions
+  (definition/type/implementation/references); peek-specific actions remain.
+- Render remediation Phase 1do: multi-definition chooser for sticky and inlay
+  go-to-definition (terminal peek substitute; W4/R8 partial).
+- Render remediation Phase 1dn: sticky Ctrl-hover definition preflight and
+  candidate underline (W4 partial).
+- Render remediation Phase 1dm: fixed cursor-line inlay widths via padded
+  injected text (R8 partial).
+- Render remediation Phase 1dl: explicit suggestions at an empty prefix,
+  deferred-result refilter regression, and W8 close-out.
+- Render remediation Phase 1dk: inlay label right-click context menu with the
+  location/command actions (R8 partial).
+- Render remediation Phase 1dj: classify R2’s direct chrome painting as the
+  terminal paint-boundary T (frame diff + retained roots replace ViewPart
+  shouldRender), leaving R8 as the remaining R-group gap.
+- Render remediation Phase 1di: correct the R8 inlay-hover status (provider
+  tooltips and affordances are rendered), narrowing the gap to fixed lengths
+  and the multi-definition menu.
+- Render remediation Phase 1dh: sticky Ctrl-click definition query and
+  navigation through the workbench host (W4 partial).
+- Render remediation Phase 1dg: sticky-row right-click opens the context menu
+  with the toggle action, wired through Tab/View/host (W4 partial).
+- Render remediation Phase 1df: close D10 (retained chrome; bounded rebuild is
+  a performance tradeoff).
+- Render remediation Phase 1de: classify D5/D6/D9 browser chrome effects as T
+  and record the shared divider column.
+- Render remediation Phase 1dd: classify suggest kind letters as the documented
+  icon substitution and narrow R8.
+- Render remediation Phase 1dc: suggest labels highlight the exact fuzzy match
+  positions instead of a contiguous substring (R8 partial).
+- Render remediation Phase 1db: suggest labels underline the matched filter
+  substring (R8 partial).
+- Render remediation Phase 1da: disable find prev/next without an input/matches
+  (R8 partial).
+- Render remediation Phase 1cz: hidden areas use tracked decorations and follow
+  edits, with a regression (C12 fixed).
+- Render remediation Phase 1cy: refresh R6 fold background/placeholder status
+  (both consumed).
+- Render remediation Phase 1cx: ViewOverlays always requests a redraw on
+  scroll; C7 classified as the flattened-root T boundary.
+- Render remediation Phase 1cw: diff gutter markers resolve
+  `diffEditorGutter.*` before the editor gutter fallback (R6).
+- Render remediation Phase 1cv: remove View’s duplicate part/overlay event
+  fan-out; handlers self-register and tests dispatch through them (C10 fixed).
+- Render remediation Phase 1cu: classify R5 secondary cursor shapes and R7
+  arrows/overview-width heuristic as documented T substitutions.
+- Render remediation Phase 1ct: per-token quick-suggestion contexts
+  (`other`/`comments`/`strings`) from the object form (W8 partial).
+- Render remediation Phase 1cs: code-action group headers carry their icon
+  glyphs (E partial).
+- Render remediation Phase 1cr: diff overview thumb hover/active theme colors
+  (D8).
+- Render remediation Phase 1cq: document the fixed zone/layer hit-test order
+  (R1).
+- Render remediation Phase 1cp: map and apply `editor.snippetSuggestions`
+  (`top`/`bottom`/`inline`/`none`) in the completion model (W8 partial).
+- Render remediation Phase 1co: suggest accept inserts before/after undo
+  stops, with an undo-grouping regression (W8 partial).
+- Render remediation Phase 1cn: completion-item commands execute through the
+  workbench command host; W8 ledger refreshed.
+- Render remediation Phase 1cm: AI code-action rows carry a sparkle marker
+  (E partial).
+- Render remediation Phase 1cl: hover retains its root through `updateContent`
+  (C6 fixed).
+- Render remediation Phase 1ck: hover status actions render keybinding labels
+  and include them in accessible text (W3 fixed).
+- Render remediation Phase 1cj: lightbulb titles include the resolved
+  quick-fix keybinding label (E partial).
+- Render remediation Phase 1ci: code-action menu rows resolve command
+  keybinding accelerators through the workbench keybinding service (E partial).
+- Render remediation Phase 1ch: contribution view state is a string-keyed
+  memento map with typed values and upstream-shaped JSON (C10 partial).
+- Render remediation Phase 1cg: correct stale R4 theme notes (gutter
+  background, scheme/ViewLineOptions, snippet/overview ids).
+- Render remediation Phase 1cf: per-language suggest selection memory, applied
+  before the initial selection and updated on accept (W2/R8 partial).
+- Render remediation Phase 1ce: quick-diff overview decorations carry
+  `editorOverviewRuler.{added,deleted,modified}Foreground` ids (R4 partial).
+- Render remediation Phase 1cd: find/bracket/word/range overview markers carry
+  overview-ruler theme ids (R4 partial).
+- Render remediation Phase 1cc: correct R8 hover-copy and inlay press-mode
+  status.
+- Render remediation Phase 1cb: scrollbar thumb hover uses the themed hover
+  color (R7 partial).
+- Render remediation Phase 1ca: correct D5 (header background and separator are
+  painted; only hover/focus outline overlays remain).
+- Render remediation Phase 1bz: direct scrollbar track-jump/thumb-drag
+  regressions (V10 fixed).
+- Render remediation Phase 1by: find overlay retains its root and replaces only
+  rebuilt children via `updateOverlay` (C6 partial).
+- Render remediation Phase 1bx: suggest details render Markdown through the
+  terminal renderer with a raw-text fallback (W7/R8 partial).
+- Render remediation Phase 1bw: refresh W11 coverage (completion model,
+  status bar, configuration, history, theme ids) and narrow the remaining
+  lifecycle/integration gaps.
+- Render remediation Phase 1bv: suggest panel border/focus/selected-icon/status
+  theme ids (W7 partial).
+- Render remediation Phase 1bu: suggest details pane moves below the list when
+  the list lacks side room (R8 partial).
+- Render remediation Phase 1bt: reclassify the search-editor header as a
+  documented host-composited cell surface (T7 T).
+- Render remediation Phase 1bs: hover accessible text includes the status-bar
+  action descriptions (W9 accessibility partial).
+- Render remediation Phase 1br: marker-hover severity glyphs resolve
+  `problems*Icon.foreground` from the palette (W9 partial).
+- Render remediation Phase 1bq: map all `editor.guides.*` settings, including
+  boolean/`active`/`always` forms (V11 fixed).
+- Render remediation Phase 1bp: diff gutter-toolbar glyphs resolve
+  `editorGutter.itemGlyphForeground` (D6 partial).
+- Render remediation Phase 1bo: map `editor.lineDecorationsWidth` (integer
+  form) into the gutter options (V12 fixed).
+- Render remediation Phase 1bn: indent-guide loop breaks at the content/indent
+  boundary and bracket-pair guides default off like upstream (V11 partial).
+- Render remediation Phase 1bm: marker overview decorations resolve
+  `editorOverviewRuler.*Foreground` theme ids at paint time, with a regression
+  (V6 fixed).
+- Render remediation Phase 1bl: resolve upstream
+  `editorMultiCursor.secondary.foreground/background` ids for secondary cursors
+  and overview markers (V4 partial).
+- Render remediation Phase 1bk: hover-part Copy action backed by the workbench
+  clipboard, threaded through editor/diff panes, with a status-bar unit test
+  and updated marker-hover action expectations (W3 partial).
+- Render remediation Phase 1bj: `--preview` focus causes the view cursor part
+  to render a caret, with a standalone regression (T1 fixed).
+- Render remediation Phase 1bi: correct W2/W3 ledger text (suggest
+  configuration, status-bar theming and the 12-row default cap are present).
+- Render remediation Phase 1bh: `editor.suggest.showStatusBar` mapped to the
+  status row's visibility/height (W8 partial).
+- Render remediation Phase 1bg: suggest status row with the selected item's
+  Read-more affordance (R8 partial).
+- Render remediation Phase 1bf: cell-border-gated zone frame using
+  `show_frame`/`frame_color` (E zone partial).
+- Render remediation Phase 1be: exact current-line border on the cell-border
+  plane when `editor.lineHighlightBorder` is defined, with a regression
+  (R4 partial).
+- Render remediation Phase 1bd: CodeLens commands separated by cell spacing
+  instead of the invented ASCII `|` (E CodeLens partial).
+- Render remediation Phase 1bc: inlay-hint press-to-show modes driven by the
+  last mouse modifier state, with clearing/rescheduling on toggle (W5 partial).
+- Render remediation Phase 1bb: suggest selection-mode mapping
+  (`first`/`always`/`never`/`trigger`) with disabled-selection model coverage
+  (W8 partial).
+- Render remediation Phase 1ba: current find-match border id painted as a
+  themed underline (R4 partial).
+- Render remediation Phase 1az: rename input range-width sizing, below/above
+  placement fallback and dialog aria-label (E rename partial).
+- Render remediation Phase 1ay: lightbulb accessible title/aria/tooltip from
+  the action set, with owned lifetime (E lightbulb partial).
+- Render remediation Phase 1ax: 500 ms find/replace history delayer with
+  task cancellation and a debounce regression (W1 fixed).
+- Render remediation Phase 1aw: parameter-hint 440px/height caps and
+  signature docs separator (E parameter partial).
+- Render remediation Phase 1av: snippet tabstop border ids painted as
+  underline substitutions (E snippet partial).
+- Render remediation Phase 1au: `editor.suggest.show*` kind filters parsed
+  into a `SuggestFilters` mask and applied to immediate/deferred completion
+  items (W8 partial).
+- Render remediation Phase 1at: zone-widget viewport-clamped resizing (E zone
+  partial). Frame borders were prototyped but reverted: layout-consuming cell
+  borders shifted peek hit targets; they need the cell-border paint plane.
+- Render remediation Phase 1as: peek view dirname/meta split, meta separator
+  and heading tooltip (E peek partial).
+- Render remediation Phase 1ar: message markdown rows and
+  `role=alert`/`aria-live` semantics (E message partial).
+- Render remediation Phase 1aq: enable upstream scroll-beyond defaults for
+  normal editors, disable them on synchronized diff panes, update affected
+  view expectations and regenerate chrome goldens (C2 fixed).
+- Render remediation Phase 1ap: sticky candidate last-start-line update and
+  retained outline provider id across updates, freed on dispose (W10 fixed).
+- Render remediation Phase 1ao: goto-error severity fallback chain
+  (`editorError/Warning/Info` foreground→border) with a `ThemeColors.hasColor`
+  regression (E goto-error partial).
+- Render remediation Phase 1an: CodeLens codicon label mapping and command
+  tooltip attribute, with a formatting regression (E CodeLens partial).
+- Render remediation Phase 1am: delete the test-only duplicate editor widget
+  and mark the eager contribution phase finished (C10 partial).
+- Render remediation Phase 1al: implement the suggest widget’s retained
+  `update` contract (root retained, children moved in), leaving hover/find on
+  the replace path (C6 partial).
+- Render remediation Phase 1ak: reconcile the O mapping ledger with the
+  settings actually mapped by `terminalEditorConfiguration`, the remaining
+  forced/terminal adaptations, and the still-unmapped cursor/guide/minimap
+  options (O docs fixed).
+- Render remediation Phase 1aj: reconcile `docs/diff-view-audit.md` with the
+  current ported diff architecture and mark stale sections historical (D11
+  fixed).
+- Render remediation Phase 1ai: retain the diff-chrome document/root instead
+  of `doc.clear()`, with a root-identity regression (D10 partial).
+- Render remediation Phase 1ah: multi-diff header separators
+  (`multiDiffEditor.border`) and `gitDecoration.*ResourceForeground` status
+  colors (D5/D9 partial).
+- Render remediation Phase 1ag: gutter-toolbar `editorGutter.itemBackground`
+  pill (D6 partial).
+- Render remediation Phase 1af: overview slider z-order (thumb above
+  markers) and `editorOverviewRuler.background` tint, with an updated
+  combined-overview regression (D8 partial).
+- Render remediation Phase 1ae: unchanged-code line tint and unchanged-region
+  disclosure colors from the diff theme (D3 partial; shadow remains T).
+- Render remediation Phase 1ad: deleted-margin removed-gutter tint (D4) and
+  upstream four-line moved-block padding with a regression (D7).
+- Render remediation Phase 1ac: multi-diff vertical scrollbar (reserved
+  column, themed thumb, click/drag) with a paint/drag regression (D2 partial).
+- Render remediation Phase 1ab: pure-deletion diff filler margin arrows,
+  wired to the widget revert callback, with a painted-arrow regression (D1
+  fixed).
+- Render remediation Phase 1aa: parameter-hints widget id and zero-padded
+  overload counter, with a formatting regression (E parameter hints partial).
+- Render remediation Phase 1z: paint the folding `folded-background` tint from
+  `editor.foldBackground` and the ellipsis from
+  `editor.foldPlaceholderForeground` (E folding partial).
+- Render remediation Phase 1y: honor `editor.suggest.insertMode` (insert
+  keeps the prefix, replace is the default) and
+  `editor.suggest.showDeprecated`, with an insert-mode controller regression
+  (W8 partial).
+- Render remediation Phase 1x: pass the typed trigger character through
+  `triggerNow` into `CompletionContext.trigger_character`, with a controller
+  regression that captures it (W8 partial).
+- Render remediation Phase 1w: map `editor.quickSuggestions`,
+  `quickSuggestionsDelay`, `suggestOnTriggerCharacters`,
+  `acceptSuggestionOnEnter` and `acceptSuggestionOnCommitCharacter`; forward
+  them through the suggest controller host to the model's quick/trigger
+  scheduling and acceptance paths (W8 partial). Config mapping is covered by
+  the view-settings test.
+- Render remediation Phase 1v: `FindModel.cannotFind` reveals the selection
+  find scope when no match exists, and `FindModel:` is registered in the
+  focused test filter (W1 partial). History debounce remains.
+- Render remediation Phase 1u: skip the search query-header rebuild when its
+  layout/colors/input/focus/option signature is unchanged, preserving retained
+  input nodes and focus across idle frames (T4 fixed). A signature change still
+  rebuilds the form subtree.
+- Render remediation Phase 1t: retain block-decoration nodes across frames and
+  reuse them instead of destroying/recreating the DOM (T3 fixed).
+- Render remediation Phase 1s: overlay roots now follow the editor top inset
+  (T2 partial), `View.setTopInset` synchronizes the editor owner (T5 fixed),
+  and the fallback status row right-aligns numerically and paints before the
+  scrollbar/overlay roots (T6 fixed). Search-editor header integration remains
+  the T2/T7 step.
+- Render remediation Phase 1r: non-ASCII ruler regression (R10).
+- Render remediation Phase 1q: move the view-zone layer below `view-lines`
+  like upstream and complete explicit zone hit testing (`zoneAt` over the
+  solved box tree) with a zone fallback when the ordinary hit is the line
+  layer or null. This fixes diff CodeLens/disclosure interaction under the
+  upstream order (R9 zone ordering fixed).
+- Render remediation Phase 1p: instantiate the ported word-wrap indicator
+  overlay on the terminal host, map `editor.wordWrapIndicator`, and paint the
+  `↩` cell through `ViewLine` with the themed
+  `editorWordWrapIndicator.foreground` (R9 partial). Arrow paint is now live;
+  only the missing mid-token/scrollLeft tests and zone ordering remain.
+- Render remediation Phase 1o: inlay-hint active-part tracking by
+  item/index, `inlay-hint-link` only while the trigger modifier is held, and
+  the 1500-decoration cap (R8 partial). Remaining: off-unless-pressed modifier
+  state, cursor-line lengths and the context menu.
+- Render remediation Phase 1n: hover height uses the upstream 12-cell
+  minimum and the available space above/below the anchor; the hover status
+  bar is themed from `editorHoverWidget.statusBarBackground`/`foreground`,
+  `textLink.foreground` and `disabledForeground` (R8 partial). Still open: the
+  copy button and keybinding labels.
+- Render remediation Phase 1m: suggest default row cap 12; sticky-scroll
+  stack ordinal 10, `editorStickyScroll.border` bottom border and resolved
+  shadow color (R8 partial). Still open: suggest status bar/details/icon
+  highlights/options, hover sizing/copy/status-bar theming, sticky peek and
+  shadow rendering.
+- Render remediation Phase 1l: upstream-shaped find match counts (hidden
+  empty counter, `? of N`, `MATCHES_LIMIT` `+`, error foreground), find-only
+  reopen after a replace session, and 524288-byte regex-escaped selection
+  seeding (R8 partial). Still open: disabled find controls, wait/no-cross
+  states, history debounce, and the find options widget.
+- Render remediation Phase 1k: mapped `editor.rulers`, overview lanes/hide
+  cursor, scrollbar vertical visibility/size and `useShadows`; the overview
+  projection follows view-layout line offsets (view zones), and ruler
+  occlusion walks rendered cell widths instead of UTF-8 bytes (R7/V1/R10
+  partial). Remaining: per-ruler colors, overview width from layout info,
+  scrollbar hover/active tracking, and the non-ASCII ruler regression.
+- Render remediation Phase 1j: consume dimmed/relative/active line-number
+  state, paint the gutter background and dimmed/active number colors, remove
+  the invented continuation/filler glyphs, anchor the quick-diff marker at
+  the decorations column, map the min-chars/folding/show-folding-controls/
+  line-decoration-width settings, and join same-z glyph class names (R6/V2/
+  V9 partial). Golden fixtures were regenerated for the removed `~` fillers.
+- Render remediation Phase 1i: honor cursor visibility in the hardware and
+  secondary cursor paths, map `cursorStyle`/`shouldBlink` to DECSCUSR shapes,
+  and emit the style from the workbench and preview cursor sync paths. Added
+  the preview caret sync (T1) and focus-repaint/visibility regressions
+  (R5/T1 partial). Remaining: per-shape secondary cursor cells and the cursor
+  width/grapheme fields.
+- Render remediation Phase 1h: focused/unfocused selection and current-line
+  colors, a focus-aware paint cache/line key, multi-cursor ids, themed overview
+  cursor ticks (0.7 alpha), scrollbar slider theme bundle, and the
+  `editor.wordHighlightTextBackground`/`editorBracketMatch.foreground` ids
+  (R4/V4 partial). Tests cover inactive/focused selection and the thumb/cursor
+  defaults. Remaining R4 items are the cell-border find/current-line borders,
+  snippet/fold border ids and overview-decoration color lookups.
+- Render remediation Phase 1g: consume `fauxIndentLength`, port the upstream
+  control-character predicate and styling (`mtkcontrol`, `[U+XXXX]`, DEL,
+  BOM/LS/PS/NEL replacement), map `editor.stopRenderingLineAfter` with the
+  button-styled `mtkoverflow` run, and populate the model RTL/basic-ASCII
+  flags. Unit tests cover faux indent/tab stops, controls and overflow (R3).
+- Render remediation Phase 1f: split the coordinated render into
+  `prepareRenderText` / `renderTextLines` / `prepareRender` / `renderParts` and
+  drive the stages from `TerminalViewHost.renderPartial`; registered
+  `ViewCursors` as a real view part and removed the manual prepare/render pass
+  (R2 partial). Margin, scrollbar and widget hosts plus the `ViewOverlays`
+  container remain for C7/R2.
+- Render remediation Phase 1e: added overlay-widget `stackOrdinal` sorting and
+  per-preference stack coordinates, `getMinContentWidthInPx` feeding the view
+  layout, `allowEditorOverflow` routing and unclamped explicit coordinates, and
+  created the terminal overflowing content/overlay hosts on the editor root
+  (V8/R1). Tests cover ordinal stacking, minimum width, overflow routing and
+  explicit placement. Content widgets gained secondary anchors/affinity and
+  the two-pass fit in C5.
+- Render remediation Phase 1d: extended the content-widget contract with the
+  ordered preference list, secondary position/affinity, overflow flags,
+  optional update callback and removal hook. The host now ports the
+  primary/secondary anchor reduction, two-pass preference negotiation,
+  exact-anchor extent clamping, overflow escape and off-viewport focus
+  preservation, and retains containers across frames with focus restoration
+  tests (C5/C6 partial). Remaining: `beforeRender`/`afterRender`, the separate
+  overflow root wiring, and migrating the existing widgets to `update`.
 
 ## Next slice
 

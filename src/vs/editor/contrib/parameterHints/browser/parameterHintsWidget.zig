@@ -32,7 +32,7 @@ pub const ParameterHintsWidget = struct {
     view: ?*View = null,
     cols: usize = 60,
 
-    pub const ID = "editor.widget.parameterHints";
+    pub const ID = "editor.widget.parameterHintsWidget";
 
     pub fn interface(self: *ParameterHintsWidget) editor_browser.IContentWidget {
         return .{ .context = self, .get_id = getId, .get_position = getPosition, .width = width, .height = height, .build = build, .focus_node = focusNode, .is_focused = focused };
@@ -48,7 +48,7 @@ pub const ParameterHintsWidget = struct {
         const view = self.view orelse return null;
         const position = self.editor.modelCursorPosition();
         const row = view.visibleRowOf(position) orelse return null;
-        return .{ .position = position, .preference = if (row >= height(self)) .above else .below };
+        return .{ .position = position, .preference = if (row >= height(self)) &.{.above} else &.{.below} };
     }
 
     fn selected(self: *ParameterHintsWidget) ?struct { help: languages.SignatureHelp, signature: languages.SignatureInformation, parameter: usize } {
@@ -71,7 +71,9 @@ pub const ParameterHintsWidget = struct {
             while (lines.next()) |line| longest = @max(longest, line.len);
         };
         const controls: usize = if (data.help.signatures.len > 1) 5 else 0;
-        self.cols = @max(1, @min(cols, @max(12, @min(longest + controls + 2, 60))));
+        // Upstream caps the wrapper at 440 px (~55 terminal cells); keep a
+        // minimum readable width.
+        self.cols = @max(1, @min(cols, @max(12, @min(longest + controls + 2, 55))));
         return self.cols;
     }
 
@@ -91,10 +93,14 @@ pub const ParameterHintsWidget = struct {
         const content_cols = @max(1, self.cols -| 2 -| @as(usize, if (data.help.signatures.len > 1) 5 else 0));
         var count = rows(data.signature.label, content_cols);
         if (data.signature.documentation) |doc| count += rows(doc, content_cols);
+        var has_docs = data.signature.documentation != null;
         if (data.parameter < data.signature.parameters.len) if (data.signature.parameters[data.parameter].documentation) |doc| {
             count += rows(doc, content_cols);
+            has_docs = true;
         };
-        return @min(self.editor.screen_height, @max(if (data.help.signatures.len > 1) @as(usize, 3) else 1, count) + 2);
+        // Upstream max-height is max(editorHeight / 4, 250px).
+        const max_height = @min(self.editor.screen_height, @max(self.editor.screen_height / 4, 12));
+        return @min(max_height, @max(if (data.help.signatures.len > 1) @as(usize, 3) else 1, count) + 2 + @intFromBool(has_docs));
     }
 
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
@@ -118,7 +124,7 @@ pub const ParameterHintsWidget = struct {
             try previous.addEventListener(.{ .context = self, .click = onPrevious });
             _ = try controls.appendChild(previous);
             var buffer: [32]u8 = undefined;
-            const count = try std.fmt.bufPrint(&buffer, "{d}/{d}", .{ data.help.active_signature + 1, data.help.signatures.len });
+            const count = formatCounter(&buffer, data.help.active_signature + 1, data.help.signatures.len);
             _ = try controls.appendChild(try textElement(doc, count, css.Class.overloads));
             const next_text = if (self.view) |view| if (view.themeColors()) |palette|
                 palette.icon(icon_presentation.codicon(codicons.Codicon.chevronDown, "▼"))
@@ -135,6 +141,12 @@ pub const ParameterHintsWidget = struct {
         const signature = try doc.createElement(.div);
         try signature.addClass(css.Class.signature);
         try signature.addClass(css.Class.code);
+        const parameter_doc = if (data.parameter < data.signature.parameters.len) data.signature.parameters[data.parameter].documentation else null;
+        const has_docs = data.signature.documentation != null or parameter_doc != null;
+        if (has_docs) signature.setStyle(.{
+            .border = .{ .bottom = 1 },
+            .border_color = .{ .r = 69, .g = 69, .b = 69 },
+        });
         _ = try body.appendChild(signature);
         const label = data.signature.label;
         if (activeParameterLabel(data.signature, data.parameter)) |span| {
@@ -179,3 +191,27 @@ pub const ParameterHintsWidget = struct {
         return false;
     }
 };
+
+fn formatCounter(buffer: *[32]u8, current: usize, total: usize) []const u8 {
+    var temporary: [32]u8 = undefined;
+    const total_text = std.fmt.bufPrint(&temporary, "{d}", .{total}) catch "1";
+    var current_buffer: [32]u8 = undefined;
+    const current_text = std.fmt.bufPrint(&current_buffer, "{d}", .{current}) catch "1";
+    var length: usize = 0;
+    const padding = total_text.len -| current_text.len;
+    while (length < padding) : (length += 1) buffer[length] = '0';
+    @memcpy(buffer[length..][0..current_text.len], current_text);
+    length += current_text.len;
+    buffer[length] = '/';
+    length += 1;
+    @memcpy(buffer[length..][0..total_text.len], total_text);
+    length += total_text.len;
+    return buffer[0..length];
+}
+
+test "parameterHints: overload counter zero-pads like upstream" {
+    var buffer: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("1/2", formatCounter(&buffer, 1, 2));
+    try std.testing.expectEqualStrings("01/12", formatCounter(&buffer, 1, 12));
+    try std.testing.expectEqualStrings("09/12", formatCounter(&buffer, 9, 12));
+}

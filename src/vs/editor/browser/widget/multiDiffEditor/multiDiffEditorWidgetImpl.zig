@@ -148,6 +148,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         focused: bool = false,
         origin_x: usize = 0,
         origin_y: usize = 0,
+        scrollbar_drag: bool = false,
         focus_transition: bool = false,
         pending_state: ?IMultiDiffEditorViewState = null,
         pending_scroll: ?scroll_mod.ScrollPosition = null,
@@ -415,7 +416,10 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
 
         pub fn layout(self: *Self, width: usize, height: usize) !void {
             self.config.width = width;
-            try self.scroll_view.setDimensions(width, height, 0);
+            // The terminal scrollbar owns the rightmost column, like the
+            // upstream SmoothScrollableElement.
+            const content_width = width -| 1;
+            try self.scroll_view.setDimensions(content_width, height, 0);
         }
         pub fn setPaddingBottom(self: *Self, height: usize) !void {
             if (self.padding.height == height) return;
@@ -823,6 +827,27 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         }
 
         pub fn dispatchMouse(self: *Self, event: *ui.MouseEvent) !bool {
+            if (event.x == self.scroll_view.width and event.y < self.scroll_view.height) {
+                const content_height = self.scroll_view.layout.scrollHeight;
+                const view_height = self.scroll_view.height;
+                if (content_height > view_height and view_height > 0) {
+                    if (event.kind == .down or (event.kind == .move and self.scrollbar_drag)) {
+                        self.scrollbar_drag = event.kind == .down;
+                        const thumb_height = @max(1, view_height * view_height / content_height);
+                        const desired = (event.y +| (thumb_height / 2)) * content_height / view_height;
+                        try self.setScrollState(@intCast(@min(desired, content_height -| view_height)), @intCast(self.scroll_view.scroll_left));
+                        event.preventDefault();
+                        return true;
+                    }
+                    if (event.kind == .up) {
+                        self.scrollbar_drag = false;
+                        event.preventDefault();
+                        return true;
+                    }
+                }
+            }
+            if (event.kind == .down) self.scrollbar_drag = false;
+
             if (event.kind == .wheel) {
                 self.leaveEditorHover();
                 const pos = self.scroll_view.getScrollPosition();
@@ -910,6 +935,25 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 return;
             }
             for (self.manager.items) |managed| if (managed.binding()) |binding| try binding.paint(frame, x, y);
+            self.paintScrollbar(frame, x + self.scroll_view.width, y, height);
+        }
+
+        fn paintScrollbar(self: *Self, frame: *ui.Frame, x: usize, y: usize, height: usize) void {
+            if (self.scroll_view.width + 1 > self.config.width or height == 0) return;
+            const content_height = self.scroll_view.layout.scrollHeight;
+            const view_height = self.scroll_view.height;
+            if (content_height <= view_height or view_height == 0) return;
+            const thumb_height = @max(1, view_height * view_height / content_height);
+            const max_top = content_height - view_height;
+            const thumb_top = @min(view_height -| thumb_height, self.scroll_view.layout.scrollTop * (view_height -| thumb_height) / @max(max_top, 1));
+            const theme_color = editor_theme.resolveColor(self.config.theme, "scrollbarSlider.background", .{ 108, 108, 108 });
+            const style = ui.cell.PaintStyle{ .bg = ui.cell.packColor(theme_color) };
+            var row: usize = 0;
+            while (row < thumb_height) : (row += 1) {
+                const target = y + thumb_top + row;
+                if (target >= frame.next.rows or x >= frame.next.cols) continue;
+                frame.next.putAsciiSpan(frame.next.index(x, target), " ", style, false);
+            }
         }
     };
 }

@@ -25,28 +25,29 @@ pub const DecorationOwner = struct {
     pub const incremental_search: usize = 7;
 };
 
-const find_options = makeDecorationOptions("findMatch", .Left, overview_find_color, 10);
-const current_find_options = makeDecorationOptions("currentFindMatch", .Full, overview_current_find_color, 13);
-const find_scope_options = makeDecorationOptions("findScope", null, null, 0);
-const bracket_options = makeDecorationOptions("bracket-match", .Right, overview_bracket_color, 0);
-const bracket_inline_options = makeDecorationOptions("bracket-match", null, null, 0);
-const word_text_options = makeDecorationOptions("wordHighlightText", .Center, overview_word_color, 0);
-const word_options = makeDecorationOptions("wordHighlight", .Center, overview_word_color, 0);
-const word_strong_options = makeDecorationOptions("wordHighlightStrong", .Center, overview_word_strong_color, 0);
-const hover_options = makeDecorationOptions("hoverHighlight", null, null, 0);
-const range_highlight_options = makeDecorationOptions("rangeHighlight", null, null, 1);
+const find_options = makeDecorationOptions("findMatch", .Left, overview_find_color, 10, "editorOverviewRuler.findMatchForeground");
+const current_find_options = makeDecorationOptions("currentFindMatch", .Full, overview_current_find_color, 13, "editorOverviewRuler.findMatchForeground");
+const find_scope_options = makeDecorationOptions("findScope", null, null, 0, null);
+const bracket_options = makeDecorationOptions("bracket-match", .Right, overview_bracket_color, 0, "editorOverviewRuler.bracketMatchForeground");
+const bracket_inline_options = makeDecorationOptions("bracket-match", null, null, 0, null);
+const word_text_options = makeDecorationOptions("wordHighlightText", .Center, overview_word_color, 0, "editorOverviewRuler.wordHighlightTextForeground");
+const word_options = makeDecorationOptions("wordHighlight", .Center, overview_word_color, 0, "editorOverviewRuler.selectionHighlightForeground");
+const word_strong_options = makeDecorationOptions("wordHighlightStrong", .Center, overview_word_strong_color, 0, "editorOverviewRuler.wordHighlightStrongForeground");
+const hover_options = makeDecorationOptions("hoverHighlight", null, null, 0, null);
+const range_highlight_options = makeDecorationOptions("rangeHighlight", null, null, 1, "editorOverviewRuler.rangeHighlightForeground");
 
 fn makeDecorationOptions(
     comptime class_name: []const u8,
     lane: ?OverviewRulerLane,
     marker_color: ?[3]u8,
     z_index: usize,
+    theme_id: ?[]const u8,
 ) ModelDecorationOptions {
     var options = ModelDecorationOptions.init(class_name, .NeverGrowsWhenTypingAtEdges);
     options.className = class_name;
     options.inlineClassName = class_name;
     options.overviewRuler = if (lane != null and marker_color != null)
-        .{ .position = lane.?, .color = marker_color.? }
+        .{ .position = lane.?, .color = marker_color.?, .theme_id = theme_id }
     else
         null;
     options.zIndex = z_index;

@@ -83,6 +83,7 @@ pub const MarkerHoverParticipant = struct {
     /// Parsed rows of the currently rendered hover.
     rendered_arena: std.heap.ArenaAllocator,
     rendered: []const IRenderedHoverPart = &.{},
+    theme_colors: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme = null,
 
     pub fn init(
         allocator: Allocator,
@@ -96,6 +97,10 @@ pub const MarkerHoverParticipant = struct {
             .parts_arena = std.heap.ArenaAllocator.init(allocator),
             .rendered_arena = std.heap.ArenaAllocator.init(allocator),
         };
+    }
+
+    pub fn setThemeColors(self: *MarkerHoverParticipant, palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void {
+        self.theme_colors = palette;
     }
 
     pub fn deinit(self: *MarkerHoverParticipant) void {
@@ -197,7 +202,7 @@ pub const MarkerHoverParticipant = struct {
             state.* = .{
                 .hover_part = part,
                 .allocator = self.allocator,
-                .lines = try buildLines(allocator, hover),
+                .lines = try buildLines(allocator, hover, self.theme_colors),
                 .accessible = try accessibleText(allocator, hover),
                 .hover = hover,
                 .opener = self.opener,
@@ -446,11 +451,11 @@ const RenderedMarkerHover = struct {
     opener: ?Opener,
 };
 
-fn buildLines(allocator: Allocator, hover: *const MarkerHover) ![]const markdown.Line {
+fn buildLines(allocator: Allocator, hover: *const MarkerHover, palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) ![]const markdown.Line {
     var lines = ArrayList(markdown.Line).init(allocator);
     var first_line = true;
     const icon = severityGlyph(hover.severity);
-    const color = severityColor(hover.severity);
+    const color = severityColor(hover.severity, palette);
 
     var message_lines = std.mem.splitScalar(u8, hover.message, '\n');
     while (message_lines.next()) |message| {
@@ -525,13 +530,21 @@ fn severityGlyph(severity: u32) []const u8 {
     };
 }
 
-fn severityColor(severity: u32) ui.Color {
-    return switch (severity) {
-        MarkerSeverity.Error => .{ .r = 241, .g = 76, .b = 76 },
-        MarkerSeverity.Warning => .{ .r = 204, .g = 167, .b = 0 },
-        MarkerSeverity.Info => .{ .r = 55, .g = 148, .b = 255 },
-        else => .{ .r = 138, .g = 138, .b = 138 },
+fn severityColor(severity: u32, palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) ui.Color {
+    const fallback: [3]u8 = switch (severity) {
+        MarkerSeverity.Error => .{ 241, 76, 76 },
+        MarkerSeverity.Warning => .{ 204, 167, 0 },
+        MarkerSeverity.Info => .{ 55, 148, 255 },
+        else => .{ 138, 138, 138 },
     };
+    const id: ?[]const u8 = switch (severity) {
+        MarkerSeverity.Error => "problemsErrorIcon.foreground",
+        MarkerSeverity.Warning => "problemsWarningIcon.foreground",
+        MarkerSeverity.Info => "problemsInfoIcon.foreground",
+        else => null,
+    };
+    if (palette) |colors| if (id) |color_id| if (colors.getColor(color_id, false)) |value| return .{ .r = value.r, .g = value.g, .b = value.b };
+    return .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
 }
 
 fn measureRenderedMarker(context: *const anyopaque, max_width: usize) usize {

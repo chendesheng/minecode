@@ -26,11 +26,19 @@ const Editor = @import("../../widget/codeEditor/codeEditorWidgetTerminal.zig").E
 const decorationsOverviewRuler = @import("../overviewRuler/decorationsOverviewRuler.zig");
 const scrollbar_state = @import("../../../../base/browser/ui/scrollbar/scrollbarState.zig");
 
-const scrollbar_thumb_color = [3]u8{ 108, 108, 108 };
+/// Host-resolved scrollbar colors. The terminal does not track hover per cell;
+/// the active drag state uses the upstream active thumb color.
+pub const Theme = struct {
+    thumb: ui.Color = .{ .r = 108, .g = 108, .b = 108 },
+    thumb_hover: ui.Color = .{ .r = 160, .g = 160, .b = 160 },
+    thumb_active: ui.Color = .{ .r = 200, .g = 200, .b = 200 },
+};
+
 pub const TerminalScrollbar = struct {
     allocator: Allocator,
     width: usize,
     drag: ?DragState = null,
+    hovered: bool = false,
     /// Sub-line remainder of the wheel deltas. The terminal scrolls whole view
     /// lines, so a fractional `mouseWheelScrollSensitivity` accumulates here
     /// instead of being dropped, like upstream's smooth-scroll accumulator.
@@ -39,6 +47,7 @@ pub const TerminalScrollbar = struct {
     /// kept across frames; a repaint only rewrites the cells whose thumb or
     /// marker paint changed.
     overview: decorationsOverviewRuler.DecorationsOverviewRuler = .{},
+    theme: Theme = .{},
     column: ?*ui.Node = null,
     cells: std.array_list.Managed(Cell),
     column_left: usize = 0,
@@ -79,8 +88,25 @@ pub const TerminalScrollbar = struct {
         self.column_height = 0;
     }
 
+    fn thumbColor(self: *const TerminalScrollbar) ui.Color {
+        if (self.drag != null) return self.theme.thumb_active;
+        return if (self.hovered) self.theme.thumb_hover else self.theme.thumb;
+    }
+
+    /// Tracks pointer hover over the scrollbar column; returns whether the
+    /// painted thumb color changed.
+    pub fn setHovered(self: *TerminalScrollbar, hovered: bool) bool {
+        if (self.hovered == hovered) return false;
+        self.hovered = hovered;
+        return true;
+    }
+
     pub fn isDragging(self: *const TerminalScrollbar) bool {
         return self.drag != null;
+    }
+
+    pub fn setTheme(self: *TerminalScrollbar, theme: Theme) void {
+        self.theme = theme;
     }
 
     pub fn endDrag(self: *TerminalScrollbar) void {
@@ -245,7 +271,7 @@ pub const TerminalScrollbar = struct {
         if (new_column) {
             var row: usize = 0;
             while (row < text_height) : (row += 1) {
-                const paint = desiredCell(row_markers, halves, row);
+                const paint = desiredCell(row_markers, halves, row, self.thumbColor());
                 _ = paintCell(&self.cells.items[row], paint.glyph, paint.color);
             }
             if (host) |retained| try retained.addSubtree(column);
@@ -255,7 +281,7 @@ pub const TerminalScrollbar = struct {
         if (geometry_changed) {
             var row: usize = 0;
             while (row < text_height) : (row += 1) {
-                const paint = desiredCell(row_markers, halves, row);
+                const paint = desiredCell(row_markers, halves, row, self.thumbColor());
                 _ = paintCell(&self.cells.items[row], paint.glyph, paint.color);
             }
             if (host) |retained| try retained.rebuildSubtree(column);
@@ -264,7 +290,7 @@ pub const TerminalScrollbar = struct {
 
         var row: usize = 0;
         while (row < text_height) : (row += 1) {
-            const paint = desiredCell(row_markers, halves, row);
+            const paint = desiredCell(row_markers, halves, row, self.thumbColor());
             const changed = paintCell(&self.cells.items[row], paint.glyph, paint.color);
             if (row >= previous_cells) {
                 if (host) |retained| try retained.addSubtree(self.cells.items[row].node);
@@ -319,6 +345,7 @@ fn desiredCell(
     row_markers: []const ?decorationsOverviewRuler.Marker,
     halves: ThumbHalves,
     row: usize,
+    thumb_color: ui.Color,
 ) CellPaint {
     const thumb_part = thumbPartAt(halves, row);
     if (thumb_part != .none) {
@@ -328,7 +355,7 @@ fn desiredCell(
             .upper => .upper,
             .lower => .lower,
         };
-        return .{ .glyph = markerGlyph(.full, vertical), .color = color(scrollbar_thumb_color) };
+        return .{ .glyph = markerGlyph(.full, vertical), .color = thumb_color };
     }
     const marker = if (row < row_markers.len) row_markers[row] else null;
     if (marker) |paint| {
@@ -514,9 +541,55 @@ test "editorScrollbar: wheel sensitivity, fast scroll and remainder" {
     ));
     try testing.expectEqual(@as(usize, 15), editor.topViewLine());
 
-    // Clamps at the end of the document.
+    // Clamps at the end of the scroll-beyond range: the last line can reach
+    // the top of the viewport.
     _ = scrollbar.delegateScrollFromMouseWheelEvent(editor, 1000, .{}, 1.0, 1.0);
-    try testing.expectEqual(editor.viewLineCount() -| editor.textHeight() + 1, editor.topViewLine());
+    try testing.expectEqual(editor.viewLineCount(), editor.topViewLine());
+}
+
+test "editorScrollbar: track press jumps and thumb drag scrolls" {
+    const testing = std.testing;
+    const allocator = testing.allocator;
+    const io = std.testing.io;
+
+    var text: std.Io.Writer.Allocating = .init(allocator);
+    defer text.deinit();
+    for (0..50) |i| try text.writer.print("line {d}\n", .{i});
+
+    const editor = try Editor.createFromText(allocator, io, text.written(), "test.txt", 40, 12);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    var scrollbar = TerminalScrollbar.init(allocator);
+    defer scrollbar.deinit();
+    const height = editor.textHeight();
+    const cols = editor.screen_width;
+    const state = scrollbar.state(editor);
+    try testing.expect(state.isNeeded());
+    const geometry = thumbGeometry(state, height);
+
+    // A press below the thumb jumps toward the end of the document.
+    scrollbar.beginDrag(editor, cols - 1, height - 1, cols, 1, height);
+    try testing.expect(scrollbar.isDragging());
+    const track_top = editor.topViewLine();
+    try testing.expect(track_top > 1);
+    if (height > 1) try testing.expect(scrollbar.dragTo(editor, height - 2, height));
+    scrollbar.endDrag();
+    try testing.expect(!scrollbar.isDragging());
+
+    try testing.expect(scrollbar.setHovered(true));
+    try testing.expect(!scrollbar.setHovered(true));
+    try testing.expect(scrollbar.setHovered(false));
+
+    // Grabbing the thumb and dragging two rows down advances the viewport.
+    scrollbar.beginDrag(editor, cols - 1, geometry.top, cols, 1, height);
+    try testing.expect(scrollbar.isDragging());
+    const before = editor.topViewLine();
+    const target = @min(height - 1, geometry.top + 2);
+    _ = scrollbar.dragTo(editor, target, height);
+    scrollbar.endDrag();
+    try testing.expect(editor.topViewLine() >= before);
 }
 
 test "editorScrollbar: unchanged thumb rows keep their glyphs when the viewport grows" {

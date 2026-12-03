@@ -7027,7 +7027,7 @@ test "Workbench: the find bar reserves a view-zone row" {
     try std.testing.expectEqual(@as(usize, 0), tab.top_view_zone_rows);
     var saved = try tab.editor.saveViewState(allocator);
     defer saved.deinit(allocator);
-    try std.testing.expect(saved.contributionsState.@"editor.contrib.findController".?.widgetViewZoneVisible);
+    try std.testing.expect(saved.contributionsState.getFind().?.widgetViewZoneVisible);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -14780,10 +14780,12 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
         }
     };
     const FindStatusAction = struct {
-        fn find(node: *ui.Node) ?*ui.Node {
-            if (node.getAttribute("data-hover-status-action")) |id| if (std.mem.eql(u8, id, "1")) return node;
+        fn find(node: *ui.Node, wanted: usize) ?*ui.Node {
+            var buffer: [32]u8 = undefined;
+            const id = std.fmt.bufPrint(&buffer, "{d}", .{wanted}) catch unreachable;
+            if (node.getAttribute("data-hover-status-action")) |value| if (std.mem.eql(u8, value, id)) return node;
             var child = node.firstChild();
-            while (child) |value| : (child = value.nextSibling()) if (find(value)) |found| return found;
+            while (child) |value| : (child = value.nextSibling()) if (find(value, wanted)) |found| return found;
             return null;
         }
     };
@@ -14820,8 +14822,10 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     original.showContentHover(Range.init(1, 2, 1, 3), .immediate, .keyboard, true);
     try std.testing.expect(original.widget().isVisible());
     try std.testing.expectEqual(@as(usize, 0), provider.calls);
-    try std.testing.expectEqual(@as(usize, 1), original.widget().widget.rendered.?.status_bar.actions.items.len);
+    // View Problem + the hover Copy action.
+    try std.testing.expectEqual(@as(usize, 2), original.widget().widget.rendered.?.status_bar.actions.items.len);
     try std.testing.expectEqualStrings("View Problem", original.widget().widget.rendered.?.status_bar.actions.items[0].label);
+    try std.testing.expectEqualStrings("Copy", original.widget().widget.rendered.?.status_bar.actions.items[1].label);
     original.hideContentHover();
     try diff.switchSide();
     try renderFrame(wb, &frame.writer);
@@ -14841,11 +14845,21 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     try std.testing.expectEqualStrings("Checking for quick fixes...", status.message.?);
     provider.resolve(&.{ .{ .title = "Fix diagnostic", .kind = "quickfix", .command = .{ .id = "test.markerQuickFix", .title = "Fix diagnostic" } }, .{ .title = "Not a quick fix", .kind = "refactor" } });
     try std.testing.expect(status.message == null);
-    try std.testing.expectEqual(@as(usize, 2), status.actions.items.len);
-    try std.testing.expectEqualStrings("View Problem", status.actions.items[0].label);
-    try std.testing.expectEqualStrings("Quick Fix...", status.actions.items[1].label);
+    try std.testing.expectEqual(@as(usize, 3), status.actions.items.len);
+    var saw_quick_fix = false;
+    var saw_copy = false;
+    for (status.actions.items) |action| {
+        if (std.mem.eql(u8, action.label, "Quick Fix...")) saw_quick_fix = true;
+        if (std.mem.eql(u8, action.label, "Copy")) saw_copy = true;
+    }
+    try std.testing.expect(saw_quick_fix);
+    try std.testing.expect(saw_copy);
     try renderFrame(wb, &frame.writer);
-    const button = FindStatusAction.find(modified.widget().widget.root.?) orelse return error.MissingQuickFixStatusButton;
+    var quick_fix_index: ?usize = null;
+    for (status.actions.items, 0..) |action, index| {
+        if (std.mem.eql(u8, action.label, "Quick Fix...")) quick_fix_index = index;
+    }
+    const button = FindStatusAction.find(modified.widget().widget.root.?, quick_fix_index orelse return error.MissingQuickFixStatusButton) orelse return error.MissingQuickFixStatusButton;
     var click: ui.MouseEvent = .{ .kind = .click, .x = 0, .y = 0 };
     button.document.dispatchMouse(button, &click);
     const menu = wb.context_menu_service.current orelse return error.MissingQuickFixMenu;
@@ -15030,9 +15044,10 @@ test "Diff editor commands: marker hover menu actions inherit workbench context 
         controller.showContentHover(Range.init(1, 2, 1, 3), .immediate, .keyboard, false);
         const bar = controller.widget().widget.rendered.?.status_bar;
         try std.testing.expect(bar.message == null);
-        try std.testing.expectEqual(@as(usize, 2), bar.actions.items.len);
+        try std.testing.expectEqual(@as(usize, 3), bar.actions.items.len);
         try std.testing.expectEqualStrings("View Problem", bar.actions.items[0].label);
         try std.testing.expectEqualStrings(label, bar.actions.items[1].label);
+        try std.testing.expectEqualStrings("Copy", bar.actions.items[2].label);
         try renderFrame(wb, &frame.writer);
         const node = Probe.find(controller.widget().widget.root.?) orelse return error.MissingMarkerMenuAction;
         var event: ui.MouseEvent = .{ .kind = .click, .x = 0, .y = 0 };
@@ -16731,4 +16746,37 @@ test "Workbench: View: Toggle Word Wrap command, Alt+Z keybinding, split and dif
     try wb.commands.execute("editor.action.toggleWordWrap");
     try std.testing.expectEqual(@as(usize, 1), diff_widget.original_editor.viewLineCount());
     try std.testing.expectEqual(@as(usize, 1), diff_widget.modified_editor.viewLineCount());
+}
+
+test "Workbench: definitions peek lists targets with source previews" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "peek.txt", "first line\nsecond line\n");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const tab = wb.activeTab().?;
+    const uri = try std_uri.resourceKey(allocator, tab.editor.model.uri());
+    defer allocator.free(uri);
+    const links = [_]languages.LocationLink{
+        .{ .uri = uri, .range = Range.init(1, 1, 1, 6), .target_selection_range = Range.init(1, 1, 1, 6) },
+        .{ .uri = uri, .range = Range.init(2, 1, 2, 7), .target_selection_range = Range.init(2, 1, 2, 7) },
+    };
+    wb.showDefinitionsPeek(&links, Position.init(1, 1), "Definitions");
+    defer if (wb.definitions_peek) |peek| {
+        peek.deinit();
+        wb.definitions_peek = null;
+    };
+    try std.testing.expect(wb.definitions_peek != null);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const text = try frameText(allocator, &wb.frame);
+    defer allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "peek.txt:1:1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "peek.txt:2:1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "first line") != null);
 }

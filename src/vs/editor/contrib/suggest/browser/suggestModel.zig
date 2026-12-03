@@ -22,6 +22,7 @@ const Range = @import("../../../common/core/range.zig").Range;
 const completion = @import("../../../common/languages/completion.zig");
 const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
 const CompletionModel = @import("./completionModel.zig").CompletionModel;
+const SuggestMemory = @import("./suggestMemory.zig").SuggestMemory;
 const snippetParser = @import("../../snippet/browser/snippetParser.zig");
 const SnippetController2 = @import("../../snippet/browser/snippetController2.zig").SnippetController2;
 const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
@@ -66,8 +67,21 @@ pub const SuggestModel = struct {
     arena: std.heap.ArenaAllocator,
     completion: ?CompletionModel = null,
     session: ?Session = null,
+    memory: SuggestMemory,
     open: bool = false,
     trigger: Trigger = .quick,
+    /// `editor.quickSuggestions`, `quickSuggestionsDelay` and
+    /// `editor.suggestOnTriggerCharacters`; the controller refreshes these
+    /// from the computed editor options.
+    quick_suggestions: @import("../../../common/config/editorOptions.zig").QuickSuggestionsOptions = .{},
+    quick_suggestions_delay_ms: i64 = quick_suggest_delay_ms,
+    suggest_on_trigger_characters: bool = true,
+    /// `editor.suggest.insertMode` and `editor.suggest.showDeprecated`.
+    insert_mode_replace: bool = true,
+    show_deprecated: bool = true,
+    suggest_filters: @import("../../../browser/config/terminalEditorConfiguration.zig").SuggestFilters = .{},
+    selection_mode: @import("../../../browser/config/terminalEditorConfiguration.zig").SuggestSelection = .first,
+    snippet_policy: @import("../../../common/config/editorOptions.zig").SnippetSuggestions = .@"inline",
     deadline_ms: ?i64 = null,
     deadline_task: window_dispatch.Task = .{},
     listener: ?Listener = null,
@@ -111,6 +125,7 @@ pub const SuggestModel = struct {
             .registry = registry,
             .active_providers = providers,
             .arena = std.heap.ArenaAllocator.init(allocator),
+            .memory = SuggestMemory.init(allocator),
             .current_selection = editor.modelSelection(),
         };
     }
@@ -131,6 +146,7 @@ pub const SuggestModel = struct {
     pub fn deinit(self: *SuggestModel) void {
         self.unregisterListeners();
         self.resetSession();
+        self.memory.deinit();
         self.arena.deinit();
     }
 
@@ -174,7 +190,7 @@ pub const SuggestModel = struct {
                 var line = try self.editor.model.getLineContent(position.lineNumber);
                 defer line.deinit();
                 if (wordStartColumn(line.items, position.column) < position.column) {
-                    self.setDeadline(time_compat.milliTimestamp(self.editor.clockIo()) + quick_suggest_delay_ms);
+                    if (self.quickSuggestionsEnabled()) self.setDeadline(time_compat.milliTimestamp(self.editor.clockIo()) + self.quick_suggestions_delay_ms);
                 } else self.setDeadline(null);
             }
         }
@@ -255,18 +271,27 @@ pub const SuggestModel = struct {
         self.deadline_task.schedule(deadline);
     }
 
+    fn quickSuggestionsEnabled(self: *const SuggestModel) bool {
+        if (self.quick_suggestions.other and self.quick_suggestions.comments and self.quick_suggestions.strings) return true;
+        const position = self.editor.modelCursorPosition();
+        const token_type = self.editor.model.getTokenTypeIfInsertingCharacter(position.lineNumber, position.column, " ") catch return self.quick_suggestions.other;
+        return self.quick_suggestions.allows(token_type);
+    }
+
     /// Called after a printable character was inserted.
     pub fn onTypedCharacter(self: *SuggestModel, ch: u8, now_ms: i64) !bool {
-        if (self.isProviderTriggerCharacter(ch)) {
+        if (self.suggest_on_trigger_characters and self.isProviderTriggerCharacter(ch)) {
             self.setDeadline(null);
-            return try self.triggerNow(now_ms, .character);
+            return try self.triggerNow(now_ms, .character, ch);
         }
         if (isWordChar(ch)) {
             if (self.open) {
                 try self.refilter();
                 return true;
             }
-            self.setDeadline(now_ms + quick_suggest_delay_ms);
+            if (self.quickSuggestionsEnabled()) {
+                self.setDeadline(now_ms + self.quick_suggestions_delay_ms);
+            }
             return false;
         }
         const was_open = self.open;
@@ -307,7 +332,7 @@ pub const SuggestModel = struct {
         if (self.deadline_ms) |deadline| {
             if (now_ms >= deadline) {
                 self.setDeadline(null);
-                if (try self.triggerNow(now_ms, .quick)) changed = true;
+                if (try self.triggerNow(now_ms, .quick, null)) changed = true;
             }
         }
         return changed;
@@ -341,13 +366,13 @@ pub const SuggestModel = struct {
 
     pub fn triggerExplicit(self: *SuggestModel, now_ms: i64) !bool {
         self.setDeadline(null);
-        return try self.triggerNow(now_ms, .explicit);
+        return try self.triggerNow(now_ms, .explicit, null);
     }
 
     pub fn triggerCharacter(self: *SuggestModel, ch: u8, now_ms: i64) !bool {
         if (!self.isProviderTriggerCharacter(ch)) return false;
         self.setDeadline(null);
-        return try self.triggerNow(now_ms, .character);
+        return try self.triggerNow(now_ms, .character, ch);
     }
 
     pub fn move(self: *SuggestModel, delta: isize) bool {
@@ -412,6 +437,7 @@ pub const SuggestModel = struct {
         defer self.suspend_events = old_suspend;
         const completion_model = if (self.completion) |*value| value else return null;
         const item = completion_model.selected() orelse return null;
+        self.memory.memorize(self.editor.model.getLanguageId(), item.label) catch {};
 
         if (item.insert_text_rules & @backingInt(completion.CompletionItemInsertTextRule.InsertAsSnippet) != 0) {
             return self.acceptSnippet(item);
@@ -434,13 +460,18 @@ pub const SuggestModel = struct {
             const position = selection.getPosition();
             var line = try self.editor.model.getLineContent(position.lineNumber);
             defer line.deinit();
-            const current_range = Range.init(
-                position.lineNumber,
-                wordStartColumn(line.items, position.column),
-                position.lineNumber,
-                position.column,
-            );
-            const range = if (selections.len == 1)
+            const current_range = if (self.insert_mode_replace)
+                Range.init(
+                    position.lineNumber,
+                    wordStartColumn(line.items, position.column),
+                    position.lineNumber,
+                    position.column,
+                )
+            else
+                Range.init(position.lineNumber, position.column, position.lineNumber, position.column);
+            const range = if (!self.insert_mode_replace)
+                current_range
+            else if (selections.len == 1)
                 if (item.range) |candidate|
                     if (candidate.startLineNumber == position.lineNumber and
                         candidate.endLineNumber == position.lineNumber and
@@ -486,7 +517,11 @@ pub const SuggestModel = struct {
             try targets.append(target);
         }
 
+        // Additional/main edits form their own undo group, like upstream's
+        // before/after `pushUndoStop` around the suggest insertion.
+        self.editor.pushUndoStop();
         try self.editor.applyTextEdits(edits.items, &.{});
+        self.editor.pushUndoStop();
         var cursors = std.array_list.Managed(Position).init(self.allocator);
         defer cursors.deinit();
         for (targets.items) |offset| try cursors.append(self.editor.model.getPositionAt(offset));
@@ -558,7 +593,7 @@ pub const SuggestModel = struct {
         self.resetSession();
     }
 
-    fn triggerNow(self: *SuggestModel, now_ms: i64, trigger: Trigger) !bool {
+    fn triggerNow(self: *SuggestModel, now_ms: i64, trigger: Trigger, trigger_character: ?u8) !bool {
         _ = now_ms;
         const position = self.editor.modelCursorPosition();
         var line = try self.editor.model.getLineContent(position.lineNumber);
@@ -582,6 +617,9 @@ pub const SuggestModel = struct {
             session.deinit();
         };
 
+        var trigger_buffer: [1]u8 = undefined;
+        if (trigger_character) |character| trigger_buffer[0] = character;
+        const trigger_text: ?[]const u8 = if (trigger_character != null) trigger_buffer[0..1] else null;
         for (self.active_providers, 0..) |provider, provider_index| {
             const context = completion.CompletionContext{
                 .trigger_kind = switch (trigger) {
@@ -589,7 +627,7 @@ pub const SuggestModel = struct {
                     .character => .TriggerCharacter,
                     .explicit => .Invoke,
                 },
-                .trigger_character = null,
+                .trigger_character = trigger_text,
             };
             if (provider.provide_completion_items_deferred) |deferred| {
                 const request = deferred(
@@ -617,6 +655,8 @@ pub const SuggestModel = struct {
                 CancellationToken.None,
             ) catch continue;
             for (list.items) |item| {
+                if (!self.show_deprecated and item.deprecated) continue;
+                if (!self.suggest_filters.allows(item.kind)) continue;
                 var copy = item;
                 copy.provider_index = provider_index;
                 try session.items.append(copy);
@@ -651,7 +691,16 @@ pub const SuggestModel = struct {
         self.completion = null;
         var model = try CompletionModel.init(self.allocator, session.items.items);
         errdefer model.deinit();
+        model.snippet_policy = self.snippet_policy;
         try model.filter(prefix);
+        model.selection_enabled = switch (self.selection_mode) {
+            .never => false,
+            .trigger => self.trigger == .character or self.trigger == .explicit,
+            .first, .always => true,
+        };
+        if (model.selection_enabled) {
+            if (self.memory.select(self.editor.model.getLanguageId(), model.filtered.items)) |index| model.selection = index;
+        }
         self.completion = model;
         self.empty_explicit = self.trigger == .explicit and model.isEmpty();
     }
@@ -670,6 +719,8 @@ pub const SuggestModel = struct {
             pending.request.cancel(request_context);
             if (result) |list| {
                 for (list.items) |item| {
+                    if (!self.show_deprecated and item.deprecated) continue;
+                    if (!self.suggest_filters.allows(item.kind)) continue;
                     var copy = item;
                     copy.provider_index = pending.provider_index;
                     try session.items.append(copy);
@@ -682,11 +733,12 @@ pub const SuggestModel = struct {
         var line = try self.editor.model.getLineContent(position.lineNumber);
         defer line.deinit();
         const start_column = wordStartColumn(line.items, position.column);
-        if (start_column == position.column) {
+        if (start_column == position.column and self.trigger != .explicit) {
             self.cancel();
             return;
         }
-        try self.rebuildCompletion(line.items[start_column - 1 .. position.column - 1]);
+        const prefix = line.items[@min(start_column - 1, position.column - 1) .. position.column - 1];
+        try self.rebuildCompletion(prefix);
         self.anchor = position;
         if (self.completion.?.isEmpty() and session.pending.items.len == 0 and self.trigger != .explicit) self.cancel();
     }
@@ -697,11 +749,12 @@ pub const SuggestModel = struct {
         var line = try self.editor.model.getLineContent(position.lineNumber);
         defer line.deinit();
         const start_column = wordStartColumn(line.items, position.column);
-        if (start_column == position.column) {
+        if (start_column == position.column and self.trigger != .explicit) {
             self.cancel();
             return;
         }
-        try model.filter(line.items[start_column - 1 .. position.column - 1]);
+        const prefix = line.items[@min(start_column - 1, position.column - 1) .. position.column - 1];
+        try model.filter(prefix);
         self.anchor = position;
         self.empty_explicit = self.trigger == .explicit and model.isEmpty();
     }

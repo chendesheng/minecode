@@ -21,6 +21,10 @@ pub const ViewCallbacks = struct {
     colors: *const fn (*anyopaque) Colors,
     request_frame: *const fn (*anyopaque) void,
     focus_editor: *const fn (*anyopaque) void,
+    /// Opens the host context menu at widget-relative cell coords.
+    show_context_menu: ?*const fn (context: *anyopaque, x: usize, y: usize) void = null,
+    go_to_definition: ?*const fn (context: *anyopaque, position: Position) void = null,
+    has_definition: ?*const fn (context: *anyopaque, position: Position) bool = null,
 };
 
 pub const StickyScrollHost = struct {
@@ -70,11 +74,30 @@ pub const StickyScrollHost = struct {
             .focus_previous = focusPrevious,
             .go_to_focused = goToFocused,
             .select_editor = selectEditor,
+            .show_context_menu = showContextMenu,
+            .go_to_definition = goToDefinition,
+            .has_definition = hasDefinition,
         };
     }
 
     fn selfFrom(context: *anyopaque) *StickyScrollHost {
         return @ptrCast(@alignCast(context));
+    }
+
+    fn hasDefinition(context: *anyopaque, position: Position) bool {
+        const self = selfFrom(context);
+        const has = self.view_callbacks.has_definition orelse return false;
+        return has(self.view_callbacks.context, position);
+    }
+
+    fn goToDefinition(context: *anyopaque, position: Position) void {
+        const self = selfFrom(context);
+        if (self.view_callbacks.go_to_definition) |go| go(self.view_callbacks.context, position);
+    }
+
+    fn showContextMenu(context: *anyopaque, x: usize, y: usize) void {
+        const self = selfFrom(context);
+        if (self.view_callbacks.show_context_menu) |show| show(self.view_callbacks.context, x, y);
     }
 
     fn viewContext(context: *anyopaque) *@import("../../../common/viewModel/viewContext.zig").ViewContext {
@@ -233,3 +256,37 @@ pub const StickyScrollHost = struct {
         if (self.controller) |controller| controller.selectEditor();
     }
 };
+
+test "sticky host forwards go-to-definition to the view callback" {
+    const Probe = struct {
+        calls: usize = 0,
+        fn go(context: *anyopaque, _: Position) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+        }
+    };
+    var probe = Probe{};
+    var callbacks: ViewCallbacks = undefined;
+    callbacks.context = &probe;
+    callbacks.go_to_definition = Probe.go;
+    var dummy: TerminalViewHost = undefined;
+    var host = StickyScrollHost.init(&dummy, callbacks);
+    const iface = host.interface();
+    iface.go_to_definition.?(&host, Position.init(1, 1));
+    try @import("std").testing.expectEqual(@as(usize, 1), probe.calls);
+}
+
+test "sticky host forwards the definition preflight" {
+    const Probe = struct {
+        fn has(_: *anyopaque, _: Position) bool {
+            return true;
+        }
+    };
+    var callbacks: ViewCallbacks = undefined;
+    callbacks.context = undefined;
+    callbacks.has_definition = Probe.has;
+    var dummy: TerminalViewHost = undefined;
+    var host = StickyScrollHost.init(&dummy, callbacks);
+    const iface = host.interface();
+    try @import("std").testing.expect(iface.has_definition.?(&host, Position.init(1, 1)));
+}

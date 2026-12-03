@@ -94,12 +94,31 @@ pub const MarkerNavigationWidget = struct {
     }
 
     pub fn applyTheme(self: *MarkerNavigationWidget) void {
-        const severity_ids: struct { frame: []const u8, header: []const u8, fallback: [3]u8 } = switch (self.severity) {
-            markers.MarkerSeverity.Info => .{ .frame = "editorMarkerNavigationInfo.background", .header = "editorMarkerNavigationInfo.headerBackground", .fallback = .{ 55, 148, 255 } },
-            markers.MarkerSeverity.Warning => .{ .frame = "editorMarkerNavigationWarning.background", .header = "editorMarkerNavigationWarning.headerBackground", .fallback = .{ 204, 167, 0 } },
-            else => .{ .frame = "editorMarkerNavigationError.background", .header = "editorMarkerNavigationError.headerBackground", .fallback = .{ 241, 76, 76 } },
+        const severity_ids: struct {
+            frame: []const u8,
+            header: []const u8,
+            foreground: []const u8,
+            border: []const u8,
+            fallback: [3]u8,
+        } = switch (self.severity) {
+            markers.MarkerSeverity.Info => .{ .frame = "editorMarkerNavigationInfo.background", .header = "editorMarkerNavigationInfo.headerBackground", .foreground = "editorInfo.foreground", .border = "editorInfo.border", .fallback = .{ 55, 148, 255 } },
+            markers.MarkerSeverity.Warning => .{ .frame = "editorMarkerNavigationWarning.background", .header = "editorMarkerNavigationWarning.headerBackground", .foreground = "editorWarning.foreground", .border = "editorWarning.border", .fallback = .{ 204, 167, 0 } },
+            else => .{ .frame = "editorMarkerNavigationError.background", .header = "editorMarkerNavigationError.headerBackground", .foreground = "editorError.foreground", .border = "editorError.border", .fallback = .{ 241, 76, 76 } },
         };
-        const frame = self.color(severity_ids.frame, severity_ids.fallback);
+        // Upstream defaults the marker-navigation frame to `oneOf` the
+        // severity foreground and border colors.
+        var frame = self.color(severity_ids.frame, severity_ids.fallback);
+        if (self.view.themeColors()) |theme| {
+            const editor_theme = @import("../../../common/editorTheme.zig");
+            if (theme.getColor(severity_ids.frame, false) == null) {
+                frame = if (theme.getColor(severity_ids.foreground, false) != null)
+                    editor_theme.resolveColor(theme, severity_ids.foreground, severity_ids.fallback)
+                else if (theme.getColor(severity_ids.border, false) != null)
+                    editor_theme.resolveColor(theme, severity_ids.border, severity_ids.fallback)
+                else
+                    frame;
+            }
+        }
         const background = self.color("editorMarkerNavigation.background", .{ 30, 30, 30 });
         const header = self.color(severity_ids.header, .{ blend(background.r, frame.r), blend(background.g, frame.g), blend(background.b, frame.b) });
         self.peek.style(frame);

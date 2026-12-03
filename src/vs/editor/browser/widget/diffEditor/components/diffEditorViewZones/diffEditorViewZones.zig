@@ -260,6 +260,8 @@ pub const DiffEditorViewZones = struct {
     capture_window: ?*window_dispatch.Queue = null,
     capture_host: ?DeletedCaptureHost = null,
     deleted_capture: ?DeletedCapture = null,
+    revert_context: ?*anyopaque = null,
+    revert_mapping: ?*const fn (context: ?*anyopaque, mapping: *const diff_model.DetailedLineRangeMapping) anyerror!void = null,
 
     pub const DeletedCaptureHost = struct {
         context: *anyopaque,
@@ -279,12 +281,20 @@ pub const DiffEditorViewZones = struct {
         self.capture_host = host;
     }
 
+    pub fn setRevertHandler(self: *DiffEditorViewZones, context: ?*anyopaque, callback: ?*const fn (context: ?*anyopaque, mapping: *const diff_model.DetailedLineRangeMapping) anyerror!void) void {
+        self.revert_context = context;
+        self.revert_mapping = callback;
+    }
+
     pub const Mode = enum { disabled, side_by_side, inline_view };
     pub const Colors = struct {
         filler: ui.Color = .{ .r = 40, .g = 42, .b = 44 },
         removed_line: ui.Color = .{ .r = 75, .g = 24, .b = 24 },
         removed_text: ui.Color = .{ .r = 92, .g = 30, .b = 30 },
         indicator: ui.Color = .{ .r = 158, .g = 93, .b = 80 },
+        removed_gutter: ui.Color = .{ .r = 75, .g = 24, .b = 24 },
+        unchanged_region_background: ui.Color = .{ .r = 45, .g = 45, .b = 48 },
+        unchanged_region_foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },
     };
 
     const DeletedSpec = struct {
@@ -298,6 +308,9 @@ pub const DiffEditorViewZones = struct {
         blank: bool = false,
         min_width: usize = 0,
         deleted: ?DeletedSpec = null,
+        /// Diff index for the pure-deletion revert arrow painted in the
+        /// modified-side filler margin.
+        arrow: ?usize = null,
     };
     const DeletedData = struct {
         owner: *DiffEditorViewZones,
@@ -307,7 +320,8 @@ pub const DiffEditorViewZones = struct {
         selection: CopySelection = .{},
         zone_id: ?[]const u8 = null,
     };
-    const ZoneRecord = struct { spec: ZoneSpec, id: []const u8, deleted: ?*DeletedData = null };
+    const ArrowData = struct { owner: *DiffEditorViewZones, diff_index: usize };
+    const ZoneRecord = struct { spec: ZoneSpec, id: []const u8, deleted: ?*DeletedData = null, arrow: ?*ArrowData = null };
 
     const Pane = struct {
         owner: *DiffEditorViewZones,
@@ -523,6 +537,9 @@ pub const DiffEditorViewZones = struct {
                     try modified_specs.append(self.allocator, .{
                         .after_line_number = alignment.modified_range.endLineNumberExclusive - 1,
                         .height = alignment.original_height - alignment.modified_height,
+                        // A pure deletion has no modified text; upstream puts
+                        // the revert arrow in this filler's margin.
+                        .arrow = if (alignment.modified_height == 0) alignment.diff_index else null,
                     });
                 }
             }
@@ -601,7 +618,7 @@ pub const DiffEditorViewZones = struct {
         return options;
     }
 
-    fn delegate(self: *DiffEditorViewZones, spec: ZoneSpec, deleted: ?*DeletedData) ZoneView.IViewZone {
+    fn delegate(self: *DiffEditorViewZones, spec: ZoneSpec, deleted: ?*DeletedData, arrow: ?*ArrowData) ZoneView.IViewZone {
         if (deleted) |data| return .{
             .after_line_number = spec.after_line_number,
             .height_in_lines = spec.height,
@@ -617,9 +634,26 @@ pub const DiffEditorViewZones = struct {
             .height_in_lines = spec.height,
             .show_in_hidden_areas = true,
             .suppress_mouse_down = true,
-            .context = self,
+            .context = if (arrow) |data| @as(?*anyopaque, @ptrCast(data)) else @as(?*anyopaque, @ptrCast(self)),
             .build = if (spec.blank) null else buildFiller,
+            .build_margin = if (arrow != null) buildRevertMargin else null,
         };
+    }
+
+    fn buildRevertMargin(context: ?*anyopaque, doc: *ui.Document, _: ZoneView.IViewZone.RenderInfo) anyerror!*ui.Node {
+        const data: *ArrowData = @ptrCast(@alignCast(context.?));
+        const node = try doc.createElement(.div);
+        node.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 }, .pointer = .pointer, .color = data.owner.colors.indicator });
+        const text = try doc.createText("→");
+        _ = try node.appendChild(text);
+        try node.addEventListener(.{ .context = data, .click = onRevertArrow });
+        return node;
+    }
+
+    fn onRevertArrow(context: ?*anyopaque, _: *ui.MouseEvent) void {
+        const data: *ArrowData = @ptrCast(@alignCast(context orelse return));
+        const mapping = &data.owner.mappings[data.diff_index].line_range_mapping;
+        if (data.owner.revert_mapping) |callback| callback(data.owner.revert_context, mapping) catch {};
     }
 
     fn buildFiller(context: ?*anyopaque, doc: *ui.Document, _: ZoneView.IViewZone.RenderInfo) anyerror!*ui.Node {
@@ -643,7 +677,7 @@ pub const DiffEditorViewZones = struct {
 
     fn buildDeletedMargin(context: ?*anyopaque, doc: *ui.Document, info: ZoneView.IViewZone.RenderInfo) anyerror!*ui.Node {
         const data: *DeletedData = @ptrCast(@alignCast(context.?));
-        return data.margin.render(doc, info, data.owner.render_indicators, data.owner.colors.indicator);
+        return data.margin.render(doc, info, data.owner.render_indicators, data.owner.colors.indicator, data.owner.colors.removed_gutter);
     }
 
     pub const DeletedHit = struct {
@@ -805,10 +839,10 @@ pub const DiffEditorViewZones = struct {
                 owner: *DiffEditorViewZones,
                 pane: *Pane,
                 fn run(tx: @This(), accessor: ZoneView.IViewZoneChangeAccessor) anyerror!void {
-                    for (tx.pane.records.items) |record| try accessor.layoutZone(record.id, tx.owner.delegate(record.spec, record.deleted));
+                    for (tx.pane.records.items) |record| try accessor.layoutZone(record.id, tx.owner.delegate(record.spec, record.deleted, record.arrow));
                 }
             };
-            try pane.view_zones.changeViewZones(Transaction{ .owner = self, .pane = pane }, Transaction.run);
+            _ = try pane.view_zones.changeViewZones(Transaction{ .owner = self, .pane = pane }, Transaction.run);
             return;
         }
         // Retain a matching zone list, including its nodes and opaque IDs.
@@ -834,17 +868,24 @@ pub const DiffEditorViewZones = struct {
                     try accessor.removeZone(record.id);
                     _ = tx.pane.records.pop();
                     tx.owner.freeDeletedData(record.deleted);
+                    if (record.arrow) |arrow| tx.owner.allocator.destroy(arrow);
                 }
                 for (tx.desired) |spec| {
                     const data = if (spec.deleted) |deleted| try tx.owner.createDeletedData(deleted) else null;
                     errdefer tx.owner.freeDeletedData(data);
-                    const id = try accessor.addZone(tx.owner.delegate(spec, data));
+                    const arrow: ?*ArrowData = if (spec.arrow) |index| blk: {
+                        const value = try tx.owner.allocator.create(ArrowData);
+                        value.* = .{ .owner = tx.owner, .diff_index = index };
+                        break :blk value;
+                    } else null;
+                    errdefer if (arrow) |value| tx.owner.allocator.destroy(value);
+                    const id = try accessor.addZone(tx.owner.delegate(spec, data, arrow));
                     if (data) |deleted| deleted.zone_id = id;
-                    tx.pane.records.appendAssumeCapacity(.{ .id = id, .spec = spec, .deleted = data });
+                    tx.pane.records.appendAssumeCapacity(.{ .id = id, .spec = spec, .deleted = data, .arrow = arrow });
                 }
             }
         };
-        try pane.view_zones.changeViewZones(Transaction{ .owner = self, .pane = pane, .desired = desired }, Transaction.run);
+        _ = try pane.view_zones.changeViewZones(Transaction{ .owner = self, .pane = pane, .desired = desired }, Transaction.run);
     }
 
     fn relayout(self: *DiffEditorViewZones, pane: *Pane) !void {

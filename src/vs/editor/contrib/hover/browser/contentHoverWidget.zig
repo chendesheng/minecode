@@ -52,6 +52,7 @@ pub const ContentHoverWidget = struct {
     allocator: Allocator,
     host: ContentHoverWidgetHost,
     theme: Theme = .{},
+    clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
     /// Owned by the widget; replaced on every `show`.
     rendered: ?*RenderedContentHover = null,
     scroll_top: usize = 0,
@@ -86,8 +87,13 @@ pub const ContentHoverWidget = struct {
         return self;
     }
 
+    pub fn setClipboard(self: *ContentHoverWidget, clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService) void {
+        self.clipboard = clipboard;
+    }
+
     pub fn setTheme(self: *ContentHoverWidget, theme: Theme) void {
         self.theme = theme;
+        if (self.rendered) |rendered| rendered.status_bar.setTheme(theme);
     }
 
     pub fn deinit(self: *ContentHoverWidget) void {
@@ -103,6 +109,7 @@ pub const ContentHoverWidget = struct {
             .width = width,
             .height = height,
             .build = build,
+            .update = updateContent,
             .focus_node = focusNode,
             .is_focused = isFocusedCallback,
         };
@@ -118,6 +125,7 @@ pub const ContentHoverWidget = struct {
         const previous_marker_link = self.focused_marker_link;
         self.clearRendered();
         self.rendered = rendered;
+        rendered.status_bar.setTheme(self.theme);
         self.scroll_top = 0;
         self.focused = was_focused;
         if (previous_part != null and previous_part.? < rendered.parts.len) {
@@ -272,7 +280,21 @@ pub const ContentHoverWidget = struct {
 
         const text_height = @max(self.host.text_height(self.host.context), 1);
         const max_width = @max(@max(cols * 66 / 100, min_width_cells), 1);
-        const max_height = @min(@max(text_height / 4, 5), text_height);
+        // Upstream caps the hover at max(editorHeight / 4, 250px, last size)
+        // and then clamps to the space available above/below the anchor.
+        const global_cap = @min(@max(text_height / 4, 12), text_height);
+        var available = global_cap;
+        if (self.host.visible_row_of(self.host.context, rendered.show_at_position)) |anchor| {
+            const below = text_height -| (anchor +| 1);
+            const above = anchor;
+            available = switch (self.preference) {
+                .above => above,
+                .below => below,
+                .exact => global_cap,
+            };
+            if (available < 3) available = @max(above, below);
+        }
+        const max_height = @max(@min(global_cap, available), 1);
         var content_width = @max(
             rendered.measureWidth(@max(max_width - border_width * 2, 1)),
             self.minimum_width,
@@ -339,7 +361,11 @@ pub const ContentHoverWidget = struct {
         const rendered = self.rendered orelse return null;
         return .{
             .position = rendered.show_at_position,
-            .preference = self.preference,
+            .preference = switch (self.preference) {
+                .above => &.{.above},
+                .below => &.{.below},
+                .exact => &.{.exact},
+            },
         };
     }
 
@@ -447,6 +473,25 @@ pub const ContentHoverWidget = struct {
         self.root = root;
         _ = try rendered.build(doc, widget.contentsDomNode, self.content_width, 0);
         return root;
+    }
+
+    /// Retain the hover root and replace only its freshly built children, so
+    /// the root's key/wheel/focus listeners survive a content repaint.
+    fn updateContent(context: *anyopaque, doc: *ui.Document, node: *ui.Node) !bool {
+        const self: *ContentHoverWidget = @ptrCast(@alignCast(context));
+        const fresh = try build(context, doc);
+        doc.destroyChildren(node);
+        while (fresh.first_child) |child| {
+            _ = fresh.removeChild(child);
+            _ = try node.appendChild(child);
+        }
+        node.setClasses(fresh.asElement().classes.items) catch {};
+        node.asElement().style = fresh.asElement().style;
+        node.asElement().hover_style = fresh.asElement().hover_style;
+        node.asElement().focusable = true;
+        doc.destroy(fresh);
+        self.root = node;
+        return true;
     }
 
     fn onScrollBar(context: ?*anyopaque, _: usize, top: usize) void {

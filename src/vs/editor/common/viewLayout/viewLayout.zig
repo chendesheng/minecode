@@ -2,8 +2,9 @@
 // `src/vs/editor/common/viewLayout/viewLayout.ts`.
 //
 // Terminal adaptation: the scroll offset is measured in whole view lines
-// instead of pixels (uniform line height 1, no padding), because a cell grid
-// cannot paint sub-line scroll offsets. The dimension validation, clamping,
+// instead of pixels (uniform line height 1), because a cell grid cannot paint
+// sub-line scroll offsets. Padding and scroll-beyond-last-line/column are
+// expressed in cells through `configure`; the dimension validation, clamping,
 // viewport-data computation and `onDidScroll` event flow follow upstream;
 // smooth scrolling is applied immediately by the local `Scrollable` port.
 const std = @import("std");
@@ -33,8 +34,17 @@ pub const ViewLayout = struct {
     viewport_width: f64 = 0,
     viewport_height: f64 = 0,
     max_line_width: f64 = 0,
+    overlay_min_width: f64 = 0,
     content_width: f64 = 0,
     content_height: f64 = 0,
+    /// Port of the upstream `ViewLayout` configuration read by
+    /// `_getContentHeight`/`_getContentWidth`. One row is one cell in the
+    /// terminal, so the line height is always 1.
+    scroll_beyond_last_line: bool = true,
+    scroll_beyond_last_column: i32 = 5,
+    line_height: f64 = 1,
+    padding_top: f64 = 0,
+    padding_bottom: f64 = 0,
     on_did_content_size_change: event.Emitter(ContentSizeChangedEvent),
 
     pub fn init(allocator: Allocator, line_count: usize, width: usize, height: usize) !ViewLayout {
@@ -75,14 +85,39 @@ pub const ViewLayout = struct {
         self.applyDimensions(true);
     }
 
+    /// Port of the configuration-dependent part of upstream `ViewLayout`.
+    /// `LinesLayout` owns the padding offsets; this object owns the
+    /// scroll-beyond geometry.
+    pub fn configure(
+        self: *ViewLayout,
+        scroll_beyond_last_line: bool,
+        scroll_beyond_last_column: i32,
+        padding_top: f64,
+        padding_bottom: f64,
+    ) void {
+        self.scroll_beyond_last_line = scroll_beyond_last_line;
+        self.scroll_beyond_last_column = @max(scroll_beyond_last_column, 0);
+        self.padding_top = @max(padding_top, 0);
+        self.padding_bottom = @max(padding_bottom, 0);
+        self.lines_layout.setPadding(self.padding_top, self.padding_bottom);
+        self.applyDimensions(true);
+    }
+
     /// Updates the content height after a line-count change.
     pub fn onHeightMaybeChanged(self: *ViewLayout) void {
         self.applyDimensions(true);
     }
 
     fn applyDimensions(self: *ViewLayout, use_raw_scroll_positions: bool) void {
-        const content_height = self.lines_layout.getLinesTotalHeight() catch @as(f64, @floatFromInt(self.lines_layout.getLineCount()));
-        const content_width = @max(self.max_line_width, self.lines_layout.getWhitespaceMinWidth());
+        const lines_total = self.lines_layout.getLinesTotalHeight() catch @as(f64, @floatFromInt(self.lines_layout.getLineCount()));
+        // Upstream `_getContentHeight`: the viewport remainder below the last
+        // line is scrollable so the last line can reach the top.
+        const content_height = if (self.scroll_beyond_last_line)
+            lines_total + @max(0, self.viewport_height - self.line_height - self.padding_bottom)
+        else
+            lines_total;
+        const extra_horizontal: f64 = @floatFromInt(self.scroll_beyond_last_column);
+        const content_width = @max(@max(self.max_line_width, self.lines_layout.getWhitespaceMinWidth()), self.overlay_min_width) + extra_horizontal;
         const change = ContentSizeChangedEvent.init(self.content_width, self.content_height, content_width, content_height);
         self.content_width = content_width;
         self.content_height = content_height;
@@ -103,6 +138,14 @@ pub const ViewLayout = struct {
 
     pub fn getMaxLineWidth(self: *const ViewLayout) f64 {
         return self.max_line_width;
+    }
+
+    /// Upstream `_overlayWidgetsMinWidth` input to the content width.
+    pub fn setOverlayMinWidth(self: *ViewLayout, width: usize) void {
+        const value: f64 = @floatFromInt(width);
+        if (self.overlay_min_width == value) return;
+        self.overlay_min_width = value;
+        self.applyDimensions(true);
     }
 
     pub fn setScrollPosition(self: *ViewLayout, position: INewScrollPosition, immediate: bool) void {
@@ -272,6 +315,7 @@ test "view layout: dimensions, clamping and scroll events" {
     const allocator = testing.allocator;
     var layout = try ViewLayout.init(allocator, 100, 80, 20);
     defer layout.deinit();
+    layout.configure(false, 0, 0, 0);
 
     try testing.expectEqual(@as(f64, 0), layout.getCurrentScrollTop());
     try testing.expectEqual(@as(f64, 100), layout.getScrollHeight());
@@ -287,10 +331,44 @@ test "view layout: dimensions, clamping and scroll events" {
     try testing.expectEqual(@as(f64, 0), layout.getCurrentScrollTop());
 }
 
+test "view layout: scrollBeyondLastLine lets the last line reach the top" {
+    const allocator = testing.allocator;
+    var layout = try ViewLayout.init(allocator, 100, 80, 20);
+    defer layout.deinit();
+    layout.configure(true, 0, 0, 0);
+
+    // 100 lines + (20 viewport rows - 1) of trailing scroll space.
+    try testing.expectEqual(@as(f64, 119), layout.getScrollHeight());
+    layout.setScrollPositionNow(.{ .scrollTop = 1000 });
+    try testing.expectEqual(@as(f64, 99), layout.getCurrentScrollTop());
+
+    layout.configure(false, 0, 0, 0);
+    try testing.expectEqual(@as(f64, 100), layout.getScrollHeight());
+    try testing.expectEqual(@as(f64, 80), layout.getCurrentScrollTop());
+}
+
+test "view layout: padding and scrollBeyondLastColumn extend content" {
+    const allocator = testing.allocator;
+    var layout = try ViewLayout.init(allocator, 4, 80, 20);
+    defer layout.deinit();
+    layout.configure(true, 5, 2, 3);
+
+    // Padding belongs to LinesLayout (4 + 5); the viewport remainder below
+    // the last line is 20 - 1 - 3 = 16 rows.
+    try testing.expectEqual(@as(f64, 25), layout.getScrollHeight());
+    try testing.expectEqual(@as(f64, 2), layout.getVerticalOffsetForLineNumber(1, false));
+
+    layout.setMaxLineWidth(12);
+    // max line width + scrollBeyondLastColumn * one cell.
+    try testing.expectEqual(@as(f64, 17), layout.getContentWidth());
+    try testing.expectEqual(@as(f64, 80), layout.getScrollWidth());
+}
+
 test "view layout: short documents clamp to the first line and report the viewport height" {
     const allocator = testing.allocator;
     var layout = try ViewLayout.init(allocator, 4, 80, 20);
     defer layout.deinit();
+    layout.configure(false, 0, 0, 0);
 
     try testing.expectEqual(@as(f64, 20), layout.getScrollHeight());
     layout.setScrollPositionNow(.{ .scrollTop = 5 });
@@ -301,6 +379,7 @@ test "view layout: viewport data covers the visible lines" {
     const allocator = testing.allocator;
     var layout = try ViewLayout.init(allocator, 100, 80, 20);
     defer layout.deinit();
+    layout.configure(false, 0, 0, 0);
 
     layout.setScrollPositionNow(.{ .scrollTop = 10 });
     var data = try layout.getLinesViewportData(allocator);
@@ -319,6 +398,7 @@ test "view layout: line insert/delete keeps the scroll position valid" {
     const allocator = testing.allocator;
     var layout = try ViewLayout.init(allocator, 100, 80, 20);
     defer layout.deinit();
+    layout.configure(false, 0, 0, 0);
 
     layout.setScrollPositionNow(.{ .scrollTop = 80 });
     layout.onLinesDeleted(1, 90);
@@ -337,6 +417,7 @@ test "view layout: smooth scrolling is immediate in the terminal" {
     const allocator = testing.allocator;
     var layout = try ViewLayout.init(allocator, 100, 80, 20);
     defer layout.deinit();
+    layout.configure(false, 0, 0, 0);
 
     layout.setScrollPositionSmooth(.{ .scrollTop = 40 });
     try testing.expectEqual(@as(f64, 40), layout.getCurrentScrollTop());
@@ -347,6 +428,7 @@ test "view layout: whitespace transactions update scroll dimensions and viewport
     const allocator = testing.allocator;
     var layout = try ViewLayout.init(allocator, 10, 80, 4);
     defer layout.deinit();
+    layout.configure(false, 0, 0, 0);
     var id: []const u8 = undefined;
     const Accessor = view_model.IWhitespaceChangeAccessor;
     try testing.expect(try layout.changeWhitespace(&id, struct {
@@ -386,6 +468,7 @@ test "view layout: whitespace transactions update scroll dimensions and viewport
 test "view layout: content size event is independent of viewport-clamped scroll dimensions" {
     var layout = try ViewLayout.init(testing.allocator, 4, 80, 20);
     defer layout.deinit();
+    layout.configure(false, 0, 0, 0);
     const Observer = struct {
         last: ?ContentSizeChangedEvent = null,
         fn onChanged(change: ContentSizeChangedEvent, self: *@This()) !void {

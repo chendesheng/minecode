@@ -84,7 +84,7 @@ pub const ZoneWidget = struct {
     }
 
     pub fn refresh(self: *ZoneWidget) !void {
-        try self.view.viewZones().changeViewZones(self, apply);
+        _ = try self.view.viewZones().changeViewZones(self, apply);
         self.view.invalidate();
     }
 
@@ -94,7 +94,7 @@ pub const ZoneWidget = struct {
     }
 
     pub fn hide(self: *ZoneWidget) void {
-        if (self.zone_id != null) self.view.viewZones().changeViewZones(self, remove) catch {};
+        if (self.zone_id != null) _ = self.view.viewZones().changeViewZones(self, remove) catch {};
         const ids = self.editor.model.deltaDecorations(self.marker, &.{}, 0) catch &.{};
         self.allocator.free(ids);
         self.allocator.free(self.marker);
@@ -120,11 +120,19 @@ pub const ZoneWidget = struct {
         const root = try doc.createElement(.div);
         errdefer doc.destroy(root);
         try root.addClass(css.Class.zone_widget);
-        root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+        root.setStyle(.{
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .border = if (self.options.show_frame and self.view.cellBorders()) .{ .top = 1, .bottom = 1 } else .{},
+            .border_color = if (self.view.cellBorders()) self.frame_color else null,
+        });
         try root.setAttribute("role", "presentation");
         if (!self.options.is_accessible) try root.setAttribute("aria-hidden", "true");
         const container = try doc.createElement(.div);
         try container.addClass(css.Class.zone_widget_container);
+        // Upstream applies the frame color as 1 px top/bottom borders when
+        // `showFrame` is set; the terminal paints the same edges on the cell
+        // border plane.
         container.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
         _ = try root.appendChild(container);
         self.left = info.left;
@@ -167,8 +175,12 @@ pub const ZoneWidget = struct {
             .move => {
                 const drag = self.resize orelse return false;
                 const desired = @as(isize, @intCast(drag.height)) + @as(isize, @intCast(event.y)) - @as(isize, @intCast(drag.start_y));
-                if (desired > 5 and desired < 35 and self.height != @as(usize, @intCast(desired))) {
-                    self.height = @intCast(desired);
+                // Keep the drag inside the editor viewport; the old fixed
+                // 35-row cap could exceed a short terminal.
+                const max_height: isize = @intCast(@max(6, self.editor.textHeight() -| 1));
+                const clamped = std.math.clamp(desired, 6, max_height);
+                if (self.height != @as(usize, @intCast(clamped))) {
+                    self.height = @intCast(clamped);
                     try self.refresh();
                 }
                 return true;

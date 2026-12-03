@@ -252,7 +252,7 @@ pub const CodeLensContribution = struct {
         if (self.widgets.items.len != 0) {
             std.debug.assert(self.view_bound and self.editor.hasModel());
             const anchor = scroll.capture(self.editor);
-            self.zones.changeViewZones(self, removeWidgets) catch {};
+            _ = self.zones.changeViewZones(self, removeWidgets) catch {};
             anchor.restore(self.editor);
         }
         if (self.model) |model| self.disposeModel(model);
@@ -384,7 +384,7 @@ pub const CodeLensContribution = struct {
         self.cancelFetch();
         self.resolve_task.schedule(null);
         self.cancelResolves();
-        try self.zones.changeViewZones(self, reanchorWidgets);
+        _ = try self.zones.changeViewZones(self, reanchorWidgets);
         self.scheduleFetch();
     }
 
@@ -466,7 +466,7 @@ pub const CodeLensContribution = struct {
     fn renderSymbols(self: *CodeLensContribution, model: *model_mod.CodeLensModel) !void {
         const anchor = scroll.capture(self.editor);
         defer anchor.restore(self.editor);
-        try self.zones.changeViewZones(.{ self, model }, struct {
+        _ = try self.zones.changeViewZones(.{ self, model }, struct {
             fn run(ctx: struct { *CodeLensContribution, *model_mod.CodeLensModel }, accessor: browser.IViewZoneChangeAccessor) !void {
                 const owner = ctx[0];
                 const items = ctx[1].lenses.items;

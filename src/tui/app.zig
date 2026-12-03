@@ -1415,8 +1415,9 @@ fn viewModelColumnAtViewLineStart(context: *anyopaque, position: Position) usize
 /// Hides the hardware cursor when it has no cell, otherwise moves it to the
 /// view's caret and shows it.
 fn syncCursor(out: *Io.Writer, view: *View) !void {
-    if (view.cursorCell()) |cell| {
-        try tui.moveCursor(out, .{ .row = cell.row + 1, .col = cell.col + 1 });
+    if (view.cursorPresentation()) |cursor| {
+        try tui.moveCursor(out, .{ .row = cursor.cell.row + 1, .col = cursor.cell.col + 1 });
+        try ui.screen.setCursorStyle(out, cursor.shape, cursor.blinking);
         try tui.showCursor(out);
     } else {
         try tui.hideCursor(out);
@@ -1437,12 +1438,16 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
     const view = try View.init(allocator, editor);
     defer view.deinit();
     try view.setScrollbarWidth(0);
+    // The preview is its own focused editor surface; without the focus event
+    // the view cursors stay hidden and `--preview` never shows a caret.
+    _ = view.setFocused(true);
     try setPreviewStatus(editor, view);
     // The preview owns the whole terminal surface, so it can emit OSC 22
     // directly from `View.render`.
     view.setPointerShapes(true);
 
     try view.renderAnsi(out);
+    try syncCursor(out, view);
     try out.flush();
 
     var input_buffer = try ArrayList(u8).initCapacity(allocator, 256);
@@ -1454,6 +1459,7 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
             if (features.dispatchResponses(false)) {
                 try setPreviewStatus(editor, view);
                 try view.renderAnsi(out);
+                try syncCursor(out, view);
                 try out.flush();
             }
         }
@@ -1464,6 +1470,7 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
             view.invalidate();
             try tui.clearScreen(out);
             try view.renderAnsi(out);
+            try syncCursor(out, view);
             try out.flush();
             continue;
         }
@@ -1503,6 +1510,7 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
         }
         if (redraw) {
             try view.renderAnsi(out);
+            try syncCursor(out, view);
             try out.flush();
         }
     }
@@ -2699,6 +2707,9 @@ test "app: Helix mouse reset keeps wrapped sticky header and body click targets"
     try helix.enable();
     editor.setWordWrapOverride(.on);
     editor.setViewport(60, 50);
+    // This test pins the wrapped-row sticky targets; scroll-beyond would let
+    // the viewport start past the last sticky parent.
+    editor.viewLayout().configure(false, 0, 0, 0);
 
     const Sticky = @import("../vs/editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController;
     const sticky = editor.getContribution(Sticky).?;

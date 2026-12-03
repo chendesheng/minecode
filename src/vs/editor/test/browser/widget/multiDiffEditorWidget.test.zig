@@ -200,6 +200,30 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(f.widget.activeControl().?.paneWidths().original > 0);
         }
 
+        test "View: MultiDiffEditorWidget paints and drags a scrollbar" {
+            const a = try textItem("/first.txt", "a\nb\nc", "A\nB\nC");
+            defer a.release();
+            const b = try textItem("/second.txt", "x\ny\nz", "X\nY\nZ");
+            defer b.release();
+            const c = try textItem("/third.txt", "one\ntwo\nthree", "ONE\nTWO\nTHREE");
+            defer c.release();
+            var f: Fixture = .{};
+            try f.init(&.{ a, b, c }, .noCardsNonCompact, 80, 5);
+            defer f.deinit();
+            var frame = try ui.Frame.init(testing.allocator, 80, 5);
+            defer frame.deinit();
+            frame.begin();
+            try f.widget.paint(&frame, 0, 0, 80, 5);
+            const thumb = frame.next.bg[frame.next.index(79, 0)];
+            const background = frame.next.bg[frame.next.index(78, 0)];
+            try testing.expect(thumb != background);
+            var down = ui.MouseEvent{ .kind = .down, .x = 79, .y = 4, .button = .left };
+            try testing.expect(try f.widget.dispatchMouse(&down));
+            try testing.expect(f.widget.impl.scroll_view.layout.scrollTop > 0);
+            var up = ui.MouseEvent{ .kind = .up, .x = 79, .y = 4, .button = .left };
+            try testing.expect(try f.widget.dispatchMouse(&up));
+        }
+
         test "View: MultiDiffEditorWidget exposes host view model and only visible templates" {
             const a = try textItem("/first.txt", "a\nb\nc\nd\ne\nf", "A\nB\nC\nD\nE\nF");
             defer a.release();

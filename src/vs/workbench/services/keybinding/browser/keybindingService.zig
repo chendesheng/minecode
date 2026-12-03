@@ -190,6 +190,18 @@ pub const KeybindingService = struct {
         return self.service.softDispatch(self.allocator, keyboard.interface()) catch resolver.no_matching_kb;
     }
 
+    /// Label of the first resolved keybinding for a command, borrowed for the
+    /// service lifetime. Used by menu accelerators.
+    pub fn labelForCommand(self: *const KeybindingService, command_id: []const u8) ?[]const u8 {
+        for (self.items.items) |item| {
+            const command = item.command orelse continue;
+            if (!std.mem.eql(u8, command, command_id)) continue;
+            const keybinding = item.resolvedKeybinding orelse continue;
+            return keybinding.getLabel();
+        }
+        return null;
+    }
+
     pub fn lastCommand(self: *const KeybindingService) ?[]const u8 {
         return self.last_command;
     }

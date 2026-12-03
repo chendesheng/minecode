@@ -220,6 +220,12 @@ pub const Tab = struct {
     inlay_hints_services: ?InlayHintsServices = null,
     hover_opener: ?MarkerHoverParticipantOpener = null,
     hover_menus: ?MarkerHoverMenuServices = null,
+    hover_clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
+    hover_keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
+    hover_keybinding_context: ?*anyopaque = null,
+    command_host: ?@import("../../../../editor/common/languages.zig").CommandHost = null,
+    sticky_menu_services: ?StickyMenuServices = null,
+    sticky_definition_host: ?StickyDefinitionHost = null,
     marker_navigation_services: ?MarkerNavigationServices = null,
     diff: ?*DiffView = null,
     multi_diff: ?*MultiDiffPane = null,
@@ -647,11 +653,39 @@ pub const Tab = struct {
         if (self.original_controllers) |controllers| controllers.attachCodeActionServices(services) catch {};
     }
 
-    pub fn attachHoverServices(self: *Tab, opener: MarkerHoverParticipantOpener, menus: MarkerHoverMenuServices) void {
+    pub fn attachCommandHost(self: *Tab, commands: @import("../../../../editor/common/languages.zig").CommandHost) void {
+        self.command_host = commands;
+        if (self.controllers) |controllers| controllers.setCommands(commands);
+        if (self.original_controllers) |controllers| controllers.setCommands(commands);
+    }
+
+    pub fn attachStickyDefinitionHost(self: *Tab, host: StickyDefinitionHost) void {
+        if (self.extension_editor != null or self.image_preview != null or self.terminal_input != null or self.markdown_panel != null or self.multi_diff != null) return;
+        self.sticky_definition_host = host;
+        if (self.controllers) |controllers| controllers.attachStickyDefinitionHost(host);
+    }
+
+    pub fn attachStickyMenuServices(self: *Tab, services: StickyMenuServices) void {
+        if (self.extension_editor != null or self.image_preview != null or self.terminal_input != null or self.markdown_panel != null or self.multi_diff != null) return;
+        self.sticky_menu_services = services;
+        if (self.controllers) |controllers| controllers.attachStickyMenuServices(services);
+    }
+
+    pub fn attachHoverServices(
+        self: *Tab,
+        opener: MarkerHoverParticipantOpener,
+        menus: MarkerHoverMenuServices,
+        clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService,
+        keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8,
+        keybinding_context: ?*anyopaque,
+    ) void {
         self.hover_opener = opener;
         self.hover_menus = menus;
-        if (self.controllers) |controllers| controllers.attachHoverServices(opener, menus);
-        if (self.original_controllers) |controllers| controllers.attachHoverServices(opener, menus);
+        self.hover_clipboard = clipboard;
+        self.hover_keybinding_label = keybinding_label;
+        self.hover_keybinding_context = keybinding_context;
+        if (self.controllers) |controllers| controllers.attachHoverServices(opener, menus, clipboard, keybinding_label, keybinding_context);
+        if (self.original_controllers) |controllers| controllers.attachHoverServices(opener, menus, clipboard, keybinding_label, keybinding_context);
     }
 
     pub fn attachMarkerNavigationServices(self: *Tab, services: MarkerNavigationServices) void {
@@ -717,7 +751,9 @@ pub const Tab = struct {
         if (self.rename_services) |services| try controllers.attachRenameServices(services);
         if (self.semantic_tokens_services) |services| try controllers.attachSemanticTokensServices(services);
         if (self.inlay_hints_services) |services| try controllers.attachInlayHintsServices(services);
-        if (self.hover_opener) |opener| if (self.hover_menus) |menus| controllers.attachHoverServices(opener, menus);
+        if (self.hover_opener) |opener| if (self.hover_menus) |menus| controllers.attachHoverServices(opener, menus, self.hover_clipboard, self.hover_keybinding_label, self.hover_keybinding_context);
+        if (self.sticky_menu_services) |services| controllers.attachStickyMenuServices(services);
+        if (self.sticky_definition_host) |host| controllers.attachStickyDefinitionHost(host);
         if (self.marker_navigation_services) |services| try controllers.attachMarkerNavigationServices(services);
         return controllers;
     }
@@ -1491,7 +1527,7 @@ fn requestViewRender(context: ?*anyopaque) void {
     view.invalidate();
 }
 
-fn SuggestControllerHostForView(view: *View) @import("../../../../editor/contrib/suggest/browser/suggestController.zig").SuggestControllerHost {
+fn SuggestControllerHostForView(view: *View, commands: ?@import("../../../../editor/common/languages.zig").CommandHost) @import("../../../../editor/contrib/suggest/browser/suggestController.zig").SuggestControllerHost {
     return .{
         .context = view,
         .text_height = viewTextHeight,
@@ -1499,7 +1535,64 @@ fn SuggestControllerHostForView(view: *View) @import("../../../../editor/contrib
         .request_frame = viewRequestFrame,
         .focus_editor = viewFocusEditor,
         .has_editor_focus = viewHasEditorFocus,
+        .quick_suggestions = viewQuickSuggestions,
+        .quick_suggestions_delay = viewQuickSuggestionsDelay,
+        .suggest_on_trigger_characters = viewSuggestOnTriggerCharacters,
+        .accept_suggestion_on_enter = viewAcceptSuggestionOnEnter,
+        .accept_suggestion_on_commit_character = viewAcceptSuggestionOnCommitCharacter,
+        .suggest_insert_mode_replace = viewSuggestInsertModeReplace,
+        .show_deprecated = viewShowDeprecated,
+        .suggest_filters = viewSuggestFilters,
+        .suggest_selection = viewSuggestSelection,
+        .suggest_show_status_bar = viewSuggestShowStatusBar,
+        .snippet_suggestions = viewSnippetSuggestions,
+        .commands = commands,
     };
+}
+
+fn viewQuickSuggestions(context: *anyopaque) @import("../../../../editor/common/config/editorOptions.zig").QuickSuggestionsOptions {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.quickSuggestions);
+}
+fn viewQuickSuggestionsDelay(context: *anyopaque) i32 {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.quickSuggestionsDelay);
+}
+fn viewSuggestOnTriggerCharacters(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.suggestOnTriggerCharacters);
+}
+fn viewAcceptSuggestionOnEnter(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.acceptSuggestionOnEnter);
+}
+fn viewAcceptSuggestionOnCommitCharacter(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.acceptSuggestionOnCommitCharacter);
+}
+fn viewSuggestInsertModeReplace(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.suggestInsertModeReplace();
+}
+fn viewShowDeprecated(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.showDeprecated);
+}
+fn viewSuggestFilters(context: *anyopaque) @import("../../../../editor/browser/config/terminalEditorConfiguration.zig").SuggestFilters {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.suggestFilters();
+}
+fn viewSuggestSelection(context: *anyopaque) @import("../../../../editor/browser/config/terminalEditorConfiguration.zig").SuggestSelection {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.suggestSelection();
+}
+fn viewSuggestShowStatusBar(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.suggestShowStatusBar();
+}
+fn viewSnippetSuggestions(context: *anyopaque) @import("../../../../editor/common/config/editorOptions.zig").SnippetSuggestions {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.snippetSuggestions();
 }
 
 const CodeActionController = @import("../../../../editor/contrib/codeAction/browser/codeActionController.zig").CodeActionController;
@@ -1524,6 +1617,17 @@ const CodeLensServices = struct {
 
 /// The per-tab editor contributions. Mirrors the construction order in the
 /// single-editor app so the find/hover/word/suggest behavior is identical.
+pub const StickyMenuServices = struct {
+    menu: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
+    commands: @import("../../../../editor/common/languages.zig").CommandHost,
+};
+
+pub const StickyDefinitionHost = struct {
+    context: *anyopaque,
+    go: *const fn (*anyopaque, @import("../../../../editor/common/core/position.zig").Position) void,
+    has: ?*const fn (*anyopaque, @import("../../../../editor/common/core/position.zig").Position) bool = null,
+};
+
 pub const Controllers = struct {
     allocator: Allocator,
     editor: *Editor,
@@ -1542,6 +1646,10 @@ pub const Controllers = struct {
     inlay_hover_participant: InlayHintsHover,
     participants: [3]hoverTypes.IEditorHoverParticipant,
     hover: ?*ContentHoverController,
+    clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
+    hover_keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
+    hover_keybinding_context: ?*anyopaque = null,
+    commands: ?@import("../../../../editor/common/languages.zig").CommandHost = null,
     glyph_hover: ?*@import("../../../../editor/contrib/hover/browser/glyphHoverController.zig").GlyphHoverController,
     word_highlighter: *WordHighlighterContribution,
     word_provider: WordBasedCompletionProvider,
@@ -1574,6 +1682,7 @@ pub const Controllers = struct {
     }
 
     pub fn setThemeColors(self: *Controllers, palette: ?*const theme_colors_mod.ThemeColors) void {
+        self.marker_hover_participant.setThemeColors(if (palette) |colors| colors.interface() else null);
         var code_background: ?ui.Color = null;
         if (palette) |colors| {
             if (colors.rawColor("textCodeBlock.background")) |raw| {
@@ -1594,6 +1703,12 @@ pub const Controllers = struct {
                 .selected_background = colors.color("editorSuggestWidget.selectedBackground", .{ 58, 62, 82 }),
                 .selected_foreground = colors.color("editorSuggestWidget.selectedForeground", .{ 255, 255, 255 }),
                 .scrollbar_foreground = colors.color("scrollbarSlider.background", .{ 160, 160, 170 }),
+                .border = colors.color("editorSuggestWidget.border", .{ 69, 69, 69 }),
+                .focus_border = colors.color("editorSuggestWidget.focusBorder", .{ 0, 122, 204 }),
+                .selected_icon = colors.color("editorSuggestWidget.selectedIconForeground", .{ 255, 255, 255 }),
+                .status_foreground = colors.color("editorSuggestWidgetStatus.foreground", .{ 204, 204, 204 }),
+                .highlight = colors.color("editorSuggestWidget.highlightForeground", .{ 140, 142, 150 }),
+                .focus_highlight = colors.color("editorSuggestWidget.focusHighlightForeground", .{ 140, 142, 150 }),
             };
             self.find.setTheme(.{
                 .background = colors.color("editorWidget.background", .{ 45, 45, 55 }),
@@ -1608,6 +1723,7 @@ pub const Controllers = struct {
                 .active_foreground = colors.color("inputOption.activeForeground", .{ 45, 45, 55 }),
                 .selection_background = selection_background,
                 .selection_foreground = selection_foreground,
+                .error_foreground = colors.color("errorForeground", .{ 244, 135, 113 }),
             });
             if (self.suggest) |suggest| suggest.setTheme(suggest_theme);
             const hover_theme = theme_colors_mod.ThemeColors.hoverTheme(palette);
@@ -1774,6 +1890,9 @@ pub const Controllers = struct {
             .request_frame = viewRequestFrame,
             .focus_editor = viewFocusEditor,
             .set_hover_decoration = setHoverModelDecoration,
+            .clipboard = self.clipboard,
+            .keybinding_label = self.hover_keybinding_label,
+            .keybinding_context = self.hover_keybinding_context,
             .coordinates = .{
                 .context = view,
                 .model_column_at_view_line_start = viewModelColumnAtViewLineStart,
@@ -1806,7 +1925,7 @@ pub const Controllers = struct {
         self.word_provider = WordBasedCompletionProvider.init();
         self.completion_providers[0] = self.word_provider.interface();
         self.completion_count = 1;
-        const suggest_host = SuggestControllerHostForView(view);
+        const suggest_host = SuggestControllerHostForView(view, self.commands);
         const suggest = try SuggestController.getOrCreate(editor, if (features != null) &.{} else self.completion_providers[0..self.completion_count], suggest_host, if (features) |service| &service.completion_provider else null);
         errdefer suggest.unbindHost();
         if (self.window) |window| suggest.attachWindow(window);
@@ -1842,13 +1961,40 @@ pub const Controllers = struct {
         if (self.hover != null) self.marker_hover_participant.code_actions = .{ .editor = self.editor, .registry = services.registry, .window = services.window };
     }
 
-    pub fn attachHoverServices(self: *Controllers, opener: MarkerHoverParticipantOpener, menus: MarkerHoverMenuServices) void {
+    pub fn attachHoverServices(
+        self: *Controllers,
+        opener: MarkerHoverParticipantOpener,
+        menus: MarkerHoverMenuServices,
+        clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService,
+        keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8,
+        keybinding_context: ?*anyopaque,
+    ) void {
         self.hover_opener = opener;
         self.hover_menus = menus;
+        self.clipboard = clipboard;
+        self.hover_keybinding_label = keybinding_label;
+        self.hover_keybinding_context = keybinding_context;
+        if (self.hover) |hover| {
+            hover.setClipboard(clipboard);
+            hover.setKeybindingResolver(keybinding_context, keybinding_label);
+        }
         if (self.hover != null) {
             self.marker_hover_participant.opener = opener;
             self.marker_hover_participant.menus = menus;
         }
+    }
+
+    pub fn attachStickyMenuServices(self: *Controllers, services: StickyMenuServices) void {
+        self.view.attachStickyMenuServices(services.menu, services.commands);
+    }
+
+    pub fn attachStickyDefinitionHost(self: *Controllers, host: StickyDefinitionHost) void {
+        self.view.attachStickyDefinition(host.context, host.go, host.has);
+    }
+
+    pub fn setCommands(self: *Controllers, commands: @import("../../../../editor/common/languages.zig").CommandHost) void {
+        self.commands = commands;
+        if (self.suggest) |suggest| suggest.setCommands(commands);
     }
 
     pub fn attachMarkerNavigationServices(self: *Controllers, services: MarkerNavigationServices) !void {
@@ -2089,9 +2235,13 @@ pub const MultiDiffBindingServices = struct {
         const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));
         self.original.attachLanguageRegistry(host.features);
         self.modified.attachLanguageRegistry(host.features);
+        if (host.commands) |commands| {
+            self.original.setCommands(commands);
+            self.modified.setCommands(commands);
+        }
         if (host.opener) |opener| if (host.hover_menus) |menus| {
-            self.original.attachHoverServices(opener, menus);
-            self.modified.attachHoverServices(opener, menus);
+            self.original.attachHoverServices(opener, menus, host.clipboard, host.keybinding_label, host.keybinding_context);
+            self.modified.attachHoverServices(opener, menus, host.clipboard, host.keybinding_label, host.keybinding_context);
         };
         if (host.marker_navigation) |services| {
             self.original.attachMarkerNavigationServices(services) catch {};

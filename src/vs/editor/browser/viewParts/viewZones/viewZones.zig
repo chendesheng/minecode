@@ -22,7 +22,9 @@ pub const ViewZones = struct {
     allocator: std.mem.Allocator,
     editor: ?*Editor = null,
     base: ViewPart = undefined,
-    zones: std.StringHashMapUnmanaged(Zone) = .empty,
+    /// Insertion-ordered like the upstream string-keyed object: overlapping
+    /// zone paint and `onDomNodeTop` notifications must follow creation order.
+    zones: std.StringArrayHashMapUnmanaged(Zone) = .empty,
     retired_nodes: std.ArrayList(*ui.Node) = .empty,
     render_error: ?anyerror = null,
 
@@ -78,8 +80,7 @@ pub const ViewZones = struct {
             self.base.deinit();
             editor.changeWhitespace(self, struct {
                 fn removeAll(zones: *ViewZones, accessor: WhitespaceAccessor) anyerror!void {
-                    var keys = zones.zones.keyIterator();
-                    while (keys.next()) |id| try accessor.remove(id.*);
+                    for (zones.zones.keys()) |id| try accessor.remove(id);
                 }
             }.removeAll) catch {};
         }
@@ -112,38 +113,54 @@ pub const ViewZones = struct {
         };
     }
 
+    /// Port of `ViewZones.changeViewZones`: returns whether any zone was
+    /// added, removed or laid out, and invalidates the change accessor once the
+    /// callback returns (upstream replaces its methods with `invalidFunc`).
     pub fn changeViewZones(
         self: *ViewZones,
         context: anytype,
         comptime callback: fn (@TypeOf(context), IViewZoneChangeAccessor) anyerror!void,
-    ) !void {
+    ) !bool {
         const editor = self.editor orelse return error.ViewZonePartNotAttached;
         const Transaction = struct {
             owner: *ViewZones,
             user_context: @TypeOf(context),
+            zones_changed: bool = false,
+
             fn run(transaction: *@This(), whitespace: WhitespaceAccessor) anyerror!void {
                 var accessor = TransactionAccessor{
                     .owner = transaction.owner,
                     .whitespace = whitespace,
+                    .changed = &transaction.zones_changed,
                 };
                 try callback(transaction.user_context, accessor.interface());
+                accessor.invalidated = true;
             }
         };
         var transaction = Transaction{ .owner = self, .user_context = context };
-        try editor.changeWhitespace(&transaction, Transaction.run);
+        _ = try editor.changeWhitespace(&transaction, Transaction.run);
+        return transaction.zones_changed;
     }
 
     const TransactionAccessor = struct {
         owner: *ViewZones,
         whitespace: WhitespaceAccessor,
+        changed: *bool,
+        invalidated: bool = false,
 
         fn interface(self: *TransactionAccessor) IViewZoneChangeAccessor {
             return .{ .context = self, .add_zone = add, .remove_zone = remove, .layout_zone = layout };
         }
 
+        fn ensureValid(self: *const TransactionAccessor) !void {
+            if (self.invalidated) return error.InvalidViewZoneChangeAccessor;
+        }
+
         fn add(context: *anyopaque, delegate: IViewZone) anyerror![]const u8 {
             const self: *TransactionAccessor = @ptrCast(@alignCast(context));
+            try self.ensureValid();
             const owner = self.owner;
+            self.changed.* = true;
             try owner.zones.ensureUnusedCapacity(owner.allocator, 1);
             const props = owner.computeProps(delegate);
             const ordinal = delegate.ordinal orelse if (delegate.after_column) |col| @as(i32, @intCast(@min(col, std.math.maxInt(i32)))) else 10000;
@@ -156,8 +173,10 @@ pub const ViewZones = struct {
 
         fn remove(context: *anyopaque, id: []const u8) anyerror!void {
             const self: *TransactionAccessor = @ptrCast(@alignCast(context));
+            try self.ensureValid();
             const owner = self.owner;
             const zone = owner.zones.get(id) orelse return;
+            self.changed.* = true;
             try owner.retired_nodes.ensureUnusedCapacity(owner.allocator, 2);
             try self.whitespace.remove(id);
             // Dispose focus and hit-testing immediately. Recycling waits for
@@ -171,14 +190,16 @@ pub const ViewZones = struct {
                 node.remove();
                 owner.retired_nodes.appendAssumeCapacity(node);
             }
-            _ = owner.zones.remove(id);
+            _ = owner.zones.orderedRemove(id);
             owner.base.handler.forceShouldRender();
         }
 
         fn layout(context: *anyopaque, id: []const u8, delegate: IViewZone) anyerror!void {
             const self: *TransactionAccessor = @ptrCast(@alignCast(context));
+            try self.ensureValid();
             const owner = self.owner;
             const zone = owner.zones.getPtr(id) orelse return;
+            self.changed.* = true;
             const props = owner.computeProps(delegate);
             try self.whitespace.changeOne(id, props.after_view_line, @floatFromInt(props.height));
             zone.delegate = delegate;
@@ -246,8 +267,7 @@ pub const ViewZones = struct {
 
     fn render(part: *ViewPart, ctx: *rendering.RestrictedRenderingContext) void {
         const self: *ViewZones = @fieldParentPtr("base", part);
-        var values = self.zones.valueIterator();
-        while (values.next()) |zone| zone.visible = false;
+        for (self.zones.values()) |*zone| zone.visible = false;
         for (ctx.viewportData.whitespaceViewportData) |whitespace| {
             const zone = self.zones.getPtr(whitespace.id) orelse continue;
             if (zone.props.hidden or whitespace.height <= 0) continue;
@@ -255,8 +275,7 @@ pub const ViewZones = struct {
             zone.top = ctx.getScrolledTopFromAbsoluteTop(whitespace.verticalOffset);
             zone.height = @intFromFloat(whitespace.height);
         }
-        values = self.zones.valueIterator();
-        while (values.next()) |zone| {
+        for (self.zones.values()) |*zone| {
             if (zone.delegate.on_dom_node_top) |notify| notify(zone.delegate.context, if (zone.visible) zone.top else ctx.getScrolledTopFromAbsoluteTop(-1000000));
         }
     }
@@ -277,15 +296,13 @@ pub const ViewZones = struct {
     /// Release any mounted child surfaces before the containing DOM is
     /// cleared. The normal zone delegates own no native resources.
     pub fn prepareNodeReset(self: *ViewZones) void {
-        var values = self.zones.valueIterator();
-        while (values.next()) |zone| {
+        for (self.zones.values()) |*zone| {
             if (zone.content.node != null) if (zone.delegate.on_before_node_removed) |notify| notify(zone.delegate.context);
         }
     }
 
     pub fn resetNodes(self: *ViewZones) void {
-        var values = self.zones.valueIterator();
-        while (values.next()) |zone| {
+        for (self.zones.values()) |*zone| {
             zone.content = .{};
             zone.margin = .{};
             zone.dirty = true;
@@ -305,8 +322,7 @@ pub const ViewZones = struct {
         }
         self.releaseRetiredNodes(host);
         const viewport_height = if (self.editor) |editor| editor.textHeight() else 0;
-        var values = self.zones.valueIterator();
-        while (values.next()) |zone| {
+        for (self.zones.values()) |*zone| {
             const left = if (zone.delegate.full_editor_width) 0 else gutter;
             const width = text_width + if (zone.delegate.full_editor_width) gutter else 0;
             try renderNode(doc, host, content_root, &zone.content, zone, zone.delegate.build, zone.delegate.update, zone.delegate.on_before_node_removed, left, width, scroll_left, viewport_height);

@@ -246,10 +246,12 @@ fn renderOriginalLine(allocator: std.mem.Allocator, doc: *ui.Document, content: 
     _ = try content.appendChild(line);
 }
 
-pub fn renderMargin(doc: *ui.Document, info: RenderInfo, render_indicators: bool, color: ui.Color) !*ui.Node {
+pub fn renderMargin(doc: *ui.Document, info: RenderInfo, render_indicators: bool, color: ui.Color, background: ui.Color) !*ui.Node {
     const root = try doc.createElement(.div);
     errdefer doc.destroy(root);
-    root.setStyle(.{ .height = .{ .percent = 100 }, .width = .{ .percent = 100 } });
+    // Upstream `.inline-deleted-margin-view-zone` paints the removed-gutter
+    // tint behind the deleted-code margin.
+    root.setStyle(.{ .height = .{ .percent = 100 }, .width = .{ .percent = 100 }, .background = background });
     if (!render_indicators or info.width == 0) return root;
     for (0..(info.visible_end_row orelse info.height) -| info.visible_start_row) |row| {
         const marker = try doc.createElement(.div);

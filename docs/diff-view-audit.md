@@ -677,6 +677,30 @@ decorations have no gutter classes. The regression checks that glyph-margin
 layout does not force the bracket tree to materialize. This fixes a real
 unnecessary dependency, not the dominant large-file initial rendering cost.
 
+
+> **Current status (2026-12-03).** This document describes the implementation as
+> audited on 2026-11-26 and is retained as history. The portable diff pipeline
+> has since been reworked: dedicated `diffEditorViewZones/`, `gutterFeature.zig`,
+> `overviewRulerFeature.zig`, `hideUnchangedRegionsFeature.zig`,
+> `movedBlocksLinesFeature.zig`, `revertButtonsFeature.zig`,
+> `accessibleDiffViewer.zig` and `diffEditorSash.zig` now exist; the diff chrome
+> is a retained DOM surface; multi-diff has a vertical scrollbar; pure-deletion
+> fillers show revert arrows; unchanged/deleted/moved/overview/gutter chrome is
+> themed. The current render verdicts and remaining gaps are tracked in
+> `docs/view-audit.md` §D. Sections below that say "absent", "no", or
+> "ad-hoc" are historical unless the current-status table explicitly keeps them.
+>
+> | Area | Current state | Remaining gap |
+> |---|---|---|
+> | View zones / inline deleted code | Ported `diffEditorViewZones` with fillers, margins and revert arrows. | D4 tint now ported; horizontal/DOM parity not claimed. |
+> | Gutter / toolbar | Ported gutter feature with cursor-driven hunk, toolbar pills and themed separators. | Hover/active pill colors, modified-edge separator (D6). |
+> | Overview ruler | Combined two-lane ruler, thumb above markers, themed background, click/wheel. | Hover/active thumb states (D8). |
+> | Moved blocks | Connectors, compare state, four-line padding. | — |
+> | Hidden unchanged regions | Disclosure widgets, counts, breadcrumbs, collapse/show-all commands, themed center. | Browser shadow is **T**. |
+> | Revert / accessible viewer | Revert buttons and the accessible diff viewer are ported. | — |
+> | Multi-diff | Header separators/status colors, vertical scrollbar. | Compact borders, horizontal bar (D2/D5). |
+> | Diff chrome | Retained document/root. | Per-frame child rebuild and under-editor blit order (D10). |
+
 ## 0. Historical re-audit update (2026-11-26)
 
 The source tree changed substantially after the first audit, mainly through the
@@ -861,6 +885,8 @@ several coordinate bugs (the view line no longer equals the model line).
 
 ### 2.3 File/feature map
 
+> Historical subsection: the current implementation supersedes the findings below. See the current-status table above and `docs/view-audit.md` §D.
+
 | Upstream | Local | Status | Note |
 |---|---|---|---|
 | `diffEditorWidget.ts` | `diffEditorWidget.zig` | **Ad-hoc collapse** | Generic `DiffEditorWidget(View)` with the terminal view injected by the composition root; one widget still owns panes, decorations, gutter, input and layout. No `View`/view-part/feature lifecycle. |
@@ -884,6 +910,8 @@ several coordinate bugs (the view line no longer equals the model line).
 ## 3. Missing UI elements
 
 ### 3.1 Complete visual-element checklist
+
+> Historical subsection: the current implementation supersedes the findings below. See the current-status table above and `docs/view-audit.md` §D.
 
 | Element | Upstream | Local | Effect |
 |---|---|---|---|
@@ -1016,6 +1044,8 @@ decoration instead of the upstream `diff-range-empty` marker.
 
 ### 3.5 Center gutter/toolbar and current hunk
 
+> Historical subsection: the current implementation supersedes the findings below. See the current-status table above and `docs/view-audit.md` §D.
+
 `paintGutter` (`diffEditorWidget.zig:659-688`) paints one cell:
 
 * it scans all mappings for every visible row;
@@ -1038,6 +1068,8 @@ The marker coordinate bug is detailed in §5.1.
 
 ### 3.6 Split sash
 
+> Historical subsection: the current implementation supersedes the findings below. See the current-status table above and `docs/view-audit.md` §D.
+
 `dispatchMouse` (`diffEditorWidget.zig:707-749`) treats the one gutter cell as
 the drag target and stores `split_ratio`. Missing compared with upstream
 `DiffEditorSash` / `SashLayout`
@@ -1053,6 +1085,8 @@ the drag target and stores `split_ratio`. Missing compared with upstream
 * no boundary sashes.
 
 ### 3.7 Overview ruler
+
+> Historical subsection: the current implementation supersedes the findings below. See the current-status table above and `docs/view-audit.md` §D.
 
 Local behavior is per-side: whole-line decorations carry `overviewRuler`
 entries (`diffEditorDecorations.zig:291-299`) and the normal editor scrollbar
@@ -1078,6 +1112,8 @@ remaining gaps are that the combined interaction is absent and the option is not
 a real layout toggle.
 
 ### 3.8 Moved blocks
+
+> Historical subsection: the current implementation supersedes the findings below. See the current-status table above and `docs/view-audit.md` §D.
 
 Only model decorations exist:
 
@@ -1105,6 +1141,8 @@ numbers** instead of the aligned display rows used by the rest of the aligned
 representation, so they can be misplaced after any filler row.
 
 ### 3.9 Hidden-unchanged regions
+
+> Historical subsection: the current implementation supersedes the findings below. See the current-status table above and `docs/view-audit.md` §D.
 
 Local `hide_unchanged_regions` is implemented by adding collapsed user-defined
 folding ranges to the aligned snapshot models
@@ -1399,6 +1437,8 @@ per-input renders, or the gutter scan dominates on the user's data.
 
 ## 5. Coordinate, navigation and state correctness
 
+> Historical subsection: the current implementation supersedes the findings below. See the current-status table above and `docs/view-audit.md` §D.
+
 These are not merely cosmetic; they produce missing/misplaced UI and wrong
 navigation in the current implementation.
 
@@ -1535,6 +1575,8 @@ accessibility signal for deleted/inserted/modified lines.
 
 ## 6. Test coverage gaps
 
+> Historical subsection: the current implementation supersedes the findings below. See the current-status table above and `docs/view-audit.md` §D.
+
 There are 29 test declarations across the diff editor files and the workbench
 diff-pane file (plus the separate workbench integration test), but they are
 concentrated on model/decorations/alignment helpers. The diff widget/pane
@@ -1582,6 +1624,8 @@ which is why misplaced moved blocks and missing/misplaced gutter markers pass.
 ---
 
 ## 7. Documentation drift
+
+> Historical subsection: the current implementation supersedes the findings below. See the current-status table above and `docs/view-audit.md` §D.
 
 The current docs overstate the port and/or contradict each other:
 

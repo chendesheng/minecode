@@ -46,6 +46,9 @@ pub const RenderHost = struct {
     on_contents_changed: ?*const fn (context: ?*anyopaque) void = null,
     set_minimum_dimensions: ?*const fn (context: ?*anyopaque, width: usize, height: usize) void = null,
     focus: ?*const fn (context: ?*anyopaque) void = null,
+    clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
+    keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
+    keybinding_context: ?*anyopaque = null,
 };
 
 pub const HoverPositions = struct {
@@ -83,6 +86,7 @@ pub const RenderedContentHover = struct {
     ) !*RenderedContentHover {
         const status_bar = try allocator.create(EditorHoverStatusBar);
         status_bar.* = EditorHoverStatusBar.init(allocator);
+        status_bar.setKeybindingResolver(host.keybinding_context, host.keybinding_label);
         const self = allocator.create(RenderedContentHover) catch |err| {
             status_bar.deinit();
             allocator.destroy(status_bar);
@@ -152,7 +156,28 @@ pub const RenderedContentHover = struct {
             if (index > 0) try accessible.appendSlice("\n\n");
             try accessible.appendSlice(part.accessible_content);
         }
+        if (self.status_bar.actions.items.len > 0) {
+            try accessible.appendSlice("\n\n");
+            const description = try self.status_bar.accessibleDescription(allocator);
+            defer allocator.free(description);
+            try accessible.appendSlice(description);
+        }
         self.accessible_text = try accessible.toOwnedSlice();
+
+        if (host.clipboard) |clipboard| {
+            var allow_copy = false;
+            for (self.parts) |part| {
+                if (part.accessible_content.len == 0) continue;
+                for (participants) |participant| {
+                    if (part.hover_part.owner == participant.context and participant.hide_copy_button != true) {
+                        allow_copy = true;
+                        break;
+                    }
+                }
+                if (allow_copy) break;
+            }
+            if (allow_copy) try self.status_bar.addCopyAction(clipboard, self.accessible_text);
+        }
 
         return self;
     }

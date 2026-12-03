@@ -248,6 +248,7 @@ pub const OverviewDecoration = struct {
     start_line_number: usize,
     end_line_number: usize,
     color: [3]u8,
+    theme_id: ?[]const u8 = null,
     lane: OverviewLane = .center,
     z_index: i32 = 0,
 };
@@ -265,6 +266,9 @@ pub const IViewModel = struct {
     remove_view_event_handler: ?*const fn (context: *anyopaque, handler: *anyopaque) void = null,
     /// Optional upstream `getSelections` access used by the whitespace overlay.
     get_selections: ?*const fn (context: *anyopaque) []const @import("./core/selection.zig").Selection = null,
+    /// Upstream `IViewModel.setFocus`. Optional because the terminal host's
+    /// projection may not own a separate view model.
+    set_focus: ?*const fn (context: *anyopaque, focused: bool) void = null,
     getLineMinColumn: *const fn (context: *anyopaque, lineNumber: usize) usize,
     getLineMaxColumn: *const fn (context: *anyopaque, lineNumber: usize) usize,
     /// Upstream `IViewModel.getLineCount`.
@@ -293,6 +297,10 @@ pub const IViewModel = struct {
         options: BracketGuideOptions,
         allocator: std.mem.Allocator,
     ) anyerror![]LineGuides,
+
+    pub fn setFocus(self: IViewModel, focused: bool) void {
+        if (self.set_focus) |set_focus| set_focus(self.context, focused);
+    }
 
     pub fn lineMinColumn(self: IViewModel, line_number: usize) usize {
         return self.getLineMinColumn(self.context, line_number);
@@ -560,6 +568,8 @@ pub const IViewLayout = struct {
     /// Upstream `IViewLayout.setMaxLineWidth`; defaults to a no-op so test
     /// stubs that do not track line width can omit it.
     set_max_line_width: *const fn (context: *anyopaque, max_line_width: f64) void = noopSetMaxLineWidth,
+    /// Upstream overlay-widget minimum content width.
+    set_overlay_min_width: ?*const fn (context: *anyopaque, width: usize) void = null,
     /// Upstream view-layout scroll boundary for reveal requests.
     set_scroll_position: ?*const fn (context: *anyopaque, position: @import("../../base/common/scrollable.zig").INewScrollPosition, scroll_type: @import("./editorCommon.zig").ScrollType) void = null,
     validate_scroll_position: ?*const fn (context: *anyopaque, position: @import("../../base/common/scrollable.zig").INewScrollPosition) @import("../../base/common/scrollable.zig").IScrollPosition = null,
@@ -590,5 +600,9 @@ pub const IViewLayout = struct {
 
     pub fn setMaxLineWidth(self: IViewLayout, max_line_width: f64) void {
         self.set_max_line_width(self.context, max_line_width);
+    }
+
+    pub fn setOverlayMinWidth(self: IViewLayout, width: usize) void {
+        if (self.set_overlay_min_width) |set| set(self.context, width);
     }
 };

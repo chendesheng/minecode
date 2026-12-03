@@ -189,8 +189,15 @@ pub const Surface = struct {
         }
         const surface = &self.surface.?;
         const doc = surface.document();
-        doc.clear();
-        const root = try doc.createElement(.div);
+        // Retain the document and its root across paints; rebuild only the
+        // bounded chrome children. `doc.clear()` would recycle every node and
+        // reset focus/hover even when the visible chrome is unchanged.
+        const root = doc.root orelse blk: {
+            const created = try doc.createElement(.div);
+            doc.setRoot(created);
+            break :blk created;
+        };
+        doc.destroyChildren(root);
         root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -199,7 +206,6 @@ pub const Surface = struct {
             .height = .{ .cells = @floatFromInt(height) },
             .overflow = .hidden,
         });
-        doc.setRoot(root);
         self.rects.clearRetainingCapacity();
         return Canvas.init(self.allocator, doc, root, &self.rects);
     }

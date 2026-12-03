@@ -17,6 +17,7 @@ pub fn Tests(comptime ViewType: type) type {
             editor: *Editor,
             editor_focused: bool = true,
             frames: usize = 0,
+            command_runs: usize = 0,
 
             fn textHeight(context: *anyopaque) usize {
                 const self: *Harness = @ptrCast(@alignCast(context));
@@ -37,6 +38,11 @@ pub fn Tests(comptime ViewType: type) type {
             fn hasEditorFocus(context: *anyopaque) bool {
                 const self: *Harness = @ptrCast(@alignCast(context));
                 return self.editor_focused;
+            }
+
+            fn executeCommand(context: *anyopaque, _: @import("../../../../common/languages.zig").Command) anyerror!void {
+                const self: *Harness = @ptrCast(@alignCast(context));
+                self.command_runs += 1;
             }
         };
 
@@ -60,6 +66,7 @@ pub fn Tests(comptime ViewType: type) type {
                 .request_frame = Harness.requestFrame,
                 .focus_editor = Harness.focusEditor,
                 .has_editor_focus = Harness.hasEditorFocus,
+                .commands = .{ .context = @ptrCast(&harness), .execute = Harness.executeCommand },
             });
             var queue = @import("../../../../../base/common/windowDispatch.zig").Queue{ .io = io };
             defer controller.deinit();
@@ -109,6 +116,7 @@ pub fn Tests(comptime ViewType: type) type {
                 .request_frame = Harness.requestFrame,
                 .focus_editor = Harness.focusEditor,
                 .has_editor_focus = Harness.hasEditorFocus,
+                .commands = .{ .context = @ptrCast(&harness), .execute = Harness.executeCommand },
             });
             defer controller.deinit();
 
@@ -158,6 +166,7 @@ pub fn Tests(comptime ViewType: type) type {
                 .request_frame = Harness.requestFrame,
                 .focus_editor = Harness.focusEditor,
                 .has_editor_focus = Harness.hasEditorFocus,
+                .commands = .{ .context = @ptrCast(&harness), .execute = Harness.executeCommand },
             });
             defer controller.deinit();
             try view.addContentWidget(controller.widgetInterface());
@@ -234,7 +243,93 @@ pub fn Tests(comptime ViewType: type) type {
                 .request_frame = Harness.requestFrame,
                 .focus_editor = Harness.focusEditor,
                 .has_editor_focus = Harness.hasEditorFocus,
+                .commands = .{ .context = @ptrCast(harness), .execute = Harness.executeCommand },
             });
+        }
+
+        test "SuggestController: accepted items execute their completion command" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try Editor.createFromText(allocator, io, "a", "test.txt", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const items = [_]completion.CompletionItem{.{
+                .label = "alpha",
+                .insert_text = "alpha",
+                .command = .{ .id = "test.afterAccept", .title = "After accept" },
+            }};
+            var provider = StaticProvider{ .items = &items };
+            const providers = [_]completion.CompletionItemProvider{provider.interface()};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+            _ = try controller.model.triggerExplicit(0);
+            _ = try controller.onTick(10);
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            try std.testing.expectEqual(@as(usize, 1), harness.command_runs);
+            try editor.undo();
+            const line = try editor.model.getLineContent(1);
+            defer line.deinit();
+            try std.testing.expectEqualStrings("a", line.items);
+        }
+
+        test "SuggestController: deferred provider results refilter the open session" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try Editor.createFromText(allocator, io, "al", "test.txt", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            try editor.setCursorPosition(Position.init(1, 3));
+            const immediate = [_]completion.CompletionItem{.{ .label = "alpha", .insert_text = "alpha" }};
+            const Deferred = struct {
+                callback: ?completion.CompletionRequest.Callback = null,
+                callback_context: ?*anyopaque = null,
+                fn interface(self: *@This()) completion.CompletionItemProvider {
+                    return .{ .context = self, .provide_completion_items = provide, .provide_completion_items_deferred = deferred };
+                }
+                fn provide(_: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
+                    return .{ .items = &immediate };
+                }
+                fn deferred(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!?completion.CompletionRequest {
+                    return .{
+                        .context = context,
+                        .on_complete = onComplete,
+                        .cancel = cancel,
+                    };
+                }
+                fn onComplete(context: *anyopaque, callback_context: *anyopaque, callback: completion.CompletionRequest.Callback) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.callback = callback;
+                    self.callback_context = callback_context;
+                }
+                fn cancel(context: *anyopaque) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.callback = null;
+                }
+            };
+            var deferred = Deferred{};
+            const providers = [_]completion.CompletionItemProvider{deferred.interface()};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+            _ = try controller.model.triggerExplicit(0);
+            _ = try controller.onTick(10);
+            // A provider with a deferred request does not contribute immediate
+            // items; the list opens when the request completes.
+            try std.testing.expectEqual(@as(usize, 0), controller.model.completionModel().?.count());
+            const callback = deferred.callback orelse return error.MissingDeferredRequest;
+            const extra = [_]completion.CompletionItem{
+                .{ .label = "alphabet", .insert_text = "alphabet" },
+                .{ .label = "beta", .insert_text = "beta" },
+            };
+            callback(deferred.callback_context.?, &deferred, .{ .items = &extra });
+            try std.testing.expectEqual(@as(usize, 1), controller.model.completionModel().?.count());
+            try std.testing.expectEqualStrings("alphabet", controller.model.selectedItem().?.label);
         }
 
         test "SuggestController: additional edits and multi-cursor acceptance" {
@@ -660,6 +755,88 @@ pub fn Tests(comptime ViewType: type) type {
             }
             try std.testing.expect(moves >= 2);
             try std.testing.expect(!controller.hasSnippetSession());
+        }
+
+        test "SuggestController: provider receives the typed trigger character" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const completion_mod = @import("../../../../common/languages/completion.zig");
+            const editor = try Editor.createFromText(allocator, io, "a", "test.txt", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            try editor.setCursorPosition(Position.init(1, 2));
+
+            const Capture = struct {
+                seen: ?u8 = null,
+                fn provide(context: *anyopaque, _: std.mem.Allocator, _: *@import("../../../../common/model/textModel.zig").TextModel, _: Position, trigger: completion_mod.CompletionContext, _: @import("../../../../../base/common/cancellation.zig").CancellationToken) anyerror!completion_mod.CompletionList {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    if (trigger.trigger_character) |text| {
+                        if (text.len == 1) self.seen = text[0];
+                    }
+                    return .{};
+                }
+            };
+            var capture = Capture{};
+            const providers = [_]completion_mod.CompletionItemProvider{.{
+                .context = &capture,
+                .provide_completion_items = Capture.provide,
+                .trigger_characters = &.{"("},
+            }};
+            var harness = Harness{ .editor = editor };
+            const controller = try SuggestController.init(allocator, editor, &providers, .{
+                .context = &harness,
+                .text_height = Harness.textHeight,
+                .visible_row_of = Harness.visibleRowOf,
+                .request_frame = Harness.requestFrame,
+                .focus_editor = Harness.focusEditor,
+                .has_editor_focus = Harness.hasEditorFocus,
+                .commands = .{ .context = @ptrCast(&harness), .execute = Harness.executeCommand },
+            });
+            defer controller.deinit();
+            _ = try controller.onTypedCharacter('(', 0);
+            try std.testing.expectEqual(@as(?u8, '('), capture.seen);
+        }
+
+        test "SuggestController: insert mode does not replace the word before the cursor" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try Editor.createFromText(allocator, io, "alpha\na", "test.txt", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            try editor.setCursorPosition(Position.init(2, 2));
+            var provider = WordBasedCompletionProvider.init();
+            const providers = [_]@import("../../../../common/languages/completion.zig").CompletionItemProvider{provider.interface()};
+            var harness = Harness{ .editor = editor };
+            const Options = struct {
+                fn insertMode(_: *anyopaque) bool {
+                    return false;
+                }
+            };
+            var options_context: u8 = 0;
+            const controller = try SuggestController.init(allocator, editor, &providers, .{
+                .context = &harness,
+                .text_height = Harness.textHeight,
+                .visible_row_of = Harness.visibleRowOf,
+                .request_frame = Harness.requestFrame,
+                .focus_editor = Harness.focusEditor,
+                .has_editor_focus = Harness.hasEditorFocus,
+                .suggest_insert_mode_replace = Options.insertMode,
+            });
+            defer controller.deinit();
+            _ = &options_context;
+            _ = try controller.onTypedCharacter('a', 0);
+            _ = try controller.onTick(10);
+            try std.testing.expect(controller.isOpen());
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 10));
+            const line = try editor.model.getLineContent(2);
+            defer line.deinit();
+            // The typed `a` stays and the completion is inserted after it.
+            try std.testing.expectEqualStrings("aalpha", line.items);
         }
     };
 }

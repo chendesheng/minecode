@@ -74,6 +74,16 @@ pub const ViewOverlayWidgets = struct {
         if (leaving_document) self.entries.clearRetainingCapacity();
     }
 
+    /// Upstream `_overlayWidgetsMinWidth`: the editor content is at least this
+    /// wide while a registered widget asks for it.
+    pub fn maxMinContentWidth(self: *const ViewOverlayWidgets) usize {
+        var result: usize = 0;
+        for (self.widgets.items) |widget| {
+            if (widget.get_min_content_width) |get| result = @max(result, get(widget.context));
+        }
+        return result;
+    }
+
     /// Port of `ViewOverlayWidgets.render`. Builds the widget subtree into the
     /// terminal document and records the placed rectangles.
     pub fn render(
@@ -87,10 +97,48 @@ pub const ViewOverlayWidgets = struct {
     }
 
     pub fn renderRetained(self: *ViewOverlayWidgets, doc: *ui.Document, root: *ui.Node, cols: usize, editor_height: usize, host: ?*editorBrowser.RetainedViewPartHost) !void {
+        return self.renderRetainedWithOverflow(doc, root, null, false, cols, editor_height, host);
+    }
+
+    pub fn renderRetainedWithOverflow(
+        self: *ViewOverlayWidgets,
+        doc: *ui.Document,
+        root: *ui.Node,
+        overflowing_root: ?*ui.Node,
+        allow_overflow: bool,
+        cols: usize,
+        editor_height: usize,
+        host: ?*editorBrowser.RetainedViewPartHost,
+    ) !void {
         var old = self.entries;
         self.entries = std.array_list.Managed(WidgetRect).init(self.allocator);
         defer old.deinit();
-        for (self.widgets.items) |widget| {
+
+        // Upstream sorts overlay widgets by `stackOrdinal` before resolving
+        // per-preference stack coordinates.
+        const Ordered = struct {
+            index: usize,
+            ordinal: i32,
+        };
+        const order = try self.allocator.alloc(Ordered, self.widgets.items.len);
+        defer self.allocator.free(order);
+        for (order, 0..) |*slot, index| {
+            const widget = self.widgets.items[index];
+            slot.* = .{
+                .index = index,
+                .ordinal = if (widget.get_stack_ordinal) |get| (get(widget.context) orelse 0) else 0,
+            };
+        }
+        std.mem.sort(Ordered, order, {}, struct {
+            fn lessThan(_: void, a: Ordered, b: Ordered) bool {
+                if (a.ordinal != b.ordinal) return a.ordinal < b.ordinal;
+                return a.index < b.index;
+            }
+        }.lessThan);
+        var stack_coordinates = [_]usize{ 0, 0, 0, 0 };
+
+        for (order) |ordered| {
+            const widget = self.widgets.items[ordered.index];
             const width = @min(widget.width(widget.context, cols), cols);
             const height = @min(widget.height(widget.context), editor_height);
             var old_index: ?usize = null;
@@ -108,11 +156,14 @@ pub const ViewOverlayWidgets = struct {
                 continue;
             }
 
-            var top: usize = switch (widget.get_position(widget.context)) {
+            const preference = widget.get_position(widget.context);
+            const stacked = widget.get_stack_ordinal != null and widget.get_position_coordinates == null;
+            var top: usize = switch (preference) {
                 .top_right_corner, .top_center, .top_left_corner => 0,
                 .bottom_right_corner => editor_height -| height,
             };
-            var left: usize = switch (widget.get_position(widget.context)) {
+            if (stacked) top = stack_coordinates[@backingInt(preference)];
+            var left: usize = switch (preference) {
                 .top_right_corner, .bottom_right_corner => cols -| width,
                 .top_center => (cols -| width) / 2,
                 .top_left_corner => 0,
@@ -125,14 +176,27 @@ pub const ViewOverlayWidgets = struct {
                     }
                     continue;
                 };
-                top = @min(coordinates.top, editor_height -| height);
-                left = @min(coordinates.left, cols -| width);
+                // Explicit coordinates are paint positions, not requests to
+                // fit inside the editor; upstream does not clamp them.
+                top = coordinates.top;
+                left = coordinates.left;
+            }
+            if (stacked) {
+                const slot = &stack_coordinates[@backingInt(preference)];
+                switch (preference) {
+                    .top_right_corner, .bottom_right_corner => slot.* += width,
+                    .top_center, .top_left_corner => slot.* += height,
+                }
             }
 
+            const target_root = if (widget.allow_editor_overflow and allow_overflow)
+                (overflowing_root orelse root)
+            else
+                root;
             var existing: ?WidgetRect = null;
             if (old_index) |index| {
                 const entry = old.orderedRemove(index);
-                if (widget.update != null and entry.node.parent == root and entry.node.first_child != null) {
+                if (widget.update != null and entry.node.parent == target_root and entry.node.first_child != null) {
                     existing = entry;
                 } else {
                     if (widget.on_before_node_removed) |callback| callback(widget.context, false);
@@ -155,7 +219,7 @@ pub const ViewOverlayWidgets = struct {
             } else {
                 const content = try widget.build(widget.context, doc);
                 _ = try container.appendChild(content);
-                _ = try root.appendChild(container);
+                _ = try target_root.appendChild(container);
                 if (host) |retained| try retained.addSubtree(container);
             }
             try self.entries.append(.{
@@ -183,6 +247,8 @@ const testing = std.testing;
 
 const FakeWidget = struct {
     node: ?*ui.Node = null,
+    ordinal: ?i32 = null,
+    min_width: usize = 0,
 
     fn id(_: *anyopaque) []const u8 {
         return "fake";
@@ -208,12 +274,20 @@ const FakeWidget = struct {
     fn isFocused(_: *anyopaque) bool {
         return false;
     }
+    fn stackOrdinal(context: *anyopaque) ?i32 {
+        return @as(*FakeWidget, @ptrCast(@alignCast(context))).ordinal;
+    }
+    fn minContentWidth(context: *anyopaque) usize {
+        return @as(*FakeWidget, @ptrCast(@alignCast(context))).min_width;
+    }
 
     fn interface(self: *FakeWidget) IOverlayWidget {
         return .{
             .context = self,
             .get_id = id,
             .get_position = position,
+            .get_stack_ordinal = stackOrdinal,
+            .get_min_content_width = minContentWidth,
             .width = width,
             .height = height,
             .build = build,
@@ -311,6 +385,31 @@ test "overlay widgets places a top-right widget and records its rect" {
     try testing.expectEqual(@as(usize, 0), part.widgets.items.len);
 }
 
+test "overlay widgets stack by ordinal and contribute a minimum content width" {
+    const allocator = testing.allocator;
+    var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 10 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+
+    var low = FakeWidget{ .ordinal = 2 };
+    var high = FakeWidget{ .ordinal = 1, .min_width = 30 };
+    var part = ViewOverlayWidgets.init(allocator);
+    defer part.deinit();
+    try part.add(low.interface());
+    try part.add(high.interface());
+    try part.render(&doc, root, 20, 10);
+
+    // Sorted by ordinal; upstream advances the right-corner stack coordinate
+    // by the widget width, so the second widget starts at row 6.
+    try testing.expectEqual(@as(usize, 2), part.entries.items.len);
+    try testing.expectEqual(@as(usize, 0), part.entries.items[0].top);
+    try testing.expectEqual(@as(usize, 6), part.entries.items[1].top);
+    try testing.expectEqual(@as(usize, 14), part.entries.items[0].left);
+    try testing.expectEqual(@as(usize, 14), part.entries.items[1].left);
+    try testing.expectEqual(@as(usize, 30), part.maxMinContentWidth());
+}
+
 test "overlay widgets place bottom-right/top-center and restore focus" {
     const allocator = testing.allocator;
     var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 10 });
@@ -380,7 +479,7 @@ test "overlay widgets place bottom-right/top-center and restore focus" {
     try testing.expectEqual(center.node.?, doc.activeElement());
 }
 
-test "overlay widgets honor and clamp explicit relative position coordinates" {
+test "overlay widgets honor explicit relative position coordinates" {
     const allocator = testing.allocator;
     var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 10 });
     defer doc.deinit();
@@ -399,7 +498,7 @@ test "overlay widgets honor and clamp explicit relative position coordinates" {
     try part.render(&doc, root, 20, 10);
     try testing.expectEqual(1, part.entries.items.len);
     const rect = part.entries.items[0];
-    try testing.expectEqual(14, rect.left);
-    try testing.expectEqual(8, rect.top);
-    try testing.expect(rect.contains(19, 9));
+    try testing.expectEqual(19, rect.left);
+    try testing.expectEqual(10, rect.top);
+    try testing.expect(rect.contains(19, 10));
 }

@@ -11,8 +11,8 @@ const std = @import("std");
 const ui = @import("ui");
 
 /// The shadow is visible only after the first view line has scrolled away.
-pub fn isVisible(top_view_line: usize) bool {
-    return top_view_line > 1;
+pub fn isVisible(top_view_line: usize, use_shadows: bool) bool {
+    return use_shadows and top_view_line > 1;
 }
 
 /// One-row shadow tint for the first visible text row.
@@ -20,7 +20,8 @@ pub fn shadowColor(theme_color: ?ui.Color) ui.Color {
     return theme_color orelse .{ .r = 0, .g = 0, .b = 0 };
 }
 
-test "scroll decoration: visible only after scrolling" {
-    try std.testing.expect(!isVisible(1));
-    try std.testing.expect(isVisible(2));
+test "scroll decoration: visible only after scrolling with shadows enabled" {
+    try std.testing.expect(!isVisible(1, true));
+    try std.testing.expect(isVisible(2, true));
+    try std.testing.expect(!isVisible(2, false));
 }

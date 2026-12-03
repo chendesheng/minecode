@@ -35,6 +35,7 @@ const ShowFoldingControls = editorOptions.ShowFoldingControls;
 const CursorSmoothCaretAnimation = editorOptions.CursorSmoothCaretAnimation;
 const CursorSurroundingLinesStyle = editorOptions.CursorSurroundingLinesStyle;
 const RenderFinalNewline = editorOptions.RenderFinalNewline;
+const RenderValidationDecorations = editorOptions.RenderValidationDecorations;
 const ExperimentalWhitespaceRendering = editorOptions.ExperimentalWhitespaceRendering;
 const GpuAcceleration = editorOptions.GpuAcceleration;
 const FullwidthCharacterWidth = editorOptions.FullwidthCharacterWidth;
@@ -64,6 +65,7 @@ const supported_options = [_]EditorOption{
     .readOnly,
     .renderControlCharacters,
     .renderLineHighlightOnlyWhenFocus,
+    .renderValidationDecorations,
     .roundedSelection,
     .scrollBeyondLastLine,
     .scrollOnMiddleClick,
@@ -81,6 +83,7 @@ const supported_options = [_]EditorOption{
     .inlayHints,
     .effectiveEditContext,
     .effectiveAllowVariableFonts,
+    .allowVariableLineHeights,
     .allowVariableFonts,
     .allowVariableFontsInAccessibilityMode,
     .cursorHeight,
@@ -90,6 +93,7 @@ const supported_options = [_]EditorOption{
     .occurrencesHighlightDelay,
     .overviewRulerLanes,
     .revealHorizontalRightPadding,
+    .scrollBeyondLastColumn,
     .stopRenderingLineAfter,
     .wordWrapColumn,
     .fastScrollSensitivity,
@@ -160,6 +164,7 @@ pub fn optionField(comptime option: EditorOption) []const u8 {
         .readOnly => "read_only",
         .renderControlCharacters => "render_control_characters",
         .renderLineHighlightOnlyWhenFocus => "render_line_highlight_only_when_focus",
+        .renderValidationDecorations => "render_validation_decorations",
         .roundedSelection => "rounded_selection",
         .scrollBeyondLastLine => "scroll_beyond_last_line",
         .scrollOnMiddleClick => "scroll_on_middle_click",
@@ -168,6 +173,12 @@ pub fn optionField(comptime option: EditorOption) []const u8 {
         .selectOnLineNumbers => "select_on_line_numbers",
         .tabFocusMode => "tab_focus_mode",
         .wordWrapIndicator => "word_wrap_indicator",
+        .quickSuggestions => "quick_suggestions",
+        .showDeprecated => "show_deprecated",
+        .quickSuggestionsDelay => "quick_suggestions_delay",
+        .suggestOnTriggerCharacters => "suggest_on_trigger_characters",
+        .acceptSuggestionOnEnter => "accept_suggestion_on_enter",
+        .acceptSuggestionOnCommitCharacter => "accept_suggestion_on_commit_character",
         .folding => "folding",
         .foldingStrategy => "folding_strategy",
         .foldingHighlight => "folding_highlight",
@@ -177,6 +188,7 @@ pub fn optionField(comptime option: EditorOption) []const u8 {
         .inlayHints => "inlay_hints",
         .effectiveEditContext => "effective_edit_context",
         .effectiveAllowVariableFonts => "effective_allow_variable_fonts",
+        .allowVariableLineHeights => "allow_variable_line_heights",
         .allowVariableFonts => "allow_variable_fonts",
         .allowVariableFontsInAccessibilityMode => "allow_variable_fonts_in_accessibility_mode",
 
@@ -187,6 +199,7 @@ pub fn optionField(comptime option: EditorOption) []const u8 {
         .occurrencesHighlightDelay => "occurrences_highlight_delay",
         .overviewRulerLanes => "overview_ruler_lanes",
         .revealHorizontalRightPadding => "reveal_horizontal_right_padding",
+        .scrollBeyondLastColumn => "scroll_beyond_last_column",
         .stopRenderingLineAfter => "stop_rendering_line_after",
         .wordWrapColumn => "word_wrap_column",
 
@@ -217,6 +230,7 @@ pub fn optionField(comptime option: EditorOption) []const u8 {
         .wordWrap => "word_wrap",
         .wordWrapOverride1, .wordWrapOverride2 => if (option == .wordWrapOverride1) "word_wrap_override1" else "word_wrap_override2",
         .showFoldingControls => "show_folding_controls",
+        .snippetSuggestions => "snippet_suggestions",
         .accessibilitySupport => "accessibility_support",
         .wrappingIndent => "wrapping_indent",
 
@@ -267,6 +281,11 @@ pub const ComputedEditorOptions = struct {
     select_on_line_numbers: bool = true,
     tab_focus_mode: bool = false,
     word_wrap_indicator: bool = false,
+    quick_suggestions: editorOptions.QuickSuggestionsOptions = .{},
+    show_deprecated: bool = true,
+    suggest_on_trigger_characters: bool = true,
+    accept_suggestion_on_enter: bool = true,
+    accept_suggestion_on_commit_character: bool = true,
     folding: bool = true,
     folding_strategy: editorOptions.FoldingStrategy = .auto,
     folding_highlight: bool = true,
@@ -277,6 +296,7 @@ pub const ComputedEditorOptions = struct {
     occurrences_highlight_from_all_providers: bool = false,
     effective_edit_context: bool = false,
     effective_allow_variable_fonts: bool = false,
+    allow_variable_line_heights: bool = true,
     allow_variable_fonts: bool = true,
     allow_variable_fonts_in_accessibility_mode: bool = false,
 
@@ -287,7 +307,9 @@ pub const ComputedEditorOptions = struct {
     occurrences_highlight_delay: i32 = 0,
     overview_ruler_lanes: i32 = 3,
     reveal_horizontal_right_padding: i32 = 15,
+    scroll_beyond_last_column: i32 = 5,
     stop_rendering_line_after: i32 = 10000,
+    quick_suggestions_delay: i32 = 10,
     word_wrap_column: i32 = 80,
 
     fast_scroll_sensitivity: f64 = 5,
@@ -312,6 +334,7 @@ pub const ComputedEditorOptions = struct {
     occurrences_highlight: editorOptions.OccurrencesHighlight = .single_file,
     match_brackets: editorOptions.MatchBrackets = .always,
     render_final_newline: RenderFinalNewline = if (builtin.os.tag == .linux) .dimmed else .on,
+    render_validation_decorations: RenderValidationDecorations = .editable,
     render_line_highlight: RenderLineHighlight = .line,
     render_whitespace: RenderWhitespace = .selection,
     experimental_whitespace_rendering: ExperimentalWhitespaceRendering = .svg,
@@ -320,6 +343,7 @@ pub const ComputedEditorOptions = struct {
     word_wrap_override1: WordWrapOverride = .inherit,
     word_wrap_override2: WordWrapOverride = .inherit,
     show_folding_controls: ShowFoldingControls = .mouseover,
+    snippet_suggestions: editorOptions.SnippetSuggestions = .@"inline",
     accessibility_support: AccessibilitySupport = .Unknown,
     wrapping_indent: WrappingIndent = .Same,
 
@@ -438,7 +462,7 @@ test "ComputedEditorOptions exposes the supported options" {
         _ = options.read(option);
         _ = view.get(option);
     }
-    try std.testing.expectEqual(@as(usize, 88), supported_options.len);
+    try std.testing.expectEqual(@as(usize, 91), supported_options.len);
     try std.testing.expect(options.get(.selectOnLineNumbers));
     try std.testing.expectEqual(editorOptions.FoldingStrategy.auto, options.get(.foldingStrategy));
     try std.testing.expect(options.get(.foldingHighlight));

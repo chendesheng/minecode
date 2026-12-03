@@ -24,6 +24,7 @@ const Position = @import("../../../common/core/position.zig").Position;
 const folding_model_mod = @import("../../folding/browser/foldingModel.zig");
 
 const ViewLine = viewLine_mod.ViewLine;
+const view_line_renderer = @import("../../../common/viewLayout/viewLineRenderer.zig");
 const ViewLineOptions = viewLineOptions_mod.ViewLineOptions;
 const ViewportData = viewport_data.ViewportData;
 const IViewModel = view_model_mod.IViewModel;
@@ -87,6 +88,8 @@ pub const Colors = struct {
     gutter_background: ui.Color,
     hover_background: ui.Color,
     line_number: ui.Color,
+    border: ?ui.Color = null,
+    shadow: ?ui.Color = null,
 };
 
 /// The view-facing operations the widget needs. The contribution adapter in
@@ -139,6 +142,12 @@ pub const Host = struct {
     focus_previous: *const fn (context: *anyopaque) void,
     go_to_focused: *const fn (context: *anyopaque) void,
     select_editor: *const fn (context: *anyopaque) void,
+    /// Opens the sticky-scroll context menu at widget-relative cell coords.
+    show_context_menu: ?*const fn (context: *anyopaque, x: usize, y: usize) void = null,
+    /// Ctrl/Cmd-click go-to-definition at a model position.
+    go_to_definition: ?*const fn (context: *anyopaque, position: Position) void = null,
+    /// Whether the position has definitions (drives the candidate underline).
+    has_definition: ?*const fn (context: *anyopaque, position: Position) bool = null,
 };
 
 /// Port of the terminal-visible surface of `StickyScrollWidget`.
@@ -155,6 +164,7 @@ pub const StickyScrollWidget = struct {
     focused: bool = false,
     focused_index: ?usize = null,
     hovered_index: ?usize = null,
+    candidate_index: ?usize = null,
     root_node: ?*ui.Node = null,
     focus_node_value: ?*ui.Node = null,
 
@@ -216,7 +226,14 @@ pub const StickyScrollWidget = struct {
             .on_before_node_removed = beforeNodeRemoved,
             .focus_node = focusNode,
             .is_focused = isFocused,
+            .get_stack_ordinal = getStackOrdinal,
         };
+    }
+
+    /// Upstream StickyScrollWidget paints at stack ordinal 10 so it stacks
+    /// above other top-left overlays.
+    fn getStackOrdinal(_: *anyopaque) ?i32 {
+        return 10;
     }
 
     fn getId(_: *anyopaque) []const u8 {
@@ -425,6 +442,9 @@ pub const StickyScrollWidget = struct {
             .overflow = .hidden,
             .background = geometry.colors.background,
             .white_space = .pre,
+            .border = if (geometry.colors.border != null) .{ .bottom = 1 } else .{},
+            .border_color = geometry.colors.border,
+            .border_style = .single,
         });
         if (self.gutter_background_node) |gutter_bg| gutter_bg.setStyle(.{
             .position = .absolute,
@@ -492,6 +512,7 @@ pub const StickyScrollWidget = struct {
         const row_top = top;
         const is_focused = self.focused and self.focused_index == index;
         const is_hovered = self.hovered_index == index;
+        const is_candidate = self.candidate_index == index;
         const is_highlighted = is_focused or is_hovered;
         const background = if (is_highlighted) colors.hover_background else colors.background;
 
@@ -554,7 +575,7 @@ pub const StickyScrollWidget = struct {
             else
                 0;
             if (scroll_left == 0) {
-                const content = try self.paintContent(doc, model_line, gutter, content_width, background);
+                const content = try self.paintContent(doc, model_line, gutter, content_width, background, is_candidate);
                 if (content) |node| _ = try row.appendChild(node);
             } else {
                 // Upstream shifts the sticky lines layer by `-scrollLeft`
@@ -576,7 +597,7 @@ pub const StickyScrollWidget = struct {
                     .width = .{ .cells = @floatFromInt(content_width + scroll_left) },
                     .height = .{ .cells = 1 },
                 });
-                const content = try self.paintContent(doc, model_line, 0, content_width + scroll_left, background);
+                const content = try self.paintContent(doc, model_line, 0, content_width + scroll_left, background, is_candidate);
                 if (content) |node| _ = try layer.appendChild(node);
                 _ = try clip.appendChild(layer);
                 _ = try row.appendChild(clip);
@@ -604,6 +625,7 @@ pub const StickyScrollWidget = struct {
         left: usize,
         content_width: usize,
         background: ui.Color,
+        underline: bool,
     ) !?*ui.Node {
         const host = self.host;
         const ctx = host.context;
@@ -636,6 +658,21 @@ pub const StickyScrollWidget = struct {
 
         const flags = try allocator.alloc(u32, content_width);
         @memset(flags, 0);
+        const Style = struct {
+            base: ViewLine.PartStyleFn,
+            arena: *std.heap.ArenaAllocator,
+            underline: bool,
+            fn apply(context: ?*anyopaque, part: view_line_renderer.RenderedPart, flag: u32) anyerror!*const ui.style.PaintStyle {
+                const adapter: *@This() = @ptrCast(@alignCast(context.?));
+                const style = try adapter.base.apply(adapter.base.context, part, flag);
+                if (!adapter.underline or style.underline orelse false) return style;
+                const copy = try adapter.arena.allocator().create(ui.style.PaintStyle);
+                copy.* = style.*;
+                copy.underline = true;
+                return copy;
+            }
+        };
+        var style = Style{ .base = host.style_fn, .arena = &arena, .underline = underline };
         const content = try line.paint(doc, .{
             .left_cells = left,
             .top_cells = 0,
@@ -645,7 +682,7 @@ pub const StickyScrollWidget = struct {
             .flags = flags,
             .decoration_bits_fn = host.decoration_bits_fn,
             .borrow_text = false,
-        }, host.style_fn);
+        }, .{ .context = &style, .apply = Style.apply });
         try content.setAttribute("data-sticky-content", "true");
         return content;
     }
@@ -727,10 +764,19 @@ pub const StickyScrollWidget = struct {
         }
     }
 
-    fn onRowMouseDown(_: ?*anyopaque, event: *ui.MouseEvent) void {
+    fn onRowMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
         // The overlay owns the press, but navigation occurs on CLICK just
         // as in StickyScrollController._registerMouseListeners. Revealing
         // on mouse-down changes the hit target before mouse-up.
+        if (event.button == .right) {
+            if (context) |value| {
+                const self: *StickyScrollWidget = @ptrCast(@alignCast(value));
+                if (self.host.show_context_menu) |show| show(self.host.context, event.x, event.y);
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
         if (event.button != .left) return;
         event.preventDefault();
         event.stopPropagation();
@@ -780,10 +826,29 @@ pub const StickyScrollWidget = struct {
     fn onRowMouseMove(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *StickyScrollWidget = @ptrCast(@alignCast(context orelse return));
         const index = self.rowIndex(event.current_target orelse return) orelse return;
+        var changed = false;
         if (self.hovered_index != index) {
             self.hovered_index = index;
-            self.host.request_frame(self.host.context);
+            changed = true;
         }
+        var candidate: ?usize = null;
+        if (event.mods.ctrl) if (self.host.has_definition) |has_definition| {
+            var row: ?*ui.Node = event.current_target;
+            while (row) |node| : (row = node.parent) {
+                if (self.rowIndex(node) != null) break;
+            }
+            if (row) |row_node| {
+                const model_line = self.line_numbers.items[index];
+                if (self.getEditorPositionFromNode(event.current_target, row_node, model_line)) |position| {
+                    if (has_definition(self.host.context, position)) candidate = index;
+                }
+            }
+        };
+        if (self.candidate_index != candidate) {
+            self.candidate_index = candidate;
+            changed = true;
+        }
+        if (changed) self.host.request_frame(self.host.context);
         // Shift-hover previews the line after the scope, like upstream's
         // mouse-move/key-up handling. Terminals report no key-up, so moving
         // without shift clears the preview again.
@@ -807,4 +872,26 @@ test "StickyScrollWidgetState compares all upstream fields" {
     var third = try StickyScrollWidgetState.init(allocator, &.{ 1, 2 }, &.{ 3, 4 }, 0, 1);
     defer third.deinit();
     try testing.expect(!first.equals(&third));
+}
+
+test "sticky scroll right-click opens the host context menu" {
+    const Probe = struct {
+        calls: usize = 0,
+        fn show(context: *anyopaque, x: usize, y: usize) void {
+            _ = x;
+            _ = y;
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+        }
+    };
+    var probe = Probe{};
+    var host: Host = undefined;
+    host.context = &probe;
+    host.show_context_menu = Probe.show;
+    const widget = try StickyScrollWidget.init(std.testing.allocator, host);
+    defer widget.deinit();
+    var event: ui.MouseEvent = .{ .kind = .down, .button = .right, .x = 2, .y = 1 };
+    StickyScrollWidget.onRowMouseDown(widget, &event);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expect(event.default_prevented);
 }

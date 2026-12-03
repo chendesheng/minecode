@@ -563,6 +563,8 @@ pub const ModelDecorationOverviewRulerOptions = struct {
     // Terminal cell color for the overview marker. Upstream stores a CSS color
     // string; the TUI resolves colors to RGB cells.
     color: ?[3]u8 = null,
+    // Theme color id resolved at the paint boundary when present.
+    theme_id: ?[]const u8 = null,
 
     pub fn init(options: ModelDecorationOverviewRulerOptions) ModelDecorationOverviewRulerOptions {
         return options;

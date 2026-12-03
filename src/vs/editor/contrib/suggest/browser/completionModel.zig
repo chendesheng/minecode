@@ -11,12 +11,20 @@ const Allocator = std.mem.Allocator;
 const completion = @import("../../../common/languages/completion.zig");
 const Range = @import("../../../common/core/range.zig").Range;
 const fuzzyScore = @import("../../../../base/common/filters.zig").fuzzyScore;
+const SnippetSuggestions = @import("../../../common/config/editorOptions.zig").SnippetSuggestions;
 
 pub const CompletionModel = struct {
     allocator: Allocator,
     items: []const completion.CompletionItem = &.{},
     filtered: std.array_list.Managed(*const completion.CompletionItem),
     selection: usize = 0,
+    /// `editor.suggestSelection: never` keeps the list open without a
+    /// selected item, so accept/move are no-ops until the user explicitly
+    /// navigates.
+    selection_enabled: bool = true,
+    snippet_policy: SnippetSuggestions = .@"inline",
+    /// Current filter prefix, retained for match highlighting.
+    prefix: []const u8 = "",
 
     pub fn init(allocator: Allocator, items: []const completion.CompletionItem) !CompletionModel {
         var self = CompletionModel{
@@ -45,13 +53,15 @@ pub const CompletionModel = struct {
     }
 
     pub fn selected(self: *const CompletionModel) ?*const completion.CompletionItem {
-        if (self.filtered.items.len == 0) return null;
+        if (!self.selection_enabled or self.filtered.items.len == 0) return null;
         return self.filtered.items[@min(self.selection, self.filtered.items.len - 1)];
     }
 
     pub fn filter(self: *CompletionModel, prefix: []const u8) !void {
+        self.prefix = prefix;
         self.filtered.clearRetainingCapacity();
         for (self.items) |*item| {
+            if (self.snippet_policy == .none and item.insert_text_rules & @backingInt(completion.CompletionItemInsertTextRule.InsertAsSnippet) != 0) continue;
             const text = item.filter_text orelse item.label;
             if (fuzzyScore(prefix, text) == null) continue;
             try self.filtered.append(item);
@@ -61,6 +71,7 @@ pub const CompletionModel = struct {
     }
 
     pub fn move(self: *CompletionModel, delta: isize) void {
+        if (!self.selection_enabled) self.selection_enabled = true;
         if (self.filtered.items.len == 0) {
             self.selection = 0;
             return;
@@ -83,11 +94,23 @@ pub const CompletionModel = struct {
     }
 
     fn sortFiltered(self: *CompletionModel, prefix: []const u8) void {
-        std.mem.sort(*const completion.CompletionItem, self.filtered.items, prefix, lessThan);
+        std.mem.sort(*const completion.CompletionItem, self.filtered.items, SortContext{ .prefix = prefix, .policy = self.snippet_policy }, lessThan);
     }
 };
 
-fn lessThan(prefix: []const u8, a: *const completion.CompletionItem, b: *const completion.CompletionItem) bool {
+const SortContext = struct { prefix: []const u8, policy: SnippetSuggestions };
+
+fn isSnippet(item: *const completion.CompletionItem) bool {
+    return item.insert_text_rules & @backingInt(completion.CompletionItemInsertTextRule.InsertAsSnippet) != 0;
+}
+
+fn lessThan(context: SortContext, a: *const completion.CompletionItem, b: *const completion.CompletionItem) bool {
+    const prefix = context.prefix;
+    if (context.policy == .top or context.policy == .bottom) {
+        const a_snippet = isSnippet(a);
+        const b_snippet = isSnippet(b);
+        if (a_snippet != b_snippet) return if (context.policy == .top) a_snippet else b_snippet;
+    }
     if (a.preselect != b.preselect) return a.preselect;
     const a_score = fuzzyScore(prefix, a.filter_text orelse a.label) orelse std.math.minInt(i32);
     const b_score = fuzzyScore(prefix, b.filter_text orelse b.label) orelse std.math.minInt(i32);
@@ -110,6 +133,7 @@ test "completionModel: prefix filter and stable ordering" {
     var model = try CompletionModel.init(allocator, &items);
     defer model.deinit();
     try model.filter("al");
+    try std.testing.expectEqualStrings("al", model.prefix);
     try std.testing.expectEqual(@as(usize, 2), model.count());
     try std.testing.expectEqualStrings("alpha", model.filtered.items[0].label);
     try std.testing.expectEqualStrings("alphabet", model.filtered.items[1].label);
@@ -135,4 +159,41 @@ test "completionModel: keeps snippets and additional edits, honors preselect" {
     defer model.deinit();
     try std.testing.expectEqual(@as(usize, 4), model.count());
     try std.testing.expectEqualStrings("a", model.filtered.items[0].label);
+}
+
+test "completionModel: disabled selection keeps the list but selects nothing" {
+    const allocator = std.testing.allocator;
+    const items = [_]completion.CompletionItem{.{ .label = "alpha", .insert_text = "alpha" }};
+    var model = try CompletionModel.init(allocator, &items);
+    defer model.deinit();
+    try model.filter("a");
+    model.selection_enabled = false;
+    try std.testing.expect(model.selected() == null);
+    model.move(1);
+    try std.testing.expect(model.selection_enabled);
+    try std.testing.expect(model.selected() != null);
+}
+
+test "completionModel: snippetSuggestions policy filters and ranks snippets" {
+    const allocator = std.testing.allocator;
+    const snippet_rule = @backingInt(completion.CompletionItemInsertTextRule.InsertAsSnippet);
+    const items = [_]completion.CompletionItem{
+        .{ .label = "alpha", .insert_text = "alpha", .sort_text = "2" },
+        .{ .label = "beta", .insert_text = "beta", .sort_text = "1", .insert_text_rules = snippet_rule },
+    };
+    var model = try CompletionModel.init(allocator, &items);
+    defer model.deinit();
+
+    model.snippet_policy = .none;
+    try model.filter("");
+    try std.testing.expectEqual(@as(usize, 1), model.count());
+    try std.testing.expectEqualStrings("alpha", model.filtered.items[0].label);
+
+    model.snippet_policy = .top;
+    try model.filter("");
+    try std.testing.expectEqualStrings("beta", model.filtered.items[0].label);
+
+    model.snippet_policy = .bottom;
+    try model.filter("");
+    try std.testing.expectEqualStrings("alpha", model.filtered.items[0].label);
 }

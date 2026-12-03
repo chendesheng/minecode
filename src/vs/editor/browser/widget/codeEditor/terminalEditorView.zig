@@ -27,6 +27,12 @@ pub const Cell = struct {
     col: usize,
 };
 
+/// Hardware-cursor shape and blink state exposed to the workbench cursor sync.
+pub const CursorStyle = struct {
+    shape: ui.screen.CursorShape,
+    blinking: bool,
+};
+
 pub const EditorViewFactory = *const fn (std.mem.Allocator, *Editor) anyerror!*IEditorView;
 
 /// The mounted document and native origin used by an embedded editor.
@@ -51,7 +57,11 @@ pub const IEditorView = struct {
         grid: *const fn (*anyopaque) *const ui.CellGrid,
         pointerAt: *const fn (*anyopaque, usize, usize) anyerror!ui.Pointer,
         cursorCell: *const fn (*anyopaque) ?Cell,
+        cursorStyle: *const fn (*anyopaque) ?CursorStyle,
+        cellBorders: *const fn (*anyopaque) bool,
         setStatusBarVisible: *const fn (*anyopaque, bool) anyerror!void,
+        attachStickyMenuServices: *const fn (*anyopaque, @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService, @import("../../../common/languages.zig").CommandHost) void,
+        attachStickyDefinition: *const fn (*anyopaque, *anyopaque, *const fn (*anyopaque, @import("../../../common/core/position.zig").Position) void, ?*const fn (*anyopaque, @import("../../../common/core/position.zig").Position) bool) void,
         invalidate: *const fn (*anyopaque) void,
         dispatchMouse: *const fn (*anyopaque, *ui.MouseEvent) anyerror!bool,
         dispatchKey: *const fn (*anyopaque, *ui.KeyEvent) bool,
@@ -130,8 +140,34 @@ pub const IEditorView = struct {
         return self.vtable.cursorCell(self.context);
     }
 
+    pub fn cursorStyle(self: *IEditorView) ?CursorStyle {
+        return self.vtable.cursorStyle(self.context);
+    }
+
+    /// Whether the mounted terminal surface paints cell borders (layout-free).
+    pub fn cellBorders(self: *IEditorView) bool {
+        return self.vtable.cellBorders(self.context);
+    }
+
     pub fn setStatusBarVisible(self: *IEditorView, visible: bool) anyerror!void {
         return self.vtable.setStatusBarVisible(self.context, visible);
+    }
+
+    pub fn attachStickyMenuServices(
+        self: *IEditorView,
+        menu: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
+        commands: @import("../../../common/languages.zig").CommandHost,
+    ) void {
+        self.vtable.attachStickyMenuServices(self.context, menu, commands);
+    }
+
+    pub fn attachStickyDefinition(
+        self: *IEditorView,
+        context: *anyopaque,
+        go: *const fn (*anyopaque, @import("../../../common/core/position.zig").Position) void,
+        has: ?*const fn (*anyopaque, @import("../../../common/core/position.zig").Position) bool,
+    ) void {
+        self.vtable.attachStickyDefinition(self.context, context, go, has);
     }
 
     pub fn invalidate(self: *IEditorView) void {
@@ -312,9 +348,35 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.cursorCell();
             }
+            fn cursorStyle(context: *anyopaque) ?CursorStyle {
+                const view: *Native = @ptrCast(@alignCast(context));
+                const presentation = view.cursorPresentation() orelse return null;
+                return .{ .shape = presentation.shape, .blinking = presentation.blinking };
+            }
+            fn cellBorders(context: *anyopaque) bool {
+                const view: *Native = @ptrCast(@alignCast(context));
+                return view.cellBorders();
+            }
             fn setStatusBarVisible(context: *anyopaque, visible: bool) anyerror!void {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.setStatusBarVisible(visible);
+            }
+            fn attachStickyMenuServices(
+                context: *anyopaque,
+                menu: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
+                commands: @import("../../../common/languages.zig").CommandHost,
+            ) void {
+                const view: *Native = @ptrCast(@alignCast(context));
+                view.attachStickyMenuServices(menu, commands);
+            }
+            fn attachStickyDefinition(
+                context: *anyopaque,
+                target: *anyopaque,
+                go: *const fn (*anyopaque, @import("../../../common/core/position.zig").Position) void,
+                has: ?*const fn (*anyopaque, @import("../../../common/core/position.zig").Position) bool,
+            ) void {
+                const view: *Native = @ptrCast(@alignCast(context));
+                view.attachStickyDefinition(target, go, has);
             }
             fn invalidate(context: *anyopaque) void {
                 const view: *Native = @ptrCast(@alignCast(context));
@@ -456,7 +518,11 @@ pub const IEditorView = struct {
                 .grid = @This().grid,
                 .pointerAt = @This().pointerAt,
                 .cursorCell = @This().cursorCell,
+                .cursorStyle = @This().cursorStyle,
+                .cellBorders = @This().cellBorders,
                 .setStatusBarVisible = @This().setStatusBarVisible,
+                .attachStickyMenuServices = @This().attachStickyMenuServices,
+                .attachStickyDefinition = @This().attachStickyDefinition,
                 .invalidate = @This().invalidate,
                 .dispatchMouse = @This().dispatchMouse,
                 .dispatchKey = @This().dispatchKey,

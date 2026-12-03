@@ -348,9 +348,16 @@ fn createDecoration(
         options.linesDecorationsTooltip = tooltip;
     }
     if (overview) {
+        const theme_id: ?[]const u8 = if (std.meta.eql(overview_color, quick_diff.overview_added_foreground))
+            "editorOverviewRuler.addedForeground"
+        else if (std.meta.eql(overview_color, quick_diff.overview_deleted_foreground))
+            "editorOverviewRuler.deletedForeground"
+        else
+            "editorOverviewRuler.modifiedForeground";
         options.overviewRuler = .{
             .position = .Left,
             .color = overview_color,
+            .theme_id = theme_id,
         };
     }
     return options;
