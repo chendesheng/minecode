@@ -223,7 +223,6 @@ pub const DocumentDiffItemViewModel = struct {
         const changed = !std.meta.eql(next, self.diffEditorViewModel.options());
         if (self.diffEditorViewModel.mounted_view_count == 0) {
             self.diffEditorViewModel.setOptions(next);
-            self.diffEditorViewModel.provider = @import("../../../common/diff/documentDiffProvider.zig").LineDiffProvider.init(next.diff_algorithm);
             if (changed) self.diffEditorViewModel.requestRecompute(0);
         }
         try self.diffEditorViewModel.setPersistentUnchangedRegionOptions(regionOptions(options));

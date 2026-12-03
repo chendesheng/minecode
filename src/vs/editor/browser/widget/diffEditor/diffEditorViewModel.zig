@@ -278,7 +278,6 @@ pub const DiffEditorViewModel = struct {
     allocator: Allocator,
     model: struct { original: *doc_diff.TextModel, modified: *doc_diff.TextModel },
     options_observable: *observableModule.ObservableValue(Options, void),
-    provider: doc_diff.LineDiffProvider,
     state_observable: *observableModule.ObservableValue(?*DiffState, void),
     state_retirement: *StateRetirement,
     on_did_change: Emitter(void),
@@ -339,7 +338,6 @@ pub const DiffEditorViewModel = struct {
             .allocator = allocator,
             .model = .{ .original = original, .modified = modified },
             .options_observable = options_observable,
-            .provider = doc_diff.LineDiffProvider.init(initial_options.diff_algorithm),
             .on_did_change = Emitter(void).init(allocator),
             .on_did_change_unchanged_regions = Emitter(UnchangedRegionsChange).init(allocator),
             .on_did_change_active_move = Emitter(void).init(allocator),
@@ -484,7 +482,8 @@ pub const DiffEditorViewModel = struct {
     }
 
     pub fn compute(self: *DiffEditorViewModel) !void {
-        var result = try self.provider.interface().computeDiff(
+        var provider = doc_diff.LineDiffProvider.init(self.options().diff_algorithm);
+        var result = try provider.interface().computeDiff(
             self.allocator,
             self.model.original,
             self.model.modified,

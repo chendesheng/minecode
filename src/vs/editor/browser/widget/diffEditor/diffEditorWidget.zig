@@ -901,7 +901,6 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.modified_editor.setReadOnly(options.read_only);
             if (old.read_only != options.read_only) try self.gutter_toolbar.refreshMenus();
             self.view_model.setOptions(next_base);
-            self.view_model.provider = @import("../../../common/diff/documentDiffProvider.zig").LineDiffProvider.init(next_base.diff_algorithm);
             self.original_editor.setLineDecorationsWidth(if (options.render_indicators) 1 else 0);
             self.modified_editor.setLineDecorationsWidth(if (options.render_indicators) 1 else 0);
             self.zones.setRenderIndicators(options.render_indicators);
