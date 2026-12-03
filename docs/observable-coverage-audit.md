@@ -237,8 +237,10 @@ comparison at the pinned upstream commit classifies the files as follows:
   5. Widget/impl and virtualized item manager; the multi-diff view model now
      publishes items, active/focused/loading, collapsed/focus/template data
      through observables (landed).
-  6. Workbench `multiDiffEditor.ts`; preferences, input resolving state and
-     file-list visibility now publish observables (landed).
+  6. Workbench `multiDiffEditor.ts`: its context keys are already owned by
+     `workbench/browser/contextkeys.zig` and updated from the active pane, so
+     no per-pane bindContextKey is needed. Preferences, input resolving state
+     and file-list visibility now publish observables (landed).
   7. Testing `testServiceImpl.ts` / `mainThreadTesting.ts` (provider count
      and capability keys landed through `bindContextKey`; the controller
      label/capability map itself is still plain), code-action light bulb, and
