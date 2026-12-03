@@ -73,6 +73,11 @@ moved-text and provider observables), then the widget and feature parts
 through `derivedDisposable`. `docs/diff-view-audit.md` already tracks the
 view-layer gaps; this migration should not change the cell rendering.
 
+Progress: `isDiffUpToDate` is now an `ObservableValue` with an
+`isDiffUpToDate()` accessor; the widget, multi-diff item template, workbench
+editor service and tests read it through the accessor. The diff state,
+options, unchanged-region and moved-text observables remain.
+
 ## 2. Multi-diff editor (17 files)
 
 The second largest. Upstream uses observables for the document set, item view
@@ -173,6 +178,10 @@ deviation in `docs/scm-git-observable-plan.md`. The Changes view's
 `scm.compactFolders` key is now observed through
 `observableConfigValue` plus an `autorun` (with a test); the action-button
 autorun and Quick Diff controller observables remain.
+
+Progress: `scm.compactFolders` is migrated (see above). The remaining
+`actionButton` autorun depends on the unported action-button producer; Quick
+Diff remains event-shaped because it has no terminal consumer.
 
 ## 8. Test support (3 files)
 
