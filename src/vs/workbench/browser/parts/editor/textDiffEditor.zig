@@ -405,7 +405,7 @@ pub fn DiffView(comptime View: type) type {
         }
 
         pub fn matchesSnapshot(self: *Self, original: []const u8, modified: []const u8, options: Options) bool {
-            return std.meta.eql(self.widget.options, inputOptions(options, self.original_input, self.modified_input).normalize()) and
+            return std.meta.eql(self.widget.currentOptions(), inputOptions(options, self.original_input, self.modified_input).normalize()) and
                 snapshotLinesEqual(self.allocator, self.widget.originalModel(), original) and
                 snapshotLinesEqual(self.allocator, self.widget.modifiedModel(), modified);
         }
@@ -479,7 +479,7 @@ pub fn DiffView(comptime View: type) type {
             std.mem.swap([]const u8, &self.model.original_label, &self.model.modified_label);
             std.mem.swap(SideInput, &self.original_input, &self.modified_input);
             self.diff_input.setSides(self.original_input.interface(), self.modified_input.interface()) catch {};
-            _ = self.updateOptions(self.widget.options) catch false;
+            _ = self.updateOptions(self.widget.currentOptions()) catch false;
 
             self.diff_input.base.name = title;
             if (self.diff_input.owned_name) |old| self.allocator.free(old);

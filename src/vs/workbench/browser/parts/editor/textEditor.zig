@@ -157,7 +157,7 @@ pub const TextEditorConfiguration = struct {
             _ = control.applyEditorSettings(settings, control.languageId(), control.path) catch false;
             _ = view.applyEditorSettings(settings, control.languageId(), control.path) catch false;
             if (self.applyTokenization(control.languageId(), control.path)) control.model.tokenization().resetTokenization();
-            control.setLineDecorationsWidth(if (widget.options.render_indicators) 1 else 0);
+            control.setLineDecorationsWidth(if (widget.currentOptions().render_indicators) 1 else 0);
             if (self.zen_hide_line_numbers) view.applyLineNumbersOverride(.Off) catch {};
         }
         widget.setThemeColors(if (self.theme.*) |value| value.interface() else null);
@@ -196,7 +196,7 @@ pub const TextEditorConfiguration = struct {
                 _ = control.applyEditorSettings(settings, control.languageId(), control.path) catch false;
                 _ = view.applyEditorSettings(settings, control.languageId(), control.path) catch false;
                 if (self.applyTokenization(control.languageId(), control.path)) control.model.tokenization().resetTokenization();
-                control.setLineDecorationsWidth(if (diff.widget.options.render_indicators) 1 else 0);
+                control.setLineDecorationsWidth(if (diff.widget.currentOptions().render_indicators) 1 else 0);
             }
             if (self.zen_hide_line_numbers) applyLineNumbers(tab, .Off);
             tab.setThemeColors(self.theme.*);

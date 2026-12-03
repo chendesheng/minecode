@@ -122,7 +122,7 @@ pub const DiffEditorCommandsService = struct {
         }
         const diff = tab.diff orelse return;
         switch (mode) {
-            .toggle => try configuration.requestUpdateValue("diffEditor.renderSideBySide", .{ .bool = !diff.widget.options.render_side_by_side }, .USER),
+            .toggle => try configuration.requestUpdateValue("diffEditor.renderSideBySide", .{ .bool = !diff.widget.currentOptions().render_side_by_side }, .USER),
             .inline_view => try configuration.requestUpdateValue("diffEditor.renderSideBySide", .{ .bool = false }, .USER),
             .side_by_side, .automatic => {
                 try configuration.requestUpdateValue("diffEditor.renderSideBySide", .{ .bool = true }, .USER);
@@ -139,7 +139,7 @@ pub const DiffEditorCommandsService = struct {
         const self: *DiffEditorCommandsService = @ptrCast(@alignCast(context));
         const tab = self.editor_service.activeEditorPane() orelse return;
         const diff = tab.diff orelse return;
-        try configuration.requestUpdateValue("diffEditor.ignoreTrimWhitespace", .{ .bool = !diff.widget.options.ignore_trim_whitespace }, .USER);
+        try configuration.requestUpdateValue("diffEditor.ignoreTrimWhitespace", .{ .bool = !diff.widget.currentOptions().ignore_trim_whitespace }, .USER);
     }
 
     fn refreshDiff(context: *anyopaque) !void {

@@ -354,7 +354,7 @@ pub fn Tests(comptime View: type) type {
             const modified_view = widget.modified_view;
             const first_mappings = widget.state().?.mappings.ptr;
             try testing.expectEqual(@as(usize, 0), widget.changeCount());
-            var options = widget.options;
+            var options = widget.currentOptions();
             options.render_side_by_side = false;
             try testing.expect(try widget.updateOptions(options));
             try testing.expectEqual(first_mappings, widget.state().?.mappings.ptr);
@@ -386,7 +386,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(!widget.state().?.mappings[0].line_range_mapping.original.isEmpty());
             try testing.expect(!widget.state().?.mappings[0].line_range_mapping.modified.isEmpty());
             try testing.expect(!widget.sideBySide());
-            var options = widget.options;
+            var options = widget.currentOptions();
             options.compact_mode = false;
             _ = try widget.updateOptions(options);
             try testing.expect(widget.sideBySide());
@@ -420,7 +420,7 @@ pub fn Tests(comptime View: type) type {
             defer if (alive) widget.destroy();
             const modified = widget.modifiedModel();
             widget.view_model.attachWorker(&worker, null, &queue);
-            var options = widget.options;
+            var options = widget.currentOptions();
             options.ignore_trim_whitespace = false;
             try testing.expect(try widget.updateOptions(options));
             try testing.expect(!widget.view_model.isDiffUpToDate());
@@ -966,7 +966,7 @@ pub fn Tests(comptime View: type) type {
             try widget.interface().revertFocusedRangeMappings();
             try testing.expectEqual(@as(usize, 2), widget.changeCount());
             widget.setFocus(.modified);
-            var options = widget.options;
+            var options = widget.currentOptions();
             options.original_editable = true;
             options.read_only = true;
             try testing.expect(try widget.updateOptions(options));
@@ -1185,14 +1185,18 @@ pub fn Tests(comptime View: type) type {
             widget.original_editor.setWordWrapOptions(.bounded, 40, .Same, false);
             widget.modified_editor.setWordWrapOptions(.bounded, 40, .Same, false);
             try testing.expect(widget.modified_editor.wrap_mode == .off);
-            widget.options.diff_word_wrap = .on;
+            var wrap_on = widget.currentOptions();
+            wrap_on.diff_word_wrap = .on;
+            _ = try widget.updateOptions(wrap_on);
             widget.layout(80, 8);
             try testing.expect(widget.original_editor.wrap_mode == .on);
             try testing.expect(widget.modified_editor.wrap_mode == .on);
             widget.layout(30, 8);
             try testing.expect(widget.original_editor.wrap_mode == .off);
             try testing.expect(widget.modified_editor.wrap_mode == .on);
-            widget.options.diff_word_wrap = .inherit;
+            var wrap_inherit = widget.currentOptions();
+            wrap_inherit.diff_word_wrap = .inherit;
+            _ = try widget.updateOptions(wrap_inherit);
             widget.layout(80, 8);
             try testing.expect(widget.original_editor.wrap_mode == .bounded);
             try testing.expect(widget.modified_editor.wrap_mode == .bounded);
@@ -1597,7 +1601,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(blank == 0 or blank == ' ');
             try testing.expectEqual(@as(u32, '3'), frame.next.cluster[frame.next.index(column, 3)]);
             const editor = widget.original_editor;
-            var options = widget.options;
+            var options = widget.currentOptions();
             options.hide_original_line_numbers = true;
             _ = try widget.updateOptions(options);
             try testing.expectEqual(@as(usize, 0), widget.paneWidths().original);
@@ -1656,7 +1660,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 1), widget.view_model.regionsState().?.original_decoration_ids.len);
             try testing.expectEqual(@as(usize, 0), widget.view_model.unchangedRegions().len);
             try testing.expect(widget.modified_editor.isModelLineVisible(8));
-            var options = widget.options;
+            var options = widget.currentOptions();
             options.hide_unchanged_regions = true;
             _ = try widget.updateOptions(options);
             try testing.expectEqual(@as(usize, 1), widget.view_model.unchangedRegions().len);
@@ -1883,7 +1887,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(window.pointer_capture == null);
 
             try Pointer.down(widget, &window, 119, 1);
-            var options = widget.options;
+            var options = widget.currentOptions();
             options.render_overview_ruler = false;
             _ = try widget.updateOptions(options);
             try testing.expect(widget.overview.drag == null);
@@ -2018,7 +2022,7 @@ pub fn Tests(comptime View: type) type {
             const right = try Contribution.create(a, widget.modified_editor, widget.modified_view.terminal_view_host, widget.modified_view.viewZones(), features.interface(), &cache, commands, &queue);
             defer right.dispose();
             try testing.expect(!left.enabled and !right.enabled);
-            var options = widget.options;
+            var options = widget.currentOptions();
             options.diff_code_lens = true;
             _ = try widget.updateOptions(options);
             try testing.expect(left.enabled and right.enabled);
@@ -2060,7 +2064,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(1, widget.original_editor.gutterGlyphWidth());
             try testing.expect(original.options.get(.stickyScroll).enabled);
             try testing.expect(modified.options.get(.stickyScroll).enabled);
-            var options = widget.options;
+            var options = widget.currentOptions();
             options.render_side_by_side = false;
             _ = try widget.updateOptions(options);
             try testing.expect(!original.options.get(.glyphMargin));
@@ -2257,7 +2261,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(try widget.dispatchMouse(&event));
             try testing.expectEqual(@as(usize, 0), widget.changeCount());
             try widget.modified_editor.undo();
-            var options = widget.options;
+            var options = widget.currentOptions();
             options.render_gutter_menu = true;
             _ = try widget.updateOptions(options);
             try testing.expectEqual(@as(usize, 0), widget.revert_buttons.buttons.items.len);

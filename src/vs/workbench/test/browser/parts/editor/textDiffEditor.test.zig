@@ -110,7 +110,7 @@ pub fn Tests(comptime View: type) type {
             const existing_widget = view.widget;
             const original_model = view.widget.originalModel();
             const modified_model = view.widget.modifiedModel();
-            var options = view.widget.options;
+            var options = view.widget.currentOptions();
             options.render_side_by_side = false;
             try testing.expect(try view.updateOptions(options));
             try testing.expect(view.widget.inline_mode);
