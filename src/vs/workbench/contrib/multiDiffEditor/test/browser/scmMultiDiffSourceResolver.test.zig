@@ -190,7 +190,7 @@ test "ScmHistoryItemResolver: waits for the repository to be added and the histo
     defer listener.dispose();
     const repository = try svc.interface().registerSCMProvider(&provider.provider);
     try testing.expect(!source.isReady());
-    try provider.history_provider_observable.set(&provider.history_provider, null, null);
+    provider.history_provider_observable.set(&provider.history_provider, null, null);
     try provider.changed.fire({});
     try testing.expect(source.isReady());
     try testing.expect(source.failure() == null);
