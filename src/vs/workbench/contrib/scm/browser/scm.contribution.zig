@@ -23,6 +23,8 @@ const ConfigurationService = @import("../../../services/configuration/browser/co
 const EditorService = @import("../../../services/editor/browser/editorService.zig").EditorService;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const SCMActiveRepositoryController = @import("activity.zig").SCMActiveRepositoryController;
+const autorunModule = @import("../../../../base/common/observableInternal/reactions/autorun.zig");
+const observable = @import("../../../../base/common/observable.zig");
 const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
 const WindowQueue = @import("../../../../base/common/windowDispatch.zig").Queue;
 const quick_models = @import("quickDiffModel.zig");
@@ -42,7 +44,8 @@ pub const SCMContribution = struct {
     service_api: ?*scm.ISCMService = null,
     view_service: ?*SCMViewService = null,
     view_service_api: ?*scm.ISCMViewService = null,
-    active_repository_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    active_autorun: ?*autorunModule.AutorunObserver(void) = null,
+    context_keys: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
     storage: ?*Storage = null,
     quick_diff_service: ?*quick_diff.QuickDiffService = null,
     quick_diff_api: ?*quick_diff.IQuickDiffService = null,
@@ -139,6 +142,7 @@ pub const SCMContribution = struct {
         changes_host: scm_view.Host,
         history_host: scm_history.Host,
         quick_input: *@import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService,
+        context_keys: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
     };
 
     /// Mount the registered SCM container after its provider becomes active.
@@ -168,6 +172,10 @@ pub const SCMContribution = struct {
         if (self.changes != null) return error.ProviderAlreadyExists;
         errdefer self.detachProvider();
         const api = try self.ensureService();
+        self.context_keys = options.context_keys;
+        if (options.context_keys) |keys| {
+            if (self.service) |service| service.setContextKeys(keys) catch {};
+        }
         const scm_views = self.view_service_api orelse if (options.changes_host.editor_service) |editors| try self.ensureViewService(editors) else return error.SCMViewServiceUnavailable;
         self.storage = try Storage.init(allocator);
         _ = try self.ensureQuickDiffServices(options.window, options.text_model_service, null);
@@ -176,7 +184,7 @@ pub const SCMContribution = struct {
         const resource_events = try allocator.create(@import("../../../../base/common/event.zig").Emitter(void));
         resource_events.* = .init(allocator);
         self.resource_events = resource_events;
-        self.activity = try SCMActiveRepositoryController.create(allocator, api.*, scm_views.*, resource_events, options.activity_service, options.statusbar_service, options.configuration);
+        self.activity = try SCMActiveRepositoryController.create(allocator, api.*, scm_views.*, resource_events, options.activity_service, options.statusbar_service, options.configuration, options.context_keys);
         try models.setRepositoryResources(resource_events);
         try self.registerProvider(provider, quick_providers);
 
@@ -196,9 +204,8 @@ pub const SCMContribution = struct {
         const history = try scm_history.SCMHistoryViewPane.init(allocator, options.history_host, self.storage);
         self.history = history;
         history.quick_input = options.quick_input;
-        self.active_repository_listener = try scm_views.on_did_change_active_repository.listenDisposable(self, onActiveRepositoryChanged);
+        self.active_autorun = try autorunModule.autorun(allocator, self, activeRun, null);
         try self.setViewConfiguration(options.configuration);
-        self.applyProviderState();
     }
 
     /// All repositories share the same views and Quick Diff model collection,
@@ -273,15 +280,22 @@ pub const SCMContribution = struct {
         if (self.changes) |view| view.setConfig(scm_view.Config.read(service));
     }
 
-    fn onProviderChanged(_: void, self: *SCMContribution) !void {
+    fn activeRun(self: *SCMContribution, reader: *autorunModule.AutorunReader) !void {
+        var active: ?scm.ActiveRepository = null;
+        if (self.view_service_api) |views| if (views.active_repository) |value| {
+            active = value.read(&reader.reader);
+        };
+        if (self.history) |view| {
+            var history_provider: ?*@import("../common/history.zig").ISCMHistoryProvider = null;
+            if (active) |entry| if (entry.repository.provider.history_provider) |value| {
+                history_provider = value.read(&reader.reader);
+            };
+            if (view.provider != history_provider) view.setProvider(history_provider);
+        }
         self.applyProviderState();
     }
 
-    fn onActiveRepositoryChanged(active: ?scm.ActiveRepository, self: *SCMContribution) !void {
-        if (self.history) |view| {
-            const provider = if (active) |entry| entry.repository.provider.history_provider else null;
-            if (view.provider != provider) view.setProvider(provider);
-        }
+    fn onProviderChanged(_: void, self: *SCMContribution) !void {
         self.applyProviderState();
     }
 
@@ -303,10 +317,17 @@ pub const SCMContribution = struct {
         }
         if (self.view_descriptors) |descriptors| {
             var any_history = false;
-            for (repositories) |entry| if (entry.provider.history_provider != null) {
-                any_history = true;
-                break;
-            };
+            if (self.context_keys) |keys| {
+                any_history = switch (keys.getContextKeyValue("scm.historyProviderCount")) {
+                    .number => |count| count > 0,
+                    else => false,
+                };
+            } else {
+                for (repositories) |entry| if (entry.provider.historyProvider() != null) {
+                    any_history = true;
+                    break;
+                };
+            }
             descriptors.setViewAvailable("graph", any_history);
         }
         if (self.container) |container| container.updateTitleArea();
@@ -317,7 +338,7 @@ pub const SCMContribution = struct {
     pub fn attachHistoryProvider(self: *SCMContribution, provider: *const scm.ISCMProvider, theme: ?*const ThemeColors) void {
         const history = self.history orelse return;
         if (theme) |palette| history.setThemeColors(palette);
-        if (provider.history_provider) |history_provider| {
+        if (provider.historyProvider()) |history_provider| {
             if (history.provider != history_provider) history.setProvider(history_provider);
         }
     }
@@ -338,7 +359,7 @@ pub const SCMContribution = struct {
             descriptors.setViewAvailable("graph", false);
         }
         self.detachConfiguration();
-        if (self.active_repository_listener) |listener| listener.dispose();
+        if (self.active_autorun) |reaction| reaction.destroy();
         if (self.activity) |activity| activity.destroy();
         if (self.history) |view| {
             view.deinit();

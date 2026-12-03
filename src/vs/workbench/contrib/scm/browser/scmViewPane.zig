@@ -2309,7 +2309,7 @@ fn resolveResource(row: *const Row) ?*ISCMResource {
 }
 
 fn repositoryResourceCount(repository: *const ISCMRepository) usize {
-    if (repository.provider.count) |count| return count;
+    if (repository.provider.countValue()) |count| return count;
     var total: usize = 0;
     for (repository.provider.groups()) |group| total += group.resources().len;
     return total;

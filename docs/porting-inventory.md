@@ -83,9 +83,9 @@ with the documented omissions listed at the end of this document.
 
 **Git / SCM / quick diff / diff editor (post-P2):**
 - `src/vs/workbench/contrib/git/{common,browser}/gitService.zig` port the
-  service/repository/delegate types and the one-delegate, state-plus-event
-  service shape. Resources are local paths rather than URIs and synchronous
-  calls replace Promises.
+  service/repository/delegate types. `IGitRepository.state` is an observable
+  over a retired state-generation slot; resources are local paths rather than
+  URIs and synchronous calls replace Promises.
 - `src/extensions/git/src/git.zig` is the terminal delegate: `rev-parse` discovery,
   `status --porcelain=v2 -z --branch -uall` parsing (branch headers,
   ordinary/rename/unmerged/untracked records, spaces/UTF-8, malformed input,
@@ -93,12 +93,20 @@ with the documented omissions listed at the end of this document.
   status-invalidated blob cache, bounded output and a deadline.
 - `src/vs/workbench/contrib/scm/common/{scm,scmService,quickDiff,quickDiffService}.zig`
   port the SCM service/provider/resource subset and the quick-diff
-  providers/visibility/selector/root ordering. Observables become plain
-  fields/events; the hidden-provider set uses the in-memory storage service.
+  providers/visibility/selector/root ordering. Provider properties that are
+  observables upstream are observable handles owned by the provider; the SCM
+  service binds `scm.providerCount`/`scm.historyProviderCount` once the lazy
+  context-key service exists. The hidden-provider set uses the in-memory
+  storage service.
 - `src/vs/workbench/contrib/scm/browser/{quickDiffModel,quickDiffDecorator}.zig`
   port the per-provider originals, the 200 ms recompute trigger, the
   primary/secondary overlap split, and the `dirty-diff-*` whole-line/gutter/
-  overview decorations.
+  overview decorations. Quick Diff stays event-based because the terminal has
+  no global `quickDiffDecorationCount` context key or provider-visibility
+  menu consumer for the upstream observables.
+- `src/vs/workbench/contrib/scm/browser/{scmViewService,activity}.zig` derive
+  the active repository, badge, status-bar commands and context keys from the
+  provider/history observables (`docs/scm-git-observable-plan.md`).
 - `src/vs/workbench/contrib/scm/browser/scm.contribution.zig` constructs and
   owns the SCM service, Changes/Graph views and quick-diff controllers from
   the native extension provider. View-container routing remains in the shell.

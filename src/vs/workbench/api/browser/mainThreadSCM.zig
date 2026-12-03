@@ -8,6 +8,8 @@ const scm = @import("../../contrib/scm/common/scm.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const std_uri = @import("../../../base/common/stdUri.zig");
 const event = @import("../../../base/common/event.zig");
+const observableModule = @import("../../../base/common/observableInternal/observables/observableValue.zig");
+const observableDebug = @import("../../../base/common/observableInternal/debugName.zig");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 const Subscription = event.SignalSubscription;
@@ -130,6 +132,11 @@ const Provider = struct {
     input_listener: ?Subscription = null,
     input_value: ?[]u8 = null,
     updating_input: bool = false,
+    count_observable: *observableModule.ObservableValue(?usize, void),
+    active_repository_name_observable: *observableModule.ObservableValue(?[]const u8, void),
+    context_value_observable: *observableModule.ObservableValue(?[]const u8, void),
+    status_bar_commands_observable: *observableModule.ObservableValue([]const scm.Command, void),
+    history_provider_observable: *observableModule.ObservableValue(?*@import("../../contrib/scm/common/history.zig").ISCMHistoryProvider, void),
 
     fn create(owner: *MainThreadSCM, handle: i64, id: []const u8, label: []const u8, uri: Value, hidden: bool) !*Provider {
         const a = owner.allocator;
@@ -151,19 +158,43 @@ const Provider = struct {
             .change = .init(a),
             .groups_change = .init(a),
             .resources_change = .init(a),
-            .iface = .{
-                .context = self,
-                .id = repository_id,
-                .label = owned_label,
-                .name = if (root) |path| std.fs.path.basename(path) else owned_label,
-                .provider_id = provider_id,
-                .root_path = root,
-                .is_hidden = hidden,
-                .groups_fn = getGroups,
-                .on_did_change = &self.change,
-                .on_did_change_resource_groups = &self.groups_change,
-                .on_did_change_resources = &self.resources_change,
-            },
+            .iface = undefined,
+            .count_observable = undefined,
+            .active_repository_name_observable = undefined,
+            .context_value_observable = undefined,
+            .status_bar_commands_observable = undefined,
+            .history_provider_observable = undefined,
+        };
+        self.count_observable = try observableModule.ObservableValue(?usize, void).init(a, observableDebug.DebugNameData.init(null, "MainThreadSCM.count", null), null, optionalCountEquals, null);
+        errdefer self.count_observable.destroy();
+        self.active_repository_name_observable = try observableModule.ObservableValue(?[]const u8, void).init(a, observableDebug.DebugNameData.init(null, "MainThreadSCM.activeRepositoryName", null), null, optionalStringEquals, null);
+        errdefer self.active_repository_name_observable.destroy();
+        self.active_repository_name_observable.dispose_value = disposeOptionalString;
+        self.context_value_observable = try observableModule.ObservableValue(?[]const u8, void).init(a, observableDebug.DebugNameData.init(null, "MainThreadSCM.contextValue", null), null, optionalStringEquals, null);
+        errdefer self.context_value_observable.destroy();
+        self.context_value_observable.dispose_value = disposeOptionalString;
+        self.status_bar_commands_observable = try observableModule.ObservableValue([]const scm.Command, void).init(a, observableDebug.DebugNameData.init(null, "MainThreadSCM.statusBarCommands", null), &.{}, commandsEqual, null);
+        errdefer self.status_bar_commands_observable.destroy();
+        self.status_bar_commands_observable.dispose_value = disposeCommands;
+        self.history_provider_observable = try observableModule.ObservableValue(?*@import("../../contrib/scm/common/history.zig").ISCMHistoryProvider, void).init(a, observableDebug.DebugNameData.init(null, "MainThreadSCM.historyProvider", null), null, historyProviderEquals, null);
+        errdefer self.history_provider_observable.destroy();
+        self.iface = .{
+            .context = self,
+            .id = repository_id,
+            .label = owned_label,
+            .name = if (root) |path| std.fs.path.basename(path) else owned_label,
+            .provider_id = provider_id,
+            .root_path = root,
+            .is_hidden = hidden,
+            .count = self.count_observable.observable(),
+            .active_repository_name = self.active_repository_name_observable.observable(),
+            .context_value = self.context_value_observable.observable(),
+            .status_bar_commands = self.status_bar_commands_observable.observable(),
+            .history_provider = self.history_provider_observable.observable(),
+            .groups_fn = getGroups,
+            .on_did_change = &self.change,
+            .on_did_change_resource_groups = &self.groups_change,
+            .on_did_change_resources = &self.resources_change,
         };
         return self;
     }
@@ -218,6 +249,11 @@ const Provider = struct {
         self.change.deinit();
         self.groups_change.deinit();
         self.resources_change.deinit();
+        self.history_provider_observable.destroy();
+        self.status_bar_commands_observable.destroy();
+        self.context_value_observable.destroy();
+        self.active_repository_name_observable.destroy();
+        self.count_observable.destroy();
         self.history.deinit();
         self.metadata.deinit();
         self.arena.deinit();
@@ -266,10 +302,15 @@ const Provider = struct {
         self.metadata.deinit();
         self.metadata = storage;
         self.features = next;
-        self.iface.count = if (integerValue(field(next, "count"))) |value| std.math.cast(usize, value) else null;
-        self.iface.context_value = str(field(next, "contextValue"));
-        self.iface.active_repository_name = str(field(next, "activeRepositoryName"));
-        self.iface.status_bar_commands = status_commands.items;
+        self.count_observable.set(if (integerValue(field(next, "count"))) |value| std.math.cast(usize, value) else null, null, null);
+        try setOwnedString(self.owner.allocator, self.context_value_observable, str(field(next, "contextValue")));
+        try setOwnedString(self.owner.allocator, self.active_repository_name_observable, str(field(next, "activeRepositoryName")));
+        const owned_commands = try cloneCommands(self.owner.allocator, status_commands.items);
+        if (commandsEqual(self.status_bar_commands_observable.get(), owned_commands)) {
+            freeCommands(self.owner.allocator, owned_commands);
+        } else {
+            self.status_bar_commands_observable.set(owned_commands, null, null);
+        }
         self.change.fire({}) catch {};
     }
 
@@ -508,6 +549,92 @@ fn copyValue(a: Allocator, value: Value) Allocator.Error!Value {
         else => value,
     };
 }
+fn optionalCountEquals(a: ?usize, b: ?usize) bool {
+    return a == b;
+}
+
+fn optionalStringEquals(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null or b == null) return a == null and b == null;
+    return eq(a.?, b.?);
+}
+
+fn setOwnedString(
+    allocator: std.mem.Allocator,
+    obs: *observableModule.ObservableValue(?[]const u8, void),
+    value: ?[]const u8,
+) !void {
+    const copy = if (value) |text| try allocator.dupe(u8, text) else null;
+    if (optionalStringEquals(obs.get(), copy)) {
+        if (copy) |text| allocator.free(text);
+        return;
+    }
+    obs.set(copy, null, null);
+}
+
+fn disposeOptionalString(_: ?*anyopaque, allocator: std.mem.Allocator, value: ?[]const u8) void {
+    if (value) |text| allocator.free(text);
+}
+
+fn cloneCommands(allocator: std.mem.Allocator, commands: []const scm.Command) ![]scm.Command {
+    if (commands.len == 0) return &.{};
+    const result = try allocator.alloc(scm.Command, commands.len);
+    var initialized: usize = 0;
+    errdefer {
+        freeCommands(allocator, result[0..initialized]);
+        allocator.free(result);
+    }
+    for (commands, 0..) |entry, index| {
+        const id = try allocator.dupe(u8, entry.id);
+        errdefer allocator.free(id);
+        const title = try allocator.dupe(u8, entry.title);
+        errdefer allocator.free(title);
+        const tooltip = if (entry.tooltip) |text| try allocator.dupe(u8, text) else null;
+        errdefer if (tooltip) |text| allocator.free(text);
+        result[index] = .{
+            .id = id,
+            .title = title,
+            .tooltip = tooltip,
+            // Terminal status-bar commands never use argument payloads; do
+            // not retain JSON from the provider metadata arena.
+            .arguments = null,
+        };
+        initialized += 1;
+    }
+    return result;
+}
+
+fn freeCommands(allocator: std.mem.Allocator, commands: []const scm.Command) void {
+    for (commands) |entry| {
+        allocator.free(entry.id);
+        allocator.free(entry.title);
+        if (entry.tooltip) |text| allocator.free(text);
+    }
+    if (commands.len > 0) allocator.free(@constCast(commands));
+}
+
+fn disposeCommands(_: ?*anyopaque, allocator: std.mem.Allocator, commands: []const scm.Command) void {
+    freeCommands(allocator, commands);
+}
+
+fn historyProviderEquals(
+    a: ?*@import("../../contrib/scm/common/history.zig").ISCMHistoryProvider,
+    b: ?*@import("../../contrib/scm/common/history.zig").ISCMHistoryProvider,
+) bool {
+    return a == b;
+}
+
+fn commandsEqual(a: []const scm.Command, b: []const scm.Command) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |left, right| {
+        if (!eq(left.id, right.id)) return false;
+        if (!eq(left.title, right.title)) return false;
+        const left_tooltip = left.tooltip orelse "";
+        const right_tooltip = right.tooltip orelse "";
+        if (!eq(left_tooltip, right_tooltip)) return false;
+    }
+    return true;
+}
+
 fn command(value: Value) ?scm.Command {
     return .{ .id = str(field(value, "id")) orelse return null, .title = str(field(value, "title")) orelse "", .tooltip = str(field(value, "tooltip")), .arguments = if (field(value, "arguments") != .null) field(value, "arguments") else null };
 }
@@ -570,16 +697,13 @@ test "MainThreadSCM: provider lifecycle, groups, resource commands and input eve
     const View = struct {
         active: event.Emitter(?scm.ActiveRepository),
         focused: event.Emitter(?*scm.ISCMRepository),
-        fn activeFn(_: *anyopaque) ?scm.ActiveRepository {
-            return null;
-        }
         fn focusedFn(_: *anyopaque) ?*scm.ISCMRepository {
             return null;
         }
         fn focusFn(_: *anyopaque, _: *scm.ISCMRepository) void {}
         fn pinFn(_: *anyopaque, _: ?*scm.ISCMRepository) void {}
         fn interface(self: *@This()) scm.ISCMViewService {
-            return .{ .context = self, .active_repository_fn = activeFn, .focused_repository_fn = focusedFn, .focus_fn = focusFn, .pin_active_repository_fn = pinFn, .on_did_change_active_repository = &self.active, .on_did_focus_repository = &self.focused };
+            return .{ .context = self, .focused_repository_fn = focusedFn, .focus_fn = focusFn, .pin_active_repository_fn = pinFn, .on_did_change_active_repository = &self.active, .on_did_focus_repository = &self.focused };
         }
     };
     var view: View = .{ .active = .init(a), .focused = .init(a) };

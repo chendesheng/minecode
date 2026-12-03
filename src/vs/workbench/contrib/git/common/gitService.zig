@@ -4,15 +4,15 @@
 // - Resources are local filesystem paths (`[]const u8`) instead of `URI`.
 //   The terminal workbench has one process and no cross-process git file-system
 //   provider, so the URI indirection collapses to paths.
-// - `Promise` becomes a synchronous `!T` return, and `IObservable` becomes a
-//   state getter plus a change event. The observable system is not ported.
+// - `Promise` becomes a synchronous `!T` return, and `IGitRepository.state` is
+//   an observable backed by a retired state-generation slot.
 // - `readonly` interface fields are plain fields on the vtable structs.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const cancellation = @import("../../../../base/common/cancellation.zig");
+const observable = @import("../../../../base/common/observable.zig");
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
 pub const CancellationToken = cancellation.CancellationToken;
 
@@ -531,9 +531,8 @@ pub const GitError = error{
 pub const IGitRepository = struct {
     context: *anyopaque,
     root_path: []const u8,
-    state_fn: *const fn (context: *anyopaque) *const GitRepositoryState,
-    update_state_fn: *const fn (context: *anyopaque, state: GitRepositoryState) void,
-    change_event_fn: *const fn (context: *anyopaque) *Emitter(void),
+    state_observable_fn: *const fn (context: *anyopaque) observable.Observable(*const GitRepositoryState),
+    update_state_fn: *const fn (context: *anyopaque, state: GitRepositoryState, tx: ?observable.ITransaction) void,
     get_refs_fn: *const fn (
         context: *anyopaque,
         allocator: Allocator,
@@ -597,16 +596,15 @@ pub const IGitRepository = struct {
         minor: usize,
     ) bool,
 
-    pub fn state(self: IGitRepository) *const GitRepositoryState {
-        return self.state_fn(self.context);
+    /// Observable pointer to the repository state. The pointer stays valid
+    /// until the next successful publication, matching the upstream
+    /// `IObservable<GitRepositoryState>` read lifetime.
+    pub fn state(self: IGitRepository) observable.Observable(*const GitRepositoryState) {
+        return self.state_observable_fn(self.context);
     }
 
-    pub fn updateState(self: IGitRepository, new_state: GitRepositoryState) void {
-        self.update_state_fn(self.context, new_state);
-    }
-
-    pub fn changeEvent(self: IGitRepository) *Emitter(void) {
-        return self.change_event_fn(self.context);
+    pub fn updateState(self: IGitRepository, new_state: GitRepositoryState, tx: ?observable.ITransaction) void {
+        self.update_state_fn(self.context, new_state, tx);
     }
 
     pub fn getRefs(self: IGitRepository, allocator: Allocator, query: GitRefQuery, token: CancellationToken) ![]GitRef {

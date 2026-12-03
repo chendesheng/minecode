@@ -1,6 +1,7 @@
 # SCM and Git observable adoption plan
 
-**Status:** planned
+**Status:** implemented on `git-observable-plan`, rebased onto `origin/main`
+`15ad8233`; see [Implementation record](#11-implementation-record).
 **Date:** 2026-12-03
 **Upstream:** VS Code 1.147.0, `vscode/` pinned at `e31c2e52f563620846caab877103f630ea361b9c`
 **Predecessor:** [VS Code observable library port plan](vscode-observable-port-plan.md)
@@ -9,9 +10,9 @@ The observable library and the merge editor migration are complete; the
 predecessor plan deferred the Git and Source Control adoption to separate work.
 This document is that follow-up. It is a state-ownership migration: no new
 user-facing feature is added, and the terminal views, commands and events keep
-their behavior. The one deliberate alignment is the Quick Diff controller's
-attachment moving from the current visible-editor iteration to upstream's
-active-editor observable (Phase 5); that change is verified separately.
+their behavior. Quick Diff remains on its upstream-shaped event path; the
+observable parts of its controller have no terminal consumer (see the
+implementation record).
 
 ## 1. Goal
 
@@ -626,10 +627,10 @@ Work:
 - Graph: derive the selected repository from the active repository (then the
   first registered repository, since there is no visible list yet); resolve
   the history provider from its observable with an initial run; use
-  `runOnChange` for `historyItemRefChanges`, incoming/outgoing config, filter
-  and view-mode; keep `loadingMore`/`outdated` as observable values that the
-  row painter reads. Remove the host `history_refs_changed` callback and
-  `setProvider` pushes.
+  a `runOnChange` reaction over `historyItemRefChanges`; use `runOnChange` for
+  incoming/outgoing config, filter and view-mode; keep `loadingMore`/`outdated`
+  as observable values that the row painter reads. Remove the host
+  `history_refs_changed` callback and `setProvider` pushes.
 - Resolver: react to the history-provider observable for the history-item
   source instead of the generic provider-change event; keep the
   resource/group events for the list source. Because the terminal
@@ -640,16 +641,15 @@ Work:
   resolver contract. Resolve live resources with `observableFromEvent` only if
   the terminal multi-diff already refreshes live; otherwise document the
   existing resolve-once behavior as the remaining gap.
-- Quick Diff: port the workbench controller's `activeEditor` and
-  `quickDiffProviders` to `observableFromEvent`, use `autorun` plus
-  `reader.store` for per-editor decorators, and derive
-  `quickDiffDecorationCount` from a signal. This aligns attachment with
-  upstream's active editor instead of the current visible-editor iteration;
-  verify split/visible-editor cases in the TUI and treat that as the one
-  observable-migration behavior change in this plan. The per-model debounce
-  and worker replies remain event/deadline driven; upstream `quickDiffModel.ts`
-  is also event-based for these triggers. Do not convert it to a revision
-  counter.
+- Quick Diff: keep the event-based workbench controller. The terminal has no
+  global `quickDiffDecorationCount` context key or provider-visibility menu
+  consumer for upstream's `activeEditor`/`quickDiffProviders` observables, so
+  adding those observables would be unobserved plumbing. Visible-editor
+  attachment and configuration events match upstream's attachment path. The
+  per-model debounce and worker replies remain event/deadline driven; upstream
+  `quickDiffModel.ts` is also event-based for these triggers. Do not convert it
+  to a revision counter. This is recorded as a deviation in the implementation
+  record.
 - Config: replace the Graph's `setConfig` push and the Changes view's
   `scm.compactFolders` read with `observableConfigValue`; apply the current
   value immediately and use `autorun`/`runOnChange` for later changes. The
@@ -671,8 +671,8 @@ closes; no reaction accesses a destroyed provider.
   ported".
 - Update `docs/design.md` (Observable library / Source Control sections),
   `docs/porting-inventory.md` (the Git/SCM bullet), and `README.md`/
-  `docs/usage.md` if the Quick Diff active-editor alignment is visible to
-  users. The rest of the migration does not change user-facing behavior.
+  `docs/usage.md` only if a user-facing behavior changes; this migration keeps
+  the terminal behavior.
 - Keep the predecessor plan's Git/SCM deferral link current.
 - Re-run the parity audit against the pinned facade and record the remaining
   terminal-only projections.
@@ -720,8 +720,7 @@ closes; no reaction accesses a destroyed provider.
 - Resolver: existing history provider at source creation; history provider
   appearing later; the synchronous resolver publishes items in both cases.
 - Quick Diff controller: editor switch and provider-list change dispose the
-  previous decorators; split/visible-editor attachment matches the chosen
-  upstream alignment.
+  previous decorators; visible-editor attachment remains event-based.
 - TUI: keep the existing active-repository/badge/Graph assertions in
   `src/tui/workbench.test.zig`; add a case where a status completion updates
   state and provider count before the event-driven view refresh, proving no
@@ -808,3 +807,57 @@ this plan's acceptance:
   portable services and not a service locator.
 - Diff/multi-diff editor migrations are separate plans; the merge editor model
   remains the reference consumer.
+
+## 11. Implementation record
+
+The plan was implemented in phases on `git-observable-plan`:
+
+- Phase 0: `src/vs/platform/observable/common/platformObservableUtils.zig`
+  provides typed `observableConfigValue` values and tests.
+- Phase 1: `IGitRepository.state` is an observable over a retired `StateSlot`
+  generation; `updateState` takes an optional transaction. The native git
+  tests assert no-op suppression and initial autorun delivery.
+- Phase 2: `ISCMProvider` owns observable handles for `count`, context value,
+  active repository name, status-bar commands and the history provider, and
+  both adapters (native Git repository and `MainThreadSCM.Provider`) publish
+  them. `ISCMHistoryProvider` owns ref and ref-delta observables, and the
+  native history provider publishes current refs before the delta. The SCM
+  service binds `scm.providerCount`/`scm.historyProviderCount` once its lazy
+  context-key service is supplied.
+- Phase 3: `SCMViewService` uses the upstream derived graph: always-different
+  focus/editor event observables, a cached/tokenized active-editor repository,
+  a pinned observable, `latestChangedValue` and a derived active repository.
+  The TUI host still receives a port-only active-repository event adapter.
+- Phase 4: `SCMActiveRepositoryController` derives the visible repository
+  list, count badge, status state and context keys, and runs the badge, status
+  bar and context-key autoruns. The multi-entry status bar added by
+  `docs/scm-status-bar-plan.md` is retained.
+- Phase 5: the Graph provider selection is an autorun over the active
+  repository and history-provider observables; the multi-diff history source
+  reacts to the history-provider observable; the Changes view and activity
+  consumption use provider accessors.
+
+Deviations and remaining gaps, recorded rather than hidden:
+
+- Quick Diff keeps its existing event-based workbench controller. The
+  terminal has no `quickDiffDecorationCount` global context key and no
+  provider-visibility menu consumer for upstream's `activeEditor`/
+  `quickDiffProviders` observables, so adding them would be unobserved
+  plumbing. Visible-editor attachment and configuration events match
+  upstream's attachment path.
+- The extension-host SCM bridge has no `ISCMHistoryProvider` adapter; it
+  continues to cache raw history JSON, and the native Git history provider is
+  the observable Graph source. Porting `MainThreadSCMHistoryProvider` remains
+  separate work.
+- `commitTemplate`, `actionButton` and `artifactProvider` remain unported;
+  the terminal action-button/input projections stay plain fields.
+- Repository visibility/sorting/persistence, the Repositories view, working
+  sets, the title service and multiple-repository selection UI remain
+  unported. The terminal's "visible" count is every non-hidden registered
+  repository.
+- `ISCMViewService.on_did_change_active_repository` remains a port-only event
+  adapter for `src/tui/`; portable consumers read `active_repository`.
+- Diff and multi-diff editor migrations remain separate plans (§8).
+- `SCMService` binds its count keys through `setContextKeys` after the TUI's
+  lazy context-key service exists; it does not take a constructor dependency
+  that would be unavailable during service construction.

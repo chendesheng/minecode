@@ -4,14 +4,18 @@
 // - The repository map is an ordered list of local-path providers (one Git
 //   repository per workspace folder in this milestone); resource lookups use
 //   the upstream longest-root match on filesystem paths.
-// - Context keys, storage-backed input history and validation are not ported.
-//   The terminal `SCMInput` keeps the value, placeholder, enablement and
-//   visibility shape the commit input needs.
+// - `scm.providerCount` and `scm.historyProviderCount` are bound through
+//   `setContextKeys` because the terminal creates its context-key service
+//   lazily. Storage-backed input history and validation remain unported.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const scm = @import("./scm.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const autorunModule = @import("../../../../base/common/observableInternal/reactions/autorun.zig");
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
+const historyModule = @import("./history.zig");
 
 pub const ISCMProvider = scm.ISCMProvider;
 pub const ISCMRepository = scm.ISCMRepository;
@@ -128,6 +132,12 @@ pub const SCMRepository = struct {
     input: SCMInput,
     iface: ISCMRepository,
     disposed: bool = false,
+    history_reaction: ?*autorunModule.AutorunObserver(void) = null,
+
+    fn historyRun(self: *SCMRepository, reader: *autorunModule.AutorunReader) !void {
+        if (self.provider.history_provider) |value| _ = value.read(&reader.reader);
+        self.service.updateContextKeys();
+    }
 
     pub fn interface(self: *SCMRepository) ISCMRepository {
         return self.iface;
@@ -148,6 +158,9 @@ pub const SCMService = struct {
     interfaces: std.array_list.Managed(ISCMRepository),
     on_did_add_repository: Emitter(*ISCMRepository),
     on_did_remove_repository: Emitter(*ISCMRepository),
+    context_keys: ?contextkey.IContextKeyService = null,
+    provider_count_key: ?contextkey.IContextKey = null,
+    history_provider_count_key: ?contextkey.IContextKey = null,
 
     pub fn init(allocator: Allocator) SCMService {
         return .{
@@ -163,11 +176,45 @@ pub const SCMService = struct {
         for (self.repositories.items) |repository| {
             self.destroyRepository(repository);
         }
+        if (self.provider_count_key) |*key| key.dispose();
+        if (self.history_provider_count_key) |*key| key.dispose();
         self.repositories.deinit();
         self.interfaces.deinit();
         self.on_did_add_repository.deinit();
         self.on_did_remove_repository.deinit();
         self.* = undefined;
+    }
+
+    /// Binds the upstream `scm.providerCount`/`scm.historyProviderCount`
+    /// context keys. The terminal creates its key service lazily, so this is a
+    /// separate step rather than a constructor dependency.
+    pub fn setContextKeys(self: *SCMService, keys: contextkey.IContextKeyService) !void {
+        if (self.provider_count_key) |*key| key.dispose();
+        if (self.history_provider_count_key) |*key| key.dispose();
+        self.context_keys = keys;
+        const provider_key = try keys.createKey("scm.providerCount", .{ .number = 0 });
+        errdefer provider_key.dispose();
+        const history_key = try keys.createKey("scm.historyProviderCount", .{ .number = 0 });
+        errdefer history_key.dispose();
+        self.provider_count_key = provider_key;
+        self.history_provider_count_key = history_key;
+        for (self.repositories.items) |repository| {
+            if (repository.history_reaction == null) {
+                repository.history_reaction = try autorunModule.autorun(self.allocator, repository, SCMRepository.historyRun, null);
+            }
+        }
+        self.updateContextKeys();
+    }
+
+    fn updateContextKeys(self: *SCMService) void {
+        if (self.provider_count_key) |key| key.set(.{ .number = @floatFromInt(self.repositories.items.len) });
+        if (self.history_provider_count_key) |key| {
+            var count: usize = 0;
+            for (self.repositories.items) |repository| {
+                if (repository.provider.historyProvider() != null) count += 1;
+            }
+            key.set(.{ .number = @floatFromInt(count) });
+        }
     }
 
     pub fn repositoryCount(self: *const SCMService) usize {
@@ -189,6 +236,7 @@ pub const SCMService = struct {
             .provider = provider,
             .input = try SCMInput.init(self.allocator),
             .iface = undefined,
+            .history_reaction = null,
         };
         repository.iface = .{
             .context = repository,
@@ -197,8 +245,13 @@ pub const SCMService = struct {
             .input = repository.input.interface(),
             .dispose_fn = disposeRepositoryThunk,
         };
+        if (self.context_keys != null) {
+            repository.history_reaction = try autorunModule.autorun(self.allocator, repository, SCMRepository.historyRun, null);
+            errdefer if (repository.history_reaction) |reaction| reaction.destroy();
+        }
         try self.repositories.append(repository);
         try self.rebuildInterfaces();
+        self.updateContextKeys();
 
         self.on_did_add_repository.fire(&repository.iface) catch {};
         return repository;
@@ -271,11 +324,14 @@ pub const SCMService = struct {
             break;
         }
         self.rebuildInterfaces() catch {};
+        self.updateContextKeys();
         self.on_did_remove_repository.fire(&repository.iface) catch {};
         self.destroyRepository(repository);
     }
 
     fn destroyRepository(self: *SCMService, repository: *SCMRepository) void {
+        if (repository.history_reaction) |reaction| reaction.destroy();
+        repository.history_reaction = null;
         repository.input.deinit();
         self.allocator.free(repository.id);
         self.allocator.destroy(repository);
@@ -452,9 +508,40 @@ test "SCMService: registered repositories retain live provider properties" {
     defer provider.deinit();
     var service = SCMService.init(allocator);
     defer service.deinit();
+    const count_observable = try observableModule.observableValue(?usize, void, allocator, "test.count", null, null);
+    defer count_observable.destroy();
+    provider.base.count = count_observable.observable();
     _ = try service.registerSCMProvider(&provider.base);
-    provider.base.count = 5;
+    count_observable.set(5, null, null);
     provider.base.detail = "new-branch";
-    try std.testing.expectEqual(@as(?usize, 5), service.repositoryInterfaces()[0].provider.count);
+    try std.testing.expectEqual(@as(?usize, 5), service.repositoryInterfaces()[0].provider.countValue());
     try std.testing.expectEqualStrings("new-branch", service.repositoryInterfaces()[0].provider.detail.?);
+}
+
+test "SCMService: context keys track provider and history-provider counts" {
+    const allocator = std.testing.allocator;
+    var dummy_history: historyModule.ISCMHistoryProvider = undefined;
+    const history_observable = try observableModule.observableValue(?*historyModule.ISCMHistoryProvider, void, allocator, "test.history", null, null);
+    defer history_observable.destroy();
+    var service = SCMService.init(allocator);
+    defer service.deinit();
+    var keys = contextkey.ContextKeyService.init(allocator);
+    defer keys.deinit();
+    try service.setContextKeys(keys.interface());
+    try std.testing.expectEqual(@as(f64, 0), keys.getValue("scm.providerCount").number);
+    try std.testing.expectEqual(@as(f64, 0), keys.getValue("scm.historyProviderCount").number);
+
+    var provider = TestProvider{};
+    try provider.init(allocator, "git");
+    defer provider.deinit();
+    provider.base.history_provider = history_observable.observable();
+    _ = try service.registerSCMProvider(&provider.base);
+    try std.testing.expectEqual(@as(f64, 1), keys.getValue("scm.providerCount").number);
+    try std.testing.expectEqual(@as(f64, 0), keys.getValue("scm.historyProviderCount").number);
+
+    history_observable.set(&dummy_history, null, null);
+    try std.testing.expectEqual(@as(f64, 1), keys.getValue("scm.historyProviderCount").number);
+
+    history_observable.set(null, null, null);
+    try std.testing.expectEqual(@as(f64, 0), keys.getValue("scm.historyProviderCount").number);
 }

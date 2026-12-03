@@ -12,6 +12,7 @@ const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const history = @import("../../common/history.zig");
+const observableModule = @import("../../../../../base/common/observableInternal/observables/observableValue.zig");
 const scm_history = @import("../../browser/scmHistoryViewPane.zig");
 
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
@@ -47,7 +48,8 @@ const TestHistoryProvider = struct {
     total: usize,
     base: history.ISCMHistoryProvider = undefined,
     current: history.ISCMHistoryItemRef = undefined,
-    refs_changed: Emitter(history.ISCMHistoryItemRefsChangeEvent) = undefined,
+    ref_observable: *observableModule.ObservableValue(?history.ISCMHistoryItemRef, void) = undefined,
+    ref_changes_observable: *observableModule.ObservableValue(history.ISCMHistoryItemRefsChangeEvent, void) = undefined,
     fetch_count: usize = 0,
     last_skip: ?usize = null,
     last_limit: usize = 0,
@@ -62,12 +64,13 @@ const TestHistoryProvider = struct {
         self.last_skip = null;
         self.last_limit = 0;
         self.merge_parents = false;
-        self.refs_changed = Emitter(history.ISCMHistoryItemRefsChangeEvent).init(allocator);
         self.current = .{ .id = "main", .name = "main", .revision = "commit-0" };
+        self.ref_observable = try observableModule.observableValue(?history.ISCMHistoryItemRef, void, allocator, "test.historyItemRef", self.current, null);
+        self.ref_changes_observable = try observableModule.observableValue(history.ISCMHistoryItemRefsChangeEvent, void, allocator, "test.historyItemRefChanges", .{}, null);
         self.base = .{
             .context = self,
-            .history_item_ref = self.current,
-            .on_did_change_history_item_refs = &self.refs_changed,
+            .history_item_ref = self.ref_observable.observable(),
+            .history_item_ref_changes = self.ref_changes_observable.observable(),
             .provide_history_item_refs_fn = provideRefs,
             .provide_history_items_fn = provideItems,
             .provide_history_item_changes_fn = provideChanges,
@@ -76,7 +79,8 @@ const TestHistoryProvider = struct {
     }
 
     fn deinit(self: *TestHistoryProvider) void {
-        self.refs_changed.deinit();
+        self.ref_observable.destroy();
+        self.ref_changes_observable.destroy();
     }
 
     fn interface(self: *TestHistoryProvider) *history.ISCMHistoryProvider {

@@ -7,6 +7,7 @@ const URI = @import("../../../../../base/common/uri.zig").URI;
 const std_uri = @import("../../../../../base/common/stdUri.zig");
 const scm = @import("../../../scm/common/scm.zig");
 const history = @import("../../../scm/common/history.zig");
+const observableModule = @import("../../../../../base/common/observableInternal/observables/observableValue.zig");
 const SCMService = @import("../../../scm/common/scmService.zig").SCMService;
 const activity = @import("../../../../services/activity/browser/activityService.zig");
 const resolvers = @import("../../browser/scmMultiDiffSourceResolver.zig");
@@ -23,17 +24,17 @@ const TestProvider = struct {
     changed: Emitter(void),
     groups_changed: Emitter(void),
     resources_changed: Emitter(void),
-    refs_changed: Emitter(history.ISCMHistoryItemRefsChangeEvent),
     history_provider: history.ISCMHistoryProvider = undefined,
+    history_provider_observable: *observableModule.ObservableValue(?*history.ISCMHistoryProvider, void) = undefined,
     calls: usize = 0,
 
-    fn init(self: *TestProvider) void {
+    fn init(self: *TestProvider) !void {
         self.* = .{
             .changed = Emitter(void).init(testing.allocator),
             .groups_changed = Emitter(void).init(testing.allocator),
             .resources_changed = Emitter(void).init(testing.allocator),
-            .refs_changed = Emitter(history.ISCMHistoryItemRefsChangeEvent).init(testing.allocator),
         };
+        self.history_provider_observable = try observableModule.observableValue(?*history.ISCMHistoryProvider, void, testing.allocator, "test.historyProvider", null, null);
         self.provider = .{
             .context = self,
             .id = "scm0",
@@ -41,6 +42,7 @@ const TestProvider = struct {
             .label = "Git",
             .name = "Git",
             .root_path = root,
+            .history_provider = self.history_provider_observable.observable(),
             .groups_fn = getGroups,
             .on_did_change = &self.changed,
             .on_did_change_resource_groups = &self.groups_changed,
@@ -58,7 +60,6 @@ const TestProvider = struct {
         self.groups = .{&self.group};
         self.history_provider = .{
             .context = self,
-            .on_did_change_history_item_refs = &self.refs_changed,
             .provide_history_item_refs_fn = provideRefs,
             .provide_history_items_fn = provideItems,
             .provide_history_item_changes_fn = provideChanges,
@@ -69,7 +70,7 @@ const TestProvider = struct {
         self.changed.deinit();
         self.groups_changed.deinit();
         self.resources_changed.deinit();
-        self.refs_changed.deinit();
+        self.history_provider_observable.destroy();
     }
     fn getGroups(context: *anyopaque) []const *scm.ISCMResourceGroup {
         const self: *TestProvider = @ptrCast(@alignCast(context));
@@ -110,7 +111,7 @@ test "ScmMultiDiffSourceResolver: sorts resources by path and follows live group
     var activities = activity.ActivityService.init(a);
     defer activities.deinit();
     var provider: TestProvider = undefined;
-    provider.init();
+    try provider.init();
     defer provider.deinit();
     provider.group_available = false;
     var resolver = resolvers.ScmMultiDiffSourceResolver{ .allocator = a, .scm_service = svc.interface(), .activity_service = &activities };
@@ -172,7 +173,7 @@ test "ScmHistoryItemResolver: waits for the repository to be added and the histo
     var svc = SCMService.init(a);
     defer svc.deinit();
     var provider: TestProvider = undefined;
-    provider.init();
+    try provider.init();
     defer provider.deinit();
     var resolver = resolvers.ScmHistoryItemResolver{ .allocator = a, .scm_service = svc.interface() };
     var sources = SourceService.init(a);
@@ -189,7 +190,7 @@ test "ScmHistoryItemResolver: waits for the repository to be added and the histo
     defer listener.dispose();
     const repository = try svc.interface().registerSCMProvider(&provider.provider);
     try testing.expect(!source.isReady());
-    provider.provider.history_provider = &provider.history_provider;
+    try provider.history_provider_observable.set(&provider.history_provider, null, null);
     try provider.changed.fire({});
     try testing.expect(source.isReady());
     try testing.expect(source.failure() == null);

@@ -4438,7 +4438,7 @@ pub const TerminalWorkbench = struct {
             .context_keys = if (self.context_keys) |keys| keys.interface() else null,
             .window = &self.window_events,
             .host_service = self.host_api,
-            .host = .{ .context = self, .open_change = providerOpenChange, .history_refs_changed = scmHistoryRefsChanged },
+            .host = .{ .context = self, .open_change = providerOpenChange },
             .on_disabled = gitDisabled,
             .on_disabled_context = self,
             .scan_repository = scanGitRepository,
@@ -4477,6 +4477,7 @@ pub const TerminalWorkbench = struct {
             .statusbar_service = &self.statusbar,
             .window = &self.window_events,
             .configuration = self.configuration,
+            .context_keys = if (self.context_keys) |keys| keys.interface() else null,
             .changes_host = .{
                 .context = self,
                 .open_change = scmViewOpen,
@@ -4525,14 +4526,7 @@ pub const TerminalWorkbench = struct {
     pub fn refreshGitStatus(self: *TerminalWorkbench) void {
         for (self.git_model.repositories()) |provider| {
             provider.refresh() catch {};
-            if (provider.refreshHistoryRefs(true)) scmHistoryRefsChanged(self, provider);
-        }
-    }
-
-    fn scmHistoryRefsChanged(context: *anyopaque, provider: *repository_mod.Repository) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (provider == self.git_model.repository) {
-            if (self.scm.history) |view| view.onHistoryItemRefsChanged(true);
+            _ = provider.refreshHistoryRefs(true);
         }
     }
 

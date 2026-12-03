@@ -13,7 +13,8 @@
 //   loads more pages instead.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Emitter = @import("../../../vs/base/common/event.zig").Emitter;
+const observableModule = @import("../../../vs/base/common/observableInternal/observables/observableValue.zig");
+const observableDebug = @import("../../../vs/base/common/observableInternal/debugName.zig");
 const git_browser = @import("../../../vs/workbench/contrib/git/browser/gitService.zig");
 const git_common = @import("../../../vs/workbench/contrib/git/common/gitService.zig");
 const scm_history = @import("../../../vs/workbench/contrib/scm/common/history.zig");
@@ -27,12 +28,11 @@ pub const GitHistoryProvider = struct {
     repository: *git_browser.GitRepository,
     interface_value: scm_history.ISCMHistoryProvider,
 
-    current_ref: ?scm_history.ISCMHistoryItemRef = null,
-    remote_ref: ?scm_history.ISCMHistoryItemRef = null,
-    base_ref: ?scm_history.ISCMHistoryItemRef = null,
-
     history_item_refs: std.array_list.Managed(scm_history.ISCMHistoryItemRef),
-    refs_changed: Emitter(scm_history.ISCMHistoryItemRefsChangeEvent),
+    ref_observable: *observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void),
+    remote_ref_observable: *observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void),
+    base_ref_observable: *observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void),
+    ref_changes_observable: *observableModule.ObservableValue(scm_history.ISCMHistoryItemRefsChangeEvent, void),
 
     commit_short_hash_length: usize = 7,
     git: ?*Git = null,
@@ -50,11 +50,29 @@ pub const GitHistoryProvider = struct {
             .repository = repository,
             .interface_value = undefined,
             .history_item_refs = std.array_list.Managed(scm_history.ISCMHistoryItemRef).init(allocator),
-            .refs_changed = Emitter(scm_history.ISCMHistoryItemRefsChangeEvent).init(allocator),
+            .ref_observable = undefined,
+            .remote_ref_observable = undefined,
+            .base_ref_observable = undefined,
+            .ref_changes_observable = undefined,
         };
+        self.ref_observable = try observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void).init(allocator, observableDebug.DebugNameData.init(null, "GitHistoryProvider.historyItemRef", null), null, refsEqual, null);
+        errdefer self.ref_observable.destroy();
+        self.remote_ref_observable = try observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void).init(allocator, observableDebug.DebugNameData.init(null, "GitHistoryProvider.historyItemRemoteRef", null), null, refsEqual, null);
+        errdefer self.remote_ref_observable.destroy();
+        self.base_ref_observable = try observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void).init(allocator, observableDebug.DebugNameData.init(null, "GitHistoryProvider.historyItemBaseRef", null), null, refsEqual, null);
+        errdefer self.base_ref_observable.destroy();
+        self.ref_changes_observable = try observableModule.ObservableValue(scm_history.ISCMHistoryItemRefsChangeEvent, void).init(allocator, observableDebug.DebugNameData.init(null, "GitHistoryProvider.historyItemRefChanges", null), .{}, refChangesEqual, null);
+        errdefer self.ref_changes_observable.destroy();
+        self.ref_observable.dispose_value = disposeRef;
+        self.remote_ref_observable.dispose_value = disposeRef;
+        self.base_ref_observable.dispose_value = disposeRef;
+        self.ref_changes_observable.dispose_value = disposeRefChanges;
         self.interface_value = .{
             .context = self,
-            .on_did_change_history_item_refs = &self.refs_changed,
+            .history_item_ref = self.ref_observable.observable(),
+            .history_item_remote_ref = self.remote_ref_observable.observable(),
+            .history_item_base_ref = self.base_ref_observable.observable(),
+            .history_item_ref_changes = self.ref_changes_observable.observable(),
             .provide_history_item_refs_fn = provideHistoryItemRefsThunk,
             .provide_history_items_fn = provideHistoryItemsThunk,
             .provide_history_item_changes_fn = provideHistoryItemChangesThunk,
@@ -68,8 +86,11 @@ pub const GitHistoryProvider = struct {
 
     pub fn destroy(self: *GitHistoryProvider) void {
         self.clearState();
+        self.ref_observable.destroy();
+        self.remote_ref_observable.destroy();
+        self.base_ref_observable.destroy();
+        self.ref_changes_observable.destroy();
         self.history_item_refs.deinit();
-        self.refs_changed.deinit();
         if (self.last_head_name) |value| self.allocator.free(value);
         self.allocator.destroy(self);
     }
@@ -87,15 +108,10 @@ pub const GitHistoryProvider = struct {
     }
 
     fn clearState(self: *GitHistoryProvider) void {
-        if (self.current_ref) |*ref| ref.deinit(self.allocator);
-        if (self.remote_ref) |*ref| ref.deinit(self.allocator);
-        if (self.base_ref) |*ref| ref.deinit(self.allocator);
-        self.current_ref = null;
-        self.remote_ref = null;
-        self.base_ref = null;
-        self.interface_value.history_item_ref = null;
-        self.interface_value.history_item_remote_ref = null;
-        self.interface_value.history_item_base_ref = null;
+        self.ref_observable.set(null, null, null);
+        self.remote_ref_observable.set(null, null, null);
+        self.base_ref_observable.set(null, null, null);
+        self.ref_changes_observable.set(.{}, null, {});
         for (self.history_item_refs.items) |*ref| ref.deinit(self.allocator);
         self.history_item_refs.clearRetainingCapacity();
     }
@@ -106,15 +122,9 @@ pub const GitHistoryProvider = struct {
         remote: ?scm_history.ISCMHistoryItemRef,
         base: ?scm_history.ISCMHistoryItemRef,
     ) void {
-        if (self.current_ref) |*ref| ref.deinit(self.allocator);
-        if (self.remote_ref) |*ref| ref.deinit(self.allocator);
-        if (self.base_ref) |*ref| ref.deinit(self.allocator);
-        self.current_ref = current;
-        self.remote_ref = remote;
-        self.base_ref = base;
-        self.interface_value.history_item_ref = current;
-        self.interface_value.history_item_remote_ref = remote;
-        self.interface_value.history_item_base_ref = base;
+        setRefValue(self.ref_observable, current, self.allocator);
+        setRefValue(self.remote_ref_observable, remote, self.allocator);
+        setRefValue(self.base_ref_observable, base, self.allocator);
     }
 
     /// Re-reads refs and the current/remote/base history refs. Emits the
@@ -135,7 +145,7 @@ pub const GitHistoryProvider = struct {
     /// process I/O on the window thread. The captured values are borrowed.
     pub fn applyRefs(self: *GitHistoryProvider, fetched: []const git_common.GitRef, branch_base: BranchBase, silent: bool) !bool {
         const head = self.repository.stateRef().head orelse {
-            const had_refs = self.history_item_refs.items.len > 0 or self.current_ref != null;
+            const had_refs = self.history_item_refs.items.len > 0 or self.ref_observable.get() != null;
             self.clearState();
             if (self.last_head_name) |value| {
                 self.allocator.free(value);
@@ -183,30 +193,32 @@ pub const GitHistoryProvider = struct {
             }
         };
 
-        const changed_current = !refsEqual(self.current_ref, local) or
-            !refsEqual(self.remote_ref, remote) or
-            !refsEqual(self.base_ref, base);
+        const changed_current = !refsEqual(self.ref_observable.get(), local) or
+            !refsEqual(self.remote_ref_observable.get(), remote) or
+            !refsEqual(self.base_ref_observable.get(), base);
         const changed_delta = delta.added.items.len > 0 or delta.removed.items.len > 0 or delta.modified.items.len > 0;
 
-        // Replace the provider state before emitting so listeners read the new
-        // current refs. The delta event borrows both old and new ref lists.
+        // Clone the delta payload before mutating provider state so an
+        // allocation failure leaves the previous generation untouched.
+        var change_event: ?scm_history.ISCMHistoryItemRefsChangeEvent = null;
+        if (changed_delta) change_event = try cloneRefChanges(self.allocator, delta.added.items, delta.removed.items, delta.modified.items, silent);
+        errdefer if (change_event) |event| disposeRefChanges(null, self.allocator, event);
+
+        // Replace the provider state before publishing the delta so a delta
+        // subscriber observes the new current refs, matching upstream.
         const old_refs = self.history_item_refs;
         self.history_item_refs = new_refs;
         new_refs = std.array_list.Managed(scm_history.ISCMHistoryItemRef).init(self.allocator);
-
-        if (changed_delta) {
-            self.refs_changed.fire(.{
-                .added = delta.added.items,
-                .removed = delta.removed.items,
-                .modified = delta.modified.items,
-                .silent = silent,
-            }) catch {};
-        }
 
         self.setCurrentRefs(local, remote, base);
         local_owned = false;
         remote_owned = false;
         base_owned = false;
+
+        if (change_event) |event| {
+            self.ref_changes_observable.set(event, null, {});
+            change_event = null;
+        }
 
         for (old_refs.items) |*ref| ref.deinit(self.allocator);
         old_refs.deinit();
@@ -320,7 +332,7 @@ pub const GitHistoryProvider = struct {
 
         // Same branch: update the base revision from a modified ref, like
         // upstream `onDidRunWriteOperation`.
-        const base = self.base_ref orelse return null;
+        const base = self.base_ref_observable.get() orelse return null;
         for (delta.modified.items) |modified| {
             if (std.mem.eql(u8, modified.id, base.id)) {
                 var copy = try base.clone(self.allocator);
@@ -405,7 +417,7 @@ pub const GitHistoryProvider = struct {
             .root = try allocator.dupe(u8, self.repository.root_path),
             .timeout = git.timeout,
             .max_file_size = git.max_file_size,
-            .has_current_ref = self.current_ref != null and !git.isDisabled(),
+            .has_current_ref = self.ref_observable.get() != null and !git.isDisabled(),
             .short_hash_length = self.commit_short_hash_length,
             .options = captured,
         };
@@ -413,7 +425,7 @@ pub const GitHistoryProvider = struct {
     }
 
     fn provideHistoryItems(self: *GitHistoryProvider, allocator: Allocator, options: scm_history.ISCMHistoryOptions) ![]scm_history.ISCMHistoryItem {
-        return readHistoryItems(self.repository, self.current_ref != null, self.commit_short_hash_length, allocator, options);
+        return readHistoryItems(self.repository, self.ref_observable.get() != null, self.commit_short_hash_length, allocator, options);
     }
 
     fn readHistoryItems(repository: *git_browser.GitRepository, has_current_ref: bool, short_hash_length: usize, allocator: Allocator, options: scm_history.ISCMHistoryOptions) ![]scm_history.ISCMHistoryItem {
@@ -633,16 +645,16 @@ pub const GitHistoryProvider = struct {
         history_item_refs: []const []const u8,
     ) !?[]u8 {
         if (history_item_refs.len == 0) return null;
-        const current = self.current_ref;
+        const current = self.ref_observable.get();
         if (history_item_refs.len == 1 and current != null and
             std.mem.eql(u8, history_item_refs[0], current.?.id))
         {
-            if (self.remote_ref) |remote| {
+            if (self.remote_ref_observable.get()) |remote| {
                 if (try self.repository.mergeBase(allocator, &.{ history_item_refs[0], remote.id })) |ancestor| {
                     return ancestor;
                 }
             }
-            if (self.base_ref) |base| {
+            if (self.base_ref_observable.get()) |base| {
                 if (try self.repository.mergeBase(allocator, &.{ history_item_refs[0], base.id })) |ancestor| {
                     return ancestor;
                 }
@@ -662,21 +674,6 @@ pub const GitHistoryProvider = struct {
         return null;
     }
 };
-
-fn refsEqual(a: ?scm_history.ISCMHistoryItemRef, b: ?scm_history.ISCMHistoryItemRef) bool {
-    if (a == null or b == null) return a == null and b == null;
-    const left = a.?;
-    const right = b.?;
-    if (!std.mem.eql(u8, left.id, right.id)) return false;
-    if (!std.mem.eql(u8, left.name, right.name)) return false;
-    if (!optionalStringEql(left.revision, right.revision)) return false;
-    return true;
-}
-
-fn optionalStringEql(a: ?[]const u8, b: ?[]const u8) bool {
-    if (a == null or b == null) return a == null and b == null;
-    return std.mem.eql(u8, a.?, b.?);
-}
 
 fn freeRefList(allocator: Allocator, list: *std.array_list.Managed(scm_history.ISCMHistoryItemRef)) void {
     for (list.items) |*reference| reference.deinit(allocator);
@@ -805,6 +802,104 @@ fn refOrder(reference: scm_history.ISCMHistoryItemRef) usize {
     if (std.mem.startsWith(u8, reference.id, "refs/remotes/")) return 2;
     if (std.mem.startsWith(u8, reference.id, "refs/tags/")) return 3;
     return 99;
+}
+
+fn refsEqual(a: ?scm_history.ISCMHistoryItemRef, b: ?scm_history.ISCMHistoryItemRef) bool {
+    if (a == null or b == null) return a == null and b == null;
+    const left = a.?;
+    const right = b.?;
+    if (!std.mem.eql(u8, left.id, right.id)) return false;
+    if (!std.mem.eql(u8, left.name, right.name)) return false;
+    if (!optionalStringEql(left.revision, right.revision)) return false;
+    if (!optionalStringEql(left.category, right.category)) return false;
+    if (!optionalStringEql(left.description, right.description)) return false;
+    if (!optionalStringEql(left.color, right.color)) return false;
+    return std.meta.eql(left.icon, right.icon);
+}
+
+fn optionalStringEql(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null or b == null) return a == null and b == null;
+    return std.mem.eql(u8, a.?, b.?);
+}
+
+fn refSliceEqual(a: []const scm_history.ISCMHistoryItemRef, b: []const scm_history.ISCMHistoryItemRef) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |left, right| if (!refsEqual(left, right)) return false;
+    return true;
+}
+
+fn refChangesEqual(a: scm_history.ISCMHistoryItemRefsChangeEvent, b: scm_history.ISCMHistoryItemRefsChangeEvent) bool {
+    return a.silent == b.silent and
+        refSliceEqual(a.added, b.added) and
+        refSliceEqual(a.removed, b.removed) and
+        refSliceEqual(a.modified, b.modified);
+}
+
+fn setRefValue(
+    obs: *observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void),
+    value: ?scm_history.ISCMHistoryItemRef,
+    allocator: Allocator,
+) void {
+    if (refsEqual(obs.get(), value)) {
+        if (value) |ref| {
+            var copy = ref;
+            copy.deinit(allocator);
+        }
+        return;
+    }
+    obs.set(value, null, null);
+}
+
+fn disposeRef(_: ?*anyopaque, allocator: Allocator, value: ?scm_history.ISCMHistoryItemRef) void {
+    if (value) |ref| {
+        var copy = ref;
+        copy.deinit(allocator);
+    }
+}
+
+fn cloneRefSlice(
+    allocator: Allocator,
+    refs: []const scm_history.ISCMHistoryItemRef,
+) ![]scm_history.ISCMHistoryItemRef {
+    if (refs.len == 0) return &.{};
+    const result = try allocator.alloc(scm_history.ISCMHistoryItemRef, refs.len);
+    var initialized: usize = 0;
+    errdefer {
+        for (result[0..initialized]) |*ref| ref.deinit(allocator);
+        allocator.free(result);
+    }
+    for (refs, 0..) |ref, index| {
+        result[index] = try ref.clone(allocator);
+        initialized += 1;
+    }
+    return result;
+}
+
+fn cloneRefChanges(
+    allocator: Allocator,
+    added: []const scm_history.ISCMHistoryItemRef,
+    removed: []const scm_history.ISCMHistoryItemRef,
+    modified: []const scm_history.ISCMHistoryItemRef,
+    silent: bool,
+) !scm_history.ISCMHistoryItemRefsChangeEvent {
+    const added_copy = try cloneRefSlice(allocator, added);
+    errdefer freeRefSlice(allocator, added_copy);
+    const removed_copy = try cloneRefSlice(allocator, removed);
+    errdefer freeRefSlice(allocator, removed_copy);
+    const modified_copy = try cloneRefSlice(allocator, modified);
+    errdefer freeRefSlice(allocator, modified_copy);
+    return .{ .added = added_copy, .removed = removed_copy, .modified = modified_copy, .silent = silent };
+}
+
+fn freeRefSlice(allocator: Allocator, refs: []const scm_history.ISCMHistoryItemRef) void {
+    for (@constCast(refs)) |*ref| ref.deinit(allocator);
+    if (refs.len > 0) allocator.free(@constCast(refs));
+}
+
+fn disposeRefChanges(_: ?*anyopaque, allocator: Allocator, event: scm_history.ISCMHistoryItemRefsChangeEvent) void {
+    freeRefSlice(allocator, event.added);
+    freeRefSlice(allocator, event.removed);
+    freeRefSlice(allocator, event.modified);
 }
 
 fn provideHistoryItemRefsThunk(

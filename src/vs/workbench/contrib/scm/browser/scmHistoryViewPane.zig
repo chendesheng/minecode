@@ -27,6 +27,7 @@ const IConfigurationService = @import("../../../../platform/configuration/common
 const ui = @import("ui");
 const history = @import("../common/history.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
+const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 const scm_history = @import("./scmHistory.zig");
 const resource_tree = @import("../../../../base/common/resourceTree.zig");
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
@@ -144,6 +145,7 @@ pub const SCMHistoryViewPane = struct {
 
     allocator: Allocator,
     provider: ?*history.ISCMHistoryProvider = null,
+    refs_reaction: ?*runOnChangeModule.RunOnChange(history.ISCMHistoryItemRefsChangeEvent, void) = null,
     host: Host,
     config: Config = .{},
     storage: ?*storage_mod.StorageService = null,
@@ -217,6 +219,8 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn deinit(self: *SCMHistoryViewPane) void {
+        if (self.refs_reaction) |reaction| reaction.destroy();
+        self.refs_reaction = null;
         self.cancelPageJob();
         self.list_focus.deinit();
         if (self.ref_picker != null) self.quick_input.?.hide();
@@ -297,9 +301,30 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn setProvider(self: *SCMHistoryViewPane, provider: ?*history.ISCMHistoryProvider) void {
+        if (self.refs_reaction) |reaction| reaction.destroy();
+        self.refs_reaction = null;
         self.provider = provider;
+        if (provider) |value| if (value.history_item_ref_changes) |changes| {
+            self.refs_reaction = runOnChangeModule.runOnChange(
+                history.ISCMHistoryItemRefsChangeEvent,
+                void,
+                self.allocator,
+                changes,
+                self,
+                onRefChanges,
+            ) catch null;
+        };
         self.updateFilterLabel();
         self.refresh(.reload) catch {};
+    }
+
+    fn onRefChanges(
+        self: *SCMHistoryViewPane,
+        value: history.ISCMHistoryItemRefsChangeEvent,
+        _: history.ISCMHistoryItemRefsChangeEvent,
+        _: []const void,
+    ) !void {
+        self.onHistoryItemRefsChanged(value.silent);
     }
 
     pub fn setConfig(self: *SCMHistoryViewPane, config: Config) void {
@@ -371,7 +396,7 @@ pub const SCMHistoryViewPane = struct {
 
     pub fn hasCurrentHistoryItem(self: *const SCMHistoryViewPane) bool {
         if (self.provider) |provider| {
-            const current = provider.history_item_ref orelse return false;
+            const current = provider.currentRef() orelse return false;
             return self.isHistoryItemInFilter(current.id);
         }
         return false;
@@ -413,8 +438,8 @@ pub const SCMHistoryViewPane = struct {
         self.merge_base = null;
 
         const arena = self.arena.allocator();
-        const current = provider.history_item_ref;
-        const remote = provider.history_item_remote_ref;
+        const current = provider.currentRef();
+        const remote = provider.remoteRef();
 
         const filter_refs = self.resolveFilter(arena, provider) catch |err| blk: {
             self.last_error = err;
@@ -508,9 +533,9 @@ pub const SCMHistoryViewPane = struct {
         self.rows.clearRetainingCapacity();
         _ = self.graph_arena.reset(.retain_capacity);
         const arena = self.graph_arena.allocator();
-        const current = provider.history_item_ref;
-        const remote = provider.history_item_remote_ref;
-        const base = provider.history_item_base_ref;
+        const current = provider.currentRef();
+        const remote = provider.remoteRef();
+        const base = provider.baseRef();
         var color_map = scm_history.ColorMap.init(arena);
         if (current) |ref| try color_map.put(ref.id, ref.color);
         if (remote) |ref| try color_map.put(ref.id, ref.color);
@@ -651,9 +676,9 @@ pub const SCMHistoryViewPane = struct {
         switch (self.filter_kind) {
             .auto => {
                 var refs = std.array_list.Managed(history.ISCMHistoryItemRef).init(arena);
-                if (provider.history_item_ref) |ref| try refs.append(try ref.clone(arena));
-                if (provider.history_item_remote_ref) |ref| try refs.append(try ref.clone(arena));
-                if (provider.history_item_base_ref) |ref| try refs.append(try ref.clone(arena));
+                if (provider.currentRef()) |ref| try refs.append(try ref.clone(arena));
+                if (provider.remoteRef()) |ref| try refs.append(try ref.clone(arena));
+                if (provider.baseRef()) |ref| try refs.append(try ref.clone(arena));
                 return refs.toOwnedSlice();
             },
             .all => {
@@ -667,9 +692,9 @@ pub const SCMHistoryViewPane = struct {
                     self.filter_kind = .auto;
                     self.clearFilterIds();
                     var fallback = std.array_list.Managed(history.ISCMHistoryItemRef).init(arena);
-                    if (provider.history_item_ref) |ref| try fallback.append(try ref.clone(arena));
-                    if (provider.history_item_remote_ref) |ref| try fallback.append(try ref.clone(arena));
-                    if (provider.history_item_base_ref) |ref| try fallback.append(try ref.clone(arena));
+                    if (provider.currentRef()) |ref| try fallback.append(try ref.clone(arena));
+                    if (provider.remoteRef()) |ref| try fallback.append(try ref.clone(arena));
+                    if (provider.baseRef()) |ref| try fallback.append(try ref.clone(arena));
                     return fallback.toOwnedSlice();
                 }
                 return refs;
@@ -756,9 +781,9 @@ pub const SCMHistoryViewPane = struct {
     pub fn itemRevision(self: *const SCMHistoryViewPane, item: history.ISCMHistoryItem) []const u8 {
         const provider = self.provider orelse return item.id;
         const reference = if (std.mem.eql(u8, item.id, history.SCMIncomingHistoryItemId))
-            provider.history_item_remote_ref
+            provider.remoteRef()
         else if (std.mem.eql(u8, item.id, history.SCMOutgoingHistoryItemId))
-            provider.history_item_ref
+            provider.currentRef()
         else
             null;
         return if (reference) |ref| ref.revision orelse ref.id else item.id;
@@ -903,7 +928,7 @@ pub const SCMHistoryViewPane = struct {
 
     pub fn revealCurrentHistoryItem(self: *SCMHistoryViewPane) !void {
         const provider = self.provider orelse return;
-        const current = provider.history_item_ref orelse return;
+        const current = provider.currentRef() orelse return;
         const revision = current.revision orelse return;
         for (self.view_models, 0..) |vm, index| {
             if (!std.mem.eql(u8, vm.history_item.id, revision)) continue;
@@ -925,7 +950,7 @@ pub const SCMHistoryViewPane = struct {
 
     pub fn titleActions(self: *SCMHistoryViewPane) []const views.TitleAction {
         const provider = self.provider orelse return &.{};
-        const has_remote = provider.history_item_remote_ref != null;
+        const has_remote = provider.remoteRef() != null;
         self.actions = .{
             .{ .id = PICK_HISTORY_ITEM_REFS_ACTION_ID, .label = self.filterLabel(), .icon = icon_presentation.codicon(codicons.Codicon.sourceControl, "B"), .show_label = true },
             .{ .id = REVEAL_CURRENT_HISTORY_ITEM_ACTION_ID, .label = "Go to Current History Item", .icon = icon_presentation.codicon(codicons.Codicon.target, "H"), .enabled = self.hasCurrentHistoryItem() },

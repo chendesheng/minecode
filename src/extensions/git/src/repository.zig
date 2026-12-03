@@ -30,9 +30,14 @@ pub const OperationObserver = struct {
     notify: *const fn (context: *anyopaque) void,
 };
 const history_provider_mod = @import("./historyProvider.zig");
+const history_mod = @import("../../../vs/workbench/contrib/scm/common/history.zig");
 const configuration = @import("../../../vs/platform/configuration/common/configuration.zig");
 const ConfigurationService = @import("../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
 const Emitter = @import("../../../vs/base/common/event.zig").Emitter;
+const Command = @import("../../../vs/editor/common/languages.zig").Command;
+const observableModule = @import("../../../vs/base/common/observableInternal/observables/observableValue.zig");
+const observableDebug = @import("../../../vs/base/common/observableInternal/debugName.zig");
+const observableDeps = @import("../../../vs/base/common/observableInternal/commonFacade/deps.zig");
 
 pub const Git = git_mod.Git;
 pub const GitRepository = git_browser.GitRepository;
@@ -50,7 +55,6 @@ const time = @import("../../../vs/base/common/timeCompat.zig");
 pub const Host = struct {
     auto_refresh: ?*const fn (*anyopaque) bool = null,
     refresh: ?*const fn (*anyopaque) void = null,
-    history_refs_changed: ?*const fn (*anyopaque, *Repository) void = null,
     context: *anyopaque,
     /// Opens the change represented by `resource` (usually a diff tab).
     open_change: *const fn (context: *anyopaque, provider: *Repository, resource: *GitScmResource) anyerror!void,
@@ -501,6 +505,11 @@ pub const Repository = struct {
     group_pointers: [3]*scm.ISCMResourceGroup,
     group_slice: [3]*scm.ISCMResourceGroup,
     base: scm.ISCMProvider,
+    count_observable: *observableModule.ObservableValue(?usize, void),
+    active_repository_name_observable: *observableModule.ObservableValue(?[]const u8, void),
+    context_value_observable: *observableModule.ObservableValue(?[]const u8, void),
+    status_bar_commands_observable: *observableModule.ObservableValue([]const Command, void),
+    history_provider_observable: *observableModule.ObservableValue(?*history_mod.ISCMHistoryProvider, void),
     on_resources: Emitter(void),
     on_change: Emitter(void),
     on_did_run_git_status: Emitter(void),
@@ -564,6 +573,11 @@ pub const Repository = struct {
             .operations = operation_mod.OperationManager.init(allocator),
             .operation_queue = std.array_list.Managed(*QueuedOperation).init(allocator),
             .host = host,
+            .count_observable = undefined,
+            .active_repository_name_observable = undefined,
+            .context_value_observable = undefined,
+            .status_bar_commands_observable = undefined,
+            .history_provider_observable = undefined,
             .groups = undefined,
             .group_pointers = undefined,
             .group_slice = undefined,
@@ -587,6 +601,19 @@ pub const Repository = struct {
             self.operation_queue.deinit();
             self.operations.deinit();
         }
+
+        self.count_observable = try observableModule.ObservableValue(?usize, void).init(allocator, observableDebug.DebugNameData.init(null, "Git.provider.count", null), null, optionalCountEquals, null);
+        errdefer self.count_observable.destroy();
+        self.active_repository_name_observable = try observableModule.ObservableValue(?[]const u8, void).init(allocator, observableDebug.DebugNameData.init(null, "Git.provider.activeRepositoryName", null), null, optionalStringEquals, null);
+        errdefer self.active_repository_name_observable.destroy();
+        self.active_repository_name_observable.dispose_value = disposeOptionalString;
+        self.context_value_observable = try observableModule.ObservableValue(?[]const u8, void).init(allocator, observableDebug.DebugNameData.init(null, "Git.provider.contextValue", null), null, optionalStringEquals, null);
+        errdefer self.context_value_observable.destroy();
+        self.context_value_observable.dispose_value = disposeOptionalString;
+        self.status_bar_commands_observable = try observableModule.ObservableValue([]const Command, void).init(allocator, observableDebug.DebugNameData.init(null, "Git.provider.statusBarCommands", null), &.{}, observableDeps.strictEquals([]const Command), null);
+        errdefer self.status_bar_commands_observable.destroy();
+        self.history_provider_observable = try observableModule.ObservableValue(?*history_mod.ISCMHistoryProvider, void).init(allocator, observableDebug.DebugNameData.init(null, "Git.provider.historyProvider", null), null, historyProviderEquals, null);
+        errdefer self.history_provider_observable.destroy();
 
         const group_ids = [_][]const u8{ "merge", "index", "working" };
         const group_labels = [_][]const u8{ "Merge Changes", "Staged Changes", "Changes" };
@@ -626,6 +653,11 @@ pub const Repository = struct {
             .label = label,
             .name = name_copy,
             .root_path = root_copy,
+            .count = self.count_observable.observable(),
+            .active_repository_name = self.active_repository_name_observable.observable(),
+            .context_value = self.context_value_observable.observable(),
+            .status_bar_commands = self.status_bar_commands_observable.observable(),
+            .history_provider = self.history_provider_observable.observable(),
             .groups_fn = providerGroups,
             .on_did_change_resource_groups = &self.on_groups,
             .on_did_change_resources = &self.on_resources,
@@ -638,7 +670,7 @@ pub const Repository = struct {
         if (history_provider_mod.GitHistoryProvider.create(allocator, repository)) |history| {
             if (git) |cli| history.attachGit(cli);
             self.history = history;
-            self.base.history_provider = history.interface();
+            self.history_provider_observable.set(history.interface(), null, null);
         } else |_| {}
 
         self.primary_quick_diff = .init(self, primary_id);
@@ -895,18 +927,17 @@ pub const Repository = struct {
         if (git.isDisabled()) return false;
         git.invalidate();
         const status_succeeded = if (job.state) |state| blk: {
-            self.repository.updateState(state) catch break :blk false;
+            self.repository.updateState(state, null) catch break :blk false;
             break :blk true;
         } else false;
         self.publishStatus(status_succeeded);
         if (self.history) |history| {
             if (job.history_error) |err| history.last_error = err;
             if (status_succeeded) if (job.refs) |refs| {
-                const changed = history.applyRefs(refs, .{ .captured = job.base }, true) catch |err| blk: {
+                _ = history.applyRefs(refs, .{ .captured = job.base }, true) catch |err| blk: {
                     history.last_error = err;
                     break :blk false;
                 };
-                if (changed) if (self.host.history_refs_changed) |notify| notify(self.host.context, self);
             };
         }
         return true;
@@ -923,6 +954,11 @@ pub const Repository = struct {
 
     pub fn destroy(self: *Repository) void {
         const allocator = self.allocator;
+        self.history_provider_observable.destroy();
+        self.status_bar_commands_observable.destroy();
+        self.context_value_observable.destroy();
+        self.active_repository_name_observable.destroy();
+        self.count_observable.destroy();
         if (self.host_focus_listener) |listener| listener.dispose();
         self.detachConfiguration();
         self.status_timer.schedule(null);
@@ -1178,7 +1214,9 @@ pub const Repository = struct {
                 group.interfaces.append(resource.iface) catch {};
             }
         }
-        self.base.count = self.count();
+        const resource_count = self.count();
+        self.count_observable.set(resource_count, null, null);
+        self.publishActiveRepositoryName(state);
         self.updateStatusBarCommands();
         if (self.branch) |branch| self.allocator.free(branch);
         self.branch = null;
@@ -1234,8 +1272,23 @@ pub const Repository = struct {
             .is_sync_running = self.isSyncRunning(),
             .ref_label = self.activeCheckoutRefLabel(),
         }, arena.allocator()) catch return;
-        self.base.status_bar_commands = commands;
+        self.status_bar_commands_observable.set(commands, null, null);
         self.status_bar_generation = next;
+    }
+
+    fn publishActiveRepositoryName(self: *Repository, state: *const GitRepositoryState) void {
+        var value: ?[]const u8 = null;
+        if (state.is_worktree) {
+            const trimmed = std.mem.trimEnd(u8, self.root, "/\\");
+            const base = std.fs.path.basename(trimmed);
+            if (base.len > 0) value = self.allocator.dupe(u8, base) catch null;
+        }
+        const current = self.active_repository_name_observable.get();
+        if (optionalStringEquals(current, value)) {
+            if (value) |text| self.allocator.free(text);
+            return;
+        }
+        self.active_repository_name_observable.set(value, null, null);
     }
 
     fn appendResource(self: *Repository, group_index: usize, kind: ResourceKind, change: GitChange) !void {
@@ -1409,6 +1462,23 @@ fn conflictDecoration(conflict: ?[2]u8) StatusDecoration {
         return .{ .letter = '!', .tooltip = "Conflict: Both Modified", .color = "gitDecoration.conflictingResourceForeground" };
     }
     return .{ .letter = '!', .tooltip = "Conflict", .color = "gitDecoration.conflictingResourceForeground" };
+}
+
+fn optionalCountEquals(a: ?usize, b: ?usize) bool {
+    return a == b;
+}
+
+fn optionalStringEquals(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null or b == null) return a == null and b == null;
+    return std.mem.eql(u8, a.?, b.?);
+}
+
+fn historyProviderEquals(a: ?*history_mod.ISCMHistoryProvider, b: ?*history_mod.ISCMHistoryProvider) bool {
+    return a == b;
+}
+
+fn disposeOptionalString(_: ?*anyopaque, allocator: Allocator, value: ?[]const u8) void {
+    if (value) |text| allocator.free(text);
 }
 
 fn providerGroups(context: *anyopaque) []const *scm.ISCMResourceGroup {
@@ -1635,7 +1705,7 @@ test "repository: refresh rebuilds from the repository state" {
     next.index_changes = try allocator.alloc(GitChange, 1);
     next.index_changes[0] = .{ .path = try allocator.dupe(u8, "only-staged.zig"), .status = 'A' };
     defer next.deinit(allocator);
-    try repository.updateState(next);
+    try repository.updateState(next, null);
 
     try provider.refresh();
     try testing.expectEqual(@as(usize, 1), provider.count());
@@ -1746,19 +1816,28 @@ test "repository: automatic status publishes detached reads on the window and co
     const HostState = struct {
         refs_changed: bool = false,
         owner: std.Thread.Id,
-        fn refsChanged(context: *anyopaque, _: *Repository) void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            std.debug.assert(self.owner == std.Thread.getCurrentId());
-            self.refs_changed = true;
-        }
     };
     var host = HostState{ .owner = std.Thread.getCurrentId() };
     const provider = try Repository.create(allocator, git, repository, root, .{
         .context = &host,
         .open_change = TestHost.openChange,
-        .history_refs_changed = HostState.refsChanged,
     });
     defer provider.destroy();
+    const run_on_change = @import("../../../vs/base/common/observableInternal/utils/runOnChange.zig");
+    const refs_reaction = try run_on_change.runOnChange(
+        @import("../../../vs/workbench/contrib/scm/common/history.zig").ISCMHistoryItemRefsChangeEvent,
+        void,
+        allocator,
+        provider.history.?.interface().history_item_ref_changes.?,
+        &host,
+        struct {
+            fn changed(self: *HostState, _: @import("../../../vs/workbench/contrib/scm/common/history.zig").ISCMHistoryItemRefsChangeEvent, _: @import("../../../vs/workbench/contrib/scm/common/history.zig").ISCMHistoryItemRefsChangeEvent, _: []const void) !void {
+                std.debug.assert(self.owner == std.Thread.getCurrentId());
+                self.refs_changed = true;
+            }
+        }.changed,
+    );
+    defer refs_reaction.destroy();
     provider.attachWindow(&window);
     try testing.expectEqual(@as(usize, 0), provider.count());
     try tmp.dir.writeFile(io, .{ .sub_path = "new.txt", .data = "new\n" });

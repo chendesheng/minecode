@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const common = @import("../../common/gitService.zig");
 const browser = @import("../../browser/gitService.zig");
+const autorunModule = @import("../../../../../base/common/observableInternal/reactions/autorun.zig");
 
 const IGitRepository = common.IGitRepository;
 const IGitExtensionDelegate = common.IGitExtensionDelegate;
@@ -144,20 +145,27 @@ test "gitService: repository state change is deep-copied and emitted" {
     defer repo.destroy();
     initial.deinit(allocator);
 
-    var events: usize = 0;
-    const listener = try repo.change.listen(&events, struct {
-        fn onEvent(_: void, counter: *usize) anyerror!void {
-            counter.* += 1;
+    const Counter = struct {
+        events: usize = 0,
+        repo: *browser.GitRepository,
+        fn run(self: *@This(), reader: *autorunModule.AutorunReader) !void {
+            const state = self.repo.stateObservable().read(reader);
+            _ = state;
+            self.events += 1;
         }
-    }.onEvent);
-    defer repo.change.unlisten(listener);
+    };
+    var counter = Counter{ .repo = repo };
+    const observer = try autorunModule.autorun(allocator, &counter, Counter.run, null);
+    defer observer.destroy();
 
+    // The autorun reads the initial value once.
+    try std.testing.expectEqual(@as(usize, 1), counter.events);
     try std.testing.expectEqualStrings("main", repo.stateRef().head.?.ref.name.?);
 
     var same = try repo.stateRef().clone(allocator);
     defer same.deinit(allocator);
-    try repo.updateState(same);
-    try std.testing.expectEqual(@as(usize, 0), events);
+    try repo.updateState(same, null);
+    try std.testing.expectEqual(@as(usize, 1), counter.events);
 
     var changed = GitRepositoryState{
         .head = .{ .ref = .{ .ref_type = .head, .name = try allocator.dupe(u8, "next") } },
@@ -165,8 +173,11 @@ test "gitService: repository state change is deep-copied and emitted" {
     };
     defer changed.deinit(allocator);
     changed.working_tree_changes[0] = .{ .path = try allocator.dupe(u8, "src/main.zig") };
-    try repo.updateState(changed);
-    try std.testing.expectEqual(@as(usize, 1), events);
+    const previous_state = repo.stateRef();
+    try repo.updateState(changed, null);
+    try std.testing.expectEqual(@as(usize, 2), counter.events);
+    // The retired generation stays readable until the next publication.
+    try std.testing.expectEqualStrings("main", previous_state.head.?.ref.name.?);
     try std.testing.expectEqualStrings("next", repo.stateRef().head.?.ref.name.?);
     try std.testing.expectEqualStrings("src/main.zig", repo.stateRef().working_tree_changes[0].path);
 }

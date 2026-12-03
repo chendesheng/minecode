@@ -3,8 +3,8 @@
 // Terminal adaptations:
 // - Strings are paths and identifiers instead of `URI` values; change entries
 //   carry the repository-relative path plus the rename source.
-// - `IObservable` fields become plain state on the provider plus a
-//   `historyItemRefChanges` emitter, like the other ported SCM services.
+// - `IObservable` ref fields are observable handles owned by the provider;
+//   `historyItemRefChanges` is an observable carrying an owned ref delta.
 // - Standalone promises become synchronous `!T` methods; the live pagination
 //   path captures a detached worker request. Results are owned by the caller
 //   and freed with the helpers below. Event payloads stay borrowed from the
@@ -15,7 +15,7 @@
 // - `theme icons` become a single-cell `RefIcon` tag.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const observable = @import("../../../../base/common/observable.zig");
 
 pub const SCMIncomingHistoryItemId = "scm-graph-incoming-changes";
 pub const SCMOutgoingHistoryItemId = "scm-graph-outgoing-changes";
@@ -268,10 +268,11 @@ pub const HistoryItemsRequest = struct {
 pub const ISCMHistoryProvider = struct {
     context: *anyopaque,
     /// Current history item reference (HEAD/branch/tag/detached commit).
-    history_item_ref: ?ISCMHistoryItemRef = null,
-    history_item_remote_ref: ?ISCMHistoryItemRef = null,
-    history_item_base_ref: ?ISCMHistoryItemRef = null,
-    on_did_change_history_item_refs: *Emitter(ISCMHistoryItemRefsChangeEvent),
+    history_item_ref: ?observable.Observable(?ISCMHistoryItemRef) = null,
+    history_item_remote_ref: ?observable.Observable(?ISCMHistoryItemRef) = null,
+    history_item_base_ref: ?observable.Observable(?ISCMHistoryItemRef) = null,
+    /// Upstream `historyItemRefChanges` observable.
+    history_item_ref_changes: ?observable.Observable(ISCMHistoryItemRefsChangeEvent) = null,
     provide_history_item_refs_fn: *const fn (
         context: *anyopaque,
         allocator: Allocator,
@@ -294,6 +295,23 @@ pub const ISCMHistoryProvider = struct {
         allocator: Allocator,
         history_item_refs: []const []const u8,
     ) anyerror!?[]u8,
+
+    /// Current history item reference (HEAD/branch/tag/detached commit).
+    pub fn currentRef(self: ISCMHistoryProvider) ?ISCMHistoryItemRef {
+        return if (self.history_item_ref) |value| value.get() else null;
+    }
+
+    pub fn remoteRef(self: ISCMHistoryProvider) ?ISCMHistoryItemRef {
+        return if (self.history_item_remote_ref) |value| value.get() else null;
+    }
+
+    pub fn baseRef(self: ISCMHistoryProvider) ?ISCMHistoryItemRef {
+        return if (self.history_item_base_ref) |value| value.get() else null;
+    }
+
+    pub fn refChanges(self: ISCMHistoryProvider) ?ISCMHistoryItemRefsChangeEvent {
+        return if (self.history_item_ref_changes) |value| value.get() else null;
+    }
 
     pub fn provideHistoryItemRefs(
         self: ISCMHistoryProvider,

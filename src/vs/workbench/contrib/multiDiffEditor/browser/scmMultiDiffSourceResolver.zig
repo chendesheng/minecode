@@ -12,6 +12,7 @@ const activity = @import("../../../services/activity/browser/activityService.zig
 const URI = @import("../../../../base/common/uri.zig").URI;
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const comparePaths = @import("../../../../base/common/comparers.zig").comparePaths;
+const autorunModule = @import("../../../../base/common/observableInternal/reactions/autorun.zig");
 
 pub const ScmMultiDiffSourceResolver = struct {
     allocator: Allocator,
@@ -285,7 +286,7 @@ const ScmResolvedHistorySource = struct {
     provider: ?*scm.ISCMProvider = null,
     added: ?Subscription = null,
     removed: ?Subscription = null,
-    provider_changed: ?Subscription = null,
+    history_autorun: ?*autorunModule.AutorunObserver(void) = null,
     items: []const source.MultiDiffEditorItem = &.{},
     changed: Emitter(void),
     ready: bool = false,
@@ -309,7 +310,14 @@ const ScmResolvedHistorySource = struct {
     }
     fn attach(self: *ScmResolvedHistorySource, provider: *scm.ISCMProvider) !void {
         self.provider = provider;
-        if (provider.on_did_change) |changed| self.provider_changed = try changed.listenDisposable(self, onProviderChanged);
+        self.history_autorun = try autorunModule.autorun(self.allocator, self, historyRun, null);
+        self.resolve();
+    }
+
+    fn historyRun(self: *ScmResolvedHistorySource, reader: *autorunModule.AutorunReader) !void {
+        const provider = self.provider orelse return;
+        const history_observable = provider.history_provider orelse return;
+        if (history_observable.read(&reader.reader) == null) return;
         self.resolve();
     }
     fn onRepositoryAdded(repository: *scm.ISCMRepository, self: *ScmResolvedHistorySource) !void {
@@ -317,17 +325,14 @@ const ScmResolvedHistorySource = struct {
     }
     fn onRepositoryRemoved(repository: *scm.ISCMRepository, self: *ScmResolvedHistorySource) !void {
         if (self.provider != repository.provider) return;
-        if (self.provider_changed) |sub| sub.dispose();
-        self.provider_changed = null;
+        if (self.history_autorun) |reaction| reaction.destroy();
+        self.history_autorun = null;
         self.provider = null;
-    }
-    fn onProviderChanged(_: void, self: *ScmResolvedHistorySource) !void {
-        self.resolve();
     }
     fn resolve(self: *ScmResolvedHistorySource) void {
         if (self.ready) return;
         const provider = self.provider orelse return;
-        const history = provider.history_provider orelse return;
+        const history = provider.historyProvider() orelse return;
         self.items = self.load(history.*) catch |err| blk: {
             self.failure = err;
             break :blk &.{};
@@ -369,7 +374,7 @@ const ScmResolvedHistorySource = struct {
     }
     fn dispose(context: *anyopaque) void {
         const self: *ScmResolvedHistorySource = @ptrCast(@alignCast(context));
-        if (self.provider_changed) |sub| sub.dispose();
+        if (self.history_autorun) |reaction| reaction.destroy();
         if (self.added) |sub| sub.dispose();
         if (self.removed) |sub| sub.dispose();
         self.changed.deinit();

@@ -81,6 +81,7 @@ comptime {
     _ = @import("./vs/workbench/test/browser/parts/editor/multiEditorTabsControl.test.zig");
     _ = @import("./vs/workbench/services/editor/common/editorService.zig");
     _ = @import("./vs/workbench/contrib/scm/browser/scm.contribution.zig");
+    _ = @import("./vs/workbench/contrib/scm/test/browser/activity.test.zig");
     _ = @import("vs/workbench/contrib/scm/test/browser/quickDiffDecorator.test.zig");
     _ = @import("./vs/workbench/contrib/scm/browser/scmViewPane.zig");
     _ = @import("./vs/workbench/browser/parts/editor/textDiffEditor.zig");

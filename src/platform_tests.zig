@@ -14,6 +14,8 @@ comptime {
     _ = @import("./vs/platform/terminal/node/ptyWindows.zig");
     _ = @import("./vs/platform/terminal/test/common/terminalEnvironment.test.zig");
     _ = @import("./vs/platform/terminal/test/node/terminalProfiles.test.zig");
+    _ = @import("./vs/platform/observable/common/platformObservableUtils.zig");
+    _ = @import("./vs/platform/observable/test/common/platformObservableUtils.test.zig");
     _ = @import("./watcher_tests.zig");
     _ = @import("./vs/platform/dialogs/common/dialogs.zig");
     _ = @import("./vs/platform/secrets/test/common/secrets.test.zig");

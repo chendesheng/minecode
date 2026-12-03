@@ -1054,7 +1054,7 @@ pub const Git = struct {
     pub fn refresh(self: *Git, repository: *git_browser.GitRepository) !void {
         var state = try self.status(repository.rootPath());
         defer state.deinit(self.allocator);
-        try repository.updateState(state);
+        try repository.updateState(state, null);
     }
 
     /// Reads `path` at `ref`. Returns owned bytes, or null for missing blobs,

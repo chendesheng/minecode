@@ -14434,12 +14434,12 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         const first_scm = wb.scm.service_api.?.getRepository(first_provider.id).?;
         const second_scm = wb.scm.service_api.?.getRepository(second_provider.id).?;
         try std.testing.expect(scm_view_service.activeRepository().?.repository == first_scm);
-        try std.testing.expectEqual(first_provider.interface().history_provider, wb.scm.history.?.provider);
+        try std.testing.expectEqual(first_provider.interface().historyProvider(), wb.scm.history.?.provider);
         try std.testing.expectEqual(first_provider.count() + second_provider.count(), wb.scm.activity.?.count);
         try wb.editor_api.openEditor(paths[1], .{});
         try std.testing.expect(scm_view_service.activeRepository().?.repository == second_scm);
         try std.testing.expectEqual(second_provider, wb.git_model.repository.?);
-        try std.testing.expectEqual(second_provider.interface().history_provider, wb.scm.history.?.provider);
+        try std.testing.expectEqual(second_provider.interface().historyProvider(), wb.scm.history.?.provider);
         try wb.setUserConfigurationValue("scm.countBadge", .{ .string = "focused" });
         try std.testing.expectEqual(second_provider.count(), wb.scm.activity.?.count);
 
@@ -14490,14 +14490,14 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
 
         scm_view_service.focus(first_scm);
         try std.testing.expectEqual(first_provider, wb.git_model.repository.?);
-        try std.testing.expectEqual(first_provider.interface().history_provider, wb.scm.history.?.provider);
+        try std.testing.expectEqual(first_provider.interface().historyProvider(), wb.scm.history.?.provider);
         scm_view_service.pinActiveRepository(first_scm);
         scm_view_service.focus(second_scm);
         try std.testing.expect(scm_view_service.activeRepository().?.pinned);
         try std.testing.expectEqual(first_provider, wb.git_model.repository.?);
         scm_view_service.pinActiveRepository(null);
         try std.testing.expectEqual(second_provider, wb.git_model.repository.?);
-        try std.testing.expectEqual(second_provider.interface().history_provider, wb.scm.history.?.provider);
+        try std.testing.expectEqual(second_provider.interface().historyProvider(), wb.scm.history.?.provider);
         try std.testing.expect(!scm_view_service.activeRepository().?.pinned);
 
         if (!empty_window) {
@@ -14558,7 +14558,7 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
             try wb.setWorkspaceFolders(&.{roots[0]});
             try std.testing.expect(wb.git_model.repositoryForRoot(roots[1]) == null);
             try std.testing.expectEqual(reopened_first, wb.git_model.repository.?);
-            try std.testing.expectEqual(reopened_first.interface().history_provider, graph_view.provider);
+            try std.testing.expectEqual(reopened_first.interface().historyProvider(), graph_view.provider);
             try wb.setWorkspaceFolders(&.{});
             try std.testing.expectEqual(@as(usize, 0), wb.git_model.repositories().len);
             try std.testing.expectEqual(@as(usize, 0), wb.scm.service_api.?.repositoryCount());

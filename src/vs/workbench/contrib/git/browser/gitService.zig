@@ -5,13 +5,17 @@
 // - The 10 second `AutoOpenBarrier` is not ported: the terminal sets its
 //   command-line delegate during the native extension `Model.openRepository`, before anything can call
 //   `openRepository`, so there is no cross-process wait.
-// - `IObservable` becomes an owned state value plus a change event.
+// - `IGitRepository.state` is an `ObservableValue`; each publication owns a
+//   cloned state generation that is retired after the replacing transaction.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const git_common = @import("../common/gitService.zig");
 const lifecycle = @import("../../../../base/common/lifecycle.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
+const observableBase = @import("../../../../base/common/observableInternal/base.zig");
+const observableDebug = @import("../../../../base/common/observableInternal/debugName.zig");
 
 pub const IDisposable = lifecycle.IDisposable;
 pub const CancellationToken = git_common.CancellationToken;
@@ -92,14 +96,44 @@ pub const GitService = struct {
 
 /// Port of `GitRepository`: a root, its state and the delegate forwarding.
 /// The terminal git CLI owns one of these per discovered repository.
+/// One published repository state generation. The arena owns every string in
+/// the state; the previous generation is retired after the replacing
+/// transaction's reactions have run, mirroring the merge editor's ownership
+/// adaptation for garbage-collected JavaScript values.
+const StateSlot = struct {
+    allocator: Allocator,
+    arena: std.heap.ArenaAllocator,
+    value: GitRepositoryState,
+
+    fn create(allocator: Allocator, source: GitRepositoryState) !*StateSlot {
+        const self = try allocator.create(StateSlot);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .arena = std.heap.ArenaAllocator.init(allocator),
+            .value = .{},
+        };
+        errdefer self.arena.deinit();
+        self.value = try source.clone(self.arena.allocator());
+        return self;
+    }
+
+    fn destroy(self: *StateSlot) void {
+        self.arena.deinit();
+        self.allocator.destroy(self);
+    }
+};
+
+/// Port of `GitRepository`: a root, its state observable and the delegate
+/// forwarding. The terminal git CLI owns one of these per discovered
+/// repository.
 pub const GitRepository = struct {
     allocator: Allocator,
     root_path: []u8,
-    state_arena: std.heap.ArenaAllocator,
-    state: GitRepositoryState,
+    state_slot: *StateSlot,
+    retired_slot: ?*StateSlot = null,
+    state_observable: *observableModule.ObservableValue(*const GitRepositoryState, void),
     delegate: *IGitExtensionDelegate,
-    change: Emitter(void),
-    disposed: bool = false,
 
     pub fn create(
         allocator: Allocator,
@@ -111,26 +145,31 @@ pub const GitRepository = struct {
         errdefer allocator.destroy(self);
         const path = try allocator.dupe(u8, root_path);
         errdefer allocator.free(path);
+        const slot = try StateSlot.create(allocator, initial_state);
+        errdefer slot.destroy();
+        const state_observable = try observableModule.ObservableValue(*const GitRepositoryState, void).init(
+            allocator,
+            observableDebug.DebugNameData.init(null, "GitRepository.state", null),
+            &slot.value,
+            stateSlotEquals,
+            null,
+        );
+        errdefer state_observable.destroy();
         self.* = .{
             .allocator = allocator,
             .root_path = path,
-            .state_arena = std.heap.ArenaAllocator.init(allocator),
-            .state = .{},
+            .state_slot = slot,
+            .state_observable = state_observable,
             .delegate = delegate,
-            .change = Emitter(void).init(allocator),
         };
-        errdefer {
-            self.change.deinit();
-            self.state_arena.deinit();
-            allocator.free(path);
-        }
-        try self.updateState(initial_state);
+        state_observable.dispose_value = retireStateSlot;
+        state_observable.dispose_value_context = self;
         return self;
     }
 
     pub fn destroy(self: *GitRepository) void {
-        self.change.deinit();
-        self.state_arena.deinit();
+        self.state_observable.destroy();
+        if (self.retired_slot) |slot| slot.destroy();
         self.allocator.free(self.root_path);
         self.allocator.destroy(self);
     }
@@ -140,20 +179,35 @@ pub const GitRepository = struct {
     }
 
     pub fn stateRef(self: *const GitRepository) *const GitRepositoryState {
-        return &self.state;
+        return &self.state_slot.value;
     }
 
-    pub fn changeEvent(self: *GitRepository) *Emitter(void) {
-        return &self.change;
+    pub fn stateObservable(self: *GitRepository) observableBase.Observable(*const GitRepositoryState) {
+        return self.state_observable.observable();
     }
 
     /// Replaces the repository state. The incoming slices are deep-copied into
-    /// the repository arena, so the caller keeps ownership of `new_state`.
-    pub fn updateState(self: *GitRepository, new_state: GitRepositoryState) !void {
-        if (GitRepositoryState.eql(self.state, new_state)) return;
-        _ = self.state_arena.reset(.retain_capacity);
-        self.state = try new_state.clone(self.state_arena.allocator());
-        self.change.fire({}) catch {};
+    /// the new generation, so the caller keeps ownership of `new_state`.
+    /// Equality suppresses a publication, matching upstream's
+    /// `structuralEquals`.
+    pub fn updateState(self: *GitRepository, new_state: GitRepositoryState, tx: ?observableBase.ITransaction) !void {
+        if (GitRepositoryState.eql(self.state_slot.value, new_state)) return;
+        const next = try StateSlot.create(self.allocator, new_state);
+        errdefer next.destroy();
+        self.state_slot = next;
+        self.state_observable.set(&next.value, tx, null);
+    }
+
+    fn stateSlotEquals(a: *const GitRepositoryState, b: *const GitRepositoryState) bool {
+        return GitRepositoryState.eql(a.*, b.*);
+    }
+
+    fn retireStateSlot(context: ?*anyopaque, allocator: Allocator, state: *const GitRepositoryState) void {
+        _ = allocator;
+        const self: *GitRepository = @ptrCast(@alignCast(context.?));
+        const slot: *StateSlot = @constCast(@fieldParentPtr("value", state));
+        if (self.retired_slot) |old| old.destroy();
+        self.retired_slot = slot;
     }
 
     pub fn getRefs(self: *GitRepository, allocator: Allocator, query: GitRefQuery, token: CancellationToken) ![]GitRef {
@@ -271,9 +325,8 @@ pub const GitRepository = struct {
         return .{
             .context = self,
             .root_path = self.root_path,
-            .state_fn = stateThunk,
+            .state_observable_fn = stateObservableThunk,
             .update_state_fn = updateStateThunk,
-            .change_event_fn = changeEventThunk,
             .get_refs_fn = getRefsThunk,
             .diff_between_with_stats_fn = diffBetweenWithStatsThunk,
             .diff_between_with_stats2_fn = diffBetweenWithStats2Thunk,
@@ -288,19 +341,14 @@ pub const GitRepository = struct {
         };
     }
 
-    fn stateThunk(context: *anyopaque) *const GitRepositoryState {
+    fn stateObservableThunk(context: *anyopaque) observableBase.Observable(*const GitRepositoryState) {
         const self: *GitRepository = @ptrCast(@alignCast(context));
-        return self.stateRef();
+        return self.stateObservable();
     }
 
-    fn updateStateThunk(context: *anyopaque, new_state: GitRepositoryState) void {
+    fn updateStateThunk(context: *anyopaque, new_state: GitRepositoryState, tx: ?observableBase.ITransaction) void {
         const self: *GitRepository = @ptrCast(@alignCast(context));
-        self.updateState(new_state) catch {};
-    }
-
-    fn changeEventThunk(context: *anyopaque) *Emitter(void) {
-        const self: *GitRepository = @ptrCast(@alignCast(context));
-        return self.changeEvent();
+        self.updateState(new_state, tx) catch {};
     }
 
     fn getRefsThunk(

@@ -3,9 +3,10 @@
 // Terminal adaptations:
 // - Resource identity in SCM rows uses local filesystem paths (`[]const u8`);
 //   virtual revision URIs for comparison inputs use the shared file service.
-// - `Event` fields become emitters reachable through accessors, and
-//   `IObservable` provider properties (count, context value, ...) become plain
-//   fields refreshed by the provider. The observable system is not ported.
+// - `Event` fields become emitters reachable through accessors. Provider
+//   properties that are `IObservable` upstream (count, context value, active
+//   repository name, status-bar commands, history provider) are observable
+//   handles owned by the provider.
 // - Artifacts, input validation/history, repository-list visibility/sorting
 //   and working sets are not ported. The history provider and active-repository
 //   view service drive the Graph and active-repository status.
@@ -14,6 +15,7 @@ const std = @import("std");
 const languages = @import("../../../../editor/common/languages.zig");
 const language_selector = @import("../../../../editor/common/languageSelector.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const observable = @import("../../../../base/common/observable.zig");
 const history = @import("./history.zig");
 
 pub const Command = languages.Command;
@@ -98,15 +100,17 @@ pub const ISCMProvider = struct {
     name: []const u8,
     root_path: ?[]const u8 = null,
     is_hidden: bool = false,
-    /// Terminal projection of the upstream `count` observable.
-    count: ?usize = null,
-    /// Terminal projection of the upstream `activeRepositoryName` observable.
-    active_repository_name: ?[]const u8 = null,
-    /// Terminal projection of the upstream `contextValue` observable.
-    context_value: ?[]const u8 = null,
+    /// Upstream `count` observable. Null when the provider does not supply a
+    /// count and consumers fall back to the resource count.
+    count: ?observable.Observable(?usize) = null,
+    /// Upstream `activeRepositoryName` observable.
+    active_repository_name: ?observable.Observable(?[]const u8) = null,
+    /// Upstream `contextValue` observable.
+    context_value: ?observable.Observable(?[]const u8) = null,
     /// Short terminal detail for the repository row (for Git, the branch name).
     detail: ?[]const u8 = null,
-    status_bar_commands: []const Command = &.{},
+    /// Upstream `statusBarCommands` observable.
+    status_bar_commands: ?observable.Observable([]const Command) = null,
     // Terminal projection of the extension SourceControl input box and
     // actionButton properties. The native provider owns the borrowed text.
     input_box_visible: ?bool = null,
@@ -115,9 +119,9 @@ pub const ISCMProvider = struct {
     action_button_secondary_commands: []const []const CommitActionDescriptor = &.{},
     fresh_repository: bool = false,
     on_did_change: ?*Emitter(void) = null,
-    /// Terminal projection of the upstream `historyProvider` observable. Null
-    /// when the provider cannot supply history (for example no Git repository).
-    history_provider: ?*history.ISCMHistoryProvider = null,
+    /// Upstream `historyProvider` observable. Null when the provider does not
+    /// expose this property at all.
+    history_provider: ?observable.Observable(?*history.ISCMHistoryProvider) = null,
     groups_fn: *const fn (context: *anyopaque) []const *ISCMResourceGroup,
     on_did_change_resource_groups: *Emitter(void),
     on_did_change_resources: *Emitter(void),
@@ -125,6 +129,31 @@ pub const ISCMProvider = struct {
 
     pub fn groups(self: ISCMProvider) []const *ISCMResourceGroup {
         return self.groups_fn(self.context);
+    }
+
+    /// Current count, or null when the provider/observable supplies none.
+    pub fn countValue(self: ISCMProvider) ?usize {
+        return if (self.count) |value| value.get() else null;
+    }
+
+    /// Current active-repository name, or null when unset.
+    pub fn activeRepositoryName(self: ISCMProvider) ?[]const u8 {
+        return if (self.active_repository_name) |value| value.get() else null;
+    }
+
+    /// Current provider context value, or null when unset.
+    pub fn contextValue(self: ISCMProvider) ?[]const u8 {
+        return if (self.context_value) |value| value.get() else null;
+    }
+
+    /// Current status-bar commands.
+    pub fn statusBarCommands(self: ISCMProvider) []const Command {
+        return if (self.status_bar_commands) |value| value.get() else &.{};
+    }
+
+    /// Current history provider, or null when the provider supplies none.
+    pub fn historyProvider(self: ISCMProvider) ?*history.ISCMHistoryProvider {
+        return if (self.history_provider) |value| value.get() else null;
     }
 
     pub fn dispose(self: ISCMProvider) void {
@@ -201,15 +230,17 @@ pub const ActiveRepository = struct {
 /// The native implementation delivers the corresponding change events.
 pub const ISCMViewService = struct {
     context: *anyopaque,
-    active_repository_fn: *const fn (*anyopaque) ?ActiveRepository,
+    /// Upstream `activeRepository` observable.
+    active_repository: ?observable.Observable(?ActiveRepository) = null,
     focused_repository_fn: *const fn (*anyopaque) ?*ISCMRepository,
     focus_fn: *const fn (*anyopaque, *ISCMRepository) void,
     pin_active_repository_fn: *const fn (*anyopaque, ?*ISCMRepository) void,
+    /// Port-only host adapter; portable consumers read `active_repository`.
     on_did_change_active_repository: *Emitter(?ActiveRepository),
     on_did_focus_repository: *Emitter(?*ISCMRepository),
 
     pub fn activeRepository(self: ISCMViewService) ?ActiveRepository {
-        return self.active_repository_fn(self.context);
+        return if (self.active_repository) |value| value.get() else null;
     }
 
     pub fn focusedRepository(self: ISCMViewService) ?*ISCMRepository {

@@ -3428,3 +3428,21 @@ widgets, merge commands palette registration and serializer are not ported; the
 result document stays editable and `Ctrl+S` (a TUI-added binding) writes the
 result operand. The three source files are read-only. See
 `docs/usage.md#command-line` for the key map.
+#### Git and SCM consumers
+
+The Git repository and Source Control features use the same library
+(`docs/scm-git-observable-plan.md`). `IGitRepository.state` is an observable
+over a retired state-generation slot, and both SCM provider adapters (the
+native Git repository and the extension-host `MainThreadSCM`) own the
+upstream provider observables: count, context value, active repository name,
+status-bar commands and history provider. The native history provider owns
+the current/remote/base ref and ref-delta observables and publishes the current
+refs before the delta. `SCMViewService` derives `activeRepository` from
+always-different focus/editor event observables, a cached active-editor
+repository, a pinned observable and `latestChangedValue`;
+`SCMActiveRepositoryController` derives the visible repository list, count
+badge and status state, and runs the badge, status-bar and context-key
+autoruns. `SCMService` binds `scm.providerCount` and
+`scm.historyProviderCount` through `setContextKeys` once the TUI's lazy
+context-key service exists. The terminal keeps one port-only
+active-repository event for the TUI host.
