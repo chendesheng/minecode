@@ -703,7 +703,7 @@ pub fn DiffEditorItemTemplate(comptime View: type) type {
                 .config = config,
                 .queue = queue,
                 .host = host,
-                .virtualized_template = .init(allocator),
+                .virtualized_template = try vm.VirtualizedItemTemplate(model.DocumentDiffItemViewModel, Binding).init(allocator),
                 .header = try ui.Surface.init(allocator, .{ .cols = @max(config.width, 1), .rows = config.variant.headerHeight }),
                 .editor = undefined,
             };

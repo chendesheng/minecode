@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const scroll = @import("compressedVirtualizedScrollView.zig");
 const OffsetRange = @import("../../../common/core/ranges/offsetRange.zig").OffsetRange;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 
 pub const IVirtualizedItemBindingContext = struct {
     initialSize: usize,
@@ -31,30 +32,35 @@ pub const IVirtualizedItemBindingContext = struct {
 pub fn VirtualizedItemTemplate(comptime Item: type, comptime Binding: type) type {
     return struct {
         const Self = @This();
-        currentBinding: ?*Binding = null,
-        on_did_change_binding: Emitter(void),
+        current_binding_observable: *observableModule.ObservableValue(?*Binding, void),
 
-        pub fn init(allocator: Allocator) Self {
-            return .{ .on_did_change_binding = .init(allocator) };
+        pub fn init(allocator: Allocator) !Self {
+            const current = try observableModule.observableValue(?*Binding, void, allocator, "VirtualizedItemTemplate.currentBinding", null, null);
+            errdefer current.destroy();
+            return .{ .current_binding_observable = current };
+        }
+        pub fn currentBinding(self: *const Self) ?*Binding {
+            return self.current_binding_observable.get();
+        }
+        pub fn currentBindingObservable(self: *Self) @import("../../../../base/common/observableInternal/base.zig").Observable(?*Binding) {
+            return self.current_binding_observable.observable();
         }
         pub fn bind(self: *Self, owner: anytype, item: *Item, context: IVirtualizedItemBindingContext) !*Binding {
-            if (self.currentBinding != null) return error.TemplateAlreadyBound;
+            if (self.currentBinding() != null) return error.TemplateAlreadyBound;
             const binding = try owner.createBinding(item, context);
             errdefer binding.destroy();
             if (binding.item != item) return error.WrongBindingItem;
-            self.currentBinding = binding;
-            self.on_did_change_binding.fire({}) catch {};
+            self.current_binding_observable.set(binding, null, null);
             return binding;
         }
         pub fn unbind(self: *Self, binding: *Binding) !void {
-            if (self.currentBinding != binding) return error.BindingDoesNotOwnTemplate;
-            self.currentBinding = null;
+            if (self.currentBinding() != binding) return error.BindingDoesNotOwnTemplate;
+            self.current_binding_observable.set(null, null, null);
             binding.destroy();
-            try self.on_did_change_binding.fire({});
         }
         pub fn deinit(self: *Self) void {
-            if (self.currentBinding) |binding| self.unbind(binding) catch {};
-            self.on_did_change_binding.deinit();
+            if (self.currentBinding()) |binding| self.unbind(binding) catch {};
+            self.current_binding_observable.destroy();
         }
     };
 }
@@ -93,7 +99,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
             unbound_listener: ?usize = null,
             template: ?*Template = null,
             pool: ?*TemplatePool = null,
-            is_hidden: bool = false,
+            is_hidden_observable: *observableModule.ObservableValue(bool, void),
             did_render_fail: bool = false,
             last_render: ?Render = null,
             clearing: bool = false,
@@ -105,10 +111,20 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 context: ?scroll.ICompressedVirtualizedScrollItemContext,
             };
 
+            pub fn isHidden(self: *const @This()) bool {
+                return self.is_hidden_observable.get();
+            }
+
+            pub fn hiddenObservable(self: *@This()) @import("../../../../base/common/observableInternal/base.zig").Observable(bool) {
+                return self.is_hidden_observable.observable();
+            }
+
             fn create(manager: *Self, item: *Item) !*@This() {
                 const self = try manager.allocator.create(@This());
                 errdefer manager.allocator.destroy(self);
-                self.* = .{ .manager = manager, .item = item, .change = .init(manager.allocator) };
+                const hidden = try observableModule.observableValue(bool, void, manager.allocator, "ManagedVirtualizedItem.isHidden", false, null);
+                errdefer hidden.destroy();
+                self.* = .{ .manager = manager, .item = item, .change = .init(manager.allocator), .is_hidden_observable = hidden };
                 errdefer self.change.deinit();
                 self.unbound_listener = try manager.delegate.on_unbound_change(manager.delegate.context, item).listen(self, onUnboundChanged);
                 return self;
@@ -117,10 +133,11 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 if (self.unbound_listener) |listener| self.manager.delegate.on_unbound_change(self.manager.delegate.context, self.item).unlisten(listener);
                 self.clearBinding() catch |err| self.manager.reportError(err);
                 self.change.deinit();
+                self.is_hidden_observable.destroy();
                 self.manager.allocator.destroy(self);
             }
             pub fn binding(self: *const @This()) ?*Binding {
-                return if (self.template) |template| template.virtualized_template.currentBinding else null;
+                return if (self.template) |template| template.virtualized_template.currentBinding() else null;
             }
             pub fn size(self: *const @This()) usize {
                 return if (self.binding()) |bound| bound.size() else self.manager.delegate.get_unbound_size(self.manager.delegate.context, self.item);
@@ -134,7 +151,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
             fn notifyBindingChanged(context: *anyopaque) !void {
                 const self: *@This() = @ptrCast(@alignCast(context));
                 if (self.clearing) return;
-                if (self.is_hidden) {
+                if (self.isHidden()) {
                     if (self.binding()) |bound| {
                         if (!bound.shouldKeepAlive()) try self.clearBinding();
                     }
@@ -147,7 +164,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
             }
             pub fn render(self: *@This(), range: OffsetRange, offset: usize, width: usize, viewport: OffsetRange, render_context: ?scroll.ICompressedVirtualizedScrollItemContext) void {
                 self.last_render = .{ .range = range, .offset = offset, .width = width, .viewport = viewport, .context = render_context };
-                self.is_hidden = false;
+                self.is_hidden_observable.set(false, null, null);
                 if (self.did_render_fail) return;
                 self.renderInternal(self.last_render.?) catch |err| {
                     self.did_render_fail = true;
@@ -177,7 +194,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 if (old_size != self.size() or old_max_scroll != self.maxScroll()) try self.change.fire({});
             }
             pub fn hide(self: *@This()) void {
-                self.is_hidden = true;
+                self.is_hidden_observable.set(true, null, null);
                 if (self.binding()) |bound| {
                     bound.hide();
                     if (!bound.shouldKeepAlive()) self.clearBinding() catch |err| self.manager.reportError(err);
@@ -313,7 +330,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
             };
             try pool.used.ensureUnusedCapacity(self.allocator, 1);
             const template = if (pool.unused.items.len != 0) pool.unused.orderedRemove(0) else try self.delegate.create_template(self.delegate.context, id);
-            if (template.virtualized_template.currentBinding != null) {
+            if (template.virtualized_template.currentBinding() != null) {
                 template.destroy();
                 return error.TemplateAlreadyBound;
             }
@@ -325,7 +342,7 @@ pub fn VirtualizedItemManager(comptime Item: type, comptime Binding: type, compt
                 if (candidate == template) break i;
             } else return;
             _ = pool.used.swapRemove(index);
-            if (template.virtualized_template.currentBinding != null or pool.unused.items.len >= 5) {
+            if (template.virtualized_template.currentBinding() != null or pool.unused.items.len >= 5) {
                 template.destroy();
                 return;
             }

@@ -97,7 +97,7 @@ const Fixture = struct {
     fn createTemplate(context: *anyopaque, template_id: []const u8) !*Template {
         const fixture = self(context);
         const template = try testing.allocator.create(Template);
-        template.* = .{ .owner = fixture, .virtualized_template = .init(testing.allocator) };
+        template.* = .{ .owner = fixture, .virtualized_template = try vm.VirtualizedItemTemplate(Item, Binding).init(testing.allocator) };
         fixture.ids[fixture.created_templates] = template_id;
         fixture.created_templates += 1;
         return template;
@@ -154,7 +154,7 @@ test "VirtualizedItemManager: strictly transfers a pooled template between typed
     try testing.expectEqual(@as(usize, 1), f.destroyed_bindings);
     try testing.expectEqual(@as(usize, 0), a.bindings);
     try testing.expectEqual(template, vb.template.?);
-    try testing.expectEqual(&b, template.virtualized_template.currentBinding.?.item);
+    try testing.expectEqual(&b, template.virtualized_template.currentBinding().?.item);
     try testing.expectEqual(&b, vb.binding().?.item);
     try testing.expectEqual(@as(usize, 100), va.size());
     try testing.expectEqual(@as(usize, 200), vb.size());
@@ -188,21 +188,21 @@ test "VirtualizedItemManager: preserves a new binding when unbinding triggers sy
         fixture: *Fixture,
         item: *Item,
         binding: ?*Binding = null,
-        fn changed(_: void, obs: *@This()) !void {
-            if (obs.template.virtualized_template.currentBinding == null and obs.binding == null) {
+        fn changed(obs: *@This(), value: ?*Binding, _: ?*Binding, _: []const void) !void {
+            if (value == null and obs.binding == null) {
                 obs.binding = try obs.template.virtualized_template.bind(obs.template, obs.item, bindingContext(obs.fixture, 100));
             }
         }
     };
     var observer: Observer = .{ .template = template, .fixture = &f, .item = &b };
-    const listener = try template.virtualized_template.on_did_change_binding.listen(&observer, Observer.changed);
-    defer template.virtualized_template.on_did_change_binding.unlisten(listener);
+    const listener = try @import("../../../../base/common/observableInternal/utils/runOnChange.zig").runOnChange(?*Binding, void, testing.allocator, template.virtualized_template.currentBindingObservable(), &observer, Observer.changed);
+    defer listener.destroy();
     try template.virtualized_template.unbind(binding_a);
-    try testing.expectEqual(&b, template.virtualized_template.currentBinding.?.item);
+    try testing.expectEqual(&b, template.virtualized_template.currentBinding().?.item);
     try testing.expectEqual(@as(usize, 1), f.destroyed_bindings);
     try template.virtualized_template.unbind(observer.binding.?);
     try testing.expectEqual(@as(usize, 2), f.destroyed_bindings);
-    try testing.expect(template.virtualized_template.currentBinding == null);
+    try testing.expect(template.virtualized_template.currentBinding() == null);
 }
 
 test "VirtualizedItemManager: manager disposal releases both active and idle templates" {
@@ -230,7 +230,7 @@ test "VirtualizedItemManager: idle templates release previous bindings and items
         defer item.deinit();
         const binding = try template.virtualized_template.bind(template, &item, bindingContext(&f, 100));
         try template.virtualized_template.unbind(binding);
-        try testing.expect(template.virtualized_template.currentBinding == null);
+        try testing.expect(template.virtualized_template.currentBinding() == null);
         try testing.expectEqual(@as(usize, 0), item.bindings);
     }
     try testing.expectEqual(@as(usize, 20), f.destroyed_bindings);
