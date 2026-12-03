@@ -1,12 +1,14 @@
 # Windows CI full-test-suite hang
 
-**Status:** fixed and restored (2026-12-03). A Git child handle-inheritance
-leak was reproduced locally and fixed in `src/vs/base/node/processes.zig`; the
-Windows matrix entry is restored in `.github/workflows/ci.yml` together with a
-30-minute `Test` step timeout, so a hang fails the job instead of occupying a
-runner. The same tree passed Windows CI twice before the previous rebase; one
-run hung for 63 minutes and a rerun hung for 30 minutes, both without test
-output.
+**Status:** fixed, restored and validated (2026-12-03). A Git child
+handle-inheritance leak was reproduced locally and fixed in
+`src/vs/base/node/processes.zig`; the Windows matrix entry is restored in
+`.github/workflows/ci.yml` together with a 30-minute `Test` step timeout, so a
+hang fails the job instead of occupying a runner. The restored Windows native
+job passed in
+[run 47005501135](https://github.com/chendesheng/minecode/actions/runs/47005501135).
+The same tree passed Windows CI twice before the previous rebase; one run hung
+for 63 minutes and a rerun hung for 30 minutes, both without test output.
 
 ## Affected revision
 
@@ -20,6 +22,7 @@ output.
 | CI run | https://github.com/chendesheng/minecode/actions/runs/46889834834 |
 | Hung Windows job | `143490601973` (canceled after ~63 minutes) |
 | Rerun | run attempt 2, canceled after ~30 minutes |
+| Validation run | https://github.com/chendesheng/minecode/actions/runs/47005501135 |
 
 The delta between the green and hanging revisions is the rebase onto
 `04b7425a` plus a two-line validation-count update. The Git operation-manager

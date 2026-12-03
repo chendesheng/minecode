@@ -1,7 +1,8 @@
 # SCM status bar: branch checkout, sync and publish
 
 **Status:** implemented on branch `scm-status-bar-checkout-sync`, rebased onto
-`main` and validated locally. See [Validation](#validation).
+`main`, validated locally and green in CI on all three platforms. See
+[Validation](#validation).
 
 ## Goal
 
@@ -234,12 +235,15 @@ zig fmt --check src/extensions/git/src/statusbar.zig \
 git diff --check
 ```
 
-`zig build test --summary all` passes 94/94 build steps with 4517 tests
-(4409 passed, 108 skipped). The cancellation test terminates a running
+`zig build test --summary all` passes 94/94 build steps with 4660 tests
+(4551 passed, 109 skipped). The cancellation test terminates a running
 hook-backed commit on POSIX; on Windows it cancels before the Git child
 starts, because terminating Git does not deterministically close the
 hook's inherited pipes in this harness. The palette snapshot test
 (`src/tui/fixtures/workbench-palette.jsonl`) must list the new
 `git.checkout`, `git.branchFrom`, `git.sync` and `git.cancelOperation`
-entries in registration order. CI must still pass on Linux, macOS and
-Windows.
+entries in registration order.
+
+CI passed on Linux, macOS and Windows for
+[run 47005501135](https://github.com/chendesheng/minecode/actions/runs/47005501135),
+including the restored Windows native job.
