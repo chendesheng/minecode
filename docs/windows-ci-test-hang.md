@@ -1,13 +1,12 @@
 # Windows CI full-test-suite hang
 
-**Status:** fix implemented (2026-12-02), Windows validation pending. The
-Windows native job is temporarily skipped in `.github/workflows/ci.yml`
-because the full suite hangs intermittently with no test output. A Git child
-handle-inheritance leak was reproduced locally and fixed in
-`src/vs/base/node/processes.zig`; the Windows matrix entry and a bounded Test
-step timeout should be restored together and confirmed by a green run. The
-same tree passed Windows CI twice before this rebase; one run hung for 63
-minutes and a rerun hung for 30 minutes, both without test output.
+**Status:** fixed and restored (2026-12-03). A Git child handle-inheritance
+leak was reproduced locally and fixed in `src/vs/base/node/processes.zig`; the
+Windows matrix entry is restored in `.github/workflows/ci.yml` together with a
+30-minute `Test` step timeout, so a hang fails the job instead of occupying a
+runner. The same tree passed Windows CI twice before the previous rebase; one
+run hung for 63 minutes and a rerun hung for 30 minutes, both without test
+output.
 
 ## Affected revision
 
@@ -17,6 +16,7 @@ minutes and a rerun hung for 30 minutes, both without test output.
 | Hanging revision | `bf3ba921b593f0cdf3ca244444cbd8e68104352a` |
 | Windows-green revision | `add9b9192e917245216f210007fdeb560d4e4f50` |
 | Rebase base | `04b7425a fix(terminal): hold split bracketed paste` |
+| Windows-restored base | `ba1f96ce fix(icons): resolve icons through theme contracts` |
 | CI run | https://github.com/chendesheng/minecode/actions/runs/46889834834 |
 | Hung Windows job | `143490601973` (canceled after ~63 minutes) |
 | Rerun | run attempt 2, canceled after ~30 minutes |
@@ -35,7 +35,8 @@ The Windows job reaches the `Test` step and never finishes. In
 zig build test --summary all > test.out 2> test.err
 ```
 
-so the CI log is empty while it runs, and the step has no `timeout-minutes`.
+so the CI log is empty while it runs, and at the time the step had no
+`timeout-minutes`.
 The suite normally takes 12-20 minutes on Windows. A prior hang was caused by
 `git.cancelOperation` waiting on a blocked Windows child-process read; the
 cancellation path now terminates the child directly, and the Windows
@@ -188,10 +189,9 @@ from 3/4.
 
 ## CI hardening
 
-Independently of the root cause, the `Test` step should have a bounded
-`timeout-minutes` (for example 30, matching the extension-host step) so a hang
-fails the job instead of occupying a runner indefinitely. Until then, the
-Windows matrix entry stays commented out in `ci.yml`; restore both together.
+Independently of the root cause, the `Test` step has a bounded
+`timeout-minutes: 30`, so a hang fails the job instead of occupying a runner
+indefinitely. The Windows matrix entry is restored alongside it.
 
 ## Data to return
 
