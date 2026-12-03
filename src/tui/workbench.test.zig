@@ -13198,7 +13198,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     try std.testing.expect(try graph.handleMouse(&event, rect));
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
-            if (!multi.widget.getViewModel().?.isLoading) break;
+            if (!multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
@@ -13206,7 +13206,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
     const multi = tab.multi_diff orelse return error.TestExpectedMultiDiffTab;
     const vm = multi.widget.getViewModel().?;
-    try std.testing.expect(!vm.isLoading);
+    try std.testing.expect(!vm.isLoading());
     try std.testing.expectEqual(@as(usize, 4), vm.items.len);
     try std.testing.expectEqual(@as(usize, 4), multi.input.entries.len);
     try std.testing.expect(std.mem.endsWith(u8, multi.input.base.getName(), "(4 files)"));
@@ -13255,13 +13255,13 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     try wb.commands.execute("workbench.action.compareEditor.focusPrimarySide");
     const keys_service = try wb.ensureContextKeys();
     try std.testing.expectEqualStrings("multiDiffEditor", keys_service.getValue("activeEditor").string);
-    const first_item = vm.activeDiffItem.?;
+    const first_item = vm.activeDiffItem().?;
     const next_key: ui.KeyEvent = .{ .key = .f5, .mods = .{ .alt = true } };
     try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &next_key));
-    try std.testing.expect(vm.activeDiffItem.? != first_item);
+    try std.testing.expect(vm.activeDiffItem().? != first_item);
     const previous_key: ui.KeyEvent = .{ .key = .f5, .mods = .{ .alt = true, .shift = true } };
     try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &previous_key));
-    try std.testing.expectEqual(first_item, vm.activeDiffItem.?);
+    try std.testing.expectEqual(first_item, vm.activeDiffItem().?);
     try wb.commands.execute("multiDiffEditor.collapseAll");
     try std.testing.expect(multi.widget.impl.allCollapsed());
     try std.testing.expect(keys_service.getValue("multiDiffEditorAllCollapsed").boolean);
@@ -13330,7 +13330,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expect(wb.activeTab().?.multi_diff.?.input.isResolvingDocuments());
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
-            if (!multi.widget.getViewModel().?.isLoading and multi.input.entries.len == 2) break;
+            if (!multi.widget.getViewModel().?.isLoading() and multi.input.entries.len == 2) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
@@ -13342,13 +13342,13 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expectEqual(@as(usize, 2), multi.input.entries.len);
     try std.testing.expect(!multi.input.isResolvingDocuments());
     const initial_vm = multi.widget.getViewModel().?;
-    try std.testing.expectEqual(initial_vm.items[1], initial_vm.activeDiffItem.?);
+    try std.testing.expectEqual(initial_vm.items[1], initial_vm.activeDiffItem().?);
     try std.testing.expectEqual(.sidebar, wb.focus);
     // Reopening an existing source still reveals the explicitly clicked item.
     mouse = .{ .kind = .down, .button = .middle, .x = a_click % 60, .y = a_click / 60 };
     try std.testing.expect(try changes.handleMouse(&mouse, rect));
     try std.testing.expectEqual(tab, wb.activeTab().?);
-    try std.testing.expectEqual(initial_vm.items[0], initial_vm.activeDiffItem.?);
+    try std.testing.expectEqual(initial_vm.items[0], initial_vm.activeDiffItem().?);
     try std.testing.expectEqual(.sidebar, wb.focus);
     const target_item = initial_vm.items[0];
     const binding = multi.widget.impl.bindingFor(target_item) orelse return error.TestExpectedMultiDiffControl;
@@ -13485,7 +13485,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     }
     focus_key = .{ .key = .tab };
     try std.testing.expect(wb.handleTabFocus(&focus_key));
-    try std.testing.expectEqual(initial_vm.items[1], initial_vm.activeDiffItem.?);
+    try std.testing.expectEqual(initial_vm.items[1], initial_vm.activeDiffItem().?);
     const other_binding = multi.widget.impl.bindingFor(initial_vm.items[1]) orelse return error.TestExpectedMultiDiffControl;
     try std.testing.expect(other_binding.hasHeaderFocus());
     try std.testing.expectEqual(version, target_item.modified.model.getVersionId());
@@ -13514,7 +13514,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "a.txt" }));
     wb.refreshGitStatus();
     for (0..6000) |_| {
-        if (multi.input.entries.len == 1 and !multi.widget.getViewModel().?.isLoading) break;
+        if (multi.input.entries.len == 1 and !multi.widget.getViewModel().?.isLoading()) break;
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
@@ -13527,7 +13527,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try wb.commands.execute("git.viewStagedChanges");
     for (0..6000) |_| {
         if (wb.activeTab()) |active| if (active != tab and active.multi_diff != null) {
-            if (!active.multi_diff.?.widget.getViewModel().?.isLoading) break;
+            if (!active.multi_diff.?.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
@@ -13581,7 +13581,7 @@ test "Workbench: serialize and restore multiple diff resources after the SCM pro
         try wb.commands.execute("git.viewChanges");
         for (0..6000) |_| {
             if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
-                if (!multi.widget.getViewModel().?.isLoading) break;
+                if (!multi.widget.getViewModel().?.isLoading()) break;
             };
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
             std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
@@ -13613,22 +13613,22 @@ test "Workbench: serialize and restore multiple diff resources after the SCM pro
     try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
     const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
     const multi = tab.multi_diff orelse return error.TestExpectedMultiDiffTab;
-    try std.testing.expect(multi.widget.getViewModel().?.isLoading);
+    try std.testing.expect(multi.widget.getViewModel().?.isLoading());
     try std.testing.expect(multi.input.source_binding != null);
     try wb.setUserSettingsPaths(&.{settings_path});
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     try wb.initGit();
     for (0..6000) |_| {
-        if (!multi.widget.getViewModel().?.isLoading) break;
+        if (!multi.widget.getViewModel().?.isLoading()) break;
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
     const vm = multi.widget.getViewModel().?;
-    try std.testing.expect(!vm.isLoading);
+    try std.testing.expect(!vm.isLoading());
     try std.testing.expectEqual(@as(usize, 2), vm.items.len);
     try std.testing.expect(vm.items[0].collapsed());
-    try std.testing.expectEqual(vm.items[1], vm.activeDiffItem.?);
+    try std.testing.expectEqual(vm.items[1], vm.activeDiffItem().?);
     try expectLine(vm.items[1].modified.model, 1, "restored new B");
     const control = multi.widget.activeControl() orelse return error.TestExpectedMultiDiffControl;
     const selections = try control.modified_editor.getSelections();
@@ -13683,7 +13683,7 @@ test "Workbench: serialize and restore multiple explicit file resources without 
     });
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
-            if (!multi.widget.getViewModel().?.isLoading) break;
+            if (!multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
@@ -13757,7 +13757,7 @@ test "Workbench: serialize and restore multiple diff file list actions share foc
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:files-list-first"), .resources = &res });
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
-            if (!multi.widget.getViewModel().?.isLoading) break;
+            if (!multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
@@ -13818,7 +13818,7 @@ test "Workbench: serialize and restore multiple diff file list actions share foc
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:files-list-second"), .resources = &res });
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
-            if (multi != first and !multi.widget.getViewModel().?.isLoading) break;
+            if (multi != first and !multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
@@ -13914,7 +13914,7 @@ test "Workbench: serialize and restore multiple diff layout debug log follows th
     const source_group = wb.activePane().?;
     const multi = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiffTab;
     for (0..6000) |_| {
-        if (!multi.widget.getViewModel().?.isLoading) break;
+        if (!multi.widget.getViewModel().?.isLoading()) break;
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
@@ -13982,7 +13982,7 @@ test "Workbench: git scm integration shares canonical virtual diff models across
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:shared-virtual"), .resources = &.{.{ .original = model.uri(), .modified = working.model.uri() }} });
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
-            if (!multi.widget.getViewModel().?.isLoading) break;
+            if (!multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
@@ -14045,7 +14045,7 @@ test "Workbench: git scm integration resolves a Git revision and an outside work
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:mixed-git-file"), .resources = &.{.{ .original = git_uri, .modified = working.model.uri() }} });
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
-            if (!multi.widget.getViewModel().?.isLoading) break;
+            if (!multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
@@ -14418,7 +14418,7 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         for (0..5000) |_| {
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
             if (wb.activeTab()) |active| if (active.multi_diff) |multi| {
-                if (!multi.input.isResolvingDocuments() and !multi.widget.getViewModel().?.isLoading) break;
+                if (!multi.input.isResolvingDocuments() and !multi.widget.getViewModel().?.isLoading()) break;
             };
             std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
         }

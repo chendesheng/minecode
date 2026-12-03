@@ -8093,7 +8093,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:ext-host-test"), .label = "Extension host comparison", .resources = &resources });
             for (0..6000) |_| {
                 if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
-                    if (!multi.widget.getViewModel().?.isLoading) break;
+                    if (!multi.widget.getViewModel().?.isLoading()) break;
                 };
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 _ = extensions.pump();

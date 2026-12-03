@@ -272,7 +272,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             try self.on_did_change_layout.fire({});
         }
         fn finishRestoredDocs(self: *Self) void {
-            if (self.model) |value| if (!value.isLoading) {
+            if (self.model) |value| if (!value.isLoading()) {
                 if (self.pending_state) |*state| state.deinit();
                 self.pending_state = null;
             };
@@ -284,7 +284,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         }
         fn onBindingControlChanged(context: *anyopaque, item: *model.DocumentDiffItemViewModel) !void {
             const self: *Self = @ptrCast(@alignCast(context));
-            if (self.model) |value| if (value.activeDiffItem == item) try self.on_did_change_active_control.fire({});
+            if (self.model) |value| if (value.activeDiffItem() == item) try self.on_did_change_active_control.fire({});
         }
         fn updateItems(self: *Self) !void {
             self.leaveEditorHover();
@@ -310,7 +310,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 };
                 if (!self.initialized_active and items.len != 0) {
                     self.initialized_active = true;
-                    if (value.activeDiffItem == null) {
+                    if (value.activeDiffItem() == null) {
                         if (self.pending_state != null) {
                             try value.setActive(items[0]);
                         } else {
@@ -486,7 +486,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         /// The file list selection follows the active visible item, otherwise
         /// the topmost visible diff. The compressed layout owns visibility.
         pub fn currentVisibleItem(self: *const Self) ?*model.DocumentDiffItemViewModel {
-            const active = if (self.model) |value| value.activeDiffItem else null;
+            const active = if (self.model) |value| value.activeDiffItem() else null;
             var first: ?*model.DocumentDiffItemViewModel = null;
             for (self.manager.items, 0..) |managed, index| {
                 if (index >= self.scroll_view.layout.items.len) break;
@@ -498,7 +498,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         }
         pub fn activeControl(self: *Self) ?*Widget {
             const value = self.model orelse return null;
-            const active = value.activeDiffItem orelse return null;
+            const active = value.activeDiffItem() orelse return null;
             const binding = self.bindingFor(active) orelse return null;
             return binding.editor;
         }
@@ -522,7 +522,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 state.* = .{ .key = key, .collapsed = item.collapsed(), .selections = selections };
                 initialized += 1;
             }
-            const active = if (self.model) |value| value.activeDiffItem else null;
+            const active = if (self.model) |value| value.activeDiffItem() else null;
             return .{ .allocator = allocator, .scrollState = self.scroll_view.getScrollPosition(), .docStates = states, .activeDiffItemKey = if (active) |item| try allocator.dupe(u8, item.key) else null };
         }
         pub fn setViewState(self: *Self, state: IMultiDiffEditorViewState) !void {
@@ -612,7 +612,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             if (self.manager.items.len == 0) return;
             const value = self.model orelse return;
             const index = for (self.manager.items, 0..) |managed, i| {
-                if (managed.item == value.activeDiffItem) break i;
+                if (managed.item == value.activeDiffItem()) break i;
             } else return self.goToFile(0, true, true);
             const item = self.manager.items[index].item;
             if (item.collapsed()) try item.setCollapsed(false);
@@ -656,11 +656,11 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             self.focused = value;
             const source = self.model orelse return;
             if (value) {
-                if (source.activeDiffItem) |item| {
+                if (source.activeDiffItem()) |item| {
                     const header = if (self.bindingFor(item)) |binding| binding.hasHeaderFocus() else false;
                     try self.focusItemWithHeader(item, header);
                 }
-            } else if (source.focusedDiffItem) |item| {
+            } else if (source.focusedDiffItem()) |item| {
                 self.focus_transition = true;
                 defer self.focus_transition = false;
                 const binding = self.bindingFor(item);
@@ -680,7 +680,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             self.focus_transition = true;
             defer self.focus_transition = false;
             const value = self.model orelse return;
-            if (value.focusedDiffItem) |old| {
+            if (value.focusedDiffItem()) |old| {
                 if (old != item) {
                     const old_binding = self.bindingFor(old);
                     if (old_binding) |binding| {
@@ -746,7 +746,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
 
         pub fn dispatchTabFocus(self: *Self, event: *ui.KeyEvent, direction: ui.dom.FocusDirection) !bool {
             const value = self.model orelse return false;
-            const item = value.activeDiffItem orelse return self.focusTabEdge(direction);
+            const item = value.activeDiffItem() orelse return self.focusTabEdge(direction);
             const binding = self.bindingFor(item) orelse return self.focusTabEdge(direction);
             if (binding.hasHeaderFocus()) return self.dispatchKey(event);
             if (!item.collapsed()) if (binding.editor) |editor| {
@@ -773,7 +773,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
 
         pub fn dispatchKey(self: *Self, event: *ui.KeyEvent) !bool {
             const value = self.model orelse return false;
-            const item = value.activeDiffItem orelse return false;
+            const item = value.activeDiffItem() orelse return false;
             if (self.bindingFor(item)) |binding| {
                 if (binding.hasHeaderFocus()) {
                     const result = binding.dispatchHeaderKey(event);
@@ -806,7 +806,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 return;
             }
             const source = self.model orelse return;
-            const item = source.activeDiffItem orelse return;
+            const item = source.activeDiffItem() orelse return;
             try self.runItemAction(item, .open_file);
         }
         fn runItemAction(self: *Self, item: *model.DocumentDiffItemViewModel, action: item_template.ItemAction) !void {
@@ -914,7 +914,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         pub fn cursorCell(self: *Self) ?struct { row: usize, col: usize } {
             if (!self.focused) return null;
             const value = self.model orelse return null;
-            const item = value.focusedDiffItem orelse return null;
+            const item = value.focusedDiffItem() orelse return null;
             const binding = self.bindingFor(item) orelse return null;
             const editor = binding.editor orelse return null;
             if (item.collapsed() or binding.hidden) return null;
@@ -932,7 +932,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             const fg = if (self.config.theme) |theme| editor_theme.resolveForeground(theme) else ui.Color{ .r = 204, .g = 204, .b = 204 };
             if (try self.body_surface.begin(width, height, bg)) |doc| {
                 if (self.manager.items.len == 0) {
-                    const message = if (self.model == null or self.model.?.isLoading) "Loading..." else "No Changed Files";
+                    const message = if (self.model == null or self.model.?.isLoading()) "Loading..." else "No Changed Files";
                     const node = try doc.createElement(.div);
                     node.setStyle(.{
                         .position = .absolute,

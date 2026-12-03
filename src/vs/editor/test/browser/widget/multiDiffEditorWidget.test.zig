@@ -32,9 +32,9 @@ test "MultiDiffEditorWidget: model retains real document identities, synthetic m
     var queue: dispatch.Queue = .{ .io = testing.io };
     const vm = try view_model.MultiDiffEditorViewModel.create(testing.allocator, testing.io, documents.interface(), &queue, null);
     defer vm.destroy();
-    try testing.expect(vm.isLoading);
+    try testing.expect(vm.isLoading());
     try documents.setDocuments(.{ .items = &.{ a, b } });
-    try testing.expect(!vm.isLoading);
+    try testing.expect(!vm.isLoading());
     try testing.expectEqual(@as(usize, 2), vm.items.len);
     const va = vm.items[0];
     const vb = vm.items[1];
@@ -52,10 +52,10 @@ test "MultiDiffEditorWidget: model retains real document identities, synthetic m
     }
     try testing.expect(va.isFirst());
     try va.setFocused(true);
-    try testing.expectEqual(va, vm.activeDiffItem.?);
+    try testing.expectEqual(va, vm.activeDiffItem().?);
     try va.setFocused(false);
-    try testing.expect(vm.focusedDiffItem == null);
-    try testing.expectEqual(va, vm.activeDiffItem.?);
+    try testing.expect(vm.focusedDiffItem() == null);
+    try testing.expectEqual(va, vm.activeDiffItem().?);
     try vm.collapseAll();
     try testing.expect(va.collapsed() and vb.collapsed());
     try vm.expandAll();
@@ -65,7 +65,7 @@ test "MultiDiffEditorWidget: model retains real document identities, synthetic m
     try testing.expectEqual(vb, vm.items[0]);
     try testing.expect(vb.isFirst() and va.isActive());
     try documents.setDocuments(.{ .items = &.{b} });
-    try testing.expect(vm.activeDiffItem == null);
+    try testing.expect(vm.activeDiffItem() == null);
     try testing.expectEqual(vb, vm.items[0]);
 }
 

@@ -227,7 +227,7 @@ pub fn Tests(comptime View: type) type {
             try f.draw(&frame);
             try testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), frame.next.bg[frame.next.index(f.composite.listX(), 2)]);
             try f.click(4);
-            try testing.expectEqual(f.vm.items[2], f.vm.activeDiffItem.?);
+            try testing.expectEqual(f.vm.items[2], f.vm.activeDiffItem().?);
             try testing.expect(f.composite.isFileListFocused());
             try f.draw(&frame);
             try testing.expectEqual(ui.cell.packColor(.{ .r = 4, .g = 57, .b = 94 }), frame.next.bg[frame.next.index(f.composite.listX(), 4)]);

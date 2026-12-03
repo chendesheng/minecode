@@ -179,7 +179,7 @@ pub const DocumentDiffItemViewModel = struct {
         return (self.documentDiffItem.original != null and self.documentDiffItem.original.?.textModel == null) or (self.documentDiffItem.modified != null and self.documentDiffItem.modified.?.textModel == null);
     }
     pub fn isActive(self: *const DocumentDiffItemViewModel) bool {
-        return self.owner.activeDiffItem == self;
+        return self.owner.activeDiffItem() == self;
     }
     pub fn isFirst(self: *const DocumentDiffItemViewModel) bool {
         return self.owner.items.len > 0 and self.owner.items[0] == self;
@@ -207,11 +207,11 @@ pub const DocumentDiffItemViewModel = struct {
         if (self.isFocused() == focused) return;
         self.is_focused_observable.set(focused, null, null);
         if (focused) {
-            if (self.owner.focusedDiffItem) |old| old.is_focused_observable.set(false, null, null);
-            self.owner.focusedDiffItem = self;
+            if (self.owner.focusedDiffItem()) |old| old.is_focused_observable.set(false, null, null);
+            self.owner.focused_diff_item_observable.set(self, null, null);
             try self.owner.setActive(self);
-        } else if (self.owner.focusedDiffItem == self) {
-            self.owner.focusedDiffItem = null;
+        } else if (self.owner.focusedDiffItem() == self) {
+            self.owner.focused_diff_item_observable.set(null, null, null);
             self.owner.on_did_change_active_item.trigger(null, null);
         }
     }
@@ -285,9 +285,9 @@ pub const MultiDiffEditorViewModel = struct {
     worker: ?WorkerServices,
     pending: []*DocumentDiffItemViewModel = &.{},
     items: []*DocumentDiffItemViewModel = &.{},
-    isLoading: bool = true,
-    focusedDiffItem: ?*DocumentDiffItemViewModel = null,
-    activeDiffItem: ?*DocumentDiffItemViewModel = null,
+    is_loading_observable: *observableModule.ObservableValue(bool, void),
+    focused_diff_item_observable: *observableModule.ObservableValue(?*DocumentDiffItemViewModel, void),
+    active_diff_item_observable: *observableModule.ObservableValue(?*DocumentDiffItemViewModel, void),
     document_listener: ?usize = null,
     last_error: ?anyerror = null,
     on_did_change_items: *observableSignalModule.ObservableSignal(void),
@@ -303,6 +303,12 @@ pub const MultiDiffEditorViewModel = struct {
         errdefer active_changed.destroy();
         const loading_changed = try observableSignalModule.observableSignal(void, allocator, "MultiDiffEditorViewModel.loadingChanged", null);
         errdefer loading_changed.destroy();
+        const is_loading = try observableModule.observableValue(bool, void, allocator, "MultiDiffEditorViewModel.isLoading", true, null);
+        errdefer is_loading.destroy();
+        const focused_item = try observableModule.observableValue(?*DocumentDiffItemViewModel, void, allocator, "MultiDiffEditorViewModel.focusedItem", null, null);
+        errdefer focused_item.destroy();
+        const active_item = try observableModule.observableValue(?*DocumentDiffItemViewModel, void, allocator, "MultiDiffEditorViewModel.activeItem", null, null);
+        errdefer active_item.destroy();
         self.* = .{
             .allocator = allocator,
             .io = io,
@@ -312,6 +318,9 @@ pub const MultiDiffEditorViewModel = struct {
             .on_did_change_items = items_changed,
             .on_did_change_active_item = active_changed,
             .on_did_change_loading = loading_changed,
+            .is_loading_observable = is_loading,
+            .focused_diff_item_observable = focused_item,
+            .active_diff_item_observable = active_item,
         };
         errdefer self.destroy();
         self.document_listener = try source.on_did_change_documents.listen(self, onDocumentsChanged);
@@ -325,8 +334,35 @@ pub const MultiDiffEditorViewModel = struct {
         self.on_did_change_items.destroy();
         self.on_did_change_active_item.destroy();
         self.on_did_change_loading.destroy();
+        self.is_loading_observable.destroy();
+        self.focused_diff_item_observable.destroy();
+        self.active_diff_item_observable.destroy();
         self.allocator.destroy(self);
     }
+    pub fn isLoading(self: *const MultiDiffEditorViewModel) bool {
+        return self.is_loading_observable.get();
+    }
+
+    pub fn focusedDiffItem(self: *const MultiDiffEditorViewModel) ?*DocumentDiffItemViewModel {
+        return self.focused_diff_item_observable.get();
+    }
+
+    pub fn activeDiffItem(self: *const MultiDiffEditorViewModel) ?*DocumentDiffItemViewModel {
+        return self.active_diff_item_observable.get();
+    }
+
+    pub fn loadingObservable(self: *MultiDiffEditorViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable(bool) {
+        return self.is_loading_observable.observable();
+    }
+
+    pub fn focusedItemObservable(self: *MultiDiffEditorViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable(?*DocumentDiffItemViewModel) {
+        return self.focused_diff_item_observable.observable();
+    }
+
+    pub fn activeItemObservable(self: *MultiDiffEditorViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable(?*DocumentDiffItemViewModel) {
+        return self.active_diff_item_observable.observable();
+    }
+
     fn releaseItems(self: *MultiDiffEditorViewModel, items: []*DocumentDiffItemViewModel) void {
         for (items) |item| item.release();
         self.allocator.free(items);
@@ -361,8 +397,8 @@ pub const MultiDiffEditorViewModel = struct {
         try self.publishReady();
     }
     fn setLoading(self: *MultiDiffEditorViewModel, value: bool) !void {
-        if (self.isLoading == value) return;
-        self.isLoading = value;
+        if (self.isLoading() == value) return;
+        self.is_loading_observable.set(value, null, null);
         self.on_did_change_loading.trigger(null, null);
     }
     fn publishReady(self: *MultiDiffEditorViewModel) !void {
@@ -373,12 +409,14 @@ pub const MultiDiffEditorViewModel = struct {
             const previous = self.items;
             self.items = result;
             defer self.releaseItems(previous);
-            const active_removed = self.activeDiffItem != null and std.mem.indexOfScalar(*DocumentDiffItemViewModel, result, self.activeDiffItem.?) == null;
-            if (self.focusedDiffItem) |item| if (std.mem.indexOfScalar(*DocumentDiffItemViewModel, result, item) == null) {
+            const focused = self.focusedDiffItem();
+            const active = self.activeDiffItem();
+            const active_removed = active != null and std.mem.indexOfScalar(*DocumentDiffItemViewModel, result, active.?) == null;
+            if (focused) |item| if (std.mem.indexOfScalar(*DocumentDiffItemViewModel, result, item) == null) {
                 item.is_focused_observable.set(false, null, null);
-                self.focusedDiffItem = null;
+                self.focused_diff_item_observable.set(null, null, null);
             };
-            if (active_removed) self.activeDiffItem = null;
+            if (active_removed) self.active_diff_item_observable.set(null, null, null);
             // Consumers release bindings while the previous items are alive.
             self.on_did_change_items.trigger(null, null);
             if (active_removed) self.on_did_change_active_item.trigger(null, null);
@@ -387,8 +425,8 @@ pub const MultiDiffEditorViewModel = struct {
     }
     pub fn setActive(self: *MultiDiffEditorViewModel, item: ?*DocumentDiffItemViewModel) !void {
         if (item) |value| if (std.mem.indexOfScalar(*DocumentDiffItemViewModel, self.items, value) == null) return error.UnknownDiffItem;
-        if (self.activeDiffItem == item) return;
-        self.activeDiffItem = item;
+        if (self.activeDiffItem() == item) return;
+        self.active_diff_item_observable.set(item, null, null);
         self.on_did_change_active_item.trigger(null, null);
     }
     pub fn collapseAll(self: *MultiDiffEditorViewModel) !void {

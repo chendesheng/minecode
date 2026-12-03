@@ -79,7 +79,7 @@ pub const DiffEditorCommandsService = struct {
         const self: *DiffEditorCommandsService = @ptrCast(@alignCast(context));
         const tab = self.editor_service.activeEditorPane() orelse return;
         if (tab.multi_diff) |multi| {
-            const item = multi.widget.getViewModel().?.activeDiffItem orelse return;
+            const item = multi.widget.getViewModel().?.activeDiffItem() orelse return;
             const widget = multi.widget.activeControl() orelse return;
             for (multi.input.entries) |entry| if (entry.item == item.documentDiffItem) {
                 const side = if (widget.focused == .original) entry.original else entry.modified;

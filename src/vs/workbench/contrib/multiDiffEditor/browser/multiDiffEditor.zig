@@ -118,7 +118,7 @@ pub fn MultiDiffEditor(comptime View: type) type {
             self.pending_reveal = null;
             self.widget.reveal(pending.data.resource, pending.data.range) catch |err| {
                 if (err == error.DiffResourceNotFound) {
-                    const loading = if (self.widget.getViewModel()) |vm| vm.isLoading or !std.mem.eql(*vm_mod.DocumentDiffItemViewModel, vm.pending, vm.items) else true;
+                    const loading = if (self.widget.getViewModel()) |vm| vm.isLoading() or !std.mem.eql(*vm_mod.DocumentDiffItemViewModel, vm.pending, vm.items) else true;
                     if (loading or self.input.isResolvingDocuments()) {
                         self.pending_reveal = pending;
                         return;
