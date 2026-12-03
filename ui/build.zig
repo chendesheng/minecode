@@ -11,6 +11,11 @@ pub fn windowTarget(b: *std.Build) std.Build.ResolvedTarget {
         // aarch64 guest used by the Pages demo. Reserve it for return addresses.
         const lr = @backingInt(std.Target.aarch64.Feature.reserve_lr_for_ra);
         if (!query.cpu_features_sub.isEnabled(lr)) query.cpu_features_add.addFeature(lr);
+        // The fiber switch also omits x18 from its clobber list. Darwin
+        // reserves that platform register already; Linux allows allocation
+        // of live values there, which cannot survive a fiber switch.
+        const x18 = @backingInt(std.Target.aarch64.Feature.reserve_x18);
+        if (!query.cpu_features_sub.isEnabled(x18)) query.cpu_features_add.addFeature(x18);
     }
     return b.resolveTargetQuery(query);
 }
