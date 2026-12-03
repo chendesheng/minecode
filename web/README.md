@@ -14,8 +14,9 @@ zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
 ```
 
 It prepares `zig-out/pages` with the static page, native executable, pinned
-Ghostty bundle, unkernel SDK, a custom Alpine EROFS image with `git`
-preinstalled (`web/build-alpine-git.mjs`), and the IosevkaTerm Nerd Font.
+Ghostty bundle, unkernel SDK, a custom Alpine EROFS image with `git` and
+`ripgrep` (`rg`) preinstalled (`web/build-alpine-git.mjs`), and the IosevkaTerm
+Nerd Font.
 See [the Pages workflow](../.github/workflows/pages.yml) for the asset staging
 commands. Serve that complete directory over HTTP to run the demo locally:
 
