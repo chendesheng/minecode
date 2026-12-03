@@ -21,7 +21,7 @@ if (!sdk || !baseDistro || !outPath) {
   process.exit(2);
 }
 
-const { createKernel, directBackend, nodeFs, readDistroHeader } = await import(
+const { createKernel, directBackend, nodeFs, probeDistro, readDistroHeader } = await import(
   pathToFileURL(resolve(sdk)).href
 );
 
@@ -29,7 +29,7 @@ function runMkfsErofs(output, tarPath) {
   // Prefer zstd (smaller download, supported by unkernel's kernel and erofs-utils >= 1.8),
   // falling back to lz4hc (supported by erofs-utils 1.7.x on Ubuntu 24.04).
   for (const alg of ["zstd", "lz4hc"]) {
-    const res = spawnSync("mkfs.erofs", [`-z${alg}`, "--tar=f", output, tarPath], {
+    const res = spawnSync("mkfs.erofs", ["-L", "kwroot", `-z${alg}`, "--tar=f", output, tarPath], {
       encoding: "utf8",
     });
     if (res.status === 0) {
@@ -124,6 +124,9 @@ try {
   const parsed = readDistroHeader(header, info.size);
   assert.equal(parsed?.distro, "alpine");
   assert.equal(parsed?.image, imageId);
+  const probed = probeDistro((await readFile(resolvedOut)).subarray(0, 4096));
+  assert.equal(probed?.fs, "erofs");
+  assert.equal(probed?.label, "kwroot");
 
   // Verify the built image boots cleanly, preserves user ownership, and has working `git`.
   const verifyVm = await createKernel({ distro: resolvedOut, worker: false });
