@@ -3445,4 +3445,7 @@ badge and status state, and runs the badge, status-bar and context-key
 autoruns. `SCMService` binds `scm.providerCount` and
 `scm.historyProviderCount` through `setContextKeys` once the TUI's lazy
 context-key service exists. The terminal keeps one port-only
-active-repository event for the TUI host.
+active-repository event for the TUI host. The remaining upstream observable
+consumers in already-ported features (diff editor, multi-diff editor,
+tokenization, testing, quick input, editor signals and SCM leftovers) are
+tracked in `docs/observable-coverage-audit.md`.

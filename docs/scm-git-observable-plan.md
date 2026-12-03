@@ -833,9 +833,12 @@ The plan was implemented in phases on `git-observable-plan`:
   bar and context-key autoruns. The multi-entry status bar added by
   `docs/scm-status-bar-plan.md` is retained.
 - Phase 5: the Graph provider selection is an autorun over the active
-  repository and history-provider observables; the multi-diff history source
-  reacts to the history-provider observable; the Changes view and activity
-  consumption use provider accessors.
+  repository and history-provider observables; the Graph reacts to the
+  history ref-delta observable; the multi-diff history source reacts to the
+  history-provider observable; the Changes view and activity consumption use
+  provider accessors. The remaining observable consumers in existing ported
+  features are itemized in
+  [`observable-coverage-audit.md`](observable-coverage-audit.md).
 
 Deviations and remaining gaps, recorded rather than hidden:
 

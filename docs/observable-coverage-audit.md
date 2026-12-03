@@ -1,0 +1,205 @@
+# Observable coverage audit
+
+**Date:** 2026-12-03
+**Upstream:** VS Code 1.147.0, `vscode/` pinned at `e31c2e52f563620846caab877103f630ea361b9c`
+**Scope:** every upstream `src/vs/**/*.ts` file that imports the observable
+library, mapped to a same-path Zig counterpart. Files without a counterpart
+are features that have not been ported; they are listed separately so this
+audit is not mistaken for a feature wishlist.
+
+## Method
+
+For each upstream file importing `base/common/observable`,
+`observableInternal` or `platform/observable`, the audit computes the mirrored
+`src/vs/**/*.zig` path and checks whether that file imports the observable
+library. Upstream test files are included. The check is import-based; a file
+that only receives `IObservable` through an already-typed field can be missed,
+and a file that imports an observable only for a test signal is still counted.
+The exact upstream file list is reproducible with:
+
+```sh
+cd vscode
+grep -rlE "from ['\"][^'\"]*(base/common/observable|observableInternal|platform/observable)" \
+  src/vs --include='*.ts'
+```
+
+## Summary
+
+| Category | Count |
+| --- | ---: |
+| Upstream files importing the observable library | 1,628 |
+| Minecode counterparts that already use observables | 20 |
+| Minecode counterparts that are ported but still event-based | 66 |
+| Upstream files with no minecode counterpart | 1,542 |
+
+The 1,542 files without a counterpart are concentrated in unported features:
+`workbench/contrib/chat` (556), the `sessions` tree (497), MCP/agentHost
+(149), test harnesses and editor inline completions. They are not observable
+adoption gaps in existing features; they become relevant only when those
+features are ported.
+
+The actionable set is the 66 ported files below. They split into eight
+clusters, ordered by dependency and user-visible impact.
+
+## 1. Diff editor (17 files)
+
+The largest existing observable consumer. Upstream builds the view model,
+options and every feature part from observables; the terminal diff view is a
+callback/event orchestration with explicit recomputation.
+
+```text
+src/vs/editor/browser/widget/diffEditor/diffEditorViewModel.ts
+src/vs/editor/browser/widget/diffEditor/diffEditorOptions.ts
+src/vs/editor/browser/widget/diffEditor/diffEditorWidget.ts
+src/vs/editor/browser/widget/diffEditor/utils.ts
+src/vs/editor/browser/widget/diffEditor/utils/editorGutter.ts
+src/vs/editor/browser/widget/diffEditor/components/accessibleDiffViewer.ts
+src/vs/editor/browser/widget/diffEditor/components/diffEditorDecorations.ts
+src/vs/editor/browser/widget/diffEditor/components/diffEditorEditors.ts
+src/vs/editor/browser/widget/diffEditor/components/diffEditorSash.ts
+src/vs/editor/browser/widget/diffEditor/components/diffEditorViewZones/diffEditorViewZones.ts
+src/vs/editor/browser/widget/diffEditor/features/gutterFeature.ts
+src/vs/editor/browser/widget/diffEditor/features/hideUnchangedRegionsFeature.ts
+src/vs/editor/browser/widget/diffEditor/features/movedBlocksLinesFeature.ts
+src/vs/editor/browser/widget/diffEditor/features/overviewRulerFeature.ts
+src/vs/editor/browser/widget/diffEditor/features/revertButtonsFeature.ts
+src/vs/workbench/contrib/codeEditor/browser/diffEditorHelper.ts
+src/vs/editor/contrib/diffEditorBreadcrumbs/browser/contribution.ts
+```
+
+Recommended order: `DiffEditorOptions` derived values, then
+`DiffEditorViewModel` (`diff`, `isDiffUpToDate`, `unchangedRegions`,
+moved-text and provider observables), then the widget and feature parts
+through `derivedDisposable`. `docs/diff-view-audit.md` already tracks the
+view-layer gaps; this migration should not change the cell rendering.
+
+## 2. Multi-diff editor (17 files)
+
+The second largest. Upstream uses observables for the document set, item view
+models, virtualized item manager, compressed scroll view and file list. The
+terminal port uses events and explicit batching, and `scmMultiDiffSourceResolver`
+is already migrated.
+
+```text
+src/vs/editor/browser/widget/multiDiffEditor/multiDiffEditorViewModel.ts
+src/vs/editor/browser/widget/multiDiffEditor/multiDiffEditorWidget.ts
+src/vs/editor/browser/widget/multiDiffEditor/multiDiffEditorWidgetImpl.ts
+src/vs/editor/browser/widget/multiDiffEditor/diffEditorItemTemplate.ts
+src/vs/editor/browser/widget/multiDiffEditor/virtualizedItemManager.ts
+src/vs/editor/browser/widget/multiDiffEditor/compressedVirtualizedScrollView.ts
+src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.ts
+src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorFileList.ts
+src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorInput.ts
+src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorLayoutDebug.ts
+src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorWithFileListWidget.ts
+src/vs/workbench/contrib/multiDiffEditor/common/multiDiffEditor.ts
+src/vs/editor/test/browser/widget/multiDiffEditorWidget.test.ts
+src/vs/workbench/contrib/multiDiffEditor/test/browser/actions.test.ts
+src/vs/workbench/contrib/multiDiffEditor/test/browser/multiDiffEditorConfiguration.test.ts
+src/vs/workbench/contrib/multiDiffEditor/test/browser/multiDiffEditorInput.test.ts
+src/vs/workbench/contrib/multiDiffEditor/test/browser/multiDiffEditorWithFileList.test.ts
+```
+
+The SCM multi-diff resolver is the first production consumer of this cluster;
+the widget migration follows the diff editor.
+
+## 3. Tokenization and language service (8 files)
+
+Mostly observable signals and derived state, not a full reactive rewrite.
+
+```text
+src/vs/editor/common/model/tokens/abstractSyntaxTokenBackend.ts
+src/vs/editor/common/model/tokens/tokenizationTextModelPart.ts
+src/vs/editor/common/services/languageService.ts
+src/vs/editor/common/diff/defaultLinesDiffComputer/heuristicSequenceOptimizations.ts
+src/vs/workbench/services/textMate/browser/backgroundTokenization/textMateWorkerTokenizerController.ts
+src/vs/workbench/services/textMate/browser/backgroundTokenization/threadedBackgroundTokenizerFactory.ts
+src/vs/workbench/services/textMate/browser/backgroundTokenization/worker/textMateWorkerTokenizer.ts
+src/vs/workbench/services/textMate/browser/tokenizationSupport/tokenizationSupportWithLineLimit.ts
+```
+
+`languageService.ts` is only an `observableSignalFromEvent`; the tokenization
+files use observable state for background tokenization progress and
+cancellation. This cluster is smaller and independent of the diff editor.
+
+## 4. Testing (8 files)
+
+The test service/result model uses observables for run state and result
+updates, and `MainThreadTesting` bridges them. The terminal has a full testing
+feature, so this is a real adoption gap rather than an unported feature.
+
+```text
+src/vs/workbench/contrib/testing/common/testService.ts
+src/vs/workbench/contrib/testing/common/testServiceImpl.ts
+src/vs/workbench/contrib/testing/common/testResult.ts
+src/vs/workbench/contrib/testing/browser/testingExplorerView.ts
+src/vs/workbench/contrib/testing/browser/testingOutputPeek.ts
+src/vs/workbench/contrib/testing/browser/testResultsView/testResultsTree.ts
+src/vs/workbench/contrib/testing/browser/testResultsView/testResultsViewContent.ts
+src/vs/workbench/api/browser/mainThreadTesting.ts
+```
+
+## 5. Quick input (4 files)
+
+`quickInput.ts`, `quickInputService.ts`, `quickInputList.ts` and
+`common/quickInput.ts` use observables for active items and picker state.
+The terminal quick pick is ported and event-driven.
+
+## 6. Editor contributions (6 files)
+
+Small signals, option observables and cancellation:
+
+```text
+src/vs/editor/contrib/codeAction/browser/codeActionController.ts
+src/vs/editor/contrib/codeAction/browser/lightBulbWidget.ts
+src/vs/editor/contrib/inlineCompletions/browser/view/inlineEdits/inlineEditsViewInterface.ts
+src/vs/editor/contrib/snippet/browser/snippetController2.ts
+src/vs/editor/contrib/suggest/browser/suggestModel.ts
+src/vs/workbench/contrib/mergeEditor/browser/model/diffComputer.ts
+```
+
+These are good candidates for a single "editor signals" change after the
+large clusters.
+
+## 7. SCM leftovers (3 files)
+
+`scmViewPane.ts` uses `observableConfigValue('scm.compactFolders')` and an
+`autorun` for tree compression, plus an action-button autorun.
+`quickDiffDecorator.ts`/`quickDiffModel.ts` use the active editor and provider
+observables for the quick-diff decoration context key and provider actions.
+The terminal currently has no `quickDiffDecorationCount` global context key
+and no provider-visibility menu consumer, so that part is documented as a
+deviation in `docs/scm-git-observable-plan.md`. The Changes view's
+compact-folders observable is a genuine small gap and can be finished
+independently.
+
+## 8. Test support (3 files)
+
+`compressedVirtualizedScrollLayout.test.ts`, `virtualizedItemManager.test.ts`
+and `workbenchTestServices.ts` use observables only in test fixtures. They
+follow the multi-diff/editor migrations and do not change product behavior.
+
+## Recommended porting order
+
+1. Diff editor: options -> view model -> widget/features.
+2. Multi-diff editor: view model -> item template -> widget/scroll/file list.
+3. Tokenization/language service (independent, small).
+4. Quick input (independent).
+5. Testing model/service and result views.
+6. Editor contribution signals.
+7. SCM leftovers and test support.
+
+The order keeps dependencies together: the diff editor is the prerequisite
+for the multi-diff item template, while tokenization, quick input and testing
+can land independently and in parallel. Each cluster should keep the existing
+terminal behavior and add its upstream tests; the merge editor, Git/SCM and
+observable library are the reference consumers.
+
+## Non-goals for this audit
+
+- Porting any of the 1,542 counterpart-less upstream files. Chat, sessions,
+  MCP/agentHost, notebooks, canvases and the remaining merge-editor view are
+  feature ports, not observable adoption in existing features.
+- Replacing the observable library itself or adding a JavaScript microtask
+  runtime.
+- Adding observables without a consumer.
