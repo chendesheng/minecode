@@ -48,7 +48,7 @@ pub const TextFileEditorModel = struct {
         document: *EditorDocument,
         window: ?*window_dispatch.Queue,
     ) !*TextFileEditorModel {
-        if (document.file_lifecycle) |lifecycle| return @ptrCast(@alignCast(lifecycle.context));
+        if (fromDocument(document)) |existing| return existing;
         const self = try allocator.create(TextFileEditorModel);
         errdefer allocator.destroy(self);
         self.* = .{
@@ -63,11 +63,15 @@ pub const TextFileEditorModel = struct {
             .save = saveCallback,
             .cancel_pending_save = cancelPendingSaveCallback,
             .has_pending_save = hasPendingSaveCallback,
-            .reload = reloadCallback,
         };
         self.dispose_listener = try document.on_will_dispose.listen(self, onDocumentDispose);
         document.file_lifecycle = self.lifecycle;
         return self;
+    }
+
+    pub fn fromDocument(document: *EditorDocument) ?*TextFileEditorModel {
+        const lifecycle = document.file_lifecycle orelse return null;
+        return @ptrCast(@alignCast(lifecycle.context));
     }
 
     /// Detaches the workbench lifecycle from a document whose resolver is
@@ -75,8 +79,7 @@ pub const TextFileEditorModel = struct {
     /// but file saves are no longer available, matching the old teardown that
     /// cleared the document's text-file service.
     pub fn detach(document: *EditorDocument) void {
-        const lifecycle = document.file_lifecycle orelse return;
-        const self: *TextFileEditorModel = @ptrCast(@alignCast(lifecycle.context));
+        const self = fromDocument(document) orelse return;
         self.destroy();
     }
 
@@ -283,27 +286,43 @@ pub const TextFileEditorModel = struct {
         if (queued) |value| deliverSaveListeners(allocator, value.listeners, error.Canceled);
     }
 
-    /// Reloads the decoded file into the document. Encoding detection belongs
-    /// to the text-file service, not the editor.
-    pub fn reload(self: *TextFileEditorModel) !void {
+    /// Upstream forceResolveFromFile: the terminal's disk service supplies
+    /// decoded content. The async watcher delivers it to resolveFromContent
+    /// through its existing window completion.
+    fn forceResolveFromFile(self: *TextFileEditorModel) !void {
         var content = try self.text_files.readWithEncoding(self.document.path, self.allocator);
         defer content.deinit(self.allocator);
-        self.document.setEncoding(@tagName(content.encoding));
-        if (self.document.editors.items.len > 0) {
-            try self.document.editors.items[0].applyReloadedContent(content.text);
-        } else {
-            _ = try self.document.replaceGeneratedContents(content.text);
-        }
+        try self.resolveFromContent(content.text, content.encoding, false);
     }
 
-    /// `soft` is the working-copy shutdown path: upstream clears the modified
-    /// state without reloading the model. A hard revert reloads from disk.
+    /// Upstream resolveFromContent: the shared terminal text model already
+    /// exists. Apply encoding, update it through ModelService, then set dirty
+    /// independently, including when the content update is a no-op.
+    pub fn resolveFromContent(self: *TextFileEditorModel, text: []const u8, encoding: encoding_mod.Encoding, dirty: bool) !void {
+        self.document.setEncoding(@tagName(encoding));
+        try self.doUpdateTextModel(text);
+        self.setDirty(dirty);
+    }
+
+    fn doUpdateTextModel(self: *TextFileEditorModel, text: []const u8) !void {
+        try self.document.updateTextEditorModel(text);
+    }
+
+    fn setDirty(self: *TextFileEditorModel, dirty: bool) void {
+        self.document.setFileDirty(dirty);
+    }
+
+    /// Upstream revert clears flags, forces disk resolution for a hard
+    /// revert, ignores a deleted file and restores dirty on other errors.
+    /// At this synchronous terminal boundary we defer clearing flags until
+    /// a successful read (or FileNotFound), so a failed read never changes
+    /// the previous saved version or publishes a spurious dirty event.
     pub fn revert(self: *TextFileEditorModel, soft: bool) !void {
-        if (soft) {
-            self.document.setFileDirty(false);
-            return;
-        }
-        try self.reload();
+        if (soft) return self.setDirty(false);
+        self.forceResolveFromFile() catch |err| switch (err) {
+            error.FileNotFound => self.setDirty(false),
+            else => return err,
+        };
     }
 
     fn requestSaveCallback(context: *anyopaque, listener: ?editor_mod.SaveCompletion) anyerror!void {
@@ -321,10 +340,6 @@ pub const TextFileEditorModel = struct {
     fn hasPendingSaveCallback(context: *anyopaque) bool {
         const self: *TextFileEditorModel = @ptrCast(@alignCast(context));
         return self.pending_save != null;
-    }
-    fn reloadCallback(context: *anyopaque) anyerror!void {
-        const self: *TextFileEditorModel = @ptrCast(@alignCast(context));
-        return self.reload();
     }
 
     // -----------------------------------------------------------------------
@@ -415,11 +430,12 @@ fn wcRequestSave(context: *anyopaque, listener: ?working_copy.SaveCompletion) !v
 }
 fn wcRevert(context: *anyopaque, soft: bool) !void {
     const document = documentOf(context);
+    if (TextFileEditorModel.fromDocument(document)) |model| return model.revert(soft);
     if (soft) {
         document.setFileDirty(false);
         return;
     }
-    try document.reload();
+    return error.RevertUnsupported;
 }
 fn wcAddDirty(context: *anyopaque, listener: WorkingCopyListener) void {
     documentOf(context).dirty_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};

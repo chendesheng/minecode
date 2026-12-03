@@ -256,7 +256,6 @@ pub const FileLifecycle = struct {
     save: *const fn (*anyopaque) anyerror!void,
     cancel_pending_save: *const fn (*anyopaque) void,
     has_pending_save: *const fn (*anyopaque) bool,
-    reload: *const fn (*anyopaque) anyerror!void,
 };
 
 /// The shared document behind one or more editor views.
@@ -313,6 +312,9 @@ pub const EditorDocument = struct {
     /// platform contract, not a workbench dependency.
     label_service: ?@import("../../../../platform/label/common/label.zig").ILabelService = null,
     dirty_state: bool = false,
+    /// Terminal bridge for TextFileEditorModel.doUpdateTextModel: a model
+    /// update during resolution must not publish an intermediate dirty state.
+    ignore_dirty_on_model_content_change: bool = false,
     /// Alternative version id at the last successful save. Shared by every
     /// view so both split panes flip clean together.
     saved_version: u32,
@@ -512,6 +514,7 @@ pub const EditorDocument = struct {
     }
 
     pub fn isDirty(self: *const EditorDocument) bool {
+        if (self.ignore_dirty_on_model_content_change) return self.dirty_state;
         return self.model.getAlternativeVersionId() != self.saved_version;
     }
 
@@ -540,11 +543,6 @@ pub const EditorDocument = struct {
         return lifecycle.has_pending_save(lifecycle.context);
     }
 
-    pub fn reload(self: *EditorDocument) !void {
-        const lifecycle = self.file_lifecycle orelse return error.ReloadUnsupported;
-        return lifecycle.reload(lifecycle.context);
-    }
-
     /// Records the alternative version id a completed save wrote and publishes
     /// the clean state to every view and working-copy listener.
     pub fn markSaved(self: *EditorDocument, version: u32) void {
@@ -563,12 +561,30 @@ pub const EditorDocument = struct {
         }
     }
 
-    /// The text-file model owner uses a soft revert during move/delete:
-    /// preserve the bytes until the operation completes, only update dirty state.
+    /// The working-copy owner sets dirty independently of updating the model.
+    /// As in TextFileEditorModel.doSetDirty, always record the saved version
+    /// and clear conflict flags when setting a clean state.
     pub fn setFileDirty(self: *EditorDocument, dirty: bool) void {
-        if (dirty == self.isDirty()) return;
-        self.saved_version = if (dirty) 0 else self.model.getAlternativeVersionId();
+        if (!dirty) {
+            self.markSaved(self.model.getAlternativeVersionId());
+            return;
+        }
+        if (!self.isDirty()) self.saved_version = 0;
         self.refreshDirtyState();
+    }
+
+    /// Upstream TextFileEditorModel.doUpdateTextModel suppresses dirty tracking
+    /// during resolve, then independently sets dirty after updateModel. This
+    /// bridge lives here because the terminal document owns that tracking.
+    pub fn updateTextEditorModel(self: *EditorDocument, text: []const u8) !void {
+        const previous = self.ignore_dirty_on_model_content_change;
+        self.ignore_dirty_on_model_content_change = true;
+        defer self.ignore_dirty_on_model_content_change = previous;
+        @import("../../../common/services/modelService.zig").updateModel(self.model, text) catch |err| {
+            self.ignore_dirty_on_model_content_change = previous;
+            self.refreshDirtyState();
+            return err;
+        };
     }
 
     /// A working-copy file-operation result replaces the resolved contents
@@ -5211,14 +5227,6 @@ pub const Editor = struct {
         try self.executeCommands(&[_]?ICommand{command.interface()});
     }
 
-    /// Applies a reloaded file on the TUI thread. Replacement starts a new edit
-    /// history, like VS Code's `_setValueFromTextBuffer` clearing the command
-    /// manager; the caller keeps ownership of the decoded text.
-    pub fn applyReloadedContent(self: *Editor, text: []const u8) !void {
-        if (self.read_only) return error.ReadOnly;
-        try self.replaceGeneratedContents(text, true);
-    }
-
     /// Replaces the text of a generated editor, such as the Search Editor.
     /// The producer owns the text and updates the model independently of
     /// the text editor's read-only user input mode.
@@ -5226,14 +5234,6 @@ pub const Editor = struct {
         const position = if (reset_cursor) Position.init(1, 1) else self.modelCursorPosition();
         if (!try self.document.replaceGeneratedContents(text)) return;
         try self.setCursorPosition(self.model.validatePosition(position));
-    }
-
-    /// Reloads the editor content from disk (used for external file changes).
-    /// Synchronous wrapper for tests/commands; the watcher path uses
-    /// the text-file service on the async Io and applies the result here.
-    pub fn reloadFromDisk(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
-        return self.document.reload();
     }
 
     /// Marks an external-change conflict (the file changed while dirty).

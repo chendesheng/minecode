@@ -1844,8 +1844,10 @@ pub const EditorOpening = struct {
         if (input.editor.isDirty()) {
             input.editor.markConflict();
         } else {
-            input.editor.document.setEncoding(@tagName(content.encoding));
-            input.editor.applyReloadedContent(content.text) catch {};
+            const TextFileEditorModel = @import("../../textfile/common/textFileEditorModel.zig").TextFileEditorModel;
+            if (TextFileEditorModel.fromDocument(input.editor.document)) |model| {
+                model.resolveFromContent(content.text, content.encoding, false) catch {};
+            }
         }
         return true;
     }

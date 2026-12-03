@@ -122,7 +122,9 @@ pub const FileEditorInput = struct {
     fn revert(base: *EditorInput, group: GroupIdentifier) anyerror!void {
         _ = group;
         const self: *FileEditorInput = @ptrCast(@alignCast(base.impl.?));
-        try self.editor.reloadFromDisk();
+        const TextFileEditorModel = @import("../../../../services/textfile/common/textFileEditorModel.zig").TextFileEditorModel;
+        const model = TextFileEditorModel.fromDocument(self.editor.document) orelse return error.RevertUnsupported;
+        try model.revert(false);
     }
 
     fn rename(_: *EditorInput, _: GroupIdentifier, target: std.Uri) !?@import("../../../../common/editor/editorInput.zig").MoveResult {

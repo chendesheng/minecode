@@ -2970,8 +2970,15 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   registers a file-backed document, so byte I/O and encoding stay out of the
   editor package. Save participants are ported (participant-driven content
   updates, `skipSaveParticipants` and error propagation that keeps the model
-  dirty). Soft revert (keep current text,
-  clear dirty) and hard revert (reload from disk) fire `onDidRevert`. Heuristic charset guessing
+  dirty). File resolution (including watcher reloads) follows upstream
+  `TextFileEditorModel.resolveFromContent`: update the existing text through
+  `ModelService.updateModel` (common line prefix/suffix, EOL and undo history),
+  suppress intermediate dirty notifications, then set the resolved dirty
+  state even for unchanged text. Soft revert keeps the current text and
+  clears dirty; hard revert resolves disk content and clears dirty, including
+  for a file deleted on disk. The shared document tracks the saved alternative
+  version and publishes dirty-state changes; the full upstream resolve/revert
+  event surface and file-stat state are not yet ported. Heuristic charset guessing
   (ANSI/ShiftJIS via jschardet/ICU) is a documented terminal omission.
 
 ### Whitespace rendering

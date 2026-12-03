@@ -1,0 +1,56 @@
+# Manually restore the saved text without Undo, leaving the buffer dirty.
+file discard.txt "DiscardUniqueContents\n"
+file remaining.txt "RemainingUniqueContents\n"
+launch remaining.txt
+expect "RemainingUniqueContents" --row 4
+
+quick-open discard.txt
+expect-pick discard.txt
+press Enter
+expect "DiscardUniqueContents" --row 4
+press Home
+type "x"
+expect "xDiscardUniqueContents" --row 4
+press Backspace
+expect-all
+    expect "DiscardUniqueContents" --row 4
+    expect-not "xDiscardUniqueContents" --row 4
+    expect "discard.txt ●" --row 2
+end
+
+press Ctrl+W
+expect "Do you want to save the changes"
+expect "Don't Save"
+press Down Enter
+expect-all
+    expect-not "Don't Save"
+    expect-not "discard.txt" --row 2
+    expect "RemainingUniqueContents" --row 4
+    expect-file discard.txt "DiscardUniqueContents\n"
+end
+
+# Hard revert also updates existing text through the model service, preserving
+# undo history. Undoing the revert makes the restored edit dirty again.
+quick-open discard.txt
+expect-pick discard.txt
+press Enter
+expect "DiscardUniqueContents" --row 4
+press Home
+type "local "
+expect "local DiscardUniqueContents" --row 4
+command "Revert File"
+expect-all
+    expect "DiscardUniqueContents" --row 4
+    expect-not "local DiscardUniqueContents" --row 4
+    expect-not "discard.txt ●" --row 2
+end
+press Ctrl+Z
+expect "local DiscardUniqueContents" --row 4
+press Ctrl+W
+expect "Don't Save"
+press Down Enter
+expect-all
+    expect-not "discard.txt" --row 2
+    expect "RemainingUniqueContents" --row 4
+    expect-file discard.txt "DiscardUniqueContents\n"
+end
