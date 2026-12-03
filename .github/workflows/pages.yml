@@ -67,6 +67,9 @@ jobs:
           ' > /tmp/unkernel-alpine-path
           cp "$(cat /tmp/unkernel-alpine-path)" "$demo/alpine.erofs"
           ls -lh "$demo"
+      - name: Smoke test native workbench in unkernel
+        timeout-minutes: 2
+        run: node web/smoke-unkernel.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs zig-out/pages
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

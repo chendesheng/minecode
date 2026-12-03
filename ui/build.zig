@@ -5,9 +5,10 @@ const magickwand = @import("native/magickwand.zig");
 pub fn windowTarget(b: *std.Build) std.Build.ResolvedTarget {
     var query = b.standardTargetOptionsQueryOnly(.{});
     const host = b.graph.host.result;
-    if ((query.cpu_arch orelse host.cpu.arch) == .aarch64 and (query.os_tag orelse host.os.tag) == .macos) {
+    if ((query.cpu_arch orelse host.cpu.arch) == .aarch64 and (query.os_tag orelse host.os.tag) != .windows) {
         // Zig 0.17.1's fiber switch declares x30 clobbered, but LLVM can keep
-        // live pointers in LR across the switch. Reserve it for return addresses.
+        // live pointers in LR across the switch on POSIX, including the Linux
+        // aarch64 guest used by the Pages demo. Reserve it for return addresses.
         const lr = @backingInt(std.Target.aarch64.Feature.reserve_lr_for_ra);
         if (!query.cpu_features_sub.isEnabled(lr)) query.cpu_features_add.addFeature(lr);
     }
