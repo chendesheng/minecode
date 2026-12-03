@@ -1,8 +1,9 @@
 // minecode on unkernel: a real wasm Linux kernel runs the native aarch64 TUI,
 // and Ghostty (ghostty-web) is the terminal frontend.
 import { Ghostty, Terminal } from "./vendor/ghostty-web/ghostty-web.js";
-import { BaseDisk, createKernel, checkSupport } from "./vendor/unkernel/web.mjs";
+import { BaseDisk, createKernel, checkSupport, wispBackend } from "./vendor/unkernel/web.mjs";
 import { fetchDistroBase } from "./distro.mjs";
+import { parseRepoSpec, resolveInitialFile, resolveWispUrl } from "./repo.mjs";
 
 const statusElement = document.getElementById("status");
 const terminalElement = document.getElementById("terminal");
@@ -50,11 +51,15 @@ console.log(greet("minecode"), answer);
 `,
   "README.md": `# minecode on unkernel
 
-This is a real aarch64 Debian/Alpine userland booted by unkernel, a Linux
-kernel compiled to WebAssembly. The editor is the native minecode TUI, not a
+This is a real aarch64 Alpine userland booted by unkernel, a Linux kernel
+compiled to WebAssembly. The editor is the native minecode TUI, not a
 wasm reimplementation.
 
-Press Ctrl+P for quick open, or Alt+Shift+T for the integrated terminal.
+Press Ctrl+P for quick open, Ctrl+Shift+G for Source Control, or
+Alt+Shift+T for the integrated terminal.
+
+Pass \`?repo=owner/name\` (or \`?repo=owner/name@branch\`) in the URL to clone
+any public GitHub repository on startup.
 `,
   "package.json": `{
   "name": "minecode-unkernel-demo",
@@ -311,11 +316,57 @@ function installResizeHandler(terminalElement, refit) {
   window.visualViewport?.addEventListener("resize", schedule);
 }
 
+async function pickInitialFile(vm, requestedFile) {
+  const candidates = [
+    ...(requestedFile ? [requestedFile] : []),
+    "demo.ts",
+    "README.md",
+    "readme.md",
+    "src/main.zig",
+    "src/index.ts",
+    "src/main.ts",
+    "package.json",
+  ];
+  const probe = await vm.exec(
+    "sh",
+    [
+      "-c",
+      'for f in "$@"; do if [ -f "/home/user/workspace/$f" ]; then printf "%s" "$f"; exit 0; fi; done',
+      "_",
+      ...candidates,
+    ],
+    { user: "user" },
+  );
+  return probe.exitCode === 0 && probe.stdout.length > 0 ? probe.stdout : null;
+}
+
+async function setupFallbackWorkspace(vm) {
+  await vm.exec(
+    "sh",
+    [
+      "-euc",
+      [
+        "rm -rf /home/user/workspace",
+        "cp -r /mnt/host/workspace /home/user/workspace",
+        'if command -v git >/dev/null 2>&1; then',
+        '  cd /home/user/workspace && git init -q && git add . && git commit -q -m "Initial commit"',
+        "fi",
+      ].join("\n"),
+    ],
+    { user: "user" },
+  );
+}
+
 async function start() {
   const support = await checkSupport();
   if (!support.ok) {
     throw new Error(`this browser cannot run unkernel: ${support.problems.join("; ")}`);
   }
+
+  const params = new URLSearchParams(window.location.search);
+  const wispUrl = resolveWispUrl(params);
+  const repoSpec = parseRepoSpec(params);
+  const requestedFile = resolveInitialFile(params);
 
   showStatus("Loading terminal…");
   await document.fonts.load('14px "IosevkaTerm Nerd Font"').catch(() => {});
@@ -351,9 +402,11 @@ async function start() {
     fetchBytes("./minecode"),
     fetchDistroBase("./alpine.erofs"),
   ]);
+  const net = wispUrl ? wispBackend(wispUrl) : undefined;
   const vm = await createKernel({
     kernel: "./vendor/unkernel/unkernel.wasm",
     distro: new BaseDisk(distro),
+    net,
     worker: false,
     memoryMiB: 1024,
     mounts: {
@@ -367,14 +420,54 @@ async function start() {
   showStatus("Installing the workbench…");
   await vm.exec(
     "sh",
-    ["-c", "cp /mnt/host/minecode /home/user/minecode && chmod +x /home/user/minecode && cp -r /mnt/host/workspace /home/user/workspace"],
+    ["-c", "cp /mnt/host/minecode /home/user/minecode && chmod +x /home/user/minecode"],
     { user: "user" },
   );
 
+  let cloned = false;
+  if (repoSpec && net) {
+    showStatus(`Cloning ${repoSpec.label}…`);
+    const cloneArgs = [
+      "-c",
+      "http.lowSpeedLimit=1000",
+      "-c",
+      "http.lowSpeedTime=15",
+      "clone",
+      "--depth",
+      "1",
+      "--single-branch",
+    ];
+    if (repoSpec.branch) cloneArgs.push("--branch", repoSpec.branch);
+    cloneArgs.push("--", repoSpec.url, "/home/user/workspace");
+    try {
+      const cloneResult = await vm.exec("git", cloneArgs, {
+        user: "user",
+        env: { GIT_TERMINAL_PROMPT: "0" },
+      });
+      if (cloneResult.exitCode === 0) {
+        cloned = true;
+      } else {
+        console.warn(
+          `[minecode] failed to clone ${repoSpec.url} (exit ${cloneResult.exitCode}): ${cloneResult.stderr.trim()}`,
+        );
+      }
+    } catch (error) {
+      console.warn(`[minecode] git clone failed for ${repoSpec.url}:`, error);
+    }
+  }
+
+  if (!cloned) {
+    showStatus("Preparing local workspace…");
+    await setupFallbackWorkspace(vm);
+  }
+
+  const initialFile = await pickInitialFile(vm, requestedFile);
   showStatus("Starting minecode…");
+  const spawnArgs = ["--user-data-dir", "/home/user/.minecode", "/home/user/workspace"];
+  if (initialFile) spawnArgs.push(`/home/user/workspace/${initialFile}`);
   const pty = await vm.spawn(
     "/home/user/minecode",
-    ["--user-data-dir", "/home/user/.minecode", "/home/user/workspace", "/home/user/workspace/demo.ts"],
+    spawnArgs,
     { cols: term.cols, rows: term.rows, cwd: "/home/user", user: "user" },
   );
 

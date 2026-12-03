@@ -20,7 +20,7 @@ libghostty-vt. Upstream files are never modified; ported code mirrors
 `vscode/src/vs/` and `vscode/extensions/`.
 
 > **Live demo** — [try minecode in your browser](https://chendesheng.github.io/minecode/)
-> (native aarch64 binary on Linux via unkernel + Ghostty; no extension host or Git).
+> (native aarch64 binary on Linux via unkernel + Ghostty, with Git and live GitHub repo cloning; no Node extension host).
 
 ## What works
 

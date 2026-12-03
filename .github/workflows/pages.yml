@@ -43,6 +43,8 @@ jobs:
         with:
           path: .cache-nerd-font
           key: iosevka-term-nerd-font-3.5.1
+      - name: Install erofs-utils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends erofs-utils
       - name: Fetch IosevkaTerm Nerd Font
         run: scripts/fetch-iosevka-nerd-font.sh "$PWD/.cache-nerd-font"
       - name: Build aarch64 binary
@@ -53,7 +55,7 @@ jobs:
           set -euo pipefail
           demo=zig-out/pages
           mkdir -p "$demo/vendor" "$demo/unkernel"
-          cp web/index.html web/main.js web/distro.mjs web/style.css web/favicon.svg web/.nojekyll "$demo/"
+          cp web/index.html web/main.js web/distro.mjs web/repo.mjs web/style.css web/favicon.svg web/.nojekyll "$demo/"
           cp web/unkernel/index.html "$demo/unkernel/"
           cp zig-out/bin/minecode "$demo/minecode"
           node web/fetch-ghostty-web.mjs "$demo/vendor/ghostty-web"
@@ -65,7 +67,7 @@ jobs:
             import { fetchDistro } from "/tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs";
             process.stdout.write(await fetchDistro("alpine"));
           ' > /tmp/unkernel-alpine-path
-          cp "$(cat /tmp/unkernel-alpine-path)" "$demo/alpine.erofs"
+          node web/build-alpine-git.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs "$(cat /tmp/unkernel-alpine-path)" "$demo/alpine.erofs"
           ls -lh "$demo"
       - name: Smoke test native workbench in unkernel
         timeout-minutes: 2

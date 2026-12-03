@@ -14,7 +14,8 @@ zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
 ```
 
 It prepares `zig-out/pages` with the static page, native executable, pinned
-Ghostty bundle, unkernel SDK and Alpine image, and the IosevkaTerm Nerd Font.
+Ghostty bundle, unkernel SDK, a custom Alpine EROFS image with `git`
+preinstalled (`web/build-alpine-git.mjs`), and the IosevkaTerm Nerd Font.
 See [the Pages workflow](../.github/workflows/pages.yml) for the asset staging
 commands. Serve that complete directory over HTTP to run the demo locally:
 
@@ -32,6 +33,17 @@ and exposed to unkernel as a read-only in-memory disk. This avoids depending
 on partial responses or stale Range-request ETags across Pages deployments.
 
 The demo includes the native workbench shell, tabs, quick open, file watcher,
-threading and integrated terminal. Git and the Node extension host are not
-included in the browser image. The former `/unkernel/` URL redirects to the
-Pages root.
+threading, Git Source Control (via the preinstalled `git` binary), Open VSX
+gallery search/install (for themes, grammars, and snippets), and integrated
+terminal. On startup it connects through a Wisp proxy (allowlisted to GitHub
+and Open VSX) and runs a shallow `git clone --depth 1` of
+`chendesheng/minecode` (falling back to a local Git-initialized sample
+workspace if offline).
+
+Supported URL parameters:
+- `?repo=owner/name` or `?repo=owner/name@branch` (or a full `https://github.com/...` URL; `?repo=0` uses the local fallback workspace)
+- `?file=path/to/file` — initial file to open in the cloned workspace
+- `?wisp=wss://...` — override the Wisp proxy URL (`?wisp=0` or `?net=0` disables networking)
+
+The Node extension host is not included in the browser image. The former
+`/unkernel/` URL redirects to the Pages root.

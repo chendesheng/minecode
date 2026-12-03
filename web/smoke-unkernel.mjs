@@ -10,6 +10,36 @@ const [sdk, pages] = process.argv.slice(2);
 if (!sdk || !pages) throw new Error("Usage: node web/smoke-unkernel.mjs <unkernel/node.mjs> <pages-dir>");
 const { BaseDisk, createKernel } = await import(pathToFileURL(resolve(sdk)).href);
 const { fetchDistroBase } = await import(pathToFileURL(resolve(pages, "distro.mjs")).href);
+const { DEFAULT_REPO, DEFAULT_WISP_URL, parseRepoSpec, resolveInitialFile, resolveWispUrl } = await import(
+  pathToFileURL(resolve(pages, "repo.mjs")).href
+);
+
+// Verify URL parameter parsing for Wisp, GitHub repos, and initial files.
+assert.equal(resolveWispUrl(new URLSearchParams()), DEFAULT_WISP_URL);
+assert.equal(resolveWispUrl(new URLSearchParams("net=0")), null);
+assert.equal(resolveWispUrl(new URLSearchParams("wisp=0")), null);
+assert.equal(resolveWispUrl(new URLSearchParams("wisp=wss://proxy.example/wisp/")), "wss://proxy.example/wisp/");
+assert.deepEqual(parseRepoSpec(new URLSearchParams()), {
+  url: `https://github.com/${DEFAULT_REPO}.git`,
+  branch: null,
+  label: DEFAULT_REPO,
+});
+assert.deepEqual(parseRepoSpec(new URLSearchParams("repo=colinhacks/zod@main")), {
+  url: "https://github.com/colinhacks/zod.git",
+  branch: "main",
+  label: "colinhacks/zod@main",
+});
+assert.deepEqual(parseRepoSpec(new URLSearchParams("repo=https://github.com/chendesheng/minecode/tree/main")), {
+  url: "https://github.com/chendesheng/minecode.git",
+  branch: "main",
+  label: "chendesheng/minecode@main",
+});
+assert.equal(parseRepoSpec(new URLSearchParams("repo=0")), null);
+assert.equal(parseRepoSpec(new URLSearchParams("repo=../evil")), null);
+assert.equal(parseRepoSpec(new URLSearchParams("repo=owner/repo@--upload-pack=evil")), null);
+assert.equal(resolveInitialFile(new URLSearchParams("file=src/main.zig")), "src/main.zig");
+assert.equal(resolveInitialFile(new URLSearchParams("file=../etc/passwd")), null);
+
 // Model a server that returns a complete 200 response even for a Range
 // request, as GitHub Pages does when a previous ETag no longer matches.
 const image = await readFile(resolve(pages, "alpine.erofs"));
@@ -47,8 +77,29 @@ const vm = await createKernel({
 });
 
 try {
-  const install = await vm.exec("sh", ["-c", "cp /mnt/host/minecode /home/user/minecode && chmod +x /home/user/minecode && cp -r /mnt/host/workspace /home/user/workspace"], { user: "user" });
+  const gitCheck = await vm.exec("git", ["--version"], { user: "user" });
+  assert.equal(gitCheck.exitCode, 0, `expected git in Alpine image: ${gitCheck.stderr}`);
+  assert.match(gitCheck.stdout, /^git version /);
+
+  const install = await vm.exec(
+    "sh",
+    [
+      "-euc",
+      [
+        "cp /mnt/host/minecode /home/user/minecode",
+        "chmod +x /home/user/minecode",
+        "cp -r /mnt/host/workspace /home/user/workspace",
+        "cd /home/user/workspace",
+        "git init -q",
+        "git add .",
+        'git commit -q -m "Initial commit"',
+        'printf "\\n// local change\\n" >> demo.ts',
+      ].join("\n"),
+    ],
+    { user: "user" },
+  );
   assert.equal(install.exitCode, 0, install.stderr);
+
   const pty = await vm.spawn("/home/user/minecode", ["--user-data-dir", "/home/user/.minecode", "/home/user/workspace", "/home/user/workspace/demo.ts"], {
     cols: 140, rows: 40, cwd: "/home/user", user: "user",
   });
@@ -66,16 +117,17 @@ try {
       assert.equal(earlyExit, null, `minecode exited during startup: ${JSON.stringify(earlyExit)}`);
     }
     assert.match(output, /demo\.ts/);
-    // Do not accept a first frame alone: worker completions can crash later.
+    // Do not accept a first frame alone: worker completions (including Git status) can crash later.
     const earlyExit = await Promise.race([pty.ended, delay(5000, null)]);
     assert.equal(earlyExit, null, `minecode exited during startup: ${JSON.stringify(earlyExit)}`);
+    assert.doesNotMatch(output, /Source Control disabled/);
     const log = await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" });
     assert.match(log.stdout, /startup: first-frame=/);
     await pty.write("\x11"); // Ctrl+Q: verify input and a clean shutdown.
     assert.deepEqual(await Promise.race([pty.ended, delay(10000, "timeout")]), { type: "exit", code: 0 });
     await drain;
     if (outputError) throw outputError;
-    console.log("unkernel demo rendered demo.ts, stayed alive, and exited cleanly");
+    console.log("unkernel demo rendered demo.ts with Git active, stayed alive, and exited cleanly");
   } catch (error) {
     const log = await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" });
     console.error(log.stdout, (await vm.exec("sh", ["-c", "dmesg | tail -15"])).stdout);
