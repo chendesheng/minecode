@@ -7,8 +7,8 @@
 #                                  install that build instead
 #
 # --local must run from the repository root. Both modes install the launcher at
-# ~/.local/bin/minecode and the package under ~/.local/opt/minecode, so a local
-# build replaces the same launcher as a downloaded release.
+# <output-dir>/bin/minecode and the package under <output-dir>/opt/minecode.
+# The default output directory is ~/.local.
 set -eu
 
 fail() {
@@ -18,26 +18,39 @@ fail() {
 
 usage() {
     cat <<'EOF'
-Usage: scripts/install.sh [--local]
+Usage: scripts/install.sh [--local] [--output-dir DIR]
 
 Install Minecode for the current user.
 
   (no option)  Download and install the latest published release.
   --local      Build the current checkout with -Doptimize=ReleaseFast and
-               install it to ~/.local/opt/minecode/minecode-local-<target>.
+               install it to <output-dir>/opt/minecode/minecode-local-<target>.
                Run this from the repository root.
+  --output-dir DIR
+               Install under DIR instead of ~/.local.
 
-Both modes install the launcher at ~/.local/bin/minecode.
+Both modes install the launcher under <output-dir>/bin/minecode.
 EOF
 }
 
-case "${1:-}" in
-    '') mode=download ;;
-    --local) mode=local ;;
-    -h|--help) usage; exit 0 ;;
-    *) usage >&2; fail "Unknown argument: $1" ;;
-esac
-[ "$#" -le 1 ] || { usage >&2; fail "Too many arguments"; }
+mode=download
+output_dir=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --local)
+            [ "$mode" = download ] || fail "Duplicate --local"
+            mode=local ;;
+        --output-dir)
+            [ -z "$output_dir" ] || fail "Duplicate --output-dir"
+            [ "$#" -ge 2 ] && [ -n "$2" ] || fail "--output-dir requires a directory"
+            case "$2" in --*) fail "--output-dir requires a directory" ;; esac
+            output_dir=$2
+            shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; fail "Unknown argument: $1" ;;
+    esac
+    shift
+done
 
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) target=macos-arm64 ;;
@@ -51,8 +64,14 @@ executable=minecode
 if [ "$target" = windows-x86_64 ]; then
     executable=minecode.exe
 fi
-root=${HOME:?}/.local/opt/minecode
-bin=$HOME/.local/bin
+if [ -n "$output_dir" ]; then
+    mkdir -p -- "$output_dir"
+    output_dir=$(unset CDPATH; cd -- "$output_dir" && pwd -P)
+else
+    output_dir=${HOME:?}/.local
+fi
+root=$output_dir/opt/minecode
+bin=$output_dir/bin
 launcher=$bin/minecode
 mkdir -p "$root" "$bin"
 
@@ -202,7 +221,8 @@ if [ "$target" = windows-x86_64 ]; then
     # Git Bash can emulate symlinks by copying the exe away from its runtime assets.
     {
         printf '%s\n' '#!/bin/sh' "$marker"
-        printf 'exec "$HOME/.local/opt/minecode/%s/bin/minecode.exe" "$@"\n' "$package"
+        printf '%s\n' 'prefix=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)'
+        printf 'exec "$prefix/opt/minecode/%s/bin/minecode.exe" "$@"\n' "$package"
     } > "$work/minecode"
     chmod +x "$work/minecode"
 else
@@ -226,5 +246,5 @@ else
 fi
 case ":${PATH:-}:" in
     *":$bin:"*) ;;
-    *) printf '%s\n' 'To use minecode from your shell, run: export PATH="$HOME/.local/bin:$PATH"' ;;
+    *) printf 'Add this directory to PATH to use minecode from your shell: %s\n' "$bin" ;;
 esac
