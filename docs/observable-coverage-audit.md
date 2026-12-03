@@ -80,9 +80,9 @@ retired-generation disposers; options derive the line-diff provider; the
 active moved text is a derived observable consumed by `runOnChange`
 reactions in the widget and moved-block feature. `DiffEditorWidget` also
 publishes its normalized options through an observable with
-`currentOptions()`, and the diff/multi-diff change notifications are
-observable signals. The derived option graph and decoration/view-part
-pipelines are the next step.
+`currentOptions()`, the diff/multi-diff change notifications are observable
+signals, and the view model observes unchanged-region visibility. The derived
+option graph and decoration/view-part pipelines are the next step.
 
 ## 2. Multi-diff editor (17 files)
 
