@@ -241,7 +241,7 @@ comparison at the pinned upstream commit classifies the files as follows:
      `multiDiffEditor.ts`.
   7. Testing `testServiceImpl.ts` / `mainThreadTesting.ts` (uses
      `bindContextKey`), code-action light bulb, and merge-editor
-     `diffComputer.ts`.
+     `diffComputer.ts` (landed: `mergeEditor.diffAlgorithm` is observed).
 - **Event-shaped contracts (22)**: the port's public/internal contract is an
   `Event` or the observable is an opt-in optimization with no terminal
   consumer. These should stay event-based and be documented, not rewritten:
