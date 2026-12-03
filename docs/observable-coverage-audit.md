@@ -236,9 +236,9 @@ comparison at the pinned upstream commit classifies the files as follows:
      buttons, overview ruler and accessible viewer.
   5. `multiDiffEditorViewModel.ts`, widget/impl, item template and
      virtualized item manager.
-  6. `multiDiffEditorInput.ts`, `common/multiDiffEditor.ts`,
-     `multiDiffEditorWithFileListWidget.ts` and workbench
-     `multiDiffEditor.ts`.
+  6. `multiDiffEditorInput.ts`, `multiDiffEditorWithFileListWidget.ts` and
+     workbench `multiDiffEditor.ts`; `common/multiDiffEditor.ts` preferences
+     now publish an observable state (landed).
   7. Testing `testServiceImpl.ts` / `mainThreadTesting.ts` (provider count
      and capability keys landed through `bindContextKey`; the controller
      label/capability map itself is still plain), code-action light bulb, and
