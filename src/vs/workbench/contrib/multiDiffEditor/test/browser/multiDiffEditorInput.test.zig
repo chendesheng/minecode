@@ -39,8 +39,8 @@ test "MultiDiffEditorInput: aggregate dirty events and save/revert retain both r
     try testing.expect(!input.base.isDirty());
     var queue: dispatch.Queue = .{ .io = testing.io };
     const vm = try input.getViewModel(testing.io, &queue, null);
-    try testing.expectEqual(working.document, vm.items[0].modified);
-    try testing.expectEqual(original.document, vm.items[0].original);
+    try testing.expectEqual(working.document, vm.items()[0].modified);
+    try testing.expectEqual(original.document, vm.items()[0].original);
     try working.setCursorPosition(.{ .lineNumber = 1, .column = 4 });
     try working.insertText("!");
     try testing.expect(input.base.isDirty());
@@ -76,8 +76,8 @@ test "MultiDiffEditorInput: input identity is the source URI and resource-only e
     try testing.expectEqualStrings("Multi Diff Editor (1 file)", a.base.getName());
     var queue: dispatch.Queue = .{ .io = testing.io };
     const vm = try a.getViewModel(testing.io, &queue, null);
-    try testing.expect(vm.items[0].isBinary());
-    try testing.expect(vm.items[0].documentDiffItem.original == null);
+    try testing.expect(vm.items()[0].isBinary());
+    try testing.expect(vm.items()[0].documentDiffItem.original == null);
 }
 
 test "MultiDiffEditorInput: live resource reorder preserves the document and view model identities" {
@@ -228,12 +228,12 @@ test "MultiDiffEditorInput: source and item context keys retain their own values
     a.free(item_value);
     var queue: dispatch.Queue = .{ .io = testing.io };
     const vm = try input.getViewModel(testing.io, &queue, null);
-    const item = vm.items[0].documentDiffItem;
+    const item = vm.items()[0].documentDiffItem;
     try testing.expectEqualStrings("working", vm.model.getContextKey("scmResourceGroup").?.string);
     try testing.expectEqualStrings("first", item.context_keys.get("itemName").?.string);
     try testing.expect(vm.model.getContextKey("itemName") == null);
     try input.setResourceOrder(.tree);
-    try testing.expectEqual(item, vm.items[0].documentDiffItem);
+    try testing.expectEqual(item, vm.items()[0].documentDiffItem);
     try testing.expectEqualStrings("first", item.context_keys.get("itemName").?.string);
     try input.document_set.setContextKeys(&.{.{ .key = "scmResourceGroup", .value = .{ .string = "index" } }});
     try testing.expectEqualStrings("index", vm.model.getContextKey("scmResourceGroup").?.string);
@@ -411,12 +411,12 @@ fn staleResolution(update: enum { replace, remove, dispose }) !void {
     try manual.settle(0, null);
     try manual.settle(1, null);
     const vm = try input.getViewModel(testing.io, &queue, null);
-    try testing.expectEqual(@as(usize, 1), vm.items.len);
+    try testing.expectEqual(@as(usize, 1), vm.items().len);
     try input.resolveResourceModels(manual.interface(), &.{ removed_resource, slow_resource }, harness.listener());
     try testing.expect(input.isResolvingDocuments());
     try manual.settle(2, null);
     try manual.settle(3, null);
-    try testing.expectEqual(@as(usize, 1), vm.items.len);
+    try testing.expectEqual(@as(usize, 1), vm.items().len);
     if (update == .dispose) {
         input.destroy();
         alive = false;
@@ -424,10 +424,10 @@ fn staleResolution(update: enum { replace, remove, dispose }) !void {
         try input.resolveResourceModels(manual.interface(), &.{current_resource}, harness.listener());
         try manual.settle(6, null);
         try manual.settle(7, null);
-        try testing.expectEqual(@as(usize, 1), vm.items.len);
+        try testing.expectEqual(@as(usize, 1), vm.items().len);
     } else {
         try input.resolveResourceModels(manual.interface(), &.{}, harness.listener());
-        try testing.expectEqual(@as(usize, 0), vm.items.len);
+        try testing.expectEqual(@as(usize, 0), vm.items().len);
     }
     try testing.expect(manual.requests.items[4].canceled and manual.requests.items[5].canceled);
     try manual.settle(4, null);
@@ -471,13 +471,13 @@ fn settleAfterViewModel(failure: ?anyerror) !void {
     try testing.expect(!vm.isLoading() and !input.isResolvingDocuments());
     try input.resolveResourceModels(manual.interface(), &.{current_resource}, harness.listener());
     try testing.expect(input.isResolvingDocuments() and !vm.isLoading());
-    try testing.expectEqual(@as(usize, 0), vm.items.len);
+    try testing.expectEqual(@as(usize, 0), vm.items().len);
     try manual.settle(0, null);
     try testing.expect(input.isResolvingDocuments());
     try testing.expectEqual(@as(usize, 1), harness.publications.items.len);
     try manual.settle(1, failure);
     try testing.expect(!input.isResolvingDocuments() and !vm.isLoading());
-    try testing.expectEqual(@as(usize, if (failure == null) 1 else 0), vm.items.len);
+    try testing.expectEqual(@as(usize, if (failure == null) 1 else 0), vm.items().len);
     try testing.expectEqual(failure, input.last_resolution_failure);
     try testing.expectEqual(@as(usize, 2), harness.publications.items.len);
     flushResolution(&queue);
@@ -509,12 +509,12 @@ test "MultiDiffEditorInput: keeps binary resources in the multi diff model on ac
     try manual.settle(0, error.BinaryFile);
     try manual.settle(1, error.BinaryFile);
     const vm = try input.getViewModel(testing.io, &queue, null);
-    try testing.expectEqual(@as(usize, 1), vm.items.len);
-    try testing.expect(vm.items[0].isBinary());
-    try testing.expect(vm.items[0].documentDiffItem.original.?.textModel == null);
-    try testing.expect(vm.items[0].documentDiffItem.modified.?.textModel == null);
-    try testing.expectEqualStrings("/original.png", try std_uri.path(vm.items[0].documentDiffItem.original.?.uri, manual.arena.allocator()));
-    try testing.expectEqualStrings("/modified.png", try std_uri.path(vm.items[0].documentDiffItem.modified.?.uri, manual.arena.allocator()));
+    try testing.expectEqual(@as(usize, 1), vm.items().len);
+    try testing.expect(vm.items()[0].isBinary());
+    try testing.expect(vm.items()[0].documentDiffItem.original.?.textModel == null);
+    try testing.expect(vm.items()[0].documentDiffItem.modified.?.textModel == null);
+    try testing.expectEqualStrings("/original.png", try std_uri.path(vm.items()[0].documentDiffItem.original.?.uri, manual.arena.allocator()));
+    try testing.expectEqualStrings("/modified.png", try std_uri.path(vm.items()[0].documentDiffItem.modified.?.uri, manual.arena.allocator()));
     try testing.expect(!input.base.isDirty());
     _ = try input.base.save(1);
     try testing.expect(input.last_resolution_failure == null);
@@ -534,7 +534,7 @@ test "MultiDiffEditorInput: preserves explicit original line number setting valu
     try manual.settle(0, error.BinaryFile);
     try manual.settle(1, error.BinaryFile);
     const vm = try input.getViewModel(testing.io, &queue, null);
-    const item = vm.items[0].documentDiffItem;
+    const item = vm.items()[0].documentDiffItem;
     const Config = @import("../../../../../platform/configuration/common/configuration.zig");
     const Capture = struct {
         item: *@import("../../../../../editor/browser/widget/multiDiffEditor/model.zig").IDocumentDiffItem,

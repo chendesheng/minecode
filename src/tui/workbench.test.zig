@@ -13207,7 +13207,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     const multi = tab.multi_diff orelse return error.TestExpectedMultiDiffTab;
     const vm = multi.widget.getViewModel().?;
     try std.testing.expect(!vm.isLoading());
-    try std.testing.expectEqual(@as(usize, 4), vm.items.len);
+    try std.testing.expectEqual(@as(usize, 4), vm.items().len);
     try std.testing.expectEqual(@as(usize, 4), multi.input.entries.len);
     try std.testing.expect(std.mem.endsWith(u8, multi.input.base.getName(), "(4 files)"));
     try std.testing.expect(!wb.quick_access.isPickOpen());
@@ -13215,7 +13215,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     var deleted = false;
     var binary = false;
     var changed = false;
-    for (vm.items) |item| {
+    for (vm.items()) |item| {
         if (item.isBinary()) {
             binary = true;
             try std.testing.expect(item.documentDiffItem.modified != null);
@@ -13342,15 +13342,15 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expectEqual(@as(usize, 2), multi.input.entries.len);
     try std.testing.expect(!multi.input.isResolvingDocuments());
     const initial_vm = multi.widget.getViewModel().?;
-    try std.testing.expectEqual(initial_vm.items[1], initial_vm.activeDiffItem().?);
+    try std.testing.expectEqual(initial_vm.items()[1], initial_vm.activeDiffItem().?);
     try std.testing.expectEqual(.sidebar, wb.focus);
     // Reopening an existing source still reveals the explicitly clicked item.
     mouse = .{ .kind = .down, .button = .middle, .x = a_click % 60, .y = a_click / 60 };
     try std.testing.expect(try changes.handleMouse(&mouse, rect));
     try std.testing.expectEqual(tab, wb.activeTab().?);
-    try std.testing.expectEqual(initial_vm.items[0], initial_vm.activeDiffItem().?);
+    try std.testing.expectEqual(initial_vm.items()[0], initial_vm.activeDiffItem().?);
     try std.testing.expectEqual(.sidebar, wb.focus);
-    const target_item = initial_vm.items[0];
+    const target_item = initial_vm.items()[0];
     const binding = multi.widget.impl.bindingFor(target_item) orelse return error.TestExpectedMultiDiffControl;
     const original_editor = binding.editor.?.original_editor;
     const selection = @import("../vs/editor/common/core/selection.zig").Selection.init(1, 1, 1, 1);
@@ -13485,8 +13485,8 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     }
     focus_key = .{ .key = .tab };
     try std.testing.expect(wb.handleTabFocus(&focus_key));
-    try std.testing.expectEqual(initial_vm.items[1], initial_vm.activeDiffItem().?);
-    const other_binding = multi.widget.impl.bindingFor(initial_vm.items[1]) orelse return error.TestExpectedMultiDiffControl;
+    try std.testing.expectEqual(initial_vm.items()[1], initial_vm.activeDiffItem().?);
+    const other_binding = multi.widget.impl.bindingFor(initial_vm.items()[1]) orelse return error.TestExpectedMultiDiffControl;
     try std.testing.expect(other_binding.hasHeaderFocus());
     try std.testing.expectEqual(version, target_item.modified.model.getVersionId());
     try wb.commands.execute("editor.action.toggleTabFocusMode");
@@ -13588,9 +13588,9 @@ test "Workbench: serialize and restore multiple diff resources after the SCM pro
         }
         const multi = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiffTab;
         const vm = multi.widget.getViewModel().?;
-        try std.testing.expectEqual(@as(usize, 2), vm.items.len);
-        try vm.items[0].setCollapsed(true);
-        const expected_doc = vm.items[1].documentDiffItem;
+        try std.testing.expectEqual(@as(usize, 2), vm.items().len);
+        try vm.items()[0].setCollapsed(true);
+        const expected_doc = vm.items()[1].documentDiffItem;
         try multi.widget.reveal(.{ .original = expected_doc.original.?.uri, .modified = expected_doc.modified.?.uri }, null);
         const control = multi.widget.activeControl() orelse return error.TestExpectedMultiDiffControl;
         try control.modified_editor.setSelections(&.{desired_selection});
@@ -13626,10 +13626,10 @@ test "Workbench: serialize and restore multiple diff resources after the SCM pro
     }
     const vm = multi.widget.getViewModel().?;
     try std.testing.expect(!vm.isLoading());
-    try std.testing.expectEqual(@as(usize, 2), vm.items.len);
-    try std.testing.expect(vm.items[0].collapsed());
-    try std.testing.expectEqual(vm.items[1], vm.activeDiffItem().?);
-    try expectLine(vm.items[1].modified.model, 1, "restored new B");
+    try std.testing.expectEqual(@as(usize, 2), vm.items().len);
+    try std.testing.expect(vm.items()[0].collapsed());
+    try std.testing.expectEqual(vm.items()[1], vm.activeDiffItem().?);
+    try expectLine(vm.items()[1].modified.model, 1, "restored new B");
     const control = multi.widget.activeControl() orelse return error.TestExpectedMultiDiffControl;
     const selections = try control.modified_editor.getSelections();
     defer allocator.free(selections);
@@ -13691,13 +13691,13 @@ test "Workbench: serialize and restore multiple explicit file resources without 
     const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
     const multi = tab.multi_diff orelse return error.TestExpectedMultiDiffTab;
     const vm = multi.widget.getViewModel().?;
-    try std.testing.expectEqual(@as(usize, 2), vm.items.len);
+    try std.testing.expectEqual(@as(usize, 2), vm.items().len);
     try std.testing.expectEqualStrings("Explicit files (3 files)", multi.input.base.getName());
-    try std.testing.expectEqual(old_document, vm.items[0].original);
-    try expectLine(vm.items[0].original.model, 1, "unsaved left content");
-    try expectLine(vm.items[0].modified.model, 1, "right content");
-    try std.testing.expectEqualStrings("utf16le_with_bom", vm.items[0].modified.encodingName());
-    try std.testing.expect(vm.items[1].isBinary());
+    try std.testing.expectEqual(old_document, vm.items()[0].original);
+    try expectLine(vm.items()[0].original.model, 1, "unsaved left content");
+    try expectLine(vm.items()[0].modified.model, 1, "right content");
+    try std.testing.expectEqualStrings("utf16le_with_bom", vm.items()[0].modified.encodingName());
+    try std.testing.expect(vm.items()[1].isBinary());
     try std.testing.expect(multi.input.last_resolution_failure != null);
     try std.testing.expectEqual(@as(usize, 3), multi.input.initial_resources.?.len);
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = source_uri, .resources = &.{} });
@@ -13919,7 +13919,7 @@ test "Workbench: serialize and restore multiple diff layout debug log follows th
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
     const vm = multi.widget.getViewModel().?;
-    try std.testing.expectEqual(@as(usize, 1), vm.items.len);
+    try std.testing.expectEqual(@as(usize, 1), vm.items().len);
     try wb.commands.execute("multiDiffEditor.openLayoutDebug");
     const debug_group = wb.activePane().?;
     try std.testing.expect(debug_group != source_group);
@@ -13936,7 +13936,7 @@ test "Workbench: serialize and restore multiple diff layout debug log follows th
     try std.testing.expectEqual(@as(usize, 1), state.get("items").?.array.items.len);
     try std.testing.expectEqualStrings("changed.txt", state.get("items").?.array.items[0].object.get("label").?.string);
     const before = log.document.model.getLineCount();
-    try vm.items[0].setCollapsed(true);
+    try vm.items()[0].setCollapsed(true);
     try std.testing.expect(log.document.model.getLineCount() > before);
     var contents = try log.document.model.getValue(null, false);
     defer contents.deinit();
@@ -13989,9 +13989,9 @@ test "Workbench: git scm integration shares canonical virtual diff models across
     }
     const multi = wb.activeTab().?.multi_diff.?;
     const vm = multi.widget.getViewModel().?;
-    try std.testing.expectEqual(@as(usize, 1), vm.items.len);
-    try std.testing.expectEqual(original, vm.items[0].original);
-    try std.testing.expectEqual(working, vm.items[0].modified);
+    try std.testing.expectEqual(@as(usize, 1), vm.items().len);
+    try std.testing.expectEqual(original, vm.items()[0].original);
+    try std.testing.expectEqual(working, vm.items()[0].modified);
     _ = try wb.closeActive();
     try std.testing.expectEqual(second, wb.activeTab().?.diff.?);
     _ = try wb.closeActive();
@@ -14052,15 +14052,15 @@ test "Workbench: git scm integration resolves a Git revision and an outside work
     }
     const multi = wb.activeTab().?.multi_diff.?;
     const vm = multi.widget.getViewModel().?;
-    try std.testing.expectEqual(@as(usize, 1), vm.items.len);
-    try expectLine(vm.items[0].original.model, 1, "revision");
-    try std.testing.expectEqual(working, vm.items[0].modified);
-    try expectLine(vm.items[0].modified.model, 1, "unsaved outside");
+    try std.testing.expectEqual(@as(usize, 1), vm.items().len);
+    try expectLine(vm.items()[0].original.model, 1, "revision");
+    try std.testing.expectEqual(working, vm.items()[0].modified);
+    try expectLine(vm.items()[0].modified.model, 1, "unsaved outside");
 
     // A Git file-system provider change is independent of the explicit
     // multi-diff source. Its debounce and focus barrier both precede any
     // model mutation, and the existing model receives the new contents.
-    const original = vm.items[0].original;
+    const original = vm.items()[0].original;
     try wb.host_service.setFocus(false);
     try repo.dir.writeFile(io, .{ .sub_path = "tracked.txt", .data = "new revision\n" });
     try std.testing.expect(try runGitTest(a, root, &.{ "add", "tracked.txt" }));
@@ -14082,7 +14082,7 @@ test "Workbench: git scm integration resolves a Git revision and an outside work
         if (std.mem.eql(u8, "new revision", line1.items)) break;
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
-    try std.testing.expectEqual(original, vm.items[0].original);
+    try std.testing.expectEqual(original, vm.items()[0].original);
     try expectLine(original.model, 1, "new revision");
     try std.testing.expect(!original.isDirty());
     try expectLine(working.model, 1, "unsaved outside");
@@ -14423,7 +14423,7 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
             std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
         }
         const multi = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiff;
-        const entry = multi.widget.getViewModel().?.items[0];
+        const entry = multi.widget.getViewModel().?.items()[0];
         try expectLine(entry.original.model, 1, "second base");
         try expectLine(entry.modified.model, 1, "second working");
 

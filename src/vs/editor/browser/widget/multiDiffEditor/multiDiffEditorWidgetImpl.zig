@@ -288,7 +288,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         }
         fn updateItems(self: *Self) !void {
             self.leaveEditorHover();
-            const items = if (self.model) |value| value.items else &.{};
+            const items = if (self.model) |value| value.items() else &.{};
             self.scroll_view.beginUpdate();
             var ended = false;
             errdefer if (!ended) self.scroll_view.endUpdate() catch {};
@@ -550,7 +550,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         }
         fn findItem(self: *Self, key: []const u8) ?*model.DocumentDiffItemViewModel {
             const value = self.model orelse return null;
-            for (value.items) |item| if (std.mem.eql(u8, item.key, key)) return item;
+            for (value.items()) |item| if (std.mem.eql(u8, item.key, key)) return item;
             return null;
         }
         fn applyPendingScroll(self: *Self) !void {

@@ -232,7 +232,7 @@ pub fn MultiDiffEditorFileList(comptime View: type) type {
             const a = next.allocator();
             var collapsed: std.StringHashMap(bool) = .init(a);
             for (self.folders) |folder| try collapsed.put(folder.path, self.tree.isCollapsed(&folder.element));
-            const items = if (self.model_value) |vm| vm.items else &.{};
+            const items = if (self.model_value) |vm| vm.items() else &.{};
             const sorted = try common.sortMultiDiffEditorFileListItems(*model.DocumentDiffItemViewModel, a, items, getItemUri, self.mode);
             const files = try a.alloc(*FileRow, sorted.len);
             const paths = try a.alloc([]const u8, sorted.len);
@@ -495,7 +495,7 @@ pub fn MultiDiffEditorFileList(comptime View: type) type {
         }
         pub fn open(self: *Self, item: *model.DocumentDiffItemViewModel, preserve_focus: bool) !void {
             const vm = self.model_value orelse return;
-            if (std.mem.indexOfScalar(*model.DocumentDiffItemViewModel, vm.items, item) == null) return;
+            if (std.mem.indexOfScalar(*model.DocumentDiffItemViewModel, vm.items(), item) == null) return;
             if (!preserve_focus and item.collapsed()) try item.setCollapsed(false);
             const doc = item.documentDiffItem;
             try self.widget.reveal(.{ .original = if (doc.original) |side| side.uri else null, .modified = if (doc.modified) |side| side.uri else null }, null);

@@ -88,8 +88,8 @@ pub fn Tests(comptime View: type) type {
             for (list.files, expected) |row, name| try testing.expectEqualStrings(name, row.name);
         }
         fn diffNames(vm: *vm_mod.MultiDiffEditorViewModel, expected: []const []const u8) !void {
-            try testing.expectEqual(expected.len, vm.items.len);
-            for (vm.items, expected) |item, name| {
+            try testing.expectEqual(expected.len, vm.items().len);
+            for (vm.items(), expected) |item, name| {
                 const uri = @import("../../browser/multiDiffEditorFileList.zig").getItemUri(item);
                 try testing.expectEqualStrings(name, std.fs.path.basename(uri.path.raw));
             }
@@ -200,7 +200,7 @@ pub fn Tests(comptime View: type) type {
             try fileNames(f.list(), &.{ "$(zap).png", "added.png", "deleted.png", "modified.png", "renamed.png" });
             const statuses = [_]u21{ 'A', 'A', 'D', 'M', 'R' };
             for (statuses, f.list().files) |status, row| try testing.expectEqual(status, row.status.letter());
-            try testing.expectEqual(f.vm.items[0], f.list().currentSelection().?);
+            try testing.expectEqual(f.vm.items()[0], f.list().currentSelection().?);
             var frame = try ui.Frame.init(testing.allocator, 80, 20);
             defer frame.deinit();
             try f.draw(&frame);
@@ -227,16 +227,16 @@ pub fn Tests(comptime View: type) type {
             try f.draw(&frame);
             try testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), frame.next.bg[frame.next.index(f.composite.listX(), 2)]);
             try f.click(4);
-            try testing.expectEqual(f.vm.items[2], f.vm.activeDiffItem().?);
+            try testing.expectEqual(f.vm.items()[2], f.vm.activeDiffItem().?);
             try testing.expect(f.composite.isFileListFocused());
             try f.draw(&frame);
             try testing.expectEqual(ui.cell.packColor(.{ .r = 4, .g = 57, .b = 94 }), frame.next.bg[frame.next.index(f.composite.listX(), 4)]);
-            try f.vm.items[1].setCollapsed(true);
+            try f.vm.items()[1].setCollapsed(true);
             try f.draw(&frame);
             try f.click(2);
             try f.click(2);
-            try testing.expectEqual(f.vm.items[1], f.list().currentSelection().?);
-            try testing.expect(!f.vm.items[1].collapsed() and !f.composite.isFileListFocused());
+            try testing.expectEqual(f.vm.items()[1], f.list().currentSelection().?);
+            try testing.expect(!f.vm.items()[1].collapsed() and !f.composite.isFileListFocused());
         }
 
         test "View: MultiDiffEditorWithFileList accessibility name includes help shortcut only with verbosity" {
@@ -267,11 +267,11 @@ pub fn Tests(comptime View: type) type {
             const names = [_][]const u8{ "docs", "c.png", "lib/util/deep", "d.png", "src/app", "a.png", "b.png" };
             try testing.expectEqual(names.len, f.list().tree.count());
             for (names, 0..) |name, index| try rowName(f.list(), index, name);
-            try f.list().open(f.vm.items[2], true);
-            try testing.expectEqual(f.vm.items[2], f.list().currentSelection().?);
+            try f.list().open(f.vm.items()[2], true);
+            try testing.expectEqual(f.vm.items()[2], f.list().currentSelection().?);
             try f.composite.setPreferences(true, .list, .right);
             try fileNames(f.list(), &.{ "c.png", "d.png", "a.png", "b.png" });
-            try testing.expectEqual(f.vm.items[2], f.list().currentSelection().?);
+            try testing.expectEqual(f.vm.items()[2], f.list().currentSelection().?);
         }
 
         test "View: MultiDiffEditorWithFileList sorts files by path in list and folders before files in tree" {
@@ -317,10 +317,10 @@ pub fn Tests(comptime View: type) type {
             try rowName(f.list(), 0, "config");
             try rowName(f.list(), 1, "config");
             try rowName(f.list(), 2, "settings.json");
-            try f.list().open(f.vm.items[0], true);
-            try testing.expectEqual(f.vm.items[0], f.list().currentSelection().?);
-            try f.list().open(f.vm.items[1], true);
-            try testing.expectEqual(f.vm.items[1], f.list().currentSelection().?);
+            try f.list().open(f.vm.items()[0], true);
+            try testing.expectEqual(f.vm.items()[0], f.list().currentSelection().?);
+            try f.list().open(f.vm.items()[1], true);
+            try testing.expectEqual(f.vm.items()[1], f.list().currentSelection().?);
         }
 
         test "View: MultiDiffEditorWithFileList shows the list only when enabled and wide enough using stored width" {

@@ -182,7 +182,7 @@ pub const DocumentDiffItemViewModel = struct {
         return self.owner.activeDiffItem() == self;
     }
     pub fn isFirst(self: *const DocumentDiffItemViewModel) bool {
-        return self.owner.items.len > 0 and self.owner.items[0] == self;
+        return self.owner.items().len > 0 and self.owner.items()[0] == self;
     }
     pub fn setActive(self: *DocumentDiffItemViewModel) !void {
         try self.owner.setActive(self);
@@ -277,6 +277,28 @@ pub const DocumentDiffItemViewModel = struct {
     }
 };
 
+const ItemsRetirement = struct {
+    allocator: Allocator,
+    retired: ?[]*DocumentDiffItemViewModel = null,
+
+    fn retire(context: ?*anyopaque, allocator: Allocator, value: []*DocumentDiffItemViewModel) void {
+        const self: *ItemsRetirement = @ptrCast(@alignCast(context.?));
+        if (self.retired) |items| {
+            for (items) |item| item.release();
+            if (items.len > 0) allocator.free(items);
+        }
+        self.retired = value;
+    }
+
+    fn deinit(self: *ItemsRetirement) void {
+        if (self.retired) |items| {
+            for (items) |item| item.release();
+            if (items.len > 0) self.allocator.free(items);
+        }
+        self.retired = null;
+    }
+};
+
 pub const MultiDiffEditorViewModel = struct {
     allocator: Allocator,
     io: Io,
@@ -284,7 +306,8 @@ pub const MultiDiffEditorViewModel = struct {
     queue: *dispatch.Queue,
     worker: ?WorkerServices,
     pending: []*DocumentDiffItemViewModel = &.{},
-    items: []*DocumentDiffItemViewModel = &.{},
+    items_observable: *observableModule.ObservableValue([]*DocumentDiffItemViewModel, void),
+    items_retirement: *ItemsRetirement,
     is_loading_observable: *observableModule.ObservableValue(bool, void),
     focused_diff_item_observable: *observableModule.ObservableValue(?*DocumentDiffItemViewModel, void),
     active_diff_item_observable: *observableModule.ObservableValue(?*DocumentDiffItemViewModel, void),
@@ -309,6 +332,13 @@ pub const MultiDiffEditorViewModel = struct {
         errdefer focused_item.destroy();
         const active_item = try observableModule.observableValue(?*DocumentDiffItemViewModel, void, allocator, "MultiDiffEditorViewModel.activeItem", null, null);
         errdefer active_item.destroy();
+        const items_value = try observableModule.observableValue([]*DocumentDiffItemViewModel, void, allocator, "MultiDiffEditorViewModel.items", &.{}, null);
+        errdefer items_value.destroy();
+        const items_retirement = try allocator.create(ItemsRetirement);
+        errdefer allocator.destroy(items_retirement);
+        items_retirement.* = .{ .allocator = allocator };
+        items_value.dispose_value = ItemsRetirement.retire;
+        items_value.dispose_value_context = items_retirement;
         self.* = .{
             .allocator = allocator,
             .io = io,
@@ -321,6 +351,8 @@ pub const MultiDiffEditorViewModel = struct {
             .is_loading_observable = is_loading,
             .focused_diff_item_observable = focused_item,
             .active_diff_item_observable = active_item,
+            .items_observable = items_value,
+            .items_retirement = items_retirement,
         };
         errdefer self.destroy();
         self.document_listener = try source.on_did_change_documents.listen(self, onDocumentsChanged);
@@ -330,15 +362,25 @@ pub const MultiDiffEditorViewModel = struct {
     pub fn destroy(self: *MultiDiffEditorViewModel) void {
         if (self.document_listener) |listener| self.model.on_did_change_documents.unlisten(listener);
         self.releaseItems(self.pending);
-        self.releaseItems(self.items);
         self.on_did_change_items.destroy();
         self.on_did_change_active_item.destroy();
         self.on_did_change_loading.destroy();
         self.is_loading_observable.destroy();
         self.focused_diff_item_observable.destroy();
         self.active_diff_item_observable.destroy();
+        self.items_observable.destroy();
+        self.items_retirement.deinit();
+        self.allocator.destroy(self.items_retirement);
         self.allocator.destroy(self);
     }
+    pub fn items(self: *const MultiDiffEditorViewModel) []*DocumentDiffItemViewModel {
+        return self.items_observable.get();
+    }
+
+    pub fn itemsObservable(self: *MultiDiffEditorViewModel) @import("../../../../base/common/observableInternal/base.zig").Observable([]*DocumentDiffItemViewModel) {
+        return self.items_observable.observable();
+    }
+
     pub fn isLoading(self: *const MultiDiffEditorViewModel) bool {
         return self.is_loading_observable.get();
     }
@@ -363,9 +405,9 @@ pub const MultiDiffEditorViewModel = struct {
         return self.active_diff_item_observable.observable();
     }
 
-    fn releaseItems(self: *MultiDiffEditorViewModel, items: []*DocumentDiffItemViewModel) void {
-        for (items) |item| item.release();
-        self.allocator.free(items);
+    fn releaseItems(self: *MultiDiffEditorViewModel, values: []*DocumentDiffItemViewModel) void {
+        for (values) |item| item.release();
+        if (values.len > 0) self.allocator.free(values);
     }
     fn onDocumentsChanged(_: void, self: *MultiDiffEditorViewModel) !void {
         try self.updateDocuments();
@@ -381,7 +423,7 @@ pub const MultiDiffEditorViewModel = struct {
         };
         var cache: std.AutoHashMap(*model.IDocumentDiffItem, *DocumentDiffItemViewModel) = .init(self.allocator);
         defer cache.deinit();
-        for (self.items) |item| try cache.put(item.documentDiffItem, item);
+        for (self.items()) |item| try cache.put(item.documentDiffItem, item);
         for (self.pending) |item| try cache.put(item.documentDiffItem, item);
         if (docs == .items) for (docs.items, 0..) |document, i| {
             const existing = cache.get(document);
@@ -403,12 +445,12 @@ pub const MultiDiffEditorViewModel = struct {
     }
     fn publishReady(self: *MultiDiffEditorViewModel) !void {
         for (self.pending) |item| if (!item.isReady) return;
-        if (!std.mem.eql(*DocumentDiffItemViewModel, self.pending, self.items)) {
+        if (!std.mem.eql(*DocumentDiffItemViewModel, self.pending, self.items())) {
             const result = try self.allocator.alloc(*DocumentDiffItemViewModel, self.pending.len);
             for (result, self.pending) |*dst, src| dst.* = src.retain();
-            const previous = self.items;
-            self.items = result;
-            defer self.releaseItems(previous);
+            const previous = self.items();
+            _ = previous;
+            self.items_observable.set(result, null, null);
             const focused = self.focusedDiffItem();
             const active = self.activeDiffItem();
             const active_removed = active != null and std.mem.indexOfScalar(*DocumentDiffItemViewModel, result, active.?) == null;
@@ -421,18 +463,23 @@ pub const MultiDiffEditorViewModel = struct {
             self.on_did_change_items.trigger(null, null);
             if (active_removed) self.on_did_change_active_item.trigger(null, null);
         }
+        self.releaseRetiredItems();
         try self.setLoading(self.model.documents(self.model.context) == .loading);
     }
+    fn releaseRetiredItems(self: *MultiDiffEditorViewModel) void {
+        self.items_retirement.deinit();
+    }
+
     pub fn setActive(self: *MultiDiffEditorViewModel, item: ?*DocumentDiffItemViewModel) !void {
-        if (item) |value| if (std.mem.indexOfScalar(*DocumentDiffItemViewModel, self.items, value) == null) return error.UnknownDiffItem;
+        if (item) |value| if (std.mem.indexOfScalar(*DocumentDiffItemViewModel, self.items(), value) == null) return error.UnknownDiffItem;
         if (self.activeDiffItem() == item) return;
         self.active_diff_item_observable.set(item, null, null);
         self.on_did_change_active_item.trigger(null, null);
     }
     pub fn collapseAll(self: *MultiDiffEditorViewModel) !void {
-        for (self.items) |item| try item.setCollapsed(true);
+        for (self.items()) |item| try item.setCollapsed(true);
     }
     pub fn expandAll(self: *MultiDiffEditorViewModel) !void {
-        for (self.items) |item| try item.setCollapsed(false);
+        for (self.items()) |item| try item.setCollapsed(false);
     }
 };

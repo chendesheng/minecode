@@ -35,9 +35,9 @@ test "MultiDiffEditorWidget: model retains real document identities, synthetic m
     try testing.expect(vm.isLoading());
     try documents.setDocuments(.{ .items = &.{ a, b } });
     try testing.expect(!vm.isLoading());
-    try testing.expectEqual(@as(usize, 2), vm.items.len);
-    const va = vm.items[0];
-    const vb = vm.items[1];
+    try testing.expectEqual(@as(usize, 2), vm.items().len);
+    const va = vm.items()[0];
+    const vb = vm.items()[1];
     try testing.expectEqual(original, va.original);
     try testing.expectEqual(modified, va.modified);
     try testing.expect(va.options.hide_unchanged_regions);
@@ -61,12 +61,12 @@ test "MultiDiffEditorWidget: model retains real document identities, synthetic m
     try vm.expandAll();
     try testing.expect(!va.collapsed() and !vb.collapsed());
     try documents.setDocuments(.{ .items = &.{ b, a } });
-    try testing.expectEqual(va, vm.items[1]);
-    try testing.expectEqual(vb, vm.items[0]);
+    try testing.expectEqual(va, vm.items()[1]);
+    try testing.expectEqual(vb, vm.items()[0]);
     try testing.expect(vb.isFirst() and va.isActive());
     try documents.setDocuments(.{ .items = &.{b} });
     try testing.expect(vm.activeDiffItem() == null);
-    try testing.expectEqual(vb, vm.items[0]);
+    try testing.expectEqual(vb, vm.items()[0]);
 }
 
 test "MultiDiffEditorWidget: binary sources and option updates are distinct from missing text sides" {
@@ -84,8 +84,8 @@ test "MultiDiffEditorWidget: binary sources and option updates are distinct from
     var queue: dispatch.Queue = .{ .io = testing.io };
     const vm = try view_model.MultiDiffEditorViewModel.create(testing.allocator, testing.io, documents.interface(), &queue, null);
     defer vm.destroy();
-    try testing.expect(vm.items[0].isBinary());
-    const item = vm.items[1];
+    try testing.expect(vm.items()[0].isBinary());
+    const item = vm.items()[1];
     var options = text.options;
     options.ignore_trim_whitespace = false;
     options.render_side_by_side = false;
@@ -235,8 +235,8 @@ pub fn Tests(comptime View: type) type {
             try f.init(&.{ a, b, c }, .noCardsNonCompact, 80, 5);
             defer f.deinit();
             try testing.expectEqual(f.vm, f.widget.getViewModel().?);
-            try testing.expect(f.widget.impl.bindingFor(f.vm.items[0]) != null);
-            try testing.expect(f.widget.impl.bindingFor(f.vm.items[2]) == null);
+            try testing.expect(f.widget.impl.bindingFor(f.vm.items()[0]) != null);
+            try testing.expect(f.widget.impl.bindingFor(f.vm.items()[2]) == null);
             const first = f.widget.activeControl().?;
             const first_original = first.original_editor;
             const first_modified = first.modified_editor;
@@ -262,8 +262,8 @@ pub fn Tests(comptime View: type) type {
             }
             try testing.expect(header_found);
             try f.scroll(@intCast(f.widget.impl.scroll_view.layout.scrollHeight));
-            try testing.expect(f.widget.impl.bindingFor(f.vm.items[0]) == null);
-            const third = f.widget.impl.bindingFor(f.vm.items[2]).?.editor.?;
+            try testing.expect(f.widget.impl.bindingFor(f.vm.items()[0]) == null);
+            const third = f.widget.impl.bindingFor(f.vm.items()[2]).?.editor.?;
             // Evicting the first item releases its model attachments, not its
             // diff editor or either of its child code editor widgets.
             try testing.expectEqual(first, third);
@@ -274,11 +274,11 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 0), a.modified.?.textModel.?.editors.items.len);
             try testing.expectEqual(c.original.?.textModel.?.model, third.originalModel());
             try testing.expectEqual(c.modified.?.textModel.?.model, third.modifiedModel());
-            try testing.expectEqual(&f.vm.items[2].diffEditorViewModel, third.getViewModel().?);
-            try testing.expectEqual(Selection.init(3, 1, 3, 1), f.vm.items[0].lastTemplateData().selections.?[0]);
+            try testing.expectEqual(&f.vm.items()[2].diffEditorViewModel, third.getViewModel().?);
+            try testing.expectEqual(Selection.init(3, 1, 3, 1), f.vm.items()[0].lastTemplateData().selections.?[0]);
             try testing.expect(third.modified_editor.modelCursorPosition().lineNumber != 3);
-            try testing.expectEqual(@as(usize, 0), f.vm.items[0].diffEditorViewModel.mounted_view_count);
-            try testing.expect(f.vm.items[0].diffEditorViewModel.isDiffUpToDate());
+            try testing.expectEqual(@as(usize, 0), f.vm.items()[0].diffEditorViewModel.mounted_view_count);
+            try testing.expect(f.vm.items()[0].diffEditorViewModel.isDiffUpToDate());
         }
 
         test "View: MultiDiffEditorWidget header disclosure, action and body follow DOM keyboard focus" {
@@ -287,7 +287,7 @@ pub fn Tests(comptime View: type) type {
             var f: Fixture = .{};
             try f.init(&.{item}, .noCards, 80, 12);
             defer f.deinit();
-            const vm_item = f.vm.items[0];
+            const vm_item = f.vm.items()[0];
             const binding = f.widget.impl.bindingFor(vm_item).?;
             var frame = try ui.Frame.init(testing.allocator, 80, 12);
             defer frame.deinit();
@@ -339,7 +339,7 @@ pub fn Tests(comptime View: type) type {
             var f: Fixture = .{};
             try f.init(&.{binary}, .noCardsNonCompact, 70, 12);
             defer f.deinit();
-            const binding = f.widget.impl.bindingFor(f.vm.items[0]).?;
+            const binding = f.widget.impl.bindingFor(f.vm.items()[0]).?;
             try testing.expect(binding.editor == null);
             var frame = try ui.Frame.init(testing.allocator, 70, 12);
             defer frame.deinit();
@@ -404,9 +404,9 @@ pub fn Tests(comptime View: type) type {
             defer f.deinit();
             try f.widget.setRenderSideBySide(true);
             try f.scroll(2);
-            const binding = f.widget.impl.bindingFor(f.vm.items[0]) orelse return error.BindingMissing;
+            const binding = f.widget.impl.bindingFor(f.vm.items()[0]) orelse return error.BindingMissing;
             const editor = binding.editor.?;
-            const region = &f.vm.items[0].diffEditorViewModel.unchangedRegions()[0];
+            const region = &f.vm.items()[0].diffEditorViewModel.unchangedRegions()[0];
             const line = region.modifiedUnchangedRange().endLineNumberExclusive;
             const top_before = f.widget.impl.scroll_view.layout.scrollTop;
             const outer_before = f.widget.impl.scroll_view.layout.contentViewport.start;
@@ -461,7 +461,7 @@ pub fn Tests(comptime View: type) type {
             var f: Fixture = .{};
             try f.init(&.{deleted}, .noCardsNonCompact, 80, 6);
             defer f.deinit();
-            const binding = f.widget.impl.bindingFor(f.vm.items[0]).?;
+            const binding = f.widget.impl.bindingFor(f.vm.items()[0]).?;
             try testing.expectEqual(@as(usize, 10), binding.measured_height);
             try testing.expectEqual(@as(usize, 12), binding.getExpandedContentHeight());
         }
@@ -475,7 +475,7 @@ pub fn Tests(comptime View: type) type {
             try f.init(&.{ a, b }, .noCards, 80, 4);
             defer f.deinit();
             try f.widget.setRenderSideBySide(false);
-            try f.vm.items[1].setCollapsed(true);
+            try f.vm.items()[1].setCollapsed(true);
             try f.widget.setFocused(true);
             const active = f.widget.activeControl().?;
             const Selection = @import("../../../common/core/selection.zig").Selection;
@@ -487,7 +487,7 @@ pub fn Tests(comptime View: type) type {
             try f.widget.setVariant(.cards);
             try testing.expect(old_impl != @intFromPtr(f.widget.impl));
             try testing.expectEqual(.cards, f.widget.impl.variant);
-            try testing.expect(f.vm.items[1].collapsed());
+            try testing.expect(f.vm.items()[1].collapsed());
             try testing.expect(f.widget.activeControl().?.modified_view.isFocused());
             var after = try f.widget.getViewState(testing.allocator);
             defer after.deinit();
@@ -528,7 +528,7 @@ pub fn Tests(comptime View: type) type {
             defer f.deinit();
             try f.widget.setDiffLayoutOptions(.automatic, null);
             const control = f.widget.activeControl().?;
-            try testing.expectEqual(&f.vm.items[0].diffEditorViewModel, control.view_model);
+            try testing.expectEqual(&f.vm.items()[0].diffEditorViewModel, control.view_model);
             try testing.expect(!control.original_editor.isReadOnly());
             try testing.expectEqual(@as(?bool, false), control.currentOptions().sticky_scroll_enabled);
             try testing.expect(control.currentOptions().render_side_by_side and control.currentOptions().use_inline_view_when_space_is_limited);
@@ -546,7 +546,7 @@ pub fn Tests(comptime View: type) type {
             var f: Fixture = .{};
             try f.init(&.{ a, b }, .noCardsNonCompact, 80, 5);
             defer f.deinit();
-            const first = f.vm.items[0];
+            const first = f.vm.items()[0];
             const expanded = f.widget.impl.bindingFor(first).?.getExpandedContentHeight();
             try first.setCollapsed(true);
             try testing.expectEqual(@as(usize, 2), f.widget.impl.manager.items[0].size());

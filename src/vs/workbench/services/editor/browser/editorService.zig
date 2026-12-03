@@ -968,7 +968,7 @@ pub const EditorOpening = struct {
             if (try multi.input.findDocumentDiffItem(uri)) |found| {
                 if (found.entry.go_to_file_uri) |encoded| target = try std.Uri.parse(try a.dupe(u8, encoded));
                 if (found.entry.go_to_file_title) |title| label = try a.dupe(u8, title);
-                if (multi.widget.getViewModel()) |vm| for (vm.items) |item| {
+                if (multi.widget.getViewModel()) |vm| for (vm.items()) |item| {
                     if (item.documentDiffItem != found.entry.item) continue;
                     if (multi.widget.impl.bindingFor(item)) |binding| if (binding.editor) |widget| {
                         const editor = if (found.is_original) widget.original_editor else widget.modified_editor;
