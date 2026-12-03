@@ -7,6 +7,8 @@ const LanguageConfiguration = @import("../languages/languageConfiguration.zig").
 const LanguageConfigurationServiceChangeEvent = @import("../languages/languageConfigurationRegistry.zig").LanguageConfigurationServiceChangeEvent;
 
 const language = @import("../languages/language.zig");
+const observableSignalModule = @import("../../../base/common/observableInternal/observables/observableSignal.zig");
+const runOnChangeModule = @import("../../../base/common/observableInternal/utils/runOnChange.zig");
 const languages_associations = @import("./languagesAssociations.zig");
 const PLAINTEXT_LANGUAGE_ID = "plaintext";
 
@@ -41,7 +43,7 @@ pub const LanguageService = struct {
     languages: std.StringHashMap(LanguageRegistryEntry),
     mime_types: std.StringHashMap([]const u8),
     language_names: std.StringHashMap([]const u8),
-    changed: Emitter(void),
+    languages_changed: ?*observableSignalModule.ObservableSignal(void) = null,
     selections: std.array_list.Managed(*Selection),
     /// Path/first-line language associations, created on the first language
     /// registration (upstream keeps a module-level registry).
@@ -78,7 +80,6 @@ pub const LanguageService = struct {
             .languages = std.StringHashMap(LanguageRegistryEntry).init(allocator),
             .mime_types = std.StringHashMap([]const u8).init(allocator),
             .language_names = std.StringHashMap([]const u8).init(allocator),
-            .changed = Emitter(void).init(allocator),
             .selections = std.array_list.Managed(*Selection).init(allocator),
             .associations = null,
             .onDidRequestBasicLanguageFeatures = Emitter([]const u8).init(allocator),
@@ -108,8 +109,7 @@ pub const LanguageService = struct {
             if (def.icon) |icon| existing.icon = icon;
             if (def.configuration) |configuration| existing.configuration = configuration;
             try self.registerAssociations(def);
-            try self.changed.fire({});
-            for (self.selections.items) |selection| try selection.refresh();
+            self.notifyLanguagesChanged();
             return;
         }
 
@@ -139,8 +139,7 @@ pub const LanguageService = struct {
         for (mime_types) |mime| try self.mime_types.put(try arena.dupe(u8, mime), id);
         for (aliases) |alias| try self.language_names.put(try arena.dupe(u8, alias), id);
         try self.registerAssociations(def);
-        try self.changed.fire({});
-        for (self.selections.items) |selection| try selection.refresh();
+        self.notifyLanguagesChanged();
     }
 
     fn appendSlices(arena: Allocator, existing: ?[]const []const u8, extra: []const []const u8) ![]const []const u8 {
@@ -195,8 +194,18 @@ pub const LanguageService = struct {
     /// Notifies selections after association changes (upstream fires
     /// `_onDidChange` and refreshes the registered language selections).
     pub fn notifyLanguageChange(self: *LanguageService) void {
-        self.changed.fire({}) catch {};
-        for (self.selections.items) |selection| selection.refresh() catch {};
+        self.notifyLanguagesChanged();
+    }
+
+    fn notifyLanguagesChanged(self: *LanguageService) void {
+        if (self.languages_changed) |signal| signal.trigger(null, null);
+    }
+
+    fn ensureLanguagesChanged(self: *LanguageService) !*observableSignalModule.ObservableSignal(void) {
+        if (self.languages_changed) |signal| return signal;
+        const signal = try observableSignalModule.observableSignal(void, self.allocator, "LanguageService.languagesChanged", null);
+        self.languages_changed = signal;
+        return signal;
     }
 
     pub fn isRegisteredLanguageId(self: *LanguageService, language_id: []const u8) bool {
@@ -292,8 +301,23 @@ pub const LanguageService = struct {
     }
 
     pub fn createById(self: *LanguageService, language_id: ?[]const u8) !*Selection {
+        const signal = try self.ensureLanguagesChanged();
         const selection = try self.allocator.create(Selection);
-        selection.* = .{ .service = self, .requested_id = language_id, .emitter = Emitter([]const u8).init(self.allocator) };
+        errdefer self.allocator.destroy(selection);
+        selection.* = .{
+            .service = self,
+            .requested_id = language_id,
+            .emitter = Emitter([]const u8).init(self.allocator),
+            .signal = signal,
+            .last_language_id = "",
+        };
+        selection.last_language_id = Selection.getLanguageId(selection);
+        selection.reaction = runOnChangeModule.runOnChange(void, void, self.allocator, signal.observable(), selection, Selection.onLanguagesChanged) catch |err| {
+            selection.emitter.deinit();
+            return err;
+        };
+        errdefer selection.reaction.destroy();
+        errdefer selection.emitter.deinit();
         try self.selections.append(selection);
         return selection;
     }
@@ -304,15 +328,10 @@ pub const LanguageService = struct {
     }
 
     pub fn createByFilepathOrFirstLine(self: *LanguageService, path: ?[]const u8, first_line: ?[]const u8) !*Selection {
-        const selection = try self.allocator.create(Selection);
-        selection.* = .{
-            .service = self,
-            .requested_id = null,
-            .path = path,
-            .first_line = first_line,
-            .emitter = Emitter([]const u8).init(self.allocator),
-        };
-        try self.selections.append(selection);
+        const selection = try self.createById(null);
+        selection.path = path;
+        selection.first_line = first_line;
+        selection.last_language_id = Selection.getLanguageId(selection);
         return selection;
     }
 
@@ -365,12 +384,12 @@ pub const LanguageService = struct {
             self.allocator.destroy(selection);
         }
         self.selections.deinit();
+        if (self.languages_changed) |signal| signal.destroy();
         if (self.associations) |associations| associations.deinit();
         self.languages.deinit();
         self.mime_types.deinit();
         self.language_names.deinit();
         self.arena.deinit();
-        self.changed.deinit();
         self._languageConfigurations.deinit();
         self.onDidRequestBasicLanguageFeatures.deinit();
         self.onDidRequestRichLanguageFeatures.deinit();
@@ -385,9 +404,19 @@ pub const Selection = struct {
     path: ?[]const u8 = null,
     first_line: ?[]const u8 = null,
     emitter: Emitter([]const u8),
+    signal: *observableSignalModule.ObservableSignal(void),
+    reaction: *runOnChangeModule.RunOnChange(void, void) = undefined,
+    last_language_id: []const u8 = "",
 
     pub fn interface(self: *Selection) language.ILanguageSelection {
         return .{ .context = self, .get_language_id = getLanguageId, .onDidChange = &self.emitter };
+    }
+
+    fn onLanguagesChanged(self: *Selection, _: void, _: void, _: []const void) !void {
+        const id = getLanguageId(self);
+        if (std.mem.eql(u8, id, self.last_language_id)) return;
+        self.last_language_id = id;
+        try self.emitter.fire(id);
     }
 
     fn getLanguageId(context: *anyopaque) []const u8 {
@@ -401,7 +430,7 @@ pub const Selection = struct {
     }
 
     pub fn refresh(self: *Selection) !void {
-        try self.emitter.fire(getLanguageId(self));
+        self.signal.trigger(null, null);
     }
 
     pub fn deinit(self: *Selection) void {
@@ -412,6 +441,7 @@ pub const Selection = struct {
                 break;
             }
         }
+        self.reaction.destroy();
         self.emitter.deinit();
         allocator.destroy(self);
     }
