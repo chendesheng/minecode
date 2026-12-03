@@ -1652,8 +1652,8 @@ pub fn Tests(comptime View: type) type {
             const modified = "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ";
             const widget = try DiffEditorWidget.create(View.init, allocator, testing.io, "a.txt", "b.txt", original, modified, "Original", "Modified", 80, 8, .{});
             defer widget.destroy();
-            try testing.expectEqual(@as(usize, 1), widget.view_model.tracked_regions.len);
-            try testing.expectEqual(@as(usize, 1), widget.view_model.original_region_ids.len);
+            try testing.expectEqual(@as(usize, 1), widget.view_model.regionsState().?.regions.len);
+            try testing.expectEqual(@as(usize, 1), widget.view_model.regionsState().?.original_decoration_ids.len);
             try testing.expectEqual(@as(usize, 0), widget.view_model.unchangedRegions().len);
             try testing.expect(widget.modified_editor.isModelLineVisible(8));
             var options = widget.options;
@@ -1673,7 +1673,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(widget.modified_editor.isModelLineVisible(start));
             options.hide_unchanged_regions = false;
             _ = try widget.updateOptions(options);
-            try testing.expectEqual(@as(usize, 1), widget.view_model.tracked_regions.len);
+            try testing.expectEqual(@as(usize, 1), widget.view_model.regionsState().?.regions.len);
             try testing.expectEqual(@as(usize, 0), widget.view_model.unchangedRegions().len);
             try testing.expect(widget.modified_editor.isModelLineVisible(8));
             options.hide_unchanged_regions = true;

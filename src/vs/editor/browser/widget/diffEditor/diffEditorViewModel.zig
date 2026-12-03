@@ -230,6 +230,40 @@ const StateRetirement = struct {
     }
 };
 
+pub const UnchangedRegionsState = struct {
+    regions: []UnchangedRegion,
+    original_decoration_ids: []u64,
+    modified_decoration_ids: []u64,
+
+    fn deinit(self: *UnchangedRegionsState, allocator: Allocator) void {
+        allocator.free(self.regions);
+        allocator.free(self.original_decoration_ids);
+        allocator.free(self.modified_decoration_ids);
+    }
+};
+
+const RegionsRetirement = struct {
+    allocator: Allocator,
+    retired: ?*UnchangedRegionsState = null,
+
+    fn retire(context: ?*anyopaque, allocator: Allocator, value: ?*UnchangedRegionsState) void {
+        const self: *RegionsRetirement = @ptrCast(@alignCast(context.?));
+        if (self.retired) |old| {
+            old.deinit(allocator);
+            allocator.destroy(old);
+        }
+        self.retired = value;
+    }
+
+    fn deinit(self: *RegionsRetirement) void {
+        if (self.retired) |old| {
+            old.deinit(self.allocator);
+            self.allocator.destroy(old);
+        }
+        self.retired = null;
+    }
+};
+
 const PublishDiff = struct {
     self: *DiffEditorViewModel,
     next: *DiffState,
@@ -248,10 +282,9 @@ pub const DiffEditorViewModel = struct {
     state_observable: *observableModule.ObservableValue(?*DiffState, void),
     state_retirement: *StateRetirement,
     on_did_change: Emitter(void),
-    tracked_regions: []UnchangedRegion = &.{},
+    regions_observable: *observableModule.ObservableValue(?*UnchangedRegionsState, void),
+    regions_retirement: *RegionsRetirement,
     hide_unchanged_regions: bool = false,
-    original_region_ids: []u64 = &.{},
-    modified_region_ids: []u64 = &.{},
     region_track_options: model_mod.ModelDecorationOptions = model_mod.ModelDecorationOptions.init("unchanged", .AlwaysGrowsWhenTypingAtEdges),
     on_did_change_unchanged_regions: Emitter(UnchangedRegionsChange),
     on_did_change_active_move: Emitter(void),
@@ -288,6 +321,13 @@ pub const DiffEditorViewModel = struct {
         errdefer moved_from_cursor.destroy();
         const moved_hovered = try observableModule.observableValue(?usize, void, allocator, "DiffEditorViewModel.hoveredMovedText", null, null);
         errdefer moved_hovered.destroy();
+        const regions_state = try observableModule.observableValue(?*UnchangedRegionsState, void, allocator, "DiffEditorViewModel.unchangedRegions", null, null);
+        errdefer regions_state.destroy();
+        const regions_retirement = try allocator.create(RegionsRetirement);
+        errdefer allocator.destroy(regions_retirement);
+        regions_retirement.* = .{ .allocator = allocator };
+        regions_state.dispose_value = RegionsRetirement.retire;
+        regions_state.dispose_value_context = regions_retirement;
         const retirement = try allocator.create(StateRetirement);
         errdefer allocator.destroy(retirement);
         retirement.* = .{ .allocator = allocator };
@@ -307,6 +347,8 @@ pub const DiffEditorViewModel = struct {
             .moved_text_to_compare_observable = moved_to_compare,
             .active_moved_text_from_cursor_observable = moved_from_cursor,
             .hovered_moved_text_observable = moved_hovered,
+            .regions_observable = regions_state,
+            .regions_retirement = regions_retirement,
         };
     }
 
@@ -318,18 +360,20 @@ pub const DiffEditorViewModel = struct {
         self.cancelPendingComputation();
         if (self.original_content_listener) |id| self.model.original.removeDidChangeContentListener(id);
         if (self.modified_content_listener) |id| self.model.modified.removeDidChangeContentListener(id);
+        self.clearRegionDecorations();
         self.state_observable.destroy();
         self.moved_text_to_compare_observable.destroy();
         self.active_moved_text_from_cursor_observable.destroy();
         self.hovered_moved_text_observable.destroy();
+        self.regions_observable.destroy();
+        self.regions_retirement.deinit();
+        self.allocator.destroy(self.regions_retirement);
         self.state_retirement.deinit();
         self.allocator.destroy(self.state_retirement);
         self.on_did_change.deinit();
         self.on_did_change_unchanged_regions.deinit();
         self.on_did_change_active_move.deinit();
         self.is_diff_up_to_date_observable.destroy();
-        self.clearRegionDecorations();
-        self.allocator.free(self.tracked_regions);
         self.* = undefined;
     }
 
@@ -424,8 +468,8 @@ pub const DiffEditorViewModel = struct {
         self.cancelPendingComputation();
         std.mem.swap(*doc_diff.TextModel, &self.model.original, &self.model.modified);
         std.mem.swap(?usize, &self.original_content_listener, &self.modified_content_listener);
-        std.mem.swap([]u64, &self.original_region_ids, &self.modified_region_ids);
-        for (self.tracked_regions) |*region| std.mem.swap(usize, &region.original_line_number, &region.modified_line_number);
+        if (self.regionsState()) |state| std.mem.swap([]u64, &state.original_decoration_ids, &state.modified_decoration_ids);
+        if (self.regionsState()) |state| for (state.regions) |*region| std.mem.swap(usize, &region.original_line_number, &region.modified_line_number);
     }
 
     pub fn compute(self: *DiffEditorViewModel) !void {
@@ -527,8 +571,15 @@ pub const DiffEditorViewModel = struct {
         self.on_did_change_active_move.fire({}) catch {};
     }
 
+    pub fn regionsState(self: *const DiffEditorViewModel) ?*UnchangedRegionsState {
+        return self.regions_observable.get();
+    }
+
     pub fn unchangedRegions(self: *DiffEditorViewModel) []UnchangedRegion {
-        return if (self.hide_unchanged_regions) self.tracked_regions else &.{};
+        if (self.hide_unchanged_regions) {
+            if (self.regionsState()) |state| return state.regions;
+        }
+        return &.{};
     }
 
     pub fn initializeUnchangedRegions(self: *DiffEditorViewModel, enabled: bool, minimum: usize, context: usize) !void {
@@ -540,12 +591,12 @@ pub const DiffEditorViewModel = struct {
         // only its public unchangedRegions projection becomes empty.
         const was_enabled = self.hide_unchanged_regions;
         if (was_enabled and !enabled) {
-            for (self.tracked_regions) |*region| region.collapseAll();
+            if (self.regionsState()) |regions_state| for (regions_state.regions) |*region| region.collapseAll();
         }
         self.hide_unchanged_regions = enabled;
         const regions = try UnchangedRegion.fromDiffs(self.allocator, changes, self.model.original.getLineCount(), self.model.modified.getLineCount(), minimum, context);
         defer self.allocator.free(regions);
-        const visible = if (self.tracked_regions.len > 0) try self.previousVisibleRegions() else null;
+        const visible = if (self.regionsState()) |old_state| if (old_state.regions.len > 0) try self.previousVisibleRegions() else null else null;
         defer if (visible) |ranges| self.allocator.free(ranges);
         var restored: std.ArrayList(UnchangedRegion) = .empty;
         defer restored.deinit(self.allocator);
@@ -562,12 +613,8 @@ pub const DiffEditorViewModel = struct {
             } else try restored.append(self.allocator, region.*);
         }
         const new_regions = try restored.toOwnedSlice(self.allocator);
-        self.trackRegions(new_regions) catch |err| {
-            self.allocator.free(new_regions);
-            return err;
-        };
-        self.allocator.free(self.tracked_regions);
-        self.tracked_regions = new_regions;
+        try self.trackRegions(new_regions);
+        self.allocator.free(new_regions);
         _ = try self.collapseTouchingUnchangedRanges();
         if (enabled or was_enabled) try self.on_did_change_unchanged_regions.fire(.replaced);
     }
@@ -575,11 +622,12 @@ pub const DiffEditorViewModel = struct {
     fn previousVisibleRegions(self: *DiffEditorViewModel) ![]range_mapping.LineRangeMapping {
         var hidden: std.ArrayList(range_mapping.LineRangeMapping) = .empty;
         defer hidden.deinit(self.allocator);
+        const state = self.regionsState() orelse return try self.allocator.alloc(range_mapping.LineRangeMapping, 0);
         var previous: ?UnchangedRegion = null;
-        for (self.tracked_regions, 0..) |old, index| {
-            if (index >= self.original_region_ids.len or index >= self.modified_region_ids.len) continue;
-            const original = LineRange.fromRangeInclusive(self.model.original.getDecorationRange(self.original_region_ids[index]) orelse continue);
-            const modified = LineRange.fromRangeInclusive(self.model.modified.getDecorationRange(self.modified_region_ids[index]) orelse continue);
+        for (state.regions, 0..) |old, index| {
+            if (index >= state.original_decoration_ids.len or index >= state.modified_decoration_ids.len) continue;
+            const original = LineRange.fromRangeInclusive(self.model.original.getDecorationRange(state.original_decoration_ids[index]) orelse continue);
+            const modified = LineRange.fromRangeInclusive(self.model.modified.getDecorationRange(state.modified_decoration_ids[index]) orelse continue);
             var region: UnchangedRegion = .{ .original_line_number = original.startLineNumber, .modified_line_number = modified.startLineNumber, .line_count = original.length() };
             region.setState(old.visible_line_count_top, old.visible_line_count_bottom);
             if (previous) |before| {
@@ -602,25 +650,30 @@ pub const DiffEditorViewModel = struct {
             a.* = .{ .range = region.originalUnchangedRange().toInclusiveRange().?, .options = &self.region_track_options };
             b.* = .{ .range = region.modifiedUnchangedRange().toInclusiveRange().?, .options = &self.region_track_options };
         }
-        const original_ids = try self.model.original.deltaDecorations(self.original_region_ids, original, 1004);
-        self.allocator.free(self.original_region_ids);
-        self.original_region_ids = original_ids;
-        const modified_ids = try self.model.modified.deltaDecorations(self.modified_region_ids, modified, 1005);
-        self.allocator.free(self.modified_region_ids);
-        self.modified_region_ids = modified_ids;
+        const old = self.regionsState();
+        const old_original_ids = if (old) |state| state.original_decoration_ids else &.{};
+        const old_modified_ids = if (old) |state| state.modified_decoration_ids else &.{};
+        const original_ids = try self.model.original.deltaDecorations(old_original_ids, original, 1004);
+        errdefer self.allocator.free(original_ids);
+        const modified_ids = try self.model.modified.deltaDecorations(old_modified_ids, modified, 1005);
+        errdefer self.allocator.free(modified_ids);
+        const regions_copy = try self.allocator.dupe(UnchangedRegion, regions);
+        errdefer self.allocator.free(regions_copy);
+        const next = try self.allocator.create(UnchangedRegionsState);
+        next.* = .{ .regions = regions_copy, .original_decoration_ids = original_ids, .modified_decoration_ids = modified_ids };
+        self.regions_observable.set(next, null, null);
     }
 
     fn clearRegionDecorations(self: *DiffEditorViewModel) void {
-        if (self.original_region_ids.len > 0) {
-            const removed = self.model.original.deltaDecorations(self.original_region_ids, &.{}, 1004) catch &.{};
+        const state = self.regionsState() orelse return;
+        if (state.original_decoration_ids.len > 0) {
+            const removed = self.model.original.deltaDecorations(state.original_decoration_ids, &.{}, 1004) catch &.{};
             self.allocator.free(removed);
         }
-        if (self.modified_region_ids.len > 0) {
-            const removed = self.model.modified.deltaDecorations(self.modified_region_ids, &.{}, 1005) catch &.{};
+        if (state.modified_decoration_ids.len > 0) {
+            const removed = self.model.modified.deltaDecorations(state.modified_decoration_ids, &.{}, 1005) catch &.{};
             self.allocator.free(removed);
         }
-        self.allocator.free(self.original_region_ids);
-        self.allocator.free(self.modified_region_ids);
     }
 
     pub fn ensureLineVisible(self: *DiffEditorViewModel, original: bool, line: usize) bool {
@@ -629,7 +682,8 @@ pub const DiffEditorViewModel = struct {
 
     pub fn ensureLineVisibleWithPreference(self: *DiffEditorViewModel, original: bool, line: usize, preference: RevealPreference) bool {
         if (self.stateRef()) |state| if (state.mappings.len == 0) return false;
-        for (self.tracked_regions) |*region| {
+        const regions = self.regionsState() orelse return false;
+        for (regions.regions) |*region| {
             const old = region.*;
             if (original) region.showOriginalLine(line, preference) else region.showModifiedLine(line, preference);
             if (old.visible_line_count_top != region.visible_line_count_top or old.visible_line_count_bottom != region.visible_line_count_bottom) return true;
@@ -640,15 +694,16 @@ pub const DiffEditorViewModel = struct {
     /// Merge adjacent hidden ranges using their model-tracked coordinates.
     /// A disclosure drag retains its own region until the gesture ends.
     fn collapseTouchingUnchangedRanges(self: *DiffEditorViewModel) !bool {
-        if (self.tracked_regions.len < 2) return false;
-        for (self.tracked_regions) |region| if (region.is_dragged != null) return false;
+        const state = self.regionsState() orelse return false;
+        if (state.regions.len < 2) return false;
+        for (state.regions) |region| if (region.is_dragged != null) return false;
         var updated: std.ArrayList(UnchangedRegion) = .empty;
         defer updated.deinit(self.allocator);
         var changed = false;
-        for (self.tracked_regions, 0..) |old, index| {
-            if (index >= self.original_region_ids.len or index >= self.modified_region_ids.len) continue;
-            const original = LineRange.fromRangeInclusive(self.model.original.getDecorationRange(self.original_region_ids[index]) orelse continue);
-            const modified = LineRange.fromRangeInclusive(self.model.modified.getDecorationRange(self.modified_region_ids[index]) orelse continue);
+        for (state.regions, 0..) |old, index| {
+            if (index >= state.original_decoration_ids.len or index >= state.modified_decoration_ids.len) continue;
+            const original = LineRange.fromRangeInclusive(self.model.original.getDecorationRange(state.original_decoration_ids[index]) orelse continue);
+            const modified = LineRange.fromRangeInclusive(self.model.modified.getDecorationRange(state.modified_decoration_ids[index]) orelse continue);
             var region: UnchangedRegion = .{ .original_line_number = original.startLineNumber, .modified_line_number = modified.startLineNumber, .line_count = original.length() };
             region.setState(old.visible_line_count_top, old.visible_line_count_bottom);
             if (updated.items.len > 0) {
@@ -666,8 +721,7 @@ pub const DiffEditorViewModel = struct {
         const replacement = try updated.toOwnedSlice(self.allocator);
         errdefer self.allocator.free(replacement);
         try self.trackRegions(replacement);
-        self.allocator.free(self.tracked_regions);
-        self.tracked_regions = replacement;
+        self.allocator.free(replacement);
         return true;
     }
 
@@ -687,14 +741,16 @@ pub const DiffEditorViewModel = struct {
     };
 
     pub fn serializeState(self: *const DiffEditorViewModel, allocator: Allocator) !SerializedState {
-        const regions = try allocator.alloc(SerializedState.CollapsedRegion, self.tracked_regions.len);
-        for (self.tracked_regions, regions) |region, *entry| entry.* = .{ .range = region.getHiddenModifiedRange().serialize() };
+        const tracked: []UnchangedRegion = if (self.regionsState()) |state| state.regions else &.{};
+        const regions = try allocator.alloc(SerializedState.CollapsedRegion, tracked.len);
+        for (tracked, regions) |region, *entry| entry.* = .{ .range = region.getHiddenModifiedRange().serialize() };
         return .{ .collapsedRegions = regions };
     }
 
     pub fn restoreSerializedState(self: *DiffEditorViewModel, serialized: SerializedState) !void {
         const ranges = serialized.collapsedRegions orelse return;
-        for (self.tracked_regions) |*region| {
+        const tracked: []UnchangedRegion = if (self.regionsState()) |state| state.regions else &.{};
+        for (tracked) |*region| {
             for (ranges) |entry| {
                 if (entry.range[0] > entry.range[1]) continue;
                 const range = LineRange.deserialize(entry.range);
@@ -950,17 +1006,18 @@ test "diffEditorViewModel: adjacent tracked hidden ranges merge after drag finis
     var model = try DiffEditorViewModel.init(allocator, original.model, modified.model, .{});
     defer model.deinit();
     model.hide_unchanged_regions = true;
-    model.tracked_regions = try allocator.dupe(UnchangedRegion, &.{
+    const regions = try allocator.dupe(UnchangedRegion, &.{
         .{ .original_line_number = 1, .modified_line_number = 1, .line_count = 2, .is_dragged = .top },
         .{ .original_line_number = 3, .modified_line_number = 3, .line_count = 3 },
     });
-    try model.trackRegions(model.tracked_regions);
+    defer allocator.free(regions);
+    try model.trackRegions(regions);
     try model.notifyUnchangedRegions();
     try std.testing.expectEqual(@as(usize, 2), model.unchangedRegions().len);
-    model.tracked_regions[0].is_dragged = null;
+    model.regionsState().?.regions[0].is_dragged = null;
     try model.notifyUnchangedRegions();
     try std.testing.expectEqual(@as(usize, 1), model.unchangedRegions().len);
     try std.testing.expectEqual(LineRange.ofLength(1, 5), model.unchangedRegions()[0].getHiddenModifiedRange());
-    try std.testing.expectEqual(@as(usize, 1), model.original_region_ids.len);
-    try std.testing.expectEqual(@as(usize, 1), model.modified_region_ids.len);
+    try std.testing.expectEqual(@as(usize, 1), model.regionsState().?.original_decoration_ids.len);
+    try std.testing.expectEqual(@as(usize, 1), model.regionsState().?.modified_decoration_ids.len);
 }
