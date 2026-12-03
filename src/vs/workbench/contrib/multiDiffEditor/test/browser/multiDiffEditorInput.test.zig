@@ -385,7 +385,7 @@ test "MultiDiffEditorInput: disposes models that finish resolving after input di
     const input = try input_mod.MultiDiffEditorInput.create(a, "multi-diff-editor:test", "Test", false);
     var harness: ResolutionHarness = .{ .input = input, .manual = &manual };
     try input.resolveResourceModels(manual.interface(), &.{.{ .modifiedUri = try std.Uri.parse("inmemory:/modified.ts") }}, harness.listener());
-    try testing.expect(input.isResolvingDocuments);
+    try testing.expect(input.isResolvingDocuments());
     try testing.expectEqual(@as(usize, 1), manual.requests.items.len);
     input.destroy();
     try testing.expect(manual.requests.items[0].canceled);
@@ -413,7 +413,7 @@ fn staleResolution(update: enum { replace, remove, dispose }) !void {
     const vm = try input.getViewModel(testing.io, &queue, null);
     try testing.expectEqual(@as(usize, 1), vm.items.len);
     try input.resolveResourceModels(manual.interface(), &.{ removed_resource, slow_resource }, harness.listener());
-    try testing.expect(input.isResolvingDocuments);
+    try testing.expect(input.isResolvingDocuments());
     try manual.settle(2, null);
     try manual.settle(3, null);
     try testing.expectEqual(@as(usize, 1), vm.items.len);
@@ -468,15 +468,15 @@ fn settleAfterViewModel(failure: ?anyerror) !void {
     var harness: ResolutionHarness = .{ .input = input, .manual = &manual };
     try input.resolveResourceModels(manual.interface(), &.{}, harness.listener());
     const vm = try input.getViewModel(testing.io, &queue, null);
-    try testing.expect(!vm.isLoading and !input.isResolvingDocuments);
+    try testing.expect(!vm.isLoading and !input.isResolvingDocuments());
     try input.resolveResourceModels(manual.interface(), &.{current_resource}, harness.listener());
-    try testing.expect(input.isResolvingDocuments and !vm.isLoading);
+    try testing.expect(input.isResolvingDocuments() and !vm.isLoading);
     try testing.expectEqual(@as(usize, 0), vm.items.len);
     try manual.settle(0, null);
-    try testing.expect(input.isResolvingDocuments);
+    try testing.expect(input.isResolvingDocuments());
     try testing.expectEqual(@as(usize, 1), harness.publications.items.len);
     try manual.settle(1, failure);
-    try testing.expect(!input.isResolvingDocuments and !vm.isLoading);
+    try testing.expect(!input.isResolvingDocuments() and !vm.isLoading);
     try testing.expectEqual(@as(usize, if (failure == null) 1 else 0), vm.items.len);
     try testing.expectEqual(failure, input.last_resolution_failure);
     try testing.expectEqual(@as(usize, 2), harness.publications.items.len);

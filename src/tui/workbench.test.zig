@@ -13327,7 +13327,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     wb.setFocus(.sidebar);
     var mouse: ui.MouseEvent = .{ .kind = .down, .button = .middle, .x = b_click % 60, .y = b_click / 60 };
     try std.testing.expect(try changes.handleMouse(&mouse, rect));
-    try std.testing.expect(wb.activeTab().?.multi_diff.?.input.isResolvingDocuments);
+    try std.testing.expect(wb.activeTab().?.multi_diff.?.input.isResolvingDocuments());
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
             if (!multi.widget.getViewModel().?.isLoading and multi.input.entries.len == 2) break;
@@ -13340,7 +13340,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expect(multi.input.source_binding != null);
     try std.testing.expect(std.mem.startsWith(u8, multi.input.source_uri, "scm-multi-diff-source:"));
     try std.testing.expectEqual(@as(usize, 2), multi.input.entries.len);
-    try std.testing.expect(!multi.input.isResolvingDocuments);
+    try std.testing.expect(!multi.input.isResolvingDocuments());
     const initial_vm = multi.widget.getViewModel().?;
     try std.testing.expectEqual(initial_vm.items[1], initial_vm.activeDiffItem.?);
     try std.testing.expectEqual(.sidebar, wb.focus);
@@ -14418,7 +14418,7 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         for (0..5000) |_| {
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
             if (wb.activeTab()) |active| if (active.multi_diff) |multi| {
-                if (!multi.input.isResolvingDocuments and !multi.widget.getViewModel().?.isLoading) break;
+                if (!multi.input.isResolvingDocuments() and !multi.widget.getViewModel().?.isLoading) break;
             };
             std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
         }

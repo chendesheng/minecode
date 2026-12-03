@@ -43,7 +43,7 @@ pub fn MultiDiffEditor(comptime View: type) type {
         widget_listener: ?event.SignalSubscription = null,
         active_control_listener: ?event.SignalSubscription = null,
         composite_listener: ?event.SignalSubscription = null,
-        resolving_listener: ?event.SignalSubscription = null,
+        resolving_listener: ?*runOnChangeModule.RunOnChange(bool, void) = null,
         pending_reveal: ?PendingReveal = null,
         changed: event.Emitter(void),
 
@@ -75,11 +75,15 @@ pub fn MultiDiffEditor(comptime View: type) type {
             if (composite) |value| try value.setViewModel(vm, preserve_focus) else try widget.setViewModel(vm, .{ .preserveFocus = preserve_focus });
             self.widget_listener = try widget.on_did_change_layout.listenDisposable(self, onChanged);
             self.active_control_listener = try widget.on_did_change_active_control.listenDisposable(self, onChanged);
-            self.resolving_listener = try input.on_did_change_resolving_documents.listenDisposable(self, onChanged);
+            self.resolving_listener = try runOnChangeModule.runOnChange(bool, void, self.allocator, input.resolvingDocumentsObservable(), self, onResolvingChanged);
             if (composite) |value| self.composite_listener = try value.changed.listenDisposable(self, onChanged);
             if (preferences) |prefs| self.preferences_listener = try runOnChangeModule.runOnChange(common.Preferences.State, void, self.allocator, prefs.stateObservable(), self, onPreferencesChanged);
             return self;
         }
+        fn onResolvingChanged(self: *Self, _: bool, _: bool, _: []const void) !void {
+            try onChanged({}, self);
+        }
+
         fn onChanged(_: void, self: *Self) !void {
             self.applyPendingReveal() catch |err| {
                 if (err != error.DiffResourceNotFound) return err;
@@ -115,7 +119,7 @@ pub fn MultiDiffEditor(comptime View: type) type {
             self.widget.reveal(pending.data.resource, pending.data.range) catch |err| {
                 if (err == error.DiffResourceNotFound) {
                     const loading = if (self.widget.getViewModel()) |vm| vm.isLoading or !std.mem.eql(*vm_mod.DocumentDiffItemViewModel, vm.pending, vm.items) else true;
-                    if (loading or self.input.isResolvingDocuments) {
+                    if (loading or self.input.isResolvingDocuments()) {
                         self.pending_reveal = pending;
                         return;
                     }
@@ -143,7 +147,7 @@ pub fn MultiDiffEditor(comptime View: type) type {
             if (self.active_control_listener) |listener| listener.dispose();
             self.active_control_listener = null;
             if (self.composite_listener) |listener| listener.dispose();
-            if (self.resolving_listener) |listener| listener.dispose();
+            if (self.resolving_listener) |listener| listener.destroy();
             self.resolving_listener = null;
             if (self.pending_reveal) |*pending| pending.deinit();
             self.pending_reveal = null;

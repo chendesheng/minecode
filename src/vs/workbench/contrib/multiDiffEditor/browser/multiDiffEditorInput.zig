@@ -15,6 +15,7 @@ const DiffOptions = @import("../../../../editor/browser/widget/diffEditor/diffEd
 const source_mod = @import("multiDiffSourceResolverService.zig");
 const workbench_multi = @import("../common/multiDiffEditor.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const resolver_api = @import("../../../../editor/common/services/resolverService.zig");
@@ -162,8 +163,7 @@ pub const MultiDiffEditorInput = struct {
     resolved_resource_count: ?usize = null,
     resource_order: ?workbench_multi.MultiDiffEditorFileListViewMode = null,
     last_resolution_failure: ?anyerror = null,
-    isResolvingDocuments: bool = false,
-    on_did_change_resolving_documents: @import("../../../../base/common/event.zig").Emitter(void),
+    is_resolving_documents_observable: *observableModule.ObservableValue(bool, void),
     on_did_change_resources: @import("../../../../base/common/event.zig").Emitter(void),
     initial_resources_arena: ?std.heap.ArenaAllocator = null,
     initial_resources: ?[]const source_mod.MultiDiffEditorItem = null,
@@ -304,9 +304,7 @@ pub const MultiDiffEditorInput = struct {
     }
 
     pub fn setResolvingDocuments(self: *MultiDiffEditorInput, resolving: bool) !void {
-        if (self.isResolvingDocuments == resolving) return;
-        self.isResolvingDocuments = resolving;
-        try self.on_did_change_resolving_documents.fire({});
+        self.is_resolving_documents_observable.set(resolving, null, null);
     }
 
     fn formatName(self: *const MultiDiffEditorInput, label: []const u8, count: ?usize) ![]u8 {
@@ -354,6 +352,14 @@ pub const MultiDiffEditorInput = struct {
             if (self.go_to_file_title) |title| allocator.free(title);
         }
     };
+    pub fn isResolvingDocuments(self: *const MultiDiffEditorInput) bool {
+        return self.is_resolving_documents_observable.get();
+    }
+
+    pub fn resolvingDocumentsObservable(self: *MultiDiffEditorInput) @import("../../../../base/common/observableInternal/base.zig").Observable(bool) {
+        return self.is_resolving_documents_observable.observable();
+    }
+
     pub fn create(allocator: Allocator, source_uri: []const u8, label: ?[]const u8, transient: bool) !*MultiDiffEditorInput {
         const self = try allocator.create(MultiDiffEditorInput);
         errdefer allocator.destroy(self);
@@ -363,6 +369,8 @@ pub const MultiDiffEditorInput = struct {
         errdefer allocator.free(owned_label);
         const name = try allocator.dupe(u8, owned_label);
         errdefer allocator.free(name);
+        const resolving = try observableModule.observableValue(bool, void, allocator, "MultiDiffEditorInput.isResolvingDocuments", false, null);
+        errdefer resolving.destroy();
         self.* = .{
             .allocator = allocator,
             .base = EditorInput.init(allocator, ID),
@@ -372,7 +380,7 @@ pub const MultiDiffEditorInput = struct {
             .name = name,
             .is_transient = transient,
             .document_set = .init(allocator),
-            .on_did_change_resolving_documents = .init(allocator),
+            .is_resolving_documents_observable = resolving,
             .on_did_change_resources = .init(allocator),
         };
         self.base.impl = self;
@@ -415,7 +423,7 @@ pub const MultiDiffEditorInput = struct {
         self.base.dispose();
         if (self.vm) |value| value.destroy();
         self.document_set.deinit();
-        self.on_did_change_resolving_documents.deinit();
+        self.is_resolving_documents_observable.destroy();
         self.on_did_change_resources.deinit();
         self.releaseEntries(self.entries);
         self.base.deinit();
