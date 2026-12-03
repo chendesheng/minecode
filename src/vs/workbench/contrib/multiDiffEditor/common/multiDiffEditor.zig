@@ -7,6 +7,7 @@ const configuration = @import("../../../../platform/configuration/common/configu
 const registry = @import("../../../../platform/configuration/common/configurationRegistry.zig");
 const storage = @import("../../../../platform/storage/common/storage.zig");
 const event = @import("../../../../base/common/event.zig");
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 const comparers = @import("../../../../base/common/comparers.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const ResourceTree = @import("../../../../base/common/resourceTree.zig").ResourceTree;
@@ -76,8 +77,7 @@ pub const Preferences = struct {
     storage_service: storage.IStorageService,
     /// Existing panes keep the widget type selected at their construction.
     available: bool,
-    state: State,
-    changed: event.Emitter(State),
+    state_observable: *observableModule.ObservableValue(State, void),
     configuration_listener: ?event.SignalSubscription = null,
     storage_listener: ?event.SignalSubscription = null,
 
@@ -90,16 +90,17 @@ pub const Preferences = struct {
     pub fn create(allocator: Allocator, config: configuration.IConfigurationService, store: storage.IStorageService) !*Preferences {
         const self = try allocator.create(Preferences);
         const available = config.getBool(multiDiffEditorExperimentalFileListSetting, false);
+        const initial_state: State = .{ .variant = .cards, .enabled = false, .view_mode = .list, .position = .right };
+        const state_observable = try observableModule.observableValue(State, void, allocator, "MultiDiffEditor.Preferences", initial_state, null);
         self.* = .{
             .allocator = allocator,
             .configuration_service = config,
             .storage_service = store,
             .available = available,
-            .state = undefined,
-            .changed = event.Emitter(State).init(allocator),
+            .state_observable = state_observable,
         };
         errdefer self.dispose();
-        self.state = self.read();
+        self.state_observable.set(self.read(), null, null);
         if (config.on_did_change_configuration) |changed| self.configuration_listener = try changed.listenDisposable(self, onConfiguration);
         if (store.on_did_change_value) |changed| self.storage_listener = try changed.listenDisposable(self, onStorage);
         return self;
@@ -107,7 +108,7 @@ pub const Preferences = struct {
     pub fn dispose(self: *Preferences) void {
         if (self.configuration_listener) |listener| listener.dispose();
         if (self.storage_listener) |listener| listener.dispose();
-        self.changed.deinit();
+        self.state_observable.destroy();
         self.allocator.destroy(self);
     }
     fn read(self: *Preferences) State {
@@ -118,11 +119,18 @@ pub const Preferences = struct {
             .position = getFileListPosition(self.storage_service),
         };
     }
+    pub fn state(self: *const Preferences) State {
+        return self.state_observable.get();
+    }
+
+    pub fn stateObservable(self: *Preferences) @import("../../../../base/common/observableInternal/base.zig").Observable(State) {
+        return self.state_observable.observable();
+    }
+
     fn refresh(self: *Preferences) !void {
         const next = self.read();
-        if (std.meta.eql(self.state, next)) return;
-        self.state = next;
-        try self.changed.fire(next);
+        if (std.meta.eql(self.state(), next)) return;
+        self.state_observable.set(next, null, null);
     }
     fn onConfiguration(change: configuration.Change, self: *Preferences) !void {
         if (configuration.affectsConfiguration(change, multiDiffEditorExperimentalVariantSetting) or configuration.affectsConfiguration(change, multiDiffEditorExperimentalFileListSetting)) try self.refresh();

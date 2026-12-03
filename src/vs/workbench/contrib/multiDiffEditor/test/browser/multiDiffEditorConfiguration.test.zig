@@ -5,6 +5,7 @@ const config = @import("../../../../../platform/configuration/common/configurati
 const registry_mod = @import("../../../../../platform/configuration/common/configurationRegistry.zig");
 const storage = @import("../../../../../platform/storage/common/storage.zig");
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
+const runOnChangeModule = @import("../../../../../base/common/observableInternal/utils/runOnChange.zig");
 const common = @import("../../common/multiDiffEditor.zig");
 const editor_schema = @import("../../../../../editor/common/config/editorConfigurationSchema.zig");
 
@@ -88,14 +89,19 @@ const MockConfig = struct {
 };
 const Capture = struct {
     values: std.ArrayList(common.Preferences.State) = .empty,
+    listener: ?*runOnChangeModule.RunOnChange(common.Preferences.State, void) = null,
     fn capture(value: common.Preferences.State, self: *Capture) !void {
         try self.values.append(testing.allocator, value);
     }
+    fn captureChange(self: *Capture, value: common.Preferences.State, _: common.Preferences.State, _: []const void) !void {
+        try capture(value, self);
+    }
     fn attach(self: *Capture, preferences: *common.Preferences) !void {
-        try capture(preferences.state, self);
-        _ = try preferences.changed.listen(self, capture);
+        try capture(preferences.state(), self);
+        self.listener = try runOnChangeModule.runOnChange(common.Preferences.State, void, testing.allocator, preferences.stateObservable(), self, captureChange);
     }
     fn deinit(self: *Capture) void {
+        if (self.listener) |listener| listener.destroy();
         self.values.deinit(testing.allocator);
     }
 };
@@ -187,7 +193,7 @@ test "MultiDiffEditorConfiguration: shares and remembers file list position, def
     try common.setMultiDiffEditorFileListPosition(store.interface(), .left);
     const restored = try common.Preferences.create(testing.allocator, cfg.interface(), store.interface());
     defer restored.dispose();
-    try testing.expectEqual(common.MultiDiffEditorFileListPosition.left, restored.state.position);
+    try testing.expectEqual(common.MultiDiffEditorFileListPosition.left, restored.state().position);
     try common.setMultiDiffEditorFileListPosition(store.interface(), .right);
     const expected = [_]common.MultiDiffEditorFileListPosition{ .right, .left, .right };
     for ([_]Capture{ a, b }) |capture| {

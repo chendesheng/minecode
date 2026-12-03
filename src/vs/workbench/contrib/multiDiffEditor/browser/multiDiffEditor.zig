@@ -19,6 +19,7 @@ const editor_common = @import("../../../common/editor.zig");
 const diff_common = @import("../../../../editor/common/multiDiffEditor.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const ListService = @import("../../../../platform/list/browser/listService.zig").ListService;
+const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 
 pub const ID = common.MULTI_DIFF_EDITOR_ID;
 pub fn MultiDiffEditor(comptime View: type) type {
@@ -38,7 +39,7 @@ pub fn MultiDiffEditor(comptime View: type) type {
         widget: *Widget,
         composite: ?*Composite = null,
         preferences: ?*common.Preferences = null,
-        preferences_listener: ?event.SignalSubscription = null,
+        preferences_listener: ?*runOnChangeModule.RunOnChange(common.Preferences.State, void) = null,
         widget_listener: ?event.SignalSubscription = null,
         active_control_listener: ?event.SignalSubscription = null,
         composite_listener: ?event.SignalSubscription = null,
@@ -58,9 +59,9 @@ pub fn MultiDiffEditor(comptime View: type) type {
             const preferences = if (settings) |services| try common.Preferences.create(allocator, services.configuration_service, services.storage_service) else null;
             var transferred = false;
             errdefer if (!transferred) if (preferences) |prefs| prefs.dispose();
-            if (preferences) |prefs| if (prefs.available) try input.setResourceOrder(prefs.state.view_mode);
-            const variant = if (preferences) |prefs| prefs.state.variant else common.defaultMultiDiffEditorExperimentalVariant;
-            const composite = if (preferences != null and preferences.?.available) try Composite.create(allocator, io, window, host, variant, settings.?.storage_service, settings.?.workspace, settings.?.lists, preferences.?.state.enabled, preferences.?.state.view_mode, preferences.?.state.position) else null;
+            if (preferences) |prefs| if (prefs.available) try input.setResourceOrder(prefs.state().view_mode);
+            const variant = if (preferences) |prefs| prefs.state().variant else common.defaultMultiDiffEditorExperimentalVariant;
+            const composite = if (preferences != null and preferences.?.available) try Composite.create(allocator, io, window, host, variant, settings.?.storage_service, settings.?.workspace, settings.?.lists, preferences.?.state().enabled, preferences.?.state().view_mode, preferences.?.state().position) else null;
             const widget = if (composite) |value| value.widget else try Widget.create(allocator, io, window, host, variant);
             errdefer if (!transferred) {
                 if (composite) |value| value.destroy() else widget.destroy();
@@ -76,7 +77,7 @@ pub fn MultiDiffEditor(comptime View: type) type {
             self.active_control_listener = try widget.on_did_change_active_control.listenDisposable(self, onChanged);
             self.resolving_listener = try input.on_did_change_resolving_documents.listenDisposable(self, onChanged);
             if (composite) |value| self.composite_listener = try value.changed.listenDisposable(self, onChanged);
-            if (preferences) |prefs| self.preferences_listener = try prefs.changed.listenDisposable(self, onPreferences);
+            if (preferences) |prefs| self.preferences_listener = try runOnChangeModule.runOnChange(common.Preferences.State, void, self.allocator, prefs.stateObservable(), self, onPreferencesChanged);
             return self;
         }
         fn onChanged(_: void, self: *Self) !void {
@@ -124,6 +125,10 @@ pub fn MultiDiffEditor(comptime View: type) type {
             };
             pending.deinit();
         }
+        fn onPreferencesChanged(self: *Self, state: common.Preferences.State, _: common.Preferences.State, _: []const void) !void {
+            try onPreferences(state, self);
+        }
+
         fn onPreferences(state: common.Preferences.State, self: *Self) !void {
             if (self.widget.impl.variant != state.variant) try self.widget.setVariant(state.variant);
             if (self.composite) |value| {
@@ -133,7 +138,7 @@ pub fn MultiDiffEditor(comptime View: type) type {
             try self.changed.fire({});
         }
         pub fn detachServices(self: *Self) void {
-            if (self.preferences_listener) |listener| listener.dispose();
+            if (self.preferences_listener) |listener| listener.destroy();
             if (self.widget_listener) |listener| listener.dispose();
             if (self.active_control_listener) |listener| listener.dispose();
             self.active_control_listener = null;
