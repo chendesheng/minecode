@@ -205,15 +205,15 @@ pub const Expr = union(ExprType) {
             .Smaller => |entry| createExpr(allocator, .{ .GreaterEquals = entry }),
             .SmallerEquals => |entry| createExpr(allocator, .{ .Greater = entry }),
             .And => |items| blk: {
-                var negated = ArrayList(?*const Expr).init(allocator);
-                defer negated.deinit();
-                for (items) |item| try negated.append(try item.negate(allocator));
+                var negated: std.ArrayList(?*const Expr) = .empty;
+                defer negated.deinit(allocator);
+                for (items) |item| try negated.append(allocator, try item.negate(allocator));
                 break :blk (try normalizeOr(allocator, negated.items, true)).?;
             },
             .Or => |items| blk: {
-                var negated = ArrayList(*const Expr).init(allocator);
-                defer negated.deinit();
-                for (items) |item| try negated.append(try item.negate(allocator));
+                var negated: std.ArrayList(*const Expr) = .empty;
+                defer negated.deinit(allocator);
+                for (items) |item| try negated.append(allocator, try item.negate(allocator));
 
                 // Distribute AND over the OR terminals (no parens in the
                 // serialized form).
@@ -224,15 +224,15 @@ pub const Expr = union(ExprType) {
                     var right_single = [_]*const Expr{right};
                     const left_terms: []const *const Expr = if (std.meta.activeTag(left.*) == .Or) left.Or else &left_single;
                     const right_terms: []const *const Expr = if (std.meta.activeTag(right.*) == .Or) right.Or else &right_single;
-                    var all = ArrayList(?*const Expr).init(allocator);
-                    defer all.deinit();
+                    var all: std.ArrayList(?*const Expr) = .empty;
+                    defer all.deinit(allocator);
                     for (left_terms) |left_term| {
                         for (right_terms) |right_term| {
-                            try all.append(try normalizeAnd(allocator, &.{ left_term, right_term }, false));
+                            try all.append(allocator, try normalizeAnd(allocator, &.{ left_term, right_term }, false));
                         }
                     }
                     const combined = (try normalizeOr(allocator, all.items, false)).?;
-                    try negated.insert(0, combined);
+                    try negated.insert(allocator, 0, combined);
                 }
                 break :blk (try normalizeOr(allocator, negated.items, true)).?;
             },
@@ -300,7 +300,7 @@ fn exprLessThan(_: void, a: *const Expr, b: *const Expr) bool {
     return a.cmp(b) < 0;
 }
 
-fn dedupe(list: *ArrayList(*const Expr)) void {
+fn dedupe(list: *std.ArrayList(*const Expr)) void {
     var index: usize = 1;
     while (index < list.items.len) {
         if (list.items[index - 1].equalsExpr(list.items[index])) {
@@ -312,8 +312,8 @@ fn dedupe(list: *ArrayList(*const Expr)) void {
 }
 
 fn normalizeAnd(allocator: Allocator, exprs: []const ?*const Expr, extra_redundant_check: bool) Allocator.Error!?*const Expr {
-    var list = ArrayList(*const Expr).init(allocator);
-    defer list.deinit();
+    var list: std.ArrayList(*const Expr) = .empty;
+    defer list.deinit(allocator);
     var has_true = false;
 
     for (exprs) |maybe| {
@@ -324,8 +324,8 @@ fn normalizeAnd(allocator: Allocator, exprs: []const ?*const Expr, extra_redunda
                 continue;
             },
             .False => return try createExpr(allocator, .False),
-            .And => |items| try list.appendSlice(items),
-            else => try list.append(expr),
+            .And => |items| try list.appendSlice(allocator, items),
+            else => try list.append(allocator, expr),
         }
     }
 
@@ -354,15 +354,15 @@ fn normalizeAnd(allocator: Allocator, exprs: []const ?*const Expr, extra_redunda
         const second = list.pop().?;
         const is_finished = list.items.len == 0;
 
-        var distributed = ArrayList(?*const Expr).init(allocator);
-        defer distributed.deinit();
+        var distributed: std.ArrayList(?*const Expr) = .empty;
+        defer distributed.deinit(allocator);
         for (last.Or) |element| {
-            try distributed.append(try normalizeAnd(allocator, &.{ element, second }, extra_redundant_check));
+            try distributed.append(allocator, try normalizeAnd(allocator, &.{ element, second }, extra_redundant_check));
         }
 
         const result = (try normalizeOr(allocator, distributed.items, is_finished)) orelse continue;
         if (std.meta.activeTag(result.*) == .False) return result;
-        try list.append(result);
+        try list.append(allocator, result);
         std.mem.sort(*const Expr, list.items, {}, exprLessThan);
     }
     if (list.items.len == 1) return list.items[0];
@@ -376,19 +376,19 @@ fn normalizeAnd(allocator: Allocator, exprs: []const ?*const Expr, extra_redunda
         }
     }
     if (has_and) {
-        var flattened = ArrayList(*const Expr).init(allocator);
-        defer flattened.deinit();
+        var flattened: std.ArrayList(*const Expr) = .empty;
+        defer flattened.deinit(allocator);
         for (list.items) |expr| {
             switch (expr.*) {
-                .And => |items| try flattened.appendSlice(items),
-                else => try flattened.append(expr),
+                .And => |items| try flattened.appendSlice(allocator, items),
+                else => try flattened.append(allocator, expr),
             }
         }
         std.mem.sort(*const Expr, flattened.items, {}, exprLessThan);
         dedupe(&flattened);
         if (flattened.items.len == 1) return flattened.items[0];
         list.clearRetainingCapacity();
-        try list.appendSlice(flattened.items);
+        try list.appendSlice(allocator, flattened.items);
         if (list.items.len == 1) return list.items[0];
     }
 
@@ -427,8 +427,8 @@ fn andTermsContain(superset: *const Expr, subset: *const Expr) bool {
 }
 
 fn normalizeOr(allocator: Allocator, exprs: []const ?*const Expr, extra_redundant_check: bool) Allocator.Error!?*const Expr {
-    var list = ArrayList(*const Expr).init(allocator);
-    defer list.deinit();
+    var list: std.ArrayList(*const Expr) = .empty;
+    defer list.deinit(allocator);
     var has_false = false;
 
     for (exprs) |maybe| {
@@ -439,8 +439,8 @@ fn normalizeOr(allocator: Allocator, exprs: []const ?*const Expr, extra_redundan
                 continue;
             },
             .True => return try createExpr(allocator, .True),
-            .Or => |items| try list.appendSlice(items),
-            else => try list.append(expr),
+            .Or => |items| try list.appendSlice(allocator, items),
+            else => try list.append(allocator, expr),
         }
     }
 
@@ -988,22 +988,22 @@ pub const Parser = struct {
     }
 
     fn parseOr(self: *Parser) ParseFailure!*const Expr {
-        var list = ArrayList(?*const Expr).init(self.allocator);
-        defer list.deinit();
-        try list.append(try self.parseAnd());
+        var list: std.ArrayList(?*const Expr) = .empty;
+        defer list.deinit(self.allocator);
+        try list.append(self.allocator, try self.parseAnd());
         while (self.matchOne(.Or)) {
-            try list.append(try self.parseAnd());
+            try list.append(self.allocator, try self.parseAnd());
         }
         if (list.items.len == 1) return list.items[0].?;
         return (try normalizeOr(self.allocator, list.items, true)).?;
     }
 
     fn parseAnd(self: *Parser) ParseFailure!*const Expr {
-        var list = ArrayList(?*const Expr).init(self.allocator);
-        defer list.deinit();
-        try list.append(try self.parseTerm());
+        var list: std.ArrayList(?*const Expr) = .empty;
+        defer list.deinit(self.allocator);
+        try list.append(self.allocator, try self.parseTerm());
         while (self.matchOne(.And)) {
-            try list.append(try self.parseTerm());
+            try list.append(self.allocator, try self.parseTerm());
         }
         if (list.items.len == 1) return list.items[0].?;
         return (try normalizeAnd(self.allocator, list.items, true)).?;
