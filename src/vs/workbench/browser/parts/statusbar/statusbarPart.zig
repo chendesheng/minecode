@@ -137,7 +137,7 @@ pub const StatusbarPart = struct {
     /// document is only one row tall; the tooltip is composited at the row
     /// above the part, so it owns a separate retained surface.
     tooltip_surface: ?ui.Surface = null,
-    base_entries: std.array_list.Managed(BaseEntry),
+    base_entries: std.ArrayList(BaseEntry),
     entry_overrides: std.array_list.Managed(EntryOverrideEntry),
     style_overrides: std.array_list.Managed(StyleOverrideEntry),
     nodes: std.array_list.Managed(NodeEntry),
@@ -225,7 +225,7 @@ pub const StatusbarPart = struct {
             .allocator = allocator,
             .model = StatusbarModel.init(allocator),
             .surface = surface,
-            .base_entries = std.array_list.Managed(BaseEntry).init(allocator),
+            .base_entries = .empty,
             .entry_overrides = std.array_list.Managed(EntryOverrideEntry).init(allocator),
             .style_overrides = std.array_list.Managed(StyleOverrideEntry).init(allocator),
             .nodes = std.array_list.Managed(NodeEntry).init(allocator),
@@ -239,7 +239,7 @@ pub const StatusbarPart = struct {
         self.nodes.deinit();
         self.style_overrides.deinit();
         self.entry_overrides.deinit();
-        self.base_entries.deinit();
+        self.base_entries.deinit(self.allocator);
         self.model.deinit();
         self.surface.deinit();
     }
@@ -259,7 +259,7 @@ pub const StatusbarPart = struct {
         const effective = self.withEntryOverride(entry, id);
         const handle = try self.model.add(effective, id, alignment, priority);
         errdefer _ = self.model.remove(handle);
-        try self.base_entries.append(.{ .handle = handle, .id = id, .entry = entry });
+        try self.base_entries.append(self.allocator, .{ .handle = handle, .id = id, .entry = entry });
         return .{ .part = self, .handle = handle };
     }
 
