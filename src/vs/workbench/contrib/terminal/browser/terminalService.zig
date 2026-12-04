@@ -36,6 +36,7 @@ pub const Options = struct {
     window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
     exit_handler: ?instance_mod.ExitHandler = null,
     configuration: ?*ConfigurationService = null,
+    configuration_api: ?@import("../../../../platform/configuration/common/configuration.zig").IConfigurationService = null,
     colors: emulator.Colors = .{},
     multi_root: bool = false,
     /// Test seam: replaces the process/env/cwd resolution.
@@ -157,8 +158,20 @@ pub const TerminalService = struct {
         return self.launchInstance(null, &profile, null, null);
     }
 
+    /// The current default profile is resolved at launch, so a settings
+    /// update takes effect for the next terminal without restarting the PTY host.
+    pub fn defaultProfile(self: *const TerminalService) ?*const terminal.ITerminalProfile {
+        if (self.options.configuration_api) |configuration| {
+            const key = terminal.defaultProfileSettingId(terminal.currentOperatingSystem());
+            if (configuration.getValue(key)) |value| {
+                if (value.* == .string) if (self.profiles.find(value.string)) |profile| return profile;
+            }
+        }
+        return self.profiles.defaultProfile();
+    }
+
     pub fn createInstance(self: *TerminalService, parent: ?*TerminalInstance) !*TerminalInstance {
-        return self.launchInstance(parent, self.profiles.defaultProfile(), null, null);
+        return self.launchInstance(parent, self.defaultProfile(), null, null);
     }
 
     pub fn createEditor(self: *TerminalService, factory: EditorViewFactory, pane: *GroupView, parent: ?*TerminalInstance) !*Tab {
@@ -247,7 +260,7 @@ pub const TerminalService = struct {
 
     pub fn createExtensionTerminal(self: *TerminalService, config: LaunchConfig) !*TerminalInstance {
         const parent = if (config.split_parent) |id| self.getInstanceFromId(id) else null;
-        const instance = try self.launchInstance(parent, self.profiles.defaultProfile(), config.cwd, config);
+        const instance = try self.launchInstance(parent, self.defaultProfile(), config.cwd, config);
         errdefer instance.deinit();
         if (config.hidden_from_user) {
             try self.background.append(instance);

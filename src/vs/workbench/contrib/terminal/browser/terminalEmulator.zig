@@ -204,6 +204,10 @@ pub const TerminalEmulator = struct {
         self.terminal.scrollViewport(.{ .delta = delta });
     }
 
+    pub fn scrollToTop(self: *TerminalEmulator) void {
+        self.terminal.scrollViewport(.top);
+    }
+
     pub fn scrollToBottom(self: *TerminalEmulator) void {
         self.terminal.scrollViewport(.bottom);
     }

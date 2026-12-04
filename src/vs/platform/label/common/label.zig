@@ -3,7 +3,7 @@
 const std = @import("std");
 const ServiceIdentifier = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier;
 
-pub const LabelOptions = struct { relative: bool = false, noPrefix: bool = false };
+pub const LabelOptions = struct { relative: bool = false, noPrefix: bool = false, separator: ?u8 = null };
 
 pub const ILabelService = struct {
     context: *anyopaque,

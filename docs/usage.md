@@ -148,6 +148,12 @@ the current file, not the global configuration. Go Back, Go Forward, Go
 Previous and the edit/navigation-location commands use the scoped navigation
 history. Go to Match accepts a positive or negative match number and previews
 that match while the input is open.
+Copy Path/Relative Path of Active File uses the Explorer selection when its
+tree has focus. Reveal Active File in Explorer View opens and expands the
+file tree. F6/Shift+F6 move between visible focusable workbench parts; Increase
+and Decrease Current View Size resize the focused editor, sidebar or panel.
+Terminal: Scroll to Top/Bottom and Select Default Profile are also available;
+the profile choice applies to subsequently created terminals.
 
 ## Editor mouse navigation
 

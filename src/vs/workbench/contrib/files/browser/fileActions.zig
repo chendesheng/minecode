@@ -14,3 +14,16 @@ fn focus(_: *anyopaque, accessor: Accessor) !void {
     const service = try accessor.get(pane_composite.pane_composite_part_service_id);
     _ = try service.openPaneComposite("explorer", .sidebar, true);
 }
+
+pub const show_active_file_in_explorer: actions.Action2 = .{
+    .command = .{ .id = "workbench.files.action.showActiveFileInExplorer", .title = "Reveal Active File in Explorer View", .category = "File" },
+    .f1 = true,
+    .context = @constCast(&{}),
+    .run_fn = showActive,
+};
+
+fn showActive(_: *anyopaque, accessor: Accessor) !void {
+    const editors = try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id);
+    const resource = @import("files.zig").originalResource(editors.activeEditor() orelse return) orelse return;
+    try @import("fileCommands.zig").revealResource(accessor, resource);
+}

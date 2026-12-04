@@ -17365,3 +17365,122 @@ test "Remaining commands: find with arguments and match picker navigate live" {
     try wb.commands.execute("closeFindWidget");
     try std.testing.expect(!keys.getValue("findWidgetVisible").boolean);
 }
+
+test "Remaining commands: paths use active file, selected tabs and Explorer focus" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const first_rel = try seedFile(allocator, io, &tmp, "a.txt", "alpha");
+    defer allocator.free(first_rel);
+    const second_rel = try seedFile(allocator, io, &tmp, "b.txt", "beta");
+    defer allocator.free(second_rel);
+    const text_files = @import("../vs/workbench/services/textfile/common/textFileService.zig");
+    const first = try text_files.absolutePath(allocator, io, first_rel);
+    defer allocator.free(first);
+    const second = try text_files.absolutePath(allocator, io, second_rel);
+    defer allocator.free(second);
+    const window = try TestWindow.init(allocator, io, &.{ first, second }, 100, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setWorkspaceFolders(&.{std.fs.path.dirname(first).?});
+    try wb.initSidebarFromWorkspace();
+    pumpSidebarForTests(wb);
+    wb.focusEditor();
+    try wb.commands.execute("copyFilePath");
+    try std.testing.expectEqualStrings(second, wb.clipboard_service.text.?);
+    try wb.commands.execute("copyRelativeFilePath");
+    try std.testing.expectEqualStrings("b.txt", wb.clipboard_service.text.?);
+    const pane = wb.activePane().?;
+    const a = pane.group.model.getEditorByIndex(0).?;
+    const b = pane.group.model.getEditorByIndex(1).?;
+    try pane.group.model.setSelection(b, &.{a});
+    const uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = first } };
+    const argument = @import("../vs/platform/commands/common/commands.zig").CommandArgument;
+    try std.testing.expect(try wb.commands.platform.executeWithArgument("copyRelativeFilePath", argument.from(std.Uri, &uri)));
+    const delimiter = if (@import("builtin").os.tag == .windows) "\r\n" else "\n";
+    try std.testing.expectEqualStrings("a.txt" ++ delimiter ++ "b.txt", wb.clipboard_service.text.?);
+    try wb.commands.execute("workbench.files.action.showActiveFileInExplorer");
+    pumpSidebarForTests(wb);
+    try std.testing.expectEqual(Focus.sidebar, wb.focus);
+    try std.testing.expectEqualStrings("b.txt", wb.sidebar.?.selectedNode().?.name);
+    try wb.commands.execute("copyRelativeFilePath");
+    try std.testing.expectEqualStrings("b.txt", wb.clipboard_service.text.?);
+}
+
+test "Remaining commands: F6 part cycle and focused view resizing" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "layout.txt", "alpha");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.commands.execute("workbench.files.action.focusFilesExplorer");
+    try std.testing.expectEqual(Focus.sidebar, wb.focus);
+    const width = wb.layout_api.getSize(.sidebar).width;
+    try wb.commands.execute("workbench.action.increaseViewSize");
+    try std.testing.expect(wb.layout_api.getSize(.sidebar).width > width);
+    try wb.commands.execute("workbench.action.decreaseViewSize");
+    try std.testing.expectEqual(width, wb.layout_api.getSize(.sidebar).width);
+    try wb.commands.execute("workbench.action.focusNextPart");
+    try std.testing.expectEqual(Focus.editor, wb.focus);
+    try wb.commands.execute("workbench.action.focusPreviousPart");
+    try std.testing.expectEqual(Focus.sidebar, wb.focus);
+}
+
+test "Remaining commands: terminal scroll extremes and persisted default profile" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings);
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    const service = try TerminalService.init(allocator, io, .{ .launch = launchTestTerminal });
+    try wb.attachTerminalService(service);
+    if (service.profiles.items.len == 0) return error.SkipZigTest;
+    try wb.commands.execute("workbench.action.terminal.selectDefaultProfile");
+    const picker = wb.quick_access.inputService().pickerRef();
+    picker.setActiveIndex(0);
+    const expected_name = try allocator.dupe(u8, picker.activeItem().?.id);
+    defer allocator.free(expected_name);
+    var enter = ui.KeyEvent{ .key = .enter };
+    _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqualStrings(expected_name, service.defaultProfile().?.profile_name);
+    try std.testing.expectEqual(@as(usize, 0), service.count());
+    wb.newTerminal() catch |err| switch (err) {
+        error.PtyOpenFailed => return error.SkipZigTest,
+        else => return err,
+    };
+    const instance = service.at(0).?;
+    var line_buffer: [64]u8 = undefined;
+    for (0..60) |index| {
+        const line = try std.fmt.bufPrint(&line_buffer, "line-{d}\r\n", .{index});
+        instance.emulator.feed(line);
+    }
+    const content = wb.terminal_tabbed_view.layoutForService(wb.geometry().panelRect(), service).terminal;
+    const local = ui.Rect{ .x = 0, .y = 0, .w = content.w, .h = content.h };
+    var grid = try ui.CellGrid.init(allocator, ui.cell.snap(content.w), ui.cell.snap(content.h));
+    defer grid.deinit();
+    try terminal_view.paint(&instance.emulator, &grid, local);
+    const bottom = try grid.rowText(allocator, 0);
+    defer allocator.free(bottom);
+    try wb.commands.execute("workbench.action.terminal.scrollToTop");
+    try terminal_view.paint(&instance.emulator, &grid, local);
+    const top = try grid.rowText(allocator, 0);
+    defer allocator.free(top);
+    try std.testing.expect(!std.mem.eql(u8, top, bottom));
+    try wb.commands.execute("workbench.action.terminal.scrollToBottom");
+    try terminal_view.paint(&instance.emulator, &grid, local);
+    const restored = try grid.rowText(allocator, 0);
+    defer allocator.free(restored);
+    try std.testing.expectEqualStrings(bottom, restored);
+}

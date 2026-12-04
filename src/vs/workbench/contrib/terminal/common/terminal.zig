@@ -27,6 +27,9 @@ pub const TerminalCommandId = struct {
     pub const focus_previous = "workbench.action.terminal.focusPrevious";
     pub const resize_up = "workbench.action.terminal.resizeUp";
     pub const resize_down = "workbench.action.terminal.resizeDown";
+    pub const scroll_to_top = "workbench.action.terminal.scrollToTop";
+    pub const scroll_to_bottom = "workbench.action.terminal.scrollToBottom";
+    pub const select_default_profile = "workbench.action.terminal.selectDefaultProfile";
 };
 
 /// Commands whose keybindings are handled by the workbench even while the
@@ -54,6 +57,9 @@ pub const DEFAULT_COMMANDS_TO_SKIP_SHELL = [_][]const u8{
     TerminalCommandId.focus_previous,
     TerminalCommandId.resize_up,
     TerminalCommandId.resize_down,
+    TerminalCommandId.scroll_to_top,
+    TerminalCommandId.scroll_to_bottom,
+    TerminalCommandId.select_default_profile,
 };
 
 pub fn skipsShell(command_id: []const u8) bool {

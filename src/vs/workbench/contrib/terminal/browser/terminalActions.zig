@@ -147,7 +147,7 @@ const ui = @import("ui");
 
 pub const terminal_action_services_id = instantiation.ServiceIdentifier(TerminalActionServices, "terminalActionServices");
 
-pub const TerminalAction = enum { toggle, new, editor, editor_side, split, move_to_editor, move_to_panel, kill_editor, rename, focus_tabs, focus_next_pane, focus_previous_pane, kill, focus, focus_next, focus_previous, resize_up, resize_down };
+pub const TerminalAction = enum { toggle, new, editor, editor_side, split, move_to_editor, move_to_panel, kill_editor, rename, focus_tabs, focus_next_pane, focus_previous_pane, kill, focus, focus_next, focus_previous, resize_up, resize_down, scroll_to_top, scroll_to_bottom, select_default_profile };
 
 /// Projection of upstream ITerminalServicesCollection. TerminalService owns
 /// terminal creation and location changes. The native view supplies cell
@@ -325,6 +325,46 @@ pub const TerminalActionServices = struct {
         }
     }
 
+    fn activeInstance(self: *TerminalActionServices, service: *TerminalService) ?*TerminalInstance {
+        if (self.focused_terminal(self.context)) |instance| return instance;
+        if (self.part.activeView()) |pane| if (pane.activeTab()) |tab| if (tab.terminalInstance()) |instance| return instance;
+        return service.active();
+    }
+
+    /// Upstream TerminalProfileQuickpick's native-profile setDefault branch.
+    /// The installed-shell registry already owns the detected profile names;
+    /// selecting one persists its settings ID rather than launching a shell.
+    fn selectDefaultProfile(self: *TerminalActionServices) !void {
+        const service = try self.ensure_service(self.context);
+        const allocation = try service.allocator.create(std.heap.ArenaAllocator);
+        allocation.* = .init(service.allocator);
+        errdefer disposePickerArena(allocation);
+        const a = allocation.allocator();
+        var items: std.ArrayList(QuickPickItem) = .empty;
+        for (service.profiles.items) |profile| {
+            try items.append(a, .{ .item = .{ .id = try a.dupe(u8, profile.profile_name), .label = try a.dupe(u8, profile.profile_name), .description = try a.dupe(u8, profile.path) } });
+        }
+        if (items.items.len == 0) {
+            disposePickerArena(allocation);
+            return;
+        }
+        try self.input.showPick(items.items, .{
+            .placeholder = "Select your default terminal profile",
+            .active_id = if (service.defaultProfile()) |profile| profile.profile_name else null,
+            .cleanup = disposePickerArena,
+            .cleanup_context = allocation,
+        }, acceptDefaultProfile, self);
+    }
+
+    fn acceptDefaultProfile(context: *anyopaque, picker: *QuickPick) !void {
+        const self: *TerminalActionServices = @ptrCast(@alignCast(context));
+        const item = picker.selectedItem() orelse return;
+        const service = self.slot.* orelse return;
+        if (service.profiles.find(item.id) == null) return;
+        const terminal = @import("../../../../platform/terminal/common/terminal.zig");
+        try self.configuration_api.requestUpdateValue(terminal.defaultProfileSettingId(terminal.currentOperatingSystem()), .{ .string = item.id }, .USER);
+    }
+
     pub fn run(self: *TerminalActionServices, action: TerminalAction) !void {
         const current = self.slot.*;
         switch (action) {
@@ -387,6 +427,11 @@ pub const TerminalActionServices = struct {
                 self.focus_panel(self.context);
             },
             .resize_up, .resize_down => try self.layout_service.resizePart(.panel, 0, if (action == .resize_up) 1 else -1),
+            .scroll_to_top, .scroll_to_bottom => {
+                const instance = self.activeInstance(current orelse return) orelse return;
+                if (action == .scroll_to_top) instance.scrollToTop() else instance.scrollToBottom();
+            },
+            .select_default_profile => try self.selectDefaultProfile(),
         }
     }
 };
@@ -430,6 +475,9 @@ pub const terminal_actions = [_]actions.Action2{
     terminalAction(.focus_previous, ids.focus_previous, "Focus Previous Terminal Group", null, true),
     terminalAction(.resize_up, ids.resize_up, "Resize Terminal Panel Up", null, true),
     terminalAction(.resize_down, ids.resize_down, "Resize Terminal Panel Down", null, true),
+    scrollAction(true),
+    scrollAction(false),
+    terminalAction(.select_default_profile, ids.select_default_profile, "Select Default Profile", &terminal_keys.process_supported, true),
 };
 
 const terminal_resource: @import("../../../../platform/contextkey/common/contextkey.zig").Expr = .{ .Equals = .{ .key = "resourceScheme", .value = .{ .string = "vscode-terminal" } } };
@@ -441,4 +489,22 @@ pub fn registerEditorTitleContext(registry: *@import("../../../../platform/actio
 
     try registry.appendMenuItem(action_mod.menu_ids.EditorTitleContext, .{ .command = .{ .id = ids.move_to_panel, .title = "Move Terminal into Panel" }, .when = &terminal_resource, .group = "2_files" });
     try registry.appendMenuItem(action_mod.menu_ids.EditorTitleContext, .{ .command = .{ .id = ids.rename, .title = "Rename Terminal" }, .when = &terminal_resource, .group = "2_files" });
+}
+
+const terminal_available = contextkey.Expr{ .Or = @constCast(&[_]*const contextkey.Expr{ &terminal_keys.process_supported, &terminal_keys.terminal_has_been_created }) };
+const terminal_focus = contextkey.Expr{ .Defined = "terminalFocus" };
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+
+fn scrollAction(comptime top: bool) actions.Action2 {
+    const id = if (top) ids.scroll_to_top else ids.scroll_to_bottom;
+    const key = if (top) key_codes.KeyCode.Home else key_codes.KeyCode.End;
+    var action = terminalAction(if (top) .scroll_to_top else .scroll_to_bottom, id, if (top) "Scroll to Top" else "Scroll to Bottom", &terminal_available, true);
+    action.keybindings = comptime &.{.{
+        .id = id,
+        .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
+        .when = &terminal_focus,
+        .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key), .linux = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key) } },
+    }};
+    return action;
 }

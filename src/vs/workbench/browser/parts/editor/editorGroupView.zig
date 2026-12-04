@@ -898,6 +898,12 @@ pub fn EditorGroupView(comptime View: type) type {
                         return view.group.model.getEditorByIndex(index);
                     }
                 }.get,
+                .get_selected_editors = struct {
+                    fn get(context: *anyopaque, allocator: std.mem.Allocator) ![]*EditorInput {
+                        const view: *Self = @ptrCast(@alignCast(context));
+                        return view.group.model.selectedEditors(allocator);
+                    }
+                }.get,
                 .open_editor = struct {
                     fn open(context: *anyopaque, input: *EditorInput) !void {
                         const view: *Self = @ptrCast(@alignCast(context));

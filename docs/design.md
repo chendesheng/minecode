@@ -32,6 +32,10 @@ update navigation context keys as their entries and current indices change.
 The indentation-size and find-match pickers are editor-owned, and detach their
 callbacks before an editor/model is destroyed. Find with Arguments changes the
 find state and the mounted widget follows its state-change event.
+Resource commands share the file-command resource resolver and label service,
+and reveal through the registered Explorer view. Focused-part resize and
+F6 traversal use the layout service. Terminal profile selection writes
+configuration, and the native terminal service resolves it on the next launch.
 
 ## Contents
 

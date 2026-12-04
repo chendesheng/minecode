@@ -33,6 +33,8 @@ pub const resize_actions = [_]actions.Action2{
     resizeAction("workbench.action.decreaseViewWidth", "Decrease Editor Width", -4, 0),
     resizeAction("workbench.action.increaseViewHeight", "Increase Editor Height", 0, 2),
     resizeAction("workbench.action.decreaseViewHeight", "Decrease Editor Height", 0, -2),
+    resizeFocusedPartAction(true),
+    resizeFocusedPartAction(false),
 };
 
 const configuration = @import("../../../platform/configuration/common/configuration.zig");
@@ -152,3 +154,22 @@ pub const appearance_actions = [_]actions.Action2{
     tabsAction("workbench.action.showMultipleEditorTabs", "Show Multiple Editor Tabs", "Show Tab Bar with multiple tabs", .multiple),
     tabsAction("workbench.action.showEditorTab", "Show Single Editor Tab", "Show Tab Bar with one Tab", .single),
 };
+
+fn resizeFocusedPartAction(comptime increase: bool) actions.Action2 {
+    return .{
+        .command = .{ .id = if (increase) "workbench.action.increaseViewSize" else "workbench.action.decreaseViewSize", .title = if (increase) "Increase Current View Size" else "Decrease Current View Size" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = struct {
+            fn run(_: *anyopaque, accessor: ServicesAccessor) !void {
+                const service = try accessor.get(layout.layout_service_id);
+                for ([_]layout.Parts{ .sidebar, .panel, .editor }) |part| {
+                    if (service.hasFocus(part)) {
+                        try service.resizePart(part, if (increase) 4 else -4, if (increase) 2 else -2);
+                        return;
+                    }
+                }
+            }
+        }.run,
+    };
+}

@@ -441,6 +441,10 @@ pub const TerminalInstance = struct {
         self.emulator.scrollViewport(delta);
     }
 
+    pub fn scrollToTop(self: *TerminalInstance) void {
+        self.emulator.scrollToTop();
+    }
+
     pub fn scrollToBottom(self: *TerminalInstance) void {
         self.emulator.scrollToBottom();
     }

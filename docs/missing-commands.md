@@ -37,6 +37,9 @@ and the common Action2/CommandRegistry path (not palette-only placeholders):
   the Files Explorer.
 - Navigation history (back, forward, previous and filtered edit/navigation
   locations); indentation-size pickers; find with arguments and Go to Match.
+- Copy full/relative file paths (active editor, selected tab resources or focused
+  Explorer item), reveal active files in Explorer, F6 part navigation and resize
+  focused views, terminal scroll to top/bottom and select a native default profile.
 
 Clipboard commands use the window clipboard service, including local linewise
 and multi-cursor metadata. Native clipboard reads from other applications
@@ -44,6 +47,13 @@ still arrive via terminal paste input; OSC 52 writes do not imply an external
 clipboard read capability. Suggest best-completion and reset-size remain outstanding. The native find
 inputs remain single-line fields; the argument path supplies the search state
 and Go to Match previews the match using the model decoration collection.
+
+The Explorer port has a single-selection tree and no Open Editors view;
+the file actions use the shared URI label service, including selected tabs
+when a resource argument identifies one of them. F6 skips the non-focusable
+activity rail and absent auxiliary bar. The default terminal profile picker
+lists native discovered shells; contributed/default custom profile creation
+and registration are still outside that picker.
 
 The registry snapshot and focused workbench regressions cover the registration
 and representative execution paths. These are ports through the existing
@@ -123,9 +133,7 @@ Selection-anchor actions were already registered in this checkout and are no lon
 - `workbench.action.files.saveWithoutFormatting` — **File: Save without Formatting**
 - `workbench.action.files.saveFiles` / `saveAll` / `workbench.files.action.saveAllInGroup` — **File: Save All** / **Save All in Group** *(service method `EditorService.saveAll` exists for extension host `$saveAll`, not as a user command)*
 - `workbench.action.toggleAutoSave` — **File: Toggle Auto Save**
-- `copyFilePath` / `copyRelativeFilePath` — **File: Copy Path / Relative Path of Active File**
 - `workbench.files.action.compareWithSaved`, `compareFileWith`, `compareWithClipboard`, `compareNewUntitledTextFiles`
-- `showActiveFileInExplorer` / `revealInExplorer`
 - `explorer.newFile`, `explorer.newFolder`, `renameFile`, `deleteFile`
 - `workbench.action.files.setActiveEditorReadonlyInSession`, `setActiveEditorWriteableInSession`, `toggleActiveEditorReadonlyInSession`, `resetActiveEditorReadonlyInSession`
 - `workbench.action.quickOpenRecent` — **File: Open Recent...**
@@ -144,9 +152,7 @@ Selection-anchor actions were already registered in this checkout and are no lon
   - `workbench.action.editorLayoutSingle`, `TwoColumns`, `ThreeColumns`, `TwoRows`, `ThreeRows`, `TwoByTwoGrid`, `TwoColumnsBottom`, `TwoRowsRight`
   - `workbench.action.showAllEditors`, `showAllEditorsByMostRecentlyUsed`, `showEditorsInActiveGroup`, `openNextRecentlyUsedEditor`, `openPreviousRecentlyUsedEditor`
 - **Part & View Navigation**:
-  - `workbench.action.focusNextPart` / `workbench.action.focusPreviousPart` (`F6` / `Shift+F6`)
   - `workbench.action.openView` / `workbench.action.quickOpenView`
-  - `workbench.action.increaseViewSize` / `workbench.action.decreaseViewSize` *(only Width/Height variants exist)*
 
 ### Preferences, Themes & Snippets (`contrib/preferences/`, `contrib/themes/`, `contrib/snippets/`)
 
@@ -164,7 +170,7 @@ Selection-anchor actions were already registered in this checkout and are no lon
 ### Tasks, Terminal & Window (`contrib/tasks/`, `contrib/terminal/`, `browser/actions/windowActions.ts`, `developerActions.ts`)
 
 - **Tasks**: `workbench.action.tasks.build`, `test`, `reRunTask`, `restartTask`, `terminate`, `showTasks`, `configureTaskRunner`, `configureDefaultBuildTask`, `openUserTasks` *(only `workbench.action.tasks.runTask` is registered dynamically when tasks exist)*
-- **Terminal**: `workbench.action.terminal.clear`, `scrollToBottom`, `scrollToTop`, `selectAll`, `killAll`, `selectDefaultProfile`, `focusFind`, `findNext`, `findPrevious`
+- **Terminal**: `workbench.action.terminal.clear`, `selectAll`, `killAll`, `focusFind`, `findNext`, `findPrevious`
 - **Window / Developer / Help**:
   - `workbench.action.quit` *(`Ctrl+Q` is hardcoded in `src/tui/app.zig` → `workbench.requestQuit()`, not registered as a command)*
   - `workbench.action.reloadWindow` (*Developer: Reload Window*)

@@ -31,6 +31,8 @@ pub const properties = [_]registry.PropertySchema{
 
 /// Explorer settings owned by `src/vs/workbench/contrib/files/browser/explorerView.ts`.
 pub const explorer_properties = [_]registry.PropertySchema{
+    .{ .key = "explorer.copyRelativePathSeparator", .value_type = "string", .enum_values = &.{ "/", "\\", "auto" }, .description = "The path separation character used when copying relative file paths.", .default = .{ .string = "auto" } },
+    .{ .key = "explorer.copyPathSeparator", .value_type = "string", .enum_values = &.{ "/", "\\", "auto" }, .description = "The path separation character used when copying file paths.", .default = .{ .string = "auto" } },
     .{
         .key = "explorer.excludeGitIgnore",
         .value_type = "boolean",

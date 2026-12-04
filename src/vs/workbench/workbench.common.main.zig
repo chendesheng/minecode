@@ -157,6 +157,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (contributions.editor_status.actionDescriptors()) |action| try commands.registerAction(instantiation, action);
     for (@import("contrib/files/browser/fileCommands.zig").editor_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, @import("contrib/files/browser/fileActions.zig").focus_files_explorer);
+    try commands.registerAction(instantiation, @import("contrib/files/browser/fileActions.zig").show_active_file_in_explorer);
     for (@import("browser/actions/listCommands.zig").list_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, contributions.github_publish);
     for (contributions.simple_browser) |action| try commands.registerAction(instantiation, action);

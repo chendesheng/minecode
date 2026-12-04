@@ -1,7 +1,8 @@
 // Port of BaseNavigationAction from src/vs/workbench/browser/actions/navigationActions.ts.
 // The single-window terminal has no auxiliary windows/bar. The existing
 // native palette labels are retained; contributed view-navigation overrides
-// and next/previous-part actions are not yet ported.
+// are not yet ported. The terminal activity rail is not keyboard-focusable;
+// next/previous-part navigation skips it and the absent auxiliary bar.
 const actions = @import("../../../platform/actions/common/actions.zig");
 const ServicesAccessor = @import("../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const layout = @import("../../services/layout/browser/layoutService.zig");
@@ -89,4 +90,43 @@ pub const navigation_actions = [_]actions.Action2{
     navigationAction("workbench.action.navigateRight", "Focus Group Right", .right),
     navigationAction("workbench.action.navigateUp", "Focus Group Up", .up),
     navigationAction("workbench.action.navigateDown", "Focus Group Down", .down),
+    focusPartAction(true),
+    focusPartAction(false),
 };
+
+const key_codes = @import("../../../base/common/keyCodes.zig");
+const bindings = @import("../../../platform/keybinding/common/keybindingsRegistry.zig");
+
+/// BaseFocusAction's cyclic traversal through the focusable native parts,
+/// excluding absent/hidden parts and the non-focusable activity rail.
+pub fn focusNextOrPreviousPart(service: layout.IWorkbenchLayoutService, next: bool) void {
+    const parts = [_]layout.Parts{ .editor, .panel, .statusbar, .sidebar };
+    const current = for (parts, 0..) |part, index| {
+        if (service.hasFocus(part)) break index;
+    } else {
+        if (service.isVisible(.editor)) service.focusPart(.editor);
+        return;
+    };
+    for (1..parts.len + 1) |offset| {
+        const index = if (next) (current + offset) % parts.len else (current + parts.len - offset) % parts.len;
+        if (service.isVisible(parts[index])) {
+            service.focusPart(parts[index]);
+            return;
+        }
+    }
+}
+
+fn focusPartAction(comptime next: bool) actions.Action2 {
+    const id = if (next) "workbench.action.focusNextPart" else "workbench.action.focusPreviousPart";
+    return .{
+        .command = .{ .id = id, .title = if (next) "Focus Next Part" else "Focus Previous Part", .category = "View" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .keybindings = &.{.{ .id = id, .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib), .bindings = .{ .primary = @backingInt(key_codes.KeyCode.F6) | if (next) @as(u32, 0) else key_codes.KeyMod.Shift } }},
+        .run_fn = struct {
+            fn run(_: *anyopaque, accessor: ServicesAccessor) !void {
+                focusNextOrPreviousPart((try accessor.get(layout.layout_service_id)).*, next);
+            }
+        }.run,
+    };
+}

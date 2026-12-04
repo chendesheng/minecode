@@ -53,6 +53,7 @@ pub const IEditorGroup = struct {
     active_index_fn: *const fn (*anyopaque) ?usize,
     get_editor_by_index: *const fn (*anyopaque, usize) ?*EditorInput,
     open_editor: *const fn (*anyopaque, *EditorInput) anyerror!void,
+    get_selected_editors: ?*const fn (*anyopaque, std.mem.Allocator) anyerror![]*EditorInput = null,
 
     pub fn count(self: IEditorGroup) usize {
         return self.count_fn(self.context);
@@ -64,6 +65,11 @@ pub const IEditorGroup = struct {
 
     pub fn getEditorByIndex(self: IEditorGroup, index: usize) ?*EditorInput {
         return self.get_editor_by_index(self.context, index);
+    }
+
+    pub fn selectedEditors(self: IEditorGroup, allocator: std.mem.Allocator) ![]*EditorInput {
+        if (self.get_selected_editors) |get| return get(self.context, allocator);
+        return allocator.alloc(*EditorInput, 0);
     }
 
     pub fn openEditor(self: IEditorGroup, input: *EditorInput) !void {

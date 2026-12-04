@@ -3011,7 +3011,7 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         }
         return null;
     }
-    if (std.mem.eql(u8, command, "editor.actions.findWithArgs") or std.mem.eql(u8, command, "editor.action.trimTrailingWhitespace")) {
+    if (std.mem.eql(u8, command, "editor.actions.findWithArgs") or std.mem.eql(u8, command, "editor.action.trimTrailingWhitespace") or std.mem.eql(u8, command, "copyFilePath") or std.mem.eql(u8, command, "copyRelativeFilePath") or std.mem.eql(u8, command, "revealInExplorer")) {
         // These actions use the same generic JSON argument contract as the
         // core editor actions. Preserve the arguments from executeCommand.
         const registered = self.services.common.commands.get(command) orelse return error.CommandNotFound;

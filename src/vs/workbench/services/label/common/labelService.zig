@@ -31,9 +31,20 @@ pub const LabelService = struct {
                     else
                         std.fmt.allocPrint(allocator, "{s} • {s}", .{ folder.name, relative });
                 }
-                return allocator.dupe(u8, relative);
+                return withSeparator(allocator, relative, options.separator);
             }
         }
-        return allocator.dupe(u8, path);
+        return withSeparator(allocator, path, options.separator);
     }
 };
+
+fn withSeparator(allocator: std.mem.Allocator, path: []const u8, separator: ?u8) ![]u8 {
+    const result = try allocator.dupe(u8, path);
+    if (separator) |wanted| {
+        const native = std.fs.path.sep;
+        if (native != wanted) for (result) |*byte| {
+            if (byte.* == native) byte.* = wanted;
+        };
+    }
+    return result;
+}

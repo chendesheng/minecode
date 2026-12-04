@@ -143,6 +143,7 @@ const IConfigurationService = @import("../../../../../platform/configuration/com
 const IEditorService = @import("../../../../services/editor/common/editorService.zig").IEditorService;
 
 pub const Sidebar = struct {
+    pub const ID = "explorer";
     allocator: Allocator,
     io: Io,
     model: *ExplorerModel,
