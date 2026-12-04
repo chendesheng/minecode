@@ -229,8 +229,8 @@ comparison at the pinned upstream commit classifies the files as follows:
   behavior and should be migrated. Infrastructure order:
   1. `platformObservableUtils.bindContextKey` (landed) — shared prerequisite.
      `DiffEditorWidget` options, width, height, inline mode, derived
-     side-by-side state and decoration configuration are observable
-     (landed); the derived option graph remains.
+     side-by-side state, decoration configuration and the gutter inline mode
+     are observable (landed); the derived option graph remains.
   2. `diffEditor/utils.ts` decoration/style helpers.
   3. `diffEditorOptions.ts` derived option graph.
   4. `diffEditorDecorations.ts`, then `diffEditorWidget.ts`, gutter, overview
