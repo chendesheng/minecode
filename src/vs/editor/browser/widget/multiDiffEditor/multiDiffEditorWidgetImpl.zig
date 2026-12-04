@@ -148,6 +148,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         context_keys_listener: ?usize = null,
         layout_listener: ?usize = null,
         active_control_observable: *observableModule.ObservableValue(?*Widget, void),
+        visible_items_observable: *observableModule.ObservableValue([]*model.DocumentDiffItemViewModel, void),
         preserve_focus_on_load: bool = false,
         initialized_active: bool = false,
         focused: bool = false,
@@ -182,9 +183,12 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 .on_did_change_layout = .init(allocator),
                 .on_did_change_active_control = .init(allocator),
                 .active_control_observable = try observableModule.observableValue(?*Widget, void, allocator, "MultiDiffEditorWidget.activeControl", null, null),
+                .visible_items_observable = try observableModule.observableValue([]*model.DocumentDiffItemViewModel, void, allocator, "MultiDiffEditorWidget.visibleItems", &.{}, null),
             };
+            self.visible_items_observable.dispose_value = disposeVisibleItems;
             errdefer self.padding.change.destroy();
             errdefer self.active_control_observable.destroy();
+            errdefer self.visible_items_observable.destroy();
             errdefer self.on_did_change_layout.deinit();
             errdefer self.on_did_change_active_control.deinit();
             self.manager = try Manager.create(allocator, .{
@@ -215,6 +219,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             self.scroll_view.destroy();
             self.padding.change.destroy();
             self.active_control_observable.destroy();
+            self.visible_items_observable.destroy();
             self.on_did_change_layout.deinit();
             self.on_did_change_active_control.deinit();
             self.clearPendingRestorationState();
@@ -262,11 +267,13 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 self.pending_scroll = saved.scrollState;
             }
             try self.updateItems();
+            self.refreshVisibleItems();
             self.refreshActiveControl();
             if (!model_changed) if (state) |saved| try self.setViewState(saved);
         }
         fn onItemsChangedSignal(self: *Self, _: void, _: void, _: []const void) !void {
             try self.updateItems();
+            self.refreshVisibleItems();
             self.refreshActiveControl();
         }
         fn onContextKeysChanged(_: void, self: *Self) !void {
@@ -369,6 +376,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         fn onLayoutChanged(_: void, self: *Self) !void {
             for (self.manager.items) |managed| if (managed.binding()) |binding| binding.setScrollLeft(self.scroll_view.scroll_left);
             try self.applyPendingScroll();
+            self.refreshVisibleItems();
             try self.on_did_change_layout.fire({});
         }
 
@@ -500,14 +508,41 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         pub fn currentVisibleItem(self: *const Self) ?*model.DocumentDiffItemViewModel {
             const active = if (self.model) |value| value.activeDiffItem() else null;
             var first: ?*model.DocumentDiffItemViewModel = null;
-            for (self.manager.items, 0..) |managed, index| {
-                if (index >= self.scroll_view.layout.items.len) break;
-                if (self.scroll_view.layout.items[index].visibility != .visible) continue;
-                if (managed.item == active) return managed.item;
-                if (first == null) first = managed.item;
+            for (self.visibleItems()) |item| {
+                if (item == active) return item;
+                if (first == null) first = item;
             }
             return first orelse active;
         }
+        fn disposeVisibleItems(_: ?*anyopaque, allocator: Allocator, value: []*model.DocumentDiffItemViewModel) void {
+            if (value.len > 0) allocator.free(value);
+        }
+
+        pub fn visibleItems(self: *const Self) []*model.DocumentDiffItemViewModel {
+            return self.visible_items_observable.get();
+        }
+
+        pub fn visibleItemsObservable(self: *Self) @import("../../../../base/common/observableInternal/base.zig").Observable([]*model.DocumentDiffItemViewModel) {
+            return self.visible_items_observable.observable();
+        }
+
+        fn refreshVisibleItems(self: *Self) void {
+            var items: std.ArrayList(*model.DocumentDiffItemViewModel) = .empty;
+            for (self.manager.items, 0..) |managed, index| {
+                if (index >= self.scroll_view.layout.items.len) break;
+                if (self.scroll_view.layout.items[index].visibility != .visible) continue;
+                items.append(self.allocator, managed.item) catch {
+                    items.deinit(self.allocator);
+                    return;
+                };
+            }
+            const owned = items.toOwnedSlice(self.allocator) catch {
+                items.deinit(self.allocator);
+                return;
+            };
+            self.visible_items_observable.set(owned, null, null);
+        }
+
         pub fn activeControl(self: *Self) ?*Widget {
             return self.active_control_observable.get();
         }
