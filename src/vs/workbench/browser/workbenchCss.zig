@@ -25,6 +25,9 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(gridview.sheet);
     _ = try doc.registerSheet(splitview.sheet);
     _ = try doc.registerSheet(editor_group.sheet);
+    // Contribution sheets are registered by the workbench stylesheet owner,
+    // not by the shell; editor/browser must not import editor/contrib.
+    try @import("../../editor/contrib/editorContribCss.zig").register(doc);
 }
 
 test "workbench css: registers the part and search sheets" {
