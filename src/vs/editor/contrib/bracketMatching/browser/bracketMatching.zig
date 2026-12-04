@@ -40,7 +40,7 @@ pub const BracketMatchingController = struct {
     match_brackets: MatchBracketsMode = .near,
     has_focus: bool = true,
 
-    last_brackets_data: ArrayList(BracketsData),
+    last_brackets_data: std.ArrayList(BracketsData),
     last_version_id: u32 = 0,
     /// Incremented whenever the visual match data is recomputed or cleared;
     /// the view uses it to avoid rebuilding identical model decorations.
@@ -50,12 +50,12 @@ pub const BracketMatchingController = struct {
         return .{
             .allocator = allocator,
             .model = model,
-            .last_brackets_data = ArrayList(BracketsData).init(allocator),
+            .last_brackets_data = .empty,
         };
     }
 
     pub fn deinit(self: *BracketMatchingController) void {
-        self.last_brackets_data.deinit();
+        self.last_brackets_data.deinit(self.allocator);
     }
 
     fn modelBrackets(self: *BracketMatchingController) *@import("../../../common/model/bracketPairsTextModelPart/bracketPairsImpl.zig").BracketPairsTextModelPart {
@@ -206,14 +206,14 @@ pub const BracketMatchingController = struct {
 
         self.match_generation += 1;
 
-        var previous = ArrayList(BracketsData).init(self.allocator);
-        defer previous.deinit();
+        var previous: std.ArrayList(BracketsData) = .empty;
+        defer previous.deinit(self.allocator);
         if (self.last_version_id == version_id) {
-            try previous.appendSlice(self.last_brackets_data.items);
+            try previous.appendSlice(self.allocator, self.last_brackets_data.items);
         }
 
-        var new_data = ArrayList(BracketsData).init(self.allocator);
-        errdefer new_data.deinit();
+        var new_data: std.ArrayList(BracketsData) = .empty;
+        errdefer new_data.deinit(self.allocator);
 
         var previous_index: usize = 0;
         for (positions.items) |position| {
@@ -222,7 +222,7 @@ pub const BracketMatchingController = struct {
             }
 
             if (previous_index < previous.items.len and previous.items[previous_index].position.equals(position)) {
-                try new_data.append(previous.items[previous_index]);
+                try new_data.append(self.allocator, previous.items[previous_index]);
                 continue;
             }
 
@@ -232,10 +232,10 @@ pub const BracketMatchingController = struct {
                 brackets = self.modelBrackets().findEnclosingBrackets(position, 20);
                 options = .without_overview_ruler;
             }
-            try new_data.append(.{ .position = position, .brackets = brackets, .options = options });
+            try new_data.append(self.allocator, .{ .position = position, .brackets = brackets, .options = options });
         }
 
-        self.last_brackets_data.deinit();
+        self.last_brackets_data.deinit(self.allocator);
         self.last_brackets_data = new_data;
         self.last_version_id = version_id;
         return self.last_brackets_data.items;
