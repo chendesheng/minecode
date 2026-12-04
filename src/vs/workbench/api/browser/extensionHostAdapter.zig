@@ -6660,7 +6660,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const cell = hint_cell orelse return error.InlayMouseTargetUnavailable;
             mouse.x = cell.x;
             mouse.y = cell.y;
-            const input_dispatch = @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig");
+            const input_dispatch = @import("../../../editor/contrib/editorInputActions.zig");
             _ = try input_dispatch.handleMouseEvent(hint_view, hint_hover, null, selection_editor, &mouse);
             const hint_hover_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             var tooltip_found = false;

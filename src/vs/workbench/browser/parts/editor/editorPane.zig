@@ -19,6 +19,7 @@ const Cell = editor_view.Cell;
 pub const EditorViewFactory = editor_view.EditorViewFactory;
 const ModelDecorationSink = @import("../../../../editor/browser/widget/codeEditor/terminalModelDecorations.zig").ModelDecorationSink;
 const editor_input_dispatch = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig");
+const editor_input_actions = @import("../../../../editor/contrib/editorInputActions.zig");
 const FileEditorInput = @import("../../../common/editor/fileEditorInput.zig").FileEditorInput;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const TextResourceEditorInput = @import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
@@ -776,7 +777,7 @@ pub const Tab = struct {
     pub fn handleEditorKey(self: *Tab, event: *ui.KeyEvent, is_pasting: *bool, now_ms: i64, fallback: ?ui.KeyEvent) !bool {
         try self.ensureControllers();
         const controllers = self.controllers orelse return false;
-        return editor_input_dispatch.handleKeyEvent(
+        return editor_input_actions.handleKeyEvent(
             self.view.interface(),
             controllers.hover,
             controllers.word_highlighter,
@@ -1076,7 +1077,7 @@ pub const Tab = struct {
             const other = if (side == .original) self.controllers else self.original_controllers;
             if (other) |inactive| inactive.hideHovers();
         }
-        return editor_input_dispatch.handleMouseEvent(view, controllers.hover, controllers.suggest, controllers.editor, event);
+        return editor_input_actions.handleMouseEvent(view, controllers.hover, controllers.suggest, controllers.editor, event);
     }
 
     fn leaveDiffPaneMouse(context: *anyopaque) void {
@@ -1125,7 +1126,7 @@ pub const Tab = struct {
         if (diff.widget.handleDeletedSelectionKey(event)) return true;
         self.ensureControllers() catch return diff.handleKey(event);
         const controllers = (if (diff.widget.focused == .original) self.original_controllers else self.controllers) orelse return diff.handleKey(event);
-        _ = editor_input_dispatch.handleKeyEvent(controllers.view.interface(), controllers.hover, controllers.word_highlighter, controllers.suggest, controllers.editor, event, &diff.widget.is_pasting, time_compat.milliTimestamp(controllers.editor.clockIo()), null) catch return false;
+        _ = editor_input_actions.handleKeyEvent(controllers.view.interface(), controllers.hover, controllers.word_highlighter, controllers.suggest, controllers.editor, event, &diff.widget.is_pasting, time_compat.milliTimestamp(controllers.editor.clockIo()), null) catch return false;
         diff.widget.syncScrollAfterInput();
         return true;
     }
@@ -2297,7 +2298,7 @@ pub const MultiDiffBindingServices = struct {
     fn handleKey(context: *anyopaque, event: *ui.KeyEvent) !bool {
         const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));
         const controllers = if (self.widget.focused == .original) self.original else self.modified;
-        _ = try editor_input_dispatch.handleKeyEvent(controllers.view.interface(), controllers.hover, controllers.word_highlighter, controllers.suggest, controllers.editor, event, &self.widget.is_pasting, time_compat.milliTimestamp(controllers.editor.clockIo()), null);
+        _ = try editor_input_actions.handleKeyEvent(controllers.view.interface(), controllers.hover, controllers.word_highlighter, controllers.suggest, controllers.editor, event, &self.widget.is_pasting, time_compat.milliTimestamp(controllers.editor.clockIo()), null);
         return true;
     }
     fn handleMouse(context: *anyopaque, side: @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").Side, view: *View, event: *ui.MouseEvent) !bool {
@@ -2305,7 +2306,7 @@ pub const MultiDiffBindingServices = struct {
         const controllers = if (side == .original) self.original else self.modified;
         const other = if (side == .original) self.modified else self.original;
         if (event.kind == .move) other.hideHovers();
-        return editor_input_dispatch.handleMouseEvent(view, controllers.hover, controllers.suggest, controllers.editor, event);
+        return editor_input_actions.handleMouseEvent(view, controllers.hover, controllers.suggest, controllers.editor, event);
     }
     fn leaveMouse(context: *anyopaque) void {
         const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));

@@ -36,12 +36,6 @@ src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/e
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/smartSelect/browser/smartSelect.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/snippet/browser/snippetController2.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig -> src/vs/editor/contrib/hover/browser/contentHoverController.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig -> src/vs/editor/contrib/hover/browser/glyphHoverController.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig -> src/vs/editor/contrib/hover/browser/hoverTypes.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig -> src/vs/editor/contrib/snippet/browser/snippetController2.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig -> src/vs/editor/contrib/suggest/browser/suggestController.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig -> src/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig
 src/vs/editor/browser/widget/codeEditor/terminalEditorView.zig -> src/vs/editor/contrib/inlineCompletions/browser/ghostText.zig
 src/vs/editor/browser/widget/codeEditor/terminalEditorView.zig -> src/vs/editor/contrib/stickyScroll/browser/stickyScrollHost.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/browser/extensionEditor.zig
