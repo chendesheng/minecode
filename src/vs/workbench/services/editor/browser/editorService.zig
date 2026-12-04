@@ -8,7 +8,6 @@ const ui = @import("ui");
 const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = editor_mod.Editor;
 const FileEditorInput = @import("../../../common/editor/fileEditorInput.zig").FileEditorInput;
-const ImagePreviewEditorInput = @import("../../../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const text_files = @import("../../textfile/common/textFileService.zig");
 const TextModelResolverService = @import("../../textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
 const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
@@ -191,13 +190,13 @@ pub const EditorService = struct {
         return .{ .file = input, .resolver = resolver };
     }
 
-    pub fn findOpenImageInput(self: EditorService, io: std.Io, path: []const u8) ?*ImagePreviewEditorInput {
+    pub fn findOpenImageInput(self: EditorService, io: std.Io, path: []const u8) ?editor_pane.ImageInput {
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                const input = tab.image_input orelse continue;
-                if (!text_files.samePath(self.part.allocator, io, input.path, path)) continue;
-                if (!pane.group.model.contains(.{ .input = &input.base }, .{})) continue;
-                return input;
+                const handle = tab.imageHandle() orelse continue;
+                if (!text_files.samePath(self.part.allocator, io, handle.path, path)) continue;
+                if (!pane.group.model.contains(.{ .input = handle.base }, .{})) continue;
+                return handle;
             }
         }
         return null;
@@ -1291,7 +1290,7 @@ pub const EditorOpening = struct {
         return (EditorService{ .part = self.part }).findResolvedFileInput(self.io, path);
     }
 
-    fn findOpenImageInput(self: *EditorOpening, path: []const u8) ?*ImagePreviewEditorInput {
+    fn findOpenImageInput(self: *EditorOpening, path: []const u8) ?editor_pane.ImageInput {
         return (EditorService{ .part = self.part }).findOpenImageInput(self.io, path);
     }
 
@@ -1308,11 +1307,11 @@ pub const EditorOpening = struct {
     fn openExistingImageInput(
         self: *EditorOpening,
         path: []const u8,
-        existing: *ImagePreviewEditorInput,
+        existing: editor_pane.ImageInput,
         options: OpenOptions,
     ) !void {
         const opened = try self.part.service.openEditor(
-            &existing.base,
+            existing.base,
             null,
             .{ .open = .{ .pinned = options.pinned, .active = true } },
         );
@@ -1413,12 +1412,12 @@ pub const EditorOpening = struct {
     }
 
     fn openImagePath(self: *EditorOpening, path: []const u8, options: OpenOptions, window: ?*@import("../../../../base/common/windowDispatch.zig").Queue) !void {
-        const input = try ImagePreviewEditorInput.init(self.allocator, path);
+        const handle = try editor_pane.createImageInput(self.allocator, path);
         var input_owned = true;
-        defer if (input_owned) input.deinit();
+        defer if (input_owned) handle.dispose(handle.context);
 
         const opened = try self.part.service.openEditor(
-            &input.base,
+            handle.base,
             null,
             .{ .open = .{ .pinned = options.pinned, .active = true } },
         );
@@ -1437,11 +1436,11 @@ pub const EditorOpening = struct {
         var owned_tab: ?*Tab = null;
         var mounted = false;
         errdefer if (!mounted) {
-            _ = opened.group.model.closeEditor(&input.base, .UNKNOWN, true) catch {};
+            _ = opened.group.model.closeEditor(handle.base, .UNKNOWN, true) catch {};
             if (owned_tab) |tab| tab.deinit();
         };
         const dimensions = self.host.image_dimensions(self.host.context);
-        const tab = try Tab.initImageFromInput(self.view_factory, self.allocator, self.io, input, dimensions.width, dimensions.height, self.images, window);
+        const tab = try Tab.initImageFromInput(self.view_factory, self.allocator, self.io, handle, dimensions.width, dimensions.height, self.images, window);
         input_owned = false;
         owned_tab = tab;
         try tab.view.setStatusBarVisible(false);

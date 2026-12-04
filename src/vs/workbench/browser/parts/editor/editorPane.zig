@@ -154,7 +154,7 @@ pub const RestoredEditorPanes = struct {
 
     pub fn createPane(self: RestoredEditorPanes, allocator: Allocator, input: *EditorInput) !?*Tab {
         if (std.mem.eql(u8, input.type_id, ImagePreviewEditorInput.ID)) {
-            return try Tab.initImageFromInput(self.view_factory, allocator, self.io, @ptrCast(@alignCast(input.impl.?)), self.width, self.height, self.images, null);
+            return try Tab.initImageFromInput(self.view_factory, allocator, self.io, imageHandleFrom(@ptrCast(@alignCast(input.impl.?))), self.width, self.height, self.images, null);
         }
         if (@import("../../../common/editor/diffEditorInput.zig").is(input)) |diff_input| {
             const diff = try DiffView.createFromInput(self.view_factory, allocator, self.io, diff_input, self.width, self.height, self.diff_options);
@@ -204,6 +204,36 @@ pub const SettingsJsonRendererHandle = struct {
     context: *anyopaque,
     deinit: *const fn (*anyopaque) void,
 };
+
+/// Type-erased image preview input for the editor service. The media-preview
+/// contribution owns the concrete input; the service uses this handle to open,
+/// find and dispose it without importing the contribution.
+pub const ImageInput = struct {
+    allocator: Allocator,
+    base: *@import("../../../common/editor/editorInput.zig").EditorInput,
+    context: *anyopaque,
+    path: []const u8,
+    dispose: *const fn (*anyopaque) void,
+};
+
+pub fn imageHandleFrom(input: *ImagePreviewEditorInput) ImageInput {
+    return .{
+        .allocator = input.allocator,
+        .base = &input.base,
+        .context = input,
+        .path = input.path,
+        .dispose = disposeImageInput,
+    };
+}
+
+pub fn createImageInput(allocator: Allocator, path: []const u8) !ImageInput {
+    return imageHandleFrom(try ImagePreviewEditorInput.init(allocator, path));
+}
+
+fn disposeImageInput(context: *anyopaque) void {
+    const input: *ImagePreviewEditorInput = @ptrCast(@alignCast(context));
+    input.deinit();
+}
 
 pub const Tab = struct {
     allocator: Allocator,
@@ -404,16 +434,26 @@ pub const Tab = struct {
         runtime: *ui.image.Runtime,
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue,
     ) !*Tab {
-        const input = try ImagePreviewEditorInput.init(allocator, path);
-        errdefer input.deinit();
-        return initImageFromInput(factory, allocator, io, input, width, height, runtime, window);
+        const handle = try createImageInput(allocator, path);
+        return initImageFromInput(factory, allocator, io, handle, width, height, runtime, window) catch |err| {
+            handle.dispose(handle.context);
+            return err;
+        };
+    }
+
+    pub fn imageHandleOf(input: *ImagePreviewEditorInput) ImageInput {
+        return imageHandleFrom(input);
+    }
+
+    pub fn imageHandle(self: *const Tab) ?ImageInput {
+        return if (self.image_input) |input| imageHandleFrom(input) else null;
     }
 
     pub fn initImageFromInput(
         factory: EditorViewFactory,
         allocator: Allocator,
         io: Io,
-        image_input: *ImagePreviewEditorInput,
+        image_handle: ImageInput,
         width: usize,
         height: usize,
         runtime: *ui.image.Runtime,
@@ -421,6 +461,7 @@ pub const Tab = struct {
     ) !*Tab {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
+        const image_input: *ImagePreviewEditorInput = @ptrCast(@alignCast(image_handle.context));
 
         const editor = try Editor.createFromText(allocator, io, "", image_input.path, width, height);
         errdefer {

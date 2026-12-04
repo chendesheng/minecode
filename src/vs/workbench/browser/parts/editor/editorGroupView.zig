@@ -412,7 +412,7 @@ pub fn EditorGroupView(comptime View: type) type {
                     host.view_factory,
                     self.allocator,
                     host.io,
-                    copied_input,
+                    TabType.imageHandleOf(copied_input),
                     dims.width,
                     dims.height,
                     host.images,
