@@ -190,9 +190,12 @@ output. Results are retained for the current window, not across restart.
 
 ## Install layout
 
-Tagged releases publish archives for Linux (x86_64 and aarch64 musl), macOS
-(Apple Silicon) and Windows (x86_64). Extract an archive and run
-`bin/minecode` from it.
+Stable tagged releases and every successful `main` build publish archives
+for Linux (x86_64 and aarch64 musl), macOS (Apple Silicon) and Windows
+(x86_64) on [GitHub Releases](https://github.com/chendesheng/minecode/releases).
+Main builds are commit-specific prereleases; the default install script still
+selects the latest stable release. Extract an archive and run `bin/minecode`
+from it.
 
 The executable itself is a single native binary: the editor, workbench, UI,
 terminal engine, Oniguruma and the main syntax grammars are linked or embedded

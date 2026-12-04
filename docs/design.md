@@ -851,10 +851,13 @@ stress and strict reference-conformance reports run separately.
 Linux aarch64 musl, macOS arm64 and Windows x86_64 on native runners, using
 `-Donig-static=true` so the binary has no runtime `libonig` dependency. Every
 push to `main` produces downloadable, commit-versioned archives and SHA-256
-checksums in the workflow's artifacts (for example, `0.4.0-g0123456789ab`).
-A pushed `v*` tag additionally publishes the archives to GitHub Releases;
-tagged archives retain their tag-based names for installer compatibility,
-while the embedded version includes build metadata (`0.4.0+g0123456789ab`).
+checksums (for example, `0.4.0-g0123456789ab`) and publishes them together as
+a `main-<full-commit-SHA>` GitHub prerelease targeting that exact commit.
+A pushed `v*` tag publishes a stable GitHub release; tagged archives retain
+their tag-based names for installer compatibility, while the embedded version
+includes build metadata (`0.4.0+g0123456789ab`). The publisher verifies all four
+platform archives and checksums before creating either release. Main prereleases
+do not replace the installer's default stable release.
 Both builds report the full commit on the second line of `minecode --version`.
 `workflow_dispatch` builds snapshot artifacts without publishing.
 

@@ -172,7 +172,7 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -183,10 +183,36 @@ jobs:
           pattern: minecode-*
           merge-multiple: true
           path: dist
-      - name: List release assets
-        run: ls -lh dist
-      - uses: softprops/action-gh-release@v2
+      - name: Verify release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          shopt -s nullglob
+          for target in linux-x86_64 linux-aarch64-musl macos-arm64 windows-x86_64; do
+            archives=(dist/minecode-*-"$target".tar.gz dist/minecode-*-"$target".zip)
+            test "${#archives[@]}" -eq 1
+            test -f "${archives[0]}.sha256"
+          done
+          (cd dist && sha256sum -c -- *.sha256)
+      - name: Publish stable tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
         with:
           files: dist/*
           generate_release_notes: true
+          fail_on_unmatched_files: true
+      - name: Publish main-branch prerelease
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: main-${{ github.sha }}
+          target_commitish: ${{ github.sha }}
+          name: Main build ${{ github.sha }}
+          body: |
+            Development build from main commit ${{ github.sha }}.
+            Contains platform archives and their SHA-256 checksums.
+          prerelease: true
+          make_latest: false
+          files: dist/*
           fail_on_unmatched_files: true
