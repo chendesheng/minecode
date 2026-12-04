@@ -51,9 +51,9 @@ const TuiHoverProvider = @import("../../../../editor/contrib/hover/browser/termi
 const completion = @import("../../../../editor/common/languages/completion.zig");
 const LanguageFeaturesService = @import("../../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
-const WebviewInput = @import("../../../contrib/webviewPanel/browser/webviewEditorInput.zig").WebviewInput;
 const groups = @import("../../../services/editor/common/editorGroupsService.zig");
-const MarkdownPreview = @import("../../../contrib/markdown/browser/markdownPreview.zig").MarkdownPreview;
+const markdown_preview_mod = @import("../../../contrib/markdown/browser/markdownPreview.zig");
+const MarkdownPreview = markdown_preview_mod.MarkdownPreview;
 const MarkdownPreviewConfig = @import("../../../contrib/markdown/browser/markdownPreviewConfig.zig").MarkdownPreviewConfig;
 const StickyScrollHost = @import("../../../../editor/contrib/stickyScroll/browser/stickyScrollHost.zig").StickyScrollHost;
 const StickyScrollController = @import("../../../../editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController;
@@ -237,7 +237,10 @@ pub const Tab = struct {
     // Dynamic previews are singleton webview inputs. In-place previews keep
     // the file input so edits, dirty state and undo survive switching back.
     markdown_panel: ?struct {
-        input: *WebviewInput,
+        input: *@import("../../../common/editor/editorInput.zig").EditorInput,
+        context: *anyopaque,
+        dispose: *const fn (*anyopaque) void,
+        set_title: *const fn (*anyopaque, []const u8) anyerror!void,
         source: *FileEditorInput,
         source_group: u32,
     } = null,
@@ -1371,9 +1374,9 @@ pub const Tab = struct {
         errdefer allocator.destroy(self);
         const title = try std.fmt.allocPrint(allocator, "Preview {s}", .{source.base.getName()});
         defer allocator.free(title);
-        const input = try WebviewInput.init(allocator, "markdown.preview", title);
-        errdefer input.deinit();
-        const editor = try Editor.createFromText(allocator, source.editor.io, "", input.resource, 1, 1);
+        const panel_input = try markdown_preview_mod.createPanelInput(allocator, title);
+        errdefer panel_input.dispose(panel_input.context);
+        const editor = try Editor.createFromText(allocator, source.editor.io, "", panel_input.resource_path, 1, 1);
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
@@ -1381,10 +1384,10 @@ pub const Tab = struct {
         editor.setReadOnly(true);
         const view = try factory(allocator, editor);
         errdefer view.deinit();
-        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = &input.base, .image_runtime = runtime, .async_io = async_io, .window = window };
+        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = panel_input.input, .image_runtime = runtime, .async_io = async_io, .window = window };
         const preview = try self.createMarkdownPreview(source.editor, config, palette);
         errdefer preview.deinit();
-        self.markdown_panel = .{ .input = input, .source = source.retain(), .source_group = group.id };
+        self.markdown_panel = .{ .input = panel_input.input, .context = panel_input.context, .dispose = panel_input.dispose, .set_title = panel_input.set_title, .source = source.retain(), .source_group = group.id };
         self.markdown_preview = preview;
         return self;
     }
@@ -1409,7 +1412,7 @@ pub const Tab = struct {
         errdefer preview.deinit();
         const title = try std.fmt.allocPrint(self.allocator, "Preview {s}", .{source.base.getName()});
         defer self.allocator.free(title);
-        try panel.input.setWebviewTitle(title);
+        try panel.set_title(panel.context, title);
         old.deinit();
         panel.source.deinit();
         panel.source = source.retain();
@@ -1577,7 +1580,7 @@ pub const Tab = struct {
             self.allocator.destroy(self.editor);
             input.deinit();
         } else if (self.markdown_panel) |panel| {
-            panel.input.deinit();
+            panel.dispose(panel.context);
             panel.source.deinit();
             self.editor.deinit();
             self.allocator.destroy(self.editor);

@@ -26,7 +26,41 @@ const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorW
 const Position = @import("../../../../editor/common/core/position.zig").Position;
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
+const editor_input = @import("../../../common/editor/editorInput.zig");
+const WebviewInput = @import("../../webviewPanel/browser/webviewEditorInput.zig").WebviewInput;
 const DeadlineTimer = @import("../../../../base/common/deadlineTimer.zig").DeadlineTimer;
+/// Type-erased editor input for a dynamic preview tab. The workbench tab
+/// stores only the common input contract and the lifecycle callbacks.
+pub const PanelInput = struct {
+    input: *editor_input.EditorInput,
+    /// Webview resource string, borrowed from the input.
+    resource_path: []const u8,
+    context: *anyopaque,
+    dispose: *const fn (*anyopaque) void,
+    set_title: *const fn (*anyopaque, []const u8) anyerror!void,
+};
+
+pub fn createPanelInput(allocator: Allocator, title: []const u8) !PanelInput {
+    const input = try WebviewInput.init(allocator, "markdown.preview", title);
+    return .{
+        .input = &input.base,
+        .resource_path = input.resource,
+        .context = input,
+        .dispose = disposePanelInput,
+        .set_title = setPanelTitle,
+    };
+}
+
+fn disposePanelInput(context: *anyopaque) void {
+    const input: *WebviewInput = @ptrCast(@alignCast(context));
+    input.deinit();
+}
+
+fn setPanelTitle(context: *anyopaque, title: []const u8) anyerror!void {
+    const input: *WebviewInput = @ptrCast(@alignCast(context));
+    try input.setWebviewTitle(title);
+}
+
 const ModelContentChanged = @import("../../../../editor/common/textModelEvents.zig").InternalModelContentChangeEvent;
 const viewEvents = @import("../../../../editor/common/viewEvents.zig");
 const ViewEventHandler = @import("../../../../editor/common/viewEventHandler.zig").ViewEventHandler;
