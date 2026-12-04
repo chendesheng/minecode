@@ -153,6 +153,18 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(layout.renderSideBySide(new_options, false, false));
         }
 
+        test "diffEditorWidget: derives show-moves and true-inline options" {
+            const widget = try DiffEditorWidget.create(View.init, testing.allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nB\nc", "Original", "Modified", 1200, 8, .{ .show_moves = true, .use_true_inline_view = true });
+            defer widget.destroy();
+            try testing.expect(widget.sideBySide());
+            try testing.expect(widget.showMoves());
+            try testing.expect(!widget.useTrueInlineView());
+            widget.layout(10, 8);
+            try testing.expect(!widget.sideBySide());
+            try testing.expect(!widget.showMoves());
+            try testing.expect(widget.useTrueInlineView());
+        }
+
         test "diffEditorOptions: keeps auto layout after a non-resize layout change" {
             const option_mod = @import("../../../browser/widget/diffEditor/diffEditorOptions.zig");
             const options: option_mod.Options = .{ .minimum_side_by_side_width = 900 };
