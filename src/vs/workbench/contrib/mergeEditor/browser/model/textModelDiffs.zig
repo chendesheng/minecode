@@ -283,8 +283,8 @@ pub const TextModelDiffs = struct {
             freeEditOperationsSlice(edits, self.allocator);
         }
 
-        var new_diffs = ArrayList(DetailedLineRangeMapping).init(self.allocator);
-        defer new_diffs.deinit();
+        var new_diffs: std.ArrayList(DetailedLineRangeMapping) = .empty;
+        defer new_diffs.deinit(self.allocator);
         errdefer deinitDiffContents(self.allocator, new_diffs.items);
 
         var cumulative_delta: isize = 0;
@@ -295,13 +295,13 @@ pub const TextModelDiffs = struct {
                     @as(isize, @intCast(diff.output_range.length()));
                 removed_cursor += 1;
             } else if (cumulative_delta != 0) {
-                try new_diffs.append(try diff.addOutputLineDelta(self.allocator, cumulative_delta));
+                try new_diffs.append(self.allocator, try diff.addOutputLineDelta(self.allocator, cumulative_delta));
             } else {
-                try new_diffs.append(try diff.clone(self.allocator));
+                try new_diffs.append(self.allocator, try diff.clone(self.allocator));
             }
         }
 
-        const owned = try new_diffs.toOwnedSlice();
+        const owned = try new_diffs.toOwnedSlice(self.allocator);
         try self.replaceDiffsWithManualUpdate(owned, tx);
     }
 
@@ -319,8 +319,8 @@ pub const TextModelDiffs = struct {
 
         var first_after = false;
         var delta: isize = 0;
-        var new_diffs = ArrayList(DetailedLineRangeMapping).init(self.allocator);
-        defer new_diffs.deinit();
+        var new_diffs: std.ArrayList(DetailedLineRangeMapping) = .empty;
+        defer new_diffs.deinit(self.allocator);
         errdefer deinitDiffContents(self.allocator, new_diffs.items);
 
         for (self.diffs_observable.value) |diff| {
@@ -329,14 +329,14 @@ pub const TextModelDiffs = struct {
             } else if (diff.input_range.isAfter(edit.range)) {
                 if (!first_after) {
                     first_after = true;
-                    try new_diffs.append(try edit_mapping.addOutputLineDelta(self.allocator, delta));
+                    try new_diffs.append(self.allocator, try edit_mapping.addOutputLineDelta(self.allocator, delta));
                 }
-                try new_diffs.append(try diff.addOutputLineDelta(
+                try new_diffs.append(self.allocator, try diff.addOutputLineDelta(
                     self.allocator,
                     @as(isize, @intCast(edit.new_lines.len)) - @as(isize, @intCast(edit.range.length())),
                 ));
             } else {
-                try new_diffs.append(try diff.clone(self.allocator));
+                try new_diffs.append(self.allocator, try diff.clone(self.allocator));
             }
 
             if (!first_after) {
@@ -347,7 +347,7 @@ pub const TextModelDiffs = struct {
 
         if (!first_after) {
             first_after = true;
-            try new_diffs.append(try edit_mapping.addOutputLineDelta(self.allocator, delta));
+            try new_diffs.append(self.allocator, try edit_mapping.addOutputLineDelta(self.allocator, delta));
         }
 
         const shifted_edit = LineRangeEdit.initBorrowed(edit.range.delta(delta), edit.new_lines);
@@ -358,7 +358,7 @@ pub const TextModelDiffs = struct {
         };
         freeEditOperationsSlice(edits, self.allocator);
 
-        const owned = try new_diffs.toOwnedSlice();
+        const owned = try new_diffs.toOwnedSlice(self.allocator);
         try self.replaceDiffsWithManualUpdate(owned, tx);
     }
 

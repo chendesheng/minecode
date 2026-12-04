@@ -391,12 +391,12 @@ pub fn lineRangeMappingFromRangeMappings(
         return allocator.alloc(DetailedLineRangeMapping, 0);
     }
 
-    var changes = ArrayList(DetailedLineRangeMapping).init(allocator);
+    var changes: std.ArrayList(DetailedLineRangeMapping) = .empty;
     errdefer {
         for (changes.items) |*change| {
             change.deinit(allocator);
         }
-        changes.deinit();
+        changes.deinit(allocator);
     }
 
     var group_start: usize = 0;
@@ -413,7 +413,7 @@ pub fn lineRangeMappingFromRangeMappings(
         if (!touches) {
             const inner = try allocator.dupe(RangeMapping, alignments[group_start..idx]);
             errdefer allocator.free(inner);
-            try changes.append(DetailedLineRangeMapping.init(group_original, group_modified, inner));
+            try changes.append(allocator, DetailedLineRangeMapping.init(group_original, group_modified, inner));
             group_start = idx;
             group_original = bounds.original;
             group_modified = bounds.modified;
@@ -428,7 +428,7 @@ pub fn lineRangeMappingFromRangeMappings(
     {
         const inner = try allocator.dupe(RangeMapping, alignments[group_start..]);
         errdefer allocator.free(inner);
-        try changes.append(DetailedLineRangeMapping.init(group_original, group_modified, inner));
+        try changes.append(allocator, DetailedLineRangeMapping.init(group_original, group_modified, inner));
     }
 
     if (!dont_assert_start_line and changes.items.len > 0) {
@@ -457,7 +457,7 @@ pub fn lineRangeMappingFromRangeMappings(
         }
     }
 
-    return changes.toOwnedSlice();
+    return changes.toOwnedSlice(allocator);
 }
 
 fn getLineRangeMappingBounds(

@@ -849,12 +849,12 @@ pub const LegacyLinesDiffComputer = struct {
         var result = try diff_computer.computeDiff();
         defer result.deinit();
 
-        var changes = try ArrayList(DetailedLineRangeMapping).initCapacity(allocator, result.changes.items.len);
+        var changes = try std.ArrayList(DetailedLineRangeMapping).initCapacity(allocator, result.changes.items.len);
         errdefer {
             for (changes.items) |*change| {
                 change.deinit(allocator);
             }
-            changes.deinit();
+            changes.deinit(allocator);
         }
 
         for (result.changes.items) |line_change| {
@@ -938,7 +938,7 @@ pub const LegacyLinesDiffComputer = struct {
         }
 
         const moves = try allocator.alloc(lines_diff_computer.MovedText, 0);
-        return LinesDiff.init(allocator, try changes.toOwnedSlice(), moves, result.quitEarly);
+        return LinesDiff.init(allocator, try changes.toOwnedSlice(allocator), moves, result.quitEarly);
     }
 
     fn computeDiffAny(
