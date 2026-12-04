@@ -103,19 +103,19 @@ const RuleEntry = struct {
 pub const KeybindingsRegistry = struct {
     allocator: Allocator,
     next_group: u64 = 0,
-    items: ArrayList(ItemEntry),
-    rules: ArrayList(RuleEntry),
-    extension_items: ArrayList(*IKeybindingItem),
-    aliases: ArrayList(KeybindingAlias),
+    items: std.ArrayList(ItemEntry),
+    rules: std.ArrayList(RuleEntry),
+    extension_items: std.ArrayList(*IKeybindingItem),
+    aliases: std.ArrayList(KeybindingAlias),
     commands: ?*commands.CommandRegistry = null,
 
     pub fn init(allocator: Allocator) KeybindingsRegistry {
         return .{
             .allocator = allocator,
-            .items = ArrayList(ItemEntry).init(allocator),
-            .rules = ArrayList(RuleEntry).init(allocator),
-            .extension_items = ArrayList(*IKeybindingItem).init(allocator),
-            .aliases = ArrayList(KeybindingAlias).init(allocator),
+            .items = .empty,
+            .rules = .empty,
+            .extension_items = .empty,
+            .aliases = .empty,
         };
     }
 
@@ -124,14 +124,14 @@ pub const KeybindingsRegistry = struct {
             entry.item.deinit(self.allocator);
             self.allocator.destroy(entry.item);
         }
-        self.items.deinit();
+        self.items.deinit(self.allocator);
         for (self.extension_items.items) |item| {
             item.deinit(self.allocator);
             self.allocator.destroy(item);
         }
-        self.extension_items.deinit();
-        self.rules.deinit();
-        self.aliases.deinit();
+        self.extension_items.deinit(self.allocator);
+        self.rules.deinit(self.allocator);
+        self.aliases.deinit(self.allocator);
     }
 
     pub fn setCommandRegistry(self: *KeybindingsRegistry, registry: *commands.CommandRegistry) void {
@@ -163,7 +163,7 @@ pub const KeybindingsRegistry = struct {
 
         try self.registerRule(group, rule, platform.OS);
 
-        try self.rules.append(.{ .group = group, .rule = rule });
+        try self.rules.append(self.allocator, .{ .group = group, .rule = rule });
         return .{ .registry = self, .group = group };
     }
 
@@ -212,7 +212,7 @@ pub const KeybindingsRegistry = struct {
             .weight1 = rule.weight,
             .weight2 = weight2,
         };
-        try self.items.append(.{ .group = group, .item = item });
+        try self.items.append(self.allocator, .{ .group = group, .item = item });
     }
 
     /// Replaces the extension keybindings. The registry takes ownership of the
@@ -238,7 +238,7 @@ pub const KeybindingsRegistry = struct {
                 .extensionId = rule.extension_id,
                 .isBuiltinExtension = rule.is_builtin_extension orelse false,
             };
-            try self.extension_items.append(item);
+            try self.extension_items.append(self.allocator, item);
         }
     }
 
