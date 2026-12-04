@@ -58,8 +58,8 @@ Measurements on `minecode` (1,155 reachable `.zig` files / 443K LOC / 76,105 Zig
 | Top-level `base ← platform ← editor ← workbench` | Acyclic (`platform → editor`: 3 agent-host diff worker edges) | **Strictly acyclic (0 reverse edges)** | Matches / cleaner (`check-workbench` enforced) |
 | `editor/common → editor/browser` | 0 edges | **0 prod edges** (5 test-only edges in `viewModelImpl.zig`) | Move test helpers out of `viewModelImpl.zig` |
 | `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **32 prod edges** | **Major divergence** (`codeEditorWidgetTerminal` [17], `codeEditorWidgetTerminalInput` [6], `editorCss` [1], …) |
-| `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **20 prod edges** | **Major divergence** (`editorPane` [19], `textDiffEditor` [1]) |
-| `workbench/services → workbench/contrib` | **0 edges (acyclic!)** | **6 prod edges** | **Major divergence** (all in `editorService.zig`) |
+| `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **18 prod edges** | **Major divergence** (`editorPane` [18]) |
+| `workbench/services → workbench/contrib` | **0 edges (acyclic!)** | **5 prod edges** | **Major divergence** (all in `editorService.zig`) |
 | `workbench/browser → workbench.common.main` | **0 edges** | **0 prod edges** | Matches upstream (host hook in `workbench.zig`) |
 | `workbench/services → workbench/api` | **0 edges** | **0 prod edges** | Matches upstream (`api/common/extHostProxy.zig` owns the table) |
 | `workbench/common → workbench/services` | Present (part of upstream core workbench SCC) | 3 prod edges | Matches upstream |
@@ -508,7 +508,10 @@ reads multi-diff context keys through a `MultiDiffView` callback bundle, so
 copying moved behind `Tab.copyImageInput`. The merged quick-access
 service/provider registry moved to `contrib/quickaccess/browser/quickAccess.zig`,
 since it composes the contribution's providers. The image-preview predicate
-is a host callback and the markdown preview computes its own visible line. The editor group also reuses the
+is a host callback and the markdown preview computes its own visible line.
+The terminal file input moved to `workbench/common/editor/fileEditorInput.zig`
+(the files contribution keeps its serializer), so the editor pane, diff pane
+and editor service share a common input contract. The editor group also reuses the
 shared cell-geometry helper, carries the active pane id in the window context,
 and no longer names the terminal instance type in its copy callback.
 `api/common/extHostProxy.zig` now owns every generated protocol lookup, and
@@ -516,7 +519,7 @@ the extension host manager receives its two concrete proxy identifiers and
 RPC fallback through options, so `workbench/services` no longer imports
 `workbench/api`.
 
-Remaining production edges (58 exception lines at the last measurement) are
+Remaining production edges (55 exception lines at the last measurement) are
 concentrated in a few hubs that need registries or type-erased contracts:
 `editorPane.zig` (20 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
