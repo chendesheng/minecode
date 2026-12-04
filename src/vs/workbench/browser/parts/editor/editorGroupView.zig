@@ -344,7 +344,9 @@ pub fn EditorGroupView(comptime View: type) type {
             window: *@import("../../../../base/common/windowDispatch.zig").Queue,
             configure: *const fn (*anyopaque, View) void,
             discard: *const fn (*anyopaque, View) void,
-            create_terminal: *const fn (*anyopaque, *Self, *@import("../../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance) anyerror!View,
+            /// The terminal instance is owned by the terminal contribution; the
+            /// composition root supplies a callback that casts it back.
+            create_terminal: *const fn (*anyopaque, *Self, *anyopaque) anyerror!View,
         };
 
         /// Upstream copyEditor/doMoveOrCopyEditorAcrossGroups, adapted to the
@@ -354,7 +356,7 @@ pub fn EditorGroupView(comptime View: type) type {
             const TabType = @typeInfo(View).pointer.child;
             const ImagePreviewEditorInput = @import("../../../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
             if (tab.terminalInstance()) |parent| {
-                const copy = try host.create_terminal(host.context, self, parent);
+                const copy = try host.create_terminal(host.context, self, @ptrCast(parent));
                 if (options.index) |index| _ = try self.group.model.moveEditor(copy.input, index);
                 if (options.sticky) _ = try self.group.model.stick(copy.input);
                 return copy;

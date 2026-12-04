@@ -5424,9 +5424,10 @@ pub const TerminalWorkbench = struct {
         if (self.language_features) |features| tab.attachLanguageRegistry(features);
     }
 
-    fn copyTerminalPane(context: *anyopaque, target: *GroupPane, parent: *terminal_service_mod.TerminalInstance) !*Tab {
+    fn copyTerminalPane(context: *anyopaque, target: *GroupPane, parent: *anyopaque) !*Tab {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        return self.createTerminalInEditor(target, parent);
+        const instance: *terminal_service_mod.TerminalInstance = @ptrCast(@alignCast(parent));
+        return self.createTerminalInEditor(target, instance);
     }
 
     pub fn closeActive(self: *TerminalWorkbench) !bool {
