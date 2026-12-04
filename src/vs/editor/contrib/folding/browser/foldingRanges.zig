@@ -313,12 +313,12 @@ pub fn sanitizeAndMerge(allocator: Allocator, ranges_a: RangeInput, ranges_b: Ra
     var next_a = ranges_a.get(0);
     var next_b = ranges_b.get(0);
 
-    var stacked = ArrayList(FoldRange).init(allocator);
-    defer stacked.deinit();
+    var stacked: std.ArrayList(FoldRange) = .empty;
+    defer stacked.deinit(allocator);
     var top_stacked: ?FoldRange = null;
     var prev_line_number: usize = 0;
-    var result = ArrayList(FoldRange).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(FoldRange) = .empty;
+    errdefer result.deinit(allocator);
 
     while (next_a != null or next_b != null) {
         var use_range: ?FoldRange = null;
@@ -365,13 +365,13 @@ pub fn sanitizeAndMerge(allocator: Allocator, ranges_a: RangeInput, ranges_b: Ra
                 candidate.endLineNumber <= max_line and
                 (top_stacked == null or top_stacked.?.endLineNumber >= candidate.endLineNumber))
             {
-                try result.append(candidate);
+                try result.append(allocator, candidate);
                 prev_line_number = candidate.startLineNumber;
-                if (top_stacked) |top| try stacked.append(top);
+                if (top_stacked) |top| try stacked.append(allocator, top);
                 top_stacked = candidate;
             }
         }
     }
 
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
