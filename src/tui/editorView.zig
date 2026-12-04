@@ -476,7 +476,7 @@ pub const View = struct {
     render_count: usize = 0,
     last_bracket_generation: ?usize = null,
     /// Contribution callbacks notified after `editor.*` view settings change.
-    configuration_listeners: std.array_list.Managed(ConfigurationListener),
+    configuration_listeners: std.ArrayList(ConfigurationListener),
     tab_focus: ?*@import("../vs/editor/browser/config/tabFocus.zig").TabFocus = null,
     tab_focus_listener: ?usize = null,
     /// Bridges the terminal editor to the ported `ViewLines` stack. The
@@ -517,7 +517,7 @@ pub const View = struct {
             .ghost_text = .{ .editor = editor },
             .surface = undefined,
             .block_nodes = std.array_list.Managed(*ui.Node).init(allocator),
-            .configuration_listeners = std.array_list.Managed(ConfigurationListener).init(allocator),
+            .configuration_listeners = .empty,
             .terminal_view_host = undefined,
         };
         self.refreshBracketHighlightColors();
@@ -551,7 +551,7 @@ pub const View = struct {
         self.block_nodes.deinit();
         self.clearPaintStyles();
         self.paint_styles.deinit(self.allocator);
-        self.configuration_listeners.deinit();
+        self.configuration_listeners.deinit(self.allocator);
         if (self.aria_label) |label| self.allocator.free(label);
         _ = self.terminal_view_host.viewRef().removeContentWidget("glyph-tooltip");
         self.terminal_view_host.deinit();
@@ -742,7 +742,7 @@ pub const View = struct {
 
     /// Registers a contribution callback invoked after view settings change.
     pub fn addConfigurationListener(self: *View, listener: ConfigurationListener) !void {
-        try self.configuration_listeners.append(listener);
+        try self.configuration_listeners.append(self.allocator, listener);
     }
 
     pub fn removeConfigurationListener(self: *View, listener: ConfigurationListener) void {
