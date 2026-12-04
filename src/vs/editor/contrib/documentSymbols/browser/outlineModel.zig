@@ -107,9 +107,9 @@ pub const OutlineModel = struct {
         } else if (self.groups.len > 1) {
             // The terminal outline view has one provider group per row section;
             // expose all element roots for callers that only flatten the tree.
-            var roots = std.array_list.Managed(*OutlineElement).init(arena);
-            for (self.groups) |group| try roots.appendSlice(group.children);
-            self.roots = try roots.toOwnedSlice();
+            var roots: std.ArrayList(*OutlineElement) = .empty;
+            for (self.groups) |group| try roots.appendSlice(arena, group.children);
+            self.roots = try roots.toOwnedSlice(arena);
         }
     }
 
@@ -153,23 +153,24 @@ pub const OutlineModel = struct {
 
     /// Returns the root-to-deepest path whose symbol range contains `position`.
     pub fn elementChain(self: *const OutlineModel, allocator: Allocator, position: Position) ![]*OutlineElement {
-        var chain = std.array_list.Managed(*OutlineElement).init(allocator);
-        errdefer chain.deinit();
+        var chain: std.ArrayList(*OutlineElement) = .empty;
+        errdefer chain.deinit(allocator);
         var owned_position = position;
-        try appendChain(&chain, self.roots, &owned_position);
-        return chain.toOwnedSlice();
+        try appendChain(allocator, &chain, self.roots, &owned_position);
+        return chain.toOwnedSlice(allocator);
     }
 
     fn appendChain(
-        chain: *std.array_list.Managed(*OutlineElement),
+        allocator: Allocator,
+        chain: *std.ArrayList(*OutlineElement),
         elements: []*OutlineElement,
         position: *const Position,
     ) !void {
         for (elements) |element| {
             var range = element.symbol.range;
             if (!range.containsPosition(position)) continue;
-            try chain.append(element);
-            try appendChain(chain, element.children, position);
+            try chain.append(allocator, element);
+            try appendChain(allocator, chain, element.children, position);
             return;
         }
     }
