@@ -35,6 +35,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
+const WorkerIo = @import("ui").WorkerIo;
 
 const git_common = @import("../../../vs/workbench/contrib/git/common/gitService.zig");
 const git_browser = @import("../../../vs/workbench/contrib/git/browser/gitService.zig");
@@ -461,7 +462,24 @@ pub const Git = struct {
         cwd: []const u8,
         stdout_limit: usize,
     ) !std.process.RunResult {
-        var child = try std.process.spawn(self.io, .{
+        // MultiReader's timed batch is thread-affine on Windows (APCs).
+        // Keep spawn, pipe collection and wait on one backing worker rather
+        // than forwarding individual operations through the window fiber.
+        return WorkerIo.workerCall(self.io, runCancelableOnBackend, .{
+            self.allocator, WorkerIo.backingIo(self.io), self.timeout, cancellation, argv, cwd, stdout_limit,
+        });
+    }
+
+    fn runCancelableOnBackend(
+        allocator: Allocator,
+        io: std.Io,
+        timeout: std.Io.Timeout,
+        cancellation: ?*ProcessCancellation,
+        argv: []const []const u8,
+        cwd: []const u8,
+        stdout_limit: usize,
+    ) !std.process.RunResult {
+        var child = try std.process.spawn(io, .{
             .argv = argv,
             .cwd = .{ .path = cwd },
             .progress_node = std.Progress.Node.none,
@@ -470,19 +488,19 @@ pub const Git = struct {
             .stdout = .pipe,
             .stderr = .pipe,
         });
-        defer child.kill(self.io);
+        defer child.kill(io);
         if (cancellation) |state| {
             if (!state.register(&child)) return error.Canceled;
         }
         defer if (cancellation) |state| state.unregister();
         var multi_reader_buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
         var multi_reader: std.Io.File.MultiReader = undefined;
-        multi_reader.init(self.allocator, self.io, multi_reader_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
+        multi_reader.init(allocator, io, multi_reader_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
         defer multi_reader.deinit();
         const stdout_reader = multi_reader.reader(0);
         const stderr_reader = multi_reader.reader(1);
 
-        while (multi_reader.fill(4096, self.timeout)) |_| {
+        while (multi_reader.fill(4096, timeout)) |_| {
             if (stdout_reader.buffered().len > stdout_limit) return error.StreamTooLong;
             if (stderr_reader.buffered().len > stderr_limit) return error.StreamTooLong;
         } else |err| switch (err) {
@@ -493,12 +511,12 @@ pub const Git = struct {
         // clears the child id and reuses its memory.
         if (cancellation) |state| state.unregister();
         try multi_reader.checkAnyError();
-        const term = try child.wait(self.io);
+        const term = try child.wait(io);
         if (cancellation) |state| {
             if (state.isCanceled()) return error.GitFailed;
         }
         const stdout_slice = try multi_reader.toOwnedSlice(0);
-        errdefer self.allocator.free(stdout_slice);
+        errdefer allocator.free(stdout_slice);
         const stderr_slice = try multi_reader.toOwnedSlice(1);
         return .{ .term = term, .stdout = stdout_slice, .stderr = stderr_slice };
     }
@@ -1585,27 +1603,33 @@ pub const Git = struct {
     /// a full pipe. Only argv arrays are passed to the child.
     fn runWithInput(self: *Git, argv: []const []const u8, cwd: []const u8, data: []const u8) !std.process.RunResult {
         if (self.disabled) return error.NoGit;
-        var child = try std.process.spawn(self.io, .{ .argv = argv, .cwd = .{ .path = cwd }, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
-        defer child.kill(self.io);
-        var writer = try self.io.concurrent(writeChildInput, .{ self.io, child.stdin.?, data });
+        return WorkerIo.workerCall(self.io, runWithInputOnBackend, .{
+            self.allocator, WorkerIo.backingIo(self.io), self.timeout, argv, cwd, data,
+        });
+    }
+
+    fn runWithInputOnBackend(allocator: Allocator, io: std.Io, timeout: std.Io.Timeout, argv: []const []const u8, cwd: []const u8, data: []const u8) !std.process.RunResult {
+        var child = try std.process.spawn(io, .{ .argv = argv, .cwd = .{ .path = cwd }, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
+        defer child.kill(io);
+        var writer = try io.concurrent(writeChildInput, .{ io, child.stdin.?, data });
         child.stdin = null; // writer owns and closes its end
-        defer writer.cancel(self.io) catch {};
-        errdefer child.kill(self.io);
+        defer writer.cancel(io) catch {};
+        errdefer child.kill(io);
         var buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
         var reader: std.Io.File.MultiReader = undefined;
-        reader.init(self.allocator, self.io, buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
+        reader.init(allocator, io, buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
         defer reader.deinit();
-        while (reader.fill(4096, self.timeout)) |_| {
+        while (reader.fill(4096, timeout)) |_| {
             if (reader.reader(0).buffered().len > discovery_output_limit or reader.reader(1).buffered().len > stderr_limit) return error.OutputTooLarge;
         } else |err| switch (err) {
             error.EndOfStream => {},
             else => return err,
         }
         try reader.checkAnyError();
-        try writer.await(self.io);
-        const term = try child.wait(self.io);
+        try writer.await(io);
+        const term = try child.wait(io);
         const stdout = try reader.toOwnedSlice(0);
-        errdefer self.allocator.free(stdout);
+        errdefer allocator.free(stdout);
         const stderr = try reader.toOwnedSlice(1);
         return .{ .term = term, .stdout = stdout, .stderr = stderr };
     }
@@ -3391,6 +3415,34 @@ fn gitOk(allocator: Allocator, cwd: []const u8, args: []const []const u8) !bool 
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);
     return result.term.success();
+}
+
+test "integration: Git captures timed process pipes from a WorkerIo fiber" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
+    defer a.free(root);
+    if (!try gitOk(a, root, &.{"init"})) return error.SkipZigTest;
+    var runtime = try WorkerIo.init(a, std.testing.io, .{});
+    defer runtime.deinit();
+    const git = try Git.init(a, .{ .io = runtime.io() });
+    defer git.deinit();
+    const Probe = struct {
+        fn run(g: *Git, cwd: []const u8) !void {
+            const version = try g.run(&.{ g.exe, "--version" }, cwd, discovery_output_limit);
+            defer a.free(version.stdout);
+            defer a.free(version.stderr);
+            try std.testing.expect(version.term.success());
+            try std.testing.expect(std.mem.startsWith(u8, version.stdout, "git version "));
+            const hash = try g.runWithInput(&.{ g.exe, "hash-object", "--stdin" }, cwd, "worker pipe");
+            defer a.free(hash.stdout);
+            defer a.free(hash.stderr);
+            try std.testing.expect(hash.term.success());
+            try std.testing.expect(std.mem.trim(u8, hash.stdout, " \r\n").len > 0);
+        }
+    };
+    try runtime.run(Probe.run, .{ git, root });
 }
 
 test "integration: stage supplied contents without changing the working file or executable mode" {
