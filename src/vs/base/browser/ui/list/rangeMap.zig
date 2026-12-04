@@ -22,8 +22,8 @@ pub fn groupIntersect(
     range: Range,
     groups: []const RangedGroup,
 ) ![]RangedGroup {
-    var result: std.array_list.Managed(RangedGroup) = .init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(RangedGroup) = .empty;
+    errdefer result.deinit(allocator);
 
     for (groups) |group| {
         if (range.start >= group.range.end) continue;
@@ -31,9 +31,9 @@ pub fn groupIntersect(
 
         const intersection = range_mod.intersect(range, group.range);
         if (range_mod.isEmpty(intersection)) continue;
-        try result.append(.{ .range = intersection, .size = group.size });
+        try result.append(allocator, .{ .range = intersection, .size = group.size });
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 /// Shifts a range by `much`.
@@ -46,8 +46,8 @@ pub fn consolidate(
     allocator: std.mem.Allocator,
     groups: []const RangedGroup,
 ) ![]RangedGroup {
-    var result: std.array_list.Managed(RangedGroup) = .init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(RangedGroup) = .empty;
+    errdefer result.deinit(allocator);
 
     var previous: ?*RangedGroup = null;
     for (groups) |group| {
@@ -57,29 +57,29 @@ pub fn consolidate(
                 continue;
             }
         }
-        try result.append(.{ .range = group.range, .size = group.size });
+        try result.append(allocator, .{ .range = group.range, .size = group.size });
         previous = &result.items[result.items.len - 1];
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 pub const RangeMap = struct {
     allocator: std.mem.Allocator,
-    groups: std.array_list.Managed(RangedGroup),
+    groups: std.ArrayList(RangedGroup),
     _size: f64,
     _padding_top: f64,
 
     pub fn init(allocator: std.mem.Allocator, top_padding: f64) RangeMap {
         return .{
             .allocator = allocator,
-            .groups = std.array_list.Managed(RangedGroup).init(allocator),
+            .groups = .empty,
             ._size = top_padding,
             ._padding_top = top_padding,
         };
     }
 
     pub fn deinit(self: *RangeMap) void {
-        self.groups.deinit();
+        self.groups.deinit(self.allocator);
     }
 
     pub fn paddingTop(self: *const RangeMap) f64 {
@@ -97,7 +97,7 @@ pub const RangeMap = struct {
     pub fn setUniformCount(self: *RangeMap, row_count: usize) void {
         self.groups.clearRetainingCapacity();
         if (row_count > 0) {
-            self.groups.append(.{
+            self.groups.append(self.allocator, .{
                 .range = .{ .start = 0, .end = @intCast(row_count) },
                 .size = 1,
             }) catch {};
@@ -131,11 +131,11 @@ pub const RangeMap = struct {
             after[i] = .{ .range = shift(group.range, diff), .size = group.size };
         }
 
-        var combined: std.array_list.Managed(RangedGroup) = .init(self.allocator);
-        defer combined.deinit();
-        try combined.appendSlice(before);
+        var combined: std.ArrayList(RangedGroup) = .empty;
+        defer combined.deinit(self.allocator);
+        try combined.appendSlice(self.allocator, before);
         for (items, 0..) |item, i| {
-            try combined.append(.{
+            try combined.append(self.allocator, .{
                 .range = .{
                     .start = index_i + @as(i64, @intCast(i)),
                     .end = index_i + @as(i64, @intCast(i + 1)),
@@ -143,11 +143,11 @@ pub const RangeMap = struct {
                 .size = item.size,
             });
         }
-        try combined.appendSlice(after);
+        try combined.appendSlice(self.allocator, after);
 
         const consolidated = try consolidate(self.allocator, combined.items);
-        self.groups.deinit();
-        self.groups = std.array_list.Managed(RangedGroup).fromOwnedSlice(self.allocator, consolidated);
+        self.groups.deinit(self.allocator);
+        self.groups = std.ArrayList(RangedGroup).fromOwnedSlice(consolidated);
 
         var total: f64 = self._padding_top;
         for (consolidated) |group| {
