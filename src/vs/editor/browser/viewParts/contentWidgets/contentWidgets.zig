@@ -54,16 +54,16 @@ pub const ViewContentWidgets = struct {
     allocator: Allocator,
     widgets: std.array_list.Managed(IContentWidget),
     /// Retained containers in insertion (registration) order.
-    entries: std.array_list.Managed(ContentWidgetEntry),
-    next_entries: std.array_list.Managed(ContentWidgetEntry),
+    entries: std.ArrayList(ContentWidgetEntry),
+    next_entries: std.ArrayList(ContentWidgetEntry),
     doc: ?*ui.Document = null,
 
     pub fn init(allocator: Allocator) ViewContentWidgets {
         return .{
             .allocator = allocator,
             .widgets = std.array_list.Managed(IContentWidget).init(allocator),
-            .entries = std.array_list.Managed(ContentWidgetEntry).init(allocator),
-            .next_entries = std.array_list.Managed(ContentWidgetEntry).init(allocator),
+            .entries = .empty,
+            .next_entries = .empty,
         };
     }
 
@@ -72,8 +72,8 @@ pub const ViewContentWidgets = struct {
             if (entry.widget.on_before_node_removed) |notify| notify(entry.widget.context);
         }
         self.widgets.deinit();
-        self.entries.deinit();
-        self.next_entries.deinit();
+        self.entries.deinit(self.allocator);
+        self.next_entries.deinit(self.allocator);
     }
 
     pub fn add(self: *ViewContentWidgets, widget: IContentWidget) !void {
@@ -138,7 +138,7 @@ pub const ViewContentWidgets = struct {
             else
                 root;
             const entry = try self.placeEntry(widget, placement.?, target_root, old_index, used);
-            try self.next_entries.append(entry);
+            try self.next_entries.append(self.allocator, entry);
             if (widget.is_focused(widget.context)) {
                 if (widget.focus_node(widget.context)) |node| _ = doc.focus(node);
             }
@@ -148,7 +148,7 @@ pub const ViewContentWidgets = struct {
             if (used[index]) continue;
             self.destroyEntry(entry);
         }
-        std.mem.swap(std.array_list.Managed(ContentWidgetEntry), &self.entries, &self.next_entries);
+        std.mem.swap(std.ArrayList(ContentWidgetEntry), &self.entries, &self.next_entries);
     }
 
     fn findEntry(self: *const ViewContentWidgets, context: *anyopaque) ?usize {
@@ -175,7 +175,7 @@ pub const ViewContentWidgets = struct {
             .height = .{ .cells = 0 },
             .display = if (widget.use_display_none or !widget.is_focused(widget.context)) .none else .block,
         });
-        self.next_entries.append(entry.*) catch {};
+        self.next_entries.append(self.allocator, entry.*) catch {};
     }
 
     fn placeEntry(
