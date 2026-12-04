@@ -188,7 +188,7 @@ comptime {
     _ = @import("./vs/editor/contrib/folding/test/browser/syntaxFold.test.zig");
     _ = @import("./vs/editor/contrib/folding/test/browser/hiddenRangeModel.test.zig");
     _ = @import("./vs/editor/contrib/stickyScroll/test/browser/stickyScroll.test.zig").Tests(@import("./tui/editorView.zig").View);
-    _ = @import("./vs/editor/contrib/folding/browser/foldingDecorations.zig");
+    _ = @import("./vs/editor/browser/viewParts/margin/foldingDecorations.zig");
     _ = @import("./vs/editor/contrib/insertFinalNewLine/browser/insertFinalNewLineCommand.zig");
     _ = @import("./vs/editor/contrib/linesOperations/browser/copyLinesCommand.zig");
 }

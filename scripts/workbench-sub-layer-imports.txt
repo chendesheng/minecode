@@ -16,8 +16,6 @@
 # Core margin view parts paint folding decorations, so this sheet stays in the
 # core editor registry.
 src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/folding/browser/folding_css.zig
-src/vs/editor/browser/view.zig -> src/vs/editor/contrib/folding/browser/foldingDecorations.zig
-src/vs/editor/browser/viewParts/margin/margin.zig -> src/vs/editor/contrib/folding/browser/foldingDecorations.zig
 src/vs/editor/browser/viewParts/margin/margin.zig -> src/vs/editor/contrib/folding/browser/folding_css.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorContributions.zig -> src/vs/editor/contrib/find/browser/findWidget.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorContributions.zig -> src/vs/editor/contrib/folding/browser/folding.zig
@@ -46,7 +44,6 @@ src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig -> src
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig -> src/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig
 src/vs/editor/browser/widget/codeEditor/terminalEditorView.zig -> src/vs/editor/contrib/inlineCompletions/browser/ghostText.zig
 src/vs/editor/browser/widget/codeEditor/terminalEditorView.zig -> src/vs/editor/contrib/stickyScroll/browser/stickyScrollHost.zig
-src/vs/editor/browser/widget/codeEditor/terminalViewHost.zig -> src/vs/editor/contrib/folding/browser/foldingDecorations.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/browser/extensionEditor.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/common/extensionsInput.zig

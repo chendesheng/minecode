@@ -33,7 +33,7 @@ const ui = @import("ui");
 const Editor = @import("./widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const LineNumbersOverlay = @import("./viewParts/lineNumbers/lineNumbers.zig").LineNumbersOverlay;
 const LinesDecorationsOverlay = @import("./viewParts/linesDecorations/linesDecorations.zig").LinesDecorationsOverlay;
-const FoldingDecorationProvider = @import("../contrib/folding/browser/foldingDecorations.zig").FoldingDecorationProvider;
+const FoldingDecorationProvider = @import("./viewParts/margin/foldingDecorations.zig").FoldingDecorationProvider;
 const PositionAffinity = @import("../common/model.zig").PositionAffinity;
 
 const RenderingContext = render_ctx.RenderingContext;
