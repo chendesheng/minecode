@@ -29,8 +29,8 @@ pub const STORAGE_KEY = "workbench.scm.quickDiffProviders.hidden";
 
 pub const QuickDiffService = struct {
     allocator: Allocator,
-    providers_list: std.array_list.Managed(*QuickDiffProvider),
-    sorted_providers: std.array_list.Managed(*QuickDiffProvider),
+    providers_list: std.ArrayList(*QuickDiffProvider),
+    sorted_providers: std.ArrayList(*QuickDiffProvider),
     registrations: std.array_list.Managed(*Registration),
     hidden: std.StringHashMap(void),
     storage: ?*StorageService = null,
@@ -39,8 +39,8 @@ pub const QuickDiffService = struct {
     pub fn init(allocator: Allocator, storage_service: ?*StorageService) QuickDiffService {
         var self = QuickDiffService{
             .allocator = allocator,
-            .providers_list = .init(allocator),
-            .sorted_providers = .init(allocator),
+            .providers_list = .empty,
+            .sorted_providers = .empty,
             .registrations = .init(allocator),
             .hidden = std.StringHashMap(void).init(allocator),
             .storage = storage_service,
@@ -56,8 +56,8 @@ pub const QuickDiffService = struct {
         self.hidden.deinit();
         for (self.registrations.items) |registration| self.allocator.destroy(registration);
         self.registrations.deinit();
-        self.providers_list.deinit();
-        self.sorted_providers.deinit();
+        self.providers_list.deinit(self.allocator);
+        self.sorted_providers.deinit(self.allocator);
         self.on_did_change_providers.deinit();
         self.* = undefined;
     }
@@ -104,8 +104,8 @@ pub const QuickDiffService = struct {
         const present = std.mem.indexOfScalar(*QuickDiffProvider, self.providers_list.items, provider) != null;
         try self.registrations.ensureUnusedCapacity(1);
         if (!present) {
-            try self.providers_list.ensureUnusedCapacity(1);
-            try self.sorted_providers.ensureUnusedCapacity(1);
+            try self.providers_list.ensureUnusedCapacity(self.allocator, 1);
+            try self.sorted_providers.ensureUnusedCapacity(self.allocator, 1);
         }
         const registration = try self.allocator.create(Registration);
         registration.* = .{ .owner = self, .provider = provider };
@@ -139,13 +139,13 @@ pub const QuickDiffService = struct {
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
         const scratch = arena.allocator();
-        var candidates = std.array_list.Managed(*QuickDiffProvider).init(allocator);
-        defer candidates.deinit();
+        var candidates: std.ArrayList(*QuickDiffProvider) = .empty;
+        defer candidates.deinit(allocator);
         for (self.providers_list.items) |provider| {
             if (provider.root_uri) |root| {
                 if (!try std_uri.isEqualOrParent(resource, root, scratch, std.mem.eql(u8, resource.scheme, "file") and (@import("builtin").os.tag == .windows or @import("builtin").os.tag == .macos))) continue;
             }
-            try candidates.append(provider);
+            try candidates.append(allocator, provider);
         }
         // All surviving rooted providers are parents. Upstream sorts those by
         // kind before unrooted providers, whose registration order is retained.
