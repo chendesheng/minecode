@@ -334,19 +334,19 @@ pub const MenuChangeEvent = struct {
 /// Upstream `MenuRegistry`.
 pub const MenuRegistry = struct {
     allocator: Allocator,
-    menus: std.StringHashMap(std.array_list.Managed(MenuEntry)),
+    menus: std.StringHashMap(std.ArrayList(MenuEntry)),
     groups: std.StringHashMap(std.StringHashMap(std.array_list.Managed([]const u8))),
     commands: std.array_hash_map.String(ICommandAction) = .empty,
-    implicit_items: std.array_list.Managed(MenuEntry),
+    implicit_items: std.ArrayList(MenuEntry),
     get_menu_items_calls: std.StringHashMap(usize),
     on_did_change: Emitter(MenuChangeEvent),
 
     pub fn init(allocator: Allocator) MenuRegistry {
         return .{
             .allocator = allocator,
-            .menus = std.StringHashMap(std.array_list.Managed(MenuEntry)).init(allocator),
+            .menus = std.StringHashMap(std.ArrayList(MenuEntry)).init(allocator),
             .groups = std.StringHashMap(std.StringHashMap(std.array_list.Managed([]const u8))).init(allocator),
-            .implicit_items = std.array_list.Managed(MenuEntry).init(allocator),
+            .implicit_items = .empty,
             .get_menu_items_calls = std.StringHashMap(usize).init(allocator),
             .on_did_change = Emitter(MenuChangeEvent).init(allocator),
         };
@@ -354,7 +354,7 @@ pub const MenuRegistry = struct {
 
     pub fn deinit(self: *MenuRegistry) void {
         var iterator = self.menus.valueIterator();
-        while (iterator.next()) |list| list.deinit();
+        while (iterator.next()) |list| list.deinit(self.allocator);
         self.menus.deinit();
         var group_iterator = self.groups.valueIterator();
         while (group_iterator.next()) |map| {
@@ -364,7 +364,7 @@ pub const MenuRegistry = struct {
         }
         self.groups.deinit();
         self.commands.deinit(self.allocator);
-        self.implicit_items.deinit();
+        self.implicit_items.deinit(self.allocator);
         self.get_menu_items_calls.deinit();
         self.on_did_change.deinit();
     }
@@ -414,17 +414,17 @@ pub const MenuRegistry = struct {
         return list.items[list.items.len - 1];
     }
 
-    fn menuList(self: *MenuRegistry, id: MenuId) !*std.array_list.Managed(MenuEntry) {
+    fn menuList(self: *MenuRegistry, id: MenuId) !*std.ArrayList(MenuEntry) {
         const entry = try self.menus.getOrPut(id.id);
         if (!entry.found_existing) {
-            entry.value_ptr.* = std.array_list.Managed(MenuEntry).init(self.allocator);
+            entry.value_ptr.* = .empty;
         }
         return entry.value_ptr;
     }
 
     pub fn appendMenuItem(self: *MenuRegistry, id: MenuId, item: IMenuItem) !void {
         const list = try self.menuList(id);
-        try list.append(.{ .command = item });
+        try list.append(self.allocator, .{ .command = item });
         // The registration is committed before listeners run.
         self.on_did_change.fire(.{ .menu = id }) catch |err| std.log.err("Menu listener failed: {s}", .{@errorName(err)});
     }
@@ -498,7 +498,7 @@ pub const MenuRegistry = struct {
 
     pub fn appendSubmenuItem(self: *MenuRegistry, id: MenuId, item: ISubmenuItem) !void {
         const list = try self.menuList(id);
-        try list.append(.{ .submenu = item });
+        try list.append(self.allocator, .{ .submenu = item });
         try self.on_did_change.fire(.{ .menu = id });
     }
 
@@ -537,7 +537,7 @@ pub const MenuRegistry = struct {
         }
 
         self.implicit_items.clearRetainingCapacity();
-        if (list) |entries| self.implicit_items.appendSlice(entries.items) catch return &.{};
+        if (list) |entries| self.implicit_items.appendSlice(self.allocator, entries.items) catch return &.{};
 
         var explicit = std.StringHashMap(void).init(self.allocator);
         defer explicit.deinit();
@@ -550,7 +550,7 @@ pub const MenuRegistry = struct {
         var iterator = self.commands.iterator();
         while (iterator.next()) |entry| {
             if (explicit.contains(entry.key_ptr.*)) continue;
-            self.implicit_items.append(.{ .command = .{ .command = entry.value_ptr.* } }) catch return self.implicit_items.items;
+            self.implicit_items.append(self.allocator, .{ .command = .{ .command = entry.value_ptr.* } }) catch return self.implicit_items.items;
         }
         return self.implicit_items.items;
     }
