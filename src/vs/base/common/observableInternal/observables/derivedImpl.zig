@@ -128,8 +128,8 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
         is_reader_valid: bool = false,
         destroyed: bool = false,
 
-        dependencies: ArrayList(ErasedObservable),
-        dependencies_to_be_removed: ArrayList(ErasedObservable),
+        dependencies: std.ArrayList(ErasedObservable),
+        dependencies_to_be_removed: std.ArrayList(ErasedObservable),
         change_summary: TChangeSummary,
         has_change_summary: bool = false,
 
@@ -189,8 +189,8 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                 .equality = options.equality,
                 .dispose_value = options.dispose_value,
                 .dispose_value_context = options.dispose_value_context,
-                .dependencies = ArrayList(ErasedObservable).init(allocator),
-                .dependencies_to_be_removed = ArrayList(ErasedObservable).init(allocator),
+                .dependencies = .empty,
+                .dependencies_to_be_removed = .empty,
                 .change_summary = undefined,
             };
             if (tracker) |t| {
@@ -229,8 +229,8 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                 if (self.has_change_summary) tracker.destroyChangeSummary(&self.change_summary);
             }
             if (self.handle_destroy) |callback| callback(self.handle_destroy_context orelse @ptrCast(self));
-            self.dependencies.deinit();
-            self.dependencies_to_be_removed.deinit();
+            self.dependencies.deinit(self.allocator);
+            self.dependencies_to_be_removed.deinit(self.allocator);
             self.base.deinit();
             self.allocator.destroy(self);
         }
@@ -592,7 +592,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             dependency.addObserver(&self.observer);
             dependency.getInto(out);
             if (!containsObservable(self.dependencies.items, dependency)) {
-                self.dependencies.append(dependency) catch |err| {
+                self.dependencies.append(self.allocator, dependency) catch |err| {
                     deps.onUnexpectedError(err, "derived dependency list");
                 };
             }
@@ -785,7 +785,7 @@ pub fn containsObservable(items: []const ErasedObservable, observable: ErasedObs
     return false;
 }
 
-pub fn removeObservable(items: *ArrayList(ErasedObservable), observable: ErasedObservable) void {
+pub fn removeObservable(items: *std.ArrayList(ErasedObservable), observable: ErasedObservable) void {
     for (items.items, 0..) |item, index| {
         if (item.sameAs(observable)) {
             _ = items.orderedRemove(index);

@@ -109,8 +109,8 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
         is_running: bool = false,
         iteration: usize = 0,
 
-        dependencies: ArrayList(ErasedObservable),
-        dependencies_to_be_removed: ArrayList(ErasedObservable),
+        dependencies: std.ArrayList(ErasedObservable),
+        dependencies_to_be_removed: std.ArrayList(ErasedObservable),
         change_summary: TChangeSummary,
         has_change_summary: bool = false,
 
@@ -156,8 +156,8 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                     }
                 }.invoke,
                 .tracker = tracker,
-                .dependencies = ArrayList(ErasedObservable).init(allocator),
-                .dependencies_to_be_removed = ArrayList(ErasedObservable).init(allocator),
+                .dependencies = .empty,
+                .dependencies_to_be_removed = .empty,
                 .change_summary = undefined,
                 .reader_dispose_fn = options.reader_dispose_fn,
                 .reader_dispose_context = options.reader_dispose_context,
@@ -194,8 +194,8 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                 if (self.has_change_summary) tracker.destroyChangeSummary(&self.change_summary);
             }
             if (self.on_destroy) |callback| callback(self.on_destroy_context orelse @ptrCast(self));
-            self.dependencies.deinit();
-            self.dependencies_to_be_removed.deinit();
+            self.dependencies.deinit(self.allocator);
+            self.dependencies_to_be_removed.deinit(self.allocator);
             self.allocator.destroy(self);
         }
 
@@ -400,7 +400,7 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
             dependency.addObserver(&self.observer);
             dependency.getInto(out);
             if (!containsObservable(self.dependencies.items, dependency)) {
-                self.dependencies.append(dependency) catch |err| {
+                self.dependencies.append(self.allocator, dependency) catch |err| {
                     deps.onUnexpectedError(err, "autorun dependency list");
                 };
             }
@@ -516,7 +516,7 @@ pub fn containsObservable(items: []const ErasedObservable, observable: ErasedObs
     return false;
 }
 
-pub fn removeObservable(items: *ArrayList(ErasedObservable), observable: ErasedObservable) void {
+pub fn removeObservable(items: *std.ArrayList(ErasedObservable), observable: ErasedObservable) void {
     for (items.items, 0..) |item, index| {
         if (item.sameAs(observable)) {
             _ = items.orderedRemove(index);
