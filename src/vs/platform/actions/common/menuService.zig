@@ -654,7 +654,7 @@ pub const MenuService = struct {
             const start = index;
             while (index < visible.items.len and std.mem.eql(u8, groupOf(visible.items[index]), group_name)) : (index += 1) {}
 
-            var group_actions = ArrayList(IAction).init(allocator);
+            var group_actions: std.ArrayList(IAction) = .empty;
             const group_title = self.registry.getMenuGroupTitle(id, group_name);
             for (visible.items[start..index]) |entry| {
                 switch (entry.*) {
@@ -719,19 +719,19 @@ pub const MenuService = struct {
                             alt_storage.* = alt_interface;
                             action.alt = alt_storage;
                         }
-                        try group_actions.append(action.interface());
+                        try group_actions.append(allocator, action.interface());
                     },
                     .submenu => |submenu| {
                         const submenu_groups = try self.buildGroups(allocator, submenu.submenu, context, menu_ids, context_keys, options);
-                        var flattened = ArrayList(IAction).init(allocator);
+                        var flattened: std.ArrayList(IAction) = .empty;
                         var first_group = true;
                         for (submenu_groups) |submenu_group| {
                             if (submenu_group.actions.len == 0) continue;
                             if (!first_group) {
-                                try flattened.append(try separator(allocator, null));
+                                try flattened.append(allocator, try separator(allocator, null));
                             }
                             first_group = false;
-                            try flattened.appendSlice(submenu_group.actions);
+                            try flattened.appendSlice(allocator, submenu_group.actions);
                         }
                         if (flattened.items.len == 0) continue;
 
@@ -739,11 +739,11 @@ pub const MenuService = struct {
                         action.* = .{
                             .id = try std.fmt.allocPrint(allocator, "submenuitem.{s}", .{submenu.submenu.id}),
                             .title = submenu.title,
-                            .actions = try flattened.toOwnedSlice(),
+                            .actions = try flattened.toOwnedSlice(allocator),
                             .checked = if (submenu.toggled) |toggled| toggled.evaluate(context) else null,
                             .group_title = group_title,
                         };
-                        try group_actions.append(action.interface());
+                        try group_actions.append(allocator, action.interface());
                     },
                 }
             }
@@ -751,7 +751,7 @@ pub const MenuService = struct {
                 try groups.append(.{
                     .id = group_name,
                     .title = group_title,
-                    .actions = try group_actions.toOwnedSlice(),
+                    .actions = try group_actions.toOwnedSlice(allocator),
                 });
             }
         }
