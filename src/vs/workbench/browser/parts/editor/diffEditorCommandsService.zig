@@ -129,7 +129,7 @@ pub const DiffEditorCommandsService = struct {
                 try configuration.requestUpdateValue("diffEditor.useInlineViewWhenSpaceIsLimited", .{ .bool = mode == .automatic }, .USER);
                 if (mode == .automatic) {
                     diff.widget.width_based_layout.resetWidthBasedLayout();
-                    diff.widget.layout(diff.widget.currentWidth(), diff.widget.height);
+                    diff.widget.layout(diff.widget.currentWidth(), diff.widget.currentHeight());
                 }
             },
         }

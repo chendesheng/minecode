@@ -60,13 +60,13 @@ pub const EmbeddedDiffEditorWidget = struct {
     fn applyParentOptions(self: *EmbeddedDiffEditorWidget) void {
         self.widget.original_view.inheritEmbeddedOptions(self.parent.terminal_view_host);
         self.widget.modified_view.inheritEmbeddedOptions(self.parent.terminal_view_host);
-        self.widget.layout(self.widget.currentWidth(), self.widget.height);
+        self.widget.layout(self.widget.currentWidth(), self.widget.currentHeight());
     }
 
     pub fn mount(self: *EmbeddedDiffEditorWidget, node: *ui.Node, x: usize, y: usize, width: usize, height: usize) !void {
         const surface = self.parent.surfaceContext().surface;
         if (!self.widget.modified_view.isMounted()) self.widget.setThemeColors(self.parent.themeColors());
-        if (self.widget.currentWidth() != width or self.widget.height != height) self.widget.layout(width, height);
+        if (self.widget.currentWidth() != width or self.widget.currentHeight() != height) self.widget.layout(width, height);
         try self.widget.mount(surface, node, x, y);
         if (self.widget.original_view.isMounted()) try self.widget.original_view.paint();
         try self.widget.modified_view.paint();

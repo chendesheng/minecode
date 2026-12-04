@@ -9639,7 +9639,7 @@ test "Workbench: git scm integration stages selected inner changes through the d
     defer frame.deinit();
     try renderFrame(workbench, &frame.writer);
     const col = widget.paneWidths().toolbarLeft(widget.sideBySide());
-    const row = for (0..widget.height) |row| {
+    const row = for (0..widget.currentHeight()) |row| {
         if (try widget.pointerAt(col, row) == .pointer) break row;
     } else return error.TestExpectedDiffToolbar;
     var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = col + 1, .y = row };
@@ -9682,7 +9682,7 @@ test "Workbench: git scm integration stages selected inner changes through the d
     try std.testing.expect(widget.gutter_toolbar.selected_mapping != null);
     try renderFrame(workbench, &frame.writer);
     const revert_col = widget.paneWidths().toolbarLeft(widget.sideBySide());
-    const revert_row = for (0..widget.height) |r| {
+    const revert_row = for (0..widget.currentHeight()) |r| {
         if (try widget.pointerAt(revert_col, r) == .pointer) break r;
     } else return error.TestExpectedDiffToolbar;
     click = .{ .kind = .down, .button = .left, .x = revert_col, .y = revert_row };
