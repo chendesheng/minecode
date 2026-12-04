@@ -1698,8 +1698,8 @@ pub const TextModel = struct {
                     var injectedTextInEditedRange = ArrayList(LineInjectedText).init(allocator);
                     defer injectedTextInEditedRange.deinit();
                     if (has_injected_decorations) {
-                        const decorationsWithInjectedTextInEditedRange = try self._decorationsTree.getInjectedTextInInterval(self, self.getOffsetAt(Position.init(first_valid_line, 1)), self.getOffsetAt(Position.init(last_valid_line, self.getLineMaxColumn(last_valid_line))), 0);
-                        defer decorationsWithInjectedTextInEditedRange.deinit();
+                        var decorationsWithInjectedTextInEditedRange = try self._decorationsTree.getInjectedTextInInterval(self, self.getOffsetAt(Position.init(first_valid_line, 1)), self.getOffsetAt(Position.init(last_valid_line, self.getLineMaxColumn(last_valid_line))), 0);
+                        defer decorationsWithInjectedTextInEditedRange.deinit(self.getAllocator());
                         if (decorationsWithInjectedTextInEditedRange.items.len > 0) {
                             injectedTextInEditedRange.deinit();
                             injectedTextInEditedRange = try LineInjectedText.fromDecorations(allocator, decorationsWithInjectedTextInEditedRange.items);
@@ -2019,27 +2019,27 @@ pub const TextModel = struct {
         const range = Range.init(startLineNumber_, 1, endLineNumber_, endColumn);
 
         var decorations = try self._getDecorationsInRange(range, ownerId, filterOutValidation, onlyMarginDecorations);
-        errdefer decorations.deinit();
+        errdefer decorations.deinit(self.getAllocator());
         if (self._options.bracketPairColorizationOptions.enabled) {
             try self._decorationProvider.appendDecorationsInRange(range, ownerId, filterOutValidation, false, &decorations);
         }
-        return decorations.toOwnedSlice();
+        return decorations.toOwnedSlice(self.getAllocator());
     }
 
     pub fn getDecorationsInRange(self: *TextModel, range: Range, ownerId: usize, filterOutValidation: bool, onlyMinimapDecorations: bool, onlyMarginDecorations: bool) ![]ModelDecoration {
         const validatedRange = self.validateRange(range);
 
         var decorations = try self._getDecorationsInRange(validatedRange, ownerId, filterOutValidation, onlyMarginDecorations);
-        errdefer decorations.deinit();
+        errdefer decorations.deinit(self.getAllocator());
         if (self._options.bracketPairColorizationOptions.enabled and !onlyMinimapDecorations) {
             try self._decorationProvider.appendDecorationsInRange(validatedRange, ownerId, filterOutValidation, onlyMinimapDecorations, &decorations);
         }
-        return decorations.toOwnedSlice();
+        return decorations.toOwnedSlice(self.getAllocator());
     }
 
     pub fn getOverviewRulerDecorations(self: *TextModel, ownerId: usize, filterOutValidation: bool) ![]ModelDecoration {
         var decorations = try self._decorationsTree.getAll(self, ownerId, filterOutValidation, true, false);
-        return decorations.toOwnedSlice();
+        return decorations.toOwnedSlice(self.getAllocator());
     }
 
     /// Upstream `getFontDecorationsInRange`: only decorations that opt into
@@ -2055,24 +2055,24 @@ pub const TextModel = struct {
             false,
             false,
         );
-        defer decorations.deinit();
+        defer decorations.deinit(self.getAllocator());
 
-        var result = ArrayList(ModelDecoration).init(self.getAllocator());
-        errdefer result.deinit();
+        var result: std.ArrayList(ModelDecoration) = .empty;
+        errdefer result.deinit(self.getAllocator());
         for (decorations.items) |decoration| {
-            if (decoration.options.affectsFont orelse false) try result.append(decoration);
+            if (decoration.options.affectsFont orelse false) try result.append(self.getAllocator(), decoration);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.getAllocator());
     }
 
     pub fn getInjectedTextDecorations(self: *TextModel, ownerId: usize) ![]ModelDecoration {
         var decorations = try self._decorationsTree.getAllInjectedText(self, ownerId);
-        return decorations.toOwnedSlice();
+        return decorations.toOwnedSlice(self.getAllocator());
     }
 
     pub fn getCustomLineHeightsDecorations(self: *TextModel, ownerId: usize) ![]ModelDecoration {
         var decorations = try self._decorationsTree.getAllCustomLineHeights(self, ownerId);
-        return decorations.toOwnedSlice();
+        return decorations.toOwnedSlice(self.getAllocator());
     }
 
     pub fn getInjectedTextInLine(self: *TextModel, lineNumber: usize) ![]LineInjectedText {
@@ -2143,18 +2143,18 @@ pub const TextModel = struct {
 
     pub fn getAllDecorations(self: *TextModel, ownerId: usize, filterOutValidation: bool) ![]ModelDecoration {
         var result = try self._decorationsTree.getAll(self, ownerId, filterOutValidation, false, false);
-        errdefer result.deinit();
+        errdefer result.deinit(self.getAllocator());
         if (self._options.bracketPairColorizationOptions.enabled) {
             const line_count = self.getLineCount();
             const full_range = Range.init(1, 1, line_count, self.getLineMaxColumn(line_count));
             try self._decorationProvider.appendDecorationsInRange(full_range, ownerId, filterOutValidation, false, &result);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.getAllocator());
     }
 
     pub fn getAllMarginDecorations(self: *TextModel, ownerId: usize) ![]ModelDecoration {
         var result = try self._decorationsTree.getAll(self, ownerId, false, false, true);
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.getAllocator());
     }
 
     /// Authored line-margin decorations used by the terminal's automatic
@@ -2169,10 +2169,10 @@ pub const TextModel = struct {
             count += 1;
         }
         result.shrinkRetainingCapacity(count);
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.getAllocator());
     }
 
-    fn _getDecorationsInRange(self: *TextModel, filterRange: Range, filterOwnerId: usize, filterOutValidation: bool, onlyMarginDecorations: bool) !ArrayList(ModelDecoration) {
+    fn _getDecorationsInRange(self: *TextModel, filterRange: Range, filterOwnerId: usize, filterOutValidation: bool, onlyMarginDecorations: bool) !std.ArrayList(ModelDecoration) {
         const startOffset = self._buffer.getOffsetAt(filterRange.startLineNumber, filterRange.startColumn);
         const endOffset = self._buffer.getOffsetAt(filterRange.endLineNumber, filterRange.endColumn);
         return try self._decorationsTree.getAllInInterval(self, startOffset, endOffset, filterOwnerId, filterOutValidation, onlyMarginDecorations);
@@ -3025,14 +3025,14 @@ pub const DecorationsTrees = struct {
 
     fn ensureAllNodesHaveRanges(self: *DecorationsTrees, host: *TextModel) !void {
         var all = try self.getAll(host, 0, false, false, false);
-        all.deinit();
+        all.deinit(self.allocator);
     }
 
-    fn _ensureNodesHaveRanges(host: *TextModel, allocator: Allocator, nodes: []const *IntervalNode) !ArrayList(ModelDecoration) {
+    fn _ensureNodesHaveRanges(host: *TextModel, allocator: Allocator, nodes: []const *IntervalNode) !std.ArrayList(ModelDecoration) {
         if (nodes.len == 0) {
-            return ArrayList(ModelDecoration).init(allocator);
+            return .empty;
         }
-        var result = try ArrayList(ModelDecoration).initCapacity(allocator, nodes.len);
+        var result = try std.ArrayList(ModelDecoration).initCapacity(allocator, nodes.len);
         for (nodes) |node| {
             if (node.range == null) {
                 node.range = host.getRangeAt(node.cachedAbsoluteStart, node.cachedAbsoluteEnd);
@@ -3047,7 +3047,7 @@ pub const DecorationsTrees = struct {
         return result;
     }
 
-    pub fn getAllInInterval(self: *DecorationsTrees, host: *TextModel, start: usize, end: usize, filterOwnerId: usize, filterOutValidation: bool, onlyMarginDecorations: bool) !ArrayList(ModelDecoration) {
+    pub fn getAllInInterval(self: *DecorationsTrees, host: *TextModel, start: usize, end: usize, filterOwnerId: usize, filterOutValidation: bool, onlyMarginDecorations: bool) !std.ArrayList(ModelDecoration) {
         const versionId = host.getVersionId();
         var fallback = StackFallbackAllocator(64 * @sizeOf(*IntervalNode)).init(self.allocator);
         var result = ArrayList(*IntervalNode).init(fallback.get());
@@ -3058,9 +3058,9 @@ pub const DecorationsTrees = struct {
         return try _ensureNodesHaveRanges(host, self.allocator, result.items);
     }
 
-    pub fn getInjectedTextInInterval(self: *DecorationsTrees, host: *TextModel, start: usize, end: usize, filterOwnerId: usize) !ArrayList(ModelDecoration) {
+    pub fn getInjectedTextInInterval(self: *DecorationsTrees, host: *TextModel, start: usize, end: usize, filterOwnerId: usize) !std.ArrayList(ModelDecoration) {
         if (self._injectedTextDecorationsTree.root == @import("intervalTree.zig").SENTINEL) {
-            return ArrayList(ModelDecoration).init(self.allocator);
+            return .empty;
         }
         const versionId = host.getVersionId();
         var fallback = StackFallbackAllocator(32 * @sizeOf(*IntervalNode)).init(self.allocator);
@@ -3070,9 +3070,9 @@ pub const DecorationsTrees = struct {
         return try _ensureNodesHaveRanges(host, self.allocator, result.items);
     }
 
-    pub fn getAllInjectedText(self: *DecorationsTrees, host: *TextModel, filterOwnerId: usize) !ArrayList(ModelDecoration) {
+    pub fn getAllInjectedText(self: *DecorationsTrees, host: *TextModel, filterOwnerId: usize) !std.ArrayList(ModelDecoration) {
         if (self._injectedTextDecorationsTree.root == @import("intervalTree.zig").SENTINEL) {
-            return ArrayList(ModelDecoration).init(self.allocator);
+            return .empty;
         }
         const versionId = host.getVersionId();
         var searchResult = try self._injectedTextDecorationsTree.search(filterOwnerId, false, versionId, false);
@@ -3089,7 +3089,7 @@ pub const DecorationsTrees = struct {
         return result;
     }
 
-    pub fn getAllCustomLineHeights(self: *DecorationsTrees, host: *TextModel, filterOwnerId: usize) !ArrayList(ModelDecoration) {
+    pub fn getAllCustomLineHeights(self: *DecorationsTrees, host: *TextModel, filterOwnerId: usize) !std.ArrayList(ModelDecoration) {
         const versionId = host.getVersionId();
         var searchResult = try self._search(filterOwnerId, false, false, versionId, false);
         defer searchResult.deinit();
@@ -3105,7 +3105,7 @@ pub const DecorationsTrees = struct {
         return result;
     }
 
-    pub fn getAll(self: *DecorationsTrees, host: *TextModel, filterOwnerId: usize, filterOutValidation: bool, overviewRulerOnly: bool, onlyMarginDecorations: bool) !ArrayList(ModelDecoration) {
+    pub fn getAll(self: *DecorationsTrees, host: *TextModel, filterOwnerId: usize, filterOutValidation: bool, overviewRulerOnly: bool, onlyMarginDecorations: bool) !std.ArrayList(ModelDecoration) {
         const versionId = host.getVersionId();
         var result = try self._search(filterOwnerId, filterOutValidation, overviewRulerOnly, versionId, onlyMarginDecorations);
         defer result.deinit();

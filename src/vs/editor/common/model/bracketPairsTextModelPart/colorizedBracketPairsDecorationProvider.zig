@@ -68,7 +68,7 @@ pub const ColorizedBracketPairsDecorationProvider = struct {
         ownerId: usize,
         filterOutValidation: bool,
         onlyMinimapDecorations: bool,
-        out: *ArrayList(ModelDecoration),
+        out: *std.ArrayList(ModelDecoration),
     ) !void {
         _ = filterOutValidation;
         // Upstream only requires an owner id to be supplied; a numeric owner
@@ -81,13 +81,13 @@ pub const ColorizedBracketPairsDecorationProvider = struct {
 
         const line_span = range.endLineNumber - range.startLineNumber + 1;
         if (line_span > 1) {
-            try out.ensureUnusedCapacity(@min(line_span * 4, 256));
+            try out.ensureUnusedCapacity(self.allocator, @min(line_span * 4, 256));
         }
 
         const Ctx = struct {
             provider: *ColorizedBracketPairsDecorationProvider,
             independent: bool,
-            out: *ArrayList(ModelDecoration),
+            out: *std.ArrayList(ModelDecoration),
 
             fn visit(ctx: *@This(), bracket: BracketInfo) !bool {
                 const options = if (bracket.isInvalid) &ctx.provider._unexpectedOption else blk: {
@@ -100,7 +100,7 @@ pub const ColorizedBracketPairsDecorationProvider = struct {
                 // Upstream keys the decoration by range + level. The port mirrors
                 // that stability with a hash in the provider's high id range, so
                 // repeated queries diff instead of re-adding every bracket.
-                try ctx.out.append(.{
+                try ctx.out.append(ctx.provider.allocator, .{
                     .id = bracketDecorationId(bracket),
                     .ownerId = 0,
                     .range = bracket.range,
@@ -117,8 +117,8 @@ pub const ColorizedBracketPairsDecorationProvider = struct {
         try self.textModel.bracketPairs().visitBracketsInRange(range, true, &ctx, Ctx.visit);
     }
 
-    pub fn getDecorationsInRange(self: *ColorizedBracketPairsDecorationProvider, range: Range, ownerId: usize, filterOutValidation: bool, onlyMinimapDecorations: bool) !ArrayList(ModelDecoration) {
-        var result = ArrayList(ModelDecoration).init(self.allocator);
+    pub fn getDecorationsInRange(self: *ColorizedBracketPairsDecorationProvider, range: Range, ownerId: usize, filterOutValidation: bool, onlyMinimapDecorations: bool) !std.ArrayList(ModelDecoration) {
+        var result = std.ArrayList(ModelDecoration).init(self.allocator);
         errdefer result.deinit();
         try self.appendDecorationsInRange(range, ownerId, filterOutValidation, onlyMinimapDecorations, &result);
         return result;
@@ -134,11 +134,11 @@ pub const ColorizedBracketPairsDecorationProvider = struct {
         return (1 << 63) | (hasher.final() & ((1 << 63) - 1));
     }
 
-    pub fn getDecorationsInRangeDefault(self: *ColorizedBracketPairsDecorationProvider, range: Range, ownerId: usize, filterOutValidation: bool) !ArrayList(ModelDecoration) {
+    pub fn getDecorationsInRangeDefault(self: *ColorizedBracketPairsDecorationProvider, range: Range, ownerId: usize, filterOutValidation: bool) !std.ArrayList(ModelDecoration) {
         return self.getDecorationsInRange(range, ownerId, filterOutValidation, false);
     }
 
-    pub fn getAllDecorations(self: *ColorizedBracketPairsDecorationProvider, ownerId: usize, filterOutValidation: bool) !ArrayList(ModelDecoration) {
+    pub fn getAllDecorations(self: *ColorizedBracketPairsDecorationProvider, ownerId: usize, filterOutValidation: bool) !std.ArrayList(ModelDecoration) {
         const fullRange = Range.init(1, 1, self.textModel.getLineCount(), self.textModel.getLineMaxColumn(self.textModel.getLineCount()));
         return self.getDecorationsInRange(fullRange, ownerId, filterOutValidation, false);
     }

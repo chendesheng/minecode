@@ -64,12 +64,12 @@ pub const ContentHoverComputer = struct {
         const decorations = try self.model.getLineDecorations(line_number, 0, false);
         defer if (decorations.len > 0) self.model.getAllocator().free(decorations);
         const allocator = self.scratch.allocator();
-        var result = ArrayList(ModelDecoration).init(allocator);
+        var result: std.ArrayList(ModelDecoration) = .empty;
 
         const max_column = self.model.getLineMaxColumn(line_number);
         for (decorations) |decoration| {
             if (decoration.options.isWholeLine orelse false) {
-                try result.append(decoration);
+                try result.append(allocator, decoration);
                 continue;
             }
             const start_column = if (decoration.range.startLineNumber == line_number) decoration.range.startColumn else 1;
@@ -82,9 +82,9 @@ pub const ContentHoverComputer = struct {
             } else {
                 if (start_column > range.startColumn or range.endColumn > end_column) continue;
             }
-            try result.append(decoration);
+            try result.append(allocator, decoration);
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(allocator);
     }
 
     const AsyncComputation = struct {
