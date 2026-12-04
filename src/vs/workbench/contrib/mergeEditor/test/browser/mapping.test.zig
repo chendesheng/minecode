@@ -38,8 +38,8 @@ fn toPosition(length: TextLength) Position {
 }
 
 fn createDocumentRangeMap(allocator: Allocator, items: []const MapItem) !DocumentRangeMap {
-    var mappings = ArrayList(RangeMapping).init(allocator);
-    errdefer mappings.deinit();
+    var mappings: std.ArrayList(RangeMapping) = .empty;
+    errdefer mappings.deinit(allocator);
     var last_len1 = TextLength{ .lineCount = 0, .columnCount = 0 };
     var last_len2 = TextLength{ .lineCount = 0, .columnCount = 0 };
 
@@ -53,7 +53,7 @@ fn createDocumentRangeMap(allocator: Allocator, items: []const MapItem) !Documen
             .change => |pair| {
                 const len1 = try parseLengthObj(pair[0]);
                 const len2 = try parseLengthObj(pair[1]);
-                try mappings.append(.{
+                try mappings.append(allocator, .{
                     .input_range = Range.fromPositions(
                         toPosition(last_len1),
                         toPosition(last_len1.add(len1)),
@@ -69,7 +69,7 @@ fn createDocumentRangeMap(allocator: Allocator, items: []const MapItem) !Documen
         }
     }
 
-    return DocumentRangeMap.initOwned(try mappings.toOwnedSlice(), @intCast(last_len1.lineCount));
+    return DocumentRangeMap.initOwned(try mappings.toOwnedSlice(allocator), @intCast(last_len1.lineCount));
 }
 
 fn formatMapping(allocator: Allocator, mapping_value: RangeMapping) ![]u8 {

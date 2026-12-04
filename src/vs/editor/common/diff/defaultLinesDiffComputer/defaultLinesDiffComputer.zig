@@ -92,13 +92,13 @@ pub const DefaultLinesDiffComputer = struct {
         modified_lines: []const []const u8,
         options: ILinesDiffComputerOptions,
     ) !DiffWithRawChanges {
-        var raw_changes = ArrayList(RangeMapping).init(allocator);
-        errdefer raw_changes.deinit();
+        var raw_changes: std.ArrayList(RangeMapping) = .empty;
+        errdefer raw_changes.deinit(allocator);
 
         const result = try self.computeDiffInternal(allocator, original_lines, modified_lines, options, &raw_changes);
         return .{
             .diff = result,
-            .raw_changes = try raw_changes.toOwnedSlice(),
+            .raw_changes = try raw_changes.toOwnedSlice(allocator),
         };
     }
 
@@ -108,7 +108,7 @@ pub const DefaultLinesDiffComputer = struct {
         original_lines: []const []const u8,
         modified_lines: []const []const u8,
         options: ILinesDiffComputerOptions,
-        raw_changes: ?*ArrayList(RangeMapping),
+        raw_changes: ?*std.ArrayList(RangeMapping),
     ) !LinesDiff {
         if (original_lines.len <= 1 and linesEqual(original_lines, modified_lines)) {
             return emptyDiff(allocator);
@@ -126,7 +126,7 @@ pub const DefaultLinesDiffComputer = struct {
                 Range.init(1, 1, modified_end_line, modified_end_column),
             );
             if (raw_changes) |raw| {
-                try raw.append(range);
+                try raw.append(allocator, range);
             }
 
             const inner = try allocator.alloc(RangeMapping, 1);
@@ -224,8 +224,8 @@ pub const DefaultLinesDiffComputer = struct {
             &line_alignments,
         );
 
-        var alignments = ArrayList(RangeMapping).init(allocator);
-        defer alignments.deinit();
+        var alignments: std.ArrayList(RangeMapping) = .empty;
+        defer alignments.deinit(allocator);
 
         var seq1_last_start: usize = 0;
         var seq2_last_start: usize = 0;
@@ -362,8 +362,8 @@ pub const DefaultLinesDiffComputer = struct {
             result.deinit(allocator);
         }
 
-        var move_alignments = ArrayList(RangeMapping).init(allocator);
-        defer move_alignments.deinit();
+        var move_alignments: std.ArrayList(RangeMapping) = .empty;
+        defer move_alignments.deinit(allocator);
 
         for (moves) |move| {
             move_alignments.clearRetainingCapacity();
@@ -392,14 +392,14 @@ pub const DefaultLinesDiffComputer = struct {
         scratch: *RefineScratch,
         original_lines: []const []const u8,
         modified_lines: []const []const u8,
-        alignments: *ArrayList(RangeMapping),
+        alignments: *std.ArrayList(RangeMapping),
         seq1_last_start: usize,
         seq2_last_start: usize,
         equal_lines_count: usize,
         consider_whitespace_changes: bool,
         timeout: ?ITimeout,
         options: ILinesDiffComputerOptions,
-        raw_changes: ?*ArrayList(RangeMapping),
+        raw_changes: ?*std.ArrayList(RangeMapping),
     ) !bool {
         if (!consider_whitespace_changes) {
             return false;
@@ -444,8 +444,8 @@ pub const DefaultLinesDiffComputer = struct {
         timeout: ?ITimeout,
         consider_whitespace_changes: bool,
         options: ILinesDiffComputerOptions,
-        out_alignments: *ArrayList(RangeMapping),
-        raw_changes: ?*ArrayList(RangeMapping),
+        out_alignments: *std.ArrayList(RangeMapping),
+        raw_changes: ?*std.ArrayList(RangeMapping),
     ) !bool {
         _ = self;
         const line_range_mapping = toLineRangeMapping(diff_value);
@@ -472,7 +472,7 @@ pub const DefaultLinesDiffComputer = struct {
                 break :blk scratch.raw_diffs.items;
             } else scratch.diffs.items;
 
-            try raw.ensureUnusedCapacity(raw_slice.len);
+            try raw.ensureUnusedCapacity(allocator, raw_slice.len);
             for (raw_slice) |change| {
                 raw.appendAssumeCapacity(RangeMapping.init(
                     scratch.slice1.translateRange(change.seq1Range),
@@ -513,7 +513,7 @@ pub const DefaultLinesDiffComputer = struct {
             &scratch.diffs,
         );
 
-        try out_alignments.ensureUnusedCapacity(scratch.diffs.items.len);
+        try out_alignments.ensureUnusedCapacity(allocator, scratch.diffs.items.len);
         for (scratch.diffs.items) |current| {
             out_alignments.appendAssumeCapacity(RangeMapping.init(
                 scratch.slice1.translateRange(current.seq1Range),

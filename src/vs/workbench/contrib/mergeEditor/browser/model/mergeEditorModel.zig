@@ -1459,14 +1459,14 @@ pub const MergeEditorModel = struct {
     }
 
     fn rangeMapFromDiffs(self: *Self, diffs: []const DetailedLineRangeMapping) !DocumentRangeMap {
-        var flattened = ArrayList(RangeMapping).init(self.allocator);
-        errdefer flattened.deinit();
+        var flattened: std.ArrayList(RangeMapping) = .empty;
+        errdefer flattened.deinit(self.allocator);
         for (diffs) |diff| {
             var buffer: [1]RangeMapping = undefined;
             const range_mappings = diff.getRangeMappings(&buffer);
-            try flattened.appendSlice(range_mappings);
+            try flattened.appendSlice(self.allocator, range_mappings);
         }
-        return DocumentRangeMap.initOwned(try flattened.toOwnedSlice(), 0);
+        return DocumentRangeMap.initOwned(try flattened.toOwnedSlice(self.allocator), 0);
     }
 
     pub fn setLanguageId(self: *Self, language_id: []const u8, source: ?[]const u8) !void {
