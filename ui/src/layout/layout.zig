@@ -56,11 +56,13 @@ pub fn layoutDocument(doc: *dom.Document) !void {
 
 pub fn layoutTree(tree: *BoxTree, doc: *dom.Document) LayoutError!void {
     const scratch_retain_limit = @min(tree.layout_scratch_limit, 4 * 1024 * 1024);
+    tree.line_ellipses = .empty;
     _ = tree.scratch.reset(if (tree.scratch.queryCapacity() > scratch_retain_limit) .free_all else .retain_capacity);
     tree.syncIntrinsicSettings(doc);
     var ctx = LayoutContext{
         .doc = doc,
         .allocator = tree.scratch.allocator(),
+        .line_ellipses = &tree.line_ellipses,
         .tables = try linebreak.LineBreakTables.init(tree.scratch.allocator()),
         .intrinsic_epoch = tree.intrinsic_epoch,
     };
@@ -89,6 +91,7 @@ pub fn layoutSubtree(tree: *BoxTree, doc: *dom.Document, target: *LayoutBox) Lay
     var ctx = LayoutContext{
         .doc = doc,
         .allocator = tree.scratch.allocator(),
+        .line_ellipses = &tree.line_ellipses,
         .tables = linebreak.LineBreakTables.value(),
         .intrinsic_epoch = tree.intrinsic_epoch,
     };
@@ -144,6 +147,7 @@ const Size = struct {
 const LayoutContext = struct {
     doc: *dom.Document,
     allocator: std.mem.Allocator,
+    line_ellipses: *box.LineEllipsisMap,
     tables: linebreak.LineBreakTables,
     /// Must match `BoxTree.intrinsic_epoch`; a box cache entry from another
     /// epoch is recomputed on demand.
@@ -281,11 +285,15 @@ fn alignOffset(alignment: style_mod.TextAlign, container_width: f64, content_wid
     };
 }
 
-fn zeroBox(current: *LayoutBox) void {
+fn clearLineEllipses(ctx: *LayoutContext, current: *const LayoutBox) void {
+    if (ctx.line_ellipses.count() > 0) _ = ctx.line_ellipses.remove(current);
+}
+
+fn zeroBox(ctx: *LayoutContext, current: *LayoutBox) void {
     current.rect = .{};
     current.padding_rect = .{};
     current.content_rect = .{};
-    current.line_ellipses = &.{};
+    clearLineEllipses(ctx, current);
 }
 
 /// Intrinsic content size of a replaced box in terminal cells. The kitty
@@ -318,7 +326,7 @@ fn appendTextLeaf(ctx: *LayoutContext, current: *LayoutBox, leaves: *LeafList) !
     // A flex/table probe may have run this box before. The authoritative
     // fragments are the ones the placing pass writes.
     current.text_fragments = &.{};
-    current.line_ellipses = &.{};
+    clearLineEllipses(ctx, current);
     current.has_text_layout = true;
     current.rect = .{};
     current.padding_rect = .{};
@@ -391,7 +399,7 @@ fn collectInlineLeaves(
 ) LayoutError!void {
     for (parent.children.items) |child| {
         if (child.style.display == .none or child.style.display == .contents) {
-            zeroBox(child);
+            zeroBox(ctx, child);
             continue;
         }
         if (isOutOfFlow(child.style)) continue;
@@ -418,7 +426,7 @@ fn collectInlineLeaves(
                     child.text_fragments = &.{};
                     child.has_text_layout = false;
                     child.inline_fragments = &.{};
-                    child.line_ellipses = &.{};
+                    clearLineEllipses(ctx, child);
                     const start_width = if (child.style.display == .inline_)
                         edgeWidth(child.style, .start)
                     else
@@ -573,10 +581,11 @@ fn applyWrapped(
 ) LayoutError!f64 {
     // The block's text-overflow property applies to its inline formatting
     // context, not to descendant block/flex items and not to layout sizing.
-    run.line_ellipses = &.{};
+    clearLineEllipses(ctx, run);
     if (run.parent) |container| {
         if (container.style.overflow != .visible and container.style.text_overflow == .ellipsis) {
-            run.line_ellipses = try text_layout.lineEllipses(ctx.allocator, ctx.doc, wrapped, x, available_width);
+            const ellipses = try text_layout.lineEllipses(ctx.allocator, ctx.doc, wrapped, x, available_width);
+            if (ellipses.len > 0) try ctx.line_ellipses.put(ctx.allocator, run, ellipses);
         }
     }
 
@@ -690,7 +699,7 @@ fn layoutInlineRun(
     var has_inline_element = false;
     try collectInlineLeaves(ctx, run, available_width, owner_height, &leaves, &has_inline_element);
     if (leaves.items.len == 0) {
-        zeroBox(run);
+        zeroBox(ctx, run);
         return 0;
     }
     const wrapped = try text_layout.layoutRun(.{
@@ -901,7 +910,7 @@ fn layoutBlockChildren(
     var block_y = content.y;
     for (parent.children.items) |child| {
         if (child.style.display == .none or child.style.display == .contents) {
-            zeroBox(child);
+            zeroBox(ctx, child);
             continue;
         }
         if (isOutOfFlow(child.style)) continue;
@@ -998,7 +1007,7 @@ fn layoutElement(
 ) LayoutError!Size {
     const style = current.style;
     if (style.display == .none or style.display == .contents) {
-        zeroBox(current);
+        zeroBox(ctx, current);
         return .{};
     }
 
@@ -1338,7 +1347,7 @@ fn layoutFlex(
     var items: std.ArrayList(FlexItem) = .empty;
     for (container.children.items) |child| {
         if (child.style.display == .none or child.style.display == .contents) {
-            zeroBox(child);
+            zeroBox(ctx, child);
             continue;
         }
         if (isOutOfFlow(child.style)) continue;
@@ -1754,6 +1763,7 @@ fn layoutFlex(
             {
                 box.shiftBoxLayoutOnly(
                     item.box,
+                    ctx.line_ellipses,
                     origin_x - item.box.rect.x,
                     origin_y - item.box.rect.y,
                 );

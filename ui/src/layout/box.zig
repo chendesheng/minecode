@@ -72,6 +72,11 @@ pub const LineEllipsis = struct {
     marker: bool,
 };
 
+/// Sparse per-tree map of overflow paint records for inline runs that use
+/// `text-overflow: ellipsis`. Backed by `BoxTree.scratch` so scenes without
+/// ellipsis keep zero per-box overhead and zero map allocations.
+pub const LineEllipsisMap = std.AutoHashMapUnmanaged(*const LayoutBox, []LineEllipsis);
+
 pub const LayoutBox = struct {
     kind: Kind,
     /// The DOM element/text node this box was generated from. Null for the
@@ -124,8 +129,6 @@ pub const LayoutBox = struct {
     has_text_layout: bool = false,
     /// Per-line border boxes for a fragmented non-atomic inline element.
     inline_fragments: []InlineFragment = &.{},
-    /// Overflow paint records for an inline run, in line order.
-    line_ellipses: []LineEllipsis = &.{},
     /// Set when this box or something it contains needs layout. The current
     /// pass solves the whole tree but clears the bits at the end, so the flag
     /// is ready for the incremental pass.
@@ -158,6 +161,8 @@ pub const BoxTree = struct {
     scratch: std.heap.ArenaAllocator,
     root: *LayoutBox,
     node_boxes: std.AutoHashMapUnmanaged(*dom.Node, *LayoutBox) = .empty,
+    /// Sparse overflow ellipsis records for inline runs, backed by `scratch`.
+    line_ellipses: LineEllipsisMap = .empty,
     /// A structure, style or text change needs the boxes rebuilt from the DOM.
     needs_rebuild: bool = true,
     /// The rebuilt boxes need the layout solved. Per-box `needs_layout` records
@@ -421,7 +426,7 @@ pub const BoxTree = struct {
             if (computed.pointer != box.pointer) resolvePointers(box, computed.pointer);
         }
         if (dx == 0 and dy == 0) return true;
-        shiftBox(box, dx, dy);
+        shiftBox(box, &self.line_ellipses, dx, dy);
         return true;
     }
 
@@ -434,6 +439,7 @@ pub const BoxTree = struct {
         self.needs_rebuild = true;
         self.needs_layout = true;
         self.node_boxes.clearRetainingCapacity();
+        self.line_ellipses = .empty;
         _ = self.arena.reset(if (self.arena.queryCapacity() > arena_retain_limit) .free_all else .retain_capacity);
 
         const allocator = self.arena.allocator();
@@ -588,6 +594,7 @@ fn removeBoxMappings(tree: *BoxTree, box: *LayoutBox) void {
             if (mapped == box) _ = tree.node_boxes.remove(owner);
         }
     }
+    if (tree.line_ellipses.count() > 0) _ = tree.line_ellipses.remove(box);
     for (box.children.items) |child| removeBoxMappings(tree, child);
 }
 
@@ -598,7 +605,7 @@ fn invalidateIntrinsicSubtree(box: *LayoutBox) void {
 
 /// Translates a laid-out box subtree without updating DOM rects (used inside
 /// `layoutFlex` before the final `copyRects` pass).
-pub fn shiftBoxLayoutOnly(box: *LayoutBox, dx: f64, dy: f64) void {
+pub fn shiftBoxLayoutOnly(box: *LayoutBox, line_ellipses: *const LineEllipsisMap, dx: f64, dy: f64) void {
     if (dx == 0 and dy == 0) return;
     box.rect.x += dx;
     box.rect.y += dy;
@@ -614,15 +621,19 @@ pub fn shiftBoxLayoutOnly(box: *LayoutBox, dx: f64, dy: f64) void {
         fragment.x += dx;
         fragment.y += dy;
     }
-    for (box.line_ellipses) |*line| {
-        line.x += dx;
-        line.y += dy;
-        line.text_y += dy;
+    if (line_ellipses.count() > 0) {
+        if (line_ellipses.get(box)) |ellipses| {
+            for (ellipses) |*line| {
+                line.x += dx;
+                line.y += dy;
+                line.text_y += dy;
+            }
+        }
     }
-    for (box.children.items) |child| shiftBoxLayoutOnly(child, dx, dy);
+    for (box.children.items) |child| shiftBoxLayoutOnly(child, line_ellipses, dx, dy);
 }
 
-fn shiftBox(box: *LayoutBox, dx: f64, dy: f64) void {
+fn shiftBox(box: *LayoutBox, line_ellipses: *const LineEllipsisMap, dx: f64, dy: f64) void {
     box.rect.x += dx;
     box.rect.y += dy;
     box.padding_rect.x += dx;
@@ -637,10 +648,14 @@ fn shiftBox(box: *LayoutBox, dx: f64, dy: f64) void {
         fragment.x += dx;
         fragment.y += dy;
     }
-    for (box.line_ellipses) |*line| {
-        line.x += dx;
-        line.y += dy;
-        line.text_y += dy;
+    if (line_ellipses.count() > 0) {
+        if (line_ellipses.get(box)) |ellipses| {
+            for (ellipses) |*line| {
+                line.x += dx;
+                line.y += dy;
+                line.text_y += dy;
+            }
+        }
     }
     // Keep the measurement-boundary DOM rects in step in the same walk; a
     // separate copyBoxRects pass made every retained scroll touch the tree
@@ -651,7 +666,7 @@ fn shiftBox(box: *LayoutBox, dx: f64, dy: f64) void {
             .text => |*text| text.rect = box.rect,
         }
     }
-    for (box.children.items) |child| shiftBox(child, dx, dy);
+    for (box.children.items) |child| shiftBox(child, line_ellipses, dx, dy);
 }
 
 /// Re-resolves the inherited pointer after an in-place style update. Anonymous

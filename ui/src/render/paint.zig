@@ -51,12 +51,17 @@ pub fn paintTreeWithBorderCapabilities(tree: *const box.BoxTree, doc: *const dom
         .w = @floatFromInt(doc.cols),
         .h = @floatFromInt(doc.rows),
     };
-    try paintBox(doc, tree.root, grid, .{}, .visible, null, viewport, .{ .cell_borders = tree.cell_borders, .capabilities = capabilities });
+    try paintBox(doc, tree.root, grid, .{}, .visible, null, viewport, .{
+        .cell_borders = tree.cell_borders,
+        .capabilities = capabilities,
+        .line_ellipses = &tree.line_ellipses,
+    });
 }
 
 const BorderOptions = struct {
     cell_borders: bool,
     capabilities: cell_border.Capabilities,
+    line_ellipses: *const box.LineEllipsisMap,
 };
 
 fn paintBox(
@@ -70,7 +75,11 @@ fn paintBox(
     borders: BorderOptions,
 ) anyerror!void {
     if (clip.isEmpty()) return;
-    if (current.line_ellipses.len == 0) {
+    const ellipses: []const box.LineEllipsis = if (borders.line_ellipses.count() > 0)
+        borders.line_ellipses.get(current) orelse &.{}
+    else
+        &.{};
+    if (ellipses.len == 0) {
         return paintBoxContent(doc, current, grid, inherited, inherited_visibility, hover_visibility, clip, borders);
     }
 
@@ -79,7 +88,7 @@ fn paintBox(
     // their usual clip and overflowing bands up to the marker; the inline
     // clip also suppresses the non-fitting atomic items and their backgrounds.
     var y = clip.y;
-    for (current.line_ellipses) |line| {
+    for (ellipses) |line| {
         const bottom = line.y + line.height;
         if (bottom <= clip.y) continue;
         if (line.y >= clip.bottom()) break;
