@@ -124,8 +124,8 @@ pub const ExtensionManagementCLI = struct {
         var inventory = try scanner.scanAllExtensions(self.allocator, self.io, null, self.location.user);
         defer inventory.deinit(self.allocator);
 
-        var filtered: std.array_list.Managed(*const scanner.ScannedExtension) = .init(self.allocator);
-        defer filtered.deinit();
+        var filtered: std.ArrayList(*const scanner.ScannedExtension) = .empty;
+        defer filtered.deinit(self.allocator);
 
         if (category) |value| {
             if (value.len > 0) {
@@ -134,7 +134,7 @@ pub const ExtensionManagementCLI = struct {
                     return;
                 }
                 for (inventory.all) |extension| {
-                    if (hasCategory(extension, value)) try filtered.append(extension);
+                    if (hasCategory(extension, value)) try filtered.append(self.allocator, extension);
                 }
             } else {
                 self.output.info("Possible Categories: ");
@@ -146,7 +146,7 @@ pub const ExtensionManagementCLI = struct {
                 return;
             }
         } else {
-            try filtered.appendSlice(inventory.all);
+            try filtered.appendSlice(self.allocator, inventory.all);
         }
 
         std.mem.sort(*const scanner.ScannedExtension, filtered.items, {}, lessThanIdentifier);
@@ -220,10 +220,10 @@ pub const ExtensionManagementCLI = struct {
             var inventory = try scanner.scanAllExtensions(self.allocator, self.io, self.location.system, self.location.user);
             defer inventory.deinit(self.allocator);
 
-            var matches: std.array_list.Managed(*const scanner.ScannedExtension) = .init(self.allocator);
-            defer matches.deinit();
+            var matches: std.ArrayList(*const scanner.ScannedExtension) = .empty;
+            defer matches.deinit(self.allocator);
             for (inventory.all) |extension| {
-                if (util.areSameExtensions(extension.identifier, identifier)) try matches.append(extension);
+                if (util.areSameExtensions(extension.identifier, identifier)) try matches.append(self.allocator, extension);
             }
 
             if (matches.items.len == 0) {

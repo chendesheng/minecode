@@ -253,9 +253,9 @@ pub fn scanAllExtensions(
 
     var profile: ?profiles.Profile = if (user_location) |location| try profiles.Profile.load(allocator, io, location) else null;
     defer if (profile) |*value| value.deinit();
-    var merged: std.array_list.Managed(*const ScannedExtension) = .init(allocator);
-    errdefer merged.deinit();
-    try merged.ensureTotalCapacity(system.len + user.len);
+    var merged: std.ArrayList(*const ScannedExtension) = .empty;
+    errdefer merged.deinit(allocator);
+    try merged.ensureTotalCapacity(allocator, system.len + user.len);
     for (system) |*extension| merged.appendAssumeCapacity(extension);
     for (user) |*extension| {
         if (profile) |*selection| {
@@ -290,14 +290,14 @@ pub fn scanAllExtensions(
                 merged.items[index] = extension;
             }
         } else {
-            merged.append(extension) catch |err| return err;
+            merged.append(allocator, extension) catch |err| return err;
         }
     }
 
     return .{
         .system = system,
         .user = user,
-        .all = try merged.toOwnedSlice(),
+        .all = try merged.toOwnedSlice(allocator),
     };
 }
 

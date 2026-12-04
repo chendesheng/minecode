@@ -39,7 +39,7 @@ const ModelState = struct {
     inventory: scanner.ScanResult,
     local: []IExtension,
     /// Descriptions whose enablement state is enabled, in merged order.
-    enabled: std.array_list.Managed(*const scanner.ScannedExtension),
+    enabled: std.ArrayList(*const scanner.ScannedExtension),
 };
 
 pub const GalleryKind = enum { search, popular, recommended, lookup };
@@ -338,7 +338,7 @@ pub const ExtensionsWorkbenchService = struct {
             .state = .{
                 .inventory = .{ .system = &.{}, .user = &.{}, .all = &.{} },
                 .local = &.{},
-                .enabled = std.array_list.Managed(*const scanner.ScannedExtension).init(allocator),
+                .enabled = .empty,
             },
             .enablement = options.enablement,
             .feature_registry = .init(allocator),
@@ -394,7 +394,7 @@ pub const ExtensionsWorkbenchService = struct {
         inventory.deinit(self.allocator);
         self.allocator.free(state.local);
         var enabled = state.enabled;
-        enabled.deinit();
+        enabled.deinit(self.allocator);
     }
 
     fn scan(self: *ExtensionsWorkbenchService) !ModelState {
@@ -435,8 +435,8 @@ pub const ExtensionsWorkbenchService = struct {
             };
         }
 
-        var enabled: std.array_list.Managed(*const scanner.ScannedExtension) = .init(self.allocator);
-        errdefer enabled.deinit();
+        var enabled: std.ArrayList(*const scanner.ScannedExtension) = .empty;
+        errdefer enabled.deinit(self.allocator);
         try self.computeEnablement(inventory, local, &enabled);
         return .{ .inventory = inventory, .local = local, .enabled = enabled };
     }
@@ -447,8 +447,8 @@ pub const ExtensionsWorkbenchService = struct {
         return if (entries == .array) entries.array.items else &.{};
     }
 
-    fn computeEnablement(self: *ExtensionsWorkbenchService, inventory: scanner.ScanResult, local: []IExtension, enabled: *std.array_list.Managed(*const scanner.ScannedExtension)) !void {
-        try enabled.ensureTotalCapacity(inventory.all.len);
+    fn computeEnablement(self: *ExtensionsWorkbenchService, inventory: scanner.ScanResult, local: []IExtension, enabled: *std.ArrayList(*const scanner.ScannedExtension)) !void {
+        try enabled.ensureTotalCapacity(self.allocator, inventory.all.len);
         for (local) |*extension| extension.enablement_state = self.enablement.getEnablementState(extension.identifier);
         // Start from user enablement and propagate disabled installed dependencies
         // to a fixed point. Cycles with no disabled member remain enabled.
