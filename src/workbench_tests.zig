@@ -269,7 +269,7 @@ comptime {
     _ = @import("./vs/workbench/test/browser/quickAccess.test.zig");
     _ = @import("./vs/workbench/browser/commands.zig");
     _ = @import("./vs/workbench/api/browser/mainThreadQuickOpen.zig");
-    _ = @import("./vs/workbench/browser/quickaccess.zig");
+    _ = @import("./vs/workbench/contrib/quickaccess/browser/quickAccess.zig");
     _ = @import("./vs/workbench/api/test/browser/mainThreadDiagnostics.test.zig");
     _ = @import("./vs/workbench/api/test/browser/mainThreadFileSystem.test.zig");
     _ = @import("./vs/workbench/api/test/browser/mainThreadLanguages.test.zig");

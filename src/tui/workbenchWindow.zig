@@ -90,7 +90,7 @@ const CommandRegistry = commands_mod.CommandRegistry;
 const platform_commands = @import("../vs/platform/commands/common/commands.zig");
 const SimpleBrowserManager = @import("../extensions/simple-browser/src/simpleBrowserManager.zig").SimpleBrowserManager;
 const terminal_platform = @import("../vs/platform/terminal/common/terminal.zig");
-const quick_access_mod = @import("../vs/workbench/browser/quickaccess.zig");
+const quick_access_mod = @import("../vs/workbench/contrib/quickaccess/browser/quickAccess.zig");
 const QuickAccessService = quick_access_mod.QuickAccessService;
 const editor_status_mod = @import("../vs/workbench/browser/parts/editor/editorStatus.zig");
 const EditorStatus = editor_status_mod.EditorStatus;
@@ -6420,7 +6420,7 @@ fn lookupCommandBinding(self: *TerminalWorkbench, arena: Allocator, id: []const 
 fn quickLookupKeycaps(context: *anyopaque, arena: Allocator, id: []const u8) anyerror![]const []const u8 {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const binding = (try lookupCommandBinding(self, arena, id)) orelse return &.{};
-    return @import("../vs/workbench/browser/quickaccess.zig").keycaps(arena, binding);
+    return @import("../vs/workbench/contrib/quickaccess/browser/quickAccess.zig").keycaps(arena, binding);
 }
 
 fn accessibilityKeybindingLabel(context: *anyopaque, arena: Allocator, id: []const u8) !?[]const u8 {

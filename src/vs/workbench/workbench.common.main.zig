@@ -117,7 +117,7 @@ pub fn registerMenus(menus: *MenuRegistry) !void {
 const Action2 = @import("../platform/actions/common/actions.zig").Action2;
 const CommandRegistry = @import("browser/commands.zig").CommandRegistry;
 const InstantiationService = @import("../platform/instantiation/common/instantiationService.zig").InstantiationService;
-const quick_access_mod = @import("browser/quickaccess.zig");
+const quick_access_mod = @import("contrib/quickaccess/browser/quickAccess.zig");
 const terminal_actions = @import("contrib/terminal/browser/terminalActions.zig");
 const scm_contribution = @import("contrib/scm/browser/scm.contribution.zig");
 const scm_view_mod = @import("contrib/scm/browser/scmViewPane.zig");

@@ -1,6 +1,10 @@
 // TUI quick-open service: the terminal workbench side of
 // `src/vs/workbench/browser/quickaccess.ts` and the quick-input host.
 //
+// Terminal adaptation: the service and the Anything/Commands/Symbols provider
+// registry are constructed together, so this merged module lives with the
+// quick-access contribution instead of `workbench/browser`.
+//
 // It owns the provider registry, the file index, the two providers, the
 // controller, a one-shot picker for workbench selectors, and the terminal
 // widget, and routes keys/mouse/render from the workbench. `Ctrl-P` opens
@@ -20,39 +24,39 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ui = @import("ui");
-const workspace_context = @import("../services/workspaces/common/workspaceContextService.zig");
+const workspace_context = @import("../../../services/workspaces/common/workspaceContextService.zig");
 const WorkspaceContextService = workspace_context.WorkspaceContextService;
-const history_mod = @import("../services/history/browser/historyService.zig");
+const history_mod = @import("../../../services/history/browser/historyService.zig");
 const HistoryService = history_mod.HistoryService;
-const commands_mod = @import("./commands.zig");
+const commands_mod = @import("../../../browser/commands.zig");
 const CommandRegistry = commands_mod.CommandRegistry;
-const file_search_worker_mod = @import("../services/search/node/fileSearchWorker.zig");
+const file_search_worker_mod = @import("../../../services/search/node/fileSearchWorker.zig");
 const FileSearchWorker = file_search_worker_mod.FileSearchWorker;
-const search_common = @import("../services/search/common/search.zig");
-const glob = @import("../../base/common/glob.zig");
-const filters = @import("../../base/common/filters.zig");
-const time_compat = @import("../../base/common/timeCompat.zig");
-const anything = @import("../contrib/search/browser/anythingQuickAccess.zig");
+const search_common = @import("../../../services/search/common/search.zig");
+const glob = @import("../../../../base/common/glob.zig");
+const filters = @import("../../../../base/common/filters.zig");
+const time_compat = @import("../../../../base/common/timeCompat.zig");
+const anything = @import("../../search/browser/anythingQuickAccess.zig");
 const AnythingQuickAccessProvider = anything.AnythingQuickAccessProvider;
 const FileSource = anything.FileSource;
 const RecentFile = anything.RecentFile;
 const FileMatch = anything.FileMatch;
-const commands_quick_access = @import("../contrib/quickaccess/browser/commandsQuickAccess.zig");
+const commands_quick_access = @import("./commandsQuickAccess.zig");
 const CommandsQuickAccessProvider = commands_quick_access.CommandsQuickAccessProvider;
-const platform_commands_quick_access = @import("../../platform/quickinput/browser/commandsQuickAccess.zig");
+const platform_commands_quick_access = @import("../../../../platform/quickinput/browser/commandsQuickAccess.zig");
 const CommandExecutor = platform_commands_quick_access.CommandExecutor;
-const quick_access = @import("../../platform/quickinput/common/quickAccess.zig");
+const quick_access = @import("../../../../platform/quickinput/common/quickAccess.zig");
 const Registry = quick_access.Registry;
-const controller_mod = @import("../../platform/quickinput/browser/quickAccess.zig");
+const controller_mod = @import("../../../../platform/quickinput/browser/quickAccess.zig");
 const QuickAccessController = controller_mod.QuickAccessController;
-const quick_input_service_mod = @import("../../platform/quickinput/browser/quickInputService.zig");
+const quick_input_service_mod = @import("../../../../platform/quickinput/browser/quickInputService.zig");
 const QuickInputService = quick_input_service_mod.QuickInputService;
-const QuickPick = @import("../../platform/quickinput/browser/quickInput.zig").QuickPick;
-const quick_input = @import("../../platform/quickinput/common/quickInput.zig");
+const QuickPick = @import("../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
+const quick_input = @import("../../../../platform/quickinput/common/quickInput.zig");
 const QuickPickItem = quick_input.QuickPickItem;
-const widget_mod = @import("../../platform/quickinput/browser/quickInputList.zig");
-const theme_colors_mod = @import("./themeColors.zig");
-const file_icon_mod = @import("../services/themes/browser/fileIconThemeData.zig");
+const widget_mod = @import("../../../../platform/quickinput/browser/quickInputList.zig");
+const theme_colors_mod = @import("../../../browser/themeColors.zig");
+const file_icon_mod = @import("../../../services/themes/browser/fileIconThemeData.zig");
 const QuickPickWidget = widget_mod.QuickPickWidget;
 
 fn resolveStyles(palette: ?*const theme_colors_mod.ThemeColors) widget_mod.Styles {
@@ -88,8 +92,8 @@ fn resolveFileIcon(context: *anyopaque, name: []const u8) widget_mod.FileIcon {
 
 test "quick access: resolves picker styles and themed/fallback file icons" {
     const allocator = std.testing.allocator;
-    const color_theme = @import("../services/themes/common/colorThemeData.zig");
-    const color_utils = @import("../../platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../../../services/themes/common/colorThemeData.zig");
+    const color_utils = @import("../../../../platform/theme/common/colorUtils.zig");
     var registry = color_utils.ColorRegistry.init(allocator);
     defer registry.deinit();
     const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "vs-dark", &.{
@@ -124,8 +128,8 @@ test "quick access: resolves picker styles and themed/fallback file icons" {
     try std.testing.expectEqual(ui.Color{ .r = 0xB0, .g = 0xB8, .b = 0xC4 }, fileIconFor(null, "notes.unknown").color);
 }
 
-pub fn keycaps(arena: Allocator, binding: @import("../../base/common/keybindings.zig").ResolvedKeybinding) ![]const []const u8 {
-    const labels = @import("../../base/common/keybindingLabels.zig").UILabelProvider.labelsFor(@import("../services/keybinding/browser/keybindingService.zig").bindingOS());
+pub fn keycaps(arena: Allocator, binding: @import("../../../../base/common/keybindings.zig").ResolvedKeybinding) ![]const []const u8 {
+    const labels = @import("../../../../base/common/keybindingLabels.zig").UILabelProvider.labelsFor(@import("../../../services/keybinding/browser/keybindingService.zig").bindingOS());
     var keys = std.array_list.Managed([]const u8).init(arena);
     for (binding.getChords()) |chord| {
         if (chord.ctrl_key) try keys.append(labels.ctrl_key);
@@ -139,13 +143,13 @@ pub fn keycaps(arena: Allocator, binding: @import("../../base/common/keybindings
     return keys.items;
 }
 
-const dispatch = @import("../../base/common/windowDispatch.zig");
+const dispatch = @import("../../../../base/common/windowDispatch.zig");
 
 pub const Host = struct {
     window: ?*dispatch.Queue = null,
-    editor_service: ?*const @import("../services/editor/common/editorService.zig").IEditorService = null,
-    preferences: ?*const @import("../services/preferences/common/preferences.zig").IPreferencesService = null,
-    code_editors: ?*const @import("../../editor/browser/services/codeEditorService.zig").ICodeEditorService = null,
+    editor_service: ?*const @import("../../../services/editor/common/editorService.zig").IEditorService = null,
+    preferences: ?*const @import("../../../services/preferences/common/preferences.zig").IPreferencesService = null,
+    code_editors: ?*const @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService = null,
     lookup_keycaps: ?platform_commands_quick_access.LookupKeycaps = null,
     context: *anyopaque,
     open_file: ?*const fn (context: *anyopaque, path: []const u8) anyerror!void = null,
@@ -180,11 +184,11 @@ pub const QuickAccessService = struct {
     widget: *QuickPickWidget,
     files_provider: *AnythingQuickAccessProvider,
     commands_provider: *CommandsQuickAccessProvider,
-    workspace_symbols: *@import("../contrib/search/browser/symbolsQuickAccess.zig").SymbolsQuickAccessProvider,
+    workspace_symbols: *@import("../../search/browser/symbolsQuickAccess.zig").SymbolsQuickAccessProvider,
     input: *QuickInputService,
     file_icon_theme: ?file_icon_mod.FileIconThemeData = null,
-    on_show: @import("../../base/common/event.zig").Emitter(void),
-    on_hide: @import("../../base/common/event.zig").Emitter(void),
+    on_show: @import("../../../../base/common/event.zig").Emitter(void),
+    on_hide: @import("../../../../base/common/event.zig").Emitter(void),
 
     pub fn init(
         allocator: Allocator,
@@ -269,7 +273,7 @@ pub const QuickAccessService = struct {
             return err;
         };
 
-        self.workspace_symbols = try @import("../contrib/search/browser/symbolsQuickAccess.zig").SymbolsQuickAccessProvider.create(allocator, host.window, host.editor_service);
+        self.workspace_symbols = try @import("../../search/browser/symbolsQuickAccess.zig").SymbolsQuickAccessProvider.create(allocator, host.window, host.editor_service);
         const symbols_provider = self.workspace_symbols.interface();
         self.registry.register(symbols_provider) catch |err| {
             symbols_provider.dispose.?(symbols_provider.context);
@@ -681,7 +685,7 @@ pub const QuickAccessService = struct {
         try preferences.openGlobalKeybindingSettings(true);
         const code_editors = self.host.code_editors orelse return;
         const editor = code_editors.getActiveCodeEditor() orelse return;
-        const FindController = @import("../../editor/contrib/find/browser/findController.zig").FindController;
+        const FindController = @import("../../../../editor/contrib/find/browser/findController.zig").FindController;
         const find = editor.getContribution(FindController) orelse return;
         try find.startFind();
         try find.widget().find_input.setValue(id);
@@ -1218,12 +1222,12 @@ test "QuickAccessService: missing rg reports a picker error instead of hanging" 
 }
 
 /// Default Quick Access action (the empty provider prefix).
-pub const quick_open_action: @import("../../platform/actions/common/actions.zig").Action2 = .{
+pub const quick_open_action: @import("../../../../platform/actions/common/actions.zig").Action2 = .{
     .command = .{ .id = "workbench.action.quickOpen", .title = "Go to File...", .category = "File" },
     .f1 = true,
     .context = @constCast(&{}),
     .run_fn = struct {
-        fn run(_: *anyopaque, accessor: @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+        fn run(_: *anyopaque, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
             const service = try accessor.get(quick_input.quick_input_service_id);
             try service.quick_access.show("");
         }
