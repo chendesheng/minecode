@@ -238,10 +238,11 @@ comparison at the pinned upstream commit classifies the files as follows:
      `diffEditorDecorations` now publishes an owned decoration set, and the
      config/revert/gutter selection and action observables are landed via
      `observableCodeEditor`.
-  5. Widget/impl; the view model publishes items, active/focused/loading,
-     collapsed/focus/template data, the virtualized manager publishes its
-     template binding, hidden/size/max-scroll state, and compressed-scroll
-     item changes are observable signals (landed).
+  5. Widget/impl publishes the active control observable; the view model
+     publishes items, active/focused/loading, collapsed/focus/template data,
+     the virtualized manager publishes its template binding,
+     hidden/size/max-scroll state, and compressed-scroll item changes are
+     observable signals (landed).
   6. Workbench `multiDiffEditor.ts`: its context keys are already owned by
      `workbench/browser/contextkeys.zig` and updated from the active pane, so
      no per-pane bindContextKey is needed. Preferences, input resolving state,
