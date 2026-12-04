@@ -12,94 +12,118 @@ pub const SignalSubscription = struct {
     }
 };
 
+/// A listener whose event payload has been erased. `Emitter(T)` supplies the
+/// typed trampoline that restores `T` before invoking the callback.
+const RawListener = struct {
+    call: *const fn (event: *const anyopaque, context: ?*anyopaque) anyerror!void,
+    context: ?*anyopaque,
+};
+
+/// Type-erased listener storage shared by every `Emitter(T)`.
+///
+/// `Emitter(T)` stores its listeners here instead of in a `Managed(?Listener)`
+/// parameterized by `T`, so the allocation growth, delivery loop and listener
+/// bookkeeping compile once for the whole program rather than once per event
+/// payload type. `Emitter(T)` only adds the small typed trampoline.
+const RawEmitter = struct {
+    listeners: std.array_list.Managed(?RawListener),
+
+    fn init(allocator: Allocator) RawEmitter {
+        return .{ .listeners = std.array_list.Managed(?RawListener).init(allocator) };
+    }
+
+    fn deinit(self: *RawEmitter) void {
+        self.listeners.deinit();
+    }
+
+    fn add(self: *RawEmitter, listener: RawListener) !usize {
+        try self.listeners.append(listener);
+        return self.listeners.items.len - 1;
+    }
+
+    fn remove(self: *RawEmitter, id: usize) void {
+        if (id < self.listeners.items.len) {
+            self.listeners.items[id] = null;
+        }
+    }
+
+    fn count(self: *const RawEmitter) usize {
+        var total: usize = 0;
+        for (self.listeners.items) |entry| {
+            if (entry != null) total += 1;
+        }
+        return total;
+    }
+
+    fn has(self: *const RawEmitter) bool {
+        for (self.listeners.items) |entry| {
+            if (entry != null) return true;
+        }
+        return false;
+    }
+
+    fn deliver(self: *RawEmitter, event: *const anyopaque) anyerror!void {
+        // A callback may register another listener, reallocating the list, or
+        // dispose a later listener. Capture only the initial length and fetch
+        // each current slot immediately before delivery.
+        const total = self.listeners.items.len;
+        for (0..total) |index| {
+            if (self.listeners.items[index]) |listener| {
+                try listener.call(event, listener.context);
+            }
+        }
+    }
+};
+
 pub fn Emitter(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        const ListenerWithContext = struct {
-            func: *const fn (e: T, ctx: *anyopaque) anyerror!void,
-            context: *anyopaque,
-
-            pub fn call(self: *const ListenerWithContext, e: T) anyerror!void {
-                try self.func(e, self.context);
-            }
-        };
-
-        const Listener = union(enum) {
-            with_context: ListenerWithContext,
-            without_context: *const fn (e: T, ctx: void) anyerror!void,
-            plain: *const fn (e: T) void,
-
-            pub fn call(self: *const Listener, e: T) anyerror!void {
-                switch (self.*) {
-                    .with_context => |listener| try listener.call(e),
-                    .without_context => |listener| try listener(e, {}),
-                    .plain => |listener| listener(e),
-                }
-            }
-        };
-
         pub const ListenerId = usize;
 
-        _listeners: std.array_list.Managed(?Listener),
+        raw: RawEmitter,
 
         pub fn init(allocator: Allocator) Self {
-            return Self{
-                ._listeners = std.array_list.Managed(?Listener).init(allocator),
-            };
+            return Self{ .raw = RawEmitter.init(allocator) };
         }
 
         pub fn deinit(self: *Self) void {
-            self._listeners.deinit();
+            self.raw.deinit();
         }
 
-        pub fn fire(self: *Self, evt: T) anyerror!void {
-            // A callback may register another listener, reallocating the
-            // list, or dispose a later listener. Capture only the initial
-            // length and fetch each current slot immediately before delivery.
-            const count = self._listeners.items.len;
-            for (0..count) |index| {
-                if (self._listeners.items[index]) |listener| {
-                    try listener.call(evt);
-                }
-            }
+        pub fn fire(self: *Self, payload: T) anyerror!void {
+            try self.raw.deliver(@ptrCast(&payload));
         }
 
         pub fn listenerCount(self: *const Self) usize {
-            var count: usize = 0;
-            for (self._listeners.items) |entry| {
-                if (entry != null) count += 1;
-            }
-            return count;
+            return self.raw.count();
         }
 
         pub fn hasListeners(self: *const Self) bool {
-            for (self._listeners.items) |entry| {
-                if (entry != null) return true;
-            }
-            return false;
+            return self.raw.has();
         }
 
         /// Registers a listener and returns an id that can be passed to
         /// `unlisten` when the listener's context is destroyed.
         pub fn listen(self: *Self, ctx: anytype, callback: fn (e: T, ctx: @TypeOf(ctx)) anyerror!void) !ListenerId {
-            const listener = switch (@typeInfo(@TypeOf(ctx))) {
-                .void => Listener{ .without_context = callback },
-                else => Listener{
-                    .with_context = ListenerWithContext{
-                        .func = struct {
-                            fn wrapped(e: T, ctx_opaque: *anyopaque) anyerror!void {
-                                const typed_ctx: @TypeOf(ctx) = @ptrCast(@alignCast(ctx_opaque));
-                                try callback(e, typed_ctx);
-                            }
-                        }.wrapped,
-                        .context = @ptrCast(@alignCast(@constCast(ctx))),
-                    },
-                },
+            const Context = @TypeOf(ctx);
+            const invoke = struct {
+                fn call(payload: *const anyopaque, context: ?*anyopaque) anyerror!void {
+                    const value: *const T = @ptrCast(@alignCast(payload));
+                    switch (@typeInfo(Context)) {
+                        .void => try callback(value.*, {}),
+                        else => {
+                            const typed: Context = @ptrCast(@alignCast(context.?));
+                            try callback(value.*, typed);
+                        },
+                    }
+                }
+            }.call;
+            const context: ?*anyopaque = switch (@typeInfo(Context)) {
+                .void => null,
+                else => @ptrCast(@alignCast(@constCast(ctx))),
             };
-
-            try self._listeners.append(listener);
-            return self._listeners.items.len - 1;
+            return self.raw.add(.{ .call = invoke, .context = context });
         }
 
         /// Upstream Event subscriptions return an IDisposable.
@@ -125,18 +149,25 @@ pub fn Emitter(comptime T: type) type {
         }
 
         pub fn unlisten(self: *Self, id: ListenerId) void {
-            if (id < self._listeners.items.len) {
-                self._listeners.items[id] = null;
-            }
+            self.raw.remove(id);
         }
 
         pub fn event(self: *Self, ctx: anytype, callback: fn (e: T, ctx: @TypeOf(ctx)) anyerror!void) !void {
             _ = try self.listen(ctx, callback);
         }
 
-        /// Registers a listener that cannot fail.
+        /// Registers a listener that cannot fail. The runtime function pointer
+        /// travels in the listener context; only `Emitter(T)`'s trampoline
+        /// knows the payload type.
         pub fn eventVoid(self: *Self, callback: *const fn (e: T) void) !void {
-            try self._listeners.append(.{ .plain = callback });
+            const invoke = struct {
+                fn call(payload: *const anyopaque, context: ?*anyopaque) anyerror!void {
+                    const value: *const T = @ptrCast(@alignCast(payload));
+                    const target: *const fn (T) void = @ptrCast(@alignCast(context.?));
+                    target(value.*);
+                }
+            }.call;
+            _ = try self.raw.add(.{ .call = invoke, .context = @ptrCast(@alignCast(@constCast(callback))) });
         }
     };
 }
