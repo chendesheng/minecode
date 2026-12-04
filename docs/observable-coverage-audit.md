@@ -231,7 +231,9 @@ comparison at the pinned upstream commit classifies the files as follows:
      `DiffEditorWidget` options, width, height, inline mode, derived
      side-by-side state, decoration configuration, gutter inline/current-diff/
      selected-mapping states and overview-ruler markers are observable
-     (landed); the derived option graph remains.
+     (landed); the width-based layout width/mode/smart-inline state is
+     observable, while the remaining derived option getters still compute
+     from the normalized options snapshot.
   2. `diffEditor/utils.ts` decoration/style helpers.
   3. `diffEditorOptions.ts` derived option graph.
   4. `diffEditorWidget.ts`, gutter, overview ruler and accessible viewer;
