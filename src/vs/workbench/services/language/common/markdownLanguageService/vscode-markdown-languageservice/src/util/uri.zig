@@ -151,7 +151,8 @@ pub fn fromStd(arena: Allocator, uri: std.Uri) !URI {
     };
 }
 
-/// Decoded filesystem path. Percent escapes are decoded exactly once.
+/// Decoded URI path in POSIX spelling, used by portable link resolution.
+/// Percent escapes are decoded exactly once.
 pub fn fsPath(arena: Allocator, uri: URI) ![]const u8 {
     var out = std.array_list.Managed(u8).init(arena);
     var index: usize = 0;
@@ -169,6 +170,20 @@ pub fn fsPath(arena: Allocator, uri: URI) ![]const u8 {
         index += 1;
     }
     return out.toOwnedSlice();
+}
+
+/// Native filesystem path for the server's disk adapter. Keep slash-based
+/// URI paths inside the language service and convert only at the I/O boundary.
+pub fn nativeFsPath(allocator: Allocator, uri: URI) ![]u8 {
+    var scratch = std.heap.ArenaAllocator.init(allocator);
+    defer scratch.deinit();
+    const arena = scratch.allocator();
+    const decoded = try std_uri.fsPath(.{
+        .scheme = uri.scheme,
+        .host = .{ .percent_encoded = uri.authority },
+        .path = .{ .percent_encoded = uri.path },
+    }, arena);
+    return allocator.dupe(u8, decoded);
 }
 
 pub fn dirname(arena: Allocator, uri: URI) !URI {
@@ -294,6 +309,21 @@ pub fn isParentDir(arena: Allocator, parent: URI, child: URI) bool {
 }
 
 const testing = @import("std").testing;
+
+test "uri: native filesystem path decodes drives, UNC, and escapes" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const drive = try parse(arena, "file:///C:/repo/a%20b%2520.md");
+    const native = try nativeFsPath(arena, drive);
+    if (@import("builtin").os.tag == .windows) {
+        try testing.expectEqualStrings("C:\\repo\\a b%20.md", native);
+        const unc = try parse(arena, "file://server/share/a%20b.md");
+        try testing.expectEqualStrings("\\\\server\\share\\a b.md", try nativeFsPath(arena, unc));
+    } else {
+        try testing.expectEqualStrings("/C:/repo/a b%20.md", native);
+    }
+}
 
 test "uri: parse, join, relative and dirname" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);

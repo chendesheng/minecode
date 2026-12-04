@@ -29,6 +29,7 @@ const WorkerIo = ui.WorkerIo;
 const Window = @import("../../../../base/common/windowDispatch.zig");
 const Cancellation = @import("../../../../base/common/cancellation.zig");
 const strings = @import("../../../../base/common/strings.zig");
+const std_uri = @import("../../../../base/common/stdUri.zig");
 const service = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/documentSymbol.zig");
 const DocumentSymbol = service.DocumentSymbol;
 const deinitSymbols = service.deinitSymbols;
@@ -719,7 +720,7 @@ pub const Client = struct {
             path
         else
             std.Io.Dir.cwd().realPathFileAlloc(self.worker_io, path, arena_state.allocator()) catch path;
-        const uri = try std.fmt.allocPrint(self.allocator, "file://{s}", .{absolute});
+        const uri = try std_uri.resourceKey(self.allocator, .{ .scheme = "file", .path = .{ .raw = absolute } });
         errdefer self.allocator.free(uri);
         try self.enqueueCommand(.{ .configure_workspace = uri });
     }

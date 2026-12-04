@@ -2492,9 +2492,9 @@ test "markdown features: file move edits are computed for workspace links" {
     // Move the file exactly as the workbench file operation would.
     try std.Io.Dir.cwd().rename(old_path, std.Io.Dir.cwd(), new_path, testing.io);
 
-    const old_uri = try std.fmt.allocPrint(allocator, "file://{s}", .{old_path});
+    const old_uri = try std_uri.resourceKey(allocator, .{ .scheme = "file", .path = .{ .raw = old_path } });
     defer allocator.free(old_uri);
-    const new_uri = try std.fmt.allocPrint(allocator, "file://{s}", .{new_path});
+    const new_uri = try std_uri.resourceKey(allocator, .{ .scheme = "file", .path = .{ .raw = new_path } });
     defer allocator.free(new_uri);
 
     const catalog = try @import("languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, testing.io);

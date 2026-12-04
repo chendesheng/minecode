@@ -1349,7 +1349,7 @@ pub const Server = struct {
         if (self.documents.get(key) != null) return true;
         if (!path_util.looksLikeMarkdownUri(&self.config, uri)) return false;
         if (!std.ascii.eqlIgnoreCase(uri.scheme, "file")) return false;
-        const path = try uri_mod.fsPath(allocator, uri);
+        const path = try uri_mod.nativeFsPath(allocator, uri);
         defer allocator.free(path);
         const stat = std.Io.Dir.cwd().statFile(self.io, path, .{}) catch return false;
         return stat.kind == .file;
@@ -1371,7 +1371,7 @@ pub const Server = struct {
             );
         }
         if (!std.ascii.eqlIgnoreCase(uri.scheme, "file")) return null;
-        const path = try uri_mod.fsPath(allocator, uri);
+        const path = try uri_mod.nativeFsPath(allocator, uri);
         defer allocator.free(path);
         const text = std.Io.Dir.cwd().readFileAlloc(self.io, path, allocator, .limited(64 * 1024 * 1024)) catch return null;
         const owned = try workspace_mod.OwnedTextDocument.initOwned(
@@ -1390,7 +1390,7 @@ pub const Server = struct {
         defer allocator.free(key);
         if (self.documents.get(key) != null) return .{ .is_directory = false };
         if (!std.ascii.eqlIgnoreCase(uri.scheme, "file")) return null;
-        const path = try uri_mod.fsPath(allocator, uri);
+        const path = try uri_mod.nativeFsPath(allocator, uri);
         defer allocator.free(path);
         const stat = std.Io.Dir.cwd().statFile(self.io, path, .{}) catch return null;
         return .{ .is_directory = stat.kind == .directory };
@@ -1399,7 +1399,7 @@ pub const Server = struct {
     fn readWorkspaceDirectory(context: *anyopaque, allocator: Allocator, uri: URI) anyerror![]workspace_mod.DirectoryEntry {
         const self: *Server = @ptrCast(@alignCast(context));
         if (!std.ascii.eqlIgnoreCase(uri.scheme, "file")) return &.{};
-        const path = try uri_mod.fsPath(allocator, uri);
+        const path = try uri_mod.nativeFsPath(allocator, uri);
         defer allocator.free(path);
         var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch return &.{};
         defer dir.close(self.io);
