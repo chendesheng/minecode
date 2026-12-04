@@ -16,8 +16,9 @@ language features. The delivered structural and document-local surface is:
 - Shared editor/workbench provider registration for document symbols, folding,
   definitions, document highlights, document links, completions and selection
   ranges, plus the native `editor.action.openLink` terminal action.
-- Workspace-symbol quick access and Markdown-owned validation markers through
-  `MarkerService`, with resource-scoped settings.
+- Workspace-symbol quick access, the `markdown.findAllFileReferences` command
+  and Markdown-owned validation markers through `MarkerService`, with
+  resource-scoped settings.
 
 The design record and phased roadmap are in
 [`docs/markdown-language-service-port.md`](../../../../../../../docs/markdown-language-service-port.md).
@@ -150,11 +151,11 @@ mirrored `vscode-markdown-languageservice/src/` tree.
 | `tableOfContents.test.ts`: non-ASCII slug lookup (`Indentação`, Cyrillic), emoji removal, HTML `id` entries | Ported | Exact GitHub slug tables generated from the pinned regex/UCD; HTML ids use a narrow tag/id scanner |
 | `documentSymbols.test.ts`: all heading nesting, definition nesting, markup/HTML stripping cases | Ported | Link definitions supplied by the native definition scanner |
 | `folding.test.ts`: headers, blank-line trimming, regions, lists, fences, HTML/comments, tables, quotes | Ported | YAML front-matter case is skipped upstream and skipped here |
-| `documentLinks.test.ts`: link computer and link-provider cases | Ported | 69 link-computer cases, 8 document-local provider cases; two HTML-id provider cases remain with the workspace phase |
+| `documentLinks.test.ts`: link computer and link-provider cases | Ported | 69 link-computer cases and 8 document-local provider cases; the HTML-id provider cases resolve through the HTML-id TOC entries and the workspace-aware provider, not a deferred phase |
 | `definition.test.ts` | Ported | All 8 cases, including cross-file fake-workspace resolution |
 | `documentHighlights.test.ts` | Ported | All 9 cases with read/write kinds |
 | `smartSelect.test.ts` | Ported | All 71 cases, including list/table/inline nesting and multi-position requests |
-| `pathCompletion.test.ts`, `path.test.ts` | Ported | 61 + 11 cases plus native config/boundary coverage |
+| `pathCompletion.test.ts`, `path.test.ts` | Ported | 61 + 11 cases plus native config/boundary coverage; `markdown.suggest.paths.includeWorkspaceHeaderCompletions` is registered resource-scoped and passed through the client/server path-completion request (default `onDoubleHash`) |
 | `parserAdapter.test.zig` | Native | Covers ATX/setext maps, fences/indented code, lists/tables/quotes, HTML/regions, no-link ranges |
 | `documentInfoCache.test.ts`, `workspaceCache.test.ts` | Ported | Persistent per-resource cache, lazy enumeration, open-document precedence, watcher invalidation |
 | `diagnostic.test.ts` | Ported | All 44 cases, including the manager stat/watch/cache cases |
@@ -167,8 +168,9 @@ mirrored `vscode-markdown-languageservice/src/` tree.
 | `openDocumentLink.test.ts`, `pasteUrl.test.ts`, `copyFile.test.ts` | Ported | 3 + 46 + 15 upstream cases under `src/extensions/markdown-language-features`; host effects remain outside the pure ports |
 | Workspace symbols and Markdown validation markers | Ported | Quick-access registry provider; debounced `MarkerService` publication under the `markdown` owner |
 | Workbench provider wiring for links, definitions, highlights, completions, selection ranges, hover, references, rename and code actions | Ported | `editor.action.openLink`, resource-scoped settings and the shared edit/bulk-edit contracts |
+| `fileReferences.ts` / `markdown.findAllFileReferences` | Ported | Server `getReferencesToFileInWorkspace` result, async owned client request with cancellation, and a workbench editor command that shows the generic-locations references picker at 1,1 |
 | Third-party document-link provider revival | Ported | Extension-host register/provide/resolve/release with cache ownership |
-| Paste/drop editor host and Markdown providers | Ported | In-memory clipboard metadata, copy/cut/paste commands, paste-URL/update-links providers, real quick-pick chooser, media/file paste-drop with workspace file creation through bulk edit, synthetic drop path |
+| Paste/drop editor host and Markdown providers | Ported | In-memory clipboard metadata, copy/cut/paste commands, paste-URL/update-links providers, real quick-pick chooser, media/file paste-drop with workspace file creation through bulk edit, synthetic drop path, and resource-scoped `markdown.editor.filePaste.videoSnippet`/`.audioSnippet` with the upstream defaults |
 | `links.openLocation=beside` and extract rename command | Ported | Side-group opener and `vscodeMarkdownLanguageservice.rename` handler |
 | OS file drag, rich HTML clipboard formats | Terminal boundary | No terminal drag source and the system clipboard is text-only; media/file creation works for host-supplied transfer items. No restricted-mode trust service; `is_trusted` is always true. |
 | Sticky Scroll syntax folding fallback (generic editor contribution) | Implemented in Phase 1A | `stickyScrollProvider.zig` restores `outlineModel -> foldingProviderModel -> indentationModel` |

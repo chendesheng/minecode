@@ -204,6 +204,45 @@ test "markdown server cache: references reflect watched creates and changes" {
     }
 }
 
+test "markdown server: file references return workspace links to a target file" {
+    const allocator = testing.allocator;
+    var fixture = try Fixture.init(allocator);
+    defer fixture.deinit();
+    fixture.install();
+
+    const a_uri = try fixture.fileUri(allocator, "a.md");
+    defer allocator.free(a_uri);
+    const b_uri = try fixture.fileUri(allocator, "b.md");
+    defer allocator.free(b_uri);
+    const c_uri = try fixture.fileUri(allocator, "c.md");
+    defer allocator.free(c_uri);
+
+    try fixture.write("a.md", "[one](./target.md)\n");
+    try fixture.write("b.md", "[two](./target.md#section)\n");
+    try fixture.write("c.md", "[elsewhere](./other.md)\n");
+    try fixture.write("target.md", "# Target\n\n## Section\n");
+
+    const target_uri = try fixture.fileUri(allocator, "target.md");
+    defer allocator.free(target_uri);
+
+    const references = try fixture.server.fileReferences(allocator, target_uri);
+    defer deinitReferences(allocator, references);
+    try testing.expectEqual(@as(usize, 2), references.len);
+    var found_a = false;
+    var found_b = false;
+    for (references) |reference| {
+        if (std.mem.eql(u8, reference.uri, a_uri)) found_a = true;
+        if (std.mem.eql(u8, reference.uri, b_uri)) found_b = true;
+    }
+    try testing.expect(found_a);
+    try testing.expect(found_b);
+
+    // A resource nothing links to returns an empty owned slice.
+    const empty = try fixture.server.fileReferences(allocator, c_uri);
+    defer deinitReferences(allocator, empty);
+    try testing.expectEqual(@as(usize, 0), empty.len);
+}
+
 test "markdown server cache: watched target change revalidates open document diagnostics" {
     const allocator = testing.allocator;
     var fixture = try Fixture.init(allocator);

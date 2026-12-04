@@ -49,7 +49,10 @@ pub const PasteUrlEdit = struct {
 };
 
 /// Pure body of `provideDocumentPasteEdits`. `paste_url_setting` is the
-/// resolved `markdown.editor.pasteUrlAsFormattedLink.enabled` value.
+/// resolved `markdown.editor.pasteUrlAsFormattedLink.enabled` value; the
+/// snippet strings are the resource-scoped
+/// `markdown.editor.filePaste.videoSnippet`/`.audioSnippet` values (upstream's
+/// shared snippet builder reads them from the document configuration).
 pub fn provideDocumentPasteEdits(
     allocator: Allocator,
     parser: smart.IMdParser,
@@ -58,6 +61,8 @@ pub fn provideDocumentPasteEdits(
     text: ?[]const u8,
     context_only: ?shared.EditKind,
     paste_url_setting: smart.InsertMarkdownLink,
+    video_snippet: ?[]const u8,
+    audio_snippet: ?[]const u8,
 ) !?PasteUrlEdit {
     if (paste_url_setting == .never) return null;
 
@@ -74,6 +79,8 @@ pub fn provideDocumentPasteEdits(
     const edit = (try shared.createInsertUriListEdit(allocator, doc, ranges, &list, .{
         .link_kind_hint = if (context_only) |kind| .{ .kind = kind } else null,
         .preserve_absolute_uris = true,
+        .video_snippet = video_snippet,
+        .audio_snippet = audio_snippet,
     })) orelse return null;
 
     const should_insert = try smart.shouldInsertMarkdownLinkByDefault(

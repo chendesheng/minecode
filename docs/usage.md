@@ -828,19 +828,25 @@ feature and RPC status.
 ## Markdown language features
 
 `markdown` documents use a native in-process Markdown language service with no
-Node or `lib/minecode` requirement. It supplies document symbols for headings
-and link definitions, so Outline, breadcrumbs and **Go to Symbol in Editor**
-list `#`/`##`/`###` sections, and folding ranges for heading sections,
+Node or `lib/minecode` requirement. It supplies document symbols, folding,
+document links and `editor.action.openLink`, definitions, references, rename,
+document highlights, smart selection, path completions (including workspace
+header completions through `markdown.suggest.paths.*`), hover, workspace
+symbols, link-definition code actions, file-move link updates and Markdown
+validation diagnostics. Outline, breadcrumbs and **Go to Symbol in Editor**
+list `#`/`##`/`###` sections, folding covers heading sections,
 `<!-- #region -->` markers, fenced blocks, lists, tables, block quotes, HTML
-blocks and comments. Sticky Scroll uses the same heading sections, so the
-current nested section chain stays visible while its prose scrolls. The service
-activates lazily on the first Markdown document and keeps an immutable parse
-cache per document version; edits resynchronize incrementally.
+blocks and comments, and Sticky Scroll keeps the current nested section chain
+visible while its prose scrolls. **Find File References**
+(`markdown.findAllFileReferences`) shows every workspace link to the active
+Markdown file through the references picker. The service activates lazily on the
+first Markdown document and keeps an immutable parse cache per document version;
+edits resynchronize incrementally.
 
-The structural milestone does not yet include link navigation/highlights,
-workspace symbols, Markdown diagnostics, rename/code actions, occurrences,
-completions or the `markdown.*` settings. Those remain future phases; preview
-rendering and scroll synchronization are unchanged. See
+Copy/paste and drop of media files use the native Markdown paste/drop
+providers; `markdown.editor.filePaste.videoSnippet` and `.audioSnippet` control
+the inserted media markup and default to the upstream `<video>`/`<audio>`
+templates. Preview rendering and scroll synchronization are unchanged. See
 [design.md](design.md#markdown-language-features) and the
 [service README](../src/vs/workbench/services/language/common/markdownLanguageService/README.md).
 

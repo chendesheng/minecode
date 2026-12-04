@@ -260,3 +260,97 @@ test "markdown client: watcher file change invalidates caches and notifies depen
     while (diagnostics.called < 3) try testing.expect(client.dispatchResponses(true));
     try testing.expectEqual(revalidations_before, revalidation.called);
 }
+
+const FileReferencesSummary = struct {
+    called: usize = 0,
+    missing: usize = 0,
+    count: usize = 0,
+    first_uri: [256]u8 = undefined,
+    first_uri_len: usize = 0,
+
+    fn ready(context: *anyopaque, result: anyerror!?[]@import("markdownLanguageClient.zig").ReferenceLocation) void {
+        const self: *FileReferencesSummary = @ptrCast(@alignCast(context));
+        self.called += 1;
+        const maybe = result catch {
+            self.missing += 1;
+            return;
+        };
+        const locations = maybe orelse {
+            self.missing += 1;
+            return;
+        };
+        defer {
+            for (locations) |*location| location.deinit(testing.allocator);
+            testing.allocator.free(locations);
+        }
+        self.count = locations.len;
+        if (locations.len == 0) return;
+        self.first_uri_len = @min(locations[0].uri.len, self.first_uri.len);
+        @memcpy(self.first_uri[0..self.first_uri_len], locations[0].uri[0..self.first_uri_len]);
+    }
+
+    fn firstName(self: *const FileReferencesSummary) []const u8 {
+        return self.first_uri[0..self.first_uri_len];
+    }
+};
+
+test "markdown client: file references are delivered asynchronously and owned by the callback" {
+    const allocator = testing.allocator;
+    const client_mod = @import("markdownLanguageClient.zig");
+    const std_uri = @import("../../../../base/common/stdUri.zig");
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(testing.io, &path_buffer);
+    const root_uri = try std_uri.encodedResource(allocator, .{ .scheme = "file", .path = .{ .raw = path_buffer[0..root_len] } });
+    defer allocator.free(root_uri);
+
+    const writeFile = struct {
+        fn write(dir: std.Io.Dir, name: []const u8, text: []const u8) !void {
+            var file = try dir.createFile(testing.io, name, .{ .truncate = true });
+            defer file.close(testing.io);
+            try file.writeStreamingAll(testing.io, text);
+        }
+    }.write;
+    const fileUri = struct {
+        fn make(base: []const u8, allocator_in: Allocator, name: []const u8) ![]u8 {
+            const path = try std.fs.path.join(allocator_in, &.{ base, name });
+            defer allocator_in.free(path);
+            return std_uri.encodedResource(allocator_in, .{ .scheme = "file", .path = .{ .raw = path } });
+        }
+    }.make;
+
+    try writeFile(tmp.dir, "a.md", "[link](./target.md)\n");
+    try writeFile(tmp.dir, "target.md", "# Target\n");
+    const a_uri = try fileUri(path_buffer[0..root_len], allocator, "a.md");
+    defer allocator.free(a_uri);
+    const target_uri = try fileUri(path_buffer[0..root_len], allocator, "target.md");
+    defer allocator.free(target_uri);
+
+    const client = try client_mod.Client.start(allocator, testing.io);
+    defer client.deinit();
+    try client.setWorkspaceFolder(root_uri);
+
+    var summary = FileReferencesSummary{};
+    _ = try client.requestFileReferences(target_uri, .{
+        .context = &summary,
+        .complete = FileReferencesSummary.ready,
+    });
+    while (summary.called == 0) try testing.expect(client.dispatchResponses(true));
+    try testing.expectEqual(@as(usize, 1), summary.called);
+    try testing.expectEqual(@as(usize, 0), summary.missing);
+    try testing.expectEqual(@as(usize, 1), summary.count);
+    try testing.expectEqualStrings(a_uri, summary.firstName());
+
+    // A canceled request removes the window handler; the late response is
+    // discarded during dispatch and the callback never runs.
+    const id = try client.requestFileReferences(target_uri, .{
+        .context = &summary,
+        .complete = FileReferencesSummary.ready,
+    });
+    client.cancel(id);
+    _ = client.dispatchResponses(false);
+    try testing.expectEqual(@as(usize, 1), summary.called);
+}

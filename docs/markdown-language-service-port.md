@@ -34,8 +34,8 @@ requiring Node.js or an external language-server process.
   path completions, exact GitHub/Unicode slugs and HTML `id` TOC entries, with
   shared provider registration and the `editor.action.openLink` terminal
   action. Resource-scoped settings gate path completions and occurrences
-  highlighting. Two upstream workspace HTML-id link-provider cases move to
-  Phase 3 with the lazy workspace index.
+  highlighting. The two upstream workspace HTML-id link-provider cases were
+  completed by the Phase 3 workspace index and the extended TOC.
 - [x] **Phase 3 — workspace intelligence and diagnostics.** Implemented the
   worker workspace adapter, persistent per-resource workspace cache and lazy
   Markdown enumeration, workspace symbols wired into quick access, and the
@@ -58,6 +58,27 @@ requiring Node.js or an external language-server process.
   test suites. Remaining boundaries are terminal capabilities: no OS file-drag
   source, text-only system clipboard formats, no restricted-mode trust service,
   and external renames surfacing as watcher create/delete events.
+- [x] **Phase 5 gaps — file references, path-completion setting and paste
+  snippets.** Implemented `markdown.findAllFileReferences` (server, async
+  client request with owned results, workbench editor command),
+  `markdown.suggest.paths.includeWorkspaceHeaderCompletions` through the
+  resource-scoped path-completion request, and the resource-scoped
+  `markdown.editor.filePaste.videoSnippet`/`.audioSnippet` settings in the
+  native paste/drop provider path.
+
+### Pinned upstream audit (VS Code 1.147.0)
+
+This table classifies the upstream `markdown-language-features` extension
+against the native port. "Ported" means the portable behavior and its upstream
+tests are present in this checkout; it is not a parity claim for an excluded
+area.
+
+| Upstream area | Status | Evidence / remaining gap |
+| --- | --- | --- |
+| Portable source-editor language features (`src/languageFeatures/*.ts`, `src/client/*.ts`, language-server dispatch) | Ported | Document symbols, folding, links, definitions, highlights, completions, selection ranges, hover, diagnostics, references/rename, workspace symbols, link-definition code actions, file-move link updates, paste-URL/copy-file utilities, update-pasted-links, and `markdown.findAllFileReferences` all run through the native worker service and the shared workbench registries. The resource-scoped `markdown.suggest.paths.*` settings, including `includeWorkspaceHeaderCompletions`, and the paste/drop snippet settings are ported. |
+| Preview (`src/preview/*.ts`, `media/*`) | Native preview subset only | Ported: dynamic/static side preview, toggle, refresh, show source, editor/preview scroll sync and the native Markdown renderer. Not ported: locked preview (`markdown.showLockedPreviewToSide`, `markdown.preview.toggleLock`), preview security selector (`markdown.showPreviewSecuritySelector`), `markdown.reopenAsPreview`/`markdown.reopenAsSource`, and webview-specific modules (`markdownEditorProvider`, protocol/RPC, rich links, media transfer, webview initial state, preview node equality, plugin webview runtime). The native preview is a terminal text projection, not a webview, so these are not claimed. |
+| Rich Markdown editor (`markdown.editor.*`, `src/preview/markdownEditor*`) | Not ported | The `markdown.editor.*` cursor/navigation, selection, delete/line, smart-enter, suggest, rename, insert-link/image and table commands operate on the webview-based rich Markdown custom editor. The terminal has no rich-editor webview or its RPC/media bridge, so no native equivalent is claimed. |
+| Packaging / extension API | Partially ported | `markdown.findAllFileReferences` is ported. `markdown.api.render` (an extension-command API that returns rendered HTML) is not ported: the native service exposes parsing/rendering internally but has no extension-host `executeCommand` result bridge. The built-in manifest/localization packaging remains the upstream extension manifest; no Node `out/extension.js` is built for Markdown language features. Packaged check (macOS arm64): with `PATH=/usr/bin:/bin` (no Node), `zig-out/bin/minecode --preview <file.md>` renders the Markdown document and the binary reports its version. |
 
 Documented initial-milestone adaptations and deliberate gaps (full detail in
 the service README):
@@ -69,14 +90,19 @@ the service README):
   editor boundary. Upstream uses UTF-16 LSP columns.
 - The token adapter reconstructs only the markdown-it token subset consumed by
   the table of contents, document symbols and folding algorithms.
-- Table-of-contents HTML `id` entries and containing-notebook documents are
-  deferred with the workspace phase.
-- Link extraction currently covers definitions only. Definition selection
-  ranges use the actual label start rather than upstream's line-start-plus-one
-  span, which lands on indentation for indented definitions.
-- Unicode slug parity and all `markdown.*` settings remain Phase 2 work.
-- The native service registers document symbols and folding only; no link,
-  completion, hover, diagnostic, rename or code-action provider is claimed.
+- Table-of-contents HTML `id` entries are ported; containing-notebook
+  documents remain out of scope because the native workbench has no notebook
+  document model.
+- Link extraction covers inline/reference/definition/auto links and narrow
+  HTML attributes. Definition selection ranges use the actual label start
+  rather than upstream's line-start-plus-one span, which lands on indentation
+  for indented definitions.
+- GitHub/Unicode slug parity and the `markdown.*` settings used by the ported
+  features are implemented; `markdown.api.render` and the rich-editor
+  `markdown.editor.*` settings remain outside the port.
+- The native service registers document symbols, folding, links, definitions,
+  references, rename, highlights, completions, selection ranges, hover and
+  code actions through the shared registries.
 
 ## 1. Motivation and gap at planning time
 

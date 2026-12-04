@@ -592,6 +592,7 @@ pub const Server = struct {
         version: i64,
         position: Position,
         enabled: bool,
+        include_workspace_header_completions: path_completions.IncludeWorkspaceHeaderCompletions,
     ) !path_completions.CompletionList {
         const document = self.documents.get(uri) orelse return Error.UnknownDocument;
         if (document.version != version) return Error.StaleVersion;
@@ -605,7 +606,10 @@ pub const Server = struct {
         return provider.provideCompletionItems(
             &cache.document,
             position,
-            .{ .enabled = enabled, .include_workspace_header_completions = .on_double_hash },
+            .{
+                .enabled = enabled,
+                .include_workspace_header_completions = include_workspace_header_completions,
+            },
         );
     }
 
@@ -693,6 +697,38 @@ pub const Server = struct {
             result[index] = .{
                 .uri = try allocator.dupe(u8, location.uri),
                 .range = location.range,
+            };
+        }
+        return result;
+    }
+
+    /// Port of the server's `onFindAllFileReferences` handler for the
+    /// `markdown.findAllFileReferences` command. Upstream resolves the
+    /// requested resource through `MdReferencesProvider.getReferencesToFileInWorkspace`;
+    /// the workspace link cache is the only input, so no open document or
+    /// version is required.
+    pub fn fileReferences(
+        self: *Server,
+        allocator: Allocator,
+        resource_uri: []const u8,
+    ) ![]ReferenceLocation {
+        try self.ensureCaches();
+        var arena_state = std.heap.ArenaAllocator.init(allocator);
+        defer arena_state.deinit();
+        const scratch = arena_state.allocator();
+        const resource = uri_mod.parse(scratch, resource_uri) catch return Error.InvalidDocument;
+        const provider = references_mod.MdReferencesProvider.init(
+            &self.config,
+            self.workspace,
+            .{ .context = self, .get = resolveTocCallback },
+            self.link_cache.?,
+        );
+        const found = provider.getReferencesToFileInWorkspace(scratch, resource) catch return &.{};
+        const result = try allocator.alloc(ReferenceLocation, found.len);
+        for (found, 0..) |reference, index| {
+            result[index] = .{
+                .uri = try allocator.dupe(u8, reference.location().uri),
+                .range = reference.location().range,
             };
         }
         return result;

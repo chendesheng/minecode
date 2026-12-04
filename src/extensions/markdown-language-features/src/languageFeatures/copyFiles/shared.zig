@@ -487,3 +487,37 @@ test "shared: media snippet titles use the configured snippet" {
     try testing.expectEqual(@as(usize, 1), snippet.inserted_video_count);
     try testing.expectEqual(EditKind.video, getSnippetLabelAndKind(.{ .inserted_video_count = 1 }).kind);
 }
+
+test "shared: default audio snippet and custom video/audio snippets" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const document_uri = try uri_mod.parse(arena, "file:///readme.md");
+    const audio_uri = try uri_mod.parse(arena, "file:///clip.mp3");
+    const audio = (try createUriListSnippet(arena, document_uri, &.{.{ .uri = audio_uri, .kind = .audio }}, .{})).?;
+    try testing.expectEqualStrings(
+        "<audio controls src=\"clip.mp3\" title=\"${1:Title}\"></audio>",
+        audio.snippet.value,
+    );
+    try testing.expectEqual(@as(usize, 1), audio.inserted_audio_count);
+
+    const video_uri = try uri_mod.parse(arena, "file:///movie.mp4");
+    const custom_video = (try createUriListSnippet(arena, document_uri, &.{.{ .uri = video_uri, .kind = .video }}, .{
+        .video_snippet = "<video src=\"${src}\" poster=\"${title}\"></video>",
+        .audio_snippet = "<audio src=\"${src}\" data-title=\"${title}\"></audio>",
+    })).?;
+    try testing.expectEqualStrings(
+        "<video src=\"movie.mp4\" poster=\"${1:Title}\"></video>",
+        custom_video.snippet.value,
+    );
+
+    const custom_audio = (try createUriListSnippet(arena, document_uri, &.{.{ .uri = audio_uri, .kind = .audio }}, .{
+        .video_snippet = "<video src=\"${src}\" poster=\"${title}\"></video>",
+        .audio_snippet = "<audio src=\"${src}\" data-title=\"${title}\"></audio>",
+    })).?;
+    try testing.expectEqualStrings(
+        "<audio src=\"clip.mp3\" data-title=\"${1:Title}\"></audio>",
+        custom_audio.snippet.value,
+    );
+}

@@ -541,6 +541,7 @@ pub const TerminalWorkbench = struct {
     json_features: ?*@import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures = null,
     json_activation: ?*JsonClientActivation = null,
     markdown_features: ?*@import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").MarkdownLanguageFeatures = null,
+    markdown_file_references: ?*@import("../vs/workbench/contrib/markdown/browser/fileReferences.zig").Command = null,
     markdown_link_updater: ?*@import("../vs/workbench/contrib/markdown/browser/linkUpdater.zig").UpdateLinksOnFileRenameHandler = null,
     markdown_link_updater_edits: ?*@import("../vs/workbench/contrib/markdown/browser/linkUpdater.zig").FeaturesEditsProvider = null,
     markdown_workspace_symbols: ?*@import("../vs/workbench/contrib/markdown/browser/markdownWorkspaceSymbols.zig").Provider = null,
@@ -797,6 +798,7 @@ pub const TerminalWorkbench = struct {
         self.json_features = null;
         self.json_activation = null;
         self.markdown_features = null;
+        self.markdown_file_references = null;
         self.markdown_link_updater = null;
         self.markdown_link_updater_edits = null;
         self.markdown_workspace_symbols = null;
@@ -2363,6 +2365,8 @@ pub const TerminalWorkbench = struct {
         self.markdown_link_updater = null;
         if (self.markdown_link_updater_edits) |provider| self.allocator.destroy(provider);
         self.markdown_link_updater_edits = null;
+        if (self.markdown_file_references) |command| command.deinit();
+        self.markdown_file_references = null;
         if (self.markdown_features) |features| features.deinit();
         self.markdown_features = null;
         // The part owns the group views; disposing it disposes the tab views.
@@ -3534,6 +3538,7 @@ pub const TerminalWorkbench = struct {
             .open_text_document = pasteDropOpenDocument,
             .copy_files_configuration = pasteDropCopyFileConfiguration,
             .config_for = pasteDropConfigFor,
+            .media_snippets = pasteDropMediaSnippets,
             .now_ms = pasteDropNowMs,
         });
         markdown_features.setOccurrencesHighlightEnabled(self, struct {
@@ -3542,12 +3547,12 @@ pub const TerminalWorkbench = struct {
                 return host.configuration_api.getBool("markdown.occurrencesHighlight.enabled", false);
             }
         }.enabled);
-        markdown_features.setPathCompletionsEnabled(self, struct {
-            fn enabled(context: *anyopaque) bool {
+        markdown_features.setPathCompletionsSettings(self, struct {
+            fn settings(context: *anyopaque, document_uri: ?[]const u8) @import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").PathCompletionSettings {
                 const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                return host.configuration_api.getBool("markdown.suggest.paths.enabled", true);
+                return host.markdownPathCompletionSettings(document_uri);
             }
-        }.enabled);
+        }.settings);
         markdown_features.setPasteDropSettings(.{
             .context = self,
             .update_links_on_paste = struct {
@@ -3665,6 +3670,20 @@ pub const TerminalWorkbench = struct {
                 self.attachLanguageContributionServices(tab);
             }
         }
+
+        const file_references = try @import("../vs/workbench/contrib/markdown/browser/fileReferences.zig").Command.create(
+            self.allocator,
+            markdown_features,
+            self.notification_api,
+            .{
+                .context = self,
+                .active_resource = markdownFileReferencesActiveResource,
+                .show_references = markdownFileReferencesShow,
+            },
+        );
+        errdefer file_references.deinit();
+        try self.commands.registerEditorAction(self.instantiation, file_references.actionDescriptor());
+        self.markdown_file_references = file_references;
     }
 
     fn providerCommandHost(self: *TerminalWorkbench) @import("../vs/editor/common/languages.zig").CommandHost {
@@ -3804,6 +3823,29 @@ pub const TerminalWorkbench = struct {
             .validate_unused_link_definitions = markdownDiagnosticLevel(self, "markdown.validate.unusedLinkDefinitions.enabled"),
             .validate_duplicate_link_definitions = markdownDiagnosticLevel(self, "markdown.validate.duplicateLinkDefinitions.enabled"),
         };
+    }
+
+    fn markdownPathCompletionSettings(
+        self: *TerminalWorkbench,
+        document_uri: ?[]const u8,
+    ) @import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").PathCompletionSettings {
+        var settings = @import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").PathCompletionSettings{};
+        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_state.deinit();
+        const resource: ?[]const u8 = if (document_uri) |text| blk: {
+            const parsed = std.Uri.parse(text) catch break :blk text;
+            break :blk std_uri.fsPath(parsed, arena_state.allocator()) catch text;
+        } else null;
+        if (self.configuration_api.getValueWithOverrides("markdown.suggest.paths.enabled", .{ .resource = resource })) |value| {
+            if (value.* == .bool) settings.enabled = value.bool;
+        }
+        const path_completions = @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/pathCompletions.zig");
+        if (self.configuration_api.getValueWithOverrides("markdown.suggest.paths.includeWorkspaceHeaderCompletions", .{ .resource = resource })) |value| {
+            if (value.* == .string) {
+                settings.include_workspace_header_completions = path_completions.includeWorkspaceHeaderCompletionsFromSetting(value.string);
+            }
+        }
+        return settings;
     }
 
     fn markdownDiagnosticLevel(self: *TerminalWorkbench, key: []const u8) ?@import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig").DiagnosticLevel {
@@ -6881,9 +6923,73 @@ fn pasteDropConfigFor(context: *anyopaque, arena: Allocator, uri: markdown_uri.U
     return config;
 }
 
+fn pasteDropMediaSnippets(context: *anyopaque, arena: Allocator, uri: markdown_uri.URI) markdown_paste_drop.MediaSnippets {
+    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    var snippets = markdown_paste_drop.MediaSnippets{};
+    const resource = markdown_uri.fsPath(arena, uri) catch uri.toString(arena) catch return snippets;
+    const overrides: @import("../vs/platform/configuration/common/configuration.zig").Overrides = .{ .resource = resource };
+    if (host.configuration_api.getValueWithOverrides("markdown.editor.filePaste.videoSnippet", overrides)) |value| {
+        switch (value.*) {
+            .string => |text| snippets.video = text,
+            else => {},
+        }
+    }
+    if (host.configuration_api.getValueWithOverrides("markdown.editor.filePaste.audioSnippet", overrides)) |value| {
+        switch (value.*) {
+            .string => |text| snippets.audio = text,
+            else => {},
+        }
+    }
+    return snippets;
+}
+
 fn pasteDropNowMs(context: *anyopaque) i64 {
     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return @import("../vs/base/common/timeCompat.zig").milliTimestamp(host.io);
+}
+
+fn markdownFileReferencesActiveResource(context: *anyopaque, arena: Allocator) ?[]const u8 {
+    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const tab = host.activeTab() orelse return null;
+    return std_uri.resourceKey(arena, tab.editor.model.uri()) catch null;
+}
+
+fn markdownFileReferencesShow(
+    context: *anyopaque,
+    resource: []const u8,
+    locations: []const @import("../vs/workbench/services/language/common/markdownLanguageClient.zig").ReferenceLocation,
+) !void {
+    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    var arena_state = std.heap.ArenaAllocator.init(host.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const links = try arena.alloc(languages.LocationLink, locations.len);
+    for (locations, 0..) |location, index| {
+        const range = Range.init(
+            location.range.start.line + 1,
+            location.range.start.character + 1,
+            location.range.end.line + 1,
+            location.range.end.character + 1,
+        );
+        links[index] = .{
+            .uri = try arena.dupe(u8, location.uri),
+            .range = range,
+            .target_selection_range = range,
+            .range_utf16 = range,
+            .target_selection_range_utf16 = range,
+        };
+    }
+    var args = go_to_commands.GenericLocationsArgs{
+        .resource = resource,
+        .position = Position.init(1, 1),
+        .locations = links,
+        .multiple = .peek,
+        .open_in_peek = true,
+    };
+    _ = try host.commands.platform.executeWithArgument(
+        "editor.action.showReferences",
+        @import("../vs/platform/commands/common/commands.zig").CommandArgument.from(go_to_commands.GenericLocationsArgs, &args),
+    );
 }
 
 fn copyFilesInsertSetting(config: @import("../vs/platform/configuration/common/configuration.zig").IConfigurationService, key: []const u8) markdown_smart.InsertMarkdownLink {

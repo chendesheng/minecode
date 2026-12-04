@@ -72,6 +72,10 @@ pub const Options = struct {
     is_trusted: bool = true,
     stat: ?copy_files.FileSystem = null,
     now_ms: i64 = 0,
+    /// `markdown.editor.filePaste.videoSnippet`/`audioSnippet`; `null` keeps
+    /// the upstream fallback snippets in `shared.createUriListSnippet`.
+    video_snippet: ?[]const u8 = null,
+    audio_snippet: ?[]const u8 = null,
 };
 
 /// The owned result of `createEditForMediaFiles`: the insertion snippet, its
@@ -183,7 +187,10 @@ pub fn createEditForMediaFiles(
 
     if (entries.items.len == 0) return null;
 
-    const snippet = (try shared.createUriListSnippet(arena, document_uri, snippet_uris.items, .{})) orelse return null;
+    const snippet = (try shared.createUriListSnippet(arena, document_uri, snippet_uris.items, .{
+        .video_snippet = options.video_snippet,
+        .audio_snippet = options.audio_snippet,
+    })) orelse return null;
     const label_and_kind = shared.getSnippetLabelAndKind(.{
         .inserted_audio_count = snippet.inserted_audio_count,
         .inserted_video_count = snippet.inserted_video_count,
@@ -400,4 +407,43 @@ test "createEditForMediaFiles: never, untitled and cancellation produce no edit"
     var untitled_document = try TestDocument.init(allocator, "untitled:Untitled-1", "");
     defer untitled_document.deinit();
     try testing.expect((try createEditForMediaFiles(allocator, &untitled_document.doc, &transfer, base, cancellation.CancellationToken.None)) == null);
+}
+
+test "createEditForMediaFiles: default and custom video/audio snippets" {
+    const allocator = testing.allocator;
+    var document = try TestDocument.init(allocator, "file:///workspace/docs/readme.md", "");
+    defer document.deinit();
+
+    var memory = Memory{};
+    const fs = copy_files.FileSystem{ .context = &memory, .stat_fn = Memory.stat };
+    const folder = copy_files.GetWorkspaceFolder{ .context = undefined, .get_fn = Memory.getFolder };
+
+    var transfer = data_transfer.VSDataTransfer.init(allocator);
+    defer transfer.deinit();
+    try transfer.append("video/mp4", data_transfer.createFileDataTransferItem("movie.mp4", null, &memory, Memory.fileData, null));
+    try transfer.append("audio/mpeg", data_transfer.createFileDataTransferItem("clip.mp3", null, &memory, Memory.fileData, null));
+
+    const base: Options = .{
+        .copy_into_workspace = .media_files,
+        .config = .{ .destination = &.{}, .overwrite_behavior = .name_incrementally },
+        .get_workspace_folder = folder,
+        .stat = fs,
+    };
+    {
+        var edit = (try createEditForMediaFiles(allocator, &document.doc, &transfer, base, cancellation.CancellationToken.None)).?;
+        defer edit.deinit();
+        try testing.expect(std.mem.indexOf(u8, edit.snippet, "<video controls src=\"movie.mp4\" title=\"${") != null);
+        try testing.expect(std.mem.indexOf(u8, edit.snippet, "<audio controls src=\"clip.mp3\" title=\"${") != null);
+        try testing.expectEqual(shared.EditKind.base_link, edit.kind);
+    }
+
+    var custom = base;
+    custom.video_snippet = "<video src=\"${src}\" poster=\"${title}\"></video>";
+    custom.audio_snippet = "<audio src=\"${src}\" data-title=\"${title}\"></audio>";
+    {
+        var edit = (try createEditForMediaFiles(allocator, &document.doc, &transfer, custom, cancellation.CancellationToken.None)).?;
+        defer edit.deinit();
+        try testing.expect(std.mem.indexOf(u8, edit.snippet, "<video src=\"movie.mp4\" poster=\"${") != null);
+        try testing.expect(std.mem.indexOf(u8, edit.snippet, "<audio src=\"clip.mp3\" data-title=\"${") != null);
+    }
 }

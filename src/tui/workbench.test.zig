@@ -17960,6 +17960,46 @@ test "Workbench: markdown workspace symbols provider answers quick access" {
     try std.testing.expect(found);
 }
 
+test "Workbench: markdown find file references command shows workspace references" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const seeded_source = try seedFile(allocator, io, &tmp, "source.md", "[target](./target.md)\n");
+    defer allocator.free(seeded_source);
+    const seeded_target = try seedFile(allocator, io, &tmp, "target.md", "# Target\n\nbody\n");
+    defer allocator.free(seeded_target);
+    const source_path = try tmp.dir.realPathFileAlloc(io, "source.md", allocator);
+    defer allocator.free(source_path);
+    const target_path = try tmp.dir.realPathFileAlloc(io, "target.md", allocator);
+    defer allocator.free(target_path);
+    const root = std.fs.path.dirname(target_path).?;
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{target_path}, 100, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setWorkspaceFolders(&.{root});
+    try workbench.enableLanguageFeatures();
+
+    const file_references = @import("../vs/workbench/contrib/markdown/browser/fileReferences.zig");
+    try std.testing.expect(workbench.commands.get(file_references.id) != null);
+    const registration = workbench.commands.getRegistration(file_references.id).?;
+    try std.testing.expectEqualStrings("Find File References", registration.descriptor.title);
+    try std.testing.expectEqualStrings("Markdown", registration.descriptor.category.?);
+    try std.testing.expect(registration.descriptor.precondition != null);
+
+    try workbench.commands.execute(file_references.id);
+    const deadline = time_compat.milliTimestamp(io) + 10000;
+    while (workbench.symbol_navigation.pending_references == null and time_compat.milliTimestamp(io) < deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 1);
+    }
+    const references = workbench.symbol_navigation.pending_references orelse return error.TestExpectedReferences;
+    try std.testing.expectEqual(@as(usize, 1), references.references.len);
+    try std.testing.expect(std.mem.endsWith(u8, references.references[0].uri(), "source.md"));
+}
+
 test "Workbench: markdown links open beside when configured" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

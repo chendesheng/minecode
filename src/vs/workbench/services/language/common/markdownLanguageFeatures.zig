@@ -51,6 +51,7 @@ const ServiceRange = @import("markdownLanguageService/vscode-markdown-languagese
 const service_document_symbol = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/documentSymbol.zig");
 const ServiceDocumentSymbol = service_document_symbol.DocumentSymbol;
 const paste_drop_providers = @import("../../../../../extensions/markdown-language-features/src/languageFeatures/pasteDropProviders.zig");
+const service_path_completions = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/pathCompletions.zig");
 const service_folding = @import("markdownLanguageService/vscode-markdown-languageservice/src/types/foldingRange.zig");
 const ServiceFoldingRange = service_folding.FoldingRange;
 const ServiceFoldingRangeKind = service_folding.FoldingRangeKind;
@@ -954,6 +955,43 @@ const WorkspaceSymbolsRequest = struct {
     }
 };
 
+const FileReferencesRequest = struct {
+    allocator: Allocator,
+    client: *markdown_language.Client,
+    id: u32 = undefined,
+    active: bool = true,
+    callback: markdown_language.FileReferencesCallback,
+
+    fn freeLocations(allocator: Allocator, locations: []markdown_language.ReferenceLocation) void {
+        for (locations) |*location| location.deinit(allocator);
+        allocator.free(locations);
+    }
+
+    fn cancel(context: *anyopaque) void {
+        const self: *FileReferencesRequest = @ptrCast(@alignCast(context));
+        if (!self.active) return;
+        self.active = false;
+        self.client.cancel(self.id);
+        self.allocator.destroy(self);
+    }
+
+    fn ready(context: *anyopaque, result: anyerror!?[]markdown_language.ReferenceLocation) void {
+        const self: *FileReferencesRequest = @ptrCast(@alignCast(context));
+        if (!self.active) {
+            if (result) |maybe| {
+                const owned = maybe;
+                if (owned) |locations| freeLocations(self.allocator, locations);
+            } else |_| {}
+            return;
+        }
+        self.active = false;
+        const allocator = self.allocator;
+        const callback = self.callback;
+        callback.complete(callback.context, result);
+        allocator.destroy(self);
+    }
+};
+
 const DiagnosticsRequest = struct {
     allocator: Allocator,
     client: *markdown_language.Client,
@@ -1196,13 +1234,22 @@ const CodeActionsRequest = struct {
     }
 };
 
+/// Resource-scoped path-completion settings. The callback receives the
+/// document URI (or null when no resource is available) so the workbench can
+/// evaluate `markdown.suggest.paths.*` with the document's configuration
+/// overrides, like upstream's `getConfiguration('markdown', document)`.
+pub const PathCompletionSettings = struct {
+    enabled: bool = true,
+    include_workspace_header_completions: service_path_completions.IncludeWorkspaceHeaderCompletions = .on_double_hash,
+};
+
 pub const MarkdownLanguageFeatures = struct {
     allocator: Allocator,
     features: ?*LanguageFeaturesService,
     worker_io: Io,
     window: ?*Window.Queue,
     client: ?*markdown_language.Client = null,
-    path_completions_enabled: ?*const fn (*anyopaque) bool = null,
+    path_completions_settings: ?*const fn (*anyopaque, ?[]const u8) PathCompletionSettings = null,
     path_completions_context: *anyopaque = undefined,
     occurrences_highlight_enabled: ?*const fn (*anyopaque) bool = null,
     occurrences_highlight_context: *anyopaque = undefined,
@@ -1314,8 +1361,6 @@ pub const MarkdownLanguageFeatures = struct {
         return client.dispatchResponses(wait);
     }
 
-    /// Native equivalent of the resource-scoped
-    /// `markdown.suggest.paths.enabled` lookup.
     /// Resolved `markdown.editor.*` paste/drop settings. The callbacks read the
     /// workbench configuration; defaults match the upstream `package.json`.
     pub fn setPasteDropSettings(self: *MarkdownLanguageFeatures, settings: paste_drop_providers.Settings) void {
@@ -1363,14 +1408,18 @@ pub const MarkdownLanguageFeatures = struct {
         }
     }
 
-    pub fn setPathCompletionsEnabled(self: *MarkdownLanguageFeatures, context: *anyopaque, callback: *const fn (*anyopaque) bool) void {
+    pub fn setPathCompletionsSettings(
+        self: *MarkdownLanguageFeatures,
+        context: *anyopaque,
+        callback: *const fn (*anyopaque, ?[]const u8) PathCompletionSettings,
+    ) void {
         self.path_completions_context = context;
-        self.path_completions_enabled = callback;
+        self.path_completions_settings = callback;
     }
 
-    fn pathCompletionsEnabled(self: *const MarkdownLanguageFeatures) bool {
-        const callback = self.path_completions_enabled orelse return true;
-        return callback(self.path_completions_context);
+    fn pathCompletionSettings(self: *const MarkdownLanguageFeatures, document_uri: ?[]const u8) PathCompletionSettings {
+        const callback = self.path_completions_settings orelse return .{};
+        return callback(self.path_completions_context, document_uri);
     }
 
     pub fn setOccurrencesHighlightEnabled(self: *MarkdownLanguageFeatures, context: *anyopaque, callback: *const fn (*anyopaque) bool) void {
@@ -1522,6 +1571,28 @@ pub const MarkdownLanguageFeatures = struct {
             return null;
         };
         return .{ .context = request, .disposeFn = WorkspaceSymbolsRequest.cancel };
+    }
+
+    /// Finds every workspace link to `resource`. Native equivalent of the
+    /// Markdown client's `getReferencesToFileInWorkspace`. The callback owns
+    /// the delivered `ReferenceLocation` slice and must release it with the
+    /// supplied allocator. The returned disposable cancels the pending request
+    /// without invoking the callback.
+    pub fn requestFileReferences(
+        self: *MarkdownLanguageFeatures,
+        allocator: Allocator,
+        resource: []const u8,
+        callback: markdown_language.FileReferencesCallback,
+    ) !?IDisposable {
+        try self.ensureClient();
+        const client = self.client orelse return null;
+        const request = try allocator.create(FileReferencesRequest);
+        request.* = .{ .allocator = allocator, .client = client, .callback = callback };
+        request.id = client.requestFileReferences(resource, .{ .context = request, .complete = FileReferencesRequest.ready }) catch {
+            allocator.destroy(request);
+            return null;
+        };
+        return .{ .context = request, .disposeFn = FileReferencesRequest.cancel };
     }
 
     /// Tracks a shared editor document. Idempotent for split views of the same
@@ -2046,11 +2117,13 @@ pub const MarkdownLanguageFeatures = struct {
             .version = model.getVersionId(),
         };
         found.document.shared.retain();
+        const settings = self.pathCompletionSettings(found.document.uri);
         request.id = found.client.requestPathCompletions(
             found.document.uri.?,
             found.document.version,
             .{ .line = position.lineNumber - 1, .character = position.column - 1 },
-            self.pathCompletionsEnabled(),
+            settings.enabled,
+            settings.include_workspace_header_completions,
             .{ .context = request, .complete = PathCompletionRequest.ready },
         ) catch {
             found.document.shared.release();

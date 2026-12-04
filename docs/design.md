@@ -2254,6 +2254,13 @@ duplicate it.
   per-version parse/TOC/link cache; cross-file definitions, link targets,
   references, rename and validation resolve through the worker workspace
   adapter (open documents take precedence over disk).
+- `markdown.findAllFileReferences` is a Markdown editor command backed by the
+  same workspace link cache; it shows the found links through the generic
+  `editor.action.showReferences` picker at position 1,1. The
+  `markdown.suggest.paths.includeWorkspaceHeaderCompletions` setting is
+  resource-scoped with the upstream `onDoubleHash` default, and
+  `markdown.editor.filePaste.videoSnippet`/`.audioSnippet` are resolved per
+  document and passed to the native paste/drop snippet builder.
 - Validation is debounced, publishes through `MarkerService` under the
   `markdown` owner, and is gated by the resource-scoped `markdown.validate.*`
   settings (disabled by default). Workspace symbols feed the existing quick

@@ -22,6 +22,19 @@ pub const properties = [_]schema.PropertySchema{
         .description = "Controls whether path suggestions are shown for links in Markdown.",
     },
     .{
+        .key = "markdown.suggest.paths.includeWorkspaceHeaderCompletions",
+        .value_type = "string",
+        .enum_values = &.{ "never", "onDoubleHash", "onSingleOrDoubleHash" },
+        .default = .{ .string = "onDoubleHash" },
+        .scope = .RESOURCE,
+        .description = "Controls when headers from other Markdown files in the workspace are suggested. Inserting one inserts the full path to the header, for example `[link text](/path/to/file.md#header)`.",
+        .markdown_enum_descriptions = &.{
+            "Disable workspace header suggestions.",
+            "Enable workspace header suggestions after typing `##` in a path, for example: `[link text](##`.",
+            "Enable workspace header suggestions after typing either `##` or `#` in a path, for example: `[link text](#` or `[link text](##`.",
+        },
+    },
+    .{
         .key = "markdown.occurrencesHighlight.enabled",
         .value_type = "boolean",
         .default = .{ .bool = false },
@@ -173,6 +186,18 @@ pub const properties = [_]schema.PropertySchema{
         .description = "Controls whether pasted files insert Markdown links.",
     },
     .{
+        .key = "markdown.editor.filePaste.videoSnippet",
+        .value_type = "string",
+        .default = .{ .string = "<video controls src=\"${src}\" title=\"${title}\"></video>" },
+        .description = "Snippet used when adding videos to Markdown. Variables: `${src}` is the resolved video path and `${title}` is the title, for which a snippet placeholder is created.",
+    },
+    .{
+        .key = "markdown.editor.filePaste.audioSnippet",
+        .value_type = "string",
+        .default = .{ .string = "<audio controls src=\"${src}\" title=\"${title}\"></audio>" },
+        .description = "Snippet used when adding audio to Markdown. Variables: `${src}` is the resolved audio path and `${title}` is the title, for which a snippet placeholder is created.",
+    },
+    .{
         .key = "markdown.updateLinksOnFileMove.enabled",
         .value_type = "string",
         .enum_values = &.{ "never", "prompt", "always" },
@@ -207,4 +232,28 @@ test "markdown configuration: copyFiles and editor paste/drop defaults" {
 
     const file_paste = propertyForKey("markdown.editor.filePaste.enabled").?;
     try std.testing.expectEqualStrings("smart", file_paste.default.?.string);
+
+    const video_snippet = propertyForKey("markdown.editor.filePaste.videoSnippet").?;
+    try std.testing.expectEqualStrings("string", video_snippet.value_type);
+    try std.testing.expectEqualStrings(
+        "<video controls src=\"${src}\" title=\"${title}\"></video>",
+        video_snippet.default.?.string,
+    );
+
+    const audio_snippet = propertyForKey("markdown.editor.filePaste.audioSnippet").?;
+    try std.testing.expectEqualStrings("string", audio_snippet.value_type);
+    try std.testing.expectEqualStrings(
+        "<audio controls src=\"${src}\" title=\"${title}\"></audio>",
+        audio_snippet.default.?.string,
+    );
+
+    const header_completions = propertyForKey("markdown.suggest.paths.includeWorkspaceHeaderCompletions").?;
+    try std.testing.expectEqualStrings("string", header_completions.value_type);
+    try std.testing.expectEqualStrings("onDoubleHash", header_completions.default.?.string);
+    try std.testing.expectEqual(@as(usize, 3), header_completions.enum_values.?.len);
+    try std.testing.expectEqualStrings("onSingleOrDoubleHash", header_completions.enum_values.?[2]);
+    try std.testing.expectEqual(
+        @import("../../../../platform/configuration/common/configurationRegistry.zig").ConfigurationScope.RESOURCE,
+        header_completions.scope,
+    );
 }

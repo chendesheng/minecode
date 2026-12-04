@@ -4,9 +4,10 @@
 // - synchronous API. `provideCompletionItems` returns an owned
 //   `CompletionList`; `CompletionList.deinit` releases every owned label,
 //   insert/display string and the item array.
-// - `markdown.suggest.paths.enabled` is evaluated in the provider
-//   (`PathCompletionOptions.enabled`) because the native workbench has no
-//   server-side configuration gate yet.
+// - `markdown.suggest.paths.enabled` and
+//   `markdown.suggest.paths.includeWorkspaceHeaderCompletions` are evaluated
+//   in the provider (`PathCompletionOptions`) after the workbench resolves
+//   their resource-scoped values; this module owns the setting-to-enum mapping.
 // - workspace header completions enumerate the workspace folders through
 //   `IWorkspace.readDirectory` instead of `getAllMarkdownDocuments` and
 //   `MdWorkspaceInfoCache`; the native workspace contract currently exposes
@@ -53,6 +54,18 @@ pub const IncludeWorkspaceHeaderCompletions = enum {
     /// Return workspace header completions after `#` or `##`.
     on_single_or_double_hash,
 };
+
+/// Maps the `markdown.suggest.paths.includeWorkspaceHeaderCompletions`
+/// setting to the upstream enum. Missing or unknown values keep the upstream
+/// default (`onDoubleHash`), mirroring
+/// `workspace.getConfiguration(...).get(setting, default)`.
+pub fn includeWorkspaceHeaderCompletionsFromSetting(value: ?[]const u8) IncludeWorkspaceHeaderCompletions {
+    const text = value orelse return .on_double_hash;
+    if (std.mem.eql(u8, text, "never")) return .never;
+    if (std.mem.eql(u8, text, "onDoubleHash")) return .on_double_hash;
+    if (std.mem.eql(u8, text, "onSingleOrDoubleHash")) return .on_single_or_double_hash;
+    return .on_double_hash;
+}
 
 /// Native options replacing upstream `PathCompletionOptions` plus the
 /// `markdown.suggest.paths.enabled` server setting.
@@ -1335,4 +1348,14 @@ fn appendBracketPath(arena: Allocator, out: *std.array_list.Managed(u8), path: [
     } else {
         try out.appendSlice(path);
     }
+}
+
+test "path completions: includeWorkspaceHeaderCompletions setting mapping" {
+    const testing = std.testing;
+    try testing.expectEqual(IncludeWorkspaceHeaderCompletions.on_double_hash, includeWorkspaceHeaderCompletionsFromSetting(null));
+    try testing.expectEqual(IncludeWorkspaceHeaderCompletions.never, includeWorkspaceHeaderCompletionsFromSetting("never"));
+    try testing.expectEqual(IncludeWorkspaceHeaderCompletions.on_double_hash, includeWorkspaceHeaderCompletionsFromSetting("onDoubleHash"));
+    try testing.expectEqual(IncludeWorkspaceHeaderCompletions.on_single_or_double_hash, includeWorkspaceHeaderCompletionsFromSetting("onSingleOrDoubleHash"));
+    // Unknown values keep the default, like `getConfiguration(...).get(key, default)`.
+    try testing.expectEqual(IncludeWorkspaceHeaderCompletions.on_double_hash, includeWorkspaceHeaderCompletionsFromSetting("unknown"));
 }

@@ -152,6 +152,14 @@ pub const Settings = struct {
     }
 };
 
+/// Resolved `markdown.editor.filePaste.videoSnippet`/`audioSnippet` values.
+/// `null` keeps `shared.createUriListSnippet`'s upstream fallback string.
+/// Slices are borrowed for the provider call.
+pub const MediaSnippets = struct {
+    video: ?[]const u8 = null,
+    audio: ?[]const u8 = null,
+};
+
 /// Host seams for the document workspace and the resource-scoped `markdown.*`
 /// settings. The workbench backs them with its workspace context service,
 /// file service and configuration service; a bare test host may omit them, in
@@ -175,6 +183,9 @@ pub const Workspace = struct {
     copy_files_configuration: ?*const fn (*anyopaque, Allocator, URI) anyerror!copy_files.CopyFileConfiguration = null,
     /// Resource-scoped `markdown.*` settings shared with the language service.
     config_for: ?*const fn (*anyopaque, Allocator, URI) LsConfiguration = null,
+    /// `vscode.workspace.getConfiguration('markdown', document)` projected to
+    /// `editor.filePaste.videoSnippet`/`audioSnippet`.
+    media_snippets: ?*const fn (*anyopaque, Allocator, URI) MediaSnippets = null,
     /// `Date.now()` for `${unixTime}`/`${isoTime}` destination variables.
     now_ms: ?*const fn (*anyopaque) i64 = null,
 };
@@ -223,6 +234,12 @@ pub const Bundle = struct {
     /// Resource-scoped `markdown.*` configuration for one document.
     fn configFor(self: *const Bundle, arena: Allocator, document_uri: URI) LsConfiguration {
         const callback = self.workspace.config_for orelse return self.config;
+        return callback(self.workspace.context, arena, document_uri);
+    }
+
+    /// Resource-scoped media snippets for one document.
+    fn mediaSnippets(self: *const Bundle, arena: Allocator, document_uri: URI) MediaSnippets {
+        const callback = self.workspace.media_snippets orelse return .{};
         return callback(self.workspace.context, arena, document_uri);
     }
 
@@ -295,6 +312,7 @@ pub const Bundle = struct {
             .{ .context = self, .stat_fn = statThunk }
         else
             null;
+        const snippets = self.mediaSnippets(arena, document_uri);
         return .{
             .copy_into_workspace = copy_into_workspace,
             .config = config,
@@ -303,6 +321,8 @@ pub const Bundle = struct {
             .is_trusted = if (self.workspace.is_trusted) |callback| callback(self.workspace.context) else true,
             .stat = stat,
             .now_ms = if (self.workspace.now_ms) |callback| callback(self.workspace.context) else 0,
+            .video_snippet = snippets.video,
+            .audio_snippet = snippets.audio,
         };
     }
 
@@ -778,6 +798,7 @@ fn providePasteUrl(
 
     const parser = bundle.engine.parser();
     const context_only = if (paste_context.only) |only| serviceKindToEditKind(only) else null;
+    const media_snippets = bundle.mediaSnippets(arena, document_uri);
     const edit = paste_url.provideDocumentPasteEdits(
         allocator,
         parser,
@@ -786,6 +807,8 @@ fn providePasteUrl(
         text,
         context_only,
         setting,
+        media_snippets.video,
+        media_snippets.audio,
     ) catch {
         callback.complete(callback.context, null);
         return null;
@@ -954,8 +977,11 @@ fn providePasteResource(
                     }
                 }
             }
+            const media_snippets = bundle.mediaSnippets(arena, document_uri);
             var edit = shared.createInsertUriListEdit(allocator, &extension_doc, service_ranges, &list, .{
                 .link_kind_hint = if (context_only) |kind| .{ .kind = kind } else null,
+                .video_snippet = media_snippets.video,
+                .audio_snippet = media_snippets.audio,
             }) catch {
                 callback.complete(callback.context, null);
                 return null;
@@ -1184,7 +1210,11 @@ fn provideDrop(
                     }
                 }
             }
-            var edit = shared.createInsertUriListEdit(allocator, &extension_doc, &drop_ranges, &list, .{}) catch {
+            const media_snippets = bundle.mediaSnippets(arena, document_uri);
+            var edit = shared.createInsertUriListEdit(allocator, &extension_doc, &drop_ranges, &list, .{
+                .video_snippet = media_snippets.video,
+                .audio_snippet = media_snippets.audio,
+            }) catch {
                 callback.complete(callback.context, null);
                 return null;
             };
@@ -1224,6 +1254,7 @@ fn provideDrop(
             return null;
         };
         const context_only = null;
+        const media_snippets = bundle.mediaSnippets(arena, document_uri);
         const edit = paste_url.provideDocumentPasteEdits(
             allocator,
             parser,
@@ -1232,6 +1263,8 @@ fn provideDrop(
             text,
             context_only,
             setting,
+            media_snippets.video,
+            media_snippets.audio,
         ) catch {
             callback.complete(callback.context, null);
             return null;

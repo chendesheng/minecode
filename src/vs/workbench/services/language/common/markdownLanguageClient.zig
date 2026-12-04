@@ -170,6 +170,14 @@ pub const CodeActionsCallback = struct {
     complete: *const fn (*anyopaque, anyerror!?[]const CodeAction) void,
 };
 
+/// `markdown.findAllFileReferences` result. The locations are owned by the
+/// callback; it must release them with `allocator.free` after deinitializing
+/// each `ReferenceLocation`.
+pub const FileReferencesCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!?[]ReferenceLocation) void,
+};
+
 /// Delivered when the worker invalidates cache entries after a filesystem
 /// event. The documents borrow the notification payload for the callback
 /// duration only.
@@ -189,6 +197,7 @@ pub const ResponsePayload = union(enum) {
     workspace_symbols: []WorkspaceSymbol,
     diagnostics: DiagnosticsResult,
     references: []ReferenceLocation,
+    file_references: []ReferenceLocation,
     prepare_rename: PrepareRenameResult,
     rename_not_supported: void,
     rename_edits: ?RenameEdit,
@@ -218,6 +227,10 @@ pub const ResponsePayload = union(enum) {
             .workspace_symbols => |list| workspace_symbols.deinitSymbols(allocator, list),
             .diagnostics => |*result| result.deinit(),
             .references => |list| {
+                for (list) |*location| location.deinit(allocator);
+                allocator.free(list);
+            },
+            .file_references => |list| {
                 for (list) |*location| location.deinit(allocator);
                 allocator.free(list);
             },
@@ -321,6 +334,10 @@ const RequestKind = union(enum) {
         version: i64,
         position: Position,
         enabled: bool,
+        include_workspace_header_completions: path_completions.IncludeWorkspaceHeaderCompletions,
+    },
+    file_references: struct {
+        resource: []u8,
     },
     selection_ranges: struct {
         uri: []u8,
@@ -375,6 +392,7 @@ const RequestKind = union(enum) {
             .document_highlights => |v| allocator.free(v.uri),
             .definition => |v| allocator.free(v.uri),
             .path_completions => |v| allocator.free(v.uri),
+            .file_references => |v| allocator.free(v.resource),
             .selection_ranges => |v| {
                 allocator.free(v.uri);
                 allocator.free(v.positions);
@@ -473,6 +491,7 @@ const PendingHandler = union(enum) {
     hover: HoverCallback,
     file_renames: FileRenameEditsCallback,
     code_actions: CodeActionsCallback,
+    file_references: FileReferencesCallback,
     awaiter: *AwaitResponse,
 };
 
@@ -809,6 +828,7 @@ pub const Client = struct {
         version: i64,
         position: Position,
         enabled: bool,
+        include_workspace_header_completions: path_completions.IncludeWorkspaceHeaderCompletions,
         callback: PathCompletionsCallback,
     ) !u32 {
         try self.handlers.ensureUnusedCapacity(self.allocator, 1);
@@ -817,7 +837,13 @@ pub const Client = struct {
         const id = self.allocRequestId();
         try self.enqueueCommand(.{ .request = .{
             .id = id,
-            .kind = .{ .path_completions = .{ .uri = uri_copy, .version = version, .position = position, .enabled = enabled } },
+            .kind = .{ .path_completions = .{
+                .uri = uri_copy,
+                .version = version,
+                .position = position,
+                .enabled = enabled,
+                .include_workspace_header_completions = include_workspace_header_completions,
+            } },
         } });
         self.handlers.putAssumeCapacity(id, .{ .path_completions = callback });
         return id;
@@ -877,6 +903,27 @@ pub const Client = struct {
             .kind = .{ .diagnostics = .{ .uri = uri_copy, .version = version, .options = options } },
         } });
         self.handlers.putAssumeCapacity(id, .{ .diagnostics = callback });
+        return id;
+    }
+
+    /// `markdown.findAllFileReferences`: asks the server for every workspace
+    /// link to `resource`. The result is delivered asynchronously with owned
+    /// `ReferenceLocation` values; canceling the returned request id drops the
+    /// late response.
+    pub fn requestFileReferences(
+        self: *Client,
+        resource: []const u8,
+        callback: FileReferencesCallback,
+    ) !u32 {
+        try self.handlers.ensureUnusedCapacity(self.allocator, 1);
+        const resource_copy = try self.allocator.dupe(u8, resource);
+        errdefer self.allocator.free(resource_copy);
+        const id = self.allocRequestId();
+        try self.enqueueCommand(.{ .request = .{
+            .id = id,
+            .kind = .{ .file_references = .{ .resource = resource_copy } },
+        } });
+        self.handlers.putAssumeCapacity(id, .{ .file_references = callback });
         return id;
     }
 
@@ -1244,6 +1291,13 @@ pub const Client = struct {
                     },
                     else => callback.complete(callback.context, null),
                 },
+                .file_references => |callback| switch (response.payload) {
+                    .file_references => |locations| {
+                        callback.complete(callback.context, locations);
+                        response.payload = .err;
+                    },
+                    else => callback.complete(callback.context, null),
+                },
                 .awaiter => |awaiter| {
                     awaiter.deliver(response.payload);
                     response.payload = .err;
@@ -1277,6 +1331,7 @@ pub const Client = struct {
             .hover => |callback| callback.complete(callback.context, null),
             .file_renames => |callback| callback.complete(callback.context, null),
             .code_actions => |callback| callback.complete(callback.context, null),
+            .file_references => |callback| callback.complete(callback.context, null),
             .awaiter => |awaiter| awaiter.deliver(null),
         }
     }
@@ -1400,7 +1455,14 @@ pub const Client = struct {
                     break :blk .{ .definition = location };
                 },
                 .path_completions => |value| blk: {
-                    const list = self.server.pathCompletions(allocator, value.uri, value.version, value.position, value.enabled) catch break :blk .err;
+                    const list = self.server.pathCompletions(
+                        allocator,
+                        value.uri,
+                        value.version,
+                        value.position,
+                        value.enabled,
+                        value.include_workspace_header_completions,
+                    ) catch break :blk .err;
                     break :blk .{ .path_completions = list };
                 },
                 .selection_ranges => |value| blk: {
@@ -1418,6 +1480,10 @@ pub const Client = struct {
                 .references => |value| blk: {
                     const locations = self.server.references(allocator, value.uri, value.version, value.position, value.include_declaration) catch break :blk .err;
                     break :blk .{ .references = locations };
+                },
+                .file_references => |value| blk: {
+                    const locations = self.server.fileReferences(allocator, value.resource) catch break :blk .err;
+                    break :blk .{ .file_references = locations };
                 },
                 .prepare_rename => |value| blk: {
                     const prepared = self.server.prepareRename(allocator, value.uri, value.version, value.position) catch |err| switch (err) {

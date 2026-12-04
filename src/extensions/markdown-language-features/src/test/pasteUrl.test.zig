@@ -465,6 +465,8 @@ test "pasteUrlProvider: pasted uri text becomes an owned link edit" {
             "https://www.microsoft.com",
             null,
             .smart,
+            null,
+            null,
         )).?;
         defer edit.deinit();
         try testing.expectEqualStrings("Insert Markdown Link", edit.label());
@@ -481,6 +483,8 @@ test "pasteUrlProvider: pasted uri text becomes an owned link edit" {
             "https://www.microsoft.com",
             null,
             .smartWithSelection,
+            null,
+            null,
         )).?;
         defer edit.deinit();
         try testing.expectEqual(@as(usize, 2), edit.yield_to.len);
@@ -496,5 +500,7 @@ test "pasteUrlProvider: pasted uri text becomes an owned link edit" {
         "not a uri",
         null,
         .smart,
+        null,
+        null,
     )) == null);
 }

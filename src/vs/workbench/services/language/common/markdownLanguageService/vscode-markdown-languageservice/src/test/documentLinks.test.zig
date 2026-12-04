@@ -7,9 +7,9 @@
 // - the upstream `Link provider` suite drives `MdLinkProvider` (workspace
 //   cache + `resolveDocumentLink`). The native `compute` result plus the
 //   `LinkDefinitionSet` filter is the document-local equivalent of
-//   `provideDocumentLinks`; provider-only target assembly stays with the
-//   server/workspace phase. Cases that only resolve HTML `id` anchors are
-//   listed as deferred at the end of this file;
+//   `provideDocumentLinks`; provider-only target assembly and HTML `id`
+//   fragment resolution live in the workspace-aware server path
+//   (`markdownLanguageServer.zig` / `tableOfContents.zig`);
 // - tests assert `source.hrefRange` and `source.hrefText` like the upstream
 //   `assertLinksEqual` helper.
 //
@@ -984,8 +984,9 @@ test "Link provider: Should resolve href fragment links in angle brackets in oth
 
 test "Link provider: Should resolve link to header over HTML id when both match" {
     // Document-local part of the upstream case: the header is present in the
-    // TOC and wins the fragment lookup. HTML `id` entries are not modelled by
-    // the native TOC yet (see the deferred list below).
+    // TOC and wins the fragment lookup. The workspace-aware path resolves
+    // both headers and HTML ids through `lookupAnyByFragment`; this helper
+    // types the winning entry as a header.
     const allocator = testing.allocator;
     var allocator_arena = std.heap.ArenaAllocator.init(allocator);
     defer allocator_arena.deinit();
@@ -1002,10 +1003,9 @@ test "Link provider: Should resolve link to header over HTML id when both match"
     try testing.expectEqual(Range.create(0, 0, 0, 11), range);
 }
 
-// Deferred upstream `Link provider` cases (document-local API has no resolver
-// for HTML `id` anchors; `TableOfContents` only models header entries):
-// - "Should resolve link to HTML id anchor in same file"
-// - "Should resolve link to HTML id anchor in other file"
+// The upstream `Link provider` HTML `id` cases are no longer deferred:
+// `TableOfContents` models headers and HTML ids, and the workspace-aware
+// server path resolves either entry through `lookupAnyByFragment`.
 // The upstream-skipped "Should not detect links inside inline html comments"
 // (#149678) remains skipped upstream; the native scanner does not reproduce
 // the skipped behavior, so it is not asserted here.
