@@ -32,7 +32,7 @@ const Part = @import("../../part.zig").Part;
 pub const ActivityBarPart = struct {
     base: Part,
     allocator: Allocator,
-    activities: std.array_list.Managed(Activity),
+    activities: std.ArrayList(Activity),
     active_id: ?[]const u8 = null,
     visible: bool = false,
     compact: bool = false,
@@ -57,7 +57,7 @@ pub const ActivityBarPart = struct {
         return .{
             .base = Part.init(allocator, .activitybar, ActivityBarPart),
             .allocator = allocator,
-            .activities = std.array_list.Managed(Activity).init(allocator),
+            .activities = .empty,
             .on_did_change = Emitter(void).init(allocator),
         };
     }
@@ -70,7 +70,7 @@ pub const ActivityBarPart = struct {
         self.dom_doc = null;
         self.base.deinit();
         self.on_did_change.deinit();
-        self.activities.deinit();
+        self.activities.deinit(self.allocator);
     }
 
     /// CompositeBar.getOverflowingComposites: the terminal rail's final cell
@@ -151,7 +151,7 @@ pub const ActivityBarPart = struct {
         while (insert_at < self.activities.items.len and self.activities.items[insert_at].order <= activity.order) {
             insert_at += 1;
         }
-        try self.activities.insert(insert_at, activity);
+        try self.activities.insert(self.allocator, insert_at, activity);
         if (self.active_id == null and activity.visible) self.active_id = activity.id;
         try self.on_did_change.fire({});
     }
@@ -175,12 +175,12 @@ pub const ActivityBarPart = struct {
 
     /// Visible activities in declaration/order order.
     pub fn visibleActivities(self: *const ActivityBarPart, allocator: Allocator) ![]Activity {
-        var result = std.array_list.Managed(Activity).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(Activity) = .empty;
+        errdefer result.deinit(allocator);
         for (self.activities.items) |activity| {
-            if (activity.visible) try result.append(activity);
+            if (activity.visible) try result.append(allocator, activity);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Port of `ActivitybarPart.getVisiblePaneCompositeIds`: the rail's

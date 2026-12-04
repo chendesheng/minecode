@@ -28,31 +28,31 @@ pub const Change = union(enum) {
 
 pub const ActivityService = struct {
     allocator: Allocator,
-    by_id: std.StringHashMap(std.array_list.Managed(Activity)),
-    global: std.array_list.Managed(Activity),
+    by_id: std.StringHashMap(std.ArrayList(Activity)),
+    global: std.ArrayList(Activity),
     on_did_change_activity: Emitter(Change),
 
     pub fn init(allocator: Allocator) ActivityService {
         return .{
             .allocator = allocator,
-            .by_id = std.StringHashMap(std.array_list.Managed(Activity)).init(allocator),
-            .global = std.array_list.Managed(Activity).init(allocator),
+            .by_id = std.StringHashMap(std.ArrayList(Activity)).init(allocator),
+            .global = .empty,
             .on_did_change_activity = Emitter(Change).init(allocator),
         };
     }
 
     pub fn deinit(self: *ActivityService) void {
         var iterator = self.by_id.valueIterator();
-        while (iterator.next()) |list| list.deinit();
+        while (iterator.next()) |list| list.deinit(self.allocator);
         self.by_id.deinit();
-        self.global.deinit();
+        self.global.deinit(self.allocator);
         self.on_did_change_activity.deinit();
     }
 
     pub fn showViewContainerActivity(self: *ActivityService, view_container_id: []const u8, activity: Activity) !void {
         const result = try self.by_id.getOrPut(view_container_id);
-        if (!result.found_existing) result.value_ptr.* = std.array_list.Managed(Activity).init(self.allocator);
-        try result.value_ptr.append(activity);
+        if (!result.found_existing) result.value_ptr.* = .empty;
+        try result.value_ptr.append(self.allocator, activity);
         try self.on_did_change_activity.fire(.{ .container = view_container_id });
     }
 
@@ -60,7 +60,7 @@ pub const ActivityService = struct {
     /// badge sources (for example the search result count).
     pub fn setViewContainerActivity(self: *ActivityService, view_container_id: []const u8, activity: Activity) !void {
         const result = try self.by_id.getOrPut(view_container_id);
-        if (!result.found_existing) result.value_ptr.* = std.array_list.Managed(Activity).init(self.allocator);
+        if (!result.found_existing) result.value_ptr.* = .empty;
         for (result.value_ptr.items) |*existing| {
             if (std.mem.eql(u8, existing.id, activity.id)) {
                 existing.* = activity;
@@ -68,7 +68,7 @@ pub const ActivityService = struct {
                 return;
             }
         }
-        try result.value_ptr.append(activity);
+        try result.value_ptr.append(self.allocator, activity);
         try self.on_did_change_activity.fire(.{ .container = view_container_id });
     }
 
@@ -94,7 +94,7 @@ pub const ActivityService = struct {
     }
 
     pub fn showGlobalActivity(self: *ActivityService, activity: Activity) !void {
-        try self.global.append(activity);
+        try self.global.append(self.allocator, activity);
         try self.on_did_change_activity.fire(.global);
     }
 
@@ -119,7 +119,7 @@ pub const ActivityService = struct {
     }
 };
 
-fn removeById(list: *std.array_list.Managed(Activity), id: []const u8) void {
+fn removeById(list: *std.ArrayList(Activity), id: []const u8) void {
     var index: usize = 0;
     while (index < list.items.len) {
         if (std.mem.eql(u8, list.items[index].id, id)) {
