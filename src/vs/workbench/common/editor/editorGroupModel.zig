@@ -167,7 +167,7 @@ pub const EditorGroupModel = struct {
     mru: std.ArrayList(*EditorInput),
     selection: std.ArrayList(*EditorInput),
     transient: std.ArrayList(*EditorInput),
-    editor_listeners: std.array_list.Managed(*EditorListeners),
+    editor_listeners: std.ArrayList(*EditorListeners),
 
     preview: ?*EditorInput = null,
     /// Index of the last sticky editor, or -1 when there is none.
@@ -186,7 +186,7 @@ pub const EditorGroupModel = struct {
             .mru = .empty,
             .selection = .empty,
             .transient = .empty,
-            .editor_listeners = std.array_list.Managed(*EditorListeners).init(allocator),
+            .editor_listeners = .empty,
             .on_did_model_change = Emitter(GroupModelChangeEvent).init(allocator),
         };
     }
@@ -194,7 +194,7 @@ pub const EditorGroupModel = struct {
     pub fn deinit(self: *EditorGroupModel) void {
         self.dispose();
 
-        self.editor_listeners.deinit();
+        self.editor_listeners.deinit(self.allocator);
         self.transient.deinit(self.allocator);
         self.selection.deinit(self.allocator);
         self.mru.deinit(self.allocator);
@@ -924,7 +924,7 @@ pub const EditorGroupModel = struct {
         listeners.will_dispose_id = try input.on_will_dispose.listen(listeners, onEditorWillDispose);
         errdefer input.on_will_dispose.unlisten(listeners.will_dispose_id);
 
-        try self.editor_listeners.append(listeners);
+        try self.editor_listeners.append(self.allocator, listeners);
     }
 
     fn unregisterEditorListeners(self: *EditorGroupModel, input: *EditorInput) void {
