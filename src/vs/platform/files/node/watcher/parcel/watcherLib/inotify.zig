@@ -50,7 +50,7 @@ pub const Backend = struct {
     allocator: Allocator,
     io: Io,
     fd: posix.fd_t,
-    bindings: std.array_list.Managed(Binding),
+    bindings: std.ArrayList(Binding),
     buffer: [64 * 1024]u8 align(8) = undefined,
 
     pub fn init(allocator: Allocator, io: Io) !Backend {
@@ -60,13 +60,13 @@ pub const Backend = struct {
             .allocator = allocator,
             .io = io,
             .fd = @intCast(rc),
-            .bindings = std.array_list.Managed(Binding).init(allocator),
+            .bindings = .empty,
         };
     }
 
     pub fn deinit(self: *Backend) void {
         self.removeAllBindings();
-        self.bindings.deinit();
+        self.bindings.deinit(self.allocator);
         std.Io.Threaded.closeFd(self.fd);
     }
 
@@ -134,7 +134,7 @@ pub const Backend = struct {
             }
         }
 
-        try self.bindings.append(.{
+        try self.bindings.append(self.allocator, .{
             .wd = wd,
             .path = try self.allocator.dupe(u8, path),
             .watcher = watcher,

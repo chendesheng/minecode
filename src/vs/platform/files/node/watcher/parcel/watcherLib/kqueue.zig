@@ -51,7 +51,7 @@ pub const Backend = struct {
     allocator: Allocator,
     io: Io,
     kq: posix.fd_t,
-    bindings: std.array_list.Managed(Binding),
+    bindings: std.ArrayList(Binding),
     /// kqueue needs one descriptor per watched file and directory, so a
     /// recursive watch of a large tree can exhaust `RLIMIT_NOFILE` before the
     /// app has a chance to spawn anything else. Stop adding watches at 75% of
@@ -71,14 +71,14 @@ pub const Backend = struct {
             .allocator = allocator,
             .io = io,
             .kq = kq,
-            .bindings = std.array_list.Managed(Binding).init(allocator),
+            .bindings = .empty,
             .fd_budget = fd_budget,
         };
     }
 
     pub fn deinit(self: *Backend) void {
         self.removeAll();
-        self.bindings.deinit();
+        self.bindings.deinit(self.allocator);
         std.Io.Threaded.closeFd(self.kq);
     }
 
@@ -165,7 +165,7 @@ pub const Backend = struct {
             return;
         }
 
-        try self.bindings.append(.{
+        try self.bindings.append(self.allocator, .{
             .fd = fd,
             .watcher = watcher,
             .path = try self.allocator.dupe(u8, path),

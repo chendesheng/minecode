@@ -163,7 +163,7 @@ pub const Backend = struct {
 
     streams: std.AutoHashMap(*Watcher, *StreamState),
     events_mutex: Io.Mutex = .init,
-    pending: std.array_list.Managed(RawEvent),
+    pending: std.ArrayList(RawEvent),
 
     pub fn create(allocator: Allocator, io: Io) !*Backend {
         const self = try allocator.create(Backend);
@@ -172,11 +172,11 @@ pub const Backend = struct {
             .allocator = allocator,
             .io = io,
             .streams = std.AutoHashMap(*Watcher, *StreamState).init(allocator),
-            .pending = std.array_list.Managed(RawEvent).init(allocator),
+            .pending = .empty,
         };
         errdefer {
             self.streams.deinit();
-            self.pending.deinit();
+            self.pending.deinit(self.allocator);
         }
 
         self.thread = try std.Thread.spawn(.{}, runLoopMain, .{self});
@@ -200,7 +200,7 @@ pub const Backend = struct {
         self.stopRunLoop();
         self.discardAllEvents();
         self.streams.deinit();
-        self.pending.deinit();
+        self.pending.deinit(self.allocator);
     }
 
     fn stopRunLoop(self: *Backend) void {
@@ -327,10 +327,10 @@ pub const Backend = struct {
     /// `FSEventsBackend::subscribe`/callback deliver raw events; the port
     /// queues them and interprets them here on the watcher worker.
     pub fn poll(self: *Backend, now_ms: i64) !bool {
-        var batch = std.array_list.Managed(RawEvent).init(self.allocator);
-        defer batch.deinit();
+        var batch: std.ArrayList(RawEvent) = .empty;
+        defer batch.deinit(self.allocator);
         self.events_mutex.lockUncancelable(self.io);
-        std.mem.swap(std.array_list.Managed(RawEvent), &batch, &self.pending);
+        std.mem.swap(std.ArrayList(RawEvent), &batch, &self.pending);
         self.events_mutex.unlock(self.io);
 
         var changed = false;
@@ -452,7 +452,7 @@ pub const Backend = struct {
         const copy = std.fmt.allocPrintSentinel(self.allocator, "{s}", .{path_z}, 0) catch return;
         self.events_mutex.lockUncancelable(self.io);
         defer self.events_mutex.unlock(self.io);
-        self.pending.append(.{
+        self.pending.append(self.allocator, .{
             .watcher = watcher,
             .path = copy,
             .flags = flags,
